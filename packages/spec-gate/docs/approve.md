@@ -488,10 +488,11 @@ moves on.
 
 What the pull request changed is measured over ranges of commits that are
 derived from git and from two facts of the host, the head commit of the pull
-request and its merge commit (`landingOf` in `src/approve/landing.ts`). The
-merge commit must be the commit `defaultRef` names or an ancestor of it
-(`merge-not-on-default`; a default ref that was not fetched since the merge
-gives this too).
+request and its merge commit (`landingOf` in `src/approve/landing.ts`), and,
+for how far down the first-parent chain the merge reaches, from the host's
+record of the updates of the target branch. The merge commit must be the commit
+`defaultRef` names or an ancestor of it (`merge-not-on-default`; a default ref
+that was not fetched since the merge gives this too).
 
 The first range runs from the first parent of the merge commit to the merge
 commit: the first parent is what the default branch held before. Whether that
@@ -501,7 +502,7 @@ two shapes that can be told:
 | Shape | git shows | Ranges |
 |---|---|---|
 | `merge-commit` | the merge commit has two parents, the second is the head commit of the pull request, and that head was not in the history of the first parent | first parent to merge commit |
-| `single-commit` | the merge commit has one parent, and the head commit of the pull request is not in its history: a squash merge or a rebase merge | each of the last N first-parent steps below the merge commit, N being the number of commits between the reviewed base and the head commit; and the reviewed base to the head commit |
+| `single-commit` | the merge commit has one parent, and the head commit of the pull request is not in its history: a squash merge or a rebase merge | each of the last N first-parent steps below the merge commit, N being the number of commits between the reviewed base and the head commit, or, where the host's record of the target branch says the merge pushed fewer, exactly those fewer steps; and the reviewed base to the head commit |
 
 The reviewed base is the one merge base of the head commit with the first
 parent of the merge commit. The head commit must be in the repository for it
@@ -528,7 +529,7 @@ the last are commits of the default branch itself, and what they change is
 counted too: a squash that follows a commit of the default branch that
 changed `.spec-gate/` or removed a proposed spec, within N - 1 commits, is not
 approved, although the pull request did neither. The check cannot tell that
-commit from a replayed one.
+commit from a replayed one, and by itself git knows no more.
 
 A rebase merge can reach commits of the default branch as well. N counts
 every commit of the pull request, its merge commits included, and a replay
@@ -537,9 +538,33 @@ nothing. A pull request that merged the default branch once (an update of the
 branch) and is then replayed has one step more than replayed commits, and that
 step is the commit of the default branch below them.
 
+The host's record of the updates of that branch, which the merged mode asks for
+once (`targetRefUpdates` of the adapter, see "When the approval was given"),
+can say what the merge pushed (`pushedSteps` in `src/approve/landing.ts`). The
+update that says it is the one whose `after` is the merge commit, and there must
+be exactly one of them; its `before` must be one of the first-parent steps below
+the merge commit and no deeper than the N steps of the pull request. The steps
+measured are then exactly the commits between that `before` and the merge
+commit: after a squash of a pull request of N commits one step, the squashed
+commit alone, and after a rebase of a pull request whose merge commits and
+empty commits the replay dropped, the replayed commits alone. Nothing else is
+asked of the record: not the time of the entry, not the kind the host gives it,
+and no test of what the update changed. `merge` of the report gives the number
+of steps measured, and `steps_from_record` says whether they are the ones the
+record named.
+
+Where the record does not say it, the steps of the rule of git alone stay the
+steps, and that is the over-refusal this leaves: no record at all (the open mode
+never asks for one, and a host can report none), a record that does not reach
+back to the push, no update whose `after` is the merge commit, several updates
+naming it, an update whose `before` is the merge commit itself, one that is no
+step of the first-parent chain below it (a commit the branch only reached
+through a second parent), or one deeper than the N steps. Fewer steps than N are
+never measured without a record that says so.
+
 Two more refusals keep the steps honest: a pull request of more than 50
 commits is not measured, and neither is a merge commit whose first-parent
-history is shorter than N steps (both `merge-shape-unknown`).
+history is shorter than the steps measured (both `merge-shape-unknown`).
 
 The trees are only compared. No merge is computed to say what the landed tree
 should be: a merge started by git could run a merge driver the repository
@@ -575,7 +600,8 @@ A change the default branch made itself lies in no range and is not counted,
 with the exception named above: the commits right before a squash merge, as
 many as the pull request has commits less one, and the commits right before
 the replayed commits of a rebase merge, as many as the pull request has merge
-commits and commits the replay dropped.
+commits and commits the replay dropped. The record of the target branch lifts
+that exception where it names the push of the merge.
 
 ### The pull request that brought the spec
 
@@ -794,7 +820,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `default_commit` | the commit `defaultRef` names; the settings were read there |
 | `digest` | the digest of the spec at the commit that was judged, or `null` |
 | `pull_request` | `number`, `author`, `head`, `base`, `target_ref` as the host reports them, or `null` when the host failed |
-| `merge` | after the merge, the merge as it was measured: `commit` (the merge commit the host reports), `first_parent`, `shape` (`merge-commit` or `single-commit`), `reviewed_base` (the merge base of the reviewed range, `null` for `merge-commit`), `commits` (how many first-parent steps were measured) and `ranges` (each with `from` and `to`: the steps, the last one first, then the reviewed range). `null` in the open mode, and after the merge when no range could be derived; conditions 2, 7 and 8 then say why |
+| `merge` | after the merge, the merge as it was measured: `commit` (the merge commit the host reports), `first_parent`, `shape` (`merge-commit` or `single-commit`), `reviewed_base` (the merge base of the reviewed range, `null` for `merge-commit`), `commits` (how many first-parent steps were measured), `steps_from_record` (whether those steps are the ones the host's record of the target branch says the merge pushed, see "The ranges of the merge") and `ranges` (each with `from` and `to`: the steps, the last one first, then the reviewed range). `null` in the open mode, and after the merge when no range could be derived; conditions 2, 7 and 8 then say why |
 | `conditions` | eight entries: `condition`, `name`, `ok`, `code`, `message` |
 | `approvals` | every approval that stands, on the head or not: `login`, `commit`, `at_head`, `problem` (`null` for an approver that counts). After the merge the head is the head commit the host reports for the pull request. `problem` is about the account: an approval that does not count for the time it was given (see "When the approval was given") is listed with the `problem` of its account, and conditions 1, 2 and 3 say that it does not count |
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
@@ -1310,15 +1336,23 @@ Named here instead of closed:
   There is no setting that makes it pick a range for such a merge. The same
   holds for a pull request of more than 50 commits merged into one commit or
   replayed.
-- A squash merge is measured like a rebase merge: git does not tell the two
-  apart, so for a pull request of N commits the N - 1 commits of the default
-  branch before a squashed commit are measured as if the pull request had
-  made them. When one of them changed `.spec-gate/` or removed a proposed
-  spec, the check after the merge does not approve that pull request. The
-  same holds for a rebase merge of a pull request that holds merge commits or
-  commits the replay drops: N counts them, the replay makes no commit for
-  them, and as many commits of the default branch below the replayed ones
-  are measured.
+- A squash merge is measured like a rebase merge wherever the host's record of
+  the target branch does not name the push of the merge: git does not tell the
+  two apart, so for a pull request of N commits the N - 1 commits of the default
+  branch before a squashed commit are measured as if the pull request had made
+  them. When one of them changed `.spec-gate/` or removed a proposed spec, the
+  check after the merge does not approve that pull request. The same holds for a
+  rebase merge of a pull request that holds merge commits or commits the replay
+  drops: N counts them, the replay makes no commit for them, and as many commits
+  of the default branch below the replayed ones are measured. The record lifts
+  both where it says what the merge pushed: one update whose `after` is the
+  merge commit, with a `before` that is a step of its first-parent chain within
+  the N steps (see "The ranges of the merge"). It says nothing where the record
+  does not reach back to the push, where several updates name that commit, where
+  the commit it names is no step of that chain or lies deeper than the N steps,
+  and where the host reports no record at all: there the check measures the N
+  steps and leaves a pull request unapproved that the measure of the record
+  would have cleared.
 - Bindings after the merge: condition 4 measures the log at the tip from the
   approved head and from the start of every measured first-parent step, not
   from a commit of the default branch after the merge commit. An entry that
@@ -1398,18 +1432,24 @@ Named here instead of closed:
   reviewed commits hold the spec, so it is taken for the one that brought it.
   The state is judged against the digest at the tip, so this holds even when
   that pull request was squashed with another text and the approved text was
-  put back on the tip later.
+  put back on the tip later. Where the record of the target branch names the
+  push of the merge, the measured steps are the commits that push holds, and a
+  landing below them is not among them.
 - The merge commit and the head are the host's word: the check verifies that
   the merge commit is on the default branch and reads its history from git,
   and cannot verify that it is the commit that merged this pull request. A
-  host that names another commit moves the measured steps: when they still
-  hold the commit that brought the spec, they are measured as they are, and
-  when no step of them brings the spec to the state judged at the tip, the
-  condition is `spec-not-in-merge`. Named later by fewer
-  commits than the pull request has, the steps can leave out the first
-  commits of a rebase merge. The number of steps comes from the head commit
-  the host reports, so the check relies on the host to report the head that
-  was merged.
+   host that names another commit moves the measured steps: when they still
+   hold the commit that brought the spec, they are measured as they are, and
+   when no step of them brings the spec to the state judged at the tip, the
+   condition is `spec-not-in-merge`. Named later by fewer
+   commits than the pull request has, the steps can leave out the first
+   commits of a rebase merge. The number of steps comes from the head commit
+   the host reports, so the check relies on the host to report the head that
+   was merged. The start of the steps can be the host's word as well: where
+   the record of the target branch names the push of the merge, the check
+   takes its `before` for the commit the branch pointed to then, and verifies
+   with git only that it is a step of the first-parent chain below the merge
+   commit.
 - Enforcement is the host's word: the check cannot verify a ruleset, it
   relays what the adapter reports.
 - The check reads the work tree once for the lint and compares it with the

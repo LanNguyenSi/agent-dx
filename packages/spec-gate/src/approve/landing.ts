@@ -3,7 +3,10 @@
  * of the approval check measures, derived from git and from two facts of
  * the host, the head commit of the pull request and its merge commit.
  * Nothing else goes in: no base commit a caller or the host names, and no
- * text of the pull request.
+ * text of the pull request. The host's record of the updates of the target
+ * branch may say how many commits one update of that branch pushed, which is
+ * a fact of the branch and not of the pull request; where it does not say it,
+ * the shapes below are all git gives.
  *
  * What the merge put on the default branch is the change from the first
  * parent of the merge commit to the merge commit: the first parent is what
@@ -32,6 +35,22 @@
  *   from the reviewed base (the one merge base of the head commit with the
  *   first parent) to the head commit is measured too.
  *
+ * Those steps are the whole rule only while the host's own record of the
+ * target branch does not say what the merge pushed (`pushedSteps`; the record
+ * is the one `readHostFacts` reads once for the merged mode). When it says it,
+ * the steps measured are exactly the first-parent commits between the commit
+ * the branch pointed to before that update and the merge commit, which are
+ * fewer than `commits` whenever the merge did not push one commit per reviewed
+ * commit: after a squash of a pull request of `commits` commits the merge push
+ * holds one commit, and the commits below it on the chain are commits the
+ * default branch made itself. Nothing else is asked of the record: not the
+ * time of the entry, not the kind the host gives it. Where the record does not
+ * say it, nothing: no record at all, no update whose `after` is the merge
+ * commit, several of them, or one whose `before` is not a commit of the
+ * first-parent chain below the merge commit within `commits` steps. There the
+ * steps of the rule above stay the rule: never fewer than `commits` without a
+ * record that says so.
+ *
  * Every other shape is `merge-shape-unknown`, and nothing is measured: a
  * head commit that is itself on the default branch without such a merge
  * commit (a fast-forward, a push of the branch), a merge commit with no
@@ -41,6 +60,7 @@
  */
 import type { HostPullRequest } from "../host/index.js";
 import { isAncestor, isCommit } from "../lint/git/index.js";
+import type { Fact, TimedRefUpdate } from "./facts.js";
 import {
   commitParents,
   commitsBetween,
@@ -67,10 +87,17 @@ export interface Landing {
   reviewedBase: string | null;
   /**
    * How many steps of the first-parent chain are measured: 1 for
-   * `merge-commit`, the number of commits from `reviewedBase` to the head
-   * for `single-commit`.
+   * `merge-commit`, for `single-commit` the steps the host's record says the
+   * merge pushed, or the number of commits from `reviewedBase` to the head
+   * when the record does not say it.
    */
   commits: number;
+  /**
+   * True when `commits` are the steps of the host's record of the update that
+   * pushed `merge` (`pushedSteps`), false when they are the steps of the rule
+   * of git alone, which is what it is for `merge-commit`.
+   */
+  stepsFromRecord: boolean;
   /**
    * What is measured: the `commits` first-parent steps below `merge`, the
    * last step first, and for `single-commit` also `reviewedBase` to the
@@ -100,6 +127,14 @@ export type LandingResult =
   | { ok: true; landing: Landing }
   | { ok: false; code: LandingCode; message: string };
 
+/**
+ * The host's record of the updates of the target branch, as `readHostFacts`
+ * validated it, or `null` when the check has none: the open mode, a host that
+ * reports no such record, a method that throws, and an entry that is not an
+ * update all give `{ ok: false }`. None of them says anything about a merge.
+ */
+export type TargetRefUpdates = Fact<TimedRefUpdate[]> | null;
+
 const no = (code: LandingCode, message: string): LandingResult => ({
   ok: false,
   code,
@@ -110,15 +145,52 @@ const NOT_TOLD =
   "where the pull request begins on the default branch cannot be told from git, so nothing is measured";
 
 /**
+ * How many first-parent steps below `merge` the update that pushed it holds,
+ * by `record`, the host's record of the updates of the target branch, or
+ * `null` when the record does not say it. `chain` is the first-parent chain of
+ * `merge`, `merge` first, read one step deeper than `maxSteps`, so that a
+ * `before` one step too deep is found and refused for its depth and one deeper
+ * than that is not found at all.
+ *
+ * The entry that says it is the one whose `after` is the merge commit, and
+ * there must be exactly one of them: two updates that name that commit do not
+ * say which of them pushed it. The `before` of that entry must be one of the
+ * commits of `chain` below the merge commit and no deeper than `maxSteps`
+ * steps: the steps between them are the commits the merge pushed. A `before`
+ * that is only in the history of a second parent is not a step of the chain,
+ * and a record that is missing or unusable says nothing: both leave `null`,
+ * which is the rule of git alone and never fewer steps.
+ */
+function pushedSteps(
+  merge: string,
+  chain: readonly string[],
+  record: TargetRefUpdates,
+  maxSteps: number,
+): number | null {
+  if (record === null || !record.ok) return null;
+  const pushed = record.value.filter((update) => update.after === merge);
+  if (pushed.length !== 1) return null;
+  const at = chain.indexOf(pushed[0]!.before);
+  if (at < 1) return null;
+  if (at > maxSteps) return null;
+  return at;
+}
+
+/**
  * Derives the landing of `pullRequest` on the branch whose tip is
  * `defaultCommit`. A git read that fails is a `LintGitError`; the caller
- * turns it into `git-failed`.
+ * turns it into `git-failed`. `targetRefUpdates` is the host's record of the
+ * updates of the target branch, which may say how many steps of the
+ * first-parent chain the merge pushed (see `pushedSteps`); without it, and
+ * with a record that does not say it, a `single-commit` landing measures the
+ * `commits` steps of the rule of git alone.
  */
 export function landingOf(
   repo: string,
   pullRequest: Pick<HostPullRequest, "head" | "merged" | "mergeCommit">,
   defaultCommit: string,
   maxCommits: number = MAX_MERGED_COMMITS,
+  targetRefUpdates: TargetRefUpdates = null,
 ): LandingResult {
   if (pullRequest.merged !== true) {
     return no(
@@ -160,6 +232,7 @@ export function landingOf(
         shape: "merge-commit",
         reviewedBase: null,
         commits: 1,
+        stepsFromRecord: false,
         ranges: [{ from: firstParent, to: merge }],
       },
     };
@@ -205,15 +278,20 @@ export function landingOf(
       `the pull request holds more than ${maxCommits} commits; a squash or rebase merge of that many is not measured`,
     );
   }
-  const chain = firstParentChain(repo, merge, commits + 1);
-  if (chain.length < commits + 1) {
+  // One step deeper than the rule of git alone measures, so that
+  // `pushedSteps` finds a `before` one step too deep and refuses it for its
+  // depth rather than missing it as one that is no step of the chain.
+  const chain = firstParentChain(repo, merge, commits + 2);
+  const pushed = pushedSteps(merge, chain, targetRefUpdates, commits);
+  const measured = pushed === null ? commits : pushed;
+  if (chain.length < measured + 1) {
     return no(
       "merge-shape-unknown",
-      `the first-parent history of the merge commit holds fewer than the ${commits} commits of the pull request; ${NOT_TOLD}`,
+      `the first-parent history of the merge commit holds fewer than the ${measured} commits of the pull request; ${NOT_TOLD}`,
     );
   }
   const steps: MergeRange[] = [];
-  for (let i = 0; i < commits; i += 1) {
+  for (let i = 0; i < measured; i += 1) {
     steps.push({ from: chain[i + 1]!, to: chain[i]! });
   }
   return {
@@ -224,7 +302,8 @@ export function landingOf(
       head,
       shape: "single-commit",
       reviewedBase,
-      commits,
+      commits: measured,
+      stepsFromRecord: pushed !== null,
       ranges: [...steps, { from: reviewedBase, to: head }],
     },
   };

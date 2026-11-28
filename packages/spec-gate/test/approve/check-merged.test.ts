@@ -51,6 +51,9 @@ import {
   keepLanded,
   land,
   landedPull,
+  mergePushRecord,
+  moved,
+  NO_COMMIT,
   otherSpec,
   propose,
   pullRequestOf,
@@ -60,6 +63,7 @@ import {
   sneaky,
   sneakyRecord,
   squashEdited,
+  squashOverSettings,
   squashWithOwnSettings,
   stepsOf,
   type Landed,
@@ -197,6 +201,7 @@ describe("approved after the merge", { timeout: 60_000 }, () => {
       shape: "merge-commit",
       reviewed_base: null,
       commits: 1,
+      steps_from_record: false,
       ranges: [{ from: report.merge!.first_parent, to: MERGE.merge }],
     });
     const parents = await parentsOf(MERGE, MERGE.merge);
@@ -238,8 +243,10 @@ describe("approved after the merge", { timeout: 60_000 }, () => {
           shape: "single-commit",
           reviewed_base: SQUASH.c1,
           // The pull request has two commits: two first-parent steps are
-          // measured, the squashed commit and the commit before it.
+          // measured, the squashed commit and the commit before it. The host
+          // reports no update of the target branch that pushed the merge.
           commits: 2,
+          steps_from_record: false,
           ranges: [
             ...(await stepsOf(SQUASH.dir, SQUASH.merge, 2)),
             { from: SQUASH.c1, to: SQUASH.head },
@@ -1640,6 +1647,170 @@ describe(
     });
   },
 );
+
+describe("the merge push of the host's record", { timeout: 120_000 }, () => {
+  /**
+   * The same pull request, merged over a default branch that changed the
+   * settings itself (see `squashOverSettings`): the record that says what
+   * the merge pushed decides whether the pull request is approved.
+   */
+  const mergedOverSettings = async () => {
+    const m = await squashOverSettings();
+    return {
+      ...keepLanded(m),
+      settings: m.settings,
+      joined: m.joined,
+      side: m.side,
+    };
+  };
+
+  /** The pull request of the three steps the rule of git alone measures. */
+  const THREE = expect.objectContaining({
+    commits: 3,
+    steps_from_record: false,
+  });
+
+  it("the record names the commit the merge push starts at: approved, and the one step it pushed is measured", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m, {
+      targetRefUpdates: mergePushRecord(m, m.joined),
+    });
+    expect(report.approvals[0]!.problem).toBeNull();
+    expect(report.merge).toMatchObject({
+      shape: "single-commit",
+      first_parent: m.joined,
+      commits: 1,
+      steps_from_record: true,
+    });
+    expect(report.merge!.ranges).toEqual([
+      { from: m.joined, to: m.merge },
+      { from: m.c1, to: m.head },
+    ]);
+    // The change of the settings lies on the default branch below the
+    // commit the merge pushed, and is not measured.
+    expect(codes(report)).toEqual(ALL_OK);
+    expect(report.approved).toBe(true);
+  });
+
+  it("the same merge without the record: the three steps of the rule of git alone, and the settings change of the default branch counts against the pull request", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m);
+    expect(report.merge).toMatchObject(THREE);
+    expect(report.merge!.ranges).toEqual([
+      ...(await stepsOf(m.dir, m.merge, 3)),
+      { from: m.c1, to: m.head },
+    ]);
+    expect(cond(report, 2).code).toBe("config-in-merge");
+    expect(failing(report)).toEqual([2, 7]);
+    expect(report.approved).toBe(false);
+  });
+
+  it("the record names a commit that is in the history of the merge commit and on no step of its first-parent chain: the three steps of the rule", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m, {
+      targetRefUpdates: mergePushRecord(m, m.side),
+    });
+    expect(report.approvals[0]!.problem).toBeNull();
+    expect(report.merge).toMatchObject(THREE);
+    expect(failing(report)).toEqual([2, 7]);
+  });
+
+  it("the record names a commit one step deeper than the pull request has commits: the three steps of the rule", async () => {
+    const m = await mergedOverSettings();
+    expect(await chainOf(m.dir, m.merge, 5)).toContain(m.c1);
+    const report = await checkLanded(m, {
+      targetRefUpdates: mergePushRecord(m, m.c1),
+    });
+    expect(report.approvals[0]!.problem).toBeNull();
+    expect(report.merge).toMatchObject(THREE);
+    expect(failing(report)).toEqual([2, 7]);
+  });
+
+  it("two updates of the record name the merge commit: the three steps of the rule", async () => {
+    const m = await mergedOverSettings();
+    const [push, ...older] = mergePushRecord(m, m.joined);
+    const report = await checkLanded(m, {
+      targetRefUpdates: [
+        push!,
+        // The same update the host recorded a second before, as a merge
+        // queue does: which of them pushed the commit is not said.
+        moved(m.joined, m.merge, "10:39", "merge_queue_merge"),
+        ...older,
+      ],
+    });
+    expect(report.approvals[0]!.problem).toBeNull();
+    expect(report.merge).toMatchObject(THREE);
+    expect(failing(report)).toEqual([2, 7]);
+  });
+
+  it("the host throws for the record: the three steps of the rule, and the order of the approval is unknown", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m, {
+      targetRefUpdates: () => {
+        throw new Error("the host has no record of the branch");
+      },
+    });
+    expect(report.merge).toMatchObject(THREE);
+    expect(cond(report, 1).code).toBe("review-order-unknown");
+    expect(cond(report, 7).code).toBe("spec-changes-config");
+    expect(failing(report)).toEqual([1, 2, 3, 7]);
+  });
+
+  it("a record that ends before the merge push (a page cap): the three steps of the rule", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m, {
+      targetRefUpdates: [
+        moved(m.settings, m.joined, "10:30"),
+        moved(m.c1, m.settings, "09:01"),
+        moved(NO_COMMIT, m.c1, "09:00", "branch_creation"),
+      ],
+    });
+    // The branch is where the review saw it, so the approval counts; only
+    // the merge push is missing from the record.
+    expect(report.approvals[0]!.problem).toBeNull();
+    expect(report.merge).toMatchObject(THREE);
+    expect(failing(report)).toEqual([2, 7]);
+  });
+
+  it("a rebase merge whose record names the commit below the replayed ones: the two steps it names", async () => {
+    const below = await git(REBASE.dir, ["rev-parse", `${REBASE.merge}~2`]);
+    const report = await checkLanded(REBASE, {
+      targetRefUpdates: mergePushRecord(REBASE, below),
+    });
+    expect(codes(report)).toEqual(ALL_OK);
+    expect(report.approved).toBe(true);
+    expect(report.merge).toMatchObject({
+      commits: 2,
+      steps_from_record: true,
+    });
+    expect(report.merge!.ranges).toEqual([
+      ...(await stepsOf(REBASE.dir, REBASE.merge, 2)),
+      { from: REBASE.c1, to: REBASE.head },
+    ]);
+  });
+
+  it("a merge-commit landing: the record is not consulted and the field says so", async () => {
+    const first = await git(MERGE.dir, ["rev-parse", `${MERGE.merge}^1`]);
+    const report = await checkLanded(MERGE, {
+      targetRefUpdates: mergePushRecord(MERGE, first),
+    });
+    expect(codes(report)).toEqual(ALL_OK);
+    expect(report.merge).toMatchObject({
+      shape: "merge-commit",
+      commits: 1,
+      steps_from_record: false,
+    });
+  });
+
+  it("the open mode has no record and reports no merge", async () => {
+    const m = await mergedOverSettings();
+    const report = await check(m, {
+      targetRefUpdates: mergePushRecord(m, m.joined),
+    });
+    expect(report.merge).toBeNull();
+    expect(report.mode).toBe("open");
+  });
+});
 
 describe(
   "the merge must be the one that brought the spec",

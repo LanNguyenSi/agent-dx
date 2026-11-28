@@ -13,7 +13,9 @@ import {
   type ApproveRequest,
   type ConditionNumber,
   type ConditionResult,
+  type Fact,
 } from "../../src/approve/index.js";
+import { instantOf } from "../../src/approve/facts.js";
 import type {
   HostAdapter,
   HostRefUpdate,
@@ -21,6 +23,7 @@ import type {
   RefUpdateKind,
   ReviewState,
 } from "../../src/host/index.js";
+import type { TimedRefUpdate } from "../../src/approve/facts.js";
 import { proposeSpecDir } from "../../src/state/index.js";
 import { git } from "../canonical/helpers.js";
 import {
@@ -408,6 +411,59 @@ export async function squashWithOwnSettings(): Promise<Built & Landed> {
   return { ...s, merge, landed: merge };
 }
 
+/**
+ * The settings of the default branch once `mallory` is an approver too: a
+ * change under `.spec-gate/` that a commit of the default branch made and the
+ * pull request never did.
+ */
+export const CONFIG_WITH_MALLORY =
+  "approvers: [Alice, bob, dev, mallory]\nagent_identities: [Spec-Bot]\n";
+
+/**
+ * A squash merge right after the default branch changed the settings, for the
+ * host's record of the merge push: `main` moves on from `c1` by an unrelated
+ * commit, by one that adds `mallory` to the approvers (`settings`) and by a
+ * merge commit of a branch of its own (`joined`, which brought `side`); the
+ * pull request of three commits is squashed right on top of that, so its one
+ * squashed commit changes nothing under `.spec-gate/`. The default ref is set
+ * to the squashed commit and `main` is checked out there.
+ *
+ * The first-parent chain below the squashed commit is `joined`, `settings`,
+ * the unrelated commit, `c1`; `side` is in the history of the merge commit
+ * and of no one of those steps. Without the record the check measures three
+ * steps, and the one that ends at `settings` changes the settings; with a
+ * record that names `joined` as the commit before the push it measures one,
+ * and the pull request is approved.
+ */
+export async function squashOverSettings(): Promise<
+  Built &
+    Landed & {
+      settings: string;
+      joined: string;
+      side: string;
+    }
+> {
+  const s = await build();
+  await s.repo.checkout("pr");
+  await s.repo.commit({ "notes.txt": "a last commit\n" }, "notes");
+  const head = await s.repo.head();
+  await s.repo.checkout("main");
+  await s.repo.commit({ "other.txt": "main moves on\n" }, "main moves on");
+  const settings = await s.repo.commit(
+    { ".spec-gate/config.yaml": CONFIG_WITH_MALLORY },
+    "the default branch adds an approver",
+  );
+  await s.repo.checkout("side", settings);
+  const side = await s.repo.commit({ "side.txt": "side\n" }, "a side commit");
+  await s.repo.checkout("main");
+  await s.repo.sh("merge", "-q", "--no-ff", "-m", "merge the side", side);
+  const joined = await s.repo.head();
+  await s.repo.sh("merge", "-q", "--squash", "pr");
+  const merge = await s.repo.commit({}, "squash pr");
+  await s.repo.setRef(REMOTE_MAIN, merge);
+  return { ...s, head, merge, landed: merge, settings, joined, side };
+}
+
 /** Changes the normative layer of the spec in the work tree of `dir`. */
 export function editSpec(dir: string): void {
   const file = path.join(dir, SPEC_REL, "spec.md");
@@ -638,6 +694,65 @@ export function moved(
     at: `2024-05-01T${time.length === 5 ? `${time}:00` : time}Z`,
     kind,
   };
+}
+
+/**
+ * The same update with its time as a number, as `readHostFacts` reports the
+ * record to the merged mode.
+ */
+export function timed(update: HostRefUpdate): TimedRefUpdate {
+  const instant = instantOf(update.at);
+  if (instant === null)
+    throw new Error(`no time the check can read: ${update.at}`);
+  return { ...update, instant };
+}
+
+/**
+ * A record of the target branch as `readHostFacts` gives it: `updates` newest
+ * first, as it refuses a list in another order. `null` is no record at all,
+ * as in the open mode, and `false` the record of a host whose method threw.
+ */
+export function recordOf(
+  updates: HostRefUpdate[] | false | null,
+): Fact<TimedRefUpdate[]> | null {
+  if (updates === null) return null;
+  if (updates === false) return { ok: false };
+  return { ok: true, value: updates.map(timed) };
+}
+
+/**
+ * The record of the target branch of the landed pull request `m` that says
+ * its merge pushed the merge commit from `before`: created at `c1` at 09:00,
+ * moved on through `moves` (oldest first) up to 09:59, then to `before` and
+ * from there to the merge commit at 10:40, so that a review submitted at 10:00
+ * (see `review`) saw the branch at `before`.
+ */
+export function mergePushRecord(
+  m: Landed,
+  before: string,
+  moves: string[] = [],
+): HostRefUpdate[] {
+  const updates: HostRefUpdate[] = [
+    moved(NO_COMMIT, m.c1, "09:00", "branch_creation"),
+  ];
+  let previous = m.c1;
+  for (const [i, commit] of moves.entries()) {
+    updates.push(
+      moved(previous, commit, `09:${String(i + 1).padStart(2, "0")}`),
+    );
+    previous = commit;
+  }
+  if (previous !== before) {
+    updates.push(
+      moved(
+        previous,
+        before,
+        `09:${String(moves.length + 1).padStart(2, "0")}`,
+      ),
+    );
+  }
+  updates.push(moved(before, m.merge, "10:40", "pr_merge"));
+  return updates.reverse();
 }
 
 /**
