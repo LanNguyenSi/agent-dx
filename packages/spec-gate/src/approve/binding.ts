@@ -136,7 +136,7 @@ export const REVIEW_ORDER_MARGIN_SECONDS = 10;
  * - no update lies in the margin: its second is neither the second of
  *   `instant` nor one of the `REVIEW_ORDER_MARGIN_SECONDS` seconds before
  *   it. The times of a review and of an update are compared to the second,
- *   and two events that close together have no order;
+ *   and an update that close before the instant has no order with it;
  * - an update older than `instant` exists: a record that begins later says
  *   nothing about the time before it, and the oldest entry of a record is
  *   never taken for the beginning of the branch. A record that was cut at
