@@ -8,16 +8,19 @@
 import { COMMIT_RE } from "../formats/validate.js";
 import {
   ENFORCEMENT_STATES,
+  REF_UPDATE_KINDS,
   REVIEW_PATHS,
   REVIEW_STATES,
   type Enforcement,
   type HostAdapter,
   type HostConfigCommit,
   type HostPullRequest,
+  type HostRefUpdate,
   type HostReview,
   type ReviewPath,
 } from "../host/index.js";
 import { isLogin } from "./logins.js";
+import type { ApproveMode } from "./types.js";
 
 export type Fact<T> = { ok: true; value: T } | { ok: false };
 
@@ -29,11 +32,23 @@ export interface TimedReview extends HostReview {
   index: number;
 }
 
+/** An update of the target branch with the time of its record as a number. */
+export interface TimedRefUpdate extends HostRefUpdate {
+  /** Milliseconds since the epoch. */
+  instant: number;
+}
+
 export interface HostFacts {
   pullRequest: Fact<HostPullRequest>;
   reviews: Fact<TimedReview[]>;
   enforcement: Record<ReviewPath, Fact<Enforcement>>;
   configCommit: Fact<HostConfigCommit>;
+  /**
+   * The updates of the target branch, the newest first. `null` in the open
+   * mode, where the host is not asked for them: no condition reads them
+   * there.
+   */
+  targetRefUpdates: Fact<TimedRefUpdate[]> | null;
 }
 
 const MISSING = { ok: false } as const;
@@ -175,6 +190,42 @@ function configCommitOf(value: unknown): Fact<HostConfigCommit> {
   return { ok: true, value: { commit, approver } };
 }
 
+function refUpdatesOf(value: unknown): Fact<TimedRefUpdate[]> {
+  if (!Array.isArray(value)) return MISSING;
+  const out: TimedRefUpdate[] = [];
+  // One entry that is not an update voids the list, and so does an entry
+  // that is newer than the one before it: where the branch pointed at a
+  // time is read from the order of the list.
+  for (const entry of value) {
+    if (!isRecord(entry)) return MISSING;
+    const before = own(entry, "before");
+    const after = own(entry, "after");
+    const at = own(entry, "at");
+    const kind = own(entry, "kind");
+    if (
+      !isCommitId(before) ||
+      !isCommitId(after) ||
+      typeof at !== "string" ||
+      typeof kind !== "string" ||
+      !(REF_UPDATE_KINDS as readonly string[]).includes(kind)
+    ) {
+      return MISSING;
+    }
+    const instant = instantOf(at);
+    if (instant === null) return MISSING;
+    const newer = out.at(-1);
+    if (newer !== undefined && instant > newer.instant) return MISSING;
+    out.push({
+      before,
+      after,
+      at,
+      kind: kind as HostRefUpdate["kind"],
+      instant,
+    });
+  }
+  return { ok: true, value: out };
+}
+
 async function ask<T>(
   call: () => Promise<unknown>,
   // eslint-disable-next-line no-unused-vars
@@ -196,9 +247,14 @@ async function ask<T>(
 
 /**
  * Reads every fact the approval check uses, one call after the other in a
- * fixed order. `ciRunStatus` is not called: no condition reads it.
+ * fixed order. `ciRunStatus` is not called: no condition reads it. The
+ * updates of the target branch are asked for once, last, and in the merged
+ * mode only.
  */
-export async function readHostFacts(host: HostAdapter): Promise<HostFacts> {
+export async function readHostFacts(
+  host: HostAdapter,
+  mode: ApproveMode,
+): Promise<HostFacts> {
   const pullRequest = await ask(() => host.pullRequest(), pullRequestOf);
   const reviews = await ask(() => host.reviews(), reviewsOf);
   const enforcement = {} as Record<ReviewPath, Fact<Enforcement>>;
@@ -209,5 +265,9 @@ export async function readHostFacts(host: HostAdapter): Promise<HostFacts> {
     );
   }
   const configCommit = await ask(() => host.lastConfigCommit(), configCommitOf);
-  return { pullRequest, reviews, enforcement, configCommit };
+  const targetRefUpdates =
+    mode === "merged"
+      ? await ask(() => host.targetRefUpdates(), refUpdatesOf)
+      : null;
+  return { pullRequest, reviews, enforcement, configCommit, targetRefUpdates };
 }

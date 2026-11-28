@@ -1230,7 +1230,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-02",
-    function: "hasNext",
+    function: "nextLink",
     conjunct:
       "a target that is no full address is an error, not completed from the root",
     row: {
@@ -1244,7 +1244,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-03",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "an unreadable header is an error, not the end of the list",
     row: {
       pages: [{ reviews: [by("alice")], link: "<unclosed; rel=next" }],
@@ -1254,7 +1254,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-04",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link to another origin is an error",
     row: {
       pages: [
@@ -1267,7 +1267,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-05",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link with a user name is an error",
     row: {
       pages: [
@@ -1283,7 +1283,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-06",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link with a password alone is an error",
     row: {
       pages: [
@@ -1299,7 +1299,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-07",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link outside the path of the API root is an error",
     row: {
       prefix: "/api/v3",
@@ -1316,7 +1316,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-08",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link to another list of the repository is an error",
     row: {
       pages: [
@@ -1332,7 +1332,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-09",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link to the same list of another repository is an error",
     row: {
       pages: [
@@ -1348,7 +1348,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-10",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link may spell the repository in another case",
     row: {
       pages: [
@@ -1364,7 +1364,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-11",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "a next link may name the repository by its numeric id",
     row: {
       pages: [
@@ -1380,7 +1380,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-12",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "the numeric id is one segment of digits",
     row: {
       pages: [
@@ -1557,7 +1557,7 @@ const CONJUNCTS: {
   })),
   {
     id: "C-NXT-17",
-    function: "hasNext",
+    function: "nextLink",
     conjunct:
       "a next link below another path is named as that, and that is no crash",
     row: {
@@ -1573,7 +1573,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-18",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "the Link header that is read is the one of the answer",
     row: {
       pages: [{ reviews: [by("alice")], link: NEXT }, { reviews: [by("bob")] }],
@@ -1805,7 +1805,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-19",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "the path of a repository by its id is compared with its case",
     row: {
       pages: [
@@ -1820,7 +1820,7 @@ const CONJUNCTS: {
   },
   {
     id: "C-NXT-20",
-    function: "hasNext",
+    function: "nextLink",
     conjunct: "nothing stands before the path of a repository by its id",
     row: {
       pages: [

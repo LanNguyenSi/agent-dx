@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { readHostFacts } from "../../src/approve/index.js";
-import type { HostAdapter } from "../../src/host/index.js";
-import { hostFor, pullRequestOf, review, type Scenario } from "./helpers.js";
+import { REF_UPDATE_KINDS, type HostAdapter } from "../../src/host/index.js";
+import {
+  NO_COMMIT,
+  hostFor,
+  moved,
+  pullRequestOf,
+  review,
+  type Scenario,
+} from "./helpers.js";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -11,6 +18,9 @@ const S: Scenario = { dir: "", spec: "", c1: BASE, draft: BASE, head: HEAD };
 const boom = () => {
   throw new Error("token=SECRET https://host.example/api");
 };
+
+/** The facts of the open mode, where the updates of the target branch are not asked for. */
+const openFacts = (host: HostAdapter) => readHostFacts(host, "open");
 
 describe("readHostFacts: a good host", () => {
   it("hands every fact on, the reviews with their time and position", async () => {
@@ -26,7 +36,7 @@ describe("readHostFacts: a good host", () => {
       ],
       enforcement: { "specs/": "enforced", ".spec-gate/": "unknown" },
     });
-    expect(await readHostFacts(host)).toEqual({
+    expect(await openFacts(host)).toEqual({
       pullRequest: {
         ok: true,
         value: {
@@ -65,12 +75,13 @@ describe("readHostFacts: a good host", () => {
         ".spec-gate/": { ok: true, value: "unknown" },
       },
       configCommit: { ok: true, value: { commit: BASE, approver: "bob" } },
+      targetRefUpdates: null,
     });
   });
 
   it("asks in a fixed order and never for a CI run", async () => {
     const host = hostFor(S);
-    await readHostFacts(host);
+    await openFacts(host);
     expect(host.calls).toEqual([
       "pullRequest",
       "reviews",
@@ -81,7 +92,7 @@ describe("readHostFacts: a good host", () => {
   });
 
   it("keeps only the fields of the type: an extra key of the host is dropped", async () => {
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         pullRequest: pullRequestOf(S, { body: "digest: sha256:feed" }),
         configCommit: { commit: null, approver: null, note: "x" },
@@ -98,14 +109,14 @@ describe("readHostFacts: a good host", () => {
   });
 
   it("an empty review list is a fact", async () => {
-    const facts = await readHostFacts(hostFor(S, { reviews: [] }));
+    const facts = await openFacts(hostFor(S, { reviews: [] }));
     expect(facts.reviews).toEqual({ ok: true, value: [] });
   });
 });
 
 describe("readHostFacts: a method that fails gives no fact", () => {
   it("a method that rejects", async () => {
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         pullRequest: boom,
         reviews: boom,
@@ -118,6 +129,7 @@ describe("readHostFacts: a method that fails gives no fact", () => {
       reviews: { ok: false },
       enforcement: { "specs/": { ok: false }, ".spec-gate/": { ok: false } },
       configCommit: { ok: false },
+      targetRefUpdates: null,
     });
     expect(JSON.stringify(facts)).not.toContain("SECRET");
   });
@@ -131,11 +143,12 @@ describe("readHostFacts: a method that fails gives no fact", () => {
       reviewEnforcement: "enforced",
       lastConfigCommit: null,
     } as unknown as HostAdapter;
-    expect(await readHostFacts(host)).toEqual({
+    expect(await openFacts(host)).toEqual({
       pullRequest: { ok: false },
       reviews: { ok: false },
       enforcement: { "specs/": { ok: false }, ".spec-gate/": { ok: false } },
       configCommit: { ok: false },
+      targetRefUpdates: null,
     });
   });
 
@@ -149,7 +162,7 @@ describe("readHostFacts: a method that fails gives no fact", () => {
         ownKeys: boom,
       },
     );
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, { pullRequest: trap, reviews: [trap], configCommit: trap }),
     );
     expect(facts.pullRequest).toEqual({ ok: false });
@@ -158,7 +171,7 @@ describe("readHostFacts: a method that fails gives no fact", () => {
   });
 
   it("one failed method leaves the facts of the others", async () => {
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         reviews: boom,
         enforcement: { "specs/": "enforced", ".spec-gate/": boom },
@@ -221,7 +234,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
     ],
     ["a merge commit that is false", pullRequestOf(S, { mergeCommit: false })],
   ])("the pull request: %s", async (_what, value) => {
-    const facts = await readHostFacts(hostFor(S, { pullRequest: value }));
+    const facts = await openFacts(hostFor(S, { pullRequest: value }));
     expect(facts.pullRequest).toEqual({ ok: false });
   });
 
@@ -232,7 +245,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
       { merged: false, mergeCommit: BASE },
       { merged: false, mergeCommit: null },
     ]) {
-      const facts = await readHostFacts(
+      const facts = await openFacts(
         hostFor(S, { pullRequest: pullRequestOf(S, over) }),
       );
       expect(facts.pullRequest).toMatchObject({ ok: true, value: over });
@@ -282,7 +295,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
     ],
     ["one bad entry after good ones", [good, good, { ...good, state: 1 }]],
   ])("the reviews: %s", async (_what, value) => {
-    const facts = await readHostFacts(hostFor(S, { reviews: value }));
+    const facts = await openFacts(hostFor(S, { reviews: value }));
     expect(facts.reviews).toEqual({ ok: false });
   });
 
@@ -294,7 +307,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
     ["a word from the prototype", "constructor"],
     ["the empty string", ""],
   ])("the enforcement: %s", async (_what, value) => {
-    const facts = await readHostFacts(hostFor(S, { enforcement: () => value }));
+    const facts = await openFacts(hostFor(S, { enforcement: () => value }));
     expect(facts.enforcement).toEqual({
       "specs/": { ok: false },
       ".spec-gate/": { ok: false },
@@ -314,7 +327,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
     ["an approver with a space", { commit: BASE, approver: "b ob" }],
     ["an empty approver", { commit: BASE, approver: "" }],
   ])("the last config commit: %s", async (_what, value) => {
-    const facts = await readHostFacts(hostFor(S, { configCommit: value }));
+    const facts = await openFacts(hostFor(S, { configCommit: value }));
     expect(facts.configCommit).toEqual({ ok: false });
   });
 
@@ -324,13 +337,13 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
       { commit: BASE, approver: null },
       { commit: null, approver: "bob" },
     ]) {
-      const facts = await readHostFacts(hostFor(S, { configCommit: value }));
+      const facts = await openFacts(hostFor(S, { configCommit: value }));
       expect(facts.configCommit).toEqual({ ok: true, value });
     }
   });
 
   it("a leap day is a day, and the instant is the one written, offset and fraction included", async () => {
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         reviews: [
           { ...good, submittedAt: "2024-02-29T10:00:00Z" },
@@ -349,7 +362,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
   it("a review dated on a day that does not exist does not move in the order: the list is no fact", async () => {
     // Rolled over, 31 February would land after the request for changes of
     // 29 February and stand as the latest review.
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         reviews: [
           {
@@ -366,7 +379,7 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
 
   it("a SHA-256 commit id is a commit id", async () => {
     const long = "c".repeat(64);
-    const facts = await readHostFacts(
+    const facts = await openFacts(
       hostFor(S, {
         pullRequest: pullRequestOf(S, { head: long }),
         reviews: [review("alice", "APPROVED", long)],
@@ -374,5 +387,144 @@ describe("readHostFacts: a value that is not of the type gives no fact", () => {
     );
     expect(facts.pullRequest.ok).toBe(true);
     expect(facts.reviews.ok).toBe(true);
+  });
+});
+
+describe("readHostFacts: the updates of the target branch", () => {
+  const made = moved(NO_COMMIT, BASE, "09:00", "branch_creation");
+  const push = moved(BASE, HEAD, "09:30");
+  const merge = moved(HEAD, BASE, "10:40", "pr_merge");
+  const facts = (value: unknown) =>
+    readHostFacts(hostFor(S, { targetRefUpdates: value }), "merged");
+
+  it("after the merge the host is asked for them once, last", async () => {
+    const host = hostFor(S);
+    await readHostFacts(host, "merged");
+    expect(host.calls).toEqual([
+      "pullRequest",
+      "reviews",
+      "reviewEnforcement specs/",
+      "reviewEnforcement .spec-gate/",
+      "lastConfigCommit",
+      "targetRefUpdates",
+    ]);
+  });
+
+  it("in the open mode the host is not asked, and the fact is null whatever the host would say", async () => {
+    const host = hostFor(S, { targetRefUpdates: boom });
+    expect((await openFacts(host)).targetRefUpdates).toBeNull();
+    expect(host.calls).not.toContain("targetRefUpdates");
+  });
+
+  it("hands the list on in the order of the host, each update with its instant and only the fields of the type", async () => {
+    const read = await facts([
+      { ...merge, actor: "dev", ref: "refs/heads/main" },
+      { ...push, at: "2024-05-01T11:30:00.250+02:00" },
+      made,
+    ]);
+    expect(read.targetRefUpdates).toEqual({
+      ok: true,
+      value: [
+        { ...merge, instant: Date.UTC(2024, 4, 1, 10, 40) },
+        {
+          ...push,
+          at: "2024-05-01T11:30:00.250+02:00",
+          instant: Date.UTC(2024, 4, 1, 9, 30, 0, 250),
+        },
+        { ...made, instant: Date.UTC(2024, 4, 1, 9, 0) },
+      ],
+    });
+  });
+
+  it("an empty list is a fact, and so are two updates of one instant and ids of 64 digits", async () => {
+    expect((await facts([])).targetRefUpdates).toEqual({ ok: true, value: [] });
+    const long = "c".repeat(64);
+    const read = await facts([
+      moved(long, long, "09:00"),
+      moved("0".repeat(64), long, "09:00", "branch_creation"),
+    ]);
+    expect(read.targetRefUpdates?.ok).toBe(true);
+  });
+
+  it.each(REF_UPDATE_KINDS.map((kind) => [kind] as const))(
+    "the kind %s is a kind",
+    async (kind) => {
+      const read = await facts([moved(BASE, HEAD, "09:30", kind)]);
+      expect(read.targetRefUpdates).toMatchObject({
+        ok: true,
+        value: [{ kind }],
+      });
+    },
+  );
+
+  it("a method that fails gives no fact, leaves the other facts and keeps nothing of what was thrown", async () => {
+    const read = await facts(boom);
+    expect(read.targetRefUpdates).toEqual({ ok: false });
+    expect(read.pullRequest.ok).toBe(true);
+    expect(read.reviews.ok).toBe(true);
+    expect(JSON.stringify(read)).not.toContain("SECRET");
+  });
+
+  it("a method that is missing gives no fact", async () => {
+    const host = {
+      ...hostFor(S),
+      targetRefUpdates: undefined,
+    } as unknown as HostAdapter;
+    expect((await readHostFacts(host, "merged")).targetRefUpdates).toEqual({
+      ok: false,
+    });
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "push"],
+    ["an object that carries a list", { 0: push, length: 1 }],
+    ["an entry that is null", [push, null]],
+    ["an entry that is a string", [push, "push"]],
+    [
+      "an entry that is an array carrying the fields",
+      [Object.assign([], push)],
+    ],
+    ["fields that are inherited, not own", [Object.create(push) as unknown]],
+    ["no before", [{ ...push, before: undefined }]],
+    ["a before that is null", [{ ...push, before: null }]],
+    ["a short before", [{ ...push, before: BASE.slice(0, 12) }]],
+    ["an upper-case before", [{ ...push, before: BASE.toUpperCase() }]],
+    ["no after", [{ ...push, after: undefined }]],
+    ["a short after", [{ ...push, after: HEAD.slice(0, 7) }]],
+    ["a branch name as after", [{ ...push, after: "main" }]],
+    ["no time", [{ ...push, at: undefined }]],
+    ["a time as number", [{ ...push, at: 1714555800000 }]],
+    ["a time without a zone", [{ ...push, at: "2024-05-01T09:30:00" }]],
+    ["31 February", [{ ...push, at: "2024-02-31T09:30:00Z" }]],
+    ["the hour 24", [{ ...push, at: "2024-05-01T24:00:00Z" }]],
+    ["no kind", [{ ...push, kind: undefined }]],
+    ["a kind the check does not know", [{ ...push, kind: "tag_creation" }]],
+    ["an upper-case kind", [{ ...push, kind: "PUSH" }]],
+    ["a kind from the prototype", [{ ...push, kind: "toString" }]],
+    ["a kind that is a list", [{ ...push, kind: ["push"] }]],
+    ["one bad entry after good ones", [merge, push, { ...made, kind: 1 }]],
+    ["an update that is newer than the one before it", [push, merge, made]],
+    [
+      "an update that is newer than the one before it by a millisecond",
+      [push, { ...made, at: "2024-05-01T09:30:00.001Z" }],
+    ],
+    ["the oldest update first", [made, push, merge]],
+  ])("no fact: %s", async (_what, value) => {
+    expect((await facts(value)).targetRefUpdates).toEqual({ ok: false });
+  });
+
+  it("a value whose fields throw when read gives no fact", async () => {
+    const trap = new Proxy(
+      {},
+      {
+        get: boom,
+        getOwnPropertyDescriptor: boom,
+        has: boom,
+        ownKeys: boom,
+      },
+    );
+    expect((await facts([trap])).targetRefUpdates).toEqual({ ok: false });
+    expect((await facts(trap)).targetRefUpdates).toEqual({ ok: false });
   });
 });

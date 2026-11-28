@@ -56,6 +56,9 @@ import {
   pullRequestOf,
   requestFor,
   review,
+  setStatus,
+  sneaky,
+  sneakyRecord,
   squashEdited,
   squashWithOwnSettings,
   stepsOf,
@@ -949,7 +952,15 @@ describe(
             "the head commit of the pull request is not in the repository; the check never fetches, so the job has to bring that commit in before it runs",
         });
       }
-      expect(failing(report)).toEqual([2, 3, 4, 7, 8]);
+      // An approval of a commit the repository does not have does not count
+      // for condition 1 either: what it was shown cannot be read.
+      expect(cond(report, 1)).toMatchObject({
+        ok: false,
+        code: "review-commit-unavailable",
+        message: `no approving review of the head commit counts: the commit ${m.head} of an approving review is not in the repository; the check never fetches`,
+      });
+      expect(cond(report, 3).message).toBe(cond(report, 1).message);
+      expect(failing(report)).toEqual([1, 2, 3, 4, 7, 8]);
     });
 
     it("an approval of an older commit with another digest: the mismatch names that commit", async () => {
@@ -1235,7 +1246,15 @@ describe("a shape git cannot tell", { timeout: 60_000 }, () => {
           "the repository is shallow: its history ends at a boundary, where a commit shows no parents and a merge base can be older than the true one. Nothing is measured in it; the job must check out the full history",
       });
     }
-    expect(failing(report)).toEqual([2, 3, 4, 7, 8]);
+    // Whether an approval counts is read from the same history.
+    for (const condition of [1, 3] as const) {
+      expect(cond(report, condition)).toMatchObject({
+        ok: false,
+        code: "shallow-repository",
+        message: `no approving review of the head commit counts: ${cond(report, 2).message}`,
+      });
+    }
+    expect(failing(report)).toEqual([1, 2, 3, 4, 7, 8]);
     expect(report.merge).toBeNull();
     expect(report.approved).toBe(false);
     expect(seam.repoChecks).toEqual([]);
@@ -1275,10 +1294,10 @@ describe("a shape git cannot tell", { timeout: 60_000 }, () => {
       dir: clone,
       spec: path.join(clone, SPEC_REL),
     });
-    for (const condition of [2, 4, 7, 8] as const) {
+    for (const condition of [1, 2, 3, 4, 7, 8] as const) {
       expect(cond(report, condition).code).toBe("shallow-repository");
     }
-    expect(failing(report)).toEqual([2, 4, 7, 8]);
+    expect(failing(report)).toEqual([1, 2, 3, 4, 7, 8]);
     // Nothing is derived in a shallow history, although it could be here.
     expect(report.merge).toBeNull();
     expect(report.approved).toBe(false);
@@ -1854,19 +1873,6 @@ describe(
       expect(failing(report)).toEqual([3]);
     });
 
-    /** Writes the spec of `dir` with its status set to `status`, the rest as it is. */
-    function setStatus(dir: string, status: "draft" | "proposed"): void {
-      const file = path.join(dir, SPEC_REL, "spec.md");
-      const text = fs.readFileSync(file, "utf8");
-      if (!/^status: (draft|proposed)$/m.test(text)) {
-        throw new Error("the spec has no status line");
-      }
-      fs.writeFileSync(
-        file,
-        text.replace(/^status: (draft|proposed)$/m, `status: ${status}`),
-      );
-    }
-
     it("an unrelated pull request merged by a merge commit while the default branch holds the spec as a draft, proposed again by a later push: the spec is a draft at both ends of its step, spec-not-in-merge", async () => {
       // The spec lands proposed with no approval of its own.
       const first = await land(await build(), "squash");
@@ -2058,63 +2064,32 @@ describe(
       ["squash", "merge-commit"],
       ["squash", "fast-forward"],
     ] as const)(
-      "a decided boundary: the approval was given before the default branch moved to a draft under the pull request (merged by %s, the draft by %s): approved",
+      "the approval was given before the default branch moved to a draft under the pull request (merged by %s, the draft by %s): approved-before-base-move, not approved",
       async (how, mid) => {
-        // The spec lands proposed with no approval of its own.
-        const first = await land(await build(), "squash");
-        // One branch, two commits: back to draft, then the proposed text
-        // again and a typo fix. The approver is shown README.md alone.
-        await first.repo.checkout("sneaky", first.landed);
-        setStatus(first.dir, "draft");
-        const drafting = await first.repo.commit({}, "back to draft");
-        setStatus(first.dir, "proposed");
-        const head = await first.repo.commit({ "README.md": "two\n" }, "typo");
-        expect(
-          await git(first.dir, [
-            "diff",
-            "--name-only",
-            `${first.landed}...${head}`,
-          ]),
-        ).toBe("README.md");
-        // The first commit alone reaches the default branch.
-        await first.repo.checkout("main");
-        if (mid === "fast-forward") {
-          await first.repo.sh("merge", "-q", "--ff-only", drafting);
-        } else {
-          await first.repo.sh(
-            "merge",
-            "-q",
-            "--no-ff",
-            "-m",
-            "draft",
-            drafting,
-          );
-        }
-        let merge: string;
-        if (how === "squash") {
-          await first.repo.sh("merge", "-q", "--squash", "sneaky");
-          merge = await first.repo.commit({}, "squash sneaky");
-        } else {
-          await first.repo.sh(
-            "merge",
-            "-q",
-            "--no-ff",
-            "-m",
-            "merge",
-            "sneaky",
-          );
-          merge = await first.repo.head();
-        }
-        await first.repo.setRef(REMOTE_MAIN, merge);
-        const report = await checkLanded(
-          { ...first, head, tip: first.landed, merge, landed: merge },
-          { reviews: [review("alice", "APPROVED", head)] },
-        );
+        // The spec lands proposed with no approval of its own. One branch,
+        // two commits: back to draft, then the proposed text again and a
+        // typo fix. The approver is shown README.md alone. Then the first
+        // commit alone reaches the default branch, and the pull request is
+        // merged (`sneaky`).
+        const m = await sneaky(how, mid);
         // After the base moved, git shows what a propose-only pull request
-        // over a draft shows. Telling the two apart needs a fact of the
-        // host about when the review was given.
-        expect(codes(report)).toEqual(ALL_OK);
-        expect(report.approved).toBe(true);
+        // over a draft shows: every state the binding reads is the same.
+        // The host's record of the target branch tells the two apart: the
+        // review was given while the branch still held the proposed spec.
+        const report = await checkLanded(m, {
+          reviews: [review("alice", "APPROVED", m.head)],
+          targetRefUpdates: sneakyRecord(m),
+        });
+        const message = `no approving review of the head commit counts: the approval of the commit ${m.head} by alice does not count: when it was submitted the target branch pointed to ${m.held}, and at the merge base ${m.held} of the two the spec already was in the state judged at the tip (proposed-tip: proposed, with the digest at the tip). The pull request as the host then showed it did not bring this spec, and a later move of the target branch does not make the approval one of this spec`;
+        for (const condition of [1, 2, 3] as const) {
+          expect(cond(report, condition)).toMatchObject({
+            ok: false,
+            code: "approved-before-base-move",
+            message,
+          });
+        }
+        expect(failing(report)).toEqual([1, 2, 3]);
+        expect(report.approved).toBe(false);
       },
     );
 
@@ -2141,7 +2116,10 @@ describe(
     });
 
     it("a merge commit whose head shares no history with its first parent: git-failed for condition 3, and conditions 2, 7 and 8 keep their range", async () => {
-      seam.mergeBases = () => [];
+      // The merge base with the first parent alone: the one with the commit
+      // the target branch pointed to at the review is read as it is.
+      const first = (await parentsOf(MERGE, MERGE.merge))[0]!;
+      seam.mergeBases = (_a, b) => (b === first ? [] : undefined);
       const report = await checkLanded(MERGE);
       expect(cond(report, 3)).toMatchObject({
         ok: false,
@@ -2154,7 +2132,9 @@ describe(
     });
 
     it("a read of the merge bases that fails: git-failed for condition 3, never a pass", async () => {
-      seam.mergeBases = () => {
+      const first = (await parentsOf(MERGE, MERGE.merge))[0]!;
+      seam.mergeBases = (_a, b) => {
+        if (b !== first) return undefined;
         throw new LintGitError(
           "git-failed",
           "git could not find the merge bases",
@@ -2173,7 +2153,12 @@ describe(
       };
       const report = await checkLanded(MERGE);
       expect(report.approved).toBe(true);
-      expect(asked).toEqual([[MERGE.head, report.merge!.first_parent]]);
+      // Before it, the one read for the order of the review: the head and
+      // the commit the target branch pointed to when the review was given.
+      expect(asked).toEqual([
+        [MERGE.head, MERGE.c1],
+        [MERGE.head, report.merge!.first_parent],
+      ]);
     });
 
     it("the pull request that brought the spec passes, for each way it was merged", async () => {

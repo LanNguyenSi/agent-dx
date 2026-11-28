@@ -369,6 +369,7 @@ describe("createGitHubHost: what a request carries", () => {
       "pullRequest",
       "reviewEnforcement",
       "reviews",
+      "targetRefUpdates",
     ]);
     for (const method of Object.values(host)) {
       expect(String(method)).not.toContain(TOKEN);

@@ -37,6 +37,7 @@ import {
 } from "./approve/helpers.js";
 import { runBounded, type Run } from "./canonical/helpers.js";
 import {
+  activityJson,
   P,
   PROTECTION_PATH,
   PULL,
@@ -1179,6 +1180,11 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     });
     stub.on(`${P}/pulls/3/reviews`, {
       json: [reviewJson("bob", "APPROVED", sha("d"), 1)],
+    });
+    // The record of the target branch, which the check after the merge
+    // reads: created at `c1` an hour before the review of `alice`.
+    stub.on(`${P}/activity`, {
+      json: [activityJson(sha("0"), s.c1, "09:00:00", "branch_creation")],
     });
   }
 

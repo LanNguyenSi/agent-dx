@@ -15,6 +15,7 @@ import {
   GITHUB_MAX_PAGES,
   GITHUB_PAGE_SIZE,
   GITHUB_TIMEOUT_MS,
+  REF_UPDATE_KINDS,
   REVIEW_STATES,
 } from "../../src/host/index.js";
 
@@ -71,6 +72,7 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "`/commits?sha={branch}&path=.spec-gate&per_page=1`",
       "`/commits/{sha}/pulls`",
       "`/actions/runs/{id}`",
+      "`/activity?ref=refs/heads/{branch}`",
     ]) {
       expect(section, request).toContain(request);
     }
@@ -80,6 +82,7 @@ describe('docs/approve.md, "GitHub adapter"', () => {
     );
     expect([...new Set(asked)].sort()).toEqual([
       "/actions/runs/",
+      "/activity",
       "/branches/",
       "/commits",
       "/commits/",
@@ -127,6 +130,35 @@ describe('docs/approve.md, "GitHub adapter"', () => {
     }
   });
 
+  it("describes the record of the target branch: its kinds, its fields and how its pages are read", () => {
+    for (const kind of REF_UPDATE_KINDS) {
+      expect(section, kind).toContain(`\`${kind}\``);
+    }
+    for (const phrase of [
+      "`before` is `before`, `after` is `after`, `at` is `timestamp` and `kind` is `activity_type`",
+      "An entry throws when its `ref` is not the ref that was asked for",
+      "the all-zero id of a created or deleted branch is one",
+      "An entry that cannot be read is never dropped",
+      "The `actor` is not read",
+      "the approval check refuses a list that is not the newest first",
+      "The record of the target branch is paged by cursor, not by page number",
+      "the cursor is the only thing taken from it, in the form of a cursor alone: letters, digits, `-`, `_` and `=`",
+      "A link with no cursor, with two, or with one of another form is an error",
+      "The next page is asked for at the adapter's own path with that cursor",
+      "This list may end before the host's record does",
+      `The cap of ${GITHUB_MAX_PAGES} pages holds for it too, and at the cap the adapter hands on the pages it read instead of an error`,
+      "a full page without a next link ends the list as well, whether or not the host has more",
+      "Both cut the record at its old end only",
+      "A review older than every entry that was read is `review-order-unknown`",
+      "A request that fails, on whichever page, and a next link that fails its checks are still errors",
+      "the commits of the target branch, and after the merge the record of its updates",
+      "The list of activities stands under the same permission as the commits",
+      "(for the record of the target branch, into `review-order-unknown`)",
+    ]) {
+      expect(section, phrase).toContain(phrase);
+    }
+  });
+
   it("names the permissions and what a workflow token cannot read", () => {
     for (const phrase of [
       "`pull-requests: read`",
@@ -149,6 +181,7 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "List commits",
       "List pull requests associated with a commit",
       "Get a workflow run",
+      "List repository activities",
       "Using pagination in the REST API",
       "Rate limits for the REST API",
       "Troubleshooting the REST API",
@@ -292,6 +325,8 @@ describe("the conjunct list (conjunct-mutants.ts)", () => {
       "narrows the type; the list of pull requests passes no mapped status and throws past the cap (C-MRG-10)",
     "if (!isRecord(entry)) {":
       "the condition of C-MRG-09, whose change edits the line it guards",
+    "if (!isRecord(update)) {":
+      "the condition of C-ACT-08, whose change edits the line it guards",
     "for (;;) {":
       "a loop without a condition; where it ends is decided by the line that reads the end of the body (C-BOD-13)",
     "owner === undefined ||":
@@ -431,7 +466,10 @@ describe("the conjunct list (conjunct-mutants.ts)", () => {
   const SELECTORS = [
     "get",
     "list",
+    "cursorList",
     "hasNext",
+    "nextLink",
+    "nextCursor",
     "bodyOf",
     "nextTarget",
     "rulesetEvidence",
@@ -453,6 +491,14 @@ describe("the conjunct list (conjunct-mutants.ts)", () => {
     "holdsText(json) in: if (holdsText(json, token)) {": {
       id: "C-TXT-14",
       why: "the parsed body is the one value in reach; the rows of holdsText search bodies of every shape",
+    },
+    "nextLink(link) in: const url = nextLink(link, path);": {
+      id: "C-NXT-18",
+      why: "the header is handed on as it came in; nextLink reads it on its first line, where C-NXT-18 puts another one in its place",
+    },
+    "nextLink(path) in: const url = nextLink(link, path);": {
+      id: "C-LST-13",
+      why: "the path is handed on as it came in; C-LST-13 puts another one in its place where hasNext is called",
     },
   };
 

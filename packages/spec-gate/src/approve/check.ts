@@ -18,7 +18,10 @@
  * the default branch, the approval is looked for on the head commit the
  * host reports, and what the pull request changed is measured over the
  * ranges `landingOf` derives from its merge commit, never from a base
- * commit.
+ * commit. An approval counts there only when the pull request, as the host
+ * showed it when the review was submitted, already brought the spec
+ * (`orderProblem`); that is read from the host's record of the updates of
+ * the target branch, and an order that is not known is never a pass.
  *
  * A condition that could not be evaluated does not hold. A host method that
  * throws or returns something else than its type is `host-failed`, a git
@@ -57,8 +60,19 @@ import {
   repoPathOf,
   specPathIn,
 } from "../state/git.js";
-import { arrives, standingOf } from "./binding.js";
-import { readHostFacts, type Fact, type HostFacts } from "./facts.js";
+import {
+  REVIEW_ORDER_MARGIN_SECONDS,
+  arrives,
+  standingOf,
+  targetAt,
+  type TargetUnknown,
+} from "./binding.js";
+import {
+  readHostFacts,
+  type Fact,
+  type HostFacts,
+  type TimedReview,
+} from "./facts.js";
 import { landingOf, type Landing, type LandingResult } from "./landing.js";
 import {
   isShallow,
@@ -68,7 +82,7 @@ import {
   specDirMatchesCommit,
   specStateAt,
 } from "./git.js";
-import { allowlisted, sameAccount } from "./logins.js";
+import { accountKey, allowlisted, sameAccount } from "./logins.js";
 import { standingApprovals, type StandingApproval } from "./reviews.js";
 import {
   APPROVE_FORMAT,
@@ -155,6 +169,23 @@ interface Subject {
   approvedHead: string | null;
   /** The approvals that stand on `approvedHead`. */
   atHead: StandingApproval[];
+  /**
+   * After the merge: every approval of `atHead` with the reason it does not
+   * count, `null` for one that counts (see `orderProblem`). Empty in the
+   * open mode, which asks no such question.
+   */
+  order: OrderVerdict[];
+  /**
+   * The approvals conditions 1, 2 and 3 count: `atHead` in the open mode,
+   * the approvals of `order` without a problem in the merged mode.
+   */
+  counted: StandingApproval[];
+}
+
+/** One approval of the head commit, and why it does not count after the merge. */
+interface OrderVerdict {
+  approval: StandingApproval;
+  problem: Failure | null;
 }
 
 /** The ranges the conditions measure, each as the git inputs of a rule, or why there is none. */
@@ -220,7 +251,32 @@ const compareText = (a: string, b: string): number =>
 const whereOf = (s: Subject): string =>
   s.mode === "merged" ? "the tip of the default branch" : "the head commit";
 
-/** 1: an approving review stands on the head. */
+/**
+ * The failure of a condition for which no approval of the head commit
+ * counts: the code of the first approval in the order of the report, and
+ * the reason of every one.
+ */
+function noneCounts(s: Subject): Failure {
+  const problems = s.order.flatMap((verdict) =>
+    verdict.problem === null ? [] : [verdict.problem],
+  );
+  return fails(
+    problems[0]!.code,
+    `no approving review of the head commit counts: ${problems.map((problem) => problem.message).join("; ")}`,
+  );
+}
+
+/** The approvals of the head commit that do not count beside one that does, for a message. */
+function leftOut(s: Subject): string {
+  const out = s.order.filter((verdict) => verdict.problem !== null);
+  if (out.length === 0) return "";
+  return `; ${count(out.length, "more does", "more do")} not count: ${out.map((verdict) => `${verdict.approval.login} (${verdict.problem!.code})`).join(", ")}`;
+}
+
+/**
+ * 1: an approving review stands on the head. After the merge it must be
+ * one that counts (see `orderProblem`).
+ */
 function approvalAtHead(s: Subject): Outcome {
   if (!s.facts.pullRequest.ok) return HOST_FAILED("the pull request");
   if (!s.standing.ok) return HOST_FAILED("the reviews");
@@ -246,8 +302,9 @@ function approvalAtHead(s: Subject): Outcome {
       `${count(s.standing.value.length, "approving review stands", "approving reviews stand")}, none on the head commit; a review of an older commit does not count`,
     );
   }
+  if (s.counted.length === 0) return noneCounts(s);
   return holds(
-    `${count(s.atHead.length, "approving review stands", "approving reviews stand")} on the head commit`,
+    `${count(s.counted.length, "approving review stands", "approving reviews stand")} on the head commit${leftOut(s)}`,
   );
 }
 
@@ -317,7 +374,11 @@ function approverAllowed(s: Subject): Outcome {
       "no approving review stands on the head commit, so there is no approver to check",
     );
   }
-  const verdicts = s.atHead.map((approval) => ({
+  // After the merge an approver is an account whose approval counts: an
+  // allowed account whose approval does not count and another account
+  // whose approval counts are not one allowed approval between them.
+  if (s.counted.length === 0) return noneCounts(s);
+  const verdicts = s.counted.map((approval) => ({
     login: approval.login,
     problem: approverProblem(approval.login, config, pullRequest),
   }));
@@ -339,7 +400,11 @@ function approverAllowed(s: Subject): Outcome {
  */
 function digestUnchanged(s: Subject, headDigest: string | null): Outcome {
   if (!s.standing.ok) return HOST_FAILED("the reviews");
-  const subjects = s.atHead.length > 0 ? s.atHead : s.standing.value;
+  // The reviews considered are the approvals of the head commit that count.
+  // Only when no approval stands on the head at all are the approvals of
+  // other commits compared instead, for the reader of a failing report.
+  if (s.atHead.length > 0 && s.counted.length === 0) return noneCounts(s);
+  const subjects = s.counted.length > 0 ? s.counted : s.standing.value;
   if (subjects.length === 0) {
     return fails(
       "no-approval",
@@ -424,9 +489,10 @@ function digestUnchanged(s: Subject, headDigest: string | null): Outcome {
  * - on the default branch: over some measured first-parent step, each asked
  *   on its own.
  *
- * What this does not say: that the approver was shown the change. An
- * approval given before the default branch moved under the pull request
- * counts like any other; the check reads no fact about that order.
+ * What this does not say: that the approver was shown the change. The
+ * states at these commits are the same for an approval given before the
+ * default branch moved under the pull request; `orderProblem` asks for that
+ * order, per approval, before an approval is counted at all.
  */
 function bindingProblem(
   s: Subject,
@@ -473,6 +539,160 @@ function bindingProblem(
     );
   }
   return null;
+}
+
+/** What a record that does not name the target of a review lacks, for a message. */
+const TARGET_UNKNOWN_WHY: Record<TargetUnknown, string> = {
+  "within-margin": `an update of the target branch lies in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it, and which of the two came first is not told`,
+  "not-covered":
+    "the host's record of the target branch holds no update older than the review, so it does not reach back to it",
+  gap: "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended",
+};
+
+/**
+ * When the review that makes `approval` stand was submitted: the latest
+ * approving review of that account. An approval stands as the account's
+ * latest decisive review, so no later approval of another commit exists; an
+ * earlier approval does not say when the standing one was given, and a
+ * comment is no approval. Without such a review the time is before every
+ * record.
+ */
+function approvedAt(
+  reviews: readonly TimedReview[],
+  approval: StandingApproval,
+): number {
+  const account = accountKey(approval.login);
+  return reviews
+    .filter(
+      (review) =>
+        review.state === "APPROVED" && accountKey(review.login) === account,
+    )
+    .reduce((latest, review) => Math.max(latest, review.at), -Infinity);
+}
+
+/**
+ * Why an approval of the head commit does not count after the merge, or
+ * `null` when it counts.
+ *
+ * The claim: after the merge an approval counts for conditions 1, 2 and 3
+ * only when, at the moment it was submitted, the pull request as the host
+ * then showed it already brought the spec. With D the commit the target
+ * branch pointed to at the time of the review, by the host's own record of
+ * the updates of that branch (`targetAt` in `binding.ts`), the spec must
+ * not be in the state judged at the tip (`proposed-tip`) at the one merge
+ * base of the approved head and D: a pull request shows its change from
+ * that merge base.
+ *
+ * | D known | merge bases of the head and D | the spec there    | the approval                         |
+ * |---------|-------------------------------|-------------------|--------------------------------------|
+ * | yes     | one                           | not `proposed-tip` | counts                               |
+ * | yes     | one                           | `proposed-tip`     | `approved-before-base-move`          |
+ * | yes     | none, several                 |                   | `git-failed`, `ambiguous-merge-base` |
+ * | no      |                               |                   | `review-order-unknown`               |
+ *
+ * D is not known when the host did not report the record, when the record
+ * does not say it (no update older than the review, an update in the second
+ * of the review or in the margin before it, a gap at the review), and when
+ * the commit it names is not in the repository or not in the history of the
+ * default ref, as after a forced move of the branch. Two more cases leave
+ * nothing to read a merge base from and keep their own codes: a history
+ * that cannot be relied on, and an approved commit that is not in the
+ * repository. None of these is ever a pass.
+ */
+function orderProblem(
+  repo: string,
+  specPath: string,
+  facts: HostFacts,
+  history: Failure | null,
+  defaultCommit: string,
+  tipDigest: string | null,
+  approval: StandingApproval,
+): Failure | null {
+  const subject = `the approval of the commit ${approval.commit} by ${approval.login} does not count`;
+  if (history !== null) return history;
+  if (!isCommit(repo, approval.commit)) {
+    return fails(
+      "review-commit-unavailable",
+      `the commit ${approval.commit} of an approving review is not in the repository; the check never fetches`,
+    );
+  }
+  const unknown = (why: string): Failure =>
+    fails(
+      "review-order-unknown",
+      `${subject}: the commit the target branch pointed to when it was submitted is not known (${why}). An approval whose place in the order of the target branch is unknown is never taken for one of a pull request that showed the spec`,
+    );
+  const updates = facts.targetRefUpdates;
+  if (updates === null || !updates.ok || !facts.reviews.ok) {
+    return unknown(
+      "the host adapter did not report the updates of the target branch",
+    );
+  }
+  const target = targetAt(
+    updates.value,
+    approvedAt(facts.reviews.value, approval),
+  );
+  if (!target.known) return unknown(TARGET_UNKNOWN_WHY[target.why]);
+  const pointed = target.commit;
+  if (!isCommit(repo, pointed)) {
+    return unknown(
+      `the commit ${pointed} the host's record names is not in the repository`,
+    );
+  }
+  if (!isAncestor(repo, pointed, defaultCommit)) {
+    return unknown(
+      `the commit ${pointed} the host's record names is not in the history of the default ref, as after a forced move of the branch`,
+    );
+  }
+  const bases = mergeBases(repo, approval.commit, pointed);
+  if (bases.length === 0) {
+    return fails(
+      "git-failed",
+      `${subject}: it shares no history with the commit ${pointed} the target branch pointed to when it was submitted; what the pull request showed then is not known`,
+    );
+  }
+  if (bases.length > 1) {
+    return fails(
+      "ambiguous-merge-base",
+      `${subject}: it has ${bases.length} merge bases with the commit ${pointed} the target branch pointed to when it was submitted; what the pull request showed then is not read from one of several`,
+    );
+  }
+  const base = bases[0]!;
+  const standing = standingOf(
+    specStateAt(repo, base, specPath),
+    specDigestAt(repo, base, specPath),
+    tipDigest,
+  );
+  if (standing !== "proposed-tip") return null;
+  return fails(
+    "approved-before-base-move",
+    `${subject}: when it was submitted the target branch pointed to ${pointed}, and at the merge base ${base} of the two the spec already was in the state judged at the tip (${standing}: proposed, with the digest at the tip). The pull request as the host then showed it did not bring this spec, and a later move of the target branch does not make the approval one of this spec`,
+  );
+}
+
+/**
+ * The verdict on every approval of the head commit after the merge. A git
+ * read that fails is `git-failed` for that approval, never a pass.
+ */
+function orderOf(
+  approvals: readonly StandingApproval[],
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  judge: (approval: StandingApproval) => Failure | null,
+): OrderVerdict[] {
+  return approvals.map((approval) => {
+    try {
+      return { approval, problem: judge(approval) };
+    } catch (err) {
+      if (!(err instanceof LintGitError)) throw err;
+      return {
+        approval,
+        problem: fails(
+          "git-failed",
+          `the approval of the commit ${approval.commit} by ${approval.login} does not count: the repository could not be read (${err.code}), and whether the pull request showed the spec when it was submitted is not verified`,
+        ),
+      };
+    }
+  });
 }
 
 /**
@@ -1086,7 +1306,7 @@ export async function checkApproval(
     return refuse("the default ref does not resolve to a commit");
   }
 
-  const facts = await readHostFacts(request.host);
+  const facts = await readHostFacts(request.host, mode);
   const pull = facts.pullRequest.ok ? facts.pullRequest.value : null;
   const history = historyProblem(git.repo);
   // In a history that cannot be relied on nothing is derived and nothing
@@ -1123,6 +1343,31 @@ export async function checkApproval(
   // After the merge the spec is judged where it landed, at the commit the
   // default ref names, wherever the checkout is.
   const at = mode === "merged" ? defaultCommit : git.head;
+  const state = specStateAt(git.repo, at, specPath);
+  const headDigest = specDigestAt(git.repo, at, specPath);
+  // After the merge an approval of the head commit counts only when the
+  // pull request showed the spec when it was given. The open mode asks no
+  // such question: every approval on the head counts there.
+  const order: OrderVerdict[] =
+    mode === "merged"
+      ? orderOf(atHead, (approval) =>
+          orderProblem(
+            git.repo,
+            specPath,
+            facts,
+            history,
+            defaultCommit,
+            headDigest,
+            approval,
+          ),
+        )
+      : [];
+  const counted =
+    mode === "merged"
+      ? order.flatMap((verdict) =>
+          verdict.problem === null ? [verdict.approval] : [],
+        )
+      : atHead;
   const subject: Subject = {
     request,
     dir,
@@ -1139,10 +1384,10 @@ export async function checkApproval(
     standing,
     approvedHead,
     atHead,
+    order,
+    counted,
   };
 
-  const state = specStateAt(git.repo, at, specPath);
-  const headDigest = specDigestAt(git.repo, at, specPath);
   const conditions: ConditionResult[] = [
     result(
       1,

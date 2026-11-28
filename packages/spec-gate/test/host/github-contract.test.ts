@@ -10,10 +10,14 @@ import {
   cond,
   failing as failingConditions,
   keep,
+  keepLanded,
   requestFor,
+  sneaky,
+  type Landed,
   type Scenario,
 } from "../approve/helpers.js";
 import {
+  activityJson,
   expectClean,
   hostAt,
   P,
@@ -107,6 +111,8 @@ describe("checkApproval on the GitHub adapter", { timeout: 60_000 }, () => {
     expect(stub.hitsOf(PULL_PATH)).toHaveLength(1);
     expect(stub.hitsOf(RULES_PATH)).toHaveLength(1);
     expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
+    // The record of the target branch is not asked for before the merge.
+    expect(stub.hitsOf(`${P}/activity`)).toEqual([]);
   });
 
   it("not approved: a request for changes on a later page takes the approval away", async () => {
@@ -161,3 +167,150 @@ describe("checkApproval on the GitHub adapter", { timeout: 60_000 }, () => {
     expect(JSON.stringify(report)).not.toContain("boom");
   });
 });
+
+describe(
+  "checkApproval after the merge on the GitHub adapter",
+  { timeout: 120_000 },
+  () => {
+    const ACTIVITY = `${P}/activity`;
+    /**
+     * A pull request whose approver was shown no change of the spec when
+     * the default branch still held it as proposed, squashed after the
+     * back-to-draft commit reached the default branch (`sneaky`).
+     */
+    let M: Landed & { held: string; drafted: string; pre: string };
+
+    beforeAll(async () => {
+      const m = await sneaky("squash", "fast-forward");
+      M = { ...keepLanded(m), held: m.held, drafted: m.drafted, pre: m.pre };
+    }, 60_000);
+
+    /**
+     * The host for the merged pull request: an approval by `alice` on its
+     * head at `minute` past 10, and the record of `main`: created at the
+     * proposed spec at 09:00, moved to the draft at 10:20, merged at 10:40.
+     */
+    function serve(minute: number): void {
+      stub.reset();
+      stub.on(PULL_PATH, {
+        json: pullJson({
+          state: "closed",
+          merged: true,
+          merged_at: "2024-05-01T10:40:01Z",
+          merge_commit_sha: M.merge,
+          head: {
+            ref: "sneaky",
+            sha: M.head,
+            repo: { full_name: "dev/widgets" },
+          },
+          base: { ref: "main", sha: M.held, repo: { full_name: REPOSITORY } },
+        }),
+      });
+      stub.on(REVIEWS_PATH, {
+        json: [reviewJson("alice", "APPROVED", M.head, minute)],
+      });
+      stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
+      stub.on(`${P}/commits`, { json: [{ sha: M.c1 }] });
+      stub.on(`${P}/commits/${M.c1}/pulls`, {
+        json: [
+          {
+            number: 3,
+            merged_at: "2024-05-01T08:00:00Z",
+            merge_commit_sha: M.c1,
+            head: { ref: "settings", sha: sha("d") },
+            base: { ref: "main", repo: { full_name: REPOSITORY } },
+          },
+        ],
+      });
+      stub.on(`${P}/pulls/3/reviews`, {
+        json: [
+          reviewJson("bob", "APPROVED", sha("d"), 1, {
+            submitted_at: "2024-05-01T07:00:00Z",
+          }),
+        ],
+      });
+      stub.on(ACTIVITY, {
+        json: [
+          activityJson(M.pre, M.merge, "10:40:00", "pr_merge"),
+          activityJson(M.held, M.drafted, "10:20:00"),
+          activityJson(sha("0"), M.held, "09:00:00", "branch_creation"),
+        ],
+      });
+    }
+
+    async function checkMerged(): Promise<ApproveReport> {
+      const result = await checkApproval(
+        requestFor(M, hostAt(stub), { merged: true }),
+      );
+      if (result.kind !== "report") {
+        throw new Error(`the check refused: ${result.message}`);
+      }
+      expectClean(result.report);
+      return result.report;
+    }
+
+    it("approved: the review was submitted after the default branch moved to the draft, by the record the adapter reads", async () => {
+      serve(25);
+      const report = await checkMerged();
+      expect(codes(report)).toEqual(Array(8).fill("ok"));
+      expect(report.approved).toBe(true);
+      // The record is asked for once, for the branch the pull request
+      // targets, after every other fact.
+      expect(stub.hitsOf(ACTIVITY).map((hit) => hit.url)).toEqual([
+        `${ACTIVITY}?ref=refs%2Fheads%2Fmain&per_page=100`,
+      ]);
+      expect(stub.hits.at(-1)!.path).toBe(ACTIVITY);
+      expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
+    });
+
+    it("not approved: the same merge, the review submitted while the default branch still held the proposed spec", async () => {
+      serve(0);
+      const report = await checkMerged();
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "approved-before-base-move",
+        });
+      }
+      expect(cond(report, 1).message).toContain(
+        `when it was submitted the target branch pointed to ${M.held}`,
+      );
+      expect(failingConditions(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+    });
+
+    it("not approved: a token that may not read the record, and nothing the host said reaches the report", async () => {
+      serve(25);
+      stub.on(ACTIVITY, {
+        status: 403,
+        json: { message: "Resource not accessible by integration: boom" },
+      });
+      const report = await checkMerged();
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "review-order-unknown",
+        });
+      }
+      expect(failingConditions(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+      expect(JSON.stringify(report)).not.toContain("boom");
+    });
+
+    it("not approved: a record the adapter cannot type, here an activity of another branch", async () => {
+      serve(25);
+      stub.on(ACTIVITY, {
+        json: [
+          activityJson(M.pre, M.merge, "10:40:00", "pr_merge"),
+          activityJson(M.held, M.drafted, "10:20:00", "push", {
+            ref: "refs/heads/other",
+          }),
+          activityJson(sha("0"), M.held, "09:00:00", "branch_creation"),
+        ],
+      });
+      const report = await checkMerged();
+      expect(cond(report, 1).code).toBe("review-order-unknown");
+      expect(report.approved).toBe(false);
+    });
+  },
+);

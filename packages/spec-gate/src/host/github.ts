@@ -19,6 +19,7 @@ import type { TimedReview } from "../approve/facts.js";
 import { isLogin } from "../approve/logins.js";
 import { standingApprovals } from "../approve/reviews.js";
 import {
+  REF_UPDATE_KINDS,
   REVIEW_PATHS,
   REVIEW_STATES,
   type CiRunStatus,
@@ -26,7 +27,9 @@ import {
   type HostAdapter,
   type HostConfigCommit,
   type HostPullRequest,
+  type HostRefUpdate,
   type HostReview,
+  type RefUpdateKind,
   type ReviewPath,
   type ReviewState,
 } from "./types.js";
@@ -81,6 +84,8 @@ const LINK_ENTRY_RE =
   /\s*<([^<>]*)>((?:\s*;\s*[A-Za-z*]+\s*=\s*(?:"[^"]*"|[^",;\s]+))*)\s*(?:,|$)/y;
 /** How a `Link` header names a repository by its numeric id. */
 const REPOSITORY_ID_PATH_RE = /^\/repositories\/[1-9][0-9]*$/;
+/** The cursor a next link carries in `after`, for a list without page numbers. */
+const CURSOR_RE = /^[A-Za-z0-9_=-]+$/;
 /** One parameter of a `Link` entry: its name and its value, quoted or bare. */
 const LINK_PARAM_RE = /;\s*([A-Za-z*]+)\s*=\s*(?:"([^"]*)"|([^",;\s]+))/g;
 
@@ -412,13 +417,14 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
   }
 
   /**
-   * Whether the `Link` header of page `page` of `path` names a next page.
-   * The link must stay on the API origin, name the same list (by the
-   * repository's name or by its numeric id) and name page `page + 1`.
+   * The address the `Link` header of a page of the list at `path` names as
+   * the next page, or `null` without such a link. The link must stay on the
+   * API origin and name the same list (by the repository's name or by its
+   * numeric id).
    */
-  function hasNext(link: string | null, path: string, page: number): boolean {
+  function nextLink(link: string | null, path: string): URL | null {
     const target = nextTarget(link);
-    if (target === null) return false;
+    if (target === null) return null;
     let url: URL | undefined;
     try {
       if (target !== undefined) url = new URL(target);
@@ -448,11 +454,38 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
     if (!sameList) {
       throw failure(path, 200, "next link names another path");
     }
+    return url;
+  }
+
+  /**
+   * Whether the `Link` header of page `page` of `path` names a next page,
+   * which must be page `page + 1` of the same list (see `nextLink`).
+   */
+  function hasNext(link: string | null, path: string, page: number): boolean {
+    const url = nextLink(link, path);
+    if (url === null) return false;
     const pages = url.searchParams.getAll("page");
     if (pages.length !== 1 || pages[0] !== String(page + 1)) {
       throw failure(path, 200, "next link names another page");
     }
     return true;
+  }
+
+  /**
+   * The cursor of the page after the one whose `Link` header is `link`, for
+   * a list that hands on a cursor instead of a page number; `null` without
+   * a next link. The link is checked as every next link is (`nextLink`).
+   * Only the cursor is taken from it, and only in the form of a cursor: the
+   * page itself is asked for at the adapter's own path.
+   */
+  function nextCursor(link: string | null, path: string): string | null {
+    const next = nextLink(link, path);
+    if (next === null) return null;
+    const cursors = next.searchParams.getAll("after");
+    if (cursors.length !== 1 || !CURSOR_RE.test(cursors[0]!)) {
+      throw failure(path, 200, "next link names no cursor");
+    }
+    return cursors[0]!;
   }
 
   /**
@@ -485,6 +518,32 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
         if (pastCap === "report") return { ok: false, status: null };
         throw failure(path, 200, "more pages than the page cap");
       }
+    }
+  }
+
+  /**
+   * The entries of the list at `path` with `query`, for a list the host
+   * pages by cursor and gives with the newest entry first: page after page
+   * in the order of the host, from the first entry on with none left out.
+   * A page is the last one when it has no next link. The list may end
+   * before the host's does, in two cases, and what was read is then handed
+   * on as it is: a full page without a next link, since no further page can
+   * be asked for without a cursor, and a list of more pages than the cap.
+   * The caller must not read the last entry as the end of the host's list.
+   * A request that fails and a next link that fails its checks throw.
+   */
+  async function cursorList(path: string, query: string): Promise<unknown[]> {
+    const entries: unknown[] = [];
+    let after = "";
+    for (let read = 1; ; read += 1) {
+      const paged = `${query}&per_page=${GITHUB_PAGE_SIZE}${after}`;
+      const { json: batch, link } = await get(path, paged);
+      if (!Array.isArray(batch)) throw failure(path, 200, "no list");
+      for (const entry of batch) entries.push(entry);
+      const cursor = nextCursor(link ?? null, path);
+      if (cursor === null) return entries;
+      if (read >= GITHUB_MAX_PAGES) return entries;
+      after = `&after=${encodeURIComponent(cursor)}`;
     }
   }
 
@@ -814,6 +873,41 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
         status === "completed"
         ? "verified"
         : "unverified";
+    },
+
+    async targetRefUpdates(): Promise<HostRefUpdate[]> {
+      const { branch } = await pullRequestOnce();
+      const ref = `refs/heads/${branch}`;
+      const path = `${repoPath}/activity`;
+      const listed = await cursorList(path, `?ref=${encodeURIComponent(ref)}`);
+      const updates: HostRefUpdate[] = [];
+      // An entry that cannot be read is never dropped: without it the
+      // entries that remain would name another commit for a time.
+      for (const update of listed) {
+        if (!isRecord(update)) {
+          throw failure(path, 200, "an update is no object");
+        }
+        const before = update.before;
+        const after = update.after;
+        const at = update.timestamp;
+        const kind = update.activity_type;
+        // The host is asked for one branch; an entry of another one shows
+        // that it answered another question.
+        if (update.ref !== ref) {
+          throw failure(path, 200, "an update of another ref");
+        }
+        if (!isCommitId(before) || !isCommitId(after)) {
+          throw failure(path, 200, "an update has no commit");
+        }
+        if (typeof at !== "string" || instantOf(at) === null) {
+          throw failure(path, 200, "an update has no time");
+        }
+        if (!(REF_UPDATE_KINDS as readonly unknown[]).includes(kind)) {
+          throw failure(path, 200, "an update of an unknown kind");
+        }
+        updates.push({ before, after, at, kind: kind as RefUpdateKind });
+      }
+      return updates;
     },
   };
 }
