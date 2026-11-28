@@ -548,6 +548,30 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
     });
   });
 
+  it("a full page without a next link after the first page: every entry of both pages is handed on, in the order of the host", async () => {
+    // Each entry is one second older than the one before it, so a missing
+    // entry and a changed order both show.
+    const all = fill(2 * GITHUB_PAGE_SIZE);
+    await run({
+      pages: [
+        { json: all.slice(0, GITHUB_PAGE_SIZE), link: next("c2") },
+        { cursor: "c2", json: all.slice(GITHUB_PAGE_SIZE) },
+      ],
+      expect: {
+        updates: all.map((entry) => ({
+          before: A,
+          after: B,
+          at: entry.timestamp as string,
+          kind: "push" as const,
+        })),
+      },
+      asked: [null, "c2"],
+    });
+    expect(new Set(all.map((entry) => entry.timestamp)).size).toBe(
+      2 * GITHUB_PAGE_SIZE,
+    );
+  });
+
   /**
    * One update per page, one minute apart from 10:58 down, each starting
    * where the older one ended. Page `n` holds the move from commit

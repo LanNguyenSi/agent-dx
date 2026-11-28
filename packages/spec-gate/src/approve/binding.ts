@@ -113,8 +113,15 @@ const secondOf = (instant: number): number => Math.floor(instant / 1000);
  * therefore have taken effect after it, and read as "before the review" it
  * would make an approval count that was given before the move. The margin
  * is well above that difference, so that a skew between the two records is
- * not read as an order. It reaches back only: an update stamped after the
- * review is read as after it, which never makes an approval count.
+ * not read as an order.
+ *
+ * It reaches back only. An update stamped after the review, by however
+ * little, is read as after it, and that side has no allowance: an update
+ * that took effect before the review and carries a later stamp is read as
+ * a later move, and the review is judged against the commit before it. A
+ * margin on that side would leave every approval given in the seconds
+ * before a move of the branch without an order, the merge of the pull
+ * request included.
  */
 export const REVIEW_ORDER_MARGIN_SECONDS = 10;
 

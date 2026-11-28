@@ -687,8 +687,9 @@ stand. D is known only when all of the following holds; everything else is
   update stamped shortly before a review may therefore have taken effect
   after it, and the margin keeps such a difference from being read as "the
   branch moved before the review". An update 11 seconds before the review is
-  before it. An update stamped after the review is after it, which never
-  makes an approval count;
+  before it. The margin covers an update stamped before the review only: an
+  update stamped after the review, by however little, is read as after it
+  (see "Known gaps" for what that leaves open);
 - the update that follows the review in time starts where the update before
   it ended. Otherwise the branch moved in between without an entry;
 - the commit the record names is in the repository and is the commit
@@ -1343,14 +1344,28 @@ Named here instead of closed:
   head commit counts whatever the pull request showed when it was given. A
   job that runs only the open mode leaves this open.
 - The order of a review and an update is the host's word: the two times come
-  from two records of the host, and the check allows for a difference of 10
-  seconds between them and no more. An update the host records 11 seconds or
-  more before a review is read as before it. A merge was observed whose
-  update is recorded one second before the merge time the host reports for
-  the pull request; how far the two records can differ is not measured. The
-  price of the margin: an approval submitted within 10 seconds after an
-  update of the target branch does not count, and the reviewer approves
-  again.
+  from two records of the host, and the check allows for a difference between
+  them in one direction only, an update stamped up to 10 seconds before a
+  review. An update the host records 11 seconds or more before a review is
+  read as before it. A merge was observed whose update is recorded one second
+  before the merge time the host reports for the pull request; how far the
+  two records can differ, and in which direction, is not measured beyond
+  that.
+- The margin reaches back only. An update the host stamps after a review is
+  read as after it, with no allowance. When such an update took effect before
+  the reviewer loaded the diff, the review is judged against the commit the
+  branch pointed to before it, and the approval can count although the pull
+  request no longer showed the spec. That needs a difference between the two
+  records opposite to the one observed, and longer than the time from loading
+  the diff to submitting the review. No margin is taken on that side: it
+  would leave every approval submitted in the 10 seconds before an update
+  without an order, the merge of the pull request included, as when a pull
+  request is approved and merged at once or merged automatically.
+- The price of the margin: an approval submitted within 10 seconds after an
+  update of the target branch does not count. The check after the merge is
+  the one that says so, and approving again helps after a squash or rebase
+  merge only. After a merge by a merge commit a review submitted after the
+  merge does not count (see below), and the pull request stays not approved.
 - The time of a review is the time it was submitted, not the time the
   reviewer loaded the diff. A review that was started before the target
   branch moved and submitted after it counts, although the reviewer may have

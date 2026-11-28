@@ -715,6 +715,86 @@ describe(
 );
 
 describe(
+  "the margin reaches back only: an update stamped after the review is read as after it",
+  { timeout: 120_000 },
+  () => {
+    /**
+     * A boundary, not a guarantee (docs/approve.md, "Known gaps"). The
+     * default branch holds a draft. The pull request proposes the spec in
+     * its first commit, drafts it again in the second and restores the
+     * proposed text beside another change in the third. The first commit
+     * alone reaches the default branch at 10:20, the second at 10:30, the
+     * merge is at 10:40. From 10:20 to 10:30 the pull request shows
+     * `README.md` alone.
+     */
+    it("a review stamped before the update that took the spec out of what the pull request showed counts; stamped after it, it does not", async () => {
+      const first = await land(await build(), "squash");
+      const held = first.landed;
+      const file = path.join(first.dir, SPEC_REL, "spec.md");
+      const original = fs.readFileSync(file, "utf8");
+      setStatus(first.dir, "draft");
+      const drafted = await first.repo.commit(
+        { "own.txt": "o\n" },
+        "the default branch drafts the spec",
+      );
+      await first.repo.checkout("back", drafted);
+      fs.writeFileSync(file, original);
+      const one = await first.repo.commit({}, "propose");
+      setStatus(first.dir, "draft");
+      const two = await first.repo.commit({}, "back to draft");
+      fs.writeFileSync(file, original);
+      const head = await first.repo.commit({ "README.md": "two\n" }, "typo");
+      await first.repo.checkout("main");
+      await first.repo.sh("merge", "-q", "--ff-only", one);
+      await first.repo.sh("merge", "-q", "--ff-only", two);
+      await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge", "back");
+      const merge = await first.repo.head();
+      await first.repo.setRef(REMOTE_MAIN, merge);
+      const m = { ...first, head, tip: held, merge, landed: merge };
+      const record = [
+        moved(two, merge, "10:40", "pr_merge"),
+        moved(one, two, "10:30"),
+        moved(drafted, one, "10:20"),
+        moved(held, drafted, "10:10"),
+        moved(first.c1, held, "09:10"),
+        moved(NO_COMMIT, first.c1, "09:00", "branch_creation"),
+      ];
+      expect(
+        await git(first.dir, ["diff", "--name-only", `${one}...${head}`]),
+      ).toBe("README.md");
+      const at = async (time: string) => {
+        const report = await checkLanded(m, {
+          reviews: [
+            {
+              ...review("alice", "APPROVED", head),
+              submittedAt: `2024-05-01T${time}Z`,
+            },
+          ],
+          targetRefUpdates: record,
+        });
+        return [cond(report, 1).code, report.approved];
+      };
+      // Stamped after the update of 10:20, past the margin: the pull
+      // request showed no spec, and the approval does not count.
+      expect(await at("10:25:00")).toEqual([
+        "approved-before-base-move",
+        false,
+      ]);
+      expect(await at("10:20:11")).toEqual([
+        "approved-before-base-move",
+        false,
+      ]);
+      // In the margin after it: no order.
+      expect(await at("10:20:05")).toEqual(["review-order-unknown", false]);
+      // Stamped one second before it: the update is read as after the
+      // review, with no allowance, and the approval counts. Had the update
+      // taken effect before the review, this would be the known gap.
+      expect(await at("10:19:59")).toEqual(["ok", true]);
+    });
+  },
+);
+
+describe(
   "the pull request that moved under its approval, each way it lands",
   { timeout: 120_000 },
   () => {
