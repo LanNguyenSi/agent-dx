@@ -16,7 +16,9 @@ import {
 } from "../../src/approve/index.js";
 import type {
   HostAdapter,
+  HostRefUpdate,
   HostReview,
+  RefUpdateKind,
   ReviewState,
 } from "../../src/host/index.js";
 import { proposeSpecDir } from "../../src/state/index.js";
@@ -460,6 +462,107 @@ export async function checkLanded(
   );
 }
 
+/** Writes the spec of `dir` with its status set to `status`, the rest as it is. */
+export function setStatus(dir: string, status: "draft" | "proposed"): void {
+  const file = path.join(dir, SPEC_REL, "spec.md");
+  const text = fs.readFileSync(file, "utf8");
+  if (!/^status: (draft|proposed)$/m.test(text)) {
+    throw new Error("the spec has no status line");
+  }
+  fs.writeFileSync(
+    file,
+    text.replace(/^status: (draft|proposed)$/m, `status: ${status}`),
+  );
+}
+
+/**
+ * A pull request whose approver was shown no change of the spec, merged
+ * after the default branch moved under it.
+ *
+ * The spec lands proposed (`held` is the default branch then). One branch,
+ * two commits: back to draft, then the proposed text again and a typo fix,
+ * so that against `held` the pull request shows `README.md` alone. Then the
+ * first commit alone reaches the default branch (`drafted`), by a merge
+ * commit or by fast-forward (`mid`), and the pull request is merged (`how`;
+ * before a rebase merge the default branch moves on by one unrelated commit,
+ * so that the replayed commit is a new one). `pre` is the commit the default
+ * branch pointed to right before the merge. After the move, git shows what
+ * a pull request shows that only proposes a draft the default branch held.
+ */
+export async function sneaky(
+  how: MergeHow,
+  mid: "merge-commit" | "fast-forward",
+): Promise<Built & Landed & { held: string; drafted: string; pre: string }> {
+  const first = await land(await build(), "squash");
+  const held = first.landed;
+  await first.repo.checkout("sneaky", held);
+  setStatus(first.dir, "draft");
+  const drafting = await first.repo.commit({}, "back to draft");
+  setStatus(first.dir, "proposed");
+  const head = await first.repo.commit({ "README.md": "two\n" }, "typo");
+  const shown = await git(first.dir, [
+    "diff",
+    "--name-only",
+    `${held}...${head}`,
+  ]);
+  if (shown !== "README.md") {
+    throw new Error(`the pull request shows more than the typo: ${shown}`);
+  }
+  await first.repo.checkout("main");
+  if (mid === "fast-forward") {
+    await first.repo.sh("merge", "-q", "--ff-only", drafting);
+  } else {
+    await first.repo.sh("merge", "-q", "--no-ff", "-m", "draft", drafting);
+  }
+  const drafted = await first.repo.head();
+  let pre = drafted;
+  let merge: string;
+  if (how === "squash") {
+    await first.repo.sh("merge", "-q", "--squash", "sneaky");
+    merge = await first.repo.commit({}, "squash sneaky");
+  } else if (how === "rebase") {
+    pre = await first.repo.commit({ "moved.txt": "m\n" }, "main moves");
+    await first.repo.sh("rebase", "-q", "main", "sneaky");
+    await first.repo.checkout("main");
+    await first.repo.sh("merge", "-q", "--ff-only", "sneaky");
+    merge = await first.repo.head();
+  } else {
+    await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge", "sneaky");
+    merge = await first.repo.head();
+  }
+  await first.repo.setRef(REMOTE_MAIN, merge);
+  return {
+    ...first,
+    head,
+    tip: held,
+    merge,
+    landed: merge,
+    held,
+    drafted,
+    pre,
+  };
+}
+
+/**
+ * The record of the target branch for `sneaky`, the newest update first:
+ * created at `held` at 09:00, moved to the draft at 10:20 (and on to `pre`
+ * at 10:30 when another commit followed), merged at 10:40. A review of
+ * `review` at a minute below 20 was given before the default branch moved.
+ */
+export function sneakyRecord(m: {
+  held: string;
+  drafted: string;
+  pre: string;
+  merge: string;
+}): HostRefUpdate[] {
+  return [
+    moved(m.pre, m.merge, "10:40", "pr_merge"),
+    ...(m.pre === m.drafted ? [] : [moved(m.drafted, m.pre, "10:30")]),
+    moved(m.held, m.drafted, "10:20"),
+    moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
+  ];
+}
+
 /** Proposes the draft at `HEAD` and commits the result. */
 export async function propose(repo: Repo): Promise<string> {
   const result = proposeSpecDir(repo.spec, {
@@ -515,6 +618,28 @@ export function review(
   };
 }
 
+/** The id git writes for a ref that does not exist. */
+export const NO_COMMIT = "0".repeat(40);
+
+/**
+ * An update of the target branch the host recorded at `time` (`HH:MM` or
+ * `HH:MM:SS`) of the day of `review`, whose reviews are submitted from
+ * 10:00 on.
+ */
+export function moved(
+  before: string,
+  after: string,
+  time: string,
+  kind: RefUpdateKind = "push",
+): HostRefUpdate {
+  return {
+    before,
+    after,
+    at: `2024-05-01T${time.length === 5 ? `${time}:00` : time}Z`,
+    kind,
+  };
+}
+
 /**
  * What the fake host says. Each entry is the value its method resolves to,
  * or a function that is called instead (to throw, or to return anything).
@@ -525,6 +650,8 @@ export interface HostSays {
   /** One value for both paths, or one per path. */
   enforcement?: unknown;
   configCommit?: unknown;
+  /** The updates of the target branch, the newest first. */
+  targetRefUpdates?: unknown;
 }
 
 export type FakeHost = HostAdapter & { calls: string[] };
@@ -535,7 +662,9 @@ const give = (value: unknown): unknown =>
 /**
  * A host for `s` on which everything holds unless `says` changes it: a pull
  * request by `dev` from the head to the default branch, one approval by
- * `alice` on the head, both paths enforced.
+ * `alice` on the head, both paths enforced, and a target branch that was
+ * created at `c1` an hour before the reviews and has no later update on
+ * record.
  */
 export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
   const calls: string[] = [];
@@ -549,6 +678,9 @@ export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
     configCommit: has("configCommit")
       ? says.configCommit
       : { commit: s.c1, approver: "bob" },
+    targetRefUpdates: has("targetRefUpdates")
+      ? says.targetRefUpdates
+      : [moved(NO_COMMIT, s.c1, "09:00", "branch_creation")],
   };
   return {
     calls,
@@ -576,6 +708,10 @@ export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
     ciRunStatus: async () => {
       calls.push("ciRunStatus");
       throw new Error("the approval check does not ask for a CI run");
+    },
+    targetRefUpdates: async () => {
+      calls.push("targetRefUpdates");
+      return give(facts.targetRefUpdates) as never;
     },
   };
 }

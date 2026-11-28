@@ -37,6 +37,21 @@ export type Enforcement = (typeof ENFORCEMENT_STATES)[number];
 export const CI_RUN_STATES = ["verified", "unverified", "unknown"] as const;
 export type CiRunStatus = (typeof CI_RUN_STATES)[number];
 
+/**
+ * The kinds of update a host records for a branch. The approval check
+ * decides nothing by the kind; it is typed so that an update of a kind the
+ * adapter does not know is never handed on as one it knows.
+ */
+export const REF_UPDATE_KINDS = [
+  "push",
+  "force_push",
+  "branch_creation",
+  "branch_deletion",
+  "pr_merge",
+  "merge_queue_merge",
+] as const;
+export type RefUpdateKind = (typeof REF_UPDATE_KINDS)[number];
+
 /** The paths whose review enforcement the approval check asks for. */
 export const REVIEW_PATHS = ["specs/", ".spec-gate/"] as const;
 export type ReviewPath = (typeof REVIEW_PATHS)[number];
@@ -95,6 +110,29 @@ export interface HostConfigCommit {
   approver: string | null;
 }
 
+/**
+ * One update of the target branch, from the host's own record of the
+ * updates of that branch: the branch pointed to `before`, and from `at` on
+ * to `after`.
+ */
+export interface HostRefUpdate {
+  /**
+   * The full id of the commit the branch pointed to before the update. The
+   * all-zero id, as git writes a ref that does not exist, when the update
+   * created the branch.
+   */
+  before: string;
+  /**
+   * The full id of the commit the branch pointed to after the update. The
+   * all-zero id when the update deleted the branch.
+   */
+  after: string;
+  /** When the host recorded it: an ISO 8601 date-time with `Z` or a numeric offset. */
+  at: string;
+  /** What the host says the update was. */
+  kind: RefUpdateKind;
+}
+
 export interface HostAdapter {
   /** The pull request the check is about. */
   pullRequest(): Promise<HostPullRequest>;
@@ -120,4 +158,21 @@ export interface HostAdapter {
    */
   // eslint-disable-next-line no-unused-vars
   ciRunStatus(commit: string, run: string): Promise<CiRunStatus>;
+  /**
+   * The updates of the branch the pull request targets, from the host's own
+   * record of them (who moved the branch from which commit to which, and
+   * when), never from a commit date or from text of a pull request.
+   *
+   * The guarantee: the newest update first, and from the first entry on
+   * every update the host recorded, none left out and none out of order, so
+   * that the `before` of an entry is the `after` of the entry that follows
+   * it. The list ends where the host's record ends, which need not be the
+   * first update the branch ever had: a host keeps the record for a limited
+   * time, so the last entry is never read as the beginning of the branch.
+   * An adapter that cannot read the record to its end, or reads an entry it
+   * cannot type, throws; it never returns a list with a hole in it. The
+   * approval check asks for it after the merge only, and reads the order of
+   * a review and a move of the branch from it.
+   */
+  targetRefUpdates(): Promise<HostRefUpdate[]>;
 }

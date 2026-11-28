@@ -298,6 +298,34 @@ export function reviewJson(
   };
 }
 
+let activityId = 0;
+
+/**
+ * An entry of the list of activities of `main` as
+ * `GET /repos/{owner}/{repo}/activity` gives it, recorded at `time`
+ * (`HH:MM:SS`) of the day of `reviewJson`.
+ */
+export function activityJson(
+  before: string,
+  after: string,
+  time: string,
+  type = "push",
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
+  activityId += 1;
+  return {
+    id: activityId,
+    node_id: `PSH_${activityId}`,
+    before,
+    after,
+    ref: "refs/heads/main",
+    timestamp: `2024-05-01T${time}Z`,
+    activity_type: type,
+    actor: { login: "dev", id: 1, type: "User" },
+    ...over,
+  };
+}
+
 /** A rule of a ruleset as `GET /repos/{owner}/{repo}/rules/branches/{branch}` gives it. */
 export function pullRequestRule(
   count: number,

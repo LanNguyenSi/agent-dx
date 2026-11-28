@@ -16,6 +16,7 @@ import {
   SPEC_STANDINGS,
   TOKEN_VARIABLE,
 } from "../../src/approve/index.js";
+import { TARGET_UNKNOWN } from "../../src/approve/binding.js";
 import {
   CI_RUN_STATES,
   ENFORCEMENT_STATES,
@@ -174,6 +175,8 @@ describe('docs/approve.md, "After the merge"', () => {
       "bindings-after-merge",
       "review-commit-unavailable",
       "worktree-not-head",
+      "approved-before-base-move",
+      "review-order-unknown",
       ...MERGE_SHAPES,
     ]) {
       expect(after, word).toContain(`\`${word}\``);
@@ -241,6 +244,55 @@ describe('docs/approve.md, "After the merge"', () => {
     expect(binding).toContain("`arrives` in\n`src/approve/binding.ts`");
   });
 
+  it("says when an approval counts after the merge: the claim, its table and every way the commit of the target branch is not known", () => {
+    const from = after.indexOf("\n### When the approval was given\n");
+    expect(from).toBeGreaterThan(
+      after.indexOf("\n### The pull request that brought the spec\n"),
+    );
+    const section = after.slice(from, after.indexOf("\n### ", from + 1));
+    for (const row of [
+      "| D known | Merge bases of the head and D | The spec there | The approval |",
+      "| yes | one | not `proposed-tip` | counts; the other conditions decide |",
+      "| yes | one | `proposed-tip` | does not count: `approved-before-base-move` |",
+      "| yes | none, or several | | does not count: `git-failed`, `ambiguous-merge-base` |",
+      "| no | | | does not count: `review-order-unknown` |",
+    ]) {
+      expect(section, row).toContain(row);
+    }
+    const flat = section.replace(/\s+/g, " ");
+    for (const phrase of [
+      "after the merge an approval of the head commit counts for conditions 1, 2 and 3 only when, at the moment it was submitted, the pull request as the host then showed it already brought the spec",
+      "by the host's own record of the updates of that branch (`targetRefUpdates` of the adapter)",
+      "D is the `after` of the newest update on record that is older than the review (`targetAt` in `src/approve/binding.ts`)",
+      "The time of the review is the time of the account's latest approving review",
+      "everything else is `review-order-unknown`, never a pass",
+      "A method that throws, a record of more pages than the adapter reads or one entry that cannot be read leaves no record",
+      "the oldest entry it gives is never taken for the beginning of the branch",
+      "no update carries the second of the review",
+      "the update that follows the review in time starts where the update before it ended",
+      "the commit the record names is in the repository and is the commit `defaultRef` names or an ancestor of it",
+      "a shallow repository (`shallow-repository`, or `git-failed` when git cannot say) and an approved commit that is not in the repository (`review-commit-unavailable`)",
+      "the condition carries the code of the first approval in the order of `approvals`, and its message gives the reason of every one",
+      "An allowed account whose approval does not count and another account whose approval counts are not one allowed approval between them",
+      "The open mode asks no such question and does not ask the host for the record",
+    ]) {
+      expect(flat, phrase).toContain(phrase);
+    }
+    // The reasons of the pure rule, each with its sentence above.
+    expect([...TARGET_UNKNOWN]).toEqual(["same-second", "not-covered", "gap"]);
+    const whole = doc.replace(/\s+/g, " ");
+    for (const phrase of [
+      "It needs three more facts of the host",
+      "After the merge conditions 1 and 3 are `shallow-repository` as well",
+      "without the host's record of the target branch an approval is `review-order-unknown`",
+      "`HostAdapter` (`src/host/types.ts`) has six methods",
+      "The check asks for the record after the merge only",
+      "The token must be able to read the record of the target branch",
+    ]) {
+      expect(whole, phrase).toContain(phrase);
+    }
+  });
+
   it("says that a shallow repository is refused in both modes, and why", () => {
     const flat = doc.replace(/\s+/g, " ");
     for (const phrase of [
@@ -280,8 +332,14 @@ describe('docs/approve.md, "After the merge"', () => {
       "Bindings after the merge: condition 4 measures the log at the tip from the approved head and from the start of every measured first-parent step, not from a commit of the default branch after the merge commit",
       "Which pull request, in the open mode: an approval of a commit counts for every spec in the tree of that commit",
       "The check after the merge asks that the pull request brought the spec to the state judged at the tip (`spec-not-in-merge`); the open mode does not",
-      "An approval given before the default branch moved, after the merge",
-      "Telling the two apart needs a fact of the host about the order of the review and the move of the base",
+      "When an approval was given, in the open mode: the check after the merge asks, per approval, where the target branch pointed when the review was submitted",
+      "The open mode does not: there an approval of the head commit counts whatever the pull request showed when it was given",
+      "The order of a review and an update is the host's word, to the second",
+      "The record of the target branch is finite",
+      "a record of exactly a multiple of 100 updates cannot be read until the branch moves again",
+      "A host that keeps no record of the updates of a branch has an adapter that can only throw",
+      "A review submitted after the merge is judged by the same rule",
+      "A target that was changed after a review: the record that is read is the one of the branch the host reports as the target now",
       "A second pull request with the same commits",
       "The merge commit and the head are the host's word",
       "Named later by fewer commits than the pull request has, the steps can leave out the first commits of a rebase merge",

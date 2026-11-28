@@ -41,6 +41,7 @@ export const CONJUNCT_TABLES = [
   "github-config-commit",
   "github-ci",
   "github-errors",
+  "github-activity",
 ] as const;
 export type ConjunctTable = (typeof CONJUNCT_TABLES)[number];
 
@@ -928,8 +929,8 @@ const reviews: Omit<ConjunctMutant, "table">[] = [
   // hasNext: what a next link must be before a further page is asked for.
   {
     id: "C-NXT-01",
-    match: "if (target === null) return false;",
-    with: "if (target === null) return true;",
+    match: "if (url === null) return false;",
+    with: "if (url === null) return true;",
   },
   {
     id: "C-NXT-02",
@@ -938,8 +939,8 @@ const reviews: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-NXT-03",
-    match: "if (target === null) return false;",
-    with: "if (target === null || target === undefined) return false;",
+    match: "if (target === null) return null;",
+    with: "if (target === null || target === undefined) return null;",
   },
   {
     id: "C-NXT-04",
@@ -995,8 +996,8 @@ const reviews: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-NXT-16",
-    match: "url.origin !== api.origin ||",
-    with: "(page === 1 && url.origin !== api.origin) ||",
+    match: "const url = nextLink(link, path);",
+    with: "const url = page === 1 ? nextLink(link, path) : nextTarget(link) ? new URL(nextTarget(link)!) : null;",
   },
   // Conjuncts a look at single lines does not show: the order of two
   // operands, the case of a constant.
@@ -2494,6 +2495,239 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   },
 ];
 
+/**
+ * The record of the target branch: the cursor of a next link, a list paged
+ * by cursor, and the entries of the record.
+ */
+const activity: Omit<ConjunctMutant, "table">[] = [
+  // nextCursor: what a next link must carry before a further page is asked for.
+  {
+    id: "C-CUR-01",
+    match: "const next = nextLink(link, path);",
+    with: "const next = nextLink(null, path);",
+    untyped: true,
+  },
+  {
+    id: "C-CUR-02",
+    match: "const next = nextLink(link, path);",
+    with: "const next = nextLink(link, repoPath);",
+  },
+  {
+    id: "C-CUR-03",
+    match: "if (next === null) return null;",
+    with: 'if (next === null) return "";',
+  },
+  { id: "C-CUR-04", match: "cursors.length !== 1 ||", with: "false ||" },
+  {
+    id: "C-CUR-05",
+    match: "!CURSOR_RE.test(cursors[0]!)",
+    with: "(!CURSOR_RE.test(cursors[0]!) && false)",
+  },
+  {
+    id: "C-CUR-06",
+    match: "cursors.length !== 1 ||",
+    with: "cursors.length > 1 ||",
+  },
+  {
+    id: "C-CUR-07",
+    match: raw`/^[A-Za-z0-9_=-]+$/`,
+    with: raw`/[A-Za-z0-9_=-]+$/`,
+  },
+  {
+    id: "C-CUR-08",
+    match: raw`/^[A-Za-z0-9_=-]+$/`,
+    with: raw`/^[A-Za-z0-9_=-]+/`,
+  },
+  {
+    id: "C-CUR-09",
+    match: raw`/^[A-Za-z0-9_=-]+$/`,
+    with: raw`/^[A-Za-z0-9_=-]*$/`,
+  },
+  // cursorList: the pages of a list that hands on a cursor.
+  {
+    id: "C-CUR-10",
+    match: "for (let read = 1; ; read += 1) {",
+    with: "for (let read = 1; ; read += 2) {",
+  },
+  {
+    id: "C-CUR-11",
+    match: "&per_page=${GITHUB_PAGE_SIZE}${after}`;",
+    with: "&per_page=${GITHUB_PAGE_SIZE}`;",
+    untyped: true,
+  },
+  {
+    id: "C-CUR-12",
+    match: "await get(path, paged);",
+    with: "await get(repoPath, paged);",
+  },
+  {
+    id: "C-CUR-13",
+    match: "await get(path, paged);",
+    with: 'await get(path, "");',
+    untyped: true,
+  },
+  {
+    id: "C-CUR-14",
+    match: 'if (!Array.isArray(batch)) throw failure(path, 200, "no list");',
+    with: "if (!Array.isArray(batch)) return entries;",
+  },
+  {
+    id: "C-CUR-15",
+    match: "for (const entry of batch) entries.push(entry);",
+    with: "for (const entry of batch.slice(0, 1)) entries.push(entry);",
+  },
+  {
+    id: "C-CUR-16",
+    match: "for (const entry of batch) entries.push(entry);",
+    with: "for (const entry of batch.slice(-1)) entries.push(entry);",
+  },
+  {
+    id: "C-CUR-17",
+    match: "for (const entry of batch) entries.push(entry);",
+    with: "for (const entry of batch) entries.unshift(entry);",
+  },
+  {
+    id: "C-CUR-18",
+    match: "nextCursor(link ?? null, path)",
+    with: "nextCursor(null, path)",
+    untyped: true,
+  },
+  {
+    id: "C-CUR-19",
+    match: "nextCursor(link ?? null, path)",
+    with: "nextCursor(link ?? null, repoPath)",
+  },
+  {
+    id: "C-CUR-20",
+    match: "if (cursor === null) {",
+    with: "if (cursor === null || read === 2) {",
+  },
+  {
+    id: "C-CUR-21",
+    match: "if (batch.length >= GITHUB_PAGE_SIZE) {",
+    with: "if (batch.length > GITHUB_PAGE_SIZE) {",
+  },
+  {
+    id: "C-CUR-22",
+    match: "if (batch.length >= GITHUB_PAGE_SIZE) {",
+    with: "if (batch.length >= GITHUB_PAGE_SIZE - 1) {",
+  },
+  {
+    id: "C-CUR-23",
+    match: "if (read >= GITHUB_MAX_PAGES) {",
+    with: "if (read >= GITHUB_MAX_PAGES - 1) {",
+  },
+  {
+    id: "C-CUR-24",
+    match: "if (read >= GITHUB_MAX_PAGES) {",
+    with: "if (read >= Infinity) {",
+  },
+  {
+    id: "C-CUR-25",
+    match: "`&after=${encodeURIComponent(cursor)}`",
+    with: "`&after=${cursor}`",
+  },
+  // targetRefUpdates: which list is asked for, and what an entry must be.
+  {
+    id: "C-ACT-01",
+    match: "const ref = `refs/heads/${branch}`;",
+    with: "const ref = `refs/heads/main`;",
+    untyped: true,
+  },
+  {
+    id: "C-ACT-02",
+    match: "const path = `${repoPath}/activity`;",
+    with: "const path = `${repoPath}/events`;",
+  },
+  {
+    id: "C-ACT-03",
+    match: "`?ref=${encodeURIComponent(ref)}`",
+    with: "`?ref=${ref}`",
+  },
+  {
+    id: "C-ACT-04",
+    match: "`?ref=${encodeURIComponent(ref)}`",
+    with: "`?all=1`",
+  },
+  {
+    id: "C-ACT-05",
+    match: "for (const update of listed) {",
+    with: "for (const update of listed.slice(0, 1)) {",
+  },
+  {
+    id: "C-ACT-06",
+    match: "for (const update of listed) {",
+    with: "for (const update of listed.slice(-1)) {",
+  },
+  {
+    id: "C-ACT-07",
+    match: "for (const update of listed) {",
+    with: "for (const update of [listed[0], listed.at(-1)]) {",
+  },
+  {
+    id: "C-ACT-08",
+    match: 'throw failure(path, 200, "an update is no object");',
+    with: "continue;",
+  },
+  {
+    id: "C-ACT-09",
+    match: "if (update.ref !== ref) {",
+    with: "if (update.ref !== ref && false) {",
+  },
+  {
+    id: "C-ACT-10",
+    match: "if (update.ref !== ref) {",
+    with: "if (String(update.ref).toLowerCase() !== ref.toLowerCase()) {",
+  },
+  {
+    id: "C-ACT-11",
+    match: "!isCommitId(before) ||",
+    with: 'typeof before !== "string" ||',
+  },
+  {
+    id: "C-ACT-12",
+    match: "|| !isCommitId(after)",
+    with: '|| typeof after !== "string"',
+  },
+  {
+    id: "C-ACT-13",
+    match: "instantOf(at) === null",
+    with: "(instantOf(at) === null && false)",
+  },
+  {
+    id: "C-ACT-14",
+    match: 'typeof at !== "string" || instantOf(at) === null',
+    with: "instantOf(at as string) === null",
+    untyped: true,
+  },
+  {
+    id: "C-ACT-15",
+    match: "!(REF_UPDATE_KINDS as readonly unknown[]).includes(kind)",
+    with: "(!(REF_UPDATE_KINDS as readonly unknown[]).includes(kind) && false)",
+  },
+  {
+    id: "C-ACT-16",
+    match: ".includes(kind)) {",
+    with: ".includes(String(kind).toLowerCase())) {",
+  },
+  { id: "C-ACT-17", match: "updates.push({", with: "updates.unshift({" },
+  {
+    id: "C-ACT-18",
+    match: "const before = update.before;",
+    with: "const before = update.after;",
+  },
+  {
+    id: "C-ACT-19",
+    match: "const after = update.after;",
+    with: "const after = update.before;",
+  },
+  {
+    id: "C-ACT-20",
+    match: "const at = update.timestamp;",
+    with: "const at = update.created_at;",
+  },
+];
+
 export const CONJUNCT_MUTANTS: readonly ConjunctMutant[] = [
   ...options.map((m) => ({ ...m, table: "github-options" as const })),
   ...pull.map((m) => ({ ...m, table: "github-pull" as const })),
@@ -2508,6 +2742,7 @@ export const CONJUNCT_MUTANTS: readonly ConjunctMutant[] = [
   })),
   ...ci.map((m) => ({ ...m, table: "github-ci" as const })),
   ...errors.map((m) => ({ ...m, table: "github-errors" as const })),
+  ...activity.map((m) => ({ ...m, table: "github-activity" as const })),
 ];
 
 /** The ids of the conjuncts whose rows a test file holds, in order. */

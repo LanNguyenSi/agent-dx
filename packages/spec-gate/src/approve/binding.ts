@@ -17,6 +17,9 @@
  * whose end is in another state never counts, whatever its start is: a
  * spec that is a draft, or is not there, at both ends was not brought, and
  * neither was one that arrives at a text the tip does not hold.
+ *
+ * The states at commits do not say when an approval was given. `targetAt`
+ * below reads that from the host's record of the target branch.
  */
 
 /** The states a spec can have at a commit, seen from the tip that is judged. */
@@ -56,4 +59,82 @@ export function standingOf(
  */
 export function arrives(start: SpecStanding, end: SpecStanding): boolean {
   return end === "proposed-tip" && start !== "proposed-tip";
+}
+
+/**
+ * Where the target branch pointed when a review was submitted, read from
+ * the host's record of the updates of that branch.
+ *
+ * The states of a spec at commits do not say what a reviewer was shown. A
+ * pull request shows its change against the target branch as that branch
+ * stood then: an approval given while the target branch already held the
+ * spec in the state judged at the tip is an approval of a pull request that
+ * did not bring it, even when a later move of the target branch makes the
+ * same commits bring it. The approval check therefore asks, per approval,
+ * for the commit the target branch pointed to at the time of the review,
+ * and that commit is known only when the record says so without a doubt.
+ */
+
+/** One recorded update of the target branch: what the rule reads of it. */
+export interface RecordedUpdate {
+  /** The commit the branch pointed to before the update. */
+  before: string;
+  /** The commit the branch pointed to after it. */
+  after: string;
+  /** When the host recorded it, in milliseconds since the epoch. */
+  instant: number;
+}
+
+/** Why a record does not say where the branch pointed at a time. */
+export const TARGET_UNKNOWN = [
+  /** An update carries the second of the time asked for: which came first is not told. */
+  "same-second",
+  /** No update is older than the time asked for: the record does not reach back to it. */
+  "not-covered",
+  /** The update after the time does not start where the update before it ended. */
+  "gap",
+] as const;
+export type TargetUnknown = (typeof TARGET_UNKNOWN)[number];
+
+export type TargetAt =
+  { known: true; commit: string } | { known: false; why: TargetUnknown };
+
+/** The second an instant lies in: a host gives its times to the second. */
+const secondOf = (instant: number): number => Math.floor(instant / 1000);
+
+/**
+ * The commit the target branch pointed to at `instant`, by `updates`, the
+ * record of its updates with the newest first (`readHostFacts` gives no
+ * list in another order).
+ *
+ * It is the `after` of the newest update that is older than `instant` by
+ * the second, and it is known only when all of this holds:
+ *
+ * - no update carries the second of `instant`: the times of a review and of
+ *   an update are compared to the second, and two events of one second have
+ *   no order;
+ * - an update older than `instant` exists: a record that begins later says
+ *   nothing about the time before it, and the oldest entry of a record is
+ *   never taken for the beginning of the branch;
+ * - the update that follows it in time, when there is one, starts at that
+ *   `after`: otherwise the branch moved in between without an entry.
+ */
+export function targetAt(
+  updates: readonly RecordedUpdate[],
+  instant: number,
+): TargetAt {
+  const second = secondOf(instant);
+  if (updates.some((update) => secondOf(update.instant) === second)) {
+    return { known: false, why: "same-second" };
+  }
+  const index = updates.findIndex(
+    (update) => secondOf(update.instant) < second,
+  );
+  if (index < 0) return { known: false, why: "not-covered" };
+  const last = updates[index]!;
+  const next = updates[index - 1];
+  if (next !== undefined && next.before !== last.after) {
+    return { known: false, why: "gap" };
+  }
+  return { known: true, commit: last.after };
 }

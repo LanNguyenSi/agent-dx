@@ -72,9 +72,9 @@ export type ConditionName = (typeof CONDITIONS)[number]["name"];
 
 /** What each condition asks in the merged mode, by condition number. */
 export const MERGED_SUMMARIES: Record<ConditionNumber, string> = {
-  1: "The host reports the pull request as merged, and an approving review stands on the head commit the host reports for it.",
-  2: "An approver of that head commit is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`.",
-  3: "The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch.",
+  1: "The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the target branch, the pull request as it stood when the review was submitted already brought the spec.",
+  2: "An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`.",
+  3: "The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch.",
   4: "The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error.",
   5: "`agent_identities` is not empty and shares no account with `approvers`.",
   6: "The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`.",
@@ -99,13 +99,13 @@ export const OK_CODE = "ok";
  */
 export const FAILURE_CODES = {
   "host-failed": [1, 2, 3, 4, 6, 7, 8],
-  "git-failed": [2, 3, 4, 7, 8],
-  "ambiguous-merge-base": [2, 3, 4, 7, 8],
+  "git-failed": [1, 2, 3, 4, 7, 8],
+  "ambiguous-merge-base": [1, 2, 3, 4, 7, 8],
   "not-merged": [1, 2, 4, 7, 8],
   "merge-not-on-default": [2, 4, 7, 8],
   "head-unavailable": [2, 4, 7, 8],
   "merge-shape-unknown": [2, 4, 7, 8],
-  "shallow-repository": [2, 4, 7, 8],
+  "shallow-repository": [1, 2, 3, 4, 7, 8],
   "head-mismatch": [1],
   "no-approval": [1, 2, 3],
   "approval-stale": [1],
@@ -117,12 +117,14 @@ export const FAILURE_CODES = {
   "config-in-merge": [2],
   "approver-not-qualified": [2],
   "digest-unavailable": [3],
-  "review-commit-unavailable": [3],
+  "review-commit-unavailable": [1, 3],
   "review-digest-unavailable": [3],
   "digest-mismatch": [3],
   "digest-mismatch-after-merge": [3],
   "review-not-proposed": [3],
   "spec-not-in-merge": [3],
+  "review-order-unknown": [1, 2, 3],
+  "approved-before-base-move": [1, 2, 3],
   "spec-unreadable": [4],
   "status-not-proposed": [4],
   "checkout-not-default-tip": [4],
@@ -168,7 +170,11 @@ export interface ReportedApproval {
    * mode.
    */
   at_head: boolean;
-  /** `null` for an approver that counts. */
+  /**
+   * `null` for an approver that counts. It is about the account: after the
+   * merge an approval can also not count for the time it was given, which
+   * conditions 1, 2 and 3 report and this field does not.
+   */
   problem: ApproverProblem | null;
 }
 
