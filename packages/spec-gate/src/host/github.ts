@@ -522,11 +522,15 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
   }
 
   /**
-   * Every entry of the list at `path` with `query`, for a list the host
-   * pages by cursor: all pages, in the order the host gives them. A page is
-   * the last one when it has no next link; a full page without one is not
-   * taken for the end, and since no further page can be asked for without a
-   * cursor, it throws. A list of more pages than the cap throws as well.
+   * The entries of the list at `path` with `query`, for a list the host
+   * pages by cursor and gives with the newest entry first: page after page
+   * in the order of the host, from the first entry on with none left out.
+   * A page is the last one when it has no next link. The list may end
+   * before the host's does, in two cases, and what was read is then handed
+   * on as it is: a full page without a next link, since no further page can
+   * be asked for without a cursor, and a list of more pages than the cap.
+   * The caller must not read the last entry as the end of the host's list.
+   * A request that fails and a next link that fails its checks throw.
    */
   async function cursorList(path: string, query: string): Promise<unknown[]> {
     const entries: unknown[] = [];
@@ -537,15 +541,8 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
       if (!Array.isArray(batch)) throw failure(path, 200, "no list");
       for (const entry of batch) entries.push(entry);
       const cursor = nextCursor(link ?? null, path);
-      if (cursor === null) {
-        if (batch.length >= GITHUB_PAGE_SIZE) {
-          throw failure(path, 200, "a full page without a next link");
-        }
-        return entries;
-      }
-      if (read >= GITHUB_MAX_PAGES) {
-        throw failure(path, 200, "more pages than the page cap");
-      }
+      if (cursor === null) return entries;
+      if (read >= GITHUB_MAX_PAGES) return entries;
       after = `&after=${encodeURIComponent(cursor)}`;
     }
   }

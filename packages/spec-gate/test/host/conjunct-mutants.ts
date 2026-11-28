@@ -2599,33 +2599,34 @@ const activity: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-CUR-20",
-    match: "if (cursor === null) {",
-    with: "if (cursor === null || read === 2) {",
-  },
-  {
-    id: "C-CUR-21",
-    match: "if (batch.length >= GITHUB_PAGE_SIZE) {",
-    with: "if (batch.length > GITHUB_PAGE_SIZE) {",
-  },
-  {
-    id: "C-CUR-22",
-    match: "if (batch.length >= GITHUB_PAGE_SIZE) {",
-    with: "if (batch.length >= GITHUB_PAGE_SIZE - 1) {",
+    match: "if (cursor === null) return entries;",
+    with: "if (cursor === null || read === 2) return entries;",
   },
   {
     id: "C-CUR-23",
-    match: "if (read >= GITHUB_MAX_PAGES) {",
-    with: "if (read >= GITHUB_MAX_PAGES - 1) {",
+    match: "if (read >= GITHUB_MAX_PAGES) return entries;",
+    with: "if (read >= GITHUB_MAX_PAGES - 1) return entries;",
   },
   {
     id: "C-CUR-24",
-    match: "if (read >= GITHUB_MAX_PAGES) {",
-    with: "if (read >= Infinity) {",
+    match: "if (read >= GITHUB_MAX_PAGES) return entries;",
+    with: "if (read >= Infinity) return entries;",
   },
   {
     id: "C-CUR-25",
     match: "`&after=${encodeURIComponent(cursor)}`",
     with: "`&after=${cursor}`",
+  },
+  // The next link of every page gets the checks, not only the first one.
+  {
+    id: "C-CUR-26",
+    match: "const cursor = nextCursor(link ?? null, path);",
+    with: 'const cursor = read === 1 ? nextCursor(link ?? null, path) : nextTarget(link ?? null) ? new URL(nextTarget(link ?? null)!).searchParams.get("after") : null;',
+  },
+  {
+    id: "C-CUR-27",
+    match: "const cursor = nextCursor(link ?? null, path);",
+    with: "const cursor = nextCursor(link ?? null, read === 1 ? path : `${repoPath}/events`);",
   },
   // targetRefUpdates: which list is asked for, and what an entry must be.
   {

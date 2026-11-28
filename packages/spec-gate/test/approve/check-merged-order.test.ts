@@ -17,12 +17,14 @@
  * | no      |                               |                    | `review-order-unknown`               |
  *
  * D is not known when the host fails or answers out of type, when no update
- * on record is older than the review, when an update carries the second of
- * the review, when the record has a gap at the review, and when the commit
- * it names is not in the repository or not in the history of the default
- * ref. The open mode asks no such question.
+ * on record is older than the review, when an update lies in the second of
+ * the review or in the margin before it, when the record has a gap at the
+ * review, and when the commit it names is not in the repository or not in
+ * the history of the default ref. The open mode asks no such question.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { specDigestAt } from "../../src/approve/index.js";
 import { LintGitError } from "../../src/lint/git/index.js";
 import type { HostRefUpdate } from "../../src/host/index.js";
@@ -35,6 +37,7 @@ import {
   checkLanded,
   codes,
   cond,
+  editSpec,
   failing,
   hostFor,
   keepLanded,
@@ -44,6 +47,7 @@ import {
   propose,
   requestFor,
   review,
+  setStatus,
   sneaky,
   sneakyRecord,
   type HostSays,
@@ -100,12 +104,12 @@ async function keptSneaky(
  * 10:40. A review at 10:00 saw `README.md` alone; one at 10:25 saw the
  * status go from draft to proposed.
  */
-let A1: Sneaky;
+let MOVED_UNDER: Sneaky;
 /** The standard pull request, the first that proposes the spec, merged each way. */
 let FIRST: Record<MergeHow, Landed & { pre: string }>;
 
 beforeAll(async () => {
-  A1 = await keptSneaky("squash", "fast-forward");
+  MOVED_UNDER = await keptSneaky("squash", "fast-forward");
   const each = async (how: MergeHow, before: string) => {
     const m = await land(await build(), how);
     const pre = await m.repo.sh("rev-parse", `${m.merge}${before}`);
@@ -130,11 +134,11 @@ const recordOf = (m: Landed & { pre: string }): HostRefUpdate[] => [
 const unknown = (m: Landed, why: string): string =>
   `no approving review of the head commit counts: the approval of the commit ${m.head} by alice does not count: the commit the target branch pointed to when it was submitted is not known (${why}). An approval whose place in the order of the target branch is unknown is never taken for one of a pull request that showed the spec`;
 
-/** Runs the check for `A1` with one approval by alice at `minute` past 10. */
-async function a1(minute: number, says: HostSays = {}) {
-  return checkLanded(A1, {
-    reviews: [review("alice", "APPROVED", A1.head, minute)],
-    targetRefUpdates: sneakyRecord(A1),
+/** Runs the check for `MOVED_UNDER` with one approval by alice at `minute` past 10. */
+async function reviewedAt(minute: number, says: HostSays = {}) {
+  return checkLanded(MOVED_UNDER, {
+    reviews: [review("alice", "APPROVED", MOVED_UNDER.head, minute)],
+    targetRefUpdates: sneakyRecord(MOVED_UNDER),
     ...says,
   });
 }
@@ -146,7 +150,7 @@ describe(
     it("D known, one merge base, the spec is a draft there: the approval counts, and the pull request is approved", async () => {
       // The review was given after the default branch moved to the draft:
       // the pull request then showed the status go from draft to proposed.
-      const report = await a1(25);
+      const report = await reviewedAt(25);
       expect(codes(report)).toEqual(ALL_OK);
       expect(report.approved).toBe(true);
       expect(cond(report, 1).message).toBe(
@@ -157,7 +161,7 @@ describe(
     it("D known, one merge base, the spec is proposed-tip there: approved-before-base-move for conditions 1, 2 and 3", async () => {
       // The same pull request, the same commits, the same approver: only
       // the time of the review differs.
-      const report = await a1(0);
+      const report = await reviewedAt(0);
       for (const condition of [1, 2, 3] as const) {
         expect(cond(report, condition)).toMatchObject({
           ok: false,
@@ -165,17 +169,22 @@ describe(
         });
       }
       expect(cond(report, 3).message).toContain(
-        `when it was submitted the target branch pointed to ${A1.held}, and at the merge base ${A1.held} of the two the spec already was in the state judged at the tip (proposed-tip: proposed, with the digest at the tip)`,
+        `when it was submitted the target branch pointed to ${MOVED_UNDER.held}, and at the merge base ${MOVED_UNDER.held} of the two the spec already was in the state judged at the tip (proposed-tip: proposed, with the digest at the tip)`,
       );
       expect(cond(report, 3).message).toContain(
-        `the approval of the commit ${A1.head} by alice does not count`,
+        `the approval of the commit ${MOVED_UNDER.head} by alice does not count`,
       );
       expect(failing(report)).toEqual([1, 2, 3]);
       expect(report.approved).toBe(false);
       expect(report.approve_reported).toBe(false);
       // The report still lists the approval: the account is an approver.
       expect(report.approvals).toEqual([
-        { login: "alice", commit: A1.head, at_head: true, problem: null },
+        {
+          login: "alice",
+          commit: MOVED_UNDER.head,
+          at_head: true,
+          problem: null,
+        },
       ]);
     });
 
@@ -258,8 +267,8 @@ describe(
       "the host adapter did not report the updates of the target branch";
     const NOT_COVERED =
       "the host's record of the target branch holds no update older than the review, so it does not reach back to it";
-    const SAME_SECOND =
-      "an update of the target branch carries the second of the review, and which of the two came first is not told";
+    const WITHIN_MARGIN =
+      "an update of the target branch lies in the second of the review or in the 10 seconds before it, and which of the two came first is not told";
     const GAP =
       "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended";
 
@@ -318,19 +327,25 @@ describe(
         why: () => NOT_COVERED,
       },
       {
+        what: "an update lies in the margin before the review, at its far bound",
+        submittedAt: "2024-05-01T10:20:10Z",
+        record: (m) => sneakyRecord(m),
+        why: () => WITHIN_MARGIN,
+      },
+      {
         what: "an update carries the second of the review",
         record: (m) => [
           moved(m.pre, m.merge, "10:40", "pr_merge"),
           moved(m.held, m.drafted, "10:25"),
           moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
         ],
-        why: () => SAME_SECOND,
+        why: () => WITHIN_MARGIN,
       },
       {
         what: "an update carries the second of the review, which is written with a fraction and an offset",
         submittedAt: "2024-05-01T12:20:00.900+02:00",
         record: (m) => sneakyRecord(m),
-        why: () => SAME_SECOND,
+        why: () => WITHIN_MARGIN,
       },
       {
         what: "the update after the review does not start where the update before it ended",
@@ -380,14 +395,14 @@ describe(
     it.each(UNKNOWN.map((row) => [row.what, row] as const))(
       "D unknown, %s: review-order-unknown for conditions 1, 2 and 3, never approved",
       async (_what, row) => {
-        const one = review("alice", "APPROVED", A1.head, 25);
-        const report = await checkLanded(A1, {
+        const one = review("alice", "APPROVED", MOVED_UNDER.head, 25);
+        const report = await checkLanded(MOVED_UNDER, {
           reviews: [
             row.submittedAt === undefined
               ? one
               : { ...one, submittedAt: row.submittedAt },
           ],
-          targetRefUpdates: row.record(A1),
+          targetRefUpdates: row.record(MOVED_UNDER),
         });
         for (const condition of [1, 2, 3] as const) {
           expect(cond(report, condition)).toEqual({
@@ -395,7 +410,7 @@ describe(
             name: cond(report, condition).name,
             ok: false,
             code: "review-order-unknown",
-            message: unknown(A1, row.why(A1)),
+            message: unknown(MOVED_UNDER, row.why(MOVED_UNDER)),
           });
         }
         expect(failing(report)).toEqual([1, 2, 3]);
@@ -405,15 +420,29 @@ describe(
     );
 
     it("the force-push fixture names a commit the repository has: only its place in the history makes it unknown", async () => {
-      expect(await git(A1.dir, ["cat-file", "-t", A1.draft])).toBe("commit");
+      expect(
+        await git(MOVED_UNDER.dir, ["cat-file", "-t", MOVED_UNDER.draft]),
+      ).toBe("commit");
       await expect(
-        git(A1.dir, ["merge-base", "--is-ancestor", A1.draft, A1.landed]),
+        git(MOVED_UNDER.dir, [
+          "merge-base",
+          "--is-ancestor",
+          MOVED_UNDER.draft,
+          MOVED_UNDER.landed,
+        ]),
       ).rejects.toThrow();
       // And the spec is not there at its merge base with the head.
       expect(
-        await git(A1.dir, ["merge-base", "--all", A1.head, A1.draft]),
-      ).toBe(A1.c1);
-      expect(specDigestAt(A1.dir, A1.c1, SPEC_REL)).toBeNull();
+        await git(MOVED_UNDER.dir, [
+          "merge-base",
+          "--all",
+          MOVED_UNDER.head,
+          MOVED_UNDER.draft,
+        ]),
+      ).toBe(MOVED_UNDER.c1);
+      expect(
+        specDigestAt(MOVED_UNDER.dir, MOVED_UNDER.c1, SPEC_REL),
+      ).toBeNull();
     });
   },
 );
@@ -427,34 +456,74 @@ describe(
       // merged. At 10:25 the branch pointed to the draft: taken from the
       // oldest update the approval would not count, taken from the newest
       // one it would be read against the merged spec.
-      const report = await a1(25);
+      const report = await reviewedAt(25);
       expect(report.approved).toBe(true);
       // One minute before the move it pointed to the proposed spec.
-      expect(cond(await a1(19), 1).code).toBe("approved-before-base-move");
+      expect(cond(await reviewedAt(19), 1).code).toBe(
+        "approved-before-base-move",
+      );
     });
 
-    it("a review one second after an update is after it, one second before it is before it", async () => {
-      const at = (time: string) =>
-        a1(0, {
+    it("the margin before a review: an update in the second of the review or up to 10 seconds before it has no order with it, an update 11 seconds before it is before it", async () => {
+      // The move to the draft is recorded at 10:20:00.
+      const at = async (time: string) => {
+        const report = await reviewedAt(0, {
           reviews: [
             {
-              ...review("alice", "APPROVED", A1.head),
+              ...review("alice", "APPROVED", MOVED_UNDER.head),
               submittedAt: `2024-05-01T${time}Z`,
             },
           ],
         });
-      expect((await at("10:20:01")).approved).toBe(true);
-      expect(cond(await at("10:19:59"), 1).code).toBe(
+        return [cond(report, 1).code, report.approved];
+      };
+      // A second before the move: the branch still held the proposed spec.
+      expect(await at("10:19:59")).toEqual([
         "approved-before-base-move",
-      );
-      expect(cond(await at("10:20:00"), 1).code).toBe("review-order-unknown");
+        false,
+      ]);
+      // The second of the move, and every second of the margin after it: a
+      // skew between the host's two records is not read as an order.
+      expect(await at("10:20:00")).toEqual(["review-order-unknown", false]);
+      expect(await at("10:20:01")).toEqual(["review-order-unknown", false]);
+      expect(await at("10:20:10")).toEqual(["review-order-unknown", false]);
+      expect(await at("10:20:10.999")).toEqual(["review-order-unknown", false]);
+      // One second past the margin the move is before the review.
+      expect(await at("10:20:11")).toEqual(["ok", true]);
+    });
+
+    it("the margin reaches back from the review only, and holds for every update: one in the margin of a review that another update precedes is unknown too", async () => {
+      // 10:39:50 is 10 seconds before the merge at 10:40:00 and long after
+      // the move at 10:20: the update after the review is not in its margin.
+      const before = await reviewedAt(0, {
+        reviews: [
+          {
+            ...review("alice", "APPROVED", MOVED_UNDER.head),
+            submittedAt: "2024-05-01T10:39:50Z",
+          },
+        ],
+      });
+      expect(codes(before)).toEqual(ALL_OK);
+      expect(before.approved).toBe(true);
+      // The merge itself in the margin of the review: unknown, although the
+      // move at 10:20 is long before it.
+      const after = await reviewedAt(0, {
+        reviews: [
+          {
+            ...review("alice", "APPROVED", MOVED_UNDER.head),
+            submittedAt: "2024-05-01T10:40:10Z",
+          },
+        ],
+      });
+      expect(cond(after, 1).code).toBe("review-order-unknown");
+      expect(after.approved).toBe(false);
     });
 
     it("the time is the one of the account's latest approval: approved again after the move, the approval counts", async () => {
-      const report = await a1(0, {
+      const report = await reviewedAt(0, {
         reviews: [
-          review("alice", "APPROVED", A1.head, 0),
-          review("alice", "APPROVED", A1.head, 25),
+          review("alice", "APPROVED", MOVED_UNDER.head, 0),
+          review("alice", "APPROVED", MOVED_UNDER.head, 25),
         ],
       });
       expect(codes(report)).toEqual(ALL_OK);
@@ -462,10 +531,10 @@ describe(
     });
 
     it("a comment after the move does not move the approval: its time is not the time of the approval", async () => {
-      const report = await a1(0, {
+      const report = await reviewedAt(0, {
         reviews: [
-          review("alice", "APPROVED", A1.head, 0),
-          review("alice", "COMMENTED", A1.head, 25),
+          review("alice", "APPROVED", MOVED_UNDER.head, 0),
+          review("alice", "COMMENTED", MOVED_UNDER.head, 25),
         ],
       });
       expect(cond(report, 1).code).toBe("approved-before-base-move");
@@ -473,10 +542,10 @@ describe(
     });
 
     it("the time of another account's review is not the time of this approval: an allowed approver before the move and another account after it are not one allowed approval", async () => {
-      const report = await a1(0, {
+      const report = await reviewedAt(0, {
         reviews: [
-          review("alice", "APPROVED", A1.head, 0),
-          review("carol", "APPROVED", A1.head, 25),
+          review("alice", "APPROVED", MOVED_UNDER.head, 0),
+          review("carol", "APPROVED", MOVED_UNDER.head, 25),
         ],
       });
       // carol's approval counts, and carol is no approver.
@@ -497,10 +566,10 @@ describe(
     });
 
     it("one approver before the move and another approver after it: approved by the one that saw the spec, and the other is named", async () => {
-      const report = await a1(0, {
+      const report = await reviewedAt(0, {
         reviews: [
-          review("alice", "APPROVED", A1.head, 0),
-          review("bob", "APPROVED", A1.head, 25),
+          review("alice", "APPROVED", MOVED_UNDER.head, 0),
+          review("bob", "APPROVED", MOVED_UNDER.head, 25),
         ],
       });
       expect(codes(report)).toEqual(ALL_OK);
@@ -521,11 +590,11 @@ describe(
     ] as const)(
       "no approval counts, for two reasons (alice at minute %i, bob at minute %i): the code is the one of the first approval in the order of the report, %s, and the message gives both",
       async (alice, bob, first, second) => {
-        const report = await a1(0, {
+        const report = await reviewedAt(0, {
           reviews: [
             // The order of the host's list is not the order of the report.
-            review("bob", "APPROVED", A1.head, bob),
-            review("alice", "APPROVED", A1.head, alice),
+            review("bob", "APPROVED", MOVED_UNDER.head, bob),
+            review("alice", "APPROVED", MOVED_UNDER.head, alice),
           ],
         });
         expect(report.approvals.map((a) => a.login)).toEqual(["alice", "bob"]);
@@ -545,6 +614,100 @@ describe(
         };
         expect(reasons[0]).toContain(mark[first]);
         expect(reasons[1]).toContain(mark[second]);
+        expect(report.approved).toBe(false);
+      },
+    );
+  },
+);
+
+/**
+ * The merge base of the approved head and D is not D. The default branch
+ * moves by a commit of its own that changes the spec the way the first
+ * commit of the pull request does, before the review; the first commit of
+ * the pull request reaches it after the review. At the review the pull
+ * request showed `README.md` alone, from the merge base, which still held
+ * the proposed spec; at D the spec was a draft, or another text.
+ */
+async function ownMove(kind: "draft" | "edit") {
+  const first = await land(await build(), "squash");
+  const held = first.landed;
+  const file = path.join(first.dir, SPEC_REL, "spec.md");
+  const original = fs.readFileSync(file, "utf8");
+  const change = () =>
+    kind === "draft" ? setStatus(first.dir, "draft") : editSpec(first.dir);
+  await first.repo.checkout("sneaky", held);
+  change();
+  const one = await first.repo.commit({}, "first commit of the pull request");
+  fs.writeFileSync(file, original);
+  const head = await first.repo.commit({ "README.md": "two\n" }, "typo");
+  await first.repo.checkout("main");
+  change();
+  const own = await first.repo.commit(
+    { "own.txt": "o\n" },
+    "the default branch changes the spec itself",
+  );
+  // After the review the first commit of the pull request reaches main.
+  await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge one", one);
+  const reached = await first.repo.head();
+  await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge sneaky", "sneaky");
+  const merge = await first.repo.head();
+  await first.repo.setRef(REMOTE_MAIN, merge);
+  const m = { ...first, head, tip: held, merge, landed: merge };
+  const record = [
+    moved(reached, merge, "10:40", "pr_merge"),
+    moved(own, reached, "10:20"),
+    moved(held, own, "10:10"),
+    moved(first.c1, held, "09:10"),
+    moved(NO_COMMIT, first.c1, "09:00", "branch_creation"),
+  ];
+  const reviewed = (minute: number) =>
+    checkLanded(m, {
+      reviews: [review("alice", "APPROVED", head, minute)],
+      targetRefUpdates: record,
+    });
+  return { dir: first.dir, head, held, own, reached, reviewed };
+}
+
+describe(
+  "the spec is read at the merge base of the head and D, not at D",
+  { timeout: 120_000 },
+  () => {
+    it.each([
+      ["is a draft", "draft"],
+      ["has another text", "edit"],
+    ] as const)(
+      "D is a commit of the default branch's own where the spec %s, the merge base still holds the proposed spec: approved-before-base-move, naming D and the merge base",
+      async (_what, kind) => {
+        const s = await ownMove(kind);
+        // The fixture: the merge base is not D, and the two differ in the
+        // spec; the pull request showed one file from the merge base.
+        expect(await git(s.dir, ["merge-base", "--all", s.head, s.own])).toBe(
+          s.held,
+        );
+        expect(s.held).not.toBe(s.own);
+        expect(specDigestAt(s.dir, s.held, SPEC_REL)).toBe(
+          specDigestAt(s.dir, s.head, SPEC_REL),
+        );
+        if (kind === "edit") {
+          expect(specDigestAt(s.dir, s.own, SPEC_REL)).not.toBe(
+            specDigestAt(s.dir, s.held, SPEC_REL),
+          );
+        }
+        expect(
+          await git(s.dir, ["diff", "--name-only", `${s.own}...${s.head}`]),
+        ).toBe("README.md");
+        // Reviewed at 10:15, when the default branch pointed to its own commit.
+        const report = await s.reviewed(15);
+        for (const condition of [1, 2, 3] as const) {
+          expect(cond(report, condition)).toMatchObject({
+            ok: false,
+            code: "approved-before-base-move",
+          });
+        }
+        expect(cond(report, 1).message).toBe(
+          `no approving review of the head commit counts: the approval of the commit ${s.head} by alice does not count: when it was submitted the target branch pointed to ${s.own}, and at the merge base ${s.held} of the two the spec already was in the state judged at the tip (proposed-tip: proposed, with the digest at the tip). The pull request as the host then showed it did not bring this spec, and a later move of the target branch does not make the approval one of this spec`,
+        );
+        expect(failing(report)).toEqual([1, 2, 3]);
         expect(report.approved).toBe(false);
       },
     );

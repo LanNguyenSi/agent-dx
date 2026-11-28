@@ -13,6 +13,7 @@ import {
   REF_UPDATE_KINDS,
   type HostRefUpdate,
 } from "../../src/host/index.js";
+import { targetAt, type RecordedUpdate } from "../../src/approve/binding.js";
 import { conjunctIds } from "./conjunct-mutants.js";
 import {
   BASE,
@@ -331,7 +332,7 @@ describe("targetRefUpdates: the record of the target branch", () => {
     },
   );
 
-  it("a failure on a later page throws: no shortened record is handed on", async () => {
+  it("a failure on a later page throws: the pages read before it are not handed on as the record", async () => {
     stub.on(PULL_PATH, { json: pullJson() });
     stub.on(pageOf("main", null), {
       json: [activity(B, C, "10:20:00")],
@@ -506,6 +507,193 @@ describe("targetRefUpdates: the cursor of a next link", () => {
       asked: [null],
     });
   });
+});
+
+/** The id of commit number `n` of a chain: 40 hex digits. */
+const commitNo = (n: number): string => n.toString(16).padStart(40, "0");
+
+/** What the pure rule reads of the updates an adapter gave. */
+const recorded = (updates: readonly HostRefUpdate[]): RecordedUpdate[] =>
+  updates.map(({ before, after, at }) => ({
+    before,
+    after,
+    instant: Date.parse(at),
+  }));
+
+describe("targetRefUpdates: a record the adapter does not read to its end", () => {
+  it("a full page without a next link: no further page can be asked for, and the page is handed on", async () => {
+    await run({
+      pages: [{ json: fill(GITHUB_PAGE_SIZE) }],
+      expect: { count: GITHUB_PAGE_SIZE },
+      asked: [null],
+    });
+  });
+
+  it("a page one entry short of full, without a next link, is the end", async () => {
+    await run({
+      pages: [{ json: fill(GITHUB_PAGE_SIZE - 1) }],
+      expect: { count: GITHUB_PAGE_SIZE - 1 },
+      asked: [null],
+    });
+  });
+
+  it("a full page with a next link is followed like any other", async () => {
+    await run({
+      pages: [
+        { json: fill(GITHUB_PAGE_SIZE), link: next("c2") },
+        { cursor: "c2", json: [activity(NONE, A, "08:00:00")] },
+      ],
+      expect: { count: GITHUB_PAGE_SIZE + 1 },
+      asked: [null, "c2"],
+    });
+  });
+
+  /**
+   * One update per page, one minute apart from 10:58 down, each starting
+   * where the older one ended. Page `n` holds the move from commit
+   * `count - n` to commit `count - n + 1`.
+   */
+  const minuteOf = (n: number): string =>
+    `10:${String(59 - n).padStart(2, "0")}:00`;
+  function chainOf(count: number): PageOf[] {
+    return Array.from({ length: count }, (_, i) => {
+      const n = i + 1;
+      return {
+        ...(n === 1 ? {} : { cursor: `c${n}` }),
+        json: [
+          activity(
+            commitNo(count - n + 1),
+            commitNo(count - n + 2),
+            minuteOf(n),
+          ),
+        ],
+        ...(n < count ? { link: next(`c${n + 1}`) } : {}),
+      };
+    });
+  }
+
+  it("a record of one page more than the cap is cut at the cap: the newest entries in order, none left out, and a review older than every entry read has no known place", async () => {
+    const count = GITHUB_MAX_PAGES + 1;
+    const pages = chainOf(count);
+    stub.on(PULL_PATH, { json: pullJson() });
+    for (const page of pages) {
+      stub.on(pageOf("main", page.cursor ?? null), {
+        json: page.json,
+        headers:
+          page.link === undefined
+            ? {}
+            : { link: page.link(stub.url, foreign.url) },
+      });
+    }
+    const updates = await giving(hostAt(stub).targetRefUpdates());
+    expect(stub.hitsOf(ACTIVITY).map((hit) => hit.url)).toEqual(
+      cursorsTo(GITHUB_MAX_PAGES).map((cursor) => pageOf("main", cursor)),
+    );
+    expect(updates).toEqual(
+      Array.from({ length: GITHUB_MAX_PAGES }, (_, i) =>
+        update(commitNo(count - i), commitNo(count - i + 1), minuteOf(i + 1)),
+      ),
+    );
+    const at = (time: string): number => Date.parse(`2024-05-01T${time}Z`);
+    // The oldest entry that was read is the one of 10:29; the entry of
+    // 10:28 was not read. A review of 10:28:30 lies after an update the
+    // host has, and before every update that was read: its place is not
+    // known, and the oldest entry read is not taken for the branch then.
+    expect(updates.at(-1)!.at).toBe("2024-05-01T10:29:00Z");
+    expect(targetAt(recorded(updates), at("10:28:30"))).toEqual({
+      known: false,
+      why: "not-covered",
+    });
+    expect(targetAt(recorded(updates), at("09:00:00"))).toEqual({
+      known: false,
+      why: "not-covered",
+    });
+    // A review the entries reach has the place it has in the whole record:
+    // the newest update before 10:45:30 is the one of 10:45, on page 14.
+    expect(updates[13]!.at).toBe("2024-05-01T10:45:00Z");
+    expect(targetAt(recorded(updates), at("10:45:30"))).toEqual({
+      known: true,
+      commit: updates[13]!.after,
+    });
+  });
+
+  it("a record cut by a full last page without a next link: a review older than every entry read has no known place", async () => {
+    stub.on(PULL_PATH, { json: pullJson() });
+    stub.on(pageOf("main", null), { json: fill(GITHUB_PAGE_SIZE) });
+    const updates = await giving(hostAt(stub).targetRefUpdates());
+    expect(updates).toHaveLength(GITHUB_PAGE_SIZE);
+    // `fill` ends at 09:58:20; an update the host did not hand on may lie
+    // between that entry and the review.
+    expect(updates.at(-1)!.at).toBe("2024-05-01T09:58:20Z");
+    expect(
+      targetAt(recorded(updates), Date.parse("2024-05-01T09:58:00Z")),
+    ).toEqual({ known: false, why: "not-covered" });
+  });
+
+  it.each([
+    ["a failing request", { status: 502, json: {} }, "answered 502"],
+    [
+      "a body that is no list",
+      { json: { message: "ok" } },
+      "answered 200 (no list)",
+    ],
+  ])(
+    "%s on the last page before the cap still throws: only the old end of the record may be missing",
+    async (_what, answer, message) => {
+      const pages = chainOf(GITHUB_MAX_PAGES);
+      stub.on(PULL_PATH, { json: pullJson() });
+      for (const page of pages.slice(0, -1)) {
+        stub.on(pageOf("main", page.cursor ?? null), {
+          json: page.json,
+          headers: { link: page.link!(stub.url, foreign.url) },
+        });
+      }
+      stub.on(pageOf("main", `c${GITHUB_MAX_PAGES}`), answer);
+      const error = await failing(hostAt(stub).targetRefUpdates());
+      expect(error.message).toBe(`github: GET ${ACTIVITY} ${message}`);
+    },
+  );
+
+  it.each([
+    [
+      "leaves the origin",
+      (_root: string, other: string) =>
+        `<${other}/repositories/4242/activity?after=c9>; rel="next"`,
+      "next link leaves the API origin",
+    ],
+    [
+      "carries two cursors",
+      (root: string) =>
+        `<${root}/repositories/4242/activity?after=c9&after=c8>; rel="next"`,
+      "next link names no cursor",
+    ],
+    [
+      "carries a cursor of another form",
+      (root: string) =>
+        `<${root}/repositories/4242/activity?after=c%2F9>; rel="next"`,
+      "next link names no cursor",
+    ],
+  ])(
+    "a next link that %s on the page at the cap still throws, although no further page would be asked for",
+    async (_what, link, message) => {
+      const pages = chainOf(GITHUB_MAX_PAGES);
+      stub.on(PULL_PATH, { json: pullJson() });
+      for (const [i, page] of pages.entries()) {
+        const last = i === pages.length - 1;
+        stub.on(pageOf("main", page.cursor ?? null), {
+          json: page.json,
+          headers: {
+            link: (last ? link : page.link!)(stub.url, foreign.url),
+          },
+        });
+      }
+      const error = await failing(hostAt(stub).targetRefUpdates());
+      expect(error.message).toBe(
+        `github: GET ${ACTIVITY} answered 200 (${message})`,
+      );
+      expect(foreign.hits).toEqual([]);
+    },
+  );
 });
 
 /**
@@ -792,26 +980,6 @@ const CONJUNCTS: {
     },
   },
   {
-    id: "C-CUR-21",
-    function: "cursorList",
-    conjunct: "a full page without a next link is not taken for the end",
-    row: {
-      pages: [{ json: fill(GITHUB_PAGE_SIZE) }],
-      expect: { error: "a full page without a next link" },
-      asked: [null],
-    },
-  },
-  {
-    id: "C-CUR-22",
-    function: "cursorList",
-    conjunct: "a page one entry short of full, without a next link, is the end",
-    row: {
-      pages: [{ json: fill(GITHUB_PAGE_SIZE - 1) }],
-      expect: { count: GITHUB_PAGE_SIZE - 1 },
-      asked: [null],
-    },
-  },
-  {
     id: "C-CUR-23",
     function: "cursorList",
     conjunct: "a record of exactly the cap of pages is read",
@@ -826,11 +994,11 @@ const CONJUNCTS: {
     id: "C-CUR-24",
     function: "cursorList",
     conjunct:
-      "a record of more pages than the cap is an error, never a shortened record",
+      "a record of more pages than the cap is read up to the cap, and no page beyond it is asked for",
     row: {
       pages: [],
       chain: GITHUB_MAX_PAGES + 1,
-      expect: { error: "more pages than the page cap" },
+      expect: { count: GITHUB_MAX_PAGES },
       asked: cursorsTo(GITHUB_MAX_PAGES),
     },
   },
@@ -845,6 +1013,46 @@ const CONJUNCTS: {
       ],
       expect: { count: 2 },
       asked: [null, "YWJj="],
+    },
+  },
+  {
+    id: "C-CUR-26",
+    function: "cursorList",
+    conjunct:
+      "the next link of a later page is checked like the one of the first: it must stay on the origin",
+    row: {
+      pages: [
+        { json: [activity(C, D, "10:40:00")], link: next("c2") },
+        {
+          cursor: "c2",
+          json: [activity(B, C, "10:20:00")],
+          link: (_root, other) =>
+            `<${other}/repositories/4242/activity?ref=${encodeURIComponent(refOf("main"))}&per_page=100&after=c3>; rel="next"`,
+        },
+        { cursor: "c3", json: [activity(A, B, "09:00:00")] },
+      ],
+      expect: { error: "next link leaves the API origin" },
+      asked: [null, "c2"],
+    },
+  },
+  {
+    id: "C-CUR-27",
+    function: "cursorList",
+    conjunct:
+      "the next link of a later page is compared with the list that was asked for, like the one of the first",
+    row: {
+      pages: [
+        { json: [activity(C, D, "10:40:00")], link: next("c2") },
+        {
+          cursor: "c2",
+          json: [activity(B, C, "10:20:00")],
+          link: (root) =>
+            `<${root}/repositories/4242/events?ref=${encodeURIComponent(refOf("main"))}&per_page=100&after=c3>; rel="next"`,
+        },
+        { cursor: "c3", json: [activity(A, B, "09:00:00")] },
+      ],
+      expect: { error: "next link names another path" },
+      asked: [null, "c2"],
     },
   },
   {

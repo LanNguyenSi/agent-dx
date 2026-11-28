@@ -61,6 +61,7 @@ import {
   specPathIn,
 } from "../state/git.js";
 import {
+  REVIEW_ORDER_MARGIN_SECONDS,
   arrives,
   standingOf,
   targetAt,
@@ -542,8 +543,7 @@ function bindingProblem(
 
 /** What a record that does not name the target of a review lacks, for a message. */
 const TARGET_UNKNOWN_WHY: Record<TargetUnknown, string> = {
-  "same-second":
-    "an update of the target branch carries the second of the review, and which of the two came first is not told",
+  "within-margin": `an update of the target branch lies in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it, and which of the two came first is not told`,
   "not-covered":
     "the host's record of the target branch holds no update older than the review, so it does not reach back to it",
   gap: "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended",
@@ -592,12 +592,12 @@ function approvedAt(
  *
  * D is not known when the host did not report the record, when the record
  * does not say it (no update older than the review, an update in the second
- * of the review, a gap at the review), and when the commit it names is not
- * in the repository or not in the history of the default ref, as after a
- * forced move of the branch. Two more cases leave nothing to read a merge
- * base from and keep their own codes: a history that cannot be relied on,
- * and an approved commit that is not in the repository. None of these is
- * ever a pass.
+ * of the review or in the margin before it, a gap at the review), and when
+ * the commit it names is not in the repository or not in the history of the
+ * default ref, as after a forced move of the branch. Two more cases leave
+ * nothing to read a merge base from and keep their own codes: a history
+ * that cannot be relied on, and an approved commit that is not in the
+ * repository. None of these is ever a pass.
  */
 function orderProblem(
   repo: string,

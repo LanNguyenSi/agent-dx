@@ -673,14 +673,22 @@ stand. D is known only when all of the following holds; everything else is
 `review-order-unknown`, never a pass:
 
 - the adapter reported the record, every entry in its type and the newest
-  first. A method that throws, a record of more pages than the adapter reads
-  or one entry that cannot be read leaves no record;
+  first. A method that throws or one entry that cannot be read leaves no
+  record;
 - an update older than the review is on record. A host keeps the record for a
-  limited time, and the oldest entry it gives is never taken for the
-  beginning of the branch: a review older than the record reaches has no
-  known place;
-- no update carries the second of the review. Both times are compared to the
-  second, and two events of one second have no order;
+  limited time and an adapter may stop reading at its old end, so the oldest
+  entry it gives is never taken for the beginning of the branch: a review
+  older than the record reaches has no known place;
+- no update lies in the margin before the review: in the second of the review
+  or in the 10 seconds before it (`REVIEW_ORDER_MARGIN_SECONDS`). Both times
+  are compared to the second, and they come from two records of the host that
+  do not agree to the second: for one and the same merge the update of the
+  branch was observed a second before the merge time the host reports. An
+  update stamped shortly before a review may therefore have taken effect
+  after it, and the margin keeps such a difference from being read as "the
+  branch moved before the review". An update 11 seconds before the review is
+  before it. An update stamped after the review is after it, which never
+  makes an approval count;
 - the update that follows the review in time starts where the update before
   it ended. Otherwise the branch moved in between without an entry;
 - the commit the record names is in the repository and is the commit
@@ -979,12 +987,14 @@ the approver list is not detected.
   commit it pointed to after (the all-zero id where the branch did not
   exist), the time the host recorded and the kind of update: the newest
   first, and from the first entry on every update the host recorded, none
-  left out. The list ends where the host's record ends, which need not be the
-  first update the branch ever had. A commit date is no such record, and
-  neither is anything a pull request says. An adapter that cannot read the
-  record to its end, or reads an entry it cannot type, throws: a list with a
-  hole in it would name another commit for a time. The check asks for the
-  record after the merge only;
+  left out. The list may end before the host's record does (a host keeps the
+  record for a limited time, and an adapter may stop reading at its old end),
+  so its last entry need not be the first update the branch ever had, nor the
+  oldest one the host has. A commit date is no such record, and neither is
+  anything a pull request says. An adapter whose request fails, or that reads
+  an entry it cannot type, throws: a list with a hole in it, or one that
+  lacks its newest entries, would name another commit for a time. The check
+  asks for the record after the merge only;
 - throw when it cannot answer, instead of guessing, and end every call in
   bounded time: the check waits for each answer;
 - keep secrets out of what it returns. What it throws is discarded.
@@ -1044,7 +1054,7 @@ is `base.ref` of the pull request.
 | `reviewEnforcement(path)` | `/rules/branches/{branch}`, every page; then `/branches/{branch}/protection` | "Get rules for a branch", "Get branch protection" |
 | `lastConfigCommit()` | `/commits?sha={branch}&path=.spec-gate&per_page=1`; `/commits/{sha}/pulls`, every page; `/pulls/{n}/reviews`, every page | "List commits", "List pull requests associated with a commit" |
 | `ciRunStatus(commit, run)` | `/actions/runs/{id}` | "Get a workflow run" |
-| `targetRefUpdates()` | `/activity?ref=refs/heads/{branch}`, every page by its cursor | "List repository activities" |
+| `targetRefUpdates()` | `/activity?ref=refs/heads/{branch}`, page after page by its cursor, up to the cap | "List repository activities" |
 
 The pull request: `author` is `user.login`, `head` is `head.sha`, `base` is
 `base.sha` and `targetRef` is `refs/heads/` followed by `base.ref`. `merged`
@@ -1095,7 +1105,7 @@ same list (under `/repos/{owner}/{repo}` or, as GitHub writes it,
 an error, as is a header that cannot be read. The page itself is then
 requested at the adapter's own path: the token is never sent to an address
 taken from a header. At most 30 pages of one list are read; a longer list is
-an error, never a shortened list.
+an error, never a shortened list, with the one exception below.
 
 The record of the target branch is paged by cursor, not by page number
 ("List repository activities"): its next link carries the cursor of the page
@@ -1103,10 +1113,18 @@ that follows in `after`. That link is checked like every next link (the
 origin, the same list), and the cursor is the only thing taken from it, in
 the form of a cursor alone: letters, digits, `-`, `_` and `=`. A link with no
 cursor, with two, or with one of another form is an error. The next page is
-asked for at the adapter's own path with that cursor. Without a cursor no
-further page can be asked for, so here a full page without a next link is an
-error and not the end of the list. The cap of 30 pages holds for this list
-too.
+asked for at the adapter's own path with that cursor.
+
+This list may end before the host's record does. The cap of 30 pages holds
+for it too, and at the cap the adapter hands on the pages it read instead of
+an error. Without a cursor no further page can be asked for, so a full page
+without a next link ends the list as well, whether or not the host has more.
+Both cut the record at its old end only: the entries are the newest ones, in
+order and with none left out, and the approval check never takes the oldest
+entry it gets for the beginning of the branch. A review older than every
+entry that was read is `review-order-unknown`, and a review the entries reach
+is judged as with the whole record. A request that fails, on whichever page,
+and a next link that fails its checks are still errors.
 
 ### Enforcement
 
@@ -1324,20 +1342,28 @@ Named here instead of closed:
   the approval was given"). The open mode does not: there an approval of the
   head commit counts whatever the pull request showed when it was given. A
   job that runs only the open mode leaves this open.
-- The order of a review and an update is the host's word, to the second: the
-  two times come from two records of the host, and the check does not allow
-  for a difference between them beyond refusing the same second. An update
-  the host records as a second or more before a review is read as before it.
-  A merge was observed whose update is recorded one second before the merge
-  time the host reports for the pull request.
+- The order of a review and an update is the host's word: the two times come
+  from two records of the host, and the check allows for a difference of 10
+  seconds between them and no more. An update the host records 11 seconds or
+  more before a review is read as before it. A merge was observed whose
+  update is recorded one second before the merge time the host reports for
+  the pull request; how far the two records can differ is not measured. The
+  price of the margin: an approval submitted within 10 seconds after an
+  update of the target branch does not count, and the reviewer approves
+  again.
+- The time of a review is the time it was submitted, not the time the
+  reviewer loaded the diff. A review that was started before the target
+  branch moved and submitted after it counts, although the reviewer may have
+  read the pull request as it was shown before the move. The host records no
+  time for what a reviewer was shown.
 - The record of the target branch is finite. How long a host keeps it is not
-  measured; a review older than the record reaches does not count, and
-  neither does any review once the record has more pages than the adapter
-  reads (30 pages of 100 updates). Whether the host sends a next link with a
-  full last page is not measured either: if it does not, a record of exactly
-  a multiple of 100 updates cannot be read until the branch moves again. A
-  host that keeps no record of the updates of a branch has an adapter that
-  can only throw, and no pull request is approved there after the merge.
+  measured, and the adapter reads its newest 30 pages of 100 updates; a
+  review older than the entries that were read does not count. Whether the
+  host sends a next link with a full last page is not measured either: if it
+  does not, the list ends there, and a review older than that page does not
+  count. A host that keeps no record of the updates of a branch has an
+  adapter that can only throw, and no pull request is approved there after
+  the merge.
 - A target that was changed after a review: the record that is read is the
   one of the branch the host reports as the target now. What the pull
   request showed against an earlier target is not asked. Whether a host

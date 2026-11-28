@@ -166,13 +166,16 @@ export interface HostAdapter {
    * The guarantee: the newest update first, and from the first entry on
    * every update the host recorded, none left out and none out of order, so
    * that the `before` of an entry is the `after` of the entry that follows
-   * it. The list ends where the host's record ends, which need not be the
-   * first update the branch ever had: a host keeps the record for a limited
-   * time, so the last entry is never read as the beginning of the branch.
-   * An adapter that cannot read the record to its end, or reads an entry it
-   * cannot type, throws; it never returns a list with a hole in it. The
-   * approval check asks for it after the merge only, and reads the order of
-   * a review and a move of the branch from it.
+   * it. The list may end before the host's record does: a host keeps the
+   * record for a limited time, and an adapter may stop reading at its old
+   * end (a cap on the pages it reads, a page it cannot ask for). So the
+   * last entry is never read as the beginning of the branch, nor as the
+   * oldest update the host has, and a time older than the last entry has
+   * no known place in the list. An adapter whose request fails, or that
+   * reads an entry it cannot type, throws; it never returns a list with a
+   * hole in it or one that lacks its newest entries. The approval check
+   * asks for it after the merge only, and reads the order of a review and
+   * a move of the branch from it.
    */
   targetRefUpdates(): Promise<HostRefUpdate[]>;
 }

@@ -87,8 +87,8 @@ export interface RecordedUpdate {
 
 /** Why a record does not say where the branch pointed at a time. */
 export const TARGET_UNKNOWN = [
-  /** An update carries the second of the time asked for: which came first is not told. */
-  "same-second",
+  /** An update lies in the margin up to the time asked for: which came first is not told. */
+  "within-margin",
   /** No update is older than the time asked for: the record does not reach back to it. */
   "not-covered",
   /** The update after the time does not start where the update before it ended. */
@@ -103,19 +103,37 @@ export type TargetAt =
 const secondOf = (instant: number): number => Math.floor(instant / 1000);
 
 /**
+ * How many seconds before a review an update may lie and still have no
+ * order with it.
+ *
+ * The time of a review and the time of an update come from two records of
+ * the host, and the two do not agree to the second: for one and the same
+ * merge the update of the branch was observed a second before the merge
+ * time the host reports. An update stamped shortly before a review may
+ * therefore have taken effect after it, and read as "before the review" it
+ * would make an approval count that was given before the move. The margin
+ * is well above that difference, so that a skew between the two records is
+ * not read as an order. It reaches back only: an update stamped after the
+ * review is read as after it, which never makes an approval count.
+ */
+export const REVIEW_ORDER_MARGIN_SECONDS = 10;
+
+/**
  * The commit the target branch pointed to at `instant`, by `updates`, the
  * record of its updates with the newest first (`readHostFacts` gives no
  * list in another order).
  *
  * It is the `after` of the newest update that is older than `instant` by
- * the second, and it is known only when all of this holds:
+ * more than the margin, and it is known only when all of this holds:
  *
- * - no update carries the second of `instant`: the times of a review and of
- *   an update are compared to the second, and two events of one second have
- *   no order;
+ * - no update lies in the margin: its second is neither the second of
+ *   `instant` nor one of the `REVIEW_ORDER_MARGIN_SECONDS` seconds before
+ *   it. The times of a review and of an update are compared to the second,
+ *   and two events that close together have no order;
  * - an update older than `instant` exists: a record that begins later says
  *   nothing about the time before it, and the oldest entry of a record is
- *   never taken for the beginning of the branch;
+ *   never taken for the beginning of the branch. A record that was cut at
+ *   its old end is read the same way;
  * - the update that follows it in time, when there is one, starts at that
  *   `after`: otherwise the branch moved in between without an entry.
  */
@@ -124,8 +142,10 @@ export function targetAt(
   instant: number,
 ): TargetAt {
   const second = secondOf(instant);
-  if (updates.some((update) => secondOf(update.instant) === second)) {
-    return { known: false, why: "same-second" };
+  const margin = second - REVIEW_ORDER_MARGIN_SECONDS;
+  const inMargin = (at: number): boolean => at >= margin && at <= second;
+  if (updates.some((update) => inMargin(secondOf(update.instant)))) {
+    return { known: false, why: "within-margin" };
   }
   const index = updates.findIndex(
     (update) => secondOf(update.instant) < second,

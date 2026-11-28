@@ -16,7 +16,10 @@ import {
   SPEC_STANDINGS,
   TOKEN_VARIABLE,
 } from "../../src/approve/index.js";
-import { TARGET_UNKNOWN } from "../../src/approve/binding.js";
+import {
+  REVIEW_ORDER_MARGIN_SECONDS,
+  TARGET_UNKNOWN,
+} from "../../src/approve/binding.js";
 import {
   CI_RUN_STATES,
   ENFORCEMENT_STATES,
@@ -266,9 +269,11 @@ describe('docs/approve.md, "After the merge"', () => {
       "D is the `after` of the newest update on record that is older than the review (`targetAt` in `src/approve/binding.ts`)",
       "The time of the review is the time of the account's latest approving review",
       "everything else is `review-order-unknown`, never a pass",
-      "A method that throws, a record of more pages than the adapter reads or one entry that cannot be read leaves no record",
-      "the oldest entry it gives is never taken for the beginning of the branch",
-      "no update carries the second of the review",
+      "A method that throws or one entry that cannot be read leaves no record",
+      "an adapter may stop reading at its old end, so the oldest entry it gives is never taken for the beginning of the branch",
+      `no update lies in the margin before the review: in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it (\`REVIEW_ORDER_MARGIN_SECONDS\`)`,
+      'the margin keeps such a difference from being read as "the branch moved before the review"',
+      `An update ${REVIEW_ORDER_MARGIN_SECONDS + 1} seconds before the review is before it`,
       "the update that follows the review in time starts where the update before it ended",
       "the commit the record names is in the repository and is the commit `defaultRef` names or an ancestor of it",
       "a shallow repository (`shallow-repository`, or `git-failed` when git cannot say) and an approved commit that is not in the repository (`review-commit-unavailable`)",
@@ -279,7 +284,11 @@ describe('docs/approve.md, "After the merge"', () => {
       expect(flat, phrase).toContain(phrase);
     }
     // The reasons of the pure rule, each with its sentence above.
-    expect([...TARGET_UNKNOWN]).toEqual(["same-second", "not-covered", "gap"]);
+    expect([...TARGET_UNKNOWN]).toEqual([
+      "within-margin",
+      "not-covered",
+      "gap",
+    ]);
     const whole = doc.replace(/\s+/g, " ");
     for (const phrase of [
       "It needs three more facts of the host",
@@ -334,9 +343,14 @@ describe('docs/approve.md, "After the merge"', () => {
       "The check after the merge asks that the pull request brought the spec to the state judged at the tip (`spec-not-in-merge`); the open mode does not",
       "When an approval was given, in the open mode: the check after the merge asks, per approval, where the target branch pointed when the review was submitted",
       "The open mode does not: there an approval of the head commit counts whatever the pull request showed when it was given",
-      "The order of a review and an update is the host's word, to the second",
+      `The order of a review and an update is the host's word: the two times come from two records of the host, and the check allows for a difference of ${REVIEW_ORDER_MARGIN_SECONDS} seconds between them and no more`,
+      `An update the host records ${REVIEW_ORDER_MARGIN_SECONDS + 1} seconds or more before a review is read as before it`,
+      `an approval submitted within ${REVIEW_ORDER_MARGIN_SECONDS} seconds after an update of the target branch does not count`,
+      "The time of a review is the time it was submitted, not the time the reviewer loaded the diff",
+      "A review that was started before the target branch moved and submitted after it counts",
       "The record of the target branch is finite",
-      "a record of exactly a multiple of 100 updates cannot be read until the branch moves again",
+      "the adapter reads its newest 30 pages of 100 updates; a review older than the entries that were read does not count",
+      "if it does not, the list ends there, and a review older than that page does not count",
       "A host that keeps no record of the updates of a branch has an adapter that can only throw",
       "A review submitted after the merge is judged by the same rule",
       "A target that was changed after a review: the record that is read is the one of the branch the host reports as the target now",
