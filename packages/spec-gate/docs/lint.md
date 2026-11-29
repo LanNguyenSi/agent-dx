@@ -155,8 +155,9 @@ the digest stays the same) and creates `bindings.log` with the propose entry
 for the commit at `HEAD`; it prints `proposed <id> at <commit>`. The cold
 read is read from the work tree and must be committed together with the
 propose commit: propose compares only `spec.md` and `bindings.yaml` with
-`HEAD` and does not check that yet. Commit both files next. `spec.md` is written first and `bindings.log` second: a run
-stopped between the two leaves a proposed spec without a log, which
+`HEAD` and does not check that yet. Commit `spec.md`, `bindings.log` and
+the cold read next. `spec.md` is written first and `bindings.log` second: a
+run stopped between the two leaves a proposed spec without a log, which
 `bindings-log` reports. To recover, restore `spec.md` from `HEAD` (for example
 `git checkout -- <spec-dir>/spec.md`) and run `propose` again.
 

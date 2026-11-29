@@ -200,9 +200,10 @@ interface Subject {
 }
 
 /**
- * `passed`: the full profile ran the `coldread` rules and nothing was found
+ * `passed`: the full profile ran the `coldread` rule and nothing was found
  * against `review/coldread.md`. `failed`: the lint found something against
- * it. `not-judged`: the lint did not run, or the profile has no cold read.
+ * it. `not-judged`: the lint did not run, the profile has no cold read, or
+ * the lint skipped the `coldread` rule (an input it needs did not parse).
  */
 type ColdreadJudgment = "passed" | "failed" | "not-judged";
 
@@ -892,7 +893,9 @@ function proposedAndClean(
       ? "not-judged"
       : lint.report.errors.some((f) => f.file === COLDREAD_FILE)
         ? "failed"
-        : "passed";
+        : lint.report.skipped.some((r) => r.rule === "coldread")
+          ? "not-judged"
+          : "passed";
   if (!lint.report.ok || lint.report.counts.errors > 0) {
     const rules = [...new Set(lint.report.errors.map((f) => f.rule))].sort();
     return fails(

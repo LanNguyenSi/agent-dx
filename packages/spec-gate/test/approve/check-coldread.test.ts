@@ -141,6 +141,21 @@ describe("the cold read in the approval check", { timeout: 60_000 }, () => {
     expect(report.gaps).toEqual([]);
   });
 
+  it("a test plan that does not parse and no cold read: condition 4 fails, the coldread rule is skipped, and no cold-read gap is named", async () => {
+    const built = await build();
+    const plan = COLDREAD_REL.replace("review/coldread.md", "testplan.yaml");
+    const head = await built.repo.commit(
+      { [COLDREAD_REL]: null, [plan]: "rows: [unclosed\n" },
+      "broken plan, no cold read",
+    );
+    const report = await check({ ...built, head }, approvedAt(head));
+    expect(cond(report, 4)).toMatchObject({ ok: false, code: "lint-errors" });
+    expect(report.approved).toBe(false);
+    const codes = report.gaps.map((g) => g.code);
+    expect(codes).not.toContain(COLDREAD_NOT_RESOLVED_GAP);
+    expect(codes).not.toContain(COLDREAD_NOT_INDEPENDENT_GAP);
+  });
+
   it("a stale cold read that says independent: false fails condition 4 and still names the gap", async () => {
     const { s, head } = await withColdread(
       await build(),
