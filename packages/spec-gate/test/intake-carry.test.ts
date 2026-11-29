@@ -745,6 +745,19 @@ describe("carry-source-differs: the old source cannot be compared", () => {
     expect(err.message).toContain("duplicate-key");
   });
 
+  it("source/meta.json of the old spec names another adapter, all else equal", async () => {
+    const c = await greenfield();
+    const file = path.join(c.oldDir, "source", "meta.json");
+    const text = fs.readFileSync(file, "utf8");
+    expect(text).toContain('"adapter": "file"');
+    fs.writeFileSync(
+      file,
+      text.replace('"adapter": "file"', '"adapter": "github"'),
+    );
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("the adapter differs");
+  });
+
   it.each(["meta.json", "ticket.md"])(
     "source/%s of the old spec is a directory",
     async (name) => {
