@@ -1290,6 +1290,8 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     for (const condition of [1, 2, 7, 8] as const) {
       expect(cond(report, condition).code).toBe("not-merged");
     }
+    // Its events hold no merge, so the changes of the target are no record.
+    expect(cond(report, 3).code).toBe("review-order-unknown");
     expect(report.merge).toBeNull();
     // The same pull request is approved as an open one.
     hostOf(OPEN);

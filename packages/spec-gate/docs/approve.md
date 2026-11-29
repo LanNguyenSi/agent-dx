@@ -1213,7 +1213,9 @@ when it merges a pull request, and the method throws for a list in which no
 entry has exactly that kind (`the events do not reach the merge`), after
 every page was read: an empty list, the list of a pull request that is not
 merged, and a list the host has not written to its end are no record,
-because a change of the target could be among what such a list lacks. A list
+because a change of the target could be among what such a list lacks (for a
+pull request that is not merged, `--merged` therefore reports
+`review-order-unknown` on condition 3 beside `not-merged`). A list
 that holds the event is taken as the record; where the event stands in the
 list is not read, and its time is compared with nothing.
 

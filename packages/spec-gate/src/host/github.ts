@@ -947,7 +947,7 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
         if (!TARGET_CHANGE_EVENTS.includes(kind)) continue;
         changes.push({ at: created });
       }
-      // The list is asked for after the merge, and the host writes an event
+      // The list is asked for in the merged mode, and the host writes an event
       // of its own when it merges a pull request. A list without that event
       // does not reach the merge: what it lacks could hold a change of the
       // target, so it is no record, however complete it looks.

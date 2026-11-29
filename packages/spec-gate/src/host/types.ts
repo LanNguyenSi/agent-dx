@@ -202,8 +202,10 @@ export interface HostAdapter {
    * record that does not reach the merge of the pull request. It never
    * returns a shortened list, and never an empty one in place of an answer
    * it does not have: a list that lacks one change makes an approval count
-   * that was given before it. The approval check asks for it after the
-   * merge only, and does not count an approval that a change follows. So
+   * that was given before it. The approval check asks for it in the merged
+   * mode only (also for a pull request that is not merged, for which an
+   * adapter whose host marks the merge throws), and does not count an
+   * approval that a change follows. So
    * the record it gets must be one the host has written up to the merge:
    * an adapter whose host marks the merge in that record throws when the
    * mark is missing.
