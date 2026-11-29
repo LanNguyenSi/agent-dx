@@ -6,9 +6,12 @@
  * the lint), the spec directory is `specs/<name>`, one level below the top-level
  * `specs/` of the repository, the frontmatter status is `draft`, no
  * `bindings.log` exists, and
- * `spec.md` and `bindings.yaml` in the work tree are byte for byte the files
- * at `HEAD` (the propose entry hashes the committed `bindings.yaml`, so the
- * work tree must not hold another one). Then it runs the lint as
+ * `spec.md`, `bindings.yaml` and `testplan.yaml` in the work tree are byte for
+ * byte the files at `HEAD` at their exact paths (the propose entry hashes the
+ * committed `bindings.yaml`, so the work tree must not hold another one), and
+ * so are `review/coldread.md` and `triage.json` when the work tree has them
+ * (`review` must then be a real directory); an absent optional file is left
+ * to the lint. These are the files the final lint judges the spec by. Then it runs the lint as
  * `lint --final` with the same git inputs, in process: a report with an
  * error finding (a `rule-skipped` one included) is the result and nothing is
  * written. On a clean final lint it sets the frontmatter `status` to
@@ -24,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BINDINGS_LOG_FILE,
+  COLDREAD_FILE,
   parseSpec,
   serializeProposeEntry,
   sha256Tag,
@@ -36,7 +40,8 @@ import {
   resolveGitInputs,
   type GitRequest,
 } from "../lint/git/resolve.js";
-import { BINDINGS_FILE, SPEC_FILE } from "../lint/load.js";
+import { BINDINGS_FILE, SPEC_FILE, TESTPLAN_FILE } from "../lint/load.js";
+import { TRIAGE_FILE } from "../lint/profile.js";
 import { lintSpecDir } from "../lint/run.js";
 import { RULES } from "../lint/registry.js";
 import type { LintReport, RuleDef } from "../lint/types.js";
@@ -59,17 +64,103 @@ function refuse(message: string): ProposeResult {
   return { kind: "refused", message: `propose: ${message}` };
 }
 
-/** The bytes of a regular file of the spec directory; `null` when it is absent. */
-function workBytes(dir: string, name: string): Buffer | null | "not-regular" {
+/** What the work tree holds at one path of the spec directory. */
+type Work =
+  | { kind: "bytes"; bytes: Buffer }
+  | { kind: "absent" }
+  | { kind: "not-regular" }
+  | { kind: "unreadable" };
+
+/**
+ * The bytes of a regular file of the spec directory, as the work tree holds
+ * them. Only a missing entry is `absent`; any other failure is not, so a
+ * file that cannot be looked at is never taken for one that is not there.
+ */
+function workFile(dir: string, name: string): Work {
   const file = path.join(dir, name);
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(file);
-  } catch {
-    return null;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT"
+      ? { kind: "absent" }
+      : { kind: "unreadable" };
   }
-  if (!stat.isFile()) return "not-regular";
-  return fs.readFileSync(file);
+  if (!stat.isFile()) return { kind: "not-regular" };
+  try {
+    return { kind: "bytes", bytes: fs.readFileSync(file) };
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
+/**
+ * Whether `review` is absent or a real directory: a link or a file there is
+ * a refusal, whatever it would lead to.
+ */
+function reviewDirProblem(dir: string): string | null {
+  const review = path.dirname(path.join(dir, COLDREAD_FILE));
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(review);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT"
+      ? null
+      : `${path.basename(review)} cannot be checked`;
+  }
+  return stat.isDirectory()
+    ? null
+    : `${path.basename(review)} must be a directory, not a link or a file`;
+}
+
+/**
+ * Compares one file of the spec directory with the file at `HEAD` at its
+ * exact path, byte for byte. `required` files must exist in the work tree;
+ * an optional one that is absent there passes with no bytes, and the lint
+ * decides on its absence. A message never carries file content.
+ */
+function compareWithHead(
+  dir: string,
+  git: { repo: string; head: string },
+  specPath: string,
+  name: string,
+  required: boolean,
+): { ok: true; bytes: Buffer | null } | { ok: false; message: string } {
+  const work = workFile(dir, name);
+  if (work.kind === "absent") {
+    return required
+      ? { ok: false, message: `${name} does not exist` }
+      : { ok: true, bytes: null };
+  }
+  if (work.kind === "not-regular") {
+    return {
+      ok: false,
+      message: `${name} must be a regular file, not a link or a directory`,
+    };
+  }
+  if (work.kind === "unreadable") {
+    return { ok: false, message: `${name} cannot be read` };
+  }
+  let head: Buffer | null;
+  try {
+    head = readBlobBytes(git.repo, git.head, repoPathOf(specPath, name));
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return {
+      ok: false,
+      message: `${name} at HEAD could not be read (${err.code})`,
+    };
+  }
+  if (head === null) {
+    return { ok: false, message: `${name} is not committed at HEAD` };
+  }
+  if (!head.equals(work.bytes)) {
+    return {
+      ok: false,
+      message: `${name} in the work tree differs from HEAD; commit it first, propose judges and hashes the committed files`,
+    };
+  }
+  return { ok: true, bytes: head };
 }
 
 const KEEP_BOM = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -175,29 +266,20 @@ export function proposeSpecDir(
     }
   }
 
+  // Every file the final lint judges the spec by is the file at HEAD: the
+  // lint reads the work tree, and an uncommitted test plan, cold read or
+  // triage would let a spec pass that the merged tree does not hold.
   const committed: Record<string, Buffer> = {};
-  for (const name of [SPEC_FILE, BINDINGS_FILE]) {
-    const work = workBytes(dir, name);
-    if (work === null) return refuse(`${name} does not exist`);
-    if (work === "not-regular") {
-      return refuse(
-        `${name} must be a regular file, not a link or a directory`,
-      );
-    }
-    let head: Buffer | null;
-    try {
-      head = readBlobBytes(git.repo, git.head, repoPathOf(specPath, name));
-    } catch (err) {
-      if (!(err instanceof LintGitError)) throw err;
-      return refuse(`${name} at HEAD could not be read (${err.code})`);
-    }
-    if (head === null) return refuse(`${name} is not committed at HEAD`);
-    if (!head.equals(work)) {
-      return refuse(
-        `${name} in the work tree differs from HEAD; commit it first, propose hashes the committed file`,
-      );
-    }
-    committed[name] = head;
+  for (const name of [SPEC_FILE, BINDINGS_FILE, TESTPLAN_FILE]) {
+    const same = compareWithHead(dir, git, specPath, name, true);
+    if (!same.ok) return refuse(same.message);
+    committed[name] = same.bytes!;
+  }
+  const reviewProblem = reviewDirProblem(dir);
+  if (reviewProblem !== null) return refuse(reviewProblem);
+  for (const name of [COLDREAD_FILE, TRIAGE_FILE]) {
+    const same = compareWithHead(dir, git, specPath, name, false);
+    if (!same.ok) return refuse(same.message);
   }
 
   let specText: string;

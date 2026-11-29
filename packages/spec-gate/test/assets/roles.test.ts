@@ -332,6 +332,13 @@ describe("the skill routes the pipeline", () => {
         .find((p) => p.startsWith(`[${label}]`)) ?? ""
     ).replace(/\s+/g, " ");
 
+  it("step [7] says the judged files are committed before propose", () => {
+    const step = stepText("7");
+    expect(step).toContain(
+      "Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json` and (on the full profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD`",
+    );
+  });
+
   it("step [4b] is the host runner's: no role, no verb, not the main agent", () => {
     const step = stepText("4b");
     expect(

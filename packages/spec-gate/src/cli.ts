@@ -313,12 +313,14 @@ program
 program
   .command("propose")
   .description(
-    "move a draft spec to proposed: run the final lint with the git inputs, then set status: proposed " +
-      "and create bindings.log; exits 0 when written, 1 when the final lint has findings, 2 on any refusal",
+    "move a draft spec to proposed: refuse unless spec.md, bindings.yaml, testplan.yaml and, when present, " +
+      "review/coldread.md and triage.json are the committed files at HEAD, run the final lint with the git inputs, " +
+      "then set status: proposed and create bindings.log; exits 0 when written, 1 when the final lint has findings, " +
+      "2 on any refusal",
   )
   .argument(
     "<spec-dir>",
-    "directory with spec.md, testplan.yaml and bindings.yaml",
+    "directory with spec.md, testplan.yaml and bindings.yaml, committed at HEAD",
   )
   .option(
     "--repo <dir>",

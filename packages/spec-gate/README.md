@@ -46,8 +46,10 @@ described in [docs/lint.md](docs/lint.md); the code lives in `src/lint/`.
 `spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base
 <commit>]` runs the final lint with those git inputs (resolved as for `lint`) and, when it is clean,
 sets the frontmatter `status` to `proposed` and creates `bindings.log` with the
-commit it ran at; it exits 0 when written, 1 when the final lint has findings
-and 2 on any refusal. `spec-gate bind <spec-dir> <tp-id> --status
+commit it ran at, after checking that `spec.md`, `bindings.yaml`,
+`testplan.yaml` and, when present, `review/coldread.md` and `triage.json`
+are the committed files at `HEAD`; it exits 0 when written, 1 when the final
+lint has findings and 2 on any refusal. `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
 [--notes <text>]` changes one binding of a proposed spec, appending the full
 new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
