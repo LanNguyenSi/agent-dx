@@ -8,6 +8,7 @@
     "spec-gate": "./dist/cli.js"
   },
   "files": [
+    "assets",
     "dist",
     "docs",
     "schemas",

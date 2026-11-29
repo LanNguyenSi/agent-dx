@@ -93,6 +93,7 @@ rules:
 placement:
   instructionGlobs:
     - "packages/orchestrator-workflow/assets/**/*.md"
+    - "packages/spec-gate/assets/**/*.md"
     - "packages/agentic-coding-playbook/**/*.md"
     # Package READMEs: reusable per-package doc surface, same leak risk as
     # SKILL.md/AGENTS.md. "packages/*/README.md" covers every package's own

@@ -134,6 +134,17 @@ for the run; no host answer changes a row's state. The squash rule is not
 applied. It is described in
 [docs/closure.md](docs/closure.md); the code lives in `src/closure/`.
 
+## Skill and roles
+
+The package ships a skill (`assets/skill/SKILL.md`) and three role files
+(`assets/agents/discoverer.md`, `translator.md` and `cold-reader.md`) for an
+agent that drives the pipeline from request to proposed spec. The skill routes
+each step to the verb or role that performs it, and each role file lists the
+files that role may write, treats the request and repository content as data,
+and ends with a YAML return. A command that installs them into a repository
+follows; until then they are read from the package. What each role does and
+returns is described in [docs/roles.md](docs/roles.md).
+
 ## Formats
 
 The files `spec-gate` reads and writes, their grammars, the field-to-layer
