@@ -314,7 +314,8 @@ program
   .command("propose")
   .description(
     "move a draft spec to proposed: refuse unless spec.md, bindings.yaml, testplan.yaml and, when present, " +
-      "review/coldread.md and triage.json are the committed files at HEAD, run the final lint with the git inputs, " +
+      "review/coldread.md, triage.json, questions.json, source/meta.json, acks.yaml and the files of evidence/ " +
+      "are the committed files at HEAD, run the final lint with the git inputs, " +
       "then set status: proposed and create bindings.log; exits 0 when written, 1 when the final lint has findings, " +
       "2 on any refusal",
   )

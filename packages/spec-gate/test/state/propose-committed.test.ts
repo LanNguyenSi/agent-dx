@@ -10,14 +10,26 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { RULES, type RuleDef } from "../../src/lint/index.js";
+import { RULES, lintSpecDir, type RuleDef } from "../../src/lint/index.js";
 import { proposeSpecDir } from "../../src/state/index.js";
-import { COLDREAD_REL, REMOTE_MAIN, SPEC_REL } from "../lint/git-helpers.js";
+import {
+  COLDREAD_REL,
+  REMOTE_MAIN,
+  SPEC_REL,
+  coldreadFor,
+  plainHistory,
+  specFiles,
+} from "../lint/git-helpers.js";
 import { runCli } from "../lint/helpers.js";
 import {
+  BIND_BINDINGS,
+  BIND_PLAN,
+  answerObj,
   commitSpec,
   draftRepo,
   gitOf,
+  question,
+  questionsFile,
   readSpec,
   specExists,
   writeSpec,
@@ -170,9 +182,9 @@ describe(
     });
 
     describe("review/coldread.md", () => {
-      it("absent, full profile: the lint decides (coldread-missing, exit 1, nothing written)", async () => {
+      it("absent in the work tree and at HEAD, full profile: the lint decides (coldread-missing, exit 1, nothing written)", async () => {
         const { repo } = await draftRepo();
-        fs.rmSync(path.join(repo.dir, COLDREAD_REL));
+        await repo.commit({ [COLDREAD_REL]: null }, "no cold read");
         const before = snapshot(repo.spec);
         const result = proposeSpecDir(repo.spec, gitOf(repo));
         expect(result.kind).toBe("findings");
@@ -184,7 +196,16 @@ describe(
         expect(snapshot(repo.spec)).toEqual(before);
       });
 
-      it("absent, light profile: the lint decides and passes", async () => {
+      it("absent in the work tree while HEAD holds it: refused", async () => {
+        const { repo } = await draftRepo();
+        fs.rmSync(path.join(repo.dir, COLDREAD_REL));
+        refused(
+          repo,
+          "review/coldread.md is committed at HEAD but not in the work tree",
+        );
+      });
+
+      it("absent in the work tree and at HEAD, light profile: the lint decides and passes", async () => {
         const { repo } = await draftRepo();
         const head = await repo.commit(
           { [COLDREAD_REL]: null, [TRIAGE_REL]: lightTriage() },
@@ -291,9 +312,18 @@ describe(
         refused(repo, "triage.json in the work tree differs from HEAD");
       });
 
-      it("absent from the work tree while HEAD holds one: the lint decides", async () => {
+      it("absent from the work tree while HEAD holds one: refused", async () => {
         const { repo } = await draftRepo();
         fs.rmSync(path.join(repo.spec, "triage.json"));
+        refused(
+          repo,
+          "triage.json is committed at HEAD but not in the work tree",
+        );
+      });
+
+      it("absent in the work tree and at HEAD: the lint decides", async () => {
+        const { repo } = await draftRepo();
+        await repo.commit({ [TRIAGE_REL]: null }, "no triage");
         const result = proposeSpecDir(repo.spec, gitOf(repo));
         // A final lint does not pass without triage-stale, which needs the file.
         expect(result.kind).toBe("findings");
@@ -313,6 +343,308 @@ describe(
         fs.symlinkSync(real, path.join(repo.spec, "triage.json"));
         refused(repo, "triage.json must be a regular file");
       });
+    });
+
+    describe("the other files the lint reads from the work tree", () => {
+      const DC =
+        "## Decisions\n\n- DC-1: Old sessions end at once, not at expiry.\n  - question: QN-1\n  - provenance:\n    - channel: comment\n    - author: alice\n    - time: 2000-01-31T12:00:00Z\n\n";
+
+      /** A draft whose HEAD holds a decision with an unanswered question. */
+      async function unansweredRepo() {
+        const { repo, c1 } = await plainHistory();
+        const spec = specFiles({ base: c1, ref: c1, plan: BIND_PLAN });
+        spec[`${SPEC_REL}/bindings.yaml`] = BIND_BINDINGS;
+        spec[`${SPEC_REL}/spec.md`] = spec[`${SPEC_REL}/spec.md`]!.replace(
+          "## Source ledger",
+          `${DC}## Source ledger`,
+        );
+        spec[`${SPEC_REL}/questions.json`] = questionsFile(
+          [question("QN-1")],
+          [],
+        );
+        await repo.commit({ ...coldreadFor(repo, spec), ...spec }, "spec");
+        return repo;
+      }
+
+      const EVIDENCE = (name: string) => `${SPEC_REL}/evidence/${name}`;
+
+      describe("questions.json", () => {
+        it("an answer that HEAD lacks is not enough: refused, although the lint of the work tree passes", async () => {
+          const repo = await unansweredRepo();
+          const atHead = lintSpecDir(repo.spec, {
+            final: true,
+            git: gitOf(repo),
+          });
+          expect(
+            atHead.ok && atHead.report.errors.map((f) => f.rule),
+          ).toContain("dc-unanswered");
+          writeSpec(
+            repo,
+            "questions.json",
+            questionsFile(
+              [question("QN-1")],
+              [
+                answerObj("QN-1", {
+                  comment_url: "https://example.invalid/c/1",
+                }),
+              ],
+            ),
+          );
+          refused(repo, "questions.json in the work tree differs from HEAD");
+        });
+
+        it("present at HEAD, absent from the work tree: refused", async () => {
+          const repo = await unansweredRepo();
+          fs.rmSync(path.join(repo.spec, "questions.json"));
+          refused(
+            repo,
+            "questions.json is committed at HEAD but not in the work tree",
+          );
+        });
+
+        it("present in the work tree, not committed at HEAD: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.sh("rm", "-q", "--cached", `${SPEC_REL}/questions.json`);
+          await repo.sh("commit", "-q", "-m", "untrack the questions");
+          refused(repo, "questions.json is not committed at HEAD");
+        });
+
+        it("absent in both: the lint decides; equal to HEAD: propose writes", async () => {
+          const { repo } = await draftRepo();
+          expect(proposeSpecDir(repo.spec, gitOf(repo)).kind).toBe("written");
+          const { repo: other } = await draftRepo();
+          await other.commit(
+            { [`${SPEC_REL}/questions.json`]: questionsFile([], []) },
+            "empty questions",
+          );
+          expect(proposeSpecDir(other.spec, gitOf(other)).kind).toBe("written");
+        });
+      });
+
+      describe("source/meta.json", () => {
+        it("a corrected meta that HEAD lacks: refused, although the lint of the work tree passes", async () => {
+          const { repo } = await draftRepo();
+          const good = readSpec(repo, "source/meta.json");
+          writeSpec(
+            repo,
+            "source/meta.json",
+            good.replace(
+              /"base_commit": "[0-9a-f]+"/,
+              `"base_commit": "${"f".repeat(40)}"`,
+            ),
+          );
+          await commitSpec(repo, "a wrong meta");
+          writeSpec(repo, "source/meta.json", good);
+          refused(repo, "source/meta.json in the work tree differs from HEAD");
+        });
+
+        it("present at HEAD, absent from the work tree: refused", async () => {
+          const { repo } = await draftRepo();
+          fs.rmSync(path.join(repo.spec, "source", "meta.json"));
+          refused(
+            repo,
+            "source/meta.json is committed at HEAD but not in the work tree",
+          );
+        });
+
+        it("present in the work tree, not committed at HEAD: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.sh("rm", "-q", "--cached", `${SPEC_REL}/source/meta.json`);
+          await repo.sh("commit", "-q", "-m", "untrack the meta");
+          refused(repo, "source/meta.json is not committed at HEAD");
+        });
+      });
+
+      describe("acks.yaml", () => {
+        const ACKS = "# acknowledgements\n";
+
+        it("present in the work tree, not committed at HEAD: refused", async () => {
+          const { repo } = await draftRepo();
+          writeSpec(repo, "acks.yaml", ACKS);
+          refused(repo, "acks.yaml is not committed at HEAD");
+        });
+
+        it("present at HEAD, absent from the work tree: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [`${SPEC_REL}/acks.yaml`]: ACKS }, "acks");
+          fs.rmSync(path.join(repo.spec, "acks.yaml"));
+          refused(
+            repo,
+            "acks.yaml is committed at HEAD but not in the work tree",
+          );
+        });
+
+        it("present, differs from HEAD: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [`${SPEC_REL}/acks.yaml`]: ACKS }, "acks");
+          writeSpec(repo, "acks.yaml", `${ACKS}# ${MARKER}\n`);
+          refused(repo, "acks.yaml in the work tree differs from HEAD");
+        });
+      });
+
+      describe("evidence/", () => {
+        it("a committed broken file deleted from the work tree (the directory too): refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-9.jsonl")]: "" }, "evidence");
+          fs.rmSync(path.join(repo.spec, "evidence"), { recursive: true });
+          refused(
+            repo,
+            "evidence is committed at HEAD but not in the work tree",
+          );
+        });
+
+        it("one of two committed files deleted: refused naming it", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit(
+            { [EVIDENCE("TP-1.jsonl")]: "", [EVIDENCE("TP-9.jsonl")]: "" },
+            "evidence",
+          );
+          fs.rmSync(path.join(repo.spec, "evidence", "TP-9.jsonl"));
+          refused(
+            repo,
+            "evidence/TP-9.jsonl is committed at HEAD but not in the work tree",
+          );
+        });
+
+        it("a file that HEAD lacks: refused naming it", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+          fs.writeFileSync(path.join(repo.spec, "evidence", "TP-2.jsonl"), "");
+          refused(repo, "evidence/TP-2.jsonl is not committed at HEAD");
+        });
+
+        it("a file with another name than the layout allows is not echoed: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+          fs.writeFileSync(
+            path.join(repo.spec, "evidence", `${MARKER}.txt`),
+            "",
+          );
+          refused(
+            repo,
+            "an entry of evidence/ with another name is not committed at HEAD",
+          );
+        });
+
+        it("a file that differs from HEAD: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+          fs.writeFileSync(
+            path.join(repo.spec, "evidence", "TP-1.jsonl"),
+            `${MARKER}\n`,
+          );
+          refused(
+            repo,
+            "evidence/TP-1.jsonl in the work tree differs from HEAD",
+          );
+        });
+
+        it("an evidence directory (even an empty one) that HEAD lacks: refused", async () => {
+          const { repo } = await draftRepo();
+          fs.mkdirSync(path.join(repo.spec, "evidence"));
+          refused(repo, "evidence is not committed at HEAD");
+        });
+
+        it("evidence is a link: refused", async () => {
+          const { repo } = await draftRepo();
+          const real = path.join(repo.dir, "real-evidence");
+          fs.mkdirSync(real);
+          fs.symlinkSync(real, path.join(repo.spec, "evidence"));
+          refused(repo, "evidence must be a directory");
+        });
+
+        it("evidence is a file: refused", async () => {
+          const { repo } = await draftRepo();
+          fs.writeFileSync(path.join(repo.spec, "evidence"), "not a directory");
+          refused(repo, "evidence must be a directory");
+        });
+
+        it("a file of the work tree is a link: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+          const real = path.join(repo.dir, "real-envelopes");
+          fs.writeFileSync(real, "");
+          fs.rmSync(path.join(repo.spec, "evidence", "TP-1.jsonl"));
+          fs.symlinkSync(real, path.join(repo.spec, "evidence", "TP-1.jsonl"));
+          refused(
+            repo,
+            "evidence/TP-1.jsonl must be a regular file, not a link",
+          );
+        });
+
+        it("HEAD holds a link as an entry of evidence/: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit(
+            { [EVIDENCE("TP-1.jsonl")]: { linkTo: "elsewhere" } },
+            "a link",
+          );
+          refused(
+            repo,
+            "evidence/TP-1.jsonl is not a regular TP-<n>.jsonl file at HEAD",
+          );
+        });
+
+        it("HEAD holds a file where the directory belongs: refused", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [`${SPEC_REL}/evidence`]: "a file" }, "a file");
+          fs.rmSync(path.join(repo.spec, "evidence"));
+          fs.mkdirSync(path.join(repo.spec, "evidence"));
+          refused(repo, "evidence at HEAD is not a directory");
+        });
+
+        it("equal to HEAD: not refused, the lint judges the evidence", async () => {
+          const { repo } = await draftRepo();
+          await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+          expect(proposeSpecDir(repo.spec, gitOf(repo)).kind).not.toBe(
+            "refused",
+          );
+        });
+      });
+
+      // Where a directory cannot be looked into, nothing is taken for absent.
+      describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "an unreadable directory is a refusal (a mode a root user or Windows ignores)",
+        () => {
+          /** Proposes with `target` made unreadable and expects a refusal that wrote nothing. */
+          function refusedUnreadable(repo: Repo, target: string, part: string) {
+            const spec = fs.readFileSync(
+              path.join(repo.spec, "spec.md"),
+              "utf8",
+            );
+            fs.chmodSync(target, 0o000);
+            let message: string;
+            try {
+              const result = proposeSpecDir(repo.spec, gitOf(repo));
+              expect(result.kind).toBe("refused");
+              message = result.kind === "refused" ? result.message : "";
+            } finally {
+              fs.chmodSync(target, 0o755);
+            }
+            expect(message).toContain(part);
+            expect(specExists(repo, "bindings.log")).toBe(false);
+            expect(readSpec(repo, "spec.md")).toBe(spec);
+          }
+
+          it("review without search permission: refused, not taken for a missing cold read", async () => {
+            const { repo } = await draftRepo();
+            refusedUnreadable(
+              repo,
+              path.join(repo.spec, "review"),
+              "review/coldread.md cannot be read",
+            );
+          });
+
+          it("evidence without read permission: refused, not taken for an empty one", async () => {
+            const { repo } = await draftRepo();
+            await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
+            refusedUnreadable(
+              repo,
+              path.join(repo.spec, "evidence"),
+              "evidence cannot be listed",
+            );
+          });
+        },
+      );
     });
 
     it("everything equal to HEAD: the lint decides as before and propose writes", async () => {
