@@ -121,11 +121,15 @@ One JSON line, `spec-gate-drift/1`, fields in this order:
   change it describes is never matched against a path. This is the gap
   `discovery-not-read`; a path the discoverer named in prose but no binding or
   Non-goal names in `paths` is not reported.
-- Case- or normalisation-insensitive matching: coverage compares the bytes
-  `git diff-tree` reports, so `Report.md` and `report.md` are different paths
-  and only an exact match (or a `*` or `**` glob) covers. A file system that
-  folds case or Unicode normalisation forms can change a path the spec names
-  into a form this check does not match.
+- Case- or normalisation-insensitive matching: coverage compares the paths
+  `git diff-tree` reports, decoded as UTF-8, character for character, so
+  `Report.md` and `report.md` are different paths and only an exact match (or
+  a `*` or `**` glob) covers. A file system that folds case or Unicode
+  normalisation forms can change a path the spec names into a form this check
+  does not match.
+- Paths that are not valid UTF-8: they are decoded with replacement
+  characters, so two such paths can read as the same string; a binding or
+  Non-goal can only name valid UTF-8 paths.
 - A Non-goal line without `paths`: it states a behaviour, not a path, and is
   matched against nothing. It is listed under `review_only` for a reader.
 - The spec files themselves as drift: the merged check requires them byte-equal
