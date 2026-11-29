@@ -71,7 +71,8 @@ discoverer recorded `Test command at commands_ref: none`, it also adds the
 greenfield default and its `static` test-plan row and drafts the test command
 in `drafts/commands.yaml`; its role file holds the rule. On the light profile
 it writes only the `GOAL`, the acceptance criteria, the non-goals and one
-test-plan row. After the questions are answered it runs once more and turns
+test-plan row, plus the greenfield default and its `static` row when the
+greenfield rule applies. After the questions are answered it runs once more and turns
 each answer into a decision line.
 
 A greenfield spec cannot pass the final lint or the digest under this spec id,

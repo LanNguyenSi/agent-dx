@@ -34,8 +34,9 @@ the skill nor a role grants or performs them.
 
 The class `no-spec-needed` leads to the light profile: a spec of the `GOAL`,
 the acceptance criteria, the non-goals and one test-plan row, with no baseline
-evidence step and no cold read. The other classes that lead to a spec use the
-full profile.
+evidence step and no cold read. The greenfield rule applies there too: its
+default and its `static` row come in addition to the one test-plan row. The
+other classes that lead to a spec use the full profile.
 
 ### How the steps map to the design
 

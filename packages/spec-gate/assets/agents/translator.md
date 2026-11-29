@@ -96,7 +96,10 @@ the main agent to have the discoverer record it.
 When the class is `no-spec-needed`, the profile is light and the spec is
 small: one `GOAL`, the acceptance criteria, the non-goals and one test-plan
 row. Write no default, decision or question that the request does not force.
-No cold read follows a light spec.
+No cold read follows a light spec. The greenfield rule applies on the light
+profile too: when the discoverer recorded `Test command at commands_ref:
+none`, its default and its `static` row come in addition to the one
+test-plan row, and the run stops `blocked` as that rule says.
 
 ## Stop conditions
 

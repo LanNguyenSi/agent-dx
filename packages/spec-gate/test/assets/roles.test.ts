@@ -59,6 +59,11 @@ function yamlBlocks(text: string): string[] {
   return [...text.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
 }
 
+/** Every list item of a text that starts with a backticked path. */
+function listedPaths(text: string): string[] {
+  return [...text.matchAll(/^\s*- `([^`]+)`/gm)].map((m) => m[1] ?? "");
+}
+
 /** Every backticked path of the form `specs/<id>/...` in a text. */
 function claimedPaths(text: string): string[] {
   return [...text.matchAll(/`(specs\/<id>\/[^`\s]+)`/g)].map((m) => m[1] ?? "");
@@ -353,7 +358,7 @@ describe("the skill routes the pipeline", () => {
       "(light profile: a `GOAL`, the acceptance criteria, the non-goals and one test-plan row, no baseline evidence step and no cold read)",
     );
     expect(stepText("3")).toContain(
-      "On the light profile it writes only the `GOAL`, the acceptance criteria, the non-goals and one test-plan row.",
+      "On the light profile it writes only the `GOAL`, the acceptance criteria, the non-goals and one test-plan row, plus the greenfield default and its `static` row when the greenfield rule applies.",
     );
     expect(stepText("4b")).toContain("The light profile has no such step.");
     expect(stepText("6")).toContain(
@@ -408,6 +413,14 @@ describe("each role owns exactly its files", () => {
     const sec = section(read(roleFile(role)), "Files you may write");
     expect(sec, "no `Files you may write` section").toBeDefined();
     expect(claimedPaths(sec ?? "").sort()).toEqual([...OWNED[role]].sort());
+    expect(listedPaths(sec ?? "").sort()).toEqual([...OWNED[role]].sort());
+  });
+
+  it("the translator states that the greenfield rule applies on the light profile", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "The greenfield rule applies on the light profile too: when the discoverer recorded `Test command at commands_ref: none`, its default and its `static` row come in addition to the one test-plan row, and the run stops `blocked` as that rule says.",
+    );
   });
 
   it("the cold-reader says it is read-only and names no file", () => {
