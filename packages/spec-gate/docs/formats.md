@@ -263,8 +263,11 @@ the final lint or the digest under its own spec ID, because its
 - `spec.md` differs from the old one only in the frontmatter values `id`,
   `base_commit` and `commands_ref` (the new ID and the new refs). Each of the
   three lines is replaced with its line end kept; every other byte, a byte
-  order mark and CRLF line ends included, is unchanged. The result is parsed
-  again and must be the old spec with those three values.
+  order mark and CRLF line ends included, is unchanged. Each of the three
+  lines is written anew as `key: value` (quoted as JSON only when a plain
+  value would not read back as the same string), so a trailing comment or
+  the original quoting on those three lines is not kept. The result is
+  parsed again and must be the old spec with those three values.
 - `specs/<old-id>/` is only read, never changed. The cold read has to be
   written again for the new digest.
 
@@ -275,11 +278,11 @@ code on stderr and writes nothing:
 
 | Code | Refused when |
 |---|---|
-| `carry-source-invalid` | `<old-id>` is not a spec ID; `specs` or `specs/<old-id>` is missing or not a directory; `specs`, `specs/<old-id>` or a file read from it resolves outside the repository or is a symlink |
+| `carry-source-invalid` | `<old-id>` is not a spec ID; `specs` or `specs/<old-id>` is missing or not a directory, or its `source/` exists but is not a directory; `specs`, `specs/<old-id>` or a file read from it resolves outside the repository or is a symlink |
 | `carry-not-draft` | the old `spec.md` has a status other than `draft` |
 | `carry-not-greenfield` | the old spec has no default with reason `greenfield per discovery` and `affects_behavior: true` that a `static` test-plan row with a `check_command_ref` covers |
-| `carry-file-invalid` | `spec.md`, `testplan.yaml` or `bindings.yaml` is missing, a carried file (also `questions.json` or `triage.json` when present) does not parse, `spec.md` is not valid UTF-8, or the old `source/meta.json` is missing or not a JSON object |
-| `carry-source-differs` | the old `source/` is missing, or the file is not the old source: another hash or other bytes than the old `ticket.md`, other sections (the `--author`), other attachments or line IDs, or another raw choice (`--no-raw` only when the old intake had `raw: false`, and the other way round) |
+| `carry-file-invalid` | `spec.md`, `testplan.yaml` or `bindings.yaml` is missing, a carried file (also `questions.json` or `triage.json` when present) is not a regular file, cannot be read or does not parse, or `spec.md` is not valid UTF-8 |
+| `carry-source-differs` | the old source cannot be compared: `source/` or `source/meta.json` is missing, `source/meta.json` or `source/ticket.md` is not a regular file or cannot be read, or `source/meta.json` is not strict JSON (a duplicate key included) or not a JSON object; or the file is not the old source: another hash or other bytes than the old `ticket.md`, other sections (the `--author`), other attachments or line IDs, or another raw choice (`--no-raw` only when the old intake had `raw: false`, and the other way round) |
 | `carry-frontmatter-unchangeable` | `id`, `base_commit` or `commands_ref` is not exactly one frontmatter line of its own (a block scalar, a value continued on the next line, a quoted key) |
 | `source-exists` | `specs/<new-id>/source/` or a file the carry-over writes already exists in `specs/<new-id>/` (also as a dangling symlink) |
 | `carry-same-id` | `<old-id>` equals `<new-id>` |

@@ -105,7 +105,7 @@ intake
   .addOption(
     new Option(
       "--carry-from <spec-id>",
-      "carry the greenfield draft spec specs/<spec-id>/ of the same repository over: copies spec.md (new id, base_commit and commands_ref only), testplan.yaml, bindings.yaml, questions.json and triage.json; the file must be the old source",
+      "carry the greenfield draft spec specs/<spec-id>/ of the same repository over: copies spec.md (new id, base_commit and commands_ref only), testplan.yaml, bindings.yaml, and questions.json and triage.json when present; the file must be the old source",
     ).conflicts("check"),
   )
   .exitOverride((err: CommanderError) => {

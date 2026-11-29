@@ -19,6 +19,7 @@ import path from "node:path";
 import {
   isSpecId,
   parseBindings,
+  parseJsonText,
   parseQuestions,
   parseSpec,
   parseTestPlan,
@@ -104,13 +105,14 @@ function isInside(realRepo: string, real: string): boolean {
  * returns false. A path whose real location is outside the repository, or
  * that is a symlink itself, is refused as `carry-source-invalid`; the
  * containment check comes first, so a symlink that leaves the repository is
- * named as leaving it.
+ * named as leaving it. A file of another kind is refused with `fileCode`.
  */
 function checkComponent(
   realRepo: string,
   abs: string,
   shown: string,
   kind: "directory" | "file",
+  fileCode: CarryFileCode = "carry-file-invalid",
 ): boolean {
   let stat: fs.Stats;
   try {
@@ -135,19 +137,26 @@ function checkComponent(
     const message = `${shown} is not a regular ${kind}`;
     throw kind === "directory"
       ? invalid(message)
-      : new IntakeError("carry-file-invalid", message);
+      : new IntakeError(fileCode, message);
   }
   return true;
 }
 
-function readChecked(abs: string, shown: string): Buffer {
+/**
+ * A carried file that cannot be used is `carry-file-invalid`; a file of the
+ * old source that cannot be used means the source cannot be compared.
+ */
+type CarryFileCode = "carry-file-invalid" | "carry-source-differs";
+
+function readChecked(
+  abs: string,
+  shown: string,
+  code: CarryFileCode = "carry-file-invalid",
+): Buffer {
   try {
     return fs.readFileSync(abs);
   } catch (err) {
-    throw new IntakeError(
-      "carry-file-invalid",
-      `${shown} cannot be read (${errnoCode(err)})`,
-    );
+    throw new IntakeError(code, `${shown} cannot be read (${errnoCode(err)})`);
   }
 }
 
@@ -260,27 +269,47 @@ export function readCarrySource(repoDir: string, oldId: string): CarrySource {
   }
   const metaAbs = path.join(sourceDir, "meta.json");
   const metaShown = `${shownSource}/meta.json`;
-  if (!checkComponent(realRepo, metaAbs, metaShown, "file")) {
-    throw new IntakeError("carry-file-invalid", `${metaShown} does not exist`);
-  }
-  let meta: unknown;
-  try {
-    meta = JSON.parse(readChecked(metaAbs, metaShown).toString("utf8"));
-  } catch (err) {
-    if (err instanceof IntakeError) throw err;
-    throw new IntakeError("carry-file-invalid", `${metaShown} is not JSON`);
-  }
-  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
-    throw new IntakeError(
-      "carry-file-invalid",
-      `${metaShown} is not a JSON object`,
+  const cannotCompare = (why: string): IntakeError =>
+    new IntakeError(
+      "carry-source-differs",
+      `${metaShown} ${why}; the old source cannot be compared`,
     );
+  if (
+    !checkComponent(
+      realRepo,
+      metaAbs,
+      metaShown,
+      "file",
+      "carry-source-differs",
+    )
+  ) {
+    throw cannotCompare("does not exist");
+  }
+  const decodedMeta = parseJsonText(
+    readChecked(metaAbs, metaShown, "carry-source-differs").toString("utf8"),
+  );
+  if (!decodedMeta.ok) {
+    throw cannotCompare(
+      `is not strict JSON (${decodedMeta.errors[0]?.code ?? "invalid-json"})`,
+    );
+  }
+  const meta = decodedMeta.value;
+  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
+    throw cannotCompare("is not a JSON object");
   }
   let ticket: Buffer | null = null;
   const ticketAbs = path.join(sourceDir, "ticket.md");
   const ticketShown = `${shownSource}/ticket.md`;
-  if (checkComponent(realRepo, ticketAbs, ticketShown, "file")) {
-    ticket = readChecked(ticketAbs, ticketShown);
+  if (
+    checkComponent(
+      realRepo,
+      ticketAbs,
+      ticketShown,
+      "file",
+      "carry-source-differs",
+    )
+  ) {
+    ticket = readChecked(ticketAbs, ticketShown, "carry-source-differs");
   }
   return {
     oldId,

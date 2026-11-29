@@ -43,13 +43,23 @@ function writeAtomic(dir: string, name: string, data: Buffer | string): void {
 /**
  * Writes `data` under a temporary name, then links it into place: unlike a
  * rename, the link fails when the name exists, so nothing is overwritten.
+ * The temporary file is removed on every way out once this call created it
+ * (also when the write itself fails); one that existed before is left alone.
  */
 function writeExclusive(dir: string, name: string, data: Buffer): void {
   const tmp = path.join(dir, `.${name}.tmp-${process.pid}`);
   let created = false;
   try {
-    fs.writeFileSync(tmp, data, { flag: "wx" });
+    const fd = fs.openSync(tmp, "wx");
     created = true;
+    try {
+      let offset = 0;
+      while (offset < data.length) {
+        offset += fs.writeSync(fd, data, offset, data.length - offset);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.linkSync(tmp, path.join(dir, name));
   } finally {
     if (created) fs.rmSync(tmp, { force: true });

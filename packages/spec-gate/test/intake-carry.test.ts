@@ -14,7 +14,9 @@ import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { intakeFile } from "../src/adapters/file.js";
 import type { FileIntakeOptions } from "../src/adapters/file.js";
+import { parseSpec, parseTestPlan } from "../src/formats/index.js";
 import { IntakeError } from "../src/intake/index.js";
+import { isGreenfieldSpec } from "../src/intake/carry.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -519,6 +521,14 @@ describe("carry-source-invalid", () => {
         "real-meta.json",
       ],
     ],
+    ["source", (c: Carry) => [path.join(c.oldDir, "source"), "real-source"]],
+    [
+      "source/ticket.md",
+      (c: Carry) => [
+        path.join(c.oldDir, "source", "ticket.md"),
+        "real-ticket.md",
+      ],
+    ],
   ])(
     "%s is a symlink to a path inside the repository",
     async (_label, pick: PickPath) => {
@@ -617,6 +627,29 @@ describe("carry-not-greenfield", () => {
     });
     await expectRefused(c, "carry-not-greenfield");
   });
+
+  it("the greenfield default covered by a static row without check_command_ref", async () => {
+    // The test-plan parser already requires check_command_ref on a static
+    // row, so the old directory is refused before the greenfield check ...
+    const c = await greenfield({
+      files: {
+        "testplan.yaml": PLAN.replace("  check_command_ref: test\n", ""),
+      },
+    });
+    const err = await expectRefused(c, "carry-file-invalid");
+    expect(err.message).toContain("testplan.yaml does not parse");
+    // ... and the greenfield check does not rely on that on its own.
+    const spec = parseSpec(specText(c.oldCommit));
+    const plan = parseTestPlan(PLAN);
+    if (!spec.ok || !plan.ok) throw new Error("fixture does not parse");
+    expect(isGreenfieldSpec(spec.value, plan.value)).toBe(true);
+    const withoutRef = plan.value.map((row) => {
+      const copy = { ...row };
+      delete copy.check_command_ref;
+      return copy;
+    });
+    expect(isGreenfieldSpec(spec.value, withoutRef)).toBe(false);
+  });
 });
 
 describe("carry-not-draft", () => {
@@ -649,10 +682,102 @@ describe("carry-file-invalid", () => {
     expect(err.message).toContain(`${name} does not parse`);
   });
 
+  it("spec.md is not valid UTF-8", async () => {
+    const c = await greenfield();
+    const file = path.join(c.oldDir, "spec.md");
+    const text = fs.readFileSync(file, "utf8");
+    const at = text.indexOf("loads faster.");
+    fs.writeFileSync(
+      file,
+      Buffer.concat([
+        Buffer.from(text.slice(0, at), "utf8"),
+        Buffer.from([0xff]),
+        Buffer.from(text.slice(at), "utf8"),
+      ]),
+    );
+    const err = await expectRefused(c, "carry-file-invalid");
+    expect(err.message).toContain("spec.md is not valid UTF-8");
+  });
+
+  it("a carried file is a directory", async () => {
+    const c = await greenfield({ files: { "bindings.yaml": null } });
+    fs.mkdirSync(path.join(c.oldDir, "bindings.yaml"));
+    const err = await expectRefused(c, "carry-file-invalid");
+    expect(err.message).toContain("bindings.yaml is not a regular file");
+  });
+});
+
+describe("carry-source-differs: the old source cannot be compared", () => {
+  it("source/ of the old spec is missing", async () => {
+    const c = await greenfield();
+    fs.rmSync(path.join(c.oldDir, "source"), { recursive: true });
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("source does not exist");
+  });
+
+  it("source/meta.json of the old spec is missing", async () => {
+    const c = await greenfield();
+    fs.rmSync(path.join(c.oldDir, "source", "meta.json"));
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("meta.json does not exist");
+  });
+
   it("source/meta.json of the old spec is not JSON", async () => {
     const c = await greenfield({ files: { "source/meta.json": "{" } });
-    await expectRefused(c, "carry-file-invalid");
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("is not strict JSON");
   });
+
+  it("source/meta.json of the old spec is a JSON array", async () => {
+    const c = await greenfield({ files: { "source/meta.json": "[]\n" } });
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("is not a JSON object");
+  });
+
+  it("source/meta.json of the old spec repeats the sha256 key with the same value", async () => {
+    const c = await greenfield();
+    const file = path.join(c.oldDir, "source", "meta.json");
+    const text = fs.readFileSync(file, "utf8");
+    const line = /^ *"sha256": .*,$/m.exec(text)?.[0];
+    expect(line).toBeDefined();
+    fs.writeFileSync(file, text.replace(line!, `${line!}\n${line!}`));
+    const err = await expectRefused(c, "carry-source-differs");
+    expect(err.message).toContain("duplicate-key");
+  });
+
+  it.each(["meta.json", "ticket.md"])(
+    "source/%s of the old spec is a directory",
+    async (name) => {
+      const c = await greenfield();
+      const file = path.join(c.oldDir, "source", name);
+      fs.rmSync(file);
+      fs.mkdirSync(file);
+      const err = await expectRefused(c, "carry-source-differs");
+      expect(err.message).toContain(`${name} is not a regular file`);
+    },
+  );
+
+  it.runIf(process.getuid?.() !== 0).each(["meta.json", "ticket.md"])(
+    "source/%s of the old spec cannot be read",
+    async (name) => {
+      const c = await greenfield();
+      const file = path.join(c.oldDir, "source", name);
+      const before = snapshot(c.repo);
+      fs.chmodSync(file, 0o000);
+      let caught: unknown;
+      try {
+        await intakeFile(carryOptions(c));
+      } catch (err) {
+        caught = err;
+      } finally {
+        fs.chmodSync(file, 0o644);
+      }
+      expect(caught).toBeInstanceOf(IntakeError);
+      expect((caught as IntakeError).code).toBe("carry-source-differs");
+      expect((caught as IntakeError).message).toContain("cannot be read");
+      expect(snapshot(c.repo)).toEqual(before);
+    },
+  );
 });
 
 describe("carry-source-differs", () => {
@@ -699,6 +824,13 @@ describe("carry-source-differs", () => {
   it("raw against a --no-raw old intake", async () => {
     const c = await greenfield({ oldRaw: false });
     await expectRefused(c, "carry-source-differs", { raw: true });
+  });
+
+  it("--no-raw against an old intake recorded raw: false that holds a ticket.md", async () => {
+    const c = await greenfield({ oldRaw: false });
+    fs.writeFileSync(path.join(c.oldDir, "source", "ticket.md"), TICKET);
+    const err = await expectRefused(c, "carry-source-differs", { raw: false });
+    expect(err.message).toContain("raw (--no-raw)");
   });
 });
 
@@ -830,4 +962,147 @@ describe("a write that fails half way", () => {
       },
     });
   });
+});
+
+describe("a carried file is written exclusively", () => {
+  it("writes the whole file when the system writes it in small pieces", async () => {
+    const c = await greenfield();
+    // At most three bytes per call, as a short write may return.
+    const real = fs.writeSync.bind(fs);
+    let calls = 0;
+    const spy = vi.spyOn(fs, "writeSync").mockImplementation(((
+      ...args: Parameters<typeof real>
+    ) => {
+      calls += 1;
+      const [fd, data, offset, length] = args as unknown as [
+        number,
+        Buffer,
+        number,
+        number,
+      ];
+      return real(fd, data, offset, Math.min(3, length));
+    }) as typeof fs.writeSync);
+    try {
+      await intakeFile(carryOptions(c));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(calls).toBeGreaterThan(10);
+    expect(read(path.join(c.newDir, "testplan.yaml"))).toEqual(
+      read(path.join(c.oldDir, "testplan.yaml")),
+    );
+    expect(read(path.join(c.newDir, "spec.md")).length).toBe(
+      read(path.join(c.oldDir, "spec.md")).length,
+    );
+  });
+
+  it("leaves a temporary file it did not create where it is", async () => {
+    const c = await greenfield();
+    const tmp = path.join(c.newDir, `.testplan.yaml.tmp-${process.pid}`);
+    const before = snapshot(c.repo);
+    let caught: unknown;
+    try {
+      await intakeFile(
+        carryOptions(c, {
+          writeHooks: {
+            beforeWrite: (file) => {
+              if (file === "specs/new-spec/testplan.yaml") {
+                fs.writeFileSync(tmp, "someone else's\n");
+              }
+            },
+          },
+        }),
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect((caught as IntakeError).code).toBe("write-failed");
+    expect((caught as IntakeError).message).toContain("EEXIST");
+    expect(snapshot(c.repo)).toEqual({
+      ...before,
+      "specs/new-spec": "dir",
+      [`specs/new-spec/.testplan.yaml.tmp-${process.pid}`]: createHash("sha256")
+        .update("someone else's\n")
+        .digest("hex"),
+    });
+  });
+
+  it("removes its temporary file when the write fails after the open", async () => {
+    const c = await greenfield();
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      const err = await expectRefused(c, "write-failed", {
+        writeHooks: {
+          beforeWrite: (file) => {
+            if (file !== "specs/new-spec/spec.md") return;
+            spy = vi.spyOn(fs, "writeSync").mockImplementationOnce(() => {
+              throw Object.assign(new Error("no space left"), {
+                code: "ENOSPC",
+              });
+            });
+          },
+        },
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(err.message).toContain("ENOSPC");
+    } finally {
+      spy?.mockRestore();
+    }
+  });
+
+  it.each([
+    ["a regular file", "file"],
+    ["a symlink to a file outside the repository", "link"],
+    ["a dangling symlink", "dangling"],
+  ] as const)(
+    "never replaces %s that appears at a carried target, and removes only what it wrote",
+    async (_label, kind) => {
+      const c = await greenfield();
+      const outside = path.join(c.root, "outside");
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, "target.txt"), "outside\n");
+      const target = path.join(c.newDir, "testplan.yaml");
+      const plant = (): void => {
+        if (kind === "file") fs.writeFileSync(target, "planted\n");
+        else if (kind === "link") {
+          fs.symlinkSync(path.join(outside, "target.txt"), target);
+        } else fs.symlinkSync(path.join(c.root, "nowhere"), target);
+      };
+      const before = snapshot(c.repo);
+      const outsideBefore = snapshot(outside);
+      const oldBefore = snapshot(c.oldDir);
+      let caught: unknown;
+      try {
+        await intakeFile(
+          carryOptions(c, {
+            writeHooks: {
+              beforeWrite: (file) => {
+                if (file === "specs/new-spec/testplan.yaml") plant();
+              },
+            },
+          }),
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(IntakeError);
+      expect((caught as IntakeError).code).toBe("write-failed");
+      const planted =
+        kind === "file"
+          ? createHash("sha256").update("planted\n").digest("hex")
+          : `link:${
+              kind === "link"
+                ? path.join(outside, "target.txt")
+                : path.join(c.root, "nowhere")
+            }`;
+      // Only the planted entry (and the directory it keeps alive) is left.
+      expect(snapshot(c.repo)).toEqual({
+        ...before,
+        "specs/new-spec": "dir",
+        "specs/new-spec/testplan.yaml": planted,
+      });
+      expect(snapshot(outside)).toEqual(outsideBefore);
+      expect(snapshot(c.oldDir)).toEqual(oldBefore);
+    },
+  );
 });
