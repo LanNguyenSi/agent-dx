@@ -14,9 +14,16 @@ import {
   landingOf,
   type LandingResult,
 } from "../../src/approve/index.js";
-import { LintGitError } from "../../src/lint/git/index.js";
+import { LintGitError, isAncestor } from "../../src/lint/git/index.js";
 import { REMOTE_MAIN, Repo } from "../lint/git-helpers.js";
-import { build, crissCross, land, type Built } from "./helpers.js";
+import {
+  build,
+  crissCross,
+  land,
+  moved,
+  recordOf,
+  type Built,
+} from "./helpers.js";
 
 const seam = vi.hoisted(() => ({
   /** Called instead of `mergeBases`; a value other than `undefined` is returned in its place. */
@@ -202,6 +209,7 @@ describe("landingOf: the shapes git can tell", { timeout: 60_000 }, () => {
         shape: "merge-commit",
         reviewedBase: null,
         commits: 1,
+        stepsFromRecord: false,
         ranges: [{ from: first, to: m.merge }],
       },
     });
@@ -222,6 +230,7 @@ describe("landingOf: the shapes git can tell", { timeout: 60_000 }, () => {
         shape: "single-commit",
         reviewedBase: m.c1,
         commits: 2,
+        stepsFromRecord: false,
         ranges: [
           { from: first, to: m.merge },
           { from: second, to: first },
@@ -319,6 +328,422 @@ describe("landingOf: the shapes git can tell", { timeout: 60_000 }, () => {
     expect(result).toMatchObject({ ok: true, landing: { merge: m.merge } });
   });
 });
+
+describe(
+  "landingOf: the merge push of the host's record",
+  { timeout: 60_000 },
+  () => {
+    /** The squash of the two commits of `build()`, its chain one step per commit. */
+    let m: Built & { merge: string; landed: string };
+
+    beforeEach(async () => {
+      m = await land(await build(), "squash");
+    }, 60_000);
+
+    /** The `commits` steps of the rule of git alone: the pull request has two. */
+    const TWO = expect.objectContaining({
+      commits: 2,
+      stepsFromRecord: false,
+    });
+
+    const step = (from: string, to: string) => ({ from, to });
+
+    it("the record names the first parent of the merge commit: that one step is measured, not the two of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "pr_merge")]),
+      );
+      expect(result).toEqual({
+        ok: true,
+        landing: {
+          merge: m.merge,
+          firstParent: first,
+          head: m.head,
+          shape: "single-commit",
+          reviewedBase: m.c1,
+          commits: 1,
+          stepsFromRecord: true,
+          ranges: [step(first, m.merge), step(m.c1, m.head)],
+        },
+      });
+    });
+
+    it("the single update naming the merge commit is of kind `push` with a consistent `before`: a push is no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "push")]),
+      );
+      // The `before` is the first parent: the update could be the merge push
+      // in every other respect, and the kind says it is not.
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the single update naming the merge commit is of kind `force_push`: a force-push is no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "force_push")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the single update naming the merge commit is of kind `branch_creation` with a consistent `before`: no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "branch_creation")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the single update naming the merge commit is of kind `branch_deletion` with a consistent `before`: no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "branch_deletion")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the record gives the merge push the kind `pr_merge` and a time before the reviews: the same one step, as the time is not asked", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "08:00", "pr_merge")]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: { commits: 1, stepsFromRecord: true },
+      });
+    });
+
+    it("the record gives the merge push the kind `merge_queue_merge`: the same one step", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "merge_queue_merge")]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: { commits: 1, stepsFromRecord: true },
+      });
+    });
+
+    it("one `pr_merge` and one `push` name the merge commit: the one step the `pr_merge` names, the `push` ignored", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const deeper = await m.repo.sh("rev-parse", `${m.merge}~2`);
+      // A later re-push (newest first): the branch was moved back and pushed
+      // forward again, and that push names the merge commit from a deeper
+      // commit. It is ignored, so the `pr_merge` below it is the one entry.
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([
+          moved(deeper, m.merge, "11:10", "push"),
+          moved(first, m.merge, "10:40", "pr_merge"),
+        ]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: { commits: 1, stepsFromRecord: true },
+      });
+    });
+
+    it("two updates of kind `pr_merge` name the merge commit: which of them pushed it is not said, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([
+          moved(first, m.merge, "10:40", "pr_merge"),
+          moved(first, m.merge, "10:39", "pr_merge"),
+        ]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the single `pr_merge` entry of the record names another commit than the merge commit: no update says the push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const deeper = await m.repo.sh("rev-parse", `${m.merge}~2`);
+      // An earlier update of the branch with a kind that would say it and a
+      // `before` within the steps of the pull request: only the update whose
+      // `after` is the merge commit can say what the merge pushed.
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(deeper, first, "10:30", "pr_merge")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the record names the commit below the replayed commits of a rebase merge: the two steps it names", async () => {
+      const r = await land(await build(), "rebase");
+      const below = await r.repo.sh("rev-parse", `${r.merge}~2`);
+      const result = landingOf(
+        r.dir,
+        merged(r.head, r.merge),
+        r.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(below, r.merge, "10:40", "pr_merge")]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: {
+          commits: 2,
+          stepsFromRecord: true,
+          ranges: [
+            step(await r.repo.sh("rev-parse", `${r.merge}^1`), r.merge),
+            step(below, await r.repo.sh("rev-parse", `${r.merge}^1`)),
+            { from: r.c1, to: r.head },
+          ],
+        },
+      });
+    });
+
+    it("no record, a host that reported none, and an empty record: the two steps of the rule of git alone", async () => {
+      for (const record of [
+        undefined,
+        recordOf(null),
+        recordOf(false),
+        recordOf([]),
+      ]) {
+        const result = landingOf(
+          m.dir,
+          merged(m.head, m.merge),
+          m.landed,
+          MAX_MERGED_COMMITS,
+          record,
+        );
+        expect(result.ok && result.landing).toMatchObject(TWO);
+      }
+    });
+
+    it("a record that does not reach the merge push, and one that names only other updates: the two steps of the rule", async () => {
+      const elsewhere = await m.repo.sh("rev-parse", `${m.merge}~1`);
+      for (const updates of [
+        // The newest entry is older than the push: a page cap.
+        [moved(m.c1, elsewhere, "10:30")],
+        // Updates of the branch, none of them the push of the merge commit.
+        [
+          moved(m.c1, elsewhere, "10:30"),
+          moved(NO_COMMIT, m.c1, "09:00", "branch_creation"),
+        ],
+      ]) {
+        const result = landingOf(
+          m.dir,
+          merged(m.head, m.merge),
+          m.landed,
+          MAX_MERGED_COMMITS,
+          recordOf(updates),
+        );
+        expect(result.ok && result.landing).toMatchObject(TWO);
+      }
+    });
+
+    it("two updates that name the merge commit, from the same commit and from two commits: the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const deeper = await m.repo.sh("rev-parse", `${m.merge}~2`);
+      for (const updates of [
+        [moved(first, m.merge, "10:40"), moved(first, m.merge, "10:39")],
+        [moved(first, m.merge, "10:40"), moved(deeper, m.merge, "10:39")],
+      ]) {
+        const result = landingOf(
+          m.dir,
+          merged(m.head, m.merge),
+          m.landed,
+          MAX_MERGED_COMMITS,
+          recordOf(updates),
+        );
+        expect(result.ok && result.landing).toMatchObject(TWO);
+      }
+    });
+
+    it("the `before` is the merge commit itself, no commit of the repository, or the head of the pull request: the two steps of the rule", async () => {
+      for (const before of [m.merge, NO_COMMIT, m.head]) {
+        const result = landingOf(
+          m.dir,
+          merged(m.head, m.merge),
+          m.landed,
+          MAX_MERGED_COMMITS,
+          recordOf([moved(before, m.merge, "10:40", "pr_merge")]),
+        );
+        expect(result.ok && result.landing).toMatchObject(TWO);
+      }
+    });
+
+    it("the `before` is one step deeper than the pull request has commits, and deeper still below the reach of the chain: the two steps of the rule", async () => {
+      for (const depth of [3, 7]) {
+        const before = await m.repo.sh("rev-parse", `${m.merge}~${depth}`);
+        const result = landingOf(
+          m.dir,
+          merged(m.head, m.merge),
+          m.landed,
+          MAX_MERGED_COMMITS,
+          recordOf([moved(before, m.merge, "10:40", "pr_merge")]),
+        );
+        expect(result.ok && result.landing).toMatchObject(TWO);
+      }
+    });
+
+    it("the `before` is a commit of the chain that the merge push does not hold, with the pull request deep enough to measure it: the three steps the record names are measured", async () => {
+      // A pull request of four commits, so that the commit at depth three is
+      // within its steps and only its depth is left out by the record.
+      const s = await build();
+      await s.repo.commit({ "notes-1.txt": "one\n" }, "notes");
+      await s.repo.commit({ "notes-2.txt": "two\n" }, "more notes");
+      const deep = await land(s, "squash");
+      const before = await deep.repo.sh("rev-parse", `${deep.merge}~3`);
+      expect(commitsBetween(deep.dir, deep.c1, deep.head, 99)).toBe(4);
+      const without = landingOf(
+        deep.dir,
+        merged(deep.head, deep.merge),
+        deep.landed,
+      );
+      expect(without.ok && without.landing).toMatchObject({
+        commits: 4,
+        stepsFromRecord: false,
+      });
+      const result = landingOf(
+        deep.dir,
+        merged(deep.head, deep.merge),
+        deep.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(before, deep.merge, "10:40", "pr_merge")]),
+      );
+      // The record says the push holds three steps, and three of the four
+      // commits of the pull request are measured: the fourth step is not the
+      // merge's doing.
+      expect(result.ok && result.landing).toMatchObject({
+        commits: 3,
+        stepsFromRecord: true,
+      });
+    });
+
+    it("a `merge-commit` landing: the record is not consulted, and the one step is the merge itself", async () => {
+      const mm = await land(await build(), "merge-commit");
+      const first = await mm.repo.sh("rev-parse", `${mm.merge}^1`);
+      const result = landingOf(
+        mm.dir,
+        merged(mm.head, mm.merge),
+        mm.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, mm.merge, "10:40", "pr_merge")]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: { commits: 1, stepsFromRecord: false },
+      });
+    });
+
+    it("a squash of a pull request of four commits right on a first-parent history of three commits: without the record merge-shape-unknown, with a `pr_merge` record naming the first parent the one step it names", async () => {
+      // The default branch holds its two commits of `build()` and nothing
+      // else: the chain below the squashed commit is three commits, shorter
+      // than the four the rule of git alone would measure. The record that
+      // says the push holds one step is read on a chain of three.
+      const s = await build();
+      await s.repo.commit({ "n1.txt": "1\n" }, "n1");
+      const head = await s.repo.commit({ "n2.txt": "2\n" }, "n2");
+      await s.repo.checkout("main");
+      await s.repo.sh("merge", "-q", "--squash", "pr");
+      const merge = await s.repo.commit({}, "squash pr");
+      await s.repo.setRef(REMOTE_MAIN, merge);
+      expect(commitsBetween(s.dir, s.c1, head, 99)).toBe(4);
+      const chain = firstParentChain(s.dir, merge, 99);
+      expect(chain).toHaveLength(3);
+      expect(refusal(landingOf(s.dir, merged(head, merge), merge)).code).toBe(
+        "merge-shape-unknown",
+      );
+      const result = landingOf(
+        s.dir,
+        merged(head, merge),
+        merge,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(chain[1]!, merge, "10:40", "pr_merge")]),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        landing: { commits: 1, stepsFromRecord: true },
+      });
+    });
+  },
+);
+
+describe(
+  "landingOf: a `before` that is no step of the first-parent chain",
+  { timeout: 60_000 },
+  () => {
+    it("an ancestor of the merge commit through a second parent: the steps of the rule of git alone", async () => {
+      // main: `c1`, an unrelated commit, the settings, then a merge commit that
+      // brought the side commit in, then the squash of a pull request of three
+      // commits. The side commit is in the history of the merge commit and on
+      // no step of its first-parent chain: two commits lie between it and the
+      // merge commit, fewer than the pull request has.
+      const s = await build();
+      await s.repo.checkout("pr");
+      await s.repo.commit({ "notes.txt": "a last commit\n" }, "notes");
+      const head = await s.repo.head();
+      await s.repo.checkout("main");
+      await s.repo.commit({ "other.txt": "x\n" }, "main moves on");
+      const settings = await s.repo.commit(
+        { "settings.txt": "one\n" },
+        "the settings move",
+      );
+      await s.repo.checkout("side", settings);
+      const side = await s.repo.commit({ "side.txt": "s\n" }, "a side commit");
+      await s.repo.checkout("main");
+      await s.repo.sh("merge", "-q", "--no-ff", "-m", "merge the side", side);
+      const joined = await s.repo.head();
+      await s.repo.sh("merge", "-q", "--squash", "pr");
+      const merge = await s.repo.commit({}, "squash pr");
+      await s.repo.setRef(REMOTE_MAIN, merge);
+      expect(commitsBetween(s.dir, s.c1, head, 99)).toBe(3);
+      expect(commitsBetween(s.dir, side, merge, 99)).toBe(2);
+      expect(firstParentChain(s.dir, merge, 99)).not.toContain(side);
+      expect(isAncestor(s.dir, side, merge)).toBe(true);
+      const result = landingOf(
+        s.dir,
+        { head, merged: true, mergeCommit: merge },
+        merge,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(side, merge, "10:40", "pr_merge")]),
+      );
+      expect(result.ok && result.landing).toMatchObject({
+        firstParent: joined,
+        commits: 3,
+        stepsFromRecord: false,
+      });
+    });
+  },
+);
 
 describe("landingOf: not merged, or not on the default branch", () => {
   let m: Built & { merge: string; landed: string };

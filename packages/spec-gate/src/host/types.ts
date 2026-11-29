@@ -38,8 +38,9 @@ export const CI_RUN_STATES = ["verified", "unverified", "unknown"] as const;
 export type CiRunStatus = (typeof CI_RUN_STATES)[number];
 
 /**
- * The kinds of update a host records for a branch. The approval check
- * decides nothing by the kind; it is typed so that an update of a kind the
+ * The kinds of update a host records for a branch. The approval check reads
+ * the kind in one place, to tell the update that merged a pull request from a
+ * later push of the same commit; it is typed so that an update of a kind the
  * adapter does not know is never handed on as one it knows.
  */
 export const REF_UPDATE_KINDS = [

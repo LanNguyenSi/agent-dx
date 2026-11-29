@@ -219,10 +219,20 @@ export interface ReportedMerge {
   reviewed_base: string | null;
   /**
    * How many steps of the first-parent chain below `commit` were measured:
-   * 1 for `merge-commit`, the number of commits from `reviewed_base` to the
-   * head for `single-commit`.
+   * 1 for `merge-commit`, for `single-commit` the steps the host's record of
+   * the target branch says the merge pushed, or the number of commits from
+   * `reviewed_base` to the head when that record does not say it.
    */
   commits: number;
+  /**
+   * True when `commits` are the steps the host's record of the target branch
+   * says the merge pushed: one update whose `after` is `commit` and whose
+   * `before` is one of the first-parent steps below it, no deeper than the
+   * number of commits from `reviewed_base` to the head. False when they are
+   * the steps the rule of git alone measures, which is every `merge-commit`
+   * and every `single-commit` the record does not speak of.
+   */
+  steps_from_record: boolean;
   /**
    * The ranges conditions 2, 7 and 8 measured, each from one commit to
    * another: the first-parent steps, the last one first, then for

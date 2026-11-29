@@ -18,10 +18,12 @@
  * the default branch, the approval is looked for on the head commit the
  * host reports, and what the pull request changed is measured over the
  * ranges `landingOf` derives from its merge commit, never from a base
- * commit. An approval counts there only when the pull request, as the host
- * showed it when the review was submitted, already brought the spec
- * (`orderProblem`); that is read from the host's record of the updates of
- * the target branch, and an order that is not known is never a pass.
+ * commit. The host's record of the updates of the target branch says how
+ * many of those steps the merge pushed where it can, and the rule of git
+ * alone measures them where it cannot. An approval counts there only when
+ * the pull request, as the host showed it when the review was submitted,
+ * already brought the spec (`orderProblem`); that is read from the same
+ * record, and an order that is not known is never a pass.
  *
  * A condition that could not be evaluated does not hold. A host method that
  * throws or returns something else than its type is `host-failed`, a git
@@ -73,7 +75,13 @@ import {
   type HostFacts,
   type TimedReview,
 } from "./facts.js";
-import { landingOf, type Landing, type LandingResult } from "./landing.js";
+import {
+  MAX_MERGED_COMMITS,
+  landingOf,
+  type Landing,
+  type LandingResult,
+  type TargetRefUpdates,
+} from "./landing.js";
 import {
   isShallow,
   mergeBases,
@@ -1045,7 +1053,10 @@ function openSpans(measure: Measure): Spans {
  * merged pull request `pull` landed on the branch whose tip is
  * `defaultCommit` (see `landingOf`). They are derived from git and from the
  * head and the merge commit the host reports, and from nothing else: no
- * base commit of the caller or of the host is a start of a range.
+ * base commit of the caller or of the host is a start of a range. The host's
+ * record of the updates of the target branch may say how many of the
+ * first-parent steps that merge pushed (`pushedSteps`); where it does not,
+ * the rule of git alone measures the steps.
  *
  * A pull request the host did not report is `host-failed`, a git read that
  * fails is `git-failed`, and a landing that cannot be derived keeps its own
@@ -1055,6 +1066,7 @@ function landedOf(
   repo: string,
   pull: HostPullRequest | null,
   defaultCommit: string,
+  targetRefUpdates: TargetRefUpdates,
 ): { spans: Spans; landing: Landing | null } {
   const none = (outcome: Failure) => ({
     spans: { ok: false, outcome } as const,
@@ -1063,7 +1075,13 @@ function landedOf(
   if (pull === null) return none(HOST_FAILED("the pull request"));
   let result: LandingResult;
   try {
-    result = landingOf(repo, pull, defaultCommit);
+    result = landingOf(
+      repo,
+      pull,
+      defaultCommit,
+      MAX_MERGED_COMMITS,
+      targetRefUpdates,
+    );
   } catch (err) {
     if (!(err instanceof LintGitError)) throw err;
     return none(
@@ -1313,7 +1331,7 @@ export async function checkApproval(
   // is measured.
   const landed =
     mode === "merged" && history === null
-      ? landedOf(git.repo, pull, defaultCommit)
+      ? landedOf(git.repo, pull, defaultCommit, facts.targetRefUpdates)
       : null;
   const spans: Spans =
     history !== null
@@ -1476,6 +1494,7 @@ export async function checkApproval(
             shape: landing.shape,
             reviewed_base: landing.reviewedBase,
             commits: landing.commits,
+            steps_from_record: landing.stepsFromRecord,
             ranges: landing.ranges.map((range) => ({
               from: range.from,
               to: range.to,
