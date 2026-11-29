@@ -1,8 +1,11 @@
 /**
  * The files the final lint judges the spec by must be the files at HEAD:
  * `propose` writes only when `spec.md`, `bindings.yaml` and `testplan.yaml`
- * (always) and `review/coldread.md` and `triage.json` (whenever the work
- * tree has them) are, at their exact paths, byte for byte what HEAD holds.
+ * (always) and `review/coldread.md`, `triage.json`, `questions.json`,
+ * `source/meta.json` and `acks.yaml` (whenever the work tree or HEAD has
+ * them) are, at their exact paths, byte for byte what HEAD holds, and
+ * `evidence/` holds the same files with the same bytes as at HEAD. A file
+ * HEAD holds and the work tree lacks is a refusal.
  * One test per row of that table; every refusal writes nothing and runs no
  * rule of the lint.
  */

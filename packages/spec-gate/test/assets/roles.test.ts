@@ -335,7 +335,7 @@ describe("the skill routes the pipeline", () => {
   it("step [7] says the judged files are committed before propose", () => {
     const step = stepText("7");
     expect(step).toContain(
-      "Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json` and (on the full profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD`",
+      "Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json`, `questions.json`, `source/meta.json`, `acks.yaml`, `evidence/` and (on the full profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD` or that `HEAD` holds and the work tree lacks",
     );
   });
 

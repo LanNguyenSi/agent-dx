@@ -134,8 +134,8 @@ The light profile has no cold read: skip to the final lint of item 5.
 
 `spec-gate propose <spec-dir> --repo <repo> --default-ref <default-ref>` runs
 the final lint again and, when it is clean, sets `status: proposed` and
-creates `bindings.log`. Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json` and (on the full
-profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD`; then commit
+creates `bindings.log`. Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json`, `questions.json`, `source/meta.json`, `acks.yaml`, `evidence/` and (on the full
+profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD` or that `HEAD` holds and the work tree lacks; then commit
 the proposed `spec.md` and `bindings.log`. The commit, the push, the pull request, the review and the merge
 are host actions under the host's confirmation rules. For the pull request,
 `spec-gate repo-check --repo <repo> --default-ref <default-ref>` checks the
