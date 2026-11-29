@@ -633,12 +633,16 @@ async function ownMove(kind: "draft" | "edit") {
   const held = first.landed;
   const file = path.join(first.dir, SPEC_REL, "spec.md");
   const original = fs.readFileSync(file, "utf8");
+  // `editSpec` rewrites the cold read with the spec; both go back together.
+  const coldFile = path.join(first.dir, SPEC_REL, "review", "coldread.md");
+  const originalCold = fs.readFileSync(coldFile, "utf8");
   const change = () =>
     kind === "draft" ? setStatus(first.dir, "draft") : editSpec(first.dir);
   await first.repo.checkout("sneaky", held);
   change();
   const one = await first.repo.commit({}, "first commit of the pull request");
   fs.writeFileSync(file, original);
+  fs.writeFileSync(coldFile, originalCold);
   const head = await first.repo.commit({ "README.md": "two\n" }, "typo");
   await first.repo.checkout("main");
   change();

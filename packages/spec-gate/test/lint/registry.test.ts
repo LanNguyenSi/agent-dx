@@ -55,6 +55,8 @@ describe("rule registry", () => {
       "unproven",
       "self-reported",
       "evidence-unknown-row",
+      "coldread",
+      "coldread-not-independent",
     ]);
   });
 
@@ -80,6 +82,8 @@ describe("rule registry", () => {
       "binding-status",
       "residual-open",
       "bindings-log",
+      "coldread",
+      "coldread-not-independent",
     ]);
   });
 
@@ -124,7 +128,30 @@ describe("rule registry", () => {
       "unproven",
       "self-reported",
       "evidence-unknown-row",
+      "coldread",
+      "coldread-not-independent",
     ]);
+  });
+
+  it("the cold-read rules run in the full profile only, are gated and cannot be acknowledged: coldread is an error that reads git, the independence note a warning that does not", () => {
+    const cold = RULES.find((r) => r.id === "coldread")!;
+    expect([cold.level, cold.profiles, cold.gated, cold.ackable]).toEqual([
+      "error",
+      ["full"],
+      true,
+      false,
+    ]);
+    expect(cold.needsGit).toBe(true);
+    expect(cold.needs).toEqual(["spec", "testplan"]);
+    expect(cold.uses).toEqual(["coldread"]);
+    const note = RULES.find((r) => r.id === "coldread-not-independent")!;
+    expect([note.level, note.profiles, note.gated, note.ackable]).toEqual([
+      "warning",
+      ["full"],
+      true,
+      false,
+    ]);
+    expect(note.needsGit).toBeUndefined();
   });
 
   it("exactly the four repository rules, bindings-log and stale-evidence need git, and every reference-state rule is an error that cannot be acknowledged", () => {
@@ -135,6 +162,7 @@ describe("rule registry", () => {
       "static-command-unknown",
       "bindings-log",
       "stale-evidence",
+      "coldread",
     ]);
     const log = RULES.find((r) => r.id === "bindings-log")!;
     expect([log.level, log.ackable, log.gated]).toEqual(["error", false, true]);
@@ -286,9 +314,9 @@ describe("the engine applies the registry", () => {
     const final = run({}, true);
     expect(final.mode).toBe("final");
     expect(final.status).toBe("draft");
-    // the five rules that need a repository did not run: that is a final error
+    // the six rules that need a repository did not run: that is a final error
     expect(final.errors.map((f) => f.rule)).toEqual([
-      ...Array(5).fill("rule-skipped"),
+      ...Array(6).fill("rule-skipped"),
       "gated-test",
     ]);
   });

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { REMOTE_MAIN, SPEC_REL } from "../lint/git-helpers.js";
+import { REMOTE_MAIN, SPEC_REL, refreshColdread } from "../lint/git-helpers.js";
 import {
   build,
   check,
@@ -49,6 +49,7 @@ describe(
     it("the spec changed after the approval: digest-mismatch; an approval of the head is compared instead of a stale one", async () => {
       const s = await build({ propose: false });
       edit(s.spec, "spec.md", "HTTP 401", "HTTP 403");
+      refreshColdread(s.repo);
       await s.repo.commit({}, "another status code");
       const head = await propose(s.repo);
       const now = { ...s, head };

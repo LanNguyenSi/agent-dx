@@ -7,6 +7,7 @@
  * (`file`, `format`), the profile step and the acknowledgement step.
  */
 import { markdownCell } from "../formats/markdown.js";
+import { COLDREAD_RULES } from "./rules/coldread.js";
 import { CONTENT_RULES } from "./rules/content.js";
 import { EVIDENCE_RULES } from "./rules/evidence.js";
 import { FORM_RULES } from "./rules/form.js";
@@ -117,6 +118,7 @@ export const RULES: readonly RuleDef[] = [
   ...REF_RULES,
   ...BINDINGS_LOG_RULES,
   ...EVIDENCE_RULES,
+  ...COLDREAD_RULES,
 ];
 
 export function findRule(

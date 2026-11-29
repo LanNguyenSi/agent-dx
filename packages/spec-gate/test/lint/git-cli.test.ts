@@ -25,7 +25,12 @@ const DEFAULT = { defaultRef: REMOTE_MAIN };
 async function committed() {
   const history = await plainHistory();
   const head = await history.repo.commit(
-    specFiles({ base: history.c1, ref: history.c1, plan: STATIC_PLAN }),
+    specFiles({
+      base: history.c1,
+      ref: history.c1,
+      plan: STATIC_PLAN,
+      repo: history.repo,
+    }),
     "spec",
   );
   return { ...history, head };
@@ -416,6 +421,8 @@ describe("the built CLI", () => {
         "gate",
         "gate",
         "gate",
+        "gate",
+        "gate",
       ]);
       // nothing machine-local in the report
       expect(run.stdout).not.toContain(repo.dir);
@@ -442,7 +449,12 @@ describe("the built CLI", () => {
 
     const good = await plainHistory();
     await good.repo.commit(
-      specFiles({ base: good.c1, ref: good.c1, plan: STATIC_PLAN }),
+      specFiles({
+        base: good.c1,
+        ref: good.c1,
+        plan: STATIC_PLAN,
+        repo: good.repo,
+      }),
       "spec",
     );
     const without = await runCli(["lint", good.repo.spec, "--final"]);
@@ -662,12 +674,14 @@ describe("rule-skipped under --final", () => {
     expect(skipped(final)).toEqual([
       ["base-commit-not-ancestor", "no-git"],
       ["bindings-log", "no-git"],
+      ["coldread", "no-git"],
       ["commands-ref-not-ancestor", "no-git"],
       ["spec-changes-config", "no-git"],
       ["static-command-unknown", "no-git"],
     ]);
     expect(final.ok).toBe(false);
     expect(final.skipped.map((s) => s.reason)).toEqual([
+      "no-git",
       "no-git",
       "no-git",
       "no-git",

@@ -264,7 +264,7 @@ describe("approved after the merge", { timeout: 60_000 }, () => {
         ],
         last_config_commit: { commit: SQUASH.c1, approver: "bob" },
         commands: [],
-        gaps: [{ code: "coldread-not-checked", message: expect.any(String) }],
+        gaps: [],
       },
     });
     const report = (result as { report: { merge: { first_parent: string } } })
@@ -2298,11 +2298,15 @@ describe(
       const first = await land(s, "squash");
       const specFile = path.join(first.dir, SPEC_REL, "spec.md");
       const approvedText = fs.readFileSync(specFile, "utf8");
+      // `editSpec` rewrites the cold read with the spec; both go back together.
+      const coldFile = path.join(first.dir, SPEC_REL, "review", "coldread.md");
+      const approvedCold = fs.readFileSync(coldFile, "utf8");
       await first.repo.checkout("main");
       await first.repo.sh("merge", "-q", "--squash", "pr2");
       editSpec(first.dir);
       const merge = await first.repo.commit({}, "squash pr2 with another text");
       fs.writeFileSync(specFile, approvedText);
+      fs.writeFileSync(coldFile, approvedCold);
       const tip = await first.repo.commit({}, "the approved text again");
       await first.repo.setRef(REMOTE_MAIN, tip);
       const report = await checkLanded(

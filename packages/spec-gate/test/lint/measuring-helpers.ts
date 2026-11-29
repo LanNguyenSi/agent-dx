@@ -8,7 +8,13 @@
  */
 import path from "node:path";
 import { git } from "../canonical/helpers.js";
-import { REMOTE_MAIN, Repo, plainHistory } from "./git-helpers.js";
+import {
+  REMOTE_MAIN,
+  Repo,
+  SPEC_REL,
+  coldreadFor,
+  plainHistory,
+} from "./git-helpers.js";
 import { scratch } from "./helpers.js";
 
 /** The files the branch commits, given the default commit `c1`. */
@@ -23,10 +29,25 @@ export interface Shaped {
   dir: string;
 }
 
+/**
+ * `files` with a fresh cold read when they hold a spec and its test plan and
+ * no cold read of their own: the final lint of a spec needs one.
+ */
+function withColdread(
+  repo: Repo,
+  files: Record<string, string>,
+): Record<string, string> {
+  const has = (name: string) => `${SPEC_REL}/${name}` in files;
+  if (!has("spec.md") || !has("testplan.yaml") || has("review/coldread.md")) {
+    return files;
+  }
+  return { ...files, ...coldreadFor(repo, files) };
+}
+
 /** `files` on `pr` on top of the default commit `c1`: one merge base, `c1`. */
 export async function oneBase(files: Files): Promise<Shaped> {
   const { repo, c0, c1 } = await plainHistory();
-  await repo.commit(files(c1), "the branch");
+  await repo.commit(withColdread(repo, files(c1)), "the branch");
   return { repo, c0, c1, dir: repo.dir };
 }
 
@@ -39,7 +60,7 @@ export async function twoBases(
   files: Files,
 ): Promise<Shaped & { bases: string[] }> {
   const { repo, c0, c1 } = await plainHistory();
-  const b1 = await repo.commit(files(c1), "the branch");
+  const b1 = await repo.commit(withColdread(repo, files(c1)), "the branch");
   await repo.checkout("main");
   const a1 = await repo.commit({ "a.txt": "a\n" }, "the default branch");
   await repo.sh("merge", "-q", "--no-ff", "-m", "the default merges b1", b1);
@@ -57,7 +78,7 @@ export async function twoBases(
 export async function noBase(files: Files): Promise<Shaped> {
   const { repo, c0, c1 } = await plainHistory();
   await repo.sh("checkout", "-q", "--orphan", "island");
-  await repo.commit(files(c1), "unrelated");
+  await repo.commit(withColdread(repo, files(c1)), "unrelated");
   return { repo, c0, c1, dir: repo.dir };
 }
 
@@ -95,7 +116,7 @@ export async function staleBase(
   after: Record<string, string | null>,
 ): Promise<Shaped & { newer: string }> {
   const { repo, c0, c1 } = await plainHistory();
-  await repo.commit(files(c1), "the branch");
+  await repo.commit(withColdread(repo, files(c1)), "the branch");
   await repo.checkout("main");
   const newer = await repo.commit(gained, "the default branch moves on");
   await repo.setRef(REMOTE_MAIN, newer);

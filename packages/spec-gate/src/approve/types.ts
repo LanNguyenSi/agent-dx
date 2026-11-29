@@ -184,13 +184,19 @@ export interface Gap {
   message: string;
 }
 
-export const GAPS: readonly Gap[] = [
-  {
-    code: "coldread-not-checked",
-    message:
-      "the cold-read digest is not compared: no cold-read format exists yet",
-  },
-];
+/**
+ * The code of the gap a report carries when the cold read at the commit that
+ * was judged says `independent: false`. The final lint of condition 4 judges
+ * its freshness; this gap says the reader had the author's context.
+ */
+export const COLDREAD_NOT_INDEPENDENT_GAP = "cold-read-not-independent";
+
+/**
+ * The code of the gap a report carries when the cold read cannot be read or
+ * parsed from git at the exact path at the commit that was judged, although
+ * the final lint found nothing against it.
+ */
+export const COLDREAD_NOT_RESOLVED_GAP = "cold-read-not-resolved";
 
 /** The code of the gap a report carries when `commands` is `null`. */
 export const COMMANDS_GAP = "commands-not-resolved";

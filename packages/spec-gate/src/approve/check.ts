@@ -34,8 +34,11 @@ import path from "node:path";
 import { SPEC_FILE } from "../canonical/index.js";
 import {
   BINDINGS_LOG_FILE,
+  COLDREAD_FILE,
   parseBindingsLog,
+  parseColdRead,
   validateConfig,
+  type ColdRead,
   type SpecGateConfig,
 } from "../formats/index.js";
 import { REVIEW_PATHS, type HostPullRequest } from "../host/index.js";
@@ -94,9 +97,10 @@ import { accountKey, allowlisted, sameAccount } from "./logins.js";
 import { standingApprovals, type StandingApproval } from "./reviews.js";
 import {
   APPROVE_FORMAT,
+  COLDREAD_NOT_INDEPENDENT_GAP,
+  COLDREAD_NOT_RESOLVED_GAP,
   COMMANDS_GAP,
   CONDITIONS,
-  GAPS,
   OK_CODE,
   type ApproveMode,
   type ApproveReport,
@@ -188,7 +192,20 @@ interface Subject {
    * the approvals of `order` without a problem in the merged mode.
    */
   counted: StandingApproval[];
+  /**
+   * What the final lint of condition 4 judged about the cold read; condition
+   * 4 sets it when the lint has run, `not-judged` otherwise.
+   */
+  coldreadJudged: { value: ColdreadJudgment };
 }
+
+/**
+ * `passed`: the full profile ran the `coldread` rule and nothing was found
+ * against `review/coldread.md`. `failed`: the lint found something against
+ * it. `not-judged`: the lint did not run, the profile has no cold read, or
+ * the lint skipped the `coldread` rule (an input it needs did not parse).
+ */
+type ColdreadJudgment = "passed" | "failed" | "not-judged";
 
 /** One approval of the head commit, and why it does not count after the merge. */
 interface OrderVerdict {
@@ -871,6 +888,14 @@ function proposedAndClean(
   if (!lint.ok) {
     return fails("lint-failed", "the final lint could not run");
   }
+  s.coldreadJudged.value =
+    lint.report.profile !== "full"
+      ? "not-judged"
+      : lint.report.errors.some((f) => f.file === COLDREAD_FILE)
+        ? "failed"
+        : lint.report.skipped.some((r) => r.rule === "coldread")
+          ? "not-judged"
+          : "passed";
   if (!lint.report.ok || lint.report.counts.errors > 0) {
     const rules = [...new Set(lint.report.errors.map((f) => f.rule))].sort();
     return fails(
@@ -1254,6 +1279,52 @@ function result(condition: ConditionNumber, outcome: Outcome): ConditionResult {
   };
 }
 
+/**
+ * The gap for the cold read at the commit that is judged, read from git at
+ * the exact path `review/coldread.md`, never from the work tree.
+ * `cold-read-not-independent`: it says `independent: false` (also when the
+ * final lint found it stale: a gap never changes `approved`).
+ * `cold-read-not-resolved`: it cannot be read or parsed there (absent at the
+ * exact path, a git read fails, not UTF-8, does not parse) although the
+ * final lint of the full profile found nothing against the cold read; the
+ * lint reads the work tree through the file system, which on a volume that
+ * folds case can find a file git holds under another name. No gap when the
+ * lint found something against the cold read (condition 4 fails on it) or
+ * did not judge it.
+ */
+function coldreadGap(
+  repo: string,
+  at: string,
+  specPath: string,
+  judged: ColdreadJudgment,
+): Gap | null {
+  let cold: ColdRead | null = null;
+  try {
+    const bytes = regularBlobBytes(
+      repo,
+      at,
+      repoPathOf(specPath, COLDREAD_FILE),
+    );
+    const text = bytes === null ? null : decodeUtf8(bytes);
+    const parsed = text === null ? null : parseColdRead(text);
+    if (parsed !== null && parsed.ok) cold = parsed.value;
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+  }
+  if (cold === null) {
+    if (judged !== "passed") return null;
+    return {
+      code: COLDREAD_NOT_RESOLVED_GAP,
+      message: `${COLDREAD_FILE} could not be read or parsed from git at the exact path at the commit that is judged, although the final lint found nothing against it; its independence is not known`,
+    };
+  }
+  if (cold.independent) return null;
+  return {
+    code: COLDREAD_NOT_INDEPENDENT_GAP,
+    message: `${COLDREAD_FILE} says independent: false: the cold reader worked with the author's context; the approval checks that the cold read is of the current digest, not who read`,
+  };
+}
+
 function reportedApprovals(s: Subject): ReportedApproval[] {
   if (!s.standing.ok) return [];
   return s.standing.value.map((approval) => ({
@@ -1404,6 +1475,7 @@ export async function checkApproval(
     atHead,
     order,
     counted,
+    coldreadJudged: { value: "not-judged" },
   };
 
   const conditions: ConditionResult[] = [
@@ -1444,10 +1516,14 @@ export async function checkApproval(
   // no condition: the digest of condition 3 already binds the same argv
   // lists for every command a row names.
   const commands = specCommandsAt(git.repo, at, specPath);
-  const gaps: Gap[] = GAPS.map((gap) => ({
-    code: gap.code,
-    message: gap.message,
-  }));
+  const gaps: Gap[] = [];
+  const coldread = coldreadGap(
+    git.repo,
+    at,
+    specPath,
+    subject.coldreadJudged.value,
+  );
+  if (coldread !== null) gaps.push(coldread);
   if (!commands.ok) {
     gaps.push({
       code: COMMANDS_GAP,

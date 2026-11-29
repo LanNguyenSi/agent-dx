@@ -1,7 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { expectedCommandsDigest } from "../../src/formats/index.js";
-import { RULES, type RuleDef } from "../../src/lint/index.js";
+import { computeSpecDigest } from "../../src/canonical/index.js";
 import {
+  COLDREAD_FILE,
+  expectedCommandsDigest,
+} from "../../src/formats/index.js";
+import { RULES, type LintReport, type RuleDef } from "../../src/lint/index.js";
+import {
+  COLDREAD_REL,
   COMMANDS_OK,
   COMMANDS_WITH_LINT,
   COMMANDS_WITH_SELECTOR,
@@ -11,6 +18,7 @@ import {
   Repo,
   SPEC_REL,
   STATIC_PLAN,
+  coldreadText,
   gitCase,
   lintIn,
   missingGitCases,
@@ -20,6 +28,7 @@ import {
   specFiles,
   usageError,
 } from "./git-helpers.js";
+import { validFiles } from "./helpers.js";
 import {
   BIND_BINDINGS,
   bindOk,
@@ -717,7 +726,7 @@ describe("a valid spec on a plain history passes every rule", () => {
   it("raises no finding and skips nothing but the status gates", async () => {
     const { repo, c0, c1 } = await plainHistory();
     await repo.commit(
-      specFiles({ base: c0, ref: c1, plan: STATIC_PLAN }),
+      specFiles({ base: c0, ref: c1, plan: STATIC_PLAN, repo }),
       "spec",
     );
     for (const request of [DEFAULT, { ...DEFAULT, base: c1 }]) {
@@ -728,6 +737,8 @@ describe("a valid spec on a plain history passes every rule", () => {
         "gate",
         "gate",
         "gate",
+        "gate",
+        "gate",
       ]);
     }
   });
@@ -735,7 +746,7 @@ describe("a valid spec on a plain history passes every rule", () => {
   it("--final passes too once git inputs are given", async () => {
     const { repo, c1 } = await plainHistory();
     await repo.commit(
-      specFiles({ base: c1, ref: c1, plan: STATIC_PLAN }),
+      specFiles({ base: c1, ref: c1, plan: STATIC_PLAN, repo }),
       "spec",
     );
     const report = lintIn(repo, DEFAULT, { final: true });
@@ -1296,6 +1307,471 @@ describe("stale-evidence", () => {
         return report;
       },
     );
+  });
+});
+
+describe("coldread", () => {
+  const FINAL = { final: true };
+  const TOO_LONG = "f".repeat(64);
+
+  /** A repository whose HEAD holds the spec of `plan`, with `extra` files on top. */
+  async function specWith(
+    options: {
+      plan?: string;
+      /** False: no cold read at all. */
+      fresh?: boolean;
+      independent?: boolean;
+      // eslint-disable-next-line no-unused-vars
+      ref?: (c0: string, c1: string) => string;
+    } = {},
+    extra: Record<string, string | null | { linkTo: string }> = {},
+  ) {
+    const { repo, c0, c1 } = await plainHistory();
+    const ref = options.ref?.(c0, c1) ?? c1;
+    const files = specFiles({
+      base: c1,
+      ref,
+      plan: options.plan ?? STATIC_PLAN,
+      ...(options.fresh === false
+        ? {}
+        : { repo, independent: options.independent ?? true }),
+    });
+    await repo.commit({ ...files, ...extra }, "spec");
+    return { repo, c0, c1 };
+  }
+
+  const coldErrors = (r: LintReport) => ofRule(r, "coldread");
+
+  gitCase(
+    "coldread",
+    "pass",
+    "the cold read names the digest of the normative layer now",
+    async () => {
+      const { repo } = await specWith();
+      return lintIn(repo, DEFAULT, FINAL);
+    },
+  );
+
+  gitCase(
+    "coldread",
+    "fail",
+    "no cold read at all: coldread-missing",
+    async () => {
+      const { repo } = await specWith({ fresh: false });
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(coldErrors(report)).toEqual([
+        expect.objectContaining({
+          level: "error",
+          file: COLDREAD_FILE,
+          code: "coldread-missing",
+        }),
+      ]);
+      expect(report.ok).toBe(false);
+      return report;
+    },
+  );
+
+  it("the digest the lint compares with is the one spec-gate digest prints, command argv included", async () => {
+    const { repo } = await specWith({ fresh: false });
+    const printed = computeSpecDigest(repo.spec);
+    fs.mkdirSync(path.join(repo.spec, "review"));
+    fs.writeFileSync(
+      path.join(repo.spec, COLDREAD_FILE),
+      coldreadText(printed),
+    );
+    const report = lintIn(repo, DEFAULT, FINAL);
+    expect(coldErrors(report)).toEqual([]);
+    expect(report.ok).toBe(true);
+  });
+
+  it("a cold read of another version of the normative layer is stale, and the message names both digests", async () => {
+    const { repo } = await specWith({ fresh: false });
+    const other = computeSpecDigest(repo.spec);
+    fs.mkdirSync(path.join(repo.spec, "review"));
+    fs.writeFileSync(
+      path.join(repo.spec, COLDREAD_FILE),
+      coldreadText("sha256:" + "0".repeat(64)),
+    );
+    const report = lintIn(repo, DEFAULT, FINAL);
+    expect(coldErrors(report)).toEqual([
+      expect.objectContaining({
+        code: "coldread-stale",
+        path: "frontmatter.digest",
+        message: expect.stringContaining("sha256:" + "0".repeat(64)),
+      }),
+    ]);
+    expect(coldErrors(report)[0]!.message).toContain(other);
+    expect(report.ok).toBe(false);
+  });
+
+  it("an edit of the normative layer after the cold read makes it stale, an edit of the status or of a binding does not", async () => {
+    const { repo } = await specWith();
+    expect(coldErrors(lintIn(repo, DEFAULT, FINAL))).toEqual([]);
+    const specFile = path.join(repo.spec, "spec.md");
+    const text = fs.readFileSync(specFile, "utf8");
+    // status is not part of the digest
+    fs.writeFileSync(
+      specFile,
+      text.replace("status: draft", "status: proposed"),
+    );
+    expect(coldErrors(lintIn(repo, DEFAULT, FINAL))).toEqual([]);
+    // the goal is
+    fs.writeFileSync(
+      specFile,
+      text.replace("Reject a token", "Refuse a token"),
+    );
+    expect(coldErrors(lintIn(repo, DEFAULT, FINAL)).map((f) => f.code)).toEqual(
+      ["coldread-stale"],
+    );
+    fs.writeFileSync(specFile, text);
+    // a test-plan row field that is normative
+    const planFile = path.join(repo.spec, "testplan.yaml");
+    const plan = fs.readFileSync(planFile, "utf8");
+    fs.writeFileSync(
+      planFile,
+      plan.replace("the type check passes", "the types check out"),
+    );
+    expect(coldErrors(lintIn(repo, DEFAULT, FINAL)).map((f) => f.code)).toEqual(
+      ["coldread-stale"],
+    );
+  });
+
+  it("a cold read copied from a spec with another id is stale", async () => {
+    const a = await specWith();
+    const copied = fs.readFileSync(
+      path.join(a.repo.spec, COLDREAD_FILE),
+      "utf8",
+    );
+    const b = await specWith({ fresh: false }, { [COLDREAD_REL]: copied });
+    expect(coldErrors(lintIn(b.repo, DEFAULT, FINAL))).toEqual([]);
+    const specFile = path.join(b.repo.spec, "spec.md");
+    fs.writeFileSync(
+      specFile,
+      fs
+        .readFileSync(specFile, "utf8")
+        .replace("id: tiny-valid", "id: other-spec"),
+    );
+    expect(
+      coldErrors(lintIn(b.repo, DEFAULT, FINAL)).map((f) => f.code),
+    ).toEqual(["coldread-stale"]);
+  });
+
+  describe("a digest that cannot be computed is an error, never a pass", () => {
+    const codes = (r: LintReport) => coldErrors(r).map((f) => f.code);
+    const given = { [COLDREAD_REL]: coldreadText("sha256:" + "0".repeat(64)) };
+
+    it("a row names a command the set lacks", async () => {
+      const plan = STATIC_PLAN.replace(
+        "check_command_ref: typecheck",
+        "check_command_ref: nope",
+      );
+      const { repo } = await specWith({ plan, fresh: false }, given);
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(codes(report)).toEqual(["coldread-digest-failed"]);
+      expect(coldErrors(report)[0]!.message).toContain("command-ref-unknown");
+      expect(report.ok).toBe(false);
+    });
+
+    it("commands_ref holds no command set", async () => {
+      const { repo } = await specWith({ fresh: false, ref: (c0) => c0 }, given);
+      expect(codes(lintIn(repo, DEFAULT, FINAL))).toEqual([
+        "coldread-digest-failed",
+      ]);
+    });
+
+    it("commands_ref is not a commit of the repository", async () => {
+      const { repo } = await specWith(
+        { fresh: false, ref: () => "a".repeat(40) },
+        given,
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(codes(report)).toEqual(["coldread-digest-failed"]);
+      expect(coldErrors(report)[0]!.message).toContain("not-a-commit");
+    });
+
+    it("commands_ref is not an ancestor of the default branch, so its command set is not read", async () => {
+      const { repo, c1 } = await plainHistory();
+      await repo.checkout("side", c1);
+      const side = await repo.commit(
+        { ".spec-gate/commands.yaml": COMMANDS_WITH_LINT },
+        "side",
+      );
+      await repo.checkout("pr");
+      await repo.commit(
+        {
+          ...specFiles({ base: c1, ref: side, plan: STATIC_PLAN }),
+          ...given,
+        },
+        "spec",
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(codes(report)).toEqual(["coldread-digest-failed"]);
+      expect(coldErrors(report)[0]!.message).toContain(
+        "commands-ref-untrusted",
+      );
+    });
+
+    it("a plan that names no command needs no command set at commands_ref, as for spec-gate digest", async () => {
+      const { repo, c0 } = await specWith({
+        plan: validFiles()["testplan.yaml"]!,
+        ref: (c0) => c0,
+      });
+      expect(await repo.sh("ls-tree", "-r", "--name-only", c0)).not.toContain(
+        "commands.yaml",
+      );
+      expect(coldErrors(lintIn(repo, DEFAULT, FINAL))).toEqual([]);
+    });
+  });
+
+  describe("independent: false is a warning, not an error", () => {
+    it("a fresh cold read that says independent: false passes with a warning that cannot be acknowledged", async () => {
+      const { repo } = await specWith({ independent: false });
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(coldErrors(report)).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(ofRule(report, "coldread-not-independent")).toEqual([
+        expect.objectContaining({
+          level: "warning",
+          file: COLDREAD_FILE,
+          path: "frontmatter.independent",
+          code: "coldread-not-independent",
+        }),
+      ]);
+      expect(report.counts.warnings).toBe(1);
+      // strict fails on it
+      const strict = lintIn(repo, DEFAULT, { final: true, strict: true });
+      expect(strict.ok).toBe(false);
+    });
+
+    it("independent: true raises no warning", async () => {
+      const { repo } = await specWith();
+      expect(
+        ofRule(lintIn(repo, DEFAULT, FINAL), "coldread-not-independent"),
+      ).toEqual([]);
+    });
+
+    it("an ack for it is an error: the rule cannot be acknowledged", async () => {
+      const { repo } = await specWith(
+        { independent: false },
+        {
+          [`${SPEC_REL}/acks.yaml`]:
+            '- rule: "coldread-not-independent"\n  id: "x"\n  reason: "r"\n',
+        },
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.map((f) => f.rule)).toContain("ack-invalid");
+    });
+
+    it("both a stale digest and independent: false are reported", async () => {
+      const { repo } = await specWith(
+        { fresh: false },
+        {
+          [COLDREAD_REL]: coldreadText("sha256:" + "0".repeat(64), false),
+        },
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(coldErrors(report).map((f) => f.code)).toEqual(["coldread-stale"]);
+      expect(
+        ofRule(report, "coldread-not-independent").map((f) => f.code),
+      ).toEqual(["coldread-not-independent"]);
+    });
+  });
+
+  describe("a file the reader refuses, or that does not parse, is the loader's finding and the rule skips", () => {
+    const skipped = (r: LintReport) => skipReasonOf(r, "coldread");
+
+    it("a link", async () => {
+      const { repo } = await specWith({}, { [COLDREAD_REL]: null });
+      fs.mkdirSync(path.join(repo.spec, "review"), { recursive: true });
+      fs.writeFileSync(path.join(repo.spec, "elsewhere.md"), "x\n");
+      fs.symlinkSync(
+        path.join(repo.spec, "elsewhere.md"),
+        path.join(repo.spec, COLDREAD_FILE),
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.filter((f) => f.rule === "file")).toEqual([
+        expect.objectContaining({
+          file: COLDREAD_FILE,
+          code: "input-not-regular",
+        }),
+      ]);
+      expect(skipped(report)).toBe("input-failed");
+      expect(coldErrors(report)).toEqual([]);
+      expect(report.ok).toBe(false);
+    });
+
+    it("review/ itself is a link", async () => {
+      const { repo } = await specWith({}, { [COLDREAD_REL]: null });
+      fs.mkdirSync(path.join(repo.spec, "real"), { recursive: true });
+      fs.writeFileSync(
+        path.join(repo.spec, "real", "coldread.md"),
+        coldreadText("sha256:" + "0".repeat(64)),
+      );
+      fs.rmSync(path.join(repo.spec, "review"), {
+        recursive: true,
+        force: true,
+      });
+      fs.symlinkSync(
+        path.join(repo.spec, "real"),
+        path.join(repo.spec, "review"),
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.filter((f) => f.rule === "file")).toEqual([
+        expect.objectContaining({ code: "input-not-regular" }),
+      ]);
+      expect(skipped(report)).toBe("input-failed");
+    });
+
+    it("a directory where the file should be", async () => {
+      const { repo } = await specWith({}, { [COLDREAD_REL]: null });
+      fs.mkdirSync(path.join(repo.spec, COLDREAD_FILE), { recursive: true });
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.filter((f) => f.rule === "file")).toEqual([
+        expect.objectContaining({ code: "input-not-regular" }),
+      ]);
+      expect(skipped(report)).toBe("input-failed");
+    });
+
+    it("too large and not UTF-8", async () => {
+      const { repo } = await specWith();
+      const file = path.join(repo.spec, COLDREAD_FILE);
+      fs.writeFileSync(file, Buffer.alloc(4 * 1024 * 1024 + 1, 0x61));
+      let report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.filter((f) => f.rule === "file")).toEqual([
+        expect.objectContaining({ code: "input-too-large" }),
+      ]);
+      expect(skipped(report)).toBe("input-failed");
+      fs.writeFileSync(file, Buffer.from([0x2d, 0xff, 0xfe]));
+      report = lintIn(repo, DEFAULT, FINAL);
+      expect(report.errors.filter((f) => f.rule === "file")).toEqual([
+        expect.objectContaining({ code: "input-not-utf8" }),
+      ]);
+      expect(skipped(report)).toBe("input-failed");
+    });
+
+    const bad: [string, string][] = [
+      ["no frontmatter", "No findings.\n"],
+      ["an unterminated frontmatter", "---\ndigest: x\n"],
+      [
+        "an unknown key",
+        `---\ndigest: sha256:${"0".repeat(64)}\nindependent: true\nreader: x\n---\n`,
+      ],
+      ["a missing key", `---\ndigest: sha256:${"0".repeat(64)}\n---\n`],
+      [
+        "an upper-case digest",
+        `---\ndigest: sha256:${"A".repeat(64)}\nindependent: true\n---\n`,
+      ],
+      [
+        "a short digest",
+        `---\ndigest: sha256:${"0".repeat(63)}\nindependent: true\n---\n`,
+      ],
+      [
+        "a digest without its prefix",
+        `---\ndigest: ${"0".repeat(64)}\nindependent: true\n---\n`,
+      ],
+      [
+        "a digest that is too long",
+        `---\ndigest: sha256:${TOO_LONG}0\nindependent: true\n---\n`,
+      ],
+      [
+        "independent as text",
+        `---\ndigest: sha256:${"0".repeat(64)}\nindependent: "yes"\n---\n`,
+      ],
+    ];
+    for (const [title, text] of bad) {
+      it(`${title}: a format error`, async () => {
+        const { repo } = await specWith();
+        fs.writeFileSync(path.join(repo.spec, COLDREAD_FILE), text);
+        const report = lintIn(repo, DEFAULT, FINAL);
+        const formats = report.errors.filter((f) => f.rule === "format");
+        expect(formats.length, title).toBeGreaterThan(0);
+        expect(formats.every((f) => f.file === COLDREAD_FILE)).toBe(true);
+        expect(skipped(report)).toBe("input-failed");
+        expect(coldErrors(report)).toEqual([]);
+        expect(report.ok).toBe(false);
+      });
+    }
+  });
+
+  describe("where the rule does not apply", () => {
+    it("a draft that is not final and has no cold read: not evaluated (gate)", async () => {
+      const { repo } = await specWith({ fresh: false });
+      const report = lintIn(repo, DEFAULT);
+      expect(skipReasonOf(report, "coldread")).toBe("gate");
+      expect(skipReasonOf(report, "coldread-not-independent")).toBe("gate");
+      expect(coldErrors(report)).toEqual([]);
+    });
+
+    // The rules are skipped, the loader is not: a cold read that is there
+    // must parse, in every profile and every status.
+    const NO_FRONTMATTER = "No findings.\n";
+    const formatErrors = (r: LintReport) =>
+      r.errors
+        .filter((f) => f.rule === "format")
+        .map((f) => ({ file: f.file, code: f.code }));
+
+    it("a draft that is not final with a malformed cold read: the rules are skipped (gate), the file is a format error", async () => {
+      const { repo } = await specWith({ fresh: false });
+      fs.mkdirSync(path.join(repo.spec, "review"), { recursive: true });
+      fs.writeFileSync(path.join(repo.spec, COLDREAD_FILE), NO_FRONTMATTER);
+      const report = lintIn(repo, DEFAULT);
+      expect(skipReasonOf(report, "coldread")).toBe("gate");
+      expect(coldErrors(report)).toEqual([]);
+      expect(formatErrors(report)).toEqual([
+        { file: COLDREAD_FILE, code: "missing-frontmatter" },
+      ]);
+      expect(report.ok).toBe(false);
+    });
+
+    it("the light profile with a malformed cold read: the rules are skipped (profile), the file is a format error", async () => {
+      const { repo } = await specWith({ fresh: false });
+      fs.rmSync(path.join(repo.spec, "triage.json"));
+      fs.mkdirSync(path.join(repo.spec, "review"), { recursive: true });
+      fs.writeFileSync(path.join(repo.spec, COLDREAD_FILE), NO_FRONTMATTER);
+      const report = lintIn(repo, DEFAULT, { final: true, profile: "light" });
+      expect(skipReasonOf(report, "coldread")).toBe("profile");
+      expect(coldErrors(report)).toEqual([]);
+      expect(formatErrors(report)).toEqual([
+        { file: COLDREAD_FILE, code: "missing-frontmatter" },
+      ]);
+      expect(report.ok).toBe(false);
+    });
+
+    it("a proposed spec without --final is judged: the status opens the gate", async () => {
+      const { repo } = await specWith({ fresh: false });
+      const specFile = path.join(repo.spec, "spec.md");
+      fs.writeFileSync(
+        specFile,
+        fs
+          .readFileSync(specFile, "utf8")
+          .replace("status: draft", "status: proposed"),
+      );
+      const report = lintIn(repo, DEFAULT);
+      expect(coldErrors(report).map((f) => f.code)).toEqual([
+        "coldread-missing",
+      ]);
+    });
+
+    it("the light profile has no cold read, final or not", async () => {
+      const { repo } = await specWith({ fresh: false });
+      fs.rmSync(path.join(repo.spec, "triage.json"));
+      const report = lintIn(repo, DEFAULT, { final: true, profile: "light" });
+      expect(skipReasonOf(report, "coldread")).toBe("profile");
+      expect(skipReasonOf(report, "coldread-not-independent")).toBe("profile");
+      expect(coldErrors(report)).toEqual([]);
+    });
+
+    it("no git inputs: skipped no-git, and under --final that is a rule-skipped error, never a pass", async () => {
+      const { repo } = await specWith();
+      const plain = lintIn(repo, undefined);
+      expect(skipReasonOf(plain, "coldread")).toBe("gate");
+      const final = lintIn(repo, undefined, FINAL);
+      expect(skipReasonOf(final, "coldread")).toBe("no-git");
+      expect(
+        ofRule(final, "rule-skipped").filter((f) => f.id === "coldread"),
+      ).toEqual([expect.objectContaining({ code: "no-git" })]);
+      expect(final.ok).toBe(false);
+    });
   });
 });
 

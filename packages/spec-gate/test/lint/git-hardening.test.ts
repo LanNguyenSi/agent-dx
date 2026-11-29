@@ -500,7 +500,7 @@ describe("the repository's own configuration", () => {
   it("does not run the file system monitor program the repository's configuration names, during a full run", async () => {
     const { repo, c1 } = await plainHistory();
     await repo.commit(
-      specFiles({ base: c1, ref: c1, plan: STATIC_PLAN }),
+      specFiles({ base: c1, ref: c1, plan: STATIC_PLAN, repo }),
       "spec",
     );
     const markers = await hostile(repo);

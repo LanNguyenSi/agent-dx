@@ -31,6 +31,7 @@ directory is not compared with the `id`. Repo-wide settings live in
 | `specs/<id>/bindings.log` | the record of every binding change after `proposed`, written by `propose` and `bind` |
 | `specs/<id>/questions.json` | questions and their answers |
 | `specs/<id>/evidence/` | evidence envelopes written by a runner, one `TP-<n>.jsonl` per test-plan row |
+| `specs/<id>/review/coldread.md` | the cold reader's record: the digest it read and whether it worked independently, then its findings as free text |
 | `.spec-gate/config.yaml` | repo-wide settings |
 | `.spec-gate/commands.yaml` | the only commands a runner may execute |
 
@@ -676,6 +677,44 @@ with a
 set, but not the test the run picked. The function is
 `expectedCommandsDigest`; `stale-evidence` compares it with the envelope's
 and names the cause `digest-mismatch`.
+
+## review/coldread.md
+
+The record of a cold read of the normative layer: a reader that has only the
+spec directory, not the author's context, reads the spec and test plan and
+reports what it finds unclear. The file is Markdown with a YAML frontmatter
+of exactly two keys, then free text:
+
+```
+---
+digest: sha256:<64 lower-case hex digits>
+independent: true
+---
+
+Findings, in the reader's own words.
+```
+
+- `digest` is the digest of the normative layer the reader was given: the
+  output of `spec-gate digest` (see [digest.md](digest.md)), copied by the
+  reader. It must be `sha256:` and 64 lower-case hex digits.
+- `independent` is a boolean. `false` says the reader worked with the
+  author's context; it is allowed, and the lint warns about it
+  (`coldread-not-independent`) and the approval check lists the gap
+  `cold-read-not-independent`.
+- The body is free text that no code reads, and it is not part of the digest.
+  The frontmatter lines follow the character rule below.
+- Any other key, a missing key, a frontmatter that is missing or not closed,
+  a value of the wrong type and the YAML problems of "YAML and JSON input"
+  are format errors. The parser is `parseColdRead`; a byte order mark at the
+  start is removed.
+
+The file is written by the cold reader's text being saved by the main agent
+or a person. It is set by no code step, and it is no reference revision, so
+it has no row in the reference-state table: the lint compares its `digest`
+with the digest it computes itself (rules `coldread` and
+`coldread-not-independent`, see [lint.md](lint.md)). That proves the cold read
+was written for the current normative layer; it does not prove that a reading
+took place.
 
 ## Forbidden characters
 

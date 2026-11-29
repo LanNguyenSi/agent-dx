@@ -8,7 +8,8 @@ import {
   COMMANDS_GAP,
   CONDITIONS,
   FAILURE_CODES,
-  GAPS,
+  COLDREAD_NOT_INDEPENDENT_GAP,
+  COLDREAD_NOT_RESOLVED_GAP,
   MAX_LISTED_FINDINGS,
   MAX_MERGED_COMMITS,
   MERGED_SUMMARIES,
@@ -111,7 +112,8 @@ describe("docs/approve.md", () => {
     expect(doc).toContain(APPROVE_FORMAT);
     for (const word of [
       ...APPROVER_PROBLEMS,
-      ...GAPS.map((gap) => gap.code),
+      COLDREAD_NOT_INDEPENDENT_GAP,
+      COLDREAD_NOT_RESOLVED_GAP,
       ...REVIEW_STATES,
       ...ENFORCEMENT_STATES,
       ...CI_RUN_STATES,
@@ -133,7 +135,7 @@ describe("docs/approve.md", () => {
       "Admin bypass and every other bypass actor",
       "who may bypass a ruleset or a\n  branch protection is not read",
       "Squash merges",
-      "no cold-read format exists yet",
+      "The cold read proves freshness, not a reading",
       "never from text of the\n  pull request",
     ]) {
       expect(doc).toContain(phrase);
