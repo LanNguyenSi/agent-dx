@@ -46,7 +46,7 @@ YAML contracts referenced below live in
 ## One acceptance contract
 
 There is no contract-selection marker. `00-goal.md` carries the run-base, mode,
-and outward markers and no acceptance-contract declaration, and each task's
+outward and spec markers and no acceptance-contract declaration, and each task's
 `acceptance_criteria` is a list of plain strings in `02-tasks.md` and in the
 delegation input. The earlier `acceptance-baseline/v1` record (a baseline
 identity with structured criterion records, an evidence index in
@@ -451,7 +451,7 @@ reaches an existing install only with its next `init` or `apply`.
 ## The outward marker: a record that fails closed (no grant)
 
 `00-goal.md` carries a fifth key, `outward`, below the run mode marker and
-its description comment, shipped with its default value:
+its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it):
 `<!-- outward: classes = none -->`
 (packages/orchestrator-workflow/assets/templates/00-goal.md:7#"<!-- outward: classes = none -->").
 "Fails closed" here means no reader blocks the run over this marker and a

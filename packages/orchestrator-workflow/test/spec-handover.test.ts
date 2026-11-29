@@ -43,8 +43,9 @@ describe("the spec marker in 00-goal.md", () => {
     expect(lines[15].startsWith("<!--")).toBe(true);
     expect(lines[15].endsWith("-->")).toBe(true);
     expect(lines[15]).not.toContain("<!-- spec:");
-    expect(lines.filter((line) => line.trimStart().startsWith("<!-- spec:")))
-      .toHaveLength(1);
+    expect(
+      lines.filter((line) => line.trimStart().startsWith("<!-- spec:")),
+    ).toHaveLength(1);
   });
 });
 
@@ -65,9 +66,10 @@ describe("the interrupt_reason vocabulary", () => {
       ["implementer.md", implementerMd],
       ["spec-handover.md", specHandover],
     ] as const) {
-      expect(text, `${name} lost or renamed the interrupt_reason field`).toContain(
-        INTERRUPT_FIELD,
-      );
+      expect(
+        text,
+        `${name} lost or renamed the interrupt_reason field`,
+      ).toContain(INTERRUPT_FIELD);
     }
   });
 
@@ -87,9 +89,7 @@ describe("the interrupt_reason vocabulary", () => {
         .join(" | ")}`;
       for (const text of [contractsMd, implementerMd, specHandover]) {
         expect(
-          text
-            .split(/\r?\n/)
-            .some((line) => line.trim() === thinned),
+          text.split(/\r?\n/).some((line) => line.trim() === thinned),
           `a thinned interrupt_reason enum survives (${missing} missing)`,
         ).toBe(false);
       }

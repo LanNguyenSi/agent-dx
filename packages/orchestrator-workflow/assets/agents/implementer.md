@@ -237,8 +237,8 @@ its fields hold.
 - `commits`: every commit's full sha in order, pasted from `git log --reverse
   --format=%H <base>..HEAD`, never typed; an output missing that field when
   the task assignment asked for a commit is treated as a misfire, not
-   evidence. When the task produced no commit, return `commits: []` rather
-   than omitting the field.
+  evidence. When the task produced no commit, return `commits: []` rather
+  than omitting the field.
 - `interrupt_reason`: set only with `status: blocked` in a spec-bound run
   (`00-goal.md`'s `spec` marker names the bound spec): a spec that
   contradicts its acceptance, is unsolvable, or leaves too many open
