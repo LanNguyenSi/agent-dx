@@ -19,6 +19,12 @@
  *   of the remote default branch after a fetch. No option and no input file
  *   sets or overrides them.
  *
+ * With `--carry-from <old-id>` the command also copies the translation files
+ * of the greenfield draft spec `specs/<old-id>/` of the same repository into
+ * `specs/<id>/` (see `src/intake/carry.ts`). Nothing carried sets a ref:
+ * `spec.md` gets the `base_commit` and `commands_ref` of the new
+ * `meta.json`.
+ *
  * Every failure path writes nothing: the file checks, the secret scan, the
  * existing-directory refusal, the attachment reads and the fetch all happen
  * before the first byte is written, and a write that fails half way is
@@ -45,11 +51,17 @@ import {
   serializeMeta,
   sha256Hex,
   writeSource,
+  assertSameSource,
+  CARRY_FILES,
+  carriedFiles,
+  readCarrySource,
 } from "../intake/index.js";
 import type {
+  CarrySource,
   SourceAttachment,
   SourceLineRef,
   SourceMeta,
+  WriteHooks,
 } from "../intake/index.js";
 
 /** Small fixed table; an extension outside it is `application/octet-stream`. */
@@ -107,6 +119,16 @@ function readSourceFile(sourcePath: string): Buffer {
       "source-unreadable",
       `${shown} cannot be read (${errnoCode(err)})`,
     );
+  }
+}
+
+/** True when something (also a dangling symlink) is at `p`. */
+function pathTaken(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -186,6 +208,13 @@ export interface FileIntakeOptions {
   gitTimeout?: string | undefined;
   /** Where `SPEC_GATE_GIT_TIMEOUT` is read from; defaults to the process environment. */
   env?: NodeJS.ProcessEnv | undefined;
+  /**
+   * The spec ID of a greenfield draft spec of the same repository whose
+   * translation files are carried over to `id` (`--carry-from`).
+   */
+  carryFrom?: string | undefined;
+  /** A test seam passed to the writer; never set by the CLI. */
+  writeHooks?: WriteHooks | undefined;
 }
 
 export interface IntakeRun {
@@ -206,6 +235,21 @@ export async function intakeFile(
       "invalid-spec-id",
       `${JSON.stringify(options.id)} is not a spec ID: expected lower-case letters and digits in hyphen-separated groups, at most ${MAX_SPEC_ID_LENGTH} characters`,
     );
+  }
+  const carryFrom = options.carryFrom;
+  if (carryFrom !== undefined) {
+    if (options.check) {
+      throw new IntakeError(
+        "usage",
+        "--carry-from cannot be combined with --check",
+      );
+    }
+    if (carryFrom === options.id) {
+      throw new IntakeError(
+        "carry-same-id",
+        "--carry-from names the spec ID being created; a carry-over needs a new spec ID",
+      );
+    }
   }
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
   const bytes = readSourceFile(options.sourcePath);
@@ -249,25 +293,56 @@ export async function intakeFile(
     );
   }
   const attachments = collectAttachments(options.attach);
-  const commit = await remoteBaseCommit(repoDir, options.remote, timeoutMs);
-
   const sha256 = sha256Hex(bytes);
+  const sections = [{ name: "body", author: options.author ?? null, sha256 }];
+  let carry: CarrySource | null = null;
+  if (carryFrom !== undefined) {
+    for (const name of CARRY_FILES) {
+      if (pathTaken(path.join(repoDir, "specs", options.id, name))) {
+        throw new IntakeError(
+          "source-exists",
+          `${path.posix.join("specs", options.id, name)} already exists; nothing was overwritten`,
+        );
+      }
+    }
+    carry = readCarrySource(repoDir, carryFrom);
+    assertSameSource(carry, {
+      bytes,
+      sha256,
+      raw: options.raw,
+      sections,
+      attachments,
+      lines,
+    });
+  }
+  const commit = await remoteBaseCommit(repoDir, options.remote, timeoutMs);
+  const carried =
+    carry === null ? undefined : carriedFiles(carry, options.id, commit);
+
   const meta: SourceMeta = {
     adapter: "file",
     origin: options.sourcePath,
     fetched_at: new Date().toISOString(),
     sha256,
     trust: "untrusted",
-    sections: [{ name: "body", author: options.author ?? null, sha256 }],
+    sections,
     attachments,
     raw: options.raw,
     lines,
     base_commit: commit,
     commands_ref: commit,
   };
-  writeSource(repoDir, options.id, shown, {
-    ticket: options.raw ? bytes : null,
-    meta: serializeMeta(meta),
-  });
+  if (carryFrom !== undefined) meta.carried_from = carryFrom;
+  writeSource(
+    repoDir,
+    options.id,
+    shown,
+    {
+      ticket: options.raw ? bytes : null,
+      meta: serializeMeta(meta),
+      ...(carried === undefined ? {} : { carried }),
+    },
+    options.writeHooks,
+  );
   return { stdout: "", exitCode: 0 };
 }

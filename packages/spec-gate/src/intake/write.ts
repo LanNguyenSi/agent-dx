@@ -8,6 +8,17 @@ export interface SourceFiles {
   ticket: Buffer | null;
   /** The serialised `meta.json`. */
   meta: string;
+  /**
+   * Files written into `specs/<id>/` beside `source/` (a carry-over); none
+   * may exist yet.
+   */
+  carried?: readonly { name: string; data: Buffer }[];
+}
+
+/** A test seam: called before each file is written, by its relative path. */
+export interface WriteHooks {
+  // eslint-disable-next-line no-unused-vars
+  beforeWrite?: (file: string) => void;
 }
 
 function writeFailed(what: string, err: unknown): IntakeError {
@@ -29,6 +40,32 @@ function writeAtomic(dir: string, name: string, data: Buffer | string): void {
   }
 }
 
+/**
+ * Writes `data` under a temporary name, then links it into place: unlike a
+ * rename, the link fails when the name exists, so nothing is overwritten.
+ * The temporary file is removed on every way out once this call created it
+ * (also when the write itself fails); one that existed before is left alone.
+ */
+function writeExclusive(dir: string, name: string, data: Buffer): void {
+  const tmp = path.join(dir, `.${name}.tmp-${process.pid}`);
+  let created = false;
+  try {
+    const fd = fs.openSync(tmp, "wx");
+    created = true;
+    try {
+      let offset = 0;
+      while (offset < data.length) {
+        offset += fs.writeSync(fd, data, offset, data.length - offset);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.linkSync(tmp, path.join(dir, name));
+  } finally {
+    if (created) fs.rmSync(tmp, { force: true });
+  }
+}
+
 /** True when `dir` exists and is a symlink; a missing directory is not one. */
 function isSymlink(dir: string): boolean {
   try {
@@ -46,14 +83,18 @@ function isSymlink(dir: string): boolean {
  * first; `source/` itself is created without `recursive`, so an existing one
  * (also one that appeared since an earlier check, or a dangling symlink) is
  * `source-exists` and never touched. `ticket.md` is written first and
- * `meta.json` last, each through a temporary name and a rename. If anything
- * fails, everything this call created is removed again.
+ * `meta.json` last, each through a temporary name and a rename. Carried
+ * files go into `specs/<id>/` after `source/` is created and before
+ * `ticket.md`, each through a temporary name and a link, so an existing file
+ * is never replaced. If anything fails, everything this call created is
+ * removed again.
  */
 export function writeSource(
   repoDir: string,
   id: string,
   shown: string,
   files: SourceFiles,
+  hooks: WriteHooks = {},
 ): void {
   const specsDir = path.join(repoDir, "specs");
   const idDir = path.join(specsDir, id);
@@ -103,13 +144,27 @@ export function writeSource(
     }
     throw writeFailed(shown, err);
   }
+  const carriedWritten: string[] = [];
+  const before = (file: string): void => hooks.beforeWrite?.(file);
   try {
-    if (files.ticket !== null)
+    for (const file of files.carried ?? []) {
+      before(path.posix.join("specs", id, file.name));
+      writeExclusive(idDir, file.name, file.data);
+      carriedWritten.push(path.join(idDir, file.name));
+    }
+    if (files.ticket !== null) {
+      before(`${shown}/ticket.md`);
       writeAtomic(sourceDir, "ticket.md", files.ticket);
+    }
+    before(`${shown}/meta.json`);
     writeAtomic(sourceDir, "meta.json", files.meta);
   } catch (err) {
+    for (const file of carriedWritten) fs.rmSync(file, { force: true });
     fs.rmSync(sourceDir, { recursive: true, force: true });
     cleanup();
-    throw writeFailed(shown, err);
+    throw writeFailed(
+      files.carried === undefined ? shown : path.posix.join("specs", id),
+      err,
+    );
   }
 }
