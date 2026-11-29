@@ -143,20 +143,41 @@ writing nothing, when they are missing (`--repo` alone is not enough), when
 the spec directory is not `specs/<name>`, exactly one level below the
 top-level `specs/` of the repository, when
 the frontmatter `status` is not `draft`, when `bindings.log` already exists,
-or when `spec.md` or `bindings.yaml` in the work tree is missing, not a
-regular file, not committed at `HEAD` or not byte for byte the file at `HEAD`:
-the propose entry hashes the committed `bindings.yaml`, so a spec without
-bindings commits a `bindings.yaml` holding `{}`. Then it runs the lint as
+or when a file the final lint reads from the work tree is not, there, byte
+for byte the file at `HEAD` at its exact path. The compared inputs are the
+ones the lint loads (`loadInputs`, `loadAcks` and `loadEvidence` in
+`src/lint/load.ts`), and no others. `spec.md`, `bindings.yaml` and
+`testplan.yaml` are always judged: missing, not a regular file, not committed
+at `HEAD` or different from `HEAD` is a refusal (the propose entry hashes the
+committed `bindings.yaml`, so a spec without bindings commits a
+`bindings.yaml` holding `{}`). `review/coldread.md`, `triage.json`,
+`questions.json`, `source/meta.json` and `acks.yaml` are optional: a file that
+is present must equal `HEAD` (not a regular file, not committed at `HEAD`
+under that exact name, a file that a case-folding volume finds under another
+case is not that file, or different from `HEAD` is a refusal), and a file that
+`HEAD` holds but the work tree lacks is a refusal too, because the lint would
+judge the spec without it. A `review` that is a link or not a directory is a
+refusal. A `triage.json` that differs could otherwise pick the light profile
+and skip the cold read, an uncommitted answer in `questions.json` could end
+`dc-unanswered`, and a corrected `source/meta.json` could end
+`meta-frontmatter-mismatch`. `evidence/` is compared as a whole: its files
+in the work tree and at `HEAD` are the same set of names, each byte for byte
+equal; an `evidence` that is a link or not a directory, a directory on one
+side only (an empty one included), a missing or extra file and an entry that
+is not a regular file are refusals. An optional file that is absent from the
+work tree and from `HEAD` is left to the lint: a full spec without a cold read
+gets `coldread-missing` (exit 1), a light one needs none. The comparison runs
+before the lint, so a refusal prints no lint output, and a message names the
+file, never its content. Then
+it runs the lint as
 `--final` with the same git inputs, in process. A report with an error
 finding, a `rule-skipped` one included, is printed on stdout, exit 1, and
 nothing is written. On a clean final lint it changes the frontmatter line
 `status: draft` to `status: proposed` (no other byte of `spec.md` changes, so
 the digest stays the same) and creates `bindings.log` with the propose entry
 for the commit at `HEAD`; it prints `proposed <id> at <commit>`. The cold
-read is read from the work tree and must be committed together with the
-propose commit: propose compares only `spec.md` and `bindings.yaml` with
-`HEAD` and does not check that yet. Commit `spec.md`, `bindings.log` and
-the cold read next. `spec.md` is written first and `bindings.log` second: a
+read must therefore be committed before propose runs, with the test plan,
+the triage and every other compared file. Commit `spec.md` and `bindings.log` next. `spec.md` is written first and `bindings.log` second: a
 run stopped between the two leaves a proposed spec without a log, which
 `bindings-log` reports. To recover, restore `spec.md` from `HEAD` (for example
 `git checkout -- <spec-dir>/spec.md`) and run `propose` again.
@@ -836,8 +857,8 @@ An ack matches a warning by `(rule, id)`. A matched warning moves from
 warning does not fail `--strict`.
 
 - An ack for an error rule, an unknown rule, a warning that cannot be
-  acknowledged (`ack-unused`), or a repeat of an earlier `(rule, id)` is an
-  `ack-invalid` error. It acknowledges nothing.
+  acknowledged, or a repeat of an earlier `(rule, id)` is an `ack-invalid`
+  error. It acknowledges nothing.
 - A valid ack that matches no current warning is an `ack-unused` warning, but
   only when its rule was evaluated in this run. An ack for a rule listed in
   `skipped` (inactive profile, closed gate, a missing or failed input, no
