@@ -32,6 +32,7 @@ import {
   Repo,
   SPEC_REL,
   rebaseMerge,
+  refreshColdreadIn,
   specFiles,
   squashMerge,
 } from "../lint/git-helpers.js";
@@ -79,6 +80,8 @@ export interface BuildOptions {
   later?: Record<string, string>;
   /** False leaves the spec a draft. */
   propose?: boolean;
+  /** What the cold read of the spec says; default true. */
+  independent?: boolean;
 }
 
 /**
@@ -108,6 +111,8 @@ export async function build(options: BuildOptions = {}): Promise<Built> {
     base: c1,
     ref: c1,
     plan: options.plan ?? BIND_PLAN,
+    repo,
+    independent: options.independent ?? true,
   });
   spec[`${SPEC_REL}/bindings.yaml`] = BIND_BINDINGS;
   const draft = await repo.commit(spec, "spec");
@@ -470,6 +475,9 @@ export function editSpec(dir: string): void {
   const text = fs.readFileSync(file, "utf8");
   if (!text.includes("HTTP 401")) throw new Error("nothing to edit");
   fs.writeFileSync(file, text.replace("HTTP 401", "HTTP 403"));
+  // The cold read follows the edit: what these cases are about is the
+  // approval of the digest, not a missing cold read.
+  refreshColdreadIn(dir, path.join(dir, SPEC_REL));
 }
 
 /**

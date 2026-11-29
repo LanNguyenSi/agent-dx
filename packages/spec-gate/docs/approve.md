@@ -283,6 +283,11 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   ids; `lint-failed` when it cannot run). Warnings do not count. The lint so
   measures from the measuring base: a `bindings.log` merged on the default
   branch is compared with the one at the head whatever base the host reports.
+- The final lint includes the `coldread` rule (see [lint.md](lint.md)): a
+  spec without `review/coldread.md`, or whose cold read names another digest
+  than the one the normative layer has now, fails here with `lint-errors`
+  naming `coldread`. The cold read is the one in the spec directory at the
+  head, which the work-tree check above makes the one the commit holds.
 - `HEAD` is still the commit the check started at (`head-moved`).
 
 Codes: `spec-unreadable`, `status-not-proposed`, `worktree-not-head`,
@@ -830,7 +835,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approvals` | every approval that stands, on the head or not: `login`, `commit`, `at_head`, `problem` (`null` for an approver that counts). After the merge the head is the head commit the host reports for the pull request. `problem` is about the account: an approval that does not count for the time it was given (see "When the approval was given") is listed with the `problem` of its account, and conditions 1, 2 and 3 say that it does not count |
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
 | `commands` | the commands the spec at the commit that was judged refers to, each with `name` and `argv`, sorted by name; `null` when they cannot be read (see "Commands") |
-| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved` |
+| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies |
 
 ### Commands
 
@@ -1319,8 +1324,15 @@ may not read it gets an error, and after the merge no approval counts then
 
 Named here instead of closed:
 
-- `coldread-not-checked` (in `gaps` of every report): the cold-read digest is
-  not compared, because no cold-read format exists yet.
+- The cold read proves freshness, not a reading. Condition 4 (through the
+  `coldread` lint rule) checks that `review/coldread.md` exists and names the
+  digest of the normative layer at the commit that is judged; nothing checks
+  that anyone read the spec, or that what the file says is true.
+- `cold-read-not-independent` (in `gaps` when the cold read at the commit that
+  is judged says `independent: false`): the cold reader worked with the
+  author's context. The check read the file from git at that commit; it does
+  not make the approval fail. A cold read that is missing, stale or does not
+  parse fails condition 4 instead and adds no gap.
 - Admin bypass and every other bypass actor: who may bypass a ruleset or a
   branch protection is not read. That is the bypass list of a ruleset, and
   `enforce_admins` and the bypass allowances of a classic protection. Any

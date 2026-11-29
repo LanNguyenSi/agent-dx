@@ -34,7 +34,9 @@ import path from "node:path";
 import { SPEC_FILE } from "../canonical/index.js";
 import {
   BINDINGS_LOG_FILE,
+  COLDREAD_FILE,
   parseBindingsLog,
+  parseColdRead,
   validateConfig,
   type SpecGateConfig,
 } from "../formats/index.js";
@@ -94,9 +96,9 @@ import { accountKey, allowlisted, sameAccount } from "./logins.js";
 import { standingApprovals, type StandingApproval } from "./reviews.js";
 import {
   APPROVE_FORMAT,
+  COLDREAD_NOT_INDEPENDENT_GAP,
   COMMANDS_GAP,
   CONDITIONS,
-  GAPS,
   OK_CODE,
   type ApproveMode,
   type ApproveReport,
@@ -1254,6 +1256,33 @@ function result(condition: ConditionNumber, outcome: Outcome): ConditionResult {
   };
 }
 
+/**
+ * The gap for a cold read that says `independent: false`, read from git at
+ * the commit that is judged, never from the work tree. No gap for a cold
+ * read that is absent, does not parse or cannot be read there: the final
+ * lint of condition 4 fails on those, and a gap never changes `approved`.
+ */
+function coldreadGap(repo: string, at: string, specPath: string): Gap | null {
+  let text: string | null;
+  try {
+    const bytes = regularBlobBytes(
+      repo,
+      at,
+      repoPathOf(specPath, COLDREAD_FILE),
+    );
+    text = bytes === null ? null : decodeUtf8(bytes);
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return null;
+  }
+  const parsed = text === null ? null : parseColdRead(text);
+  if (parsed === null || !parsed.ok || parsed.value.independent) return null;
+  return {
+    code: COLDREAD_NOT_INDEPENDENT_GAP,
+    message: `${COLDREAD_FILE} says independent: false: the cold reader worked with the author's context; the approval checks that the cold read is of the current digest, not who read`,
+  };
+}
+
 function reportedApprovals(s: Subject): ReportedApproval[] {
   if (!s.standing.ok) return [];
   return s.standing.value.map((approval) => ({
@@ -1444,10 +1473,9 @@ export async function checkApproval(
   // no condition: the digest of condition 3 already binds the same argv
   // lists for every command a row names.
   const commands = specCommandsAt(git.repo, at, specPath);
-  const gaps: Gap[] = GAPS.map((gap) => ({
-    code: gap.code,
-    message: gap.message,
-  }));
+  const gaps: Gap[] = [];
+  const coldread = coldreadGap(git.repo, at, specPath);
+  if (coldread !== null) gaps.push(coldread);
   if (!commands.ok) {
     gaps.push({
       code: COMMANDS_GAP,

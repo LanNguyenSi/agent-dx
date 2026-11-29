@@ -1,0 +1,12 @@
+{
+  "errors": [],
+  "warnings": [
+    {
+      "rule": "coldread-not-independent",
+      "file": "review/coldread.md",
+      "path": "frontmatter.independent",
+      "code": "coldread-not-independent"
+    }
+  ],
+  "acked": []
+}

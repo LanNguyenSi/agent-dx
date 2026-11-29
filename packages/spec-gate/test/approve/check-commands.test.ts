@@ -41,8 +41,6 @@ const SET =
 
 const PLAN = `${BIND_PLAN}\n${staticRow("TP-4", "typecheck")}${staticRow("TP-5", "lint")}`;
 
-const COLDREAD = { code: "coldread-not-checked", message: expect.any(String) };
-
 describe("the commands of the report", { timeout: 60_000 }, () => {
   it("lists the commands the rows name and the selector command, sorted by name, and no other command of the set", async () => {
     const s = await build({ commands: SET, plan: PLAN });
@@ -52,7 +50,7 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
       { name: "run-one", argv: ["npx", "vitest", "run", "-t", "{selector}"] },
       { name: "typecheck", argv: ["npm", "run", "typecheck"] },
     ]);
-    expect(report.gaps).toEqual([COLDREAD]);
+    expect(report.gaps).toEqual([]);
     expect(codes(report)).toEqual(Array(8).fill("ok"));
     expect(report.approved).toBe(true);
   });
@@ -60,7 +58,7 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
   it("is an empty list for a spec that names no command against a set without a selector command", async () => {
     const report = await check(await build());
     expect(report.commands).toEqual([]);
-    expect(report.gaps).toEqual([COLDREAD]);
+    expect(report.gaps).toEqual([]);
     expect(report.approved).toBe(true);
   });
 
@@ -94,7 +92,6 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
     const report = await check(s);
     expect(report.commands).toBeNull();
     expect(report.gaps).toEqual([
-      COLDREAD,
       {
         code: COMMANDS_GAP,
         message:

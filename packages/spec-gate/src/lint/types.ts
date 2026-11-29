@@ -8,6 +8,7 @@
  */
 import type {
   Bindings,
+  ColdRead,
   EvidenceEnvelope,
   Questions,
   Spec,
@@ -92,6 +93,7 @@ export const INPUT_NAMES = [
   "triage",
   "meta",
   "evidence",
+  "coldread",
 ] as const;
 export type InputName = (typeof INPUT_NAMES)[number];
 
@@ -117,6 +119,11 @@ export interface LintInputs {
    * leave it out; a missing entry reads as `absent`.
    */
   evidence?: Loaded<EvidenceFiles>;
+  /**
+   * `review/coldread.md`. Like `evidence`, a synthetic context outside the
+   * lint runner may leave it out; a missing entry reads as `absent`.
+   */
+  coldread?: Loaded<ColdRead>;
 }
 
 /**

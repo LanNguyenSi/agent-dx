@@ -139,11 +139,11 @@ describe("an ackable rule must name its target", () => {
 });
 
 /**
- * The rules the registry itself skips in a plain run: three gated at
- * `draft` (one of them, bindings-log, also needs a repository and runs in
- * both profiles), four reference-state rules that need a repository, and
- * stale-evidence, which needs a repository and runs in the full profile
- * only.
+ * The rules the registry itself skips in a plain run: five gated at
+ * `draft` (bindings-log, which also needs a repository and runs in both
+ * profiles, and coldread, which needs one too), four reference-state rules
+ * that need a repository, and stale-evidence, which needs a repository and
+ * runs in the full profile only.
  */
 const NEEDS_GIT = new Set([
   "base-commit-not-ancestor",
@@ -155,6 +155,8 @@ const GATED_IN_BOTH_PROFILES = new Set(["bindings-log"]);
 const REGISTRY_SKIPS = new Set([
   "binding-status",
   "residual-open",
+  "coldread",
+  "coldread-not-independent",
   ...GATED_IN_BOTH_PROFILES,
   ...NEEDS_GIT,
   "stale-evidence",
@@ -210,6 +212,7 @@ describe("ack-unused only for a rule that was evaluated", () => {
     expect(final.acked.map((f) => f.rule)).toEqual(["custom-rule"]);
     // only the rules that need a repository are left skipped under --final
     expect(final.skipped.map((s) => s.reason)).toEqual([
+      "no-git",
       "no-git",
       "no-git",
       "no-git",
@@ -277,6 +280,8 @@ describe("ack-unused only for a rule that was evaluated", () => {
     expect(withGit.acked.map((f) => f.rule)).toEqual(["custom-rule"]);
     expect(otherSkips(withGit)).toEqual([]);
     expect(withGit.skipped.map((s) => s.reason)).toEqual([
+      "gate",
+      "gate",
       "gate",
       "gate",
       "gate",
@@ -389,11 +394,13 @@ describe("ack-unused only for a rule that was evaluated", () => {
 });
 
 describe("the skipped list", () => {
-  it("holds the two status-gated rules and the five rules that need a repository when everything else ran", () => {
+  it("holds the status-gated rules and the rules that need a repository when everything else ran", () => {
     expect(lint(specDir(), RULES).skipped).toEqual([
       { rule: "base-commit-not-ancestor", reason: "no-git" },
       { rule: "binding-status", reason: "gate" },
       { rule: "bindings-log", reason: "gate" },
+      { rule: "coldread", reason: "gate" },
+      { rule: "coldread-not-independent", reason: "gate" },
       { rule: "commands-ref-not-ancestor", reason: "no-git" },
       { rule: "residual-open", reason: "gate" },
       { rule: "spec-changes-config", reason: "no-git" },

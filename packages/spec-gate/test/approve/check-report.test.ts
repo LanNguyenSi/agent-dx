@@ -67,7 +67,7 @@ describe("checkApproval: approved", { timeout: 60_000 }, () => {
         ],
         last_config_commit: { commit: S.c1, approver: "bob" },
         commands: [],
-        gaps: [{ code: "coldread-not-checked", message: expect.any(String) }],
+        gaps: [],
       },
     });
     expect(host.calls).not.toContain("ciRunStatus");

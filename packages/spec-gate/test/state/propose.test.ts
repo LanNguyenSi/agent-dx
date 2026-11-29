@@ -6,13 +6,19 @@ import { computeSpecDigest } from "../../src/canonical/index.js";
 import { parseBindingsLog, sha256Tag } from "../../src/formats/index.js";
 import { RULES, type RuleDef } from "../../src/lint/index.js";
 import { proposeSpecDir, withStatusProposed } from "../../src/state/index.js";
-import { REMOTE_MAIN } from "../lint/git-helpers.js";
+import {
+  COLDREAD_REL,
+  REMOTE_MAIN,
+  coldreadText,
+  refreshColdread,
+} from "../lint/git-helpers.js";
 import { runCli } from "../lint/helpers.js";
 import {
   BIND_BINDINGS,
   commitSpec,
   draftRepo,
   gitOf,
+  lintGit,
   readSpec,
   specExists,
   writeSpec,
@@ -161,6 +167,67 @@ describe("spec-gate propose", { timeout: 60_000 }, () => {
     }
     expect(snapshot(repo.spec)).toEqual(before);
     expect(specExists(repo, "bindings.log")).toBe(false);
+  });
+
+  describe("the cold read", () => {
+    const ZEROS = `sha256:${"0".repeat(64)}`;
+
+    it("none: the final lint reports coldread-missing and nothing is written", async () => {
+      const { repo } = await draftRepo();
+      await repo.commit({ [COLDREAD_REL]: null }, "drop the cold read");
+      const before = snapshot(repo.spec);
+      const result = proposeSpecDir(repo.spec, gitOf(repo));
+      expect(result.kind).toBe("findings");
+      if (result.kind === "findings") {
+        expect(result.report.errors.map((f) => [f.rule, f.code])).toEqual([
+          ["coldread", "coldread-missing"],
+        ]);
+      }
+      expect(snapshot(repo.spec)).toEqual(before);
+      expect(specExists(repo, "bindings.log")).toBe(false);
+    });
+
+    it("another digest than the normative layer has: coldread-stale, nothing is written", async () => {
+      const { repo } = await draftRepo({
+        "review/coldread.md": coldreadText(ZEROS),
+      });
+      const before = snapshot(repo.spec);
+      const result = proposeSpecDir(repo.spec, gitOf(repo));
+      expect(result.kind).toBe("findings");
+      if (result.kind === "findings") {
+        expect(result.report.errors.map((f) => [f.rule, f.code])).toEqual([
+          ["coldread", "coldread-stale"],
+        ]);
+      }
+      expect(snapshot(repo.spec)).toEqual(before);
+    });
+
+    it("a spec edited after its cold read: coldread-stale; the cold read of the edited layer is written", async () => {
+      const { repo } = await draftRepo();
+      writeSpec(
+        repo,
+        "spec.md",
+        readSpec(repo, "spec.md").replace("HTTP 401", "HTTP 403"),
+      );
+      await commitSpec(repo, "edit the spec");
+      const stale = proposeSpecDir(repo.spec, gitOf(repo));
+      expect(stale.kind).toBe("findings");
+      refreshColdread(repo);
+      await commitSpec(repo, "cold read again");
+      expect(proposeSpecDir(repo.spec, gitOf(repo)).kind).toBe("written");
+    });
+
+    it("independent: false does not stop propose: it is a warning of the lint", async () => {
+      const { repo } = await draftRepo();
+      refreshColdread(repo, false);
+      await commitSpec(repo, "a cold read that was not independent");
+      expect(proposeSpecDir(repo.spec, gitOf(repo)).kind).toBe("written");
+      const lint = lintGit(repo, { final: true });
+      expect(lint.errors).toEqual([]);
+      expect(lint.warnings.map((f) => f.rule)).toContain(
+        "coldread-not-independent",
+      );
+    });
   });
 
   it("the CLI: exit 0 written, 1 with the final lint report on stdout, 2 on a refusal", async () => {

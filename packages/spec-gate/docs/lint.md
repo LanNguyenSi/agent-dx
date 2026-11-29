@@ -30,6 +30,7 @@ spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--fi
 | `triage.json` | no | the triage format; decides the profile |
 | `source/meta.json` | no (the full profile reports its absence through `ledger-complete`) | `base_commit` and `commands_ref` (each a full commit id, 40 or 64 lower-case hex digits, both required) and the source line list (`lines[]`, each `{ id, kind }`) |
 | `acks.yaml` | no | acknowledged warnings, see below |
+| `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent`, then free text that is never read |
 | `evidence/` | no | the runner's evidence directory, one `TP-<n>.jsonl` per test-plan row, JSON Lines (see [formats.md](formats.md)); the layout itself is checked, see the evidence rules |
 | the file given to `--config` | no | repo-wide settings in `.spec-gate/config.yaml` format; it sits outside the spec directory and is only read for `--config`, which cannot be combined with git inputs |
 | `.spec-gate/config.yaml` at the reference commit | no | the same settings, read from git instead of a path when git inputs are given; see "Git inputs" |
@@ -451,8 +452,8 @@ runs every rule.
 A rule marked gated applies only when the frontmatter `status` is `proposed`
 or the run is `--final`; `--final` rates a spec as if it were proposed. Every
 other rule always applies. The gated rules are `binding-status`,
-`residual-open` and `bindings-log`: they state what must hold at approval, not
-while a spec is a draft.
+`residual-open`, `bindings-log`, `coldread` and `coldread-not-independent`:
+they state what must hold at approval, not while a spec is a draft.
 
 ## Rules
 
@@ -502,6 +503,8 @@ that they exist; the rules that need git are covered as described under
 | `unproven` | warning | full | no | yes | A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID. |
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run (closure --github-repo). Acknowledge with the row ID. |
 | `evidence-unknown-row` | error | full | no | no | Every well-named evidence/TP-<n>.jsonl names a test-plan row: the file name is the mapping from an envelope to its row, and a file for an unknown TP ID is an error. |
+| `coldread` | error | full | yes | no | review/coldread.md exists and its digest is the digest of the normative layer now, computed from spec.md, testplan.yaml and the argv at commands_ref (coldread-missing, coldread-stale, coldread-digest-failed). The check proves the cold read was written for the current layer, not that a reading took place. |
+| `coldread-not-independent` | warning | full | yes | no | review/coldread.md says independent: false: the cold reader worked with the author's context. Cannot be acknowledged. |
 <!-- END generated: rules -->
 
 The form rules:
@@ -779,6 +782,34 @@ read (`commands-ref-untrusted`, `commands-file-missing`,
 reports one warning with id `commands` on `repo:.spec-gate/commands.yaml`
 and judges no digest. Findings carry the file `evidence/TP-<n>.jsonl`, the
 line of the envelope and the row ID.
+
+Cold read. `coldread` and `coldread-not-independent` read
+`review/coldread.md` (layout in [formats.md](formats.md)): frontmatter with
+the `digest` the cold reader read and `independent`, then free text that no
+code reads. Both run in the full profile only and are gated, so they apply
+to a `proposed` spec and under `--final`; the light profile has no cold read.
+`coldread` (error, not acknowledgeable, needs git inputs, skipped `no-git`
+without, so under `--final` it becomes a `rule-skipped` error) judges one
+thing, freshness: the file exists, and its `digest` equals the digest of the
+normative layer that the lint computes itself from the `spec.md` and
+`testplan.yaml` it read and the argv lists of `.spec-gate/commands.yaml` at
+`commands_ref` (the same value `spec-gate digest` prints, see
+[digest.md](digest.md); the digest code is called, no process is started).
+The codes: `coldread-missing` (no file), `coldread-stale` (the digest in the
+file is not the current one; the message names both) and
+`coldread-digest-failed` (the current digest cannot be computed: `commands_ref`
+is not a commit, the command set cannot be read at it or a row names a command
+the set lacks; it is never a pass). A file that is a link, not a regular
+file, over the size limit or not UTF-8 is a `file` finding, and one that does
+not parse, has a key other than `digest` and `independent`, lacks one, or
+holds a digest that is not `sha256:` and 64 lower-case hex digits is a
+`format` finding; `coldread` then skips `input-failed`. The rule proves that
+a cold read was written for the current normative layer. It cannot prove that
+a reading took place. `coldread-not-independent` (warning, not
+acknowledgeable, needs no git): the file says `independent: false`, the
+reader worked with the author's context. `propose` and the final lint of the
+approval check run both rules, so a spec without a fresh cold read is neither
+proposed nor approved.
 
 ## Acknowledgements
 

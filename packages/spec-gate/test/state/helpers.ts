@@ -17,6 +17,7 @@ import {
 import {
   REMOTE_MAIN,
   Repo,
+  coldreadFor,
   SPEC_REL,
   plainHistory,
   specFiles,
@@ -51,7 +52,9 @@ export async function draftRepo(
   for (const [name, text] of Object.entries(files)) {
     spec[`${SPEC_REL}/${name}`] = text;
   }
-  const draft = await repo.commit(spec, "spec");
+  // The cold read is of the files as they are given, unless a test gives its own.
+  const withColdread = { ...coldreadFor(repo, spec), ...spec };
+  const draft = await repo.commit(withColdread, "spec");
   return { repo, draft };
 }
 

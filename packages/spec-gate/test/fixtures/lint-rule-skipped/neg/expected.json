@@ -21,6 +21,13 @@
       "rule": "rule-skipped",
       "file": "$",
       "path": "$",
+      "id": "coldread",
+      "code": "no-git"
+    },
+    {
+      "rule": "rule-skipped",
+      "file": "$",
+      "path": "$",
       "id": "commands-ref-not-ancestor",
       "code": "no-git"
     },

@@ -14,10 +14,21 @@ import {
   type LintReport,
   type RuleDef,
 } from "../../src/lint/index.js";
+import {
+  computeDigest,
+  readCommandSet,
+  referencedCommandNames,
+} from "../../src/canonical/index.js";
+import {
+  COLDREAD_FILE,
+  parseSpec,
+  parseTestPlan,
+} from "../../src/formats/index.js";
 import { git } from "../canonical/helpers.js";
 import { scratch, validFiles } from "./helpers.js";
 
 export const SPEC_REL = "specs/s1";
+export const COLDREAD_REL = `${SPEC_REL}/${COLDREAD_FILE}`;
 export const REMOTE_MAIN = "refs/remotes/origin/main";
 export const COMMANDS_OK =
   'commands:\n  typecheck:\n    argv: ["npm", "run", "typecheck"]\n';
@@ -159,6 +170,86 @@ export class Repo {
 }
 
 /**
+ * The digest of the normative layer of `spec` and `plan`, with the command
+ * set read from `repoDir` at the spec's `commands_ref`: what
+ * `spec-gate digest` prints for that spec directory.
+ */
+export function digestOf(repoDir: string, spec: string, plan: string): string {
+  const parsedSpec = parseSpec(spec);
+  const parsedPlan = parseTestPlan(plan);
+  if (!parsedSpec.ok || !parsedPlan.ok) {
+    throw new Error("the spec or the test plan does not parse");
+  }
+  const commands: Record<string, readonly string[]> = {};
+  const names = referencedCommandNames(parsedPlan.value);
+  if (names.length > 0) {
+    const set = readCommandSet(
+      repoDir,
+      parsedSpec.value.frontmatter.commands_ref,
+    );
+    for (const name of names) {
+      const entry = set.commands.find((c) => c.name === name);
+      if (entry !== undefined) commands[name] = entry.argv;
+    }
+  }
+  return computeDigest({
+    spec: parsedSpec.value,
+    testPlan: parsedPlan.value,
+    commands,
+  });
+}
+
+/** The text of a `review/coldread.md` with the given digest and a findings body. */
+export function coldreadText(digest: string, independent = true): string {
+  return `---\ndigest: ${digest}\nindependent: ${independent}\n---\n\nNo findings.\n`;
+}
+
+/**
+ * The cold read of the spec in `files` (paths under `SPEC_REL`), fresh for
+ * its `spec.md` and `testplan.yaml` and the command set `repo` holds at
+ * `commands_ref`; the repository must already hold that commit.
+ */
+export function coldreadFor(
+  repo: Repo,
+  files: Record<string, string>,
+  independent = true,
+): Record<string, string> {
+  const spec = files[`${SPEC_REL}/spec.md`];
+  const plan = files[`${SPEC_REL}/testplan.yaml`];
+  if (spec === undefined || plan === undefined) {
+    throw new Error("the files hold no spec.md and testplan.yaml");
+  }
+  return {
+    [COLDREAD_REL]: coldreadText(digestOf(repo.dir, spec, plan), independent),
+  };
+}
+
+/**
+ * Rewrites `review/coldread.md` of the spec directory `specDir` so it is
+ * fresh for the `spec.md` and `testplan.yaml` as they are now; `repoDir` is
+ * the repository that holds the spec's `commands_ref`.
+ */
+export function refreshColdreadIn(
+  repoDir: string,
+  specDir: string,
+  independent = true,
+): void {
+  const spec = fs.readFileSync(path.join(specDir, "spec.md"), "utf8");
+  const plan = fs.readFileSync(path.join(specDir, "testplan.yaml"), "utf8");
+  const file = path.join(specDir, COLDREAD_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    coldreadText(digestOf(repoDir, spec, plan), independent),
+  );
+}
+
+/** `refreshColdreadIn` for the spec directory of `repo`. */
+export function refreshColdread(repo: Repo, independent = true): void {
+  refreshColdreadIn(repo.dir, repo.spec, independent);
+}
+
+/**
  * The files of a spec directory with chosen reference commits: the valid
  * fixture, `base_commit` and `commands_ref` in the frontmatter and (unless
  * overridden) in `source/meta.json`, under `specs/s1/`.
@@ -169,6 +260,13 @@ export function specFiles(options: {
   metaBase?: string;
   metaRef?: string;
   plan?: string;
+  /**
+   * The repository the files are committed to, which must already hold
+   * `commands_ref`: the files then carry a fresh `review/coldread.md`
+   * (independent unless `independent` is false). Without it there is none.
+   */
+  repo?: Repo;
+  independent?: boolean;
 }): Record<string, string> {
   const files = validFiles();
   const sub = (name: string, from: RegExp, to: string): void => {
@@ -189,9 +287,14 @@ export function specFiles(options: {
     `"commands_ref": "${options.metaRef ?? options.ref}"`,
   );
   if (options.plan !== undefined) files["testplan.yaml"] = options.plan;
-  return Object.fromEntries(
+  const placed = Object.fromEntries(
     Object.entries(files).map(([name, text]) => [`${SPEC_REL}/${name}`, text]),
   );
+  if (options.repo === undefined) return placed;
+  return {
+    ...placed,
+    ...coldreadFor(options.repo, placed, options.independent ?? true),
+  };
 }
 
 /**

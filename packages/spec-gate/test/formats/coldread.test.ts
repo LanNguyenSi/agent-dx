@@ -1,0 +1,179 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  COLDREAD_DIGEST_RE,
+  COLDREAD_FILE,
+  COLDREAD_KEYS,
+  MAX_INPUT_LENGTH,
+  REFERENCE_STATES,
+  parseColdRead,
+} from "../../src/formats/index.js";
+
+const DIGEST = `sha256:${"0123456789abcdef".repeat(4)}`;
+
+const file = (frontmatter: string, body = "\nNo findings.\n") =>
+  `---\n${frontmatter}---\n${body}`;
+const ok = (extra = "") =>
+  file(`digest: ${DIGEST}\nindependent: true\n${extra}`);
+
+function codes(text: string): string[] {
+  const r = parseColdRead(text);
+  return r.ok ? [] : r.errors.map((e) => `${e.code} @ ${e.path}`);
+}
+
+describe("review/coldread.md", () => {
+  it("lives at review/coldread.md and has exactly the keys digest and independent", () => {
+    expect(COLDREAD_FILE).toBe("review/coldread.md");
+    expect([...COLDREAD_KEYS]).toEqual(["digest", "independent"]);
+  });
+
+  it("parses the two keys; the body is free text that is never read", () => {
+    expect(parseColdRead(ok())).toEqual({
+      ok: true,
+      value: { digest: DIGEST, independent: true },
+    });
+    expect(
+      parseColdRead(file(`digest: ${DIGEST}\nindependent: false\n`)),
+    ).toEqual({ ok: true, value: { digest: DIGEST, independent: false } });
+    // a body that looks like frontmatter, YAML, a control character, nothing
+    for (const body of [
+      "",
+      "\n---\nanother: block\n---\n",
+      "\ndigest: sha256:nonsense\nindependent: maybe\n",
+      `\nfindings${String.fromCodePoint(0x202e)} with a direction mark and a tab\t\n`,
+      "\u0000",
+    ]) {
+      expect(
+        parseColdRead(file(`digest: ${DIGEST}\nindependent: true\n`, body)),
+      ).toEqual({
+        ok: true,
+        value: { digest: DIGEST, independent: true },
+      });
+    }
+  });
+
+  it("accepts a byte order mark and CRLF line ends, as every file of a spec directory", () => {
+    const text = `\uFEFF${ok()}`.replace(/\n/g, "\r\n");
+    expect(parseColdRead(text)).toEqual({
+      ok: true,
+      value: { digest: DIGEST, independent: true },
+    });
+  });
+
+  it("the digest is sha256: and 64 lower-case hex digits, as spec-gate digest prints it", () => {
+    expect(COLDREAD_DIGEST_RE.test(DIGEST)).toBe(true);
+    for (const bad of [
+      `sha256:${"A".repeat(64)}`,
+      `sha256:${"0123456789abcdeF".repeat(4)}`,
+      `sha256:${"0".repeat(63)}`,
+      `sha256:${"0".repeat(65)}`,
+      `SHA256:${"0".repeat(64)}`,
+      "0".repeat(64),
+      `sha256:${"g".repeat(64)}`,
+      ` sha256:${"0".repeat(64)}`,
+      "",
+    ]) {
+      expect(
+        codes(file(`digest: "${bad}"\nindependent: true\n`)),
+        JSON.stringify(bad),
+      ).toEqual(["invalid-value @ frontmatter.digest"]);
+    }
+    expect(codes(file("digest: 12\nindependent: true\n"))).toEqual([
+      "wrong-type @ frontmatter.digest",
+    ]);
+  });
+
+  it("independent is a boolean, not text or a number", () => {
+    for (const bad of ['"true"', "1", "yes", "null"]) {
+      const result = codes(file(`digest: ${DIGEST}\nindependent: ${bad}\n`));
+      expect(result.length, bad).toBeGreaterThan(0);
+      expect(result[0], bad).toMatch(/@ frontmatter\.independent$/);
+    }
+  });
+
+  it("refuses an unknown key and a missing key, each with its own code and path", () => {
+    expect(codes(ok("reader: me\n"))).toEqual([
+      "unknown-field @ frontmatter.reader",
+    ]);
+    expect(codes(file(`digest: ${DIGEST}\n`))).toEqual([
+      "missing-field @ frontmatter.independent",
+    ]);
+    expect(codes(file("independent: true\n"))).toEqual([
+      "missing-field @ frontmatter.digest",
+    ]);
+    expect(codes(file("other: 1\n")).sort()).toEqual([
+      "missing-field @ frontmatter.digest",
+      "missing-field @ frontmatter.independent",
+      "unknown-field @ frontmatter.other",
+    ]);
+  });
+
+  it("refuses a frontmatter that is missing, not closed, empty, not a mapping or not YAML", () => {
+    expect(codes("No findings.\n")).toEqual([
+      "missing-frontmatter @ frontmatter",
+    ]);
+    expect(codes("")).toEqual(["missing-frontmatter @ frontmatter"]);
+    expect(codes(`---\ndigest: ${DIGEST}\n`)).toEqual([
+      "unterminated-frontmatter @ frontmatter",
+    ]);
+    expect(codes("---\n---\n")).toEqual(["empty-document @ frontmatter"]);
+    expect(codes("---\n- a\n- b\n---\n")).toEqual(["wrong-type @ frontmatter"]);
+    expect(codes("---\n: : :\n  - [\n---\n")[0]).toMatch(
+      /^invalid-yaml @ frontmatter/,
+    );
+  });
+
+  it("refuses what the hardened YAML path refuses: duplicate keys, aliases, tags", () => {
+    expect(
+      codes(
+        file(`digest: ${DIGEST}\ndigest: ${DIGEST}\nindependent: true\n`),
+      )[0],
+    ).toMatch(/^duplicate-key/);
+    expect(
+      codes(file(`digest: &a ${DIGEST}\nindependent: true\nx: *a\n`))[0],
+    ).toMatch(/^yaml-alias/);
+    expect(
+      codes(file(`digest: !!str ${DIGEST}\nindependent: true\n`))[0],
+    ).toMatch(/^yaml-tag/);
+  });
+
+  it("refuses a forbidden character in the frontmatter, once per line", () => {
+    const result = parseColdRead(
+      file(`digest: ${DIGEST}\nindependent: true # a\u202ecomment\n`),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const forbidden = result.errors.filter(
+      (e) => e.code === "forbidden-character",
+    );
+    expect(forbidden).toHaveLength(1);
+    expect(forbidden[0]!.line).toBe(3);
+  });
+
+  it("refuses an input over the size limit and never throws", () => {
+    const huge = `${ok()}${"x".repeat(MAX_INPUT_LENGTH)}`;
+    const result = parseColdRead(huge);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors[0]!.code).toBe("input-too-large");
+    for (const text of ["---", "---\n", "---\n---", "\u0000", "---\r---\r"]) {
+      expect(() => parseColdRead(text), JSON.stringify(text)).not.toThrow();
+    }
+  });
+});
+
+describe("docs/formats.md", () => {
+  const doc = fs.readFileSync(
+    fileURLToPath(new URL("../../docs/formats.md", import.meta.url)),
+    "utf8",
+  );
+
+  it("lists the file in the layout and describes it, and it is no reference state", () => {
+    expect(doc).toContain("`specs/<id>/review/coldread.md`");
+    expect(doc).toContain("\n## review/coldread.md\n");
+    for (const key of COLDREAD_KEYS) expect(doc).toContain(`\`${key}\``);
+    expect(REFERENCE_STATES.map((state) => state.id).join(" ")).not.toMatch(
+      /cold/i,
+    );
+  });
+});

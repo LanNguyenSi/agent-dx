@@ -8,11 +8,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  COLDREAD_FILE,
   EVIDENCE_DIR,
   EVIDENCE_FILE_RE,
   evidenceFileTpId,
   isId,
   parseBindings,
+  parseColdRead,
   parseConfig,
   parseEvidenceLines,
   parseQuestions,
@@ -207,6 +209,7 @@ export function loadInputs(dir: string, sink: FindingSink): LintInputs {
     triage: load(dir, sink, TRIAGE_FILE, false, parseTriage),
     meta: load(dir, sink, META_FILE, false, parseSourceMeta),
     evidence: loadEvidence(dir, sink),
+    coldread: load(dir, sink, COLDREAD_FILE, false, parseColdRead),
   };
 }
 

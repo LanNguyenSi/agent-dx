@@ -37,7 +37,7 @@ base of `HEAD` and the `--default-ref` commit, and several merge bases, none or
 a shallow repository exit 2. `--base <full commit id>` is optional: it must lie
 on `--default-ref`, measures nothing, and without `--default-ref` exits 2.
 Without git inputs those rules are skipped, and under `--final` a skipped error
-rule fails the run. `spec-gate lint-ack <spec-dir>
+rule fails the run. A full spec also needs `review/coldread.md`, written for the digest of its normative layer, once it is `proposed` or under `--final`. `spec-gate lint-ack <spec-dir>
 <rule> <id> --reason <text>` acknowledges one warning in `acks.yaml`. The
 rules, the report, profiles and exit codes are described in
 [docs/lint.md](docs/lint.md); the code lives in `src/lint/`.
