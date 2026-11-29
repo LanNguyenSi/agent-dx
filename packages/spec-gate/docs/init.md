@@ -97,8 +97,9 @@ For each file, below the target directory:
   directory: the write can land outside the target directory. After each write
   `init` resolves the real location of the file, and a file that lies outside
   the target ends the run with `write_failed` for that file (its relative path
-  and the files already written are named), so the run never reports `written`
-  for it. The file outside the target may exist by then: the check comes after
+  and the files already written are named). The check is made by path after
+  the write: a directory that is swapped back before it is not noticed, and the
+  run can then report `written` for a file that also landed outside. The file outside the target may exist by then: the check comes after
   the write, and an existing file of the same name outside is replaced under
   `--force`. A directory that `init` creates in that window is checked after it
   is created, so a link that leads outside ends the run with a refusal, but the

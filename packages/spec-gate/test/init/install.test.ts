@@ -818,6 +818,38 @@ describe("a directory swapped for a link after the last check", () => {
     );
     expect(result.code).toBe("write_failed");
     expect(result.message).toContain(role);
+    expect(result.message).not.toContain(dir);
+    expect(result.message).not.toContain(outside);
+    expect(
+      fs.readFileSync(path.join(outside, "spec-gate-discoverer.md"), "utf8"),
+    ).not.toBe("theirs");
+  });
+
+  it("a written file whose location cannot be resolved afterwards ends the run with write_failed, never written", () => {
+    const dir = scratch();
+    const realNative = fs.realpathSync.native;
+    const spy = vi.spyOn(fs.realpathSync, "native").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const s = String(p);
+      if (s.endsWith("spec-gate-discoverer.md") && fs.existsSync(s)) {
+        const err = new Error("gone") as NodeJS.ErrnoException;
+        err.code = "ENOENT";
+        throw err;
+      }
+      return Reflect.apply(realNative, fs.realpathSync, [p, ...rest]) as string;
+    }) as typeof fs.realpathSync.native);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(runInit({ targetDir: dir }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expect(result.message).toContain(role);
+    expect(result.message).toContain("cannot be checked after the write");
+    expect(result.message).not.toContain(dir);
   });
 });
 
