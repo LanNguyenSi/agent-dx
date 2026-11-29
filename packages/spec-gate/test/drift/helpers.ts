@@ -34,6 +34,8 @@ export interface DriftRepo {
   default: string;
   /** The commit ids of the steps, oldest first. */
   steps: string[];
+  /** The base commit's parent on the default branch, when `preBase` was set. */
+  preBase?: string;
 }
 
 export interface DriftOptions {
@@ -49,6 +51,11 @@ export interface DriftOptions {
   testplan?: string;
   /** Write `status: draft` into the committed frontmatter. */
   draft?: boolean;
+  /** Add a commit before the base, so the base is not the root. */
+  preBase?: boolean;
+  /** Name a real side-branch commit (a child of the base, off the default
+   * branch) as the spec's `base_commit`, instead of the base itself. */
+  sideBranchBase?: boolean;
 }
 
 /** The spec files of the first step, with `base_commit` set to `base`. */
@@ -94,6 +101,11 @@ export async function makeDriftRepo(
     return id;
   };
 
+  const preBase =
+    options.preBase === true
+      ? await commit({ "pre-base.md": "pre\n" }, "pre-base")
+      : undefined;
+
   const base = await commit(
     {
       "README.md": "base\n",
@@ -103,15 +115,37 @@ export async function makeDriftRepo(
     "base",
   );
 
+  // The base_commit the spec frontmatter names: the base itself, or a real
+  // commit on a branch of its own (a child of the base that the default
+  // branch never reaches, held by a ref so it is not unreachable).
+  let specBase = base;
+  if (options.sideBranchBase === true) {
+    const baseTree = await git(dir, ["rev-parse", `${base}^{tree}`], day);
+    specBase = await git(
+      dir,
+      ["commit-tree", baseTree, "-p", base, "-m", "side branch"],
+      day,
+    );
+    await git(dir, ["update-ref", "refs/side-branch", specBase], day);
+    day += 1;
+  }
+
   const steps: string[] = [];
   for (const [i, files] of (options.steps ?? []).entries()) {
     const map: Record<string, StepFile> =
-      i === 0 ? { ...files, ...specFiles(base, options) } : { ...files };
+      i === 0 ? { ...files, ...specFiles(specBase, options) } : { ...files };
     steps.push(await commit(map, `step ${i}`));
   }
   const last = steps.length > 0 ? steps[steps.length - 1]! : base;
   await git(dir, ["update-ref", REMOTE_MAIN, last], day);
-  return { dir, spec: path.join(dir, SPEC_REL), base, default: last, steps };
+  return {
+    dir,
+    spec: path.join(dir, SPEC_REL),
+    base: specBase,
+    default: last,
+    steps,
+    preBase,
+  };
 }
 
 /** A drift request against the repository's default branch. */

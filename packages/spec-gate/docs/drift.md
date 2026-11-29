@@ -37,6 +37,12 @@ itself and never repeated on stderr (`spec-gate help drift` prints the help).
 A `<spec-dir>` that starts with `-` is taken for such an unknown argument,
 never as a directory.
 
+The no-echo rule covers every unknown argument and option value: the refusal
+names only its code and a plain sentence, never the value that was rejected.
+A refusal message may still name the spec dir, the `--default-ref` ref, and a
+binding or Non-goal entry it is refusing (as `closure` does); none of those is
+a secret the caller may have passed by mistake.
+
 ## Preconditions
 
 Each of these is a refusal: one line on stderr, `spec-gate: drift: <code>:
@@ -57,9 +63,11 @@ Each of these is a refusal: one line on stderr, `spec-gate: drift: <code>:
 | a git code (`git-failed`, ...) | git could not be read |
 
 `base_commit` is read from the spec's own frontmatter. It must be a commit of
-the repository and an ancestor of the `--default-ref` commit: a base the spec
-could have put on a branch of its own would make every ancestry check pass
-against history the spec wrote.
+the repository and an ancestor of the `--default-ref` commit. A base the spec
+put on a branch of its own is not such an ancestor, and `base-untrusted` names
+that cause directly; were that base accepted, a `--to` on the default branch
+would not descend from it and the same input would only be refused later, as
+`to-before-base`.
 
 ## What is checked
 
@@ -67,9 +75,9 @@ The changed paths are `git diff-tree -r --name-only --no-renames` between
 `base_commit` and `--to`, both sides of a rename included (a rename is a
 delete and an add, so the path it left and the path it arrived at each show),
 an added or deleted path as itself. The list is not narrowed by a pathspec:
-git matches a pathspec byte for byte, and a caller that must match a
-directory the way a case- and normalisation-insensitive file system does
-filters the list itself.
+coverage is decided here, not by git. The shared `covers` rule (see
+[export.md](export.md)) compares each path and each entry character for
+character, so matching is exact, case- and normalisation-sensitive.
 
 A changed path is a hit when a binding path or a Non-goal path covers it,
 using the one coverage rule of `export` (`src/exporters/paths.ts`: an entry
@@ -113,6 +121,11 @@ One JSON line, `spec-gate-drift/1`, fields in this order:
   change it describes is never matched against a path. This is the gap
   `discovery-not-read`; a path the discoverer named in prose but no binding or
   Non-goal names in `paths` is not reported.
+- Case- or normalisation-insensitive matching: coverage compares the bytes
+  `git diff-tree` reports, so `Report.md` and `report.md` are different paths
+  and only an exact match (or a `*` or `**` glob) covers. A file system that
+  folds case or Unicode normalisation forms can change a path the spec names
+  into a form this check does not match.
 - A Non-goal line without `paths`: it states a behaviour, not a path, and is
   matched against nothing. It is listed under `review_only` for a reader.
 - The spec files themselves as drift: the merged check requires them byte-equal

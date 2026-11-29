@@ -4,10 +4,15 @@
  * option is never echoed.
  */
 import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { runBounded } from "../canonical/helpers.js";
 import { runCli } from "../lint/helpers.js";
 import { makeDriftRepo, REMOTE_MAIN, type DriftRepo } from "./helpers.js";
 
+const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const roots: string[] = [];
 
 afterEach(() => {
@@ -90,5 +95,88 @@ describe("spec-gate drift exit codes", () => {
     const help = run.stdout + run.stderr;
     expect(help).toContain("--to");
     expect(help).toContain("base_commit");
+  });
+});
+
+const SECRETVALUE = "drift-secret-4f1a80";
+
+describe("spec-gate drift: a <spec-dir> that starts with a dash is an unknown argument", () => {
+  /** Runs `drift` with the spec-dir slot and options given verbatim. */
+  function raw(args: string[], cwd?: string) {
+    return runBounded(process.execPath, [cliPath, "drift", ...args], {
+      timeoutMs: 20_000,
+      ...(cwd === undefined ? {} : { cwd }),
+    }).then((run) => ({
+      code: run.code ?? 1,
+      stdout: run.stdout,
+      stderr: run.stderr,
+    }));
+  }
+
+  /** The verb's options, with the <spec-dir> slot filled by `slot`. */
+  function withSlot(r: DriftRepo, slot: string[]): string[] {
+    return [
+      ...slot,
+      "--repo",
+      r.dir,
+      "--default-ref",
+      REMOTE_MAIN,
+      "--to",
+      r.default,
+    ];
+  }
+
+  it("refuses a <spec-dir> slot that starts with a dash (-x)", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const run = await raw(withSlot(r, ["-x"]));
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toMatch(
+      /^spec-gate: drift: unknown-argument: [^\n]+\n$/,
+    );
+  });
+
+  it("refuses --token=<v> in the <spec-dir> slot and never echoes the value", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const run = await raw(withSlot(r, [`--token=${SECRETVALUE}`]));
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("drift: unknown-argument");
+    expect(run.stdout).not.toContain(SECRETVALUE);
+    expect(run.stderr).not.toContain(SECRETVALUE);
+  });
+
+  it("refuses -- --token=<v> after the options and never echoes the value", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const run = await raw([
+      r.spec,
+      "--repo",
+      r.dir,
+      "--default-ref",
+      REMOTE_MAIN,
+      "--to",
+      r.default,
+      "--",
+      `--token=${SECRETVALUE}`,
+    ]);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("drift: unknown-argument");
+    expect(run.stdout).not.toContain(SECRETVALUE);
+    expect(run.stderr).not.toContain(SECRETVALUE);
+  });
+
+  it("takes a real directory named ./-x as the <spec-dir>, not an unknown argument", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    fs.mkdirSync(path.join(r.dir, "-x"));
+    // The same directory: the bare `-x` token is the unknown argument, the
+    // `./-x` token (a path that does not start with a dash) is a directory.
+    const asDash = await raw(withSlot(r, ["-x"]), r.dir);
+    expect(asDash.code).toBe(2);
+    expect(asDash.stderr).toContain("drift: unknown-argument");
+    const asDir = await raw(withSlot(r, ["./-x"]), r.dir);
+    expect(asDir.code).toBe(2);
+    expect(asDir.stderr).toContain("spec-gate: drift:");
+    expect(asDir.stderr).not.toContain("unknown-argument");
   });
 });

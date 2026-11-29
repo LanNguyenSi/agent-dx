@@ -132,7 +132,7 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
   if (!isCommit(repo, base) || !isAncestor(repo, base, defaultCommit)) {
     refuse(
       "base-untrusted",
-      `the spec's base_commit is not the full id of a commit on --default-ref (it must be an ancestor of ${defaultCommit})`,
+      "the spec's base_commit is not the full id of a commit on --default-ref (it must be an ancestor of that commit)",
     );
   }
   if (!isAncestor(repo, base, request.to)) {
@@ -172,6 +172,10 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
     const fixtures: ForbiddenEntry[] = [];
     for (const entry of binding.fixtures) {
       const dir = canonicalDirEntry(entry);
+      // Defensive and unreachable through the merged check, which already
+      // refuses a non-canonical or glob binding entry (`assertCanonicalBinding-
+      // Paths`) before a fixture is read here; kept so a caller that skips the
+      // merged check still cannot compare an uncompiled path.
       if (dir === null) {
         refuse(
           "binding-path-not-canonical",

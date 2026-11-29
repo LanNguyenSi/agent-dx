@@ -2,6 +2,12 @@
  * Every refusal code of `spec-gate drift`: a precondition that does not hold
  * or a path the check cannot judge is `{ ok: false, code }` with no report.
  * The CLI exit 2 and the stderr line are checked in `cli.test.ts`.
+ *
+ * Two codes of the git layer are not reproducible here offline: `git-failed`
+ * and `output-too-large` are exercised by the shared git runner tests
+ * (`test/lint/git`), which inject a failing git and an oversized output
+ * directly; nothing an offline repository can produce drives the drift
+ * runner to them.
  */
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -108,6 +114,31 @@ describe("drift refusals", () => {
     expect(await refusal(r)).toBe("base-untrusted");
   });
 
+  it("base-untrusted: base_commit is a real commit, but on a side branch", async () => {
+    // The base_commit is the full id of a commit that exists in the
+    // repository (the `isCommit` half of the check passes) yet sits on a
+    // branch of its own, so it is not an ancestor of the default commit
+    // (the `isAncestor` half fails). This is the arm a non-existent commit
+    // id cannot reach: removing the `isAncestor` conjunct survives there.
+    const r = await repo({
+      sideBranchBase: true,
+      steps: [{ "docs/a.md": "x\n" }],
+    });
+    expect(await refusal(r)).toBe("base-untrusted");
+  });
+
+  it("to-before-base: --to is base_commit's parent on the default branch", async () => {
+    // --to is a real commit on the default branch and an ancestor of
+    // base_commit, not base_commit or a descendant of it: it opens a range
+    // that runs backwards, so the to-before-base check refuses it (the
+    // range it would measure is empty in the wrong direction).
+    const r = await repo({
+      preBase: true,
+      steps: [{ "docs/a.md": "x\n" }],
+    });
+    expect(await refusal(r, r.preBase)).toBe("to-before-base");
+  });
+
   it("to-before-base: --to shares no history with base_commit", async () => {
     const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
     const to = await unrelatedCommit(r.dir);
@@ -154,5 +185,15 @@ describe("drift refusals", () => {
       steps: [{ "docs/a.md": "x\n" }],
     });
     expect(await refusal(r)).toBe("binding-path-glob");
+  });
+
+  it("spec-invalid: the merged check refuses a spec.md that does not parse", async () => {
+    // A merged-check parse code reached through `drift`: the bad spec.md is
+    // committed on the default branch (so the work tree matches it and the
+    // byte-equality holds) but does not parse, and the refusal is the
+    // export merged check's own code rather than a drift precondition.
+    const spec = fixtureText("spec.md").replace("## Acceptance", "## Wishes");
+    const r = await repo({ spec, steps: [{ "docs/a.md": "x\n" }] });
+    expect(await refusal(r)).toBe("spec-invalid");
   });
 });
