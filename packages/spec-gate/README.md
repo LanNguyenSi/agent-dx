@@ -123,9 +123,10 @@ directory. An envelope counts only when its phase is `closure`, its commit
 lies on `start..head`, its work tree was clean and its digest and selector
 match the row's command and binding. It exits 0 when no row is `failed` or
 `unproven`, 1 when one is, and 2 on a usage error or a refusal (a start commit
-that is not after the merged spec commit or not on the default branch, a head
-that is not after the start, a merged spec that is not proposed, a command set
-that cannot be read, an evidence or bindings file that does not load). It is
+that is not the merged spec commit or a descendant of it, or not an ancestor of
+(or equal to) the `--default-ref` commit, a head that is not the start or a
+descendant of it, a merged spec that is not proposed, a command set that cannot
+be read, an evidence or bindings file that does not load). It is
 read-only, and offline unless `--github-repo <owner/name>` asks for the host:
 with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
