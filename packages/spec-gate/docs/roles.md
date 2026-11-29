@@ -106,10 +106,16 @@ once, at intake: no verb moves it. Under this spec id a greenfield spec
 therefore cannot pass the final lint or the digest, and the run stops after
 the translation with status `blocked` and that reason. The deliverable of that
 run is `drafts/commands.yaml`, for a pull request of its own that adds the
-command set. After that pull request merges, a new run starts with a new
-intake under a new spec id, which gets a new `commands_ref`, and carries the
-draft spec over. Never edit `commands_ref` or `base_commit` by hand:
-reference revisions are set by code. The format needs no change for this.
+command set. After that pull request merges, the new run starts with a new
+intake of the same ticket file under a new spec id:
+`spec-gate intake file <path> --id <new-id> --carry-from <old-id>`. The
+command sets a new `commands_ref` and carries the draft spec over by copying
+`spec.md` (with the new id and the new refs), `testplan.yaml`,
+`bindings.yaml`, and `questions.json` and `triage.json` when the old spec has
+them, and the discoverer records `discovery.md` again at the new
+`commands_ref`. Never edit `commands_ref` or `base_commit` by hand: reference
+revisions are set by code. The carry-over records the old spec id as
+`carried_from` in the new `source/meta.json` (see formats.md).
 
 ## The cold read
 
