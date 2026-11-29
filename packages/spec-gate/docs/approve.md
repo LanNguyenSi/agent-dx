@@ -540,27 +540,32 @@ step is the commit of the default branch below them.
 
 The host's record of the updates of that branch, which the merged mode asks for
 once (`targetRefUpdates` of the adapter, see "When the approval was given"),
-can say what the merge pushed (`pushedSteps` in `src/approve/landing.ts`). The
-update that says it is the one whose `after` is the merge commit, and there must
-be exactly one of them; its `before` must be one of the first-parent steps below
-the merge commit and no deeper than the N steps of the pull request. The steps
-measured are then exactly the commits between that `before` and the merge
-commit: after a squash of a pull request of N commits one step, the squashed
-commit alone, and after a rebase of a pull request whose merge commits and
-empty commits the replay dropped, the replayed commits alone. Nothing else is
-asked of the record: not the time of the entry, not the kind the host gives it,
-and no test of what the update changed. `merge` of the report gives the number
-of steps measured, and `steps_from_record` says whether they are the ones the
+can say what the merge pushed (`pushedSteps` and `MERGE_PUSH_KINDS` in
+`src/approve/landing.ts`). The update that says it is the one of kind
+`pr_merge` or `merge_queue_merge` whose `after` is the merge commit, and there
+must be exactly one such entry; its `before` must be one of the first-parent
+steps below the merge commit and no deeper than the N steps of the pull
+request. The steps measured are then exactly the commits between that `before`
+and the merge commit: after a squash of a pull request of N commits one step,
+the squashed commit alone, and after a rebase of a pull request whose merge
+commits and empty commits the replay dropped, the replayed commits alone.
+Nothing else is asked of the record: not the time of the entry, and no test of
+what the update changed. A push that names the merge commit later (a branch
+moved back below it and pushed forward again) says nothing: it is of neither
+of the two kinds, and an entry of another kind is ignored: it neither counts
+as the merge push nor makes two. `merge` of the report gives the number of
+steps measured, and `steps_from_record` says whether they are the ones the
 record named.
 
 Where the record does not say it, the steps of the rule of git alone stay the
 steps, and that is the over-refusal this leaves: no record at all (the open mode
 never asks for one, and a host can report none), a record that does not reach
-back to the push, no update whose `after` is the merge commit, several updates
-naming it, an update whose `before` is the merge commit itself, one that is no
-step of the first-parent chain below it (a commit the branch only reached
-through a second parent), or one deeper than the N steps. Fewer steps than N are
-never measured without a record that says so.
+back to the push, no update of one of the two kinds whose `after` is the merge
+commit (a later push that names it is none), several such updates naming it, an
+update whose `before` is the merge commit itself, one that is no step of the
+first-parent chain below it (a commit the branch only reached through a second
+parent), or one deeper than the N steps. Fewer steps than N are never measured
+without a record that says so.
 
 Two more refusals keep the steps honest: a pull request of more than 50
 commits is not measured, and neither is a merge commit whose first-parent
@@ -1345,14 +1350,15 @@ Named here instead of closed:
   rebase merge of a pull request that holds merge commits or commits the replay
   drops: N counts them, the replay makes no commit for them, and as many commits
   of the default branch below the replayed ones are measured. The record lifts
-  both where it says what the merge pushed: one update whose `after` is the
-  merge commit, with a `before` that is a step of its first-parent chain within
-  the N steps (see "The ranges of the merge"). It says nothing where the record
-  does not reach back to the push, where several updates name that commit, where
-  the commit it names is no step of that chain or lies deeper than the N steps,
-  and where the host reports no record at all: there the check measures the N
-  steps and leaves a pull request unapproved that the measure of the record
-  would have cleared.
+  both where it says what the merge pushed: one update of kind `pr_merge` or
+  `merge_queue_merge` whose `after` is the merge commit, with a `before` that is
+  a step of its first-parent chain within the N steps (see "The ranges of the
+  merge"). It says nothing where the record does not reach back to the push,
+  where several updates of those kinds name that commit, where a later re-push
+  of the merge commit is all the record holds, where the commit it names is no
+  step of that chain or lies deeper than the N steps, and where the host reports
+  no record at all: there the check measures the N steps and leaves a pull
+  request unapproved that the measure of the record would have cleared.
 - Bindings after the merge: condition 4 measures the log at the tip from the
   approved head and from the start of every measured first-parent step, not
   from a commit of the default branch after the merge commit. An entry that
@@ -1438,18 +1444,18 @@ Named here instead of closed:
 - The merge commit and the head are the host's word: the check verifies that
   the merge commit is on the default branch and reads its history from git,
   and cannot verify that it is the commit that merged this pull request. A
-   host that names another commit moves the measured steps: when they still
-   hold the commit that brought the spec, they are measured as they are, and
-   when no step of them brings the spec to the state judged at the tip, the
-   condition is `spec-not-in-merge`. Named later by fewer
-   commits than the pull request has, the steps can leave out the first
-   commits of a rebase merge. The number of steps comes from the head commit
-   the host reports, so the check relies on the host to report the head that
-   was merged. The start of the steps can be the host's word as well: where
-   the record of the target branch names the push of the merge, the check
-   takes its `before` for the commit the branch pointed to then, and verifies
-   with git only that it is a step of the first-parent chain below the merge
-   commit.
+  host that names another commit moves the measured steps: when they still
+  hold the commit that brought the spec, they are measured as they are, and
+  when no step of them brings the spec to the state judged at the tip, the
+  condition is `spec-not-in-merge`. Named later by fewer
+  commits than the pull request has, the steps can leave out the first
+  commits of a rebase merge. The number of steps comes from the head commit
+  the host reports, so the check relies on the host to report the head that
+  was merged. The start of the steps can be the host's word as well: where
+  the record of the target branch names the push of the merge, the check
+  takes its `before` for the commit the branch pointed to then, and verifies
+  with git only that it is a step of the first-parent chain below the merge
+  commit.
 - Enforcement is the host's word: the check cannot verify a ruleset, it
   relays what the adapter reports.
 - The check reads the work tree once for the lint and compares it with the

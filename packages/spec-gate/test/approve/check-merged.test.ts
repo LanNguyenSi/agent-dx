@@ -1802,6 +1802,90 @@ describe("the merge push of the host's record", { timeout: 120_000 }, () => {
     });
   });
 
+  it("a record cut above the merge push that holds only a later re-push of the merge commit: the re-push of kind `push` says nothing, the N steps of the rule measure the replayed undo of the settings", async () => {
+    // The pull request copies the settings change the default branch is
+    // about to make and undoes it again, so the replay drops the copy and
+    // holds the undo as a middle commit. The branch is later moved back
+    // below the merge commit and pushed forward again; the record that
+    // reached the check holds only that re-push, which names the merge
+    // commit from one step below it. It is of kind `push`, not the merge
+    // push, and must not be read as one: that would measure one step and
+    // leave the replayed undo unmeasured.
+    const s = await build({ propose: false });
+    await s.repo.commit(
+      { ".spec-gate/config.yaml": ONLY_BOB },
+      "same as the default branch",
+    );
+    await s.repo.commit({ ".spec-gate/config.yaml": CONFIG }, "and back");
+    const head = await propose(s.repo);
+    await s.repo.checkout("main");
+    await s.repo.commit(
+      { ".spec-gate/config.yaml": ONLY_BOB },
+      "alice is no approver any more",
+    );
+    await s.repo.setRef(REMOTE_MAIN, await s.repo.head());
+    const m = keepLanded(await land({ ...s, head }, "rebase"));
+    const [merge, undo] = await chainOf(m.dir, m.merge, 2);
+    const report = await checkLanded(m, {
+      targetRefUpdates: [
+        // Newest first: the branch was moved back to `undo` below the merge
+        // commit and pushed forward to it again, and the record that reached
+        // the check holds nothing but that re-push and the move below.
+        moved(undo!, merge!, "11:10", "push"),
+        moved(merge!, undo!, "11:05", "force_push"),
+      ],
+      reviews: [
+        {
+          login: "alice",
+          state: "APPROVED",
+          commit: m.head,
+          submittedAt: "2024-05-01T11:30:00Z",
+        },
+      ],
+    });
+    // The pull request has four commits: the draft, the copy, the undo and
+    // the propose. The replay dropped the copy, so the four measured steps
+    // hold the replayed undo, which changed the settings back.
+    expect(report.merge).toMatchObject({
+      commits: 4,
+      steps_from_record: false,
+    });
+    expect(cond(report, 2).code).toBe("config-in-merge");
+    expect(failing(report)).toEqual([2, 7]);
+    expect(report.approved).toBe(false);
+  });
+
+  it("a squash right after the default branch removed a proposed spec: refused, and approved where the record names the merge push", async () => {
+    const s = await build({
+      merged: { [STALE_OTHER]: otherSpec("other-spec") },
+    });
+    await s.repo.commit({ "notes.txt": "a last commit\n" }, "notes");
+    const head = await s.repo.head();
+    await s.repo.checkout("main");
+    await s.repo.commit({ "other.txt": "main moves on\n" }, "main moves on");
+    const removal = await s.repo.commit(
+      { [STALE_OTHER]: null },
+      "the default branch removes a proposed spec",
+    );
+    await s.repo.sh("merge", "-q", "--squash", "pr");
+    const merge = await s.repo.commit({}, "squash pr");
+    await s.repo.setRef(REMOTE_MAIN, merge);
+    const m = keepLanded({ ...s, head, merge, landed: merge });
+    // The removal is the second of the three steps the rule of git alone
+    // measures, and the pull request did not make it.
+    const without = await checkLanded(m);
+    expect(without.merge).toMatchObject(THREE);
+    expect(without.approved).toBe(false);
+    const withRecord = await checkLanded(m, {
+      targetRefUpdates: mergePushRecord(m, removal),
+    });
+    expect(withRecord.merge).toMatchObject({
+      commits: 1,
+      steps_from_record: true,
+    });
+    expect(withRecord.approved).toBe(true);
+  });
+
   it("the open mode has no record and reports no merge", async () => {
     const m = await mergedOverSettings();
     const report = await check(m, {

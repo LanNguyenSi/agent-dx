@@ -37,19 +37,24 @@
  *
  * Those steps are the whole rule only while the host's own record of the
  * target branch does not say what the merge pushed (`pushedSteps`; the record
- * is the one `readHostFacts` reads once for the merged mode). When it says it,
- * the steps measured are exactly the first-parent commits between the commit
- * the branch pointed to before that update and the merge commit, which are
- * fewer than `commits` whenever the merge did not push one commit per reviewed
- * commit: after a squash of a pull request of `commits` commits the merge push
- * holds one commit, and the commits below it on the chain are commits the
- * default branch made itself. Nothing else is asked of the record: not the
- * time of the entry, not the kind the host gives it. Where the record does not
- * say it, nothing: no record at all, no update whose `after` is the merge
- * commit, several of them, or one whose `before` is not a commit of the
- * first-parent chain below the merge commit within `commits` steps. There the
- * steps of the rule above stay the rule: never fewer than `commits` without a
- * record that says so.
+ * is the one `readHostFacts` reads once for the merged mode). The update that
+ * says it is the one of kind `pr_merge` or `merge_queue_merge`
+ * (`MERGE_PUSH_KINDS`) whose `after` is the merge commit; a push that names
+ * the merge commit later (a branch moved back below it and pushed forward
+ * again) says nothing, and an entry of another kind is ignored. When the
+ * record says it, the steps measured are exactly the first-parent commits
+ * between the commit the branch pointed to before that update and the merge
+ * commit, which are fewer than `commits` whenever the merge did not push one
+ * commit per reviewed commit: after a squash of a pull request of `commits`
+ * commits the merge push holds one commit, and the commits below it on the
+ * chain are commits the default branch made itself. Nothing else is asked of
+ * the record: not the time of the entry, and no test of what the update
+ * changed. Where the record does not say it, nothing: no record at all, no
+ * update of one of those two kinds whose `after` is the merge commit, several
+ * of them, or one whose `before` is not a commit of the first-parent chain
+ * below the merge commit within `commits` steps. There the steps of the rule
+ * above stay the rule: never fewer than `commits` without a record that says
+ * so.
  *
  * Every other shape is `merge-shape-unknown`, and nothing is measured: a
  * head commit that is itself on the default branch without such a merge
@@ -58,7 +63,7 @@
  * the head. There the first-parent range would leave out commits of the
  * pull request that lie before it.
  */
-import type { HostPullRequest } from "../host/index.js";
+import type { HostPullRequest, RefUpdateKind } from "../host/index.js";
 import { isAncestor, isCommit } from "../lint/git/index.js";
 import type { Fact, TimedRefUpdate } from "./facts.js";
 import {
@@ -112,6 +117,21 @@ export interface Landing {
  */
 export const MAX_MERGED_COMMITS = 50;
 
+/**
+ * The kinds of update of the target branch that can be the update that pushed
+ * the merge commit onto it: `pr_merge` for a merge of a pull request,
+ * `merge_queue_merge` for the merge of a merge-queue group. A later re-push of
+ * the same commit is never of one of them: when the branch is moved back below
+ * the merge commit and pushed forward again, the host records that re-push as
+ * `push` or `force_push`, and its `before` would give fewer steps than the
+ * merge pushed. So only an entry of one of these two kinds can say what the
+ * merge pushed, and a re-push naming the merge commit says nothing.
+ */
+export const MERGE_PUSH_KINDS: readonly RefUpdateKind[] = [
+  "pr_merge",
+  "merge_queue_merge",
+] as const;
+
 /** The codes of a landing that could not be derived. */
 export type LandingCode = Extract<
   FailureCode,
@@ -129,9 +149,10 @@ export type LandingResult =
 
 /**
  * The host's record of the updates of the target branch, as `readHostFacts`
- * validated it, or `null` when the check has none: the open mode, a host that
- * reports no such record, a method that throws, and an entry that is not an
- * update all give `{ ok: false }`. None of them says anything about a merge.
+ * validated it, or `null` when the check has none: the open mode gives `null`.
+ * A host that reports no such record, a method that throws, and an entry that
+ * is not an update all give `{ ok: false }`. None of them says anything about
+ * a merge.
  */
 export type TargetRefUpdates = Fact<TimedRefUpdate[]> | null;
 
@@ -148,31 +169,35 @@ const NOT_TOLD =
  * How many first-parent steps below `merge` the update that pushed it holds,
  * by `record`, the host's record of the updates of the target branch, or
  * `null` when the record does not say it. `chain` is the first-parent chain of
- * `merge`, `merge` first, read one step deeper than `maxSteps`, so that a
- * `before` one step too deep is found and refused for its depth and one deeper
- * than that is not found at all.
+ * `merge`, `merge` first, read as deep as the rule of git alone measures, so
+ * that a `before` deeper than the pull request has commits is no step of
+ * `chain` and says nothing.
  *
- * The entry that says it is the one whose `after` is the merge commit, and
- * there must be exactly one of them: two updates that name that commit do not
- * say which of them pushed it. The `before` of that entry must be one of the
- * commits of `chain` below the merge commit and no deeper than `maxSteps`
- * steps: the steps between them are the commits the merge pushed. A `before`
- * that is only in the history of a second parent is not a step of the chain,
- * and a record that is missing or unusable says nothing: both leave `null`,
- * which is the rule of git alone and never fewer steps.
+ * The entry that says it is the one of a kind of `MERGE_PUSH_KINDS` whose
+ * `after` is the merge commit, and there must be exactly one of them: two
+ * updates of those kinds that name that commit do not say which of them pushed
+ * it. An update of another kind that names it is ignored: a later re-push of
+ * the merge commit is of kind `push` or `force_push`, and it neither counts as
+ * the push nor makes two. The `before` of that entry must be one of the
+ * commits of `chain` below the merge commit: the steps between them are the
+ * commits the merge pushed. A `before` that is only in the history of a second
+ * parent is not a step of the chain, and a record that is missing or unusable
+ * says nothing: both leave `null`, which is the rule of git alone and never
+ * fewer steps.
  */
 function pushedSteps(
   merge: string,
   chain: readonly string[],
   record: TargetRefUpdates,
-  maxSteps: number,
 ): number | null {
   if (record === null || !record.ok) return null;
-  const pushed = record.value.filter((update) => update.after === merge);
+  const pushed = record.value.filter(
+    (update) =>
+      update.after === merge && MERGE_PUSH_KINDS.includes(update.kind),
+  );
   if (pushed.length !== 1) return null;
   const at = chain.indexOf(pushed[0]!.before);
   if (at < 1) return null;
-  if (at > maxSteps) return null;
   return at;
 }
 
@@ -278,11 +303,11 @@ export function landingOf(
       `the pull request holds more than ${maxCommits} commits; a squash or rebase merge of that many is not measured`,
     );
   }
-  // One step deeper than the rule of git alone measures, so that
-  // `pushedSteps` finds a `before` one step too deep and refuses it for its
-  // depth rather than missing it as one that is no step of the chain.
-  const chain = firstParentChain(repo, merge, commits + 2);
-  const pushed = pushedSteps(merge, chain, targetRefUpdates, commits);
+  // As deep as the rule of git alone measures: a `before` deeper than the pull
+  // request has commits is no step of this chain, which is how its depth is
+  // refused.
+  const chain = firstParentChain(repo, merge, commits + 1);
+  const pushed = pushedSteps(merge, chain, targetRefUpdates);
   const measured = pushed === null ? commits : pushed;
   if (chain.length < measured + 1) {
     return no(
