@@ -68,6 +68,7 @@ const producerKeys = [
   "open_questions",
   "recommendation",
   "commits",
+  "interrupt_reason",
 ];
 const probeKeys = [
   "mutant",

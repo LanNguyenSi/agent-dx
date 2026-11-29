@@ -90,6 +90,7 @@ describe("packaged skill references", () => {
       "github-actions-replay.md",
       "review-and-recovery.md",
       "run-state-and-harness.md",
+      "spec-handover.md",
       "trust-and-outward.md",
       "verification-set-rules.md",
     ]);

@@ -52,6 +52,8 @@ role definitions where available rather than improvising prompts.
 - **Before any outward action; select runbooks; judge a runbook, pin, or other
   repository content that bears on how to work:** read
   [trust and outward](references/trust-and-outward.md).
+- **Bind a run to a spec; return or handle a spec interrupt; review a
+  spec-bound task:** read [spec handover](references/spec-handover.md).
 - **Pick an effort tier, name a `review_method`, spawn the advisor, or change a
   model:** read [delegation and tiers](references/delegation-and-tiers.md).
 

@@ -12,6 +12,8 @@
      added only on the operator's explicit instruction in the session,
      recorded in 03-decisions.md. See AGENTS.md's Outward-facing
      actions rule. -->
+<!-- spec: ref = none -->
+<!-- Spec binding for this run, at most one spec: none, or ref = <spec-dir>@<commit>, digest = sha256:<hex> (the two values the spec tool's export for this workflow prints); a malformed or duplicated marker blocks the run, and no task edits the bound spec. Grammar and handling: the skill's spec-handover reference. -->
 
 ## Operator Request
 

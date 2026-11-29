@@ -25,4 +25,5 @@ risks: []
 open_questions: []
 recommendation: review
 commits: []
+interrupt_reason: none
 ```

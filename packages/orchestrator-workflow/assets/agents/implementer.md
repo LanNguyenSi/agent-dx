@@ -185,6 +185,7 @@ open_questions:
 recommendation: accept | review | fix_required
 commits:
   - ""
+interrupt_reason: none | contradicts-acceptance | unsolvable | too-many-open-questions
 ```
 
 Field notes. The structure above is the whole output; these notes define what
@@ -238,3 +239,8 @@ its fields hold.
   the task assignment asked for a commit is treated as a misfire, not
   evidence. When the task produced no commit, return `commits: []` rather
   than omitting the field.
+- `interrupt_reason`: set only with `status: blocked` in a spec-bound run
+  (`00-goal.md`'s `spec` marker names the bound spec): a spec that
+  contradicts its acceptance, is unsolvable, or leaves too many open
+  questions is not edited; return `blocked` with the one matching reason.
+  The value is `none` everywhere else.

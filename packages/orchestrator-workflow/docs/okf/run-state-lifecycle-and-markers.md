@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-11-28T07:04:23Z
+timestamp: 2026-11-29T06:34:06Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -46,7 +46,7 @@ YAML contracts referenced below live in
 ## One acceptance contract
 
 There is no contract-selection marker. `00-goal.md` carries the run-base, mode,
-and outward markers and no acceptance-contract declaration, and each task's
+outward and spec markers and no acceptance-contract declaration, and each task's
 `acceptance_criteria` is a list of plain strings in `02-tasks.md` and in the
 delegation input. The earlier `acceptance-baseline/v1` record (a baseline
 identity with structured criterion records, an evidence index in
@@ -451,7 +451,7 @@ reaches an existing install only with its next `init` or `apply`.
 ## The outward marker: a record that fails closed (no grant)
 
 `00-goal.md` carries a fifth key, `outward`, below the run mode marker and
-its description comment, shipped with its default value:
+its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it):
 `<!-- outward: classes = none -->`
 (packages/orchestrator-workflow/assets/templates/00-goal.md:7#"<!-- outward: classes = none -->").
 "Fails closed" here means no reader blocks the run over this marker and a
