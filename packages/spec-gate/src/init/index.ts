@@ -8,6 +8,7 @@ import { loadAssets } from "./assets.js";
 import { InitError, type InitCode } from "./errors.js";
 import {
   installFiles,
+  type InstallHooks,
   type TargetResult,
   type TargetStatus,
 } from "./install.js";
@@ -31,6 +32,8 @@ export interface InitOptions {
   force?: boolean;
   /** Test seam: an `assets/` directory in place of the packaged one. */
   assetsDir?: string;
+  /** Test seam: callbacks in the gaps between the inspection of a file and its write. */
+  hooks?: InstallHooks;
 }
 
 export interface InitReport {
@@ -69,6 +72,18 @@ function worst(targets: readonly TargetResult[]): TargetStatus {
   return "unchanged";
 }
 
+/** The working directory, or a refusal when it no longer exists. */
+function workingDirectory(): string {
+  try {
+    return process.cwd();
+  } catch {
+    throw new InitError(
+      "target_not_found",
+      "the working directory does not exist",
+    );
+  }
+}
+
 export function runInit(options: InitOptions = {}): InitOutcome {
   try {
     const harnesses = parseHarnesses(options.harness ?? "claude");
@@ -84,9 +99,10 @@ export function runInit(options: InitOptions = {}): InitOutcome {
         : loadAssets(options.assetsDir);
     const files = planFiles(assets, harnesses);
     const targets = installFiles(
-      options.targetDir ?? process.cwd(),
+      options.targetDir ?? workingDirectory(),
       files,
       options.force === true,
+      options.hooks,
     );
     const status = worst(targets);
     return {

@@ -12,9 +12,14 @@
  *   leaves the tree as it was. Each file is inspected again right before its
  *   own write; a path that turns into a link between the two is still
  *   refused, but the files written before it stay.
- * - Neither a hard link at the target (indistinguishable from a regular
- *   file) nor a directory that is swapped for a link between the last
- *   inspection and the write itself is detected.
+ * - Two limits remain. The writes go through paths and `node:fs` has no
+ *   directory-descriptor-relative open, so a directory replaced by a link
+ *   after its last check is followed and the write can land outside the
+ *   target. After each write the real location of the file is checked, and a
+ *   file that lies outside the target ends the run with `write_failed` (the
+ *   file outside may exist by then). A hard link at a target path is not
+ *   detected either: without `force` the file is `conflicted`, with `force`
+ *   the name is replaced by a rename and the other name keeps the old content.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -260,7 +265,11 @@ function inspect(
   return "replace";
 }
 
-/** Creates the missing directories of `file`, one by one, never through a link. */
+/**
+ * Creates the missing directories of `file`, one by one, and checks each right
+ * after it exists. A parent replaced by a link in between is followed by the
+ * `mkdir`; the check then refuses it, but the directory outside stays.
+ */
 function ensureDirs(root: string, file: PlannedFile): string {
   let dir = root;
   let shownDir = "";
@@ -297,11 +306,48 @@ function ensureDirs(root: string, file: PlannedFile): string {
   return dir;
 }
 
-/** Test seam: runs in the gap between the inspection of a file and its write. */
+/**
+ * After a write: the file must really lie below the root. A directory that was
+ * replaced by a link after its last check leads the write elsewhere, and the
+ * run must not report `written` for it.
+ */
+function assertWrittenInside(
+  root: string,
+  dir: string,
+  name: string,
+  shown: string,
+): void {
+  let real: string;
+  try {
+    real = fs.realpathSync.native(path.join(dir, name));
+  } catch (err) {
+    throw new InitError(
+      "write_failed",
+      `${shown}: its location cannot be checked after the write: ${errnoOf(err)}`,
+    );
+  }
+  if (!isInside(root, real)) {
+    throw new InitError(
+      "write_failed",
+      `${shown}: a directory on its path was replaced by a link and the file was written outside the target directory`,
+    );
+  }
+}
+
+/**
+ * Test seams: they run in the gaps of one file's inspection and write. The
+ * base no-unused-vars rule reads the names in a signature as variables.
+ */
 export interface InstallHooks {
-  // The base no-unused-vars rule reads the names in a signature as variables.
+  /** Before the inspection that precedes each write, after the first pass. */
+  // eslint-disable-next-line no-unused-vars
+  beforeReinspect?: (file: PlannedFile) => void;
+  /** Between that inspection and the creation of the directories. */
   // eslint-disable-next-line no-unused-vars
   afterInspect?: (file: PlannedFile) => void;
+  /** After the directories exist, right before the file is written. */
+  // eslint-disable-next-line no-unused-vars
+  afterEnsureDirs?: (file: PlannedFile) => void;
 }
 
 /**
@@ -326,6 +372,7 @@ export function installFiles(
       results.push({ path: shown, harness: file.harness, status });
     };
     try {
+      hooks.beforeReinspect?.(file);
       const action = inspect(root, file, force, noFollow);
       if (action === "unchanged" || action === "conflicted") {
         done(action);
@@ -333,6 +380,7 @@ export function installFiles(
       }
       hooks.afterInspect?.(file);
       const dir = ensureDirs(root, file);
+      hooks.afterEnsureDirs?.(file);
       const name = file.segments[file.segments.length - 1] ?? "";
       const written =
         action === "create"
@@ -341,6 +389,7 @@ export function installFiles(
       if (!written.ok) {
         throw new InitError("write_failed", `${shown}: ${written.message}`);
       }
+      assertWrittenInside(root, dir, name, shown);
       done("written");
     } catch (err) {
       if (err instanceof InitError && results.length > 0) {

@@ -148,16 +148,26 @@ describe("spec-gate init", { timeout: 60_000 }, () => {
   });
 
   it.each([
-    ["an unknown option with a value", ["--sekrit=value-1", "-t", "."]],
-    ["an argument", ["extra-argument"]],
-  ])("%s: exit 2, nothing written, the value not echoed", async (_n, args) => {
-    const dir = scratch();
-    const run = await init(args, dir);
-    expect(run.code).toBe(2);
-    expect(run.stdout).toBe("");
-    expect(run.stderr).not.toContain("value-1");
-    expect(tree(dir)).toEqual([]);
-  });
+    [
+      "an unknown option with a value",
+      ["--sekrit=marker-option-value", "-t", "."],
+      "marker-option-value",
+    ],
+    ["an argument", ["marker-extra-argument"], "marker-extra-argument"],
+  ])(
+    "%s: exit 2, nothing written, the value not echoed",
+    async (_n, args, marker) => {
+      const dir = scratch();
+      const run = await init(args, dir);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      // the row's own marker is in the arguments, so this assertion can fail
+      expect(args.join(" ")).toContain(marker);
+      expect(run.stderr).toContain("error:");
+      expect(run.stderr).not.toContain(marker);
+      expect(tree(dir)).toEqual([]);
+    },
+  );
 
   it("the help names the options", async () => {
     const run = await runBounded(process.execPath, [CLI, "init", "--help"], {

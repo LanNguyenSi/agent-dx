@@ -143,9 +143,12 @@ unless given and must exist: `.claude/skills/spec-gate/SKILL.md` and
 `.codex/agents/spec-gate-<role>.toml`, `.opencode/skills/spec-gate/SKILL.md` and
 `.opencode/agents/spec-gate-<role>.md`. It writes a file only when it is absent,
 leaves a file with other bytes as `conflicted` (exit 1) unless `--force` is
-given (then it replaces it), never writes through a link or outside the target directory, and
-inspects every file of every requested harness before it writes the first, so
-a refusal (exit 2) leaves the tree as it was. It prints one JSON report line
+given (then it replaces it), refuses a link and a path outside the target
+directory, and inspects every file of every requested harness before it writes
+the first, so a refusal known from the tree (exit 2) leaves the tree as it was.
+A directory replaced by a link after its last check is followed and the write
+can land outside the target; `init` then reports `write_failed` for that file
+(see [docs/init.md](docs/init.md)). It prints one JSON report line
 (`spec-gate-init/1`) with the status of each file. Re-run it after an update of
 the package. It is described in [docs/init.md](docs/init.md); the code lives in
 `src/init/`.

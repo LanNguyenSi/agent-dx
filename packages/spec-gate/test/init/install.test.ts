@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import { runBounded } from "../canonical/helpers.js";
 import { planFiles, loadAssets, runInit } from "../../src/init/index.js";
 import { installFiles, readRegular } from "../../src/init/install.js";
 import {
@@ -9,6 +11,7 @@ import {
   assetRoles,
   expectedPaths,
   HARNESSES,
+  PKG_DIR,
   scratch,
   tree,
   type Harness,
@@ -219,6 +222,29 @@ describe("the target directory", () => {
     ).toBe(true);
   });
 
+  it("a link to the parent of the target leaves the target: an escape, not a link", () => {
+    const dir = scratch();
+    const target = path.join(dir, "sub");
+    fs.mkdirSync(target);
+    fs.symlinkSync(dir, path.join(target, ".claude"));
+    const result = refused(runInit({ targetDir: target }));
+    expect(result.code).toBe("path_escapes_target");
+    expect(tree(dir)).toEqual(["dir sub", "link sub/.claude"]);
+  });
+
+  it("a working directory that no longer exists is a refusal, not an exception", () => {
+    const spy = vi.spyOn(process, "cwd").mockImplementation(() => {
+      throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+    });
+    try {
+      const result = refused(runInit({}));
+      expect(result.code).toBe("target_not_found");
+      expect(result.message).not.toContain("uv_cwd");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("the working directory is the default", () => {
     const dir = scratch();
     const before = process.cwd();
@@ -403,6 +429,39 @@ describe.skipIf(isRoot)("permissions", () => {
     expect(tree(dir)).toEqual(["dir .opencode"]);
   });
 
+  it("an existing leaf directory that cannot be written into, the file absent, is refused before any write", () => {
+    const dir = scratch();
+    const leaf = path.join(dir, ".opencode/skills/spec-gate");
+    fs.mkdirSync(leaf, { recursive: true });
+    fs.chmodSync(leaf, 0o555);
+    const result = refused(runInit({ harness: "all", targetDir: dir }));
+    expect(result.code).toBe("path_not_writable");
+    expect(tree(dir)).toEqual([
+      "dir .opencode",
+      "dir .opencode/skills",
+      "dir .opencode/skills/spec-gate",
+    ]);
+  });
+
+  it("a differing file in a directory that cannot be written into is refused under --force, before any write", () => {
+    const dir = scratch();
+    const leaf = path.join(dir, ".opencode/skills/spec-gate");
+    fs.mkdirSync(leaf, { recursive: true });
+    fs.writeFileSync(path.join(leaf, "SKILL.md"), "mine");
+    fs.chmodSync(leaf, 0o555);
+    const result = refused(
+      runInit({ harness: "all", targetDir: dir, force: true }),
+    );
+    expect(result.code).toBe("path_not_writable");
+    expect(tree(dir)).toEqual([
+      "dir .opencode",
+      "dir .opencode/skills",
+      "dir .opencode/skills/spec-gate",
+      "file .opencode/skills/spec-gate/SKILL.md",
+    ]);
+    expect(fs.readFileSync(path.join(leaf, "SKILL.md"), "utf8")).toBe("mine");
+  });
+
   it("a differing file that cannot be written is refused under --force, before any write", () => {
     const dir = scratch();
     const file = path.join(dir, ".opencode/skills/spec-gate/SKILL.md");
@@ -534,6 +593,14 @@ describe("the assets", () => {
         ),
     ],
     [
+      "an empty description",
+      (d: string) =>
+        fs.writeFileSync(
+          path.join(d, "agents/translator.md"),
+          '---\nname: translator\ndescription: ""\n---\n\nbody\n',
+        ),
+    ],
+    [
       "no frontmatter",
       (d: string) =>
         fs.writeFileSync(path.join(d, "agents/translator.md"), "body only\n"),
@@ -541,6 +608,28 @@ describe("the assets", () => {
   ])("%s: refused as an invalid asset, nothing written", (_n, damage) => {
     const assetsDir = copy();
     damage(assetsDir);
+    const dir = scratch();
+    const result = refused(
+      runInit({ harness: "all", targetDir: dir, assetsDir }),
+    );
+    expect(result.code).toBe("asset_invalid");
+    expect(tree(dir)).toEqual([]);
+  });
+
+  it.each([
+    ["a tab", "\\t"],
+    ["a unit separator (U+001F)", "\\x1f"],
+    ["DEL (U+007F)", "\\x7f"],
+    ["NEL (U+0085)", "\\u0085"],
+    ["the last C1 control (U+009F)", "\\u009f"],
+    ["a line separator (U+2028)", "\\u2028"],
+    ["a paragraph separator (U+2029)", "\\u2029"],
+  ])("a description with %s: refused as an invalid asset", (_what, escape) => {
+    const assetsDir = copy();
+    fs.writeFileSync(
+      path.join(assetsDir, "agents/translator.md"),
+      `---\nname: translator\ndescription: "a${escape}b"\n---\n\nbody\n`,
+    );
     const dir = scratch();
     const result = refused(
       runInit({ harness: "all", targetDir: dir, assetsDir }),
@@ -609,6 +698,232 @@ describe("a path that changes between the inspection and the write", () => {
   });
 });
 
+describe("a path that changes between the first pass and the re-inspection", () => {
+  const files = planFiles(assets, ["claude", "opencode"]);
+  const skill = ".opencode/skills/spec-gate/SKILL.md";
+
+  /** Runs the install with `plant` called before the re-inspection of the opencode skill. */
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  function raced(plant: (target: string, outside: string) => void) {
+    const dir = scratch();
+    const outside = scratch();
+    let thrown: unknown;
+    let results: ReturnType<typeof installFiles> | undefined;
+    try {
+      results = installFiles(dir, files, false, {
+        beforeReinspect: (file) => {
+          if (file.segments.join("/") !== skill) return;
+          const target = path.join(dir, skill);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          plant(target, outside);
+        },
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    return {
+      dir,
+      outside,
+      results,
+      thrown: thrown as Error & { code?: string },
+    };
+  }
+
+  it("a file with other bytes planted there is conflicted, and left as it is", () => {
+    const { dir, results, thrown } = raced((target) => {
+      fs.writeFileSync(target, "mine");
+    });
+    expect(thrown).toBeUndefined();
+    expect(results?.find((r) => r.path === skill)?.status).toBe("conflicted");
+    expect(fs.readFileSync(path.join(dir, skill), "utf8")).toBe("mine");
+  });
+
+  it("a file with the planned bytes planted there is unchanged", () => {
+    const { results, thrown } = raced((target) => {
+      fs.writeFileSync(target, wanted("opencode").get(skill)!);
+    });
+    expect(thrown).toBeUndefined();
+    expect(results?.find((r) => r.path === skill)?.status).toBe("unchanged");
+  });
+
+  it("a link to a file inside planted there is refused as a link, not as a failed write", () => {
+    const { thrown } = raced((target) => {
+      fs.writeFileSync(`${target}.other`, "x");
+      fs.symlinkSync(`${target}.other`, target);
+    });
+    expect(thrown.code).toBe("path_is_a_symlink");
+  });
+
+  it("a link to a file outside planted there is refused as an escape", () => {
+    const { outside, thrown } = raced((target, o) => {
+      fs.writeFileSync(path.join(o, "victim"), "outside");
+      fs.symlinkSync(path.join(o, "victim"), target);
+    });
+    expect(thrown.code).toBe("path_escapes_target");
+    expect(fs.readFileSync(path.join(outside, "victim"), "utf8")).toBe(
+      "outside",
+    );
+  });
+});
+
+describe("a directory swapped for a link after the last check", () => {
+  const agents = ".claude/agents";
+  const role = `${agents}/spec-gate-discoverer.md`;
+
+  /** Replaces `.claude/agents` by a link to `outside` once its directories exist. */
+  function swapper(dir: string, outside: string) {
+    let done = false;
+    return {
+      afterEnsureDirs: (file: { segments: string[] }) => {
+        if (done || file.segments.join("/") !== role) return;
+        done = true;
+        fs.rmSync(path.join(dir, agents), { recursive: true });
+        fs.symlinkSync(outside, path.join(dir, agents));
+      },
+    };
+  }
+
+  it("is followed, and the run says write_failed for that file, never written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const result = refused(
+      runInit({ targetDir: dir, hooks: swapper(dir, outside) }),
+    );
+    expect(result.code).toBe("write_failed");
+    expect(result.message).toContain(role);
+    expect(result.message).toContain(
+      "already written: .claude/skills/spec-gate/SKILL.md",
+    );
+    expect(result.message).not.toContain(dir);
+    expect(result.message).not.toContain(outside);
+    // the file outside the target exists by then: the check comes after the write
+    expect(fs.existsSync(path.join(outside, "spec-gate-discoverer.md"))).toBe(
+      true,
+    );
+  });
+
+  it("is reported the same under --force, where a file outside is replaced", () => {
+    const dir = scratch();
+    const outside = scratch();
+    fs.mkdirSync(path.join(dir, agents), { recursive: true });
+    fs.writeFileSync(path.join(dir, role), "mine");
+    fs.writeFileSync(path.join(outside, "spec-gate-discoverer.md"), "theirs");
+    const result = refused(
+      runInit({
+        targetDir: dir,
+        force: true,
+        hooks: swapper(dir, outside),
+      }),
+    );
+    expect(result.code).toBe("write_failed");
+    expect(result.message).toContain(role);
+  });
+});
+
+describe("a directory or entry that changes while it is looked at", () => {
+  it("a directory that appears between the check and the mkdir is tolerated", () => {
+    const dir = scratch();
+    const realMkdir = fs.mkdirSync.bind(fs);
+    const spy = vi.spyOn(fs, "mkdirSync").mockImplementation(((
+      p: fs.PathLike,
+    ) => {
+      realMkdir(p);
+      // the second call is the loser of the race: EEXIST
+      return realMkdir(p);
+    }) as typeof fs.mkdirSync);
+    try {
+      ok(runInit({ targetDir: dir }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tree(dir).filter((e) => e.startsWith("file "))).toEqual(
+      expectedPaths("claude")
+        .map((p) => `file ${p}`)
+        .sort(),
+    );
+  });
+
+  it("a parent swapped for a link during the creation of a directory is refused, and the directory outside stays", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const realMkdir = fs.mkdirSync.bind(fs);
+    const spy = vi.spyOn(fs, "mkdirSync").mockImplementation(((
+      p: fs.PathLike,
+    ) => {
+      if (String(p) === path.join(dir, ".claude", "skills")) {
+        fs.rmSync(path.join(dir, ".claude"), { recursive: true });
+        fs.symlinkSync(outside, path.join(dir, ".claude"));
+      }
+      return realMkdir(p);
+    }) as typeof fs.mkdirSync);
+    try {
+      const result = refused(runInit({ targetDir: dir }));
+      expect(result.code).toBe("path_escapes_target");
+      expect(result.message).not.toContain(outside);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tree(outside)).toEqual(["dir skills"]);
+  });
+
+  it("an entry that cannot be resolved although it is not a link is refused", () => {
+    const dir = scratch();
+    ok(runInit({ targetDir: dir }));
+    const realNative = fs.realpathSync.native;
+    const spy = vi.spyOn(fs.realpathSync, "native").mockImplementation(((
+      p: fs.PathLike,
+      o?: unknown,
+    ) => {
+      if (String(p).endsWith("SKILL.md")) {
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      }
+      return realNative(p, o as never);
+    }) as typeof fs.realpathSync.native);
+    try {
+      expect(refused(runInit({ targetDir: dir })).code).toBe(
+        "path_not_readable",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("a hard link at a target file", () => {
+  const skill = ".claude/skills/spec-gate/SKILL.md";
+
+  function linked() {
+    const dir = scratch();
+    const outside = scratch();
+    const victim = path.join(outside, "victim");
+    fs.writeFileSync(victim, "outside");
+    fs.mkdirSync(path.join(dir, ".claude/skills/spec-gate"), {
+      recursive: true,
+    });
+    fs.linkSync(victim, path.join(dir, skill));
+    return { dir, victim };
+  }
+
+  it("is not detected: without --force the file is conflicted and the other name untouched", () => {
+    const { dir, victim } = linked();
+    const report = ok(runInit({ targetDir: dir }));
+    expect(report.targets.find((t) => t.path === skill)?.status).toBe(
+      "conflicted",
+    );
+    expect(fs.readFileSync(victim, "utf8")).toBe("outside");
+  });
+
+  it("is not detected: with --force the name is replaced and the other name keeps the old content", () => {
+    const { dir, victim } = linked();
+    ok(runInit({ targetDir: dir, force: true }));
+    expect(fs.readFileSync(path.join(dir, skill), "utf8")).toBe(
+      wanted("claude").get(skill),
+    );
+    expect(fs.readFileSync(victim, "utf8")).toBe("outside");
+  });
+});
+
 describe("reading an existing file", () => {
   const noFollow = fs.constants.O_NOFOLLOW;
   const code = (fn: () => unknown): string | undefined => {
@@ -628,13 +943,40 @@ describe("reading an existing file", () => {
     );
   });
 
-  it("a FIFO is refused without waiting for a writer", () => {
-    const dir = scratch();
-    execFileSync("mkfifo", [path.join(dir, "f")]);
-    expect(code(() => readRegular(path.join(dir, "f"), "f", noFollow))).toBe(
-      "path_not_a_regular_file",
-    );
-  });
+  // A blocking open of a FIFO would hang this process, so the read runs in a
+  // child that is killed after a timeout, and the test fails instead of hanging.
+  it(
+    "a FIFO is refused without waiting for a writer",
+    { timeout: 30_000 },
+    async () => {
+      const dir = scratch();
+      const fifo = path.join(dir, "f");
+      execFileSync("mkfifo", [fifo]);
+      const script = [
+        "const { readRegular } = await import(process.argv[1]);",
+        "try {",
+        '  readRegular(process.argv[2], "f", Number(process.argv[3]));',
+        '  console.log("read");',
+        "} catch (err) {",
+        "  console.log(err.code);",
+        "}",
+      ].join("\n");
+      const run = await runBounded(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          script,
+          pathToFileURL(path.join(PKG_DIR, "dist/init/install.js")).href,
+          fifo,
+          String(noFollow),
+        ],
+        { timeoutMs: 10_000 },
+      );
+      expect(run.timedOut).toBe(false);
+      expect(run.stdout.trim()).toBe("path_not_a_regular_file");
+    },
+  );
 
   it("a directory is refused", () => {
     const dir = scratch();

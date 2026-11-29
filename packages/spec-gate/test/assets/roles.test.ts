@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { REFERENCE_STATES } from "../../src/formats/refstates.js";
+import { ROLE_PREFIX } from "../../src/init/plan.js";
 import { runBounded } from "../canonical/helpers.js";
 
 /**
@@ -276,14 +277,35 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
 
   it("the skill routes every registered verb", () => {
     const used = new Set(verbTokens(read(SKILL)).map((t) => t.split(" ")[0]));
-    // `init` installs the skill itself; it is not a step of the pipeline.
-    const notASkillStep = new Set(["init"]);
     for (const verb of program.verbs) {
-      if (notASkillStep.has(verb)) continue;
       expect(used.has(verb), `the skill never names spec-gate ${verb}`).toBe(
         true,
       );
     }
+  });
+});
+
+describe("the installed names of the roles", () => {
+  const flat = (rel: string): string => read(rel).replace(/\s+/g, " ");
+
+  it.each([SKILL, ROLES_DOC])(
+    "%s says init installs the roles as spec-gate-<role>",
+    (rel) => {
+      const text = flat(rel);
+      expect(text).toContain("`spec-gate init` installs");
+      for (const role of ROLES) {
+        expect(text, `${rel}: ${role}`).toContain(`\`${ROLE_PREFIX}${role}\``);
+      }
+    },
+  );
+
+  it("the skill tells the main agent to spawn the roles by the installed names", () => {
+    expect(flat(SKILL)).toContain("spawn them by those names");
+  });
+
+  it("the roles doc does not say that no code reads the assets", () => {
+    expect(flat(ROLES_DOC)).toContain("No check reads them");
+    expect(flat(ROLES_DOC)).not.toContain("no code of this package reads them");
   });
 });
 

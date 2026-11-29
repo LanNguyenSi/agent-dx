@@ -46,7 +46,11 @@ it does.
   end the string or start another key.
 - The only read-only role is the cold-reader: it writes no file, and its return
   holds the text the main agent saves (see [roles.md](roles.md)). The discoverer
-  and the translator write their own files.
+  and the translator write their own files. How far "read-only" reaches depends
+  on the host. In Claude Code and opencode the cold-reader's file tools (edit
+  and write) are denied, but it keeps the shell, so a write through the shell is
+  held back by the role text alone. Codex requests a read-only sandbox, which is
+  a boundary of the host.
 - A model is never pinned: a role runs on the model the host picks.
 
 ## Write rules
@@ -64,31 +68,45 @@ For each file, below the target directory:
 - The files of a run are decided one by one: a conflicted file does not stop
   the others from being written. The report lists every file with its status,
   and the run exits 1 when one is `conflicted`.
-- A refusal (exit 2) is decided before the first file is written: every
-  requested path of every requested harness is inspected first, so one bad path
-  on the last harness leaves the first ones unwritten. The refusals are an
-  unknown harness, a target directory that does not exist or is not a
-  directory, a link at a file or at any directory on its path, a real path that
-  lies outside the target directory, a directory, FIFO, socket or device where a
-  file belongs, a file where a directory belongs, a file that cannot be read when
-  its bytes might equal the text, and a file or directory that cannot be written
-  when a write is due. A missing directory below the target is created, one level
-  at a time and never through a link; the target directory itself is never
-  created.
-- A link is never followed, whether it dangles, points inside the target or
-  points outside, and whether or not `--force` is given. The target directory
-  itself may be a link: it is resolved once, and everything below it is checked
-  against that real location. The check for a path that leaves the target comes
+- A refusal (exit 2) known from the state of the tree is decided before the
+  first file is written: every requested path of every requested harness is
+  inspected first, so one bad path on the last harness leaves the first ones
+  unwritten. The refusals are an unknown harness, a target directory that does
+  not exist or is not a directory, a link at a file or at any directory on its
+  path, a real path that lies outside the target directory, a directory, FIFO,
+  socket or device where a file belongs, a file where a directory belongs, a
+  file that cannot be read when its bytes might equal the text, and a file or
+  directory that cannot be written when a write is due. A missing directory
+  below the target is created one level at a time and checked right after it is
+  created; the target directory itself is never created.
+- A link that is there when a file is inspected is never followed, whether it
+  dangles, points inside the target or points outside, and whether or not
+  `--force` is given (a link that appears later is the window described
+  below). The target directory itself may be a link: it is resolved once, and
+  everything below it is checked against that real location. The check for a path that leaves the target comes
   before the check for a link, so the refusal names the first one that holds.
 - A file is created by linking a finished temporary file to a name that must
   not exist yet, and replaced by renaming one over it, so a reader sees the old
   file or the new one whole. An existing file is read without following a link
   and without blocking, and a file of another size than the text is not read.
 - The window between the inspection of a file and its write is not closed. A
-  link or file planted there is still refused (each file is inspected again right
-  before it is written), but the files written before it stay, and the message
-  lists them. A hard link at a target path cannot be told from a regular file
-  and is written through like one.
+  link or file planted before the write of a file is still refused (each file is
+  inspected again right before it is written), but the files written before it
+  stay, and the message lists them. A directory that is replaced by a link after
+  its last check is followed, because `node:fs` has no open relative to a
+  directory: the write can land outside the target directory. After each write
+  `init` resolves the real location of the file, and a file that lies outside
+  the target ends the run with `write_failed` for that file (its relative path
+  and the files already written are named), so the run never reports `written`
+  for it. The file outside the target may exist by then: the check comes after
+  the write, and an existing file of the same name outside is replaced under
+  `--force`. A directory that `init` creates in that window is checked after it
+  is created, so a link that leads outside ends the run with a refusal, but the
+  directory it created outside stays. The content and the file names are fixed
+  by the package.
+- A hard link at a target path is not detected. Without `--force` the file is
+  `conflicted` when its bytes differ. With `--force` the name is replaced by a
+  rename, and the other name of the file keeps the old content.
 - Option values are never echoed: an error names a path below the target
   directory, never the directory itself or a value that was typed.
 
@@ -103,8 +121,16 @@ One JSON line on stdout, `spec-gate-init/1`:
 `status` is the worst of the targets (`conflicted`, then `written`, then
 `unchanged`); `ok` is false exactly when it is `conflicted`. The paths are
 relative to the target directory. Exit 0 when every file is `written` or
-`unchanged`, 1 when one is `conflicted`, 2 on a usage error or refusal, with one
-line `spec-gate: init: <code>: <message>` on stderr and nothing on stdout.
+`unchanged`, 1 when one is `conflicted`, 2 on a usage error or refusal, and
+nothing on stdout. A refusal of `init` itself (an unknown harness, a link, a path
+outside the target, a failed write) prints one line
+`spec-gate: init: <code>: <message>` on stderr. An error of the command line
+parser (an unknown option, an extra argument, a missing option value) prints its
+error line and the help text instead; an unknown option's value is replaced
+there, never echoed. `init` refuses with `platform_unsupported` on a platform
+without `O_NOFOLLOW` (Windows, for one), because it could not refuse a link when
+it opens a file. When the working directory no longer exists and no
+`--target-dir` is given, the refusal is `target_not_found`.
 
 ## Updating
 
