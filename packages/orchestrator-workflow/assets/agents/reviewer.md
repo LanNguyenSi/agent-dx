@@ -35,6 +35,14 @@ Check, at minimum:
 - Bundle check: require the bundle check for each configured knowledge bundle
   (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`),
   regardless of edit scope.
+- Spec check: in a spec-bound run (`00-goal.md`'s `spec` marker names the
+  bound spec), run the spec tool's final lint and its digest at the head
+  (for example `spec-gate lint <spec-dir> --final --repo . --default-ref
+  <ref>` and `spec-gate digest <spec-dir> --repo .`): a lint error, or a
+  digest other than the marker's, is a finding. For each red-first
+  test-plan row, check that its red run fails for the reason the row
+  states, beyond its `fail_match`. A spec check that could not run is a
+  high finding (named "spec check not run"), never a pass.
 - Knowledge bundle docs: for every `relevant_docs` entry carrying the bundle
   doc marker `(knowledge bundle; sources: ...)` whose source the diff changes,
   the bundle validator must report no stale-source finding for the doc, and

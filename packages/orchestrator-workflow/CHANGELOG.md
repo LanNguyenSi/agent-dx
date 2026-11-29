@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Spec handover: `00-goal.md` carries a `spec` marker binding a run to one
+  approved spec (`ref = none` by default; the bound form carries the spec
+  reference and digest the spec tool's export prints). A bound spec is
+  fixed: briefings name it in `constraints`, its files sit in every task's
+  `forbidden_changes`, the reviewer's duties gained a spec check (the spec
+  tool's final lint and digest at the head must be clean and match the
+  marker; a spec check that could not run is a high finding), and an
+  implementer that finds the bound spec itself wrong returns
+  `status: blocked` with the new `interrupt_reason` field
+  (`contradicts-acceptance | unsolvable | too-many-open-questions`); the
+  orchestrator then stops the spec-bound tasks and hands the reason to the
+  operator. A run without the marker, or with `ref = none`, is unchanged.
+  The definitions live in the new skill reference `spec-handover.md`.
+
 ### Changed
 
 - `doctor --prune` documents that it de-registers a target whose path is missing

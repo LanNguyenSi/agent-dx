@@ -171,6 +171,7 @@ open_questions:
 recommendation: accept | review | fix_required
 commits:
   - ""
+interrupt_reason: none | contradicts-acceptance | unsolvable | too-many-open-questions
 ```
 
 Before handback the implementer runs the knowledge bundle check over the
@@ -218,6 +219,10 @@ field lists: its `path`, `steps_followed` (which checklist steps were
 followed), and `deviations`, each naming the `step` that was not followed and
 the `reason`; emit `runbooks_consulted: []` when the briefing lists no
 runbook.
+
+`interrupt_reason` is set only together with `status: blocked` in a
+spec-bound run, to one of its three reasons, exactly as
+[spec handover](spec-handover.md) defines it; it is `none` everywhere else.
 
 ## Reviewer output contract
 
