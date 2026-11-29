@@ -73,6 +73,7 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "`/commits/{sha}/pulls`",
       "`/actions/runs/{id}`",
       "`/activity?ref=refs/heads/{branch}`",
+      "`/issues/{number}/events`",
     ]) {
       expect(section, request).toContain(request);
     }
@@ -86,6 +87,7 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "/branches/",
       "/commits",
       "/commits/",
+      "/issues/",
       "/pulls/",
       "/rules/branches/",
     ]);
@@ -153,7 +155,29 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "A request that fails, on whichever page, and a next link that fails its checks are still errors",
       "the commits of the target branch, and after the merge the record of its updates",
       "The list of activities stands under the same permission as the commits",
-      "(for the record of the target branch, into `review-order-unknown`)",
+      "(for the record of the target branch and for the changes of the target, into `review-order-unknown`)",
+    ]) {
+      expect(section, phrase).toContain(phrase);
+    }
+  });
+
+  it("describes the changes of the target: the list that is read, the kinds of event, the fields and what is not read", () => {
+    for (const phrase of [
+      "A change of the target is an entry of the list of events of the issue that has the number of the pull request",
+      "whose `event` is `base_ref_changed` (an account changed the base branch) or `automatic_base_change_succeeded` (GitHub changed it itself",
+      "`at` is `created_at`",
+      "The kind is compared as it is written",
+      "Every entry of the list must be an object with a text as `event` and a time with a zone as `created_at`, whatever its kind",
+      "an entry that cannot be read is never dropped, because it could be the change that follows a review",
+      "Nothing else of an event is read: not the `actor`, not a label, a title or a commit",
+      "The event names neither the old nor the new target",
+      "The list of events is read and not the timeline of the issue",
+      "The events of the pull request are read to their end or not at all",
+      `past ${GITHUB_MAX_PAGES} pages the method throws`,
+      "Reviews, the last change under `.spec-gate/`, CI runs, the record of the target branch and the changes of the target are asked for on every call",
+      "after the merge the events of the pull request",
+      'The list of events of a pull request stands under "Pull requests: read" or "Issues: read"',
+      "That is what GitHub documents, not a measurement with such a token",
     ]) {
       expect(section, phrase).toContain(phrase);
     }
@@ -182,6 +206,8 @@ describe('docs/approve.md, "GitHub adapter"', () => {
       "List pull requests associated with a commit",
       "Get a workflow run",
       "List repository activities",
+      "List issue events",
+      "Issue event types",
       "Using pagination in the REST API",
       "Rate limits for the REST API",
       "Troubleshooting the REST API",
@@ -327,6 +353,12 @@ describe("the conjunct list (conjunct-mutants.ts)", () => {
       "the condition of C-MRG-09, whose change edits the line it guards",
     "if (!isRecord(update)) {":
       "the condition of C-ACT-08, whose change edits the line it guards",
+    "if (!events.ok) throw failure(path, events.status);":
+      "narrows the type; the list of events passes no mapped status and throws past the cap (C-TGC-03)",
+    "if (!isRecord(event)) {":
+      "the condition of C-TGC-07, whose change edits the line it guards",
+    'if (typeof kind !== "string") {':
+      "the condition of C-TGC-08, whose change edits the line it guards",
     "for (;;) {":
       "a loop without a condition; where it ends is decided by the line that reads the end of the body (C-BOD-13)",
     "owner === undefined ||":

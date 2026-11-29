@@ -125,6 +125,7 @@ export const FAILURE_CODES = {
   "spec-not-in-merge": [3],
   "review-order-unknown": [1, 2, 3],
   "approved-before-base-move": [1, 2, 3],
+  "approved-before-retarget": [1, 2, 3],
   "spec-unreadable": [4],
   "status-not-proposed": [4],
   "checkout-not-default-tip": [4],

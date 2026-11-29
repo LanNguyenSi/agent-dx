@@ -182,6 +182,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "review-commit-unavailable",
       "worktree-not-head",
       "approved-before-base-move",
+      "approved-before-retarget",
       "review-order-unknown",
       ...MERGE_SHAPES,
     ]) {
@@ -296,9 +297,27 @@ describe('docs/approve.md, "After the merge"', () => {
       "a shallow repository (`shallow-repository`, or `git-failed` when git cannot say) and an approved commit that is not in the repository (`review-commit-unavailable`)",
       "the condition carries the code of the first approval in the order of `approvals`, and its message gives the reason of every one",
       "An allowed account whose approval does not count and another account whose approval counts are not one allowed approval between them",
-      "The open mode asks no such question and does not ask the host for the record",
+      "The open mode asks no such question and does not ask the host for the record, nor for the changes of the target",
+      "D is read from the record of the branch the host reports as the target now",
+      "That is the branch the reviewer was shown the pull request against only when the target of the pull request did not change at or after the review",
+      "the check asks the host for every change of the target of the pull request (`targetChanges` of the adapter) and puts each one in an order with the review, by the rule and the margin that hold for an update (`orderToReview` in `src/approve/binding.ts`)",
+      "An approval counts only when the record proves that no change of the target happened at or after the review; everything else is never a pass",
+      "an answer that is no list of changes with a time each leaves no record",
+      "A change after the review wins over one in the margin, and the message names the time of the newest change after the review, the commit of the review and the reviewer",
+      "The record of the target branch is asked for first: when the adapter reports neither, the code is `review-order-unknown`",
+      "It also refuses the stacked pull request that was approved against the branch below it and merged into the default branch after its target was changed",
     ]) {
       expect(flat, phrase).toContain(phrase);
+    }
+    for (const row of [
+      "| The changes of the target on record | The approval |",
+      "| none | the table above decides |",
+      `| every one more than ${REVIEW_ORDER_MARGIN_SECONDS} seconds before the review | the table above decides |`,
+      `| one in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it | does not count: \`review-order-unknown\` |`,
+      "| one after the review | does not count: `approved-before-retarget` |",
+      "| not reported, or one entry cannot be read | does not count: `review-order-unknown` |",
+    ]) {
+      expect(section, row).toContain(row);
     }
     // The reasons of the pure rule, each with its sentence above.
     expect([...TARGET_UNKNOWN]).toEqual([
@@ -309,9 +328,13 @@ describe('docs/approve.md, "After the merge"', () => {
     const whole = doc.replace(/\s+/g, " ");
     for (const phrase of [
       "It needs three more facts of the host",
+      "A fourth says whether that branch was the target then: the host's record of the changes of the target of the pull request (`targetChanges`)",
+      "return every change of the branch the pull request targets (`targetChanges`) from the host's own record of the pull request",
+      "It never returns a shortened list, and never an empty one in place of an answer it does not have",
+      "The token must be able to read the record of the target branch and the events of the pull request",
       "After the merge conditions 1 and 3 are `shallow-repository` as well",
       "without the host's record of the target branch an approval is `review-order-unknown`",
-      "`HostAdapter` (`src/host/types.ts`) has six methods",
+      "`HostAdapter` (`src/host/types.ts`) has seven methods",
       "The check asks for the record after the merge only",
       "The token must be able to read the record of the target branch",
     ]) {
@@ -375,7 +398,16 @@ describe('docs/approve.md, "After the merge"', () => {
       "if it does not, the list ends there, and a review older than that page does not count",
       "A host that keeps no record of the updates of a branch has an adapter that can only throw",
       "A review submitted after the merge is judged by the same rule",
-      "A target that was changed after a review: the record that is read is the one of the branch the host reports as the target now",
+      "A target that was changed, in the open mode: the check after the merge does not count an approval that was submitted before the last change of the target of the pull request (`approved-before-retarget`",
+      "The open mode does not ask for the changes: there an approval counts although the pull request was shown against another branch when it was given",
+      "The changes of the target are the host's word",
+      "A change the host no longer lists, or one it records under another kind of event than the two the adapter reads, is not seen, and an approval before it counts by the rule of the target branch",
+      "The record says that the target changed and when, not from which branch to which",
+      `a change stamped up to ${REVIEW_ORDER_MARGIN_SECONDS} seconds before a review has no order with it, and one stamped ${REVIEW_ORDER_MARGIN_SECONDS + 1} seconds or more before it is read as before it`,
+      `An approval submitted within ${REVIEW_ORDER_MARGIN_SECONDS} seconds after a change of the target does not count either`,
+      "A host that keeps no record of the changes of a target has an adapter that can only throw",
+      "The same holds for a pull request with more events than the adapter reads (30 pages of 100) and for a token that may not read them",
+      "Whether a host takes an approval away when the target of a pull request changes is a setting of the host, and the check does not rely on it",
       "A squash merge is measured like a rebase merge wherever the host's record of the target branch does not name the push of the merge",
       "The record lifts both where it says what the merge pushed",
       "It says nothing where the record does not reach back to the push",

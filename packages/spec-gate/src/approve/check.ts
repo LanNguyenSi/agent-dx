@@ -23,7 +23,8 @@
  * alone measures them where it cannot. An approval counts there only when
  * the pull request, as the host showed it when the review was submitted,
  * already brought the spec (`orderProblem`); that is read from the same
- * record, and an order that is not known is never a pass.
+ * record and from the host's record of the changes of the target of the
+ * pull request, and an order that is not known is never a pass.
  *
  * A condition that could not be evaluated does not hold. A host method that
  * throws or returns something else than its type is `host-failed`, a git
@@ -68,6 +69,7 @@ import {
 import {
   REVIEW_ORDER_MARGIN_SECONDS,
   arrives,
+  orderToReview,
   standingOf,
   targetAt,
   type TargetUnknown,
@@ -574,6 +576,11 @@ const TARGET_UNKNOWN_WHY: Record<TargetUnknown, string> = {
   gap: "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended",
 };
 
+/** What leaves the target of the pull request at the time of a review unknown, for a message. */
+const CHANGES_NOT_REPORTED =
+  "the host adapter did not report the changes of the target of the pull request";
+const CHANGE_WITHIN_MARGIN = `a change of the target of the pull request lies in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it, and which of the two came first is not told`;
+
 /**
  * When the review that makes `approval` stand was submitted: the latest
  * approving review of that account. An approval stands as the account's
@@ -623,6 +630,25 @@ function approvedAt(
  * nothing to read a merge base from and keep their own codes: a history
  * that cannot be relied on, and an approved commit that is not in the
  * repository. None of these is ever a pass.
+ *
+ * D is read from the record of the branch the host reports as the target
+ * now, so the table holds only when that was the target at the review. The
+ * second claim, asked first: an approval counts only when the host's own
+ * record of the changes of the target of the pull request proves that no
+ * change happened at or after the review. With R the second of the review
+ * and C the seconds of every change on record (`orderToReview` in
+ * `binding.ts`, the margin of `targetAt`):
+ *
+ * | the changes on record               | the approval                    |
+ * |-------------------------------------|---------------------------------|
+ * | none, or every one before R - 10    | the table above decides         |
+ * | one in R - 10 to R                  | `review-order-unknown`          |
+ * | one after R                         | `approved-before-retarget`      |
+ * | not reported, or one entry untyped  | `review-order-unknown`          |
+ *
+ * A change after the review wins over one in the margin: it is the one
+ * that is known. The record of the target branch is asked for first, so a
+ * host that reports neither gives `review-order-unknown`.
  */
 function orderProblem(
   repo: string,
@@ -652,10 +678,30 @@ function orderProblem(
       "the host adapter did not report the updates of the target branch",
     );
   }
-  const target = targetAt(
-    updates.value,
-    approvedAt(facts.reviews.value, approval),
+  // The record read below is the one of the branch the host reports as the
+  // target now. That is the branch the reviewer was shown the pull request
+  // against only when the target did not change at or after the review.
+  const changes = facts.targetChanges;
+  if (changes === null || !changes.ok) return unknown(CHANGES_NOT_REPORTED);
+  const submitted = approvedAt(facts.reviews.value, approval);
+  const later = changes.value.filter(
+    (change) => orderToReview(change.instant, submitted) === "after",
   );
+  if (later.length > 0) {
+    const newest = later.reduce((a, b) => (b.instant > a.instant ? b : a));
+    return fails(
+      "approved-before-retarget",
+      `${subject}: the host records a change of the branch the pull request targets at ${newest.at}, after the review was submitted. The review was of the pull request as it was shown against the target it had then, and a later change of the target does not make the approval one of what the pull request brought to the branch it was merged into`,
+    );
+  }
+  if (
+    changes.value.some(
+      (change) => orderToReview(change.instant, submitted) === "within-margin",
+    )
+  ) {
+    return unknown(CHANGE_WITHIN_MARGIN);
+  }
+  const target = targetAt(updates.value, submitted);
   if (!target.known) return unknown(TARGET_UNKNOWN_WHY[target.why]);
   const pointed = target.commit;
   if (!isCommit(repo, pointed)) {

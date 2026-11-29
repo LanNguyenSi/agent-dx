@@ -17,6 +17,7 @@ import {
   type HostPullRequest,
   type HostRefUpdate,
   type HostReview,
+  type HostTargetChange,
   type ReviewPath,
 } from "../host/index.js";
 import { isLogin } from "./logins.js";
@@ -38,6 +39,12 @@ export interface TimedRefUpdate extends HostRefUpdate {
   instant: number;
 }
 
+/** A change of the target of the pull request with the time of its record as a number. */
+export interface TimedTargetChange extends HostTargetChange {
+  /** Milliseconds since the epoch. */
+  instant: number;
+}
+
 export interface HostFacts {
   pullRequest: Fact<HostPullRequest>;
   reviews: Fact<TimedReview[]>;
@@ -49,6 +56,12 @@ export interface HostFacts {
    * there.
    */
   targetRefUpdates: Fact<TimedRefUpdate[]> | null;
+  /**
+   * Every change of the branch the pull request targets, in the order the
+   * host gave. `null` in the open mode, where the host is not asked for
+   * them: no condition reads them there.
+   */
+  targetChanges: Fact<TimedTargetChange[]> | null;
 }
 
 const MISSING = { ok: false } as const;
@@ -226,6 +239,22 @@ function refUpdatesOf(value: unknown): Fact<TimedRefUpdate[]> {
   return { ok: true, value: out };
 }
 
+function targetChangesOf(value: unknown): Fact<TimedTargetChange[]> {
+  if (!Array.isArray(value)) return MISSING;
+  const out: TimedTargetChange[] = [];
+  // One entry that is not a change with a time voids the list: left out, it
+  // could be the change that follows a review.
+  for (const entry of value) {
+    if (!isRecord(entry)) return MISSING;
+    const at = own(entry, "at");
+    if (typeof at !== "string") return MISSING;
+    const instant = instantOf(at);
+    if (instant === null) return MISSING;
+    out.push({ at, instant });
+  }
+  return { ok: true, value: out };
+}
+
 async function ask<T>(
   call: () => Promise<unknown>,
   // eslint-disable-next-line no-unused-vars
@@ -248,7 +277,8 @@ async function ask<T>(
 /**
  * Reads every fact the approval check uses, one call after the other in a
  * fixed order. `ciRunStatus` is not called: no condition reads it. The
- * updates of the target branch are asked for once, last, and in the merged
+ * updates of the target branch and the changes of the target of the pull
+ * request are asked for once each, last and in that order, and in the merged
  * mode only.
  */
 export async function readHostFacts(
@@ -269,5 +299,16 @@ export async function readHostFacts(
     mode === "merged"
       ? await ask(() => host.targetRefUpdates(), refUpdatesOf)
       : null;
-  return { pullRequest, reviews, enforcement, configCommit, targetRefUpdates };
+  const targetChanges =
+    mode === "merged"
+      ? await ask(() => host.targetChanges(), targetChangesOf)
+      : null;
+  return {
+    pullRequest,
+    reviews,
+    enforcement,
+    configCommit,
+    targetRefUpdates,
+    targetChanges,
+  };
 }

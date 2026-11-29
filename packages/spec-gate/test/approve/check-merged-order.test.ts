@@ -975,6 +975,7 @@ describe("the host is asked for the record after the merge only", () => {
         "reviewEnforcement .spec-gate/",
         "lastConfigCommit",
         "targetRefUpdates",
+        "targetChanges",
       ]);
     },
   );

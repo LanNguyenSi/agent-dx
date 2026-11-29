@@ -29,6 +29,7 @@ import {
   type HostPullRequest,
   type HostRefUpdate,
   type HostReview,
+  type HostTargetChange,
   type RefUpdateKind,
   type ReviewPath,
   type ReviewState,
@@ -88,6 +89,15 @@ const REPOSITORY_ID_PATH_RE = /^\/repositories\/[1-9][0-9]*$/;
 const CURSOR_RE = /^[A-Za-z0-9_=-]+$/;
 /** One parameter of a `Link` entry: its name and its value, quoted or bare. */
 const LINK_PARAM_RE = /;\s*([A-Za-z*]+)\s*=\s*(?:"([^"]*)"|([^",;\s]+))/g;
+/**
+ * The kinds of event that change the branch a pull request targets, as the
+ * host names them: a change an account made, and a change the host made
+ * itself (as after the branch below a stacked pull request went away).
+ */
+const TARGET_CHANGE_EVENTS: readonly string[] = [
+  "base_ref_changed",
+  "automatic_base_change_succeeded",
+];
 
 /** What a request gave: a parsed body for 200, else one of the statuses asked for. */
 type Answer =
@@ -908,6 +918,34 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
         updates.push({ before, after, at, kind: kind as RefUpdateKind });
       }
       return updates;
+    },
+
+    async targetChanges(): Promise<HostTargetChange[]> {
+      // A pull request is an issue of the same number, and the events of
+      // that issue are the host's record of what happened to it. The list
+      // is read to its end or not at all: past the page cap it throws.
+      const path = `${repoPath}/issues/${pullNumber}/events`;
+      const events = await list(path);
+      if (!events.ok) throw failure(path, events.status);
+      const changes: HostTargetChange[] = [];
+      // An event that cannot be read is never dropped, whatever kind it
+      // names: it could be the change of the target that follows a review.
+      for (const event of events.items) {
+        if (!isRecord(event)) {
+          throw failure(path, 200, "an event is no object");
+        }
+        const kind = event.event;
+        const created = event.created_at;
+        if (typeof kind !== "string") {
+          throw failure(path, 200, "an event has no kind");
+        }
+        if (typeof created !== "string" || instantOf(created) === null) {
+          throw failure(path, 200, "an event has no time");
+        }
+        if (!TARGET_CHANGE_EVENTS.includes(kind)) continue;
+        changes.push({ at: created });
+      }
+      return changes;
     },
   };
 }

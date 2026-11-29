@@ -20,6 +20,7 @@ import type {
   HostAdapter,
   HostRefUpdate,
   HostReview,
+  HostTargetChange,
   RefUpdateKind,
   ReviewState,
 } from "../../src/host/index.js";
@@ -705,6 +706,14 @@ export function moved(
 }
 
 /**
+ * A change of the target of the pull request the host recorded at `time`
+ * (`HH:MM` or `HH:MM:SS`) of the day of `review`.
+ */
+export function retargeted(time: string): HostTargetChange {
+  return { at: `2024-05-01T${time.length === 5 ? `${time}:00` : time}Z` };
+}
+
+/**
  * The same update with its time as a number, as `readHostFacts` reports the
  * record to the merged mode.
  */
@@ -775,6 +784,8 @@ export interface HostSays {
   configCommit?: unknown;
   /** The updates of the target branch, the newest first. */
   targetRefUpdates?: unknown;
+  /** The changes of the branch the pull request targets. */
+  targetChanges?: unknown;
 }
 
 export type FakeHost = HostAdapter & { calls: string[] };
@@ -785,9 +796,9 @@ const give = (value: unknown): unknown =>
 /**
  * A host for `s` on which everything holds unless `says` changes it: a pull
  * request by `dev` from the head to the default branch, one approval by
- * `alice` on the head, both paths enforced, and a target branch that was
+ * `alice` on the head, both paths enforced, a target branch that was
  * created at `c1` an hour before the reviews and has no later update on
- * record.
+ * record, and a target that never changed.
  */
 export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
   const calls: string[] = [];
@@ -804,6 +815,7 @@ export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
     targetRefUpdates: has("targetRefUpdates")
       ? says.targetRefUpdates
       : [moved(NO_COMMIT, s.c1, "09:00", "branch_creation")],
+    targetChanges: has("targetChanges") ? says.targetChanges : [],
   };
   return {
     calls,
@@ -835,6 +847,10 @@ export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
     targetRefUpdates: async () => {
       calls.push("targetRefUpdates");
       return give(facts.targetRefUpdates) as never;
+    },
+    targetChanges: async () => {
+      calls.push("targetChanges");
+      return give(facts.targetChanges) as never;
     },
   };
 }

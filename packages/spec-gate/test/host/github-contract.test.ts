@@ -18,6 +18,8 @@ import {
 } from "../approve/helpers.js";
 import {
   activityJson,
+  eventJson,
+  EVENTS_PATH,
   expectClean,
   hostAt,
   P,
@@ -38,7 +40,8 @@ let stub: Stub;
 let S: Scenario;
 
 beforeAll(async () => {
-  stub = await Stub.start();
+  // No answer but the ones a test sets: the events of the pull request too.
+  stub = (await Stub.start()).strict();
   S = keep(await build());
 }, 60_000);
 afterAll(async () => {
@@ -111,8 +114,10 @@ describe("checkApproval on the GitHub adapter", { timeout: 60_000 }, () => {
     expect(stub.hitsOf(PULL_PATH)).toHaveLength(1);
     expect(stub.hitsOf(RULES_PATH)).toHaveLength(1);
     expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
-    // The record of the target branch is not asked for before the merge.
+    // The record of the target branch is not asked for before the merge,
+    // and neither are the events of the pull request.
     expect(stub.hitsOf(`${P}/activity`)).toEqual([]);
+    expect(stub.hitsOf(EVENTS_PATH)).toEqual([]);
   });
 
   it("not approved: a request for changes on a later page takes the approval away", async () => {
@@ -189,6 +194,8 @@ describe(
      * The host for the merged pull request: an approval by `alice` on its
      * head at `minute` past 10, and the record of `main`: created at the
      * proposed spec at 09:00, moved to the draft at 10:20, merged at 10:40.
+     * The events of the pull request hold no change of its target: it was
+     * labeled at 09:50, and merged and closed at 10:40.
      */
     function serve(minute: number): void {
       stub.reset();
@@ -236,6 +243,13 @@ describe(
           activityJson(sha("0"), M.held, "09:00:00", "branch_creation"),
         ],
       });
+      stub.on(EVENTS_PATH, {
+        json: [
+          eventJson("labeled", "09:50:00"),
+          eventJson("merged", "10:40:01"),
+          eventJson("closed", "10:40:01"),
+        ],
+      });
     }
 
     async function checkMerged(): Promise<ApproveReport> {
@@ -259,8 +273,99 @@ describe(
       expect(stub.hitsOf(ACTIVITY).map((hit) => hit.url)).toEqual([
         `${ACTIVITY}?ref=refs%2Fheads%2Fmain&per_page=100`,
       ]);
-      expect(stub.hits.at(-1)!.path).toBe(ACTIVITY);
+      // Then the events of the pull request, once, every page of them.
+      expect(stub.hitsOf(EVENTS_PATH).map((hit) => hit.url)).toEqual([
+        `${EVENTS_PATH}?per_page=100&page=1`,
+      ]);
+      expect(stub.hits.at(-2)!.path).toBe(ACTIVITY);
+      expect(stub.hits.at(-1)!.path).toBe(EVENTS_PATH);
       expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
+    });
+
+    it("approved: the target was changed before the review, by the events the adapter reads", async () => {
+      serve(25);
+      stub.on(EVENTS_PATH, {
+        json: [
+          eventJson("base_ref_changed", "09:55:00"),
+          eventJson("merged", "10:40:01"),
+        ],
+      });
+      const report = await checkMerged();
+      expect(codes(report)).toEqual(Array(8).fill("ok"));
+      expect(report.approved).toBe(true);
+    });
+
+    it.each(["base_ref_changed", "automatic_base_change_succeeded"])(
+      "not approved: the same merge and the same review, and the events hold a %s after the review",
+      async (kind) => {
+        serve(25);
+        stub.on(EVENTS_PATH, {
+          json: [
+            eventJson("labeled", "09:50:00"),
+            eventJson(kind, "10:30:00"),
+            eventJson("merged", "10:40:01"),
+          ],
+        });
+        const report = await checkMerged();
+        for (const condition of [1, 2, 3] as const) {
+          expect(cond(report, condition)).toMatchObject({
+            ok: false,
+            code: "approved-before-retarget",
+          });
+        }
+        expect(cond(report, 1).message).toContain(
+          `the approval of the commit ${M.head} by alice does not count: the host records a change of the branch the pull request targets at 2024-05-01T10:30:00Z, after the review was submitted`,
+        );
+        expect(failingConditions(report)).toEqual([1, 2, 3]);
+        expect(report.approved).toBe(false);
+      },
+    );
+
+    it("not approved: a change of the target on the second page of the events", async () => {
+      serve(25);
+      const page = (n: number) => `${EVENTS_PATH}?per_page=100&page=${n}`;
+      stub.on(page(1), {
+        json: [eventJson("labeled", "09:50:00")],
+        headers: { link: `<${stub.url}${page(2)}>; rel="next"` },
+      });
+      stub.on(page(2), { json: [eventJson("base_ref_changed", "10:30:00")] });
+      const report = await checkMerged();
+      expect(cond(report, 1).code).toBe("approved-before-retarget");
+      expect(report.approved).toBe(false);
+    });
+
+    it("not approved: a token that may not read the events, and nothing the host said reaches the report", async () => {
+      serve(25);
+      stub.on(EVENTS_PATH, {
+        status: 403,
+        json: { message: "Resource not accessible by integration: boom" },
+      });
+      const report = await checkMerged();
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "review-order-unknown",
+        });
+      }
+      expect(cond(report, 1).message).toContain(
+        "the host adapter did not report the changes of the target of the pull request",
+      );
+      expect(failingConditions(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+      expect(JSON.stringify(report)).not.toContain("boom");
+    });
+
+    it("not approved: events the adapter cannot type, here one without a time", async () => {
+      serve(25);
+      stub.on(EVENTS_PATH, {
+        json: [
+          eventJson("labeled", "09:50:00"),
+          eventJson("merged", "", { created_at: null }),
+        ],
+      });
+      const report = await checkMerged();
+      expect(cond(report, 1).code).toBe("review-order-unknown");
+      expect(report.approved).toBe(false);
     });
 
     it("not approved: the same merge, the review submitted while the default branch still held the proposed spec", async () => {

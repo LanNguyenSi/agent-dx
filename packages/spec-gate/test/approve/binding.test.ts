@@ -11,8 +11,10 @@ import {
   type SpecStanding,
 } from "../../src/approve/index.js";
 import {
+  REVIEW_ORDERS,
   REVIEW_ORDER_MARGIN_SECONDS,
   TARGET_UNKNOWN,
+  orderToReview,
   targetAt,
   type RecordedUpdate,
   type TargetAt,
@@ -296,5 +298,74 @@ describe("targetAt", () => {
       "not-covered",
       "gap",
     ]);
+  });
+});
+
+describe("orderToReview", () => {
+  const at = (time: string): number => Date.parse(`2024-05-01T${time}Z`);
+  /** The review of every row but the ones that name another. */
+  const REVIEW = at("10:25:00");
+
+  it("has three answers", () => {
+    expect([...REVIEW_ORDERS]).toEqual(["before", "within-margin", "after"]);
+  });
+
+  it.each([
+    ["long before the review", "09:00:00", "before"],
+    ["11 seconds before the review: past the margin", "10:24:49", "before"],
+    [
+      "the last millisecond of the eleventh second before the review",
+      "10:24:49.999",
+      "before",
+    ],
+    [
+      "10 seconds before the review: the far bound of the margin",
+      "10:24:50",
+      "within-margin",
+    ],
+    ["one second before the review", "10:24:59", "within-margin"],
+    ["in the second of the review", "10:25:00", "within-margin"],
+    [
+      "in the second of the review, later by a fraction",
+      "10:25:00.999",
+      "within-margin",
+    ],
+    ["one second after the review", "10:25:01", "after"],
+    ["long after the review", "11:00:00", "after"],
+  ] as const)("%s: %s", (_what, time, expected) => {
+    expect(orderToReview(at(time), REVIEW)).toBe(expected);
+  });
+
+  it("both times are compared to the second: a review late in its second has the same margin as one at its start", () => {
+    const late = at("10:25:00.999");
+    expect(orderToReview(at("10:24:49.999"), late)).toBe("before");
+    expect(orderToReview(at("10:24:50"), late)).toBe("within-margin");
+    expect(orderToReview(at("10:25:00"), late)).toBe("within-margin");
+    expect(orderToReview(at("10:25:01"), late)).toBe("after");
+  });
+
+  it("the margin is the one of the target branch", () => {
+    const edge = REVIEW - REVIEW_ORDER_MARGIN_SECONDS * 1000;
+    expect(orderToReview(edge, REVIEW)).toBe("within-margin");
+    expect(orderToReview(edge - 1000, REVIEW)).toBe("before");
+  });
+
+  it("before is the one answer that is given on proof alone: a time or a review that is no number is never before", () => {
+    for (const [instant, review] of [
+      [NaN, REVIEW],
+      [REVIEW, NaN],
+      [NaN, NaN],
+      [REVIEW, -Infinity],
+      [Infinity, REVIEW],
+      [-Infinity, -Infinity],
+    ] as const) {
+      expect(orderToReview(instant, review), `${instant} ${review}`).not.toBe(
+        "before",
+      );
+    }
+    // A review that is no time has no margin either: every time is after it.
+    expect(orderToReview(REVIEW, -Infinity)).toBe("after");
+    expect(orderToReview(REVIEW, NaN)).toBe("after");
+    expect(orderToReview(NaN, REVIEW)).toBe("after");
   });
 });
