@@ -3,9 +3,9 @@
 The three state verbs for `questions.json`. The file format (a `questions`
 list and an optional `answers` list, at most one answer per question,
 `recommended` only on a `divergence` question) is in
-[docs/formats.md](docs/formats.md); the lint rules that read answers
+[docs/formats.md](formats.md); the lint rules that read answers
 (`residual-open`, `dc-unanswered`, `dc-self-reported`, `question-budget`) are
-in [docs/lint.md](docs/lint.md). All three verbs read every file through the
+in [docs/lint.md](lint.md). All three verbs read every file through the
 lint's hardened reader, so a link, a non-regular file, a file over 4 MiB or
 non-UTF-8 text is refused as a named error (`input-missing`,
 `input-not-regular`, `input-too-large`, `input-not-utf8`).
@@ -35,7 +35,7 @@ does not load.
 Appends one answer to `<spec-dir>/questions.json`. It refuses, writing
 nothing, unless the spec directory is `specs/<name>`, `questions.json` loads,
 and the `spec.md` status is `draft`: an answer is recorded only while the
-spec is a draft (see the digest note in [docs/digest.md](docs/digest.md),
+spec is a draft (see the digest note in [docs/digest.md](digest.md),
 which keeps `questions.json` out of the digest). The file is replaced through
 a temporary file renamed into place, keeping an existing file's permission
 bits.
