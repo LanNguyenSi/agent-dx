@@ -15,7 +15,12 @@ in the target repository from a local file, with `base_commit` and
 `commands_ref` set to the head of the remote default branch. The file
 format is described in [docs/formats.md](docs/formats.md). Each git call
 times out after 15 seconds; `--git-timeout <seconds>` or
-`SPEC_GATE_GIT_TIMEOUT` changes that.
+`SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also
+carries the greenfield draft spec `specs/<old-id>/` of the same repository
+over to the new spec ID once the command set it needs has merged: a fresh
+`source/` with the new refs, the translation files copied, and in `spec.md`
+only the `id`, `base_commit` and `commands_ref` lines changed (see
+[docs/formats.md](docs/formats.md#carrying-a-greenfield-spec-over)).
 
 `spec-gate triage <spec-dir>` derives the triage class from
 `<spec-dir>/triage.json`, writes `class` and `rule_version` back through a

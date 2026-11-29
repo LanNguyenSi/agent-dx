@@ -102,6 +102,12 @@ intake
     "--check",
     "compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2 on an error; writes nothing and does not fetch",
   )
+  .addOption(
+    new Option(
+      "--carry-from <spec-id>",
+      "carry the greenfield draft spec specs/<spec-id>/ of the same repository over: copies spec.md (new id, base_commit and commands_ref only), testplan.yaml, bindings.yaml, questions.json and triage.json; the file must be the old source",
+    ).conflicts("check"),
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
@@ -117,10 +123,12 @@ intake
         raw: boolean;
         check: boolean;
         gitTimeout?: string;
+        carryFrom?: string;
       },
     ) => {
       try {
         const run = await intakeFile({
+          carryFrom: opts.carryFrom,
           gitTimeout: opts.gitTimeout,
           sourcePath: filePath,
           id: opts.id,

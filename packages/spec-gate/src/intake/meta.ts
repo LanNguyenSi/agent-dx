@@ -33,6 +33,11 @@ export interface SourceMeta {
   lines: SourceLineRef[];
   base_commit: string;
   commands_ref: string;
+  /**
+   * The spec ID a carry-over took the translation from; the last key, and
+   * only present on a carry-over (`intake file --carry-from`).
+   */
+  carried_from?: string;
 }
 
 /** Key order as listed in `docs/formats.md`, 2-space JSON, trailing newline. */
