@@ -4,9 +4,9 @@
 test plan before implementation starts. The package is young: the CLI
 answers `--help` and `--version` and runs the `intake file`, `triage`,
 `digest`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`, `export`,
-`questions`, `answer`, `status`, `approve-check`, `closure` and `init` verbs
-described below, and further capabilities land as subcommands on top of this
-entry point as they are built.
+`questions`, `answer`, `status`, `approve-check`, `closure`, `drift` and `init`
+verbs described below, and further capabilities land as subcommands on top of
+this entry point as they are built.
 
 ## Commands
 
@@ -15,7 +15,12 @@ in the target repository from a local file, with `base_commit` and
 `commands_ref` set to the head of the remote default branch. The file
 format is described in [docs/formats.md](docs/formats.md). Each git call
 times out after 15 seconds; `--git-timeout <seconds>` or
-`SPEC_GATE_GIT_TIMEOUT` changes that.
+`SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also
+carries the greenfield draft spec `specs/<old-id>/` of the same repository
+over to the new spec ID once the command set it needs has merged: a fresh
+`source/` with the new refs, the translation files copied, and in `spec.md`
+only the `id`, `base_commit` and `commands_ref` lines changed (see
+[docs/formats.md](docs/formats.md#carrying-a-greenfield-spec-over)).
 
 `spec-gate triage <spec-dir>` derives the triage class from
 `<spec-dir>/triage.json`, writes `class` and `rule_version` back through a
@@ -44,10 +49,14 @@ warning in `acks.yaml`. The rules, the report, profiles and exit codes are
 described in [docs/lint.md](docs/lint.md); the code lives in `src/lint/`.
 
 `spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base
-<commit>]` runs the final lint with those git inputs (resolved as for `lint`) and, when it is clean,
-sets the frontmatter `status` to `proposed` and creates `bindings.log` with the
-commit it ran at; it exits 0 when written, 1 when the final lint has findings
-and 2 on any refusal. `spec-gate bind <spec-dir> <tp-id> --status
+<commit>]` first refuses unless `spec.md`, `bindings.yaml`, `testplan.yaml`
+and, when present, `review/coldread.md`, `triage.json`, `questions.json`,
+`source/meta.json`, `acks.yaml` and the files of `evidence/` are the committed
+files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too).
+Only then does it run the final lint with those git inputs (resolved as for
+`lint`) and, when it is clean, set the frontmatter `status` to `proposed` and
+create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
+lint has findings and 2 on any refusal. `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
 [--notes <text>]` changes one binding of a proposed spec, appending the full
 new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
@@ -123,9 +132,10 @@ directory. An envelope counts only when its phase is `closure`, its commit
 lies on `start..head`, its work tree was clean and its digest and selector
 match the row's command and binding. It exits 0 when no row is `failed` or
 `unproven`, 1 when one is, and 2 on a usage error or a refusal (a start commit
-that is not after the merged spec commit or not on the default branch, a head
-that is not after the start, a merged spec that is not proposed, a command set
-that cannot be read, an evidence or bindings file that does not load). It is
+that is not the merged spec commit or a descendant of it, or not an ancestor of
+(or equal to) the `--default-ref` commit, a head that is not the start or a
+descendant of it, a merged spec that is not proposed, a command set that cannot
+be read, an evidence or bindings file that does not load). It is
 read-only, and offline unless `--github-repo <owner/name>` asks for the host:
 with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
@@ -133,6 +143,22 @@ that GitHub repository (the token from `GITHUB_TOKEN`, as for
 for the run; no host answer changes a row's state. The squash rule is not
 applied. It is described in
 [docs/closure.md](docs/closure.md); the code lives in `src/closure/`.
+
+`spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>`
+prints one JSON report line (`spec-gate-drift/1`) listing every path that
+changed between a merged proposed spec's `base_commit` and `--to` that a
+binding `file` or `fixtures` entry or a Non-goal `paths` entry covers, with
+the Non-goal IDs of each hit and the Non-goal IDs that name no paths listed
+under `review_only`. It reads the spec, test plan and bindings from the
+`--default-ref` tree through the export merged check and measures the changes
+with one `git diff-tree` of `base_commit` with `--to`, both sides of a rename
+included. It fails closed: `--to` must be `base_commit` or a descendant of it
+on the default branch, `base_commit` an ancestor of the default commit, and a
+Non-goal path it cannot judge is a refusal, never a silent "no drift". It
+exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. It is
+read-only and offline, and `discovery.md` (free text, no path grammar) is never
+matched. It is described in [docs/drift.md](docs/drift.md); the code lives in
+`src/drift/`.
 
 `spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]`
 installs the skill and the three role files of the package for Claude Code,

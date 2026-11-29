@@ -163,6 +163,80 @@ export function regularBlobBytes(
   return found === "not-regular" ? null : found;
 }
 
+/** What the tree of a commit holds at one path that is meant to be a directory. */
+export type TreeDir =
+  | { kind: "absent" }
+  | { kind: "not-directory" }
+  | { kind: "directory"; entries: { name: string; regular: boolean }[] };
+
+/**
+ * The entries directly inside the directory `repoPath` of the tree of
+ * `commit`, read from the object database with `ls-tree` (one level, never
+ * the work tree): `regular` is true for a file of mode 100644 or 100755 and
+ * false for a link, a submodule or a directory. A path with no entry is
+ * `absent`, one that is not a tree is `not-directory`.
+ */
+export function dirEntriesAt(
+  repo: string,
+  commit: string,
+  repoPath: string,
+): TreeDir {
+  if (!COMMIT_RE.test(commit)) {
+    throw new LintGitError(
+      "not-a-commit",
+      "a value is not a full commit id (40 or 64 lower-case hex digits)",
+    );
+  }
+  if (!isRepoPath(repoPath)) {
+    throw new LintGitError("path-invalid", "a repository path is not valid");
+  }
+  const unreadable = () =>
+    new LintGitError(
+      "object-unreadable",
+      "the tree of a commit could not be read",
+    );
+  const own = runGit(repo, [
+    "ls-tree",
+    "-z",
+    "--full-tree",
+    "--end-of-options",
+    commit,
+    "--",
+    repoPath,
+  ]);
+  if (own.status !== 0) throw unreadable();
+  const self = own.stdout
+    .toString("utf8")
+    .split("\0")
+    .filter((entry) => entry.split("\t")[1] === repoPath);
+  if (self.length === 0) return { kind: "absent" };
+  if (self.length !== 1) throw unreadable();
+  if (!self[0]!.startsWith("040000 tree ")) return { kind: "not-directory" };
+  const listing = runGit(repo, [
+    "ls-tree",
+    "-z",
+    "--full-tree",
+    "--end-of-options",
+    commit,
+    "--",
+    `${repoPath}/`,
+  ]);
+  if (listing.status !== 0) throw unreadable();
+  const entries: { name: string; regular: boolean }[] = [];
+  for (const entry of listing.stdout.toString("utf8").split("\0")) {
+    if (entry === "") continue;
+    const m = /^([0-7]{6}) ([a-z]+) [0-9a-f]+\t(.+)$/s.exec(entry);
+    if (m === null || !m[3]!.startsWith(`${repoPath}/`)) throw unreadable();
+    const name = m[3]!.slice(repoPath.length + 1);
+    if (name === "" || name.includes("/")) throw unreadable();
+    entries.push({
+      name,
+      regular: m[2] === "blob" && FILE_MODES.has(m[1]!),
+    });
+  }
+  return { kind: "directory", entries };
+}
+
 /**
  * The directories directly inside the top-level `specs/` in the tree of
  * `commit`, as repository paths, read from the object database. One level is

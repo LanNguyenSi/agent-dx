@@ -134,8 +134,9 @@ The light profile has no cold read: skip to the final lint of item 5.
 
 `spec-gate propose <spec-dir> --repo <repo> --default-ref <default-ref>` runs
 the final lint again and, when it is clean, sets `status: proposed` and
-creates `bindings.log`. Commit `spec.md`, `bindings.log` and (on the full profile) the cold read
-together; the commit, the push, the pull request, the review and the merge
+creates `bindings.log`. Commit `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json`, `questions.json`, `source/meta.json`, `acks.yaml`, `evidence/` and (on the full
+profile) the cold read before `propose`, which refuses a judged file that differs from `HEAD` or that `HEAD` holds and the work tree lacks; then commit
+the proposed `spec.md` and `bindings.log`. The commit, the push, the pull request, the review and the merge
 are host actions under the host's confirmation rules. For the pull request,
 `spec-gate repo-check --repo <repo> --default-ref <default-ref>` checks the
 whole repository and
@@ -150,7 +151,11 @@ checks the merged spec. A binding changes after `proposed` only through
 With the spec merged unchanged, `spec-gate export <spec-dir> --format ow --repo <repo> --default-ref <default-ref>`
 prints the briefing for the agent that slices the work, and
 `spec-gate export <spec-dir> --check <slicer-return.yaml>` checks that the
-slicer's return names every acceptance criterion and test-plan row. When the
+slicer's return names every acceptance criterion and test-plan row. Before the
+implementation starts,
+`spec-gate drift <spec-dir> --repo <repo> --default-ref <default-ref> --to <commit>`
+lists the paths changed since `base_commit` that a binding or a non-goal
+covers; a non-goal hit is a reason to stop and ask. When the
 implementation work is done and its evidence is in the spec directory,
 `spec-gate closure <spec-dir> --repo <repo> --default-ref <default-ref> --start <commit>`
 says per test-plan row whether the evidence proves it.
