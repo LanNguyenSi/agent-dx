@@ -836,8 +836,8 @@ An ack matches a warning by `(rule, id)`. A matched warning moves from
 warning does not fail `--strict`.
 
 - An ack for an error rule, an unknown rule, a warning that cannot be
-  acknowledged (`ack-unused`), or a repeat of an earlier `(rule, id)` is an
-  `ack-invalid` error. It acknowledges nothing.
+  acknowledged, or a repeat of an earlier `(rule, id)` is an `ack-invalid`
+  error. It acknowledges nothing.
 - A valid ack that matches no current warning is an `ack-unused` warning, but
   only when its rule was evaluated in this run. An ack for a rule listed in
   `skipped` (inactive profile, closed gate, a missing or failed input, no
