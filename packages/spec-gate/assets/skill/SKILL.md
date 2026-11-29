@@ -151,7 +151,11 @@ checks the merged spec. A binding changes after `proposed` only through
 With the spec merged unchanged, `spec-gate export <spec-dir> --format ow --repo <repo> --default-ref <default-ref>`
 prints the briefing for the agent that slices the work, and
 `spec-gate export <spec-dir> --check <slicer-return.yaml>` checks that the
-slicer's return names every acceptance criterion and test-plan row. When the
+slicer's return names every acceptance criterion and test-plan row. Before the
+implementation starts,
+`spec-gate drift <spec-dir> --repo <repo> --default-ref <default-ref> --to <commit>`
+lists the paths changed since `base_commit` that a binding or a non-goal
+covers; a non-goal hit is a reason to stop and ask. When the
 implementation work is done and its evidence is in the spec directory,
 `spec-gate closure <spec-dir> --repo <repo> --default-ref <default-ref> --start <commit>`
 says per test-plan row whether the evidence proves it.
