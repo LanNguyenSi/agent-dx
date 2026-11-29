@@ -7,10 +7,11 @@ description: "Turn a ticket or intent into a checked, reviewable spec and test p
 
 This skill runs the spec pipeline of the `spec-gate` CLI. The CLI does the
 checks and the state changes; three roles do the reading and writing that
-need judgement: the discoverer, the translator and the cold-reader. Their
-role files are the `discoverer`, `translator` and `cold-reader` agents; what
-each one does, owns and returns is described in the package's
-`docs/roles.md`.
+need judgement: the discoverer, the translator and the cold-reader.
+`spec-gate init` installs this skill and the three role files. The roles are
+installed as the agents `spec-gate-discoverer`, `spec-gate-translator` and
+`spec-gate-cold-reader`; spawn them by those names. What each one does, owns
+and returns is described in the package's `docs/roles.md`.
 
 The main agent is the one that follows this skill. It runs every verb, hands
 each judgement step to its role, and writes the one file no role writes.

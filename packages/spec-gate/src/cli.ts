@@ -12,6 +12,7 @@ import {
   describeDigestError,
 } from "./canonical/index.js";
 import { IntakeError } from "./intake/index.js";
+import { runInit } from "./init/index.js";
 import { ACKS_FILE, lintSpecDir, writeAck } from "./lint/index.js";
 import { repoCheck } from "./repo/index.js";
 import {
@@ -743,6 +744,53 @@ program
     },
   );
 
+// `init` exits 0 when every file is written or already as it should be, 1 when
+// a file differs and --force was not given, and 2 for a usage error or a
+// refusal (a link, a path outside the target, an unknown harness), with
+// nothing written in the cases that are known before the first write.
+program
+  .command("init")
+  .description(
+    "install the spec-gate skill and its three role files for Claude Code, Codex and opencode, " +
+      "and print one JSON report line (spec-gate-init/1); writes only new or unedited files, " +
+      "refuses a link and a path outside the target directory (a directory replaced by a link after its last check is followed; " +
+      "the run then ends with write_failed for that file when the link is still in place at its check); exits 0 when done, 1 when a file differs " +
+      "and --force was not given, 2 on a usage error or refusal",
+  )
+  .option(
+    "-H, --harness <list>",
+    "all, or a comma separated list of claude, codex and opencode",
+    "claude",
+  )
+  .option(
+    "-t, --target-dir <dir>",
+    "the existing directory the files are installed under (default: the working directory)",
+  )
+  .option("--force", "replace a file whose content differs")
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action(
+    (options: { harness: string; targetDir?: string; force?: boolean }) => {
+      const result = runInit({
+        harness: options.harness,
+        ...(options.targetDir !== undefined
+          ? { targetDir: options.targetDir }
+          : {}),
+        ...(options.force === true ? { force: true } : {}),
+      });
+      if (!result.ok) {
+        process.stderr.write(
+          `spec-gate: init: ${result.code}: ${result.message}\n`,
+        );
+        process.exitCode = 2;
+        return;
+      }
+      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.exitCode = result.report.ok ? 0 : 1;
+    },
+  );
+
 // `approve-check` exits 0 only for a report that says approved, 1 for a
 // report that does not, and 2 for a usage error, a refusal or an exception.
 // The token is read from the environment and has no option. An option the
@@ -833,8 +881,8 @@ try {
   await program.parseAsync();
 } catch (err) {
   // Only `intake file`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`,
-  // `export`, `questions`, `answer`, `status`, `approve-check` and `closure`
-  // have exitOverride, so every CommanderError comes from one of them: help and
+  // `export`, `questions`, `answer`, `status`, `approve-check`, `closure` and
+  // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.
   if (err instanceof CommanderError) {

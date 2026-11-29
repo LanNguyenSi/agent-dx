@@ -1,10 +1,11 @@
 # Skill and roles
 
 The package ships a skill and three role files under `assets/`. They are
-instruction text for an agent that drives the pipeline; no code of this
-package reads them at run time, and a structural test
-(`test/assets/roles.test.ts`) pins what they claim against the CLI and the
-format pages.
+instruction text for an agent that drives the pipeline. No check reads them;
+`spec-gate init` installs them (see [init.md](init.md)), the roles as
+`spec-gate-discoverer`, `spec-gate-translator` and `spec-gate-cold-reader`, and
+a structural test (`test/assets/roles.test.ts`) pins what they claim against
+the CLI and the format pages.
 
 | File | What it is |
 |---|---|
