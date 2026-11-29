@@ -114,6 +114,21 @@ describe("the interrupt_reason vocabulary", () => {
       "a spec that contradicts its acceptance, is unsolvable, or leaves too many open questions is not edited",
     );
   });
+
+  it("carries the definition-site field as its own full line, not a prefix", () => {
+    const match = specHandover.match(/^interrupt_reason: .+$/m);
+    expect(match, "interrupt_reason field not found").toBeTruthy();
+    expect((match as RegExpMatchArray)[0]).toBe(INTERRUPT_FIELD);
+  });
+
+  it("binds the field to a blocked status in both contract copies", () => {
+    expect(unwrap(implementerMd)).toContain(
+      "set only with `status: blocked` in a spec-bound run",
+    );
+    expect(unwrap(contractsMd)).toContain(
+      "is set only together with `status: blocked` in a spec-bound run",
+    );
+  });
 });
 
 /**
@@ -124,11 +139,21 @@ describe("the interrupt_reason vocabulary", () => {
 describe("the reviewer's spec-check duty", () => {
   const reviewerMd = unwrap(readAsset("agents/reviewer.md"));
 
-  it("names the final lint and the digest at the head, with the marker's digest as the standard", () => {
+  it("names the final lint and the digest as one check at the head", () => {
     expect(reviewerMd).toContain("spec-bound run");
-    expect(reviewerMd).toContain("final lint");
-    expect(reviewerMd).toContain("digest");
-    expect(reviewerMd).toContain("other than the marker's, is a finding");
+    expect(reviewerMd).toContain(
+      "run the spec tool's final lint and its digest at the head",
+    );
+  });
+
+  it("makes a final-lint error or a foreign digest a high finding", () => {
+    expect(reviewerMd).toContain(
+      "a final-lint error at the head, or a digest other than the marker's, is a high finding that blocks acceptance, waivable only with the recorded rationale the review gate requires for a high",
+    );
+  });
+
+  it("names the spec-gate default-ref placeholder as the target-branch ref", () => {
+    expect(reviewerMd).toContain("--default-ref <target-branch-ref>");
   });
 
   it("requires the red-first red run to fail for the stated reason beyond fail_match", () => {
@@ -137,7 +162,52 @@ describe("the reviewer's spec-check duty", () => {
 
   it("makes a spec check that could not run a high finding, never a pass", () => {
     expect(reviewerMd).toContain(
-      "A spec check that could not run is a high finding",
+      'A spec check that could not run is a high finding (named "spec check not run"), never a pass.',
+    );
+  });
+});
+
+/**
+ * The definition site repeats the reviewer's severity rule, explains the
+ * `--default-ref` placeholder once, keeps the interrupted run as history
+ * the spec tool supersedes, and names the orchestrator as the closure
+ * actor. Each rule is pinned as a whole clause, not a single word.
+ */
+describe("the definition site repeats the reviewer and closure rules", () => {
+  const specHandover = unwrap(readAsset("skill/references/spec-handover.md"));
+
+  it("makes a final-lint error or a foreign digest a high finding", () => {
+    expect(specHandover).toContain(
+      "A final-lint error at the head, or a digest other than the marker's, is a high finding that blocks acceptance, waivable only with the recorded rationale the review gate requires for a high.",
+    );
+  });
+
+  it("keeps the not-run rule a high finding with the high waiver path", () => {
+    expect(specHandover).toContain(
+      'is a high finding named "spec check not run": it blocks acceptance the way any high does, and the orchestrator may waive it only with the recorded rationale the review gate requires for a high',
+    );
+  });
+
+  it("explains the placeholder once, as the target branch's full ref", () => {
+    expect(specHandover).toContain("--default-ref <target-branch-ref>");
+    expect(specHandover).toContain(
+      "The `<target-branch-ref>` placeholder is the full git ref name of the target branch",
+    );
+  });
+
+  it("keeps the interrupted run as history that the spec tool supersedes", () => {
+    expect(specHandover).toContain(
+      "the interrupted run keeps its `00-goal.md` marker and its run files as the history of what was tried",
+    );
+    expect(specHandover).toContain(
+      "it is the spec tool, not the kit, that marks the old spec superseded in the new spec run",
+    );
+    expect(specHandover).toContain("an unbound run always returns `none`");
+  });
+
+  it("names the orchestrator as the closure actor recording into the handoff", () => {
+    expect(specHandover).toContain(
+      "the orchestrator runs that tool's final approval check at the head and records its output in `06-handoff.md` as recorded evidence",
     );
   });
 });
@@ -159,6 +229,8 @@ describe("the route and the definition site", () => {
   });
 
   it("the definition site blocks a malformed or duplicated marker", () => {
-    expect(unwrap(specHandover)).toContain("blocks the run");
+    expect(unwrap(specHandover)).toContain(
+      "more than one `spec` line, or a line that is neither `none` nor the bound form, blocks the run rather than being ignored",
+    );
   });
 });
