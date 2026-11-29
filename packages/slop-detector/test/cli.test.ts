@@ -609,6 +609,60 @@ describe("cli check escapes terminal control characters in text output", () => {
   });
 });
 
+// The stderr error lines of the built CLI are one sanitized line: a path
+// carrying terminal control characters (the two vectors below are the ones
+// the 0.9.0 release reproduced) reaches the terminal only as visible
+// escapes, and a newline inside the path cannot start a forged second line.
+describe("cli check stderr error lines are one sanitized line", () => {
+  const builtEntry = path.join(packageRoot, "dist", "cli.js");
+  // ESC + SGR payload, BEL, and a newline, raw on one side of the CLI and
+  // visible-escape on stderr after sanitizing plus the one-line escape.
+  const hostile = "ghost\x1b[31m\x07\nforged\nagain.md";
+  const visible = "ghost\\x1b[31m\\x07\\nforged\\nagain.md";
+
+  beforeAll(() => {
+    ensureBuilt();
+  }, 180_000);
+
+  function runBuilt(args: string[]): {
+    stdout: string;
+    stderr: string;
+    status: number | null;
+  } {
+    const r = spawnSync(process.execPath, [builtEntry, ...args], {
+      cwd: packageRoot,
+      encoding: "utf8",
+      input: "",
+    });
+    return { stdout: r.stdout, stderr: r.stderr, status: r.status };
+  }
+
+  it("a nonexistent path with ESC, BEL and a newline: one visible-escape stderr line, exit 2", () => {
+    const target = path.join(tmp, hostile);
+    const r = runBuilt(["check", target]);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe(
+      `slop-detector: Path does not exist: ${path.join(tmp, visible)}\n`,
+    );
+    expect(r.stderr.trimEnd().split("\n")).toHaveLength(1);
+    expect(r.stderr).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  });
+
+  it("a --config path with ESC, BEL and a newline: one visible-escape stderr line, exit 2", () => {
+    fs.writeFileSync(path.join(tmp, "a.md"), "plain text\n");
+    const config = path.join(tmp, hostile);
+    const r = runBuilt(["check", path.join(tmp, "a.md"), "--config", config]);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe(
+      `slop-detector: Config file not found: ${path.join(tmp, visible)}\n`,
+    );
+    expect(r.stderr.trimEnd().split("\n")).toHaveLength(1);
+    expect(r.stderr).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  });
+});
+
 // Explicit targets and symbolic links, through the built CLI with a working
 // directory under os.tmpdir(): on macOS that directory is spelled
 // /var/folders/... while the process working directory (and every real

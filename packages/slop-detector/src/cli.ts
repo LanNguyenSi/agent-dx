@@ -9,6 +9,7 @@ import { allPacks, packsByFilter } from "./packs/registry.js";
 import { renderText } from "./cli-render.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
 import { isInside, resolvesInside } from "./util/path-containment.js";
+import { sanitizeForTerminal } from "./util/terminal.js";
 import { classifyStdoutError } from "./stdout-error.js";
 import {
   noStdinContentError,
@@ -28,6 +29,16 @@ process.stdout.on("error", (err: NodeJS.ErrnoException) => {
   }
   process.exit(outcome.exitCode);
 });
+
+// One stderr error line for the catch sites below: control characters
+// become visible escapes through sanitizeForTerminal, and a literal
+// newline is escaped to `\n` as well, because a stderr error is one line
+// by contract (see the module comment above) and a path or rule message
+// must not be able to forge a second line or drive the terminal.
+function writeStderrError(prefix: string, message: string): void {
+  const oneLine = sanitizeForTerminal(message).replace(/\n/g, "\\n");
+  process.stderr.write(`${prefix}: ${oneLine}\n`);
+}
 
 const program = new Command();
 
@@ -75,7 +86,7 @@ program
       await runCheck(rawPaths, opts, command);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`slop-detector: ${msg}\n`);
+      writeStderrError("slop-detector", msg);
       process.exit(2);
     }
   });
@@ -109,9 +120,8 @@ program
   });
 
 program.parseAsync().catch((err) => {
-  process.stderr.write(
-    `slop-detector: ${err instanceof Error ? err.message : String(err)}\n`,
-  );
+  const msg = err instanceof Error ? err.message : String(err);
+  writeStderrError("slop-detector", msg);
   process.exit(2);
 });
 
