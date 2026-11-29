@@ -4,9 +4,9 @@
 test plan before implementation starts. The package is young: the CLI
 answers `--help` and `--version` and runs the `intake file`, `triage`,
 `digest`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`, `export`,
-`questions`, `answer`, `status`, `approve-check`, `closure` and `init` verbs
-described below, and further capabilities land as subcommands on top of this
-entry point as they are built.
+`questions`, `answer`, `status`, `approve-check`, `closure`, `drift` and `init`
+verbs described below, and further capabilities land as subcommands on top of
+this entry point as they are built.
 
 ## Commands
 
@@ -133,6 +133,22 @@ that GitHub repository (the token from `GITHUB_TOKEN`, as for
 for the run; no host answer changes a row's state. The squash rule is not
 applied. It is described in
 [docs/closure.md](docs/closure.md); the code lives in `src/closure/`.
+
+`spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>`
+prints one JSON report line (`spec-gate-drift/1`) listing every path that
+changed between a merged proposed spec's `base_commit` and `--to` that a
+binding `file` or `fixtures` entry or a Non-goal `paths` entry covers, with
+the Non-goal IDs of each hit and the Non-goal IDs that name no paths listed
+under `review_only`. It reads the spec, test plan and bindings from the
+`--default-ref` tree through the export merged check and measures the changes
+with one `git diff-tree` of `base_commit` with `--to`, both sides of a rename
+included. It fails closed: `--to` must be `base_commit` or a descendant of it
+on the default branch, `base_commit` an ancestor of the default commit, and a
+Non-goal path it cannot judge is a refusal, never a silent "no drift". It
+exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. It is
+read-only and offline, and `discovery.md` (free text, no path grammar) is never
+matched. It is described in [docs/drift.md](docs/drift.md); the code lives in
+`src/drift/`.
 
 `spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]`
 installs the skill and the three role files of the package for Claude Code,

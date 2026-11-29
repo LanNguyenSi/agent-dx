@@ -6,6 +6,7 @@ import { intakeFile } from "./adapters/file.js";
 import { runApproveCheck } from "./approve/index.js";
 import { maskOptionValues } from "./cli-output.js";
 import { runClosure } from "./closure/index.js";
+import { runDrift } from "./drift/index.js";
 import {
   DigestError,
   computeSpecDigest,
@@ -741,6 +742,66 @@ program
       }
       process.stdout.write(`${JSON.stringify(result.report)}\n`);
       process.exitCode = result.report.ok ? 0 : 1;
+    },
+  );
+
+// `drift` exits 0 for a report with no hit, 1 for a report with a hit, and 2
+// for a usage error, a refusal (a precondition that does not hold; no report
+// is printed then) or an unexpected exception. It reads the spec, the test
+// plan and the bindings from the --default-ref tree through the export merged
+// check, never from the work tree beyond that check's equality test, and
+// measures the changed paths with one git diff-tree of base_commit with --to.
+// Like `closure` the verb has no help option of its own and refuses an
+// argument or option it does not know without repeating it: `spec-gate help
+// drift` prints the help.
+program
+  .command("drift")
+  .description(
+    "print one JSON report line (spec-gate-drift/1) listing every path that changed between a merged proposed spec's base_commit and --to that a binding path or a Non-goal paths entry covers, read-only and offline: --repo and --default-ref as for lint with the export merged check on the spec files, --to a full commit id that is base_commit or a descendant of it on the default branch; exits 0 with no hit, 1 with a hit, 2 on a usage error or refusal",
+  )
+  .argument(
+    "<spec-dir>",
+    "the spec directory inside --repo; its spec.md, testplan.yaml and bindings.yaml are read at the --default-ref commit and must be unchanged in the work tree",
+  )
+  .requiredOption(
+    "--repo <dir>",
+    "the trusted checkout root, as for lint; never discovered",
+  )
+  .requiredOption(
+    "--default-ref <ref>",
+    "full ref name of the fetched default branch, as for lint; the spec, test plan and bindings are read there",
+  )
+  .requiredOption(
+    "--to <commit>",
+    "full commit id to report changes up to: base_commit or a descendant of it, on --default-ref",
+  )
+  .helpOption(false)
+  .allowUnknownOption()
+  .allowExcessArguments(true)
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action(
+    (
+      specDir: string,
+      options: { repo: string; defaultRef: string; to: string },
+      command: Command,
+    ) => {
+      const result = runDrift(specDir, {
+        repo: options.repo,
+        defaultRef: options.defaultRef,
+        to: options.to,
+        unknownArguments: command.args.length - 1,
+      });
+      if (!result.ok) {
+        process.stderr.write(
+          `spec-gate: drift: ${result.code}: ${result.message}\n`,
+        );
+        process.exitCode = 2;
+        return;
+      }
+      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.exitCode = result.report.hits.length > 0 ? 1 : 0;
     },
   );
 
