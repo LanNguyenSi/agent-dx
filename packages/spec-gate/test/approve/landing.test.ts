@@ -398,6 +398,30 @@ describe(
       expect(result.ok && result.landing).toMatchObject(TWO);
     });
 
+    it("the single update naming the merge commit is of kind `branch_creation` with a consistent `before`: no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "branch_creation")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
+    it("the single update naming the merge commit is of kind `branch_deletion` with a consistent `before`: no merge push, the two steps of the rule", async () => {
+      const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
+      const result = landingOf(
+        m.dir,
+        merged(m.head, m.merge),
+        m.landed,
+        MAX_MERGED_COMMITS,
+        recordOf([moved(first, m.merge, "10:40", "branch_deletion")]),
+      );
+      expect(result.ok && result.landing).toMatchObject(TWO);
+    });
+
     it("the record gives the merge push the kind `pr_merge` and a time before the reviews: the same one step, as the time is not asked", async () => {
       const first = await m.repo.sh("rev-parse", `${m.merge}^1`);
       const result = landingOf(

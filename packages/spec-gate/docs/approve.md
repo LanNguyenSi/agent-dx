@@ -1017,8 +1017,9 @@ the approver list is not detected.
 - return the updates of the target branch (`targetRefUpdates`) from the host's
   own record of them, each with the commit the branch pointed to before, the
   commit it pointed to after (the all-zero id where the branch did not
-  exist), the time the host recorded and the kind of update: the newest
-  first, and from the first entry on every update the host recorded, none
+  exist), the time the host recorded and the kind of update (`pr_merge` and
+  `merge_queue_merge` only for an update the host itself made to merge a pull
+  request or a merge-queue group, never for a push): the newest first, and from the first entry on every update the host recorded, none
   left out. The list may end before the host's record does (a host keeps the
   record for a limited time, and an adapter may stop reading at its old end),
   so its last entry need not be the first update the branch ever had, nor the
@@ -1455,7 +1456,8 @@ Named here instead of closed:
   the record of the target branch names the push of the merge, the check
   takes its `before` for the commit the branch pointed to then, and verifies
   with git only that it is a step of the first-parent chain below the merge
-  commit.
+  commit. The kind that marks that update as the push of the merge is the
+  host's word too.
 - Enforcement is the host's word: the check cannot verify a ruleset, it
   relays what the adapter reports.
 - The check reads the work tree once for the lint and compares it with the
