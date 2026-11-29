@@ -40,8 +40,8 @@ let stub: Stub;
 let S: Scenario;
 
 beforeAll(async () => {
-  // No answer but the ones a test sets: the events of the pull request too.
-  stub = (await Stub.start()).strict();
+  // The stub answers nothing but what a test sets: the events of the pull request too.
+  stub = await Stub.start();
   S = keep(await build());
 }, 60_000);
 afterAll(async () => {
@@ -328,10 +328,54 @@ describe(
         json: [eventJson("labeled", "09:50:00")],
         headers: { link: `<${stub.url}${page(2)}>; rel="next"` },
       });
-      stub.on(page(2), { json: [eventJson("base_ref_changed", "10:30:00")] });
+      stub.on(page(2), {
+        json: [
+          eventJson("base_ref_changed", "10:30:00"),
+          eventJson("merged", "10:40:01"),
+        ],
+      });
       const report = await checkMerged();
       expect(cond(report, 1).code).toBe("approved-before-retarget");
       expect(report.approved).toBe(false);
+    });
+
+    it.each([
+      ["no event at all", []],
+      [
+        "no event of the merge",
+        [eventJson("labeled", "09:50:00"), eventJson("closed", "10:40:01")],
+      ],
+      [
+        "an event whose kind only reads like the merge",
+        [eventJson("labeled", "09:50:00"), eventJson("MERGED", "10:40:01")],
+      ],
+    ])(
+      "not approved: the same merge and the same review, and the events hold %s: a list that does not reach the merge is no record",
+      async (_what, json) => {
+        serve(25);
+        stub.on(EVENTS_PATH, { json });
+        const report = await checkMerged();
+        for (const condition of [1, 2, 3] as const) {
+          expect(cond(report, condition)).toMatchObject({
+            ok: false,
+            code: "review-order-unknown",
+          });
+        }
+        expect(cond(report, 1).message).toContain(
+          "the host adapter did not report the changes of the target of the pull request",
+        );
+        expect(failingConditions(report)).toEqual([1, 2, 3]);
+        expect(report.approved).toBe(false);
+        // The list was asked for and answered: the refusal is the adapter's.
+        expect(stub.hitsOf(EVENTS_PATH)).toHaveLength(1);
+      },
+    );
+
+    it("the stub serves no events that a test did not set: without a route the adapter gets an error, not an empty list", async () => {
+      stub.reset();
+      await expect(hostAt(stub).targetChanges()).rejects.toThrow(
+        `github: GET ${EVENTS_PATH} answered 599`,
+      );
     });
 
     it("not approved: a token that may not read the events, and nothing the host said reaches the report", async () => {

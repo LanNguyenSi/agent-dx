@@ -928,6 +928,7 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
       const events = await list(path);
       if (!events.ok) throw failure(path, events.status);
       const changes: HostTargetChange[] = [];
+      let merged = false;
       // An event that cannot be read is never dropped, whatever kind it
       // names: it could be the change of the target that follows a review.
       for (const event of events.items) {
@@ -942,8 +943,16 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
         if (typeof created !== "string" || instantOf(created) === null) {
           throw failure(path, 200, "an event has no time");
         }
+        if (kind === "merged") merged = true;
         if (!TARGET_CHANGE_EVENTS.includes(kind)) continue;
         changes.push({ at: created });
+      }
+      // The list is asked for after the merge, and the host writes an event
+      // of its own when it merges a pull request. A list without that event
+      // does not reach the merge: what it lacks could hold a change of the
+      // target, so it is no record, however complete it looks.
+      if (!merged) {
+        throw failure(path, 200, "the events do not reach the merge");
       }
       return changes;
     },

@@ -2732,7 +2732,8 @@ const activity: Omit<ConjunctMutant, "table">[] = [
 
 /**
  * The changes of the target of the pull request: which list is asked for,
- * what every entry of it must be, and which entries are changes.
+ * what every entry of it must be, which entries are changes, and that the
+ * list reaches the merge.
  */
 const targetChanges: Omit<ConjunctMutant, "table">[] = [
   {
@@ -2830,6 +2831,19 @@ const targetChanges: Omit<ConjunctMutant, "table">[] = [
     id: "C-TGC-20",
     match: "TARGET_CHANGE_EVENTS.includes(kind)",
     with: "TARGET_CHANGE_EVENTS.some((name) => kind.startsWith(name))",
+  },
+  // A list without the event of the merge is no record.
+  { id: "C-TGC-21", match: "if (!merged) {", with: "if (false) {" },
+  { id: "C-TGC-22", match: "if (!merged) {", with: "if (merged) {" },
+  {
+    id: "C-TGC-23",
+    match: 'kind === "merged"',
+    with: 'kind.toLowerCase() === "merged"',
+  },
+  {
+    id: "C-TGC-24",
+    match: 'kind === "merged"',
+    with: 'kind.startsWith("merged")',
   },
 ];
 

@@ -31,9 +31,9 @@ let stub: Stub;
 let foreign: Stub;
 
 beforeAll(async () => {
-  // No answer but the ones a test sets: a request for a list nobody served fails.
-  stub = (await Stub.start()).strict();
-  foreign = (await Stub.start()).strict();
+  // A stub answers nothing but what a test sets: a request for a list nobody served fails.
+  stub = await Stub.start();
+  foreign = await Stub.start();
 });
 afterAll(async () => {
   await stub.close();
@@ -57,9 +57,19 @@ const change = (time: string): HostTargetChange => ({
   at: `2024-05-01T${time}Z`,
 });
 
+/** What follows `github: GET <path> ` when the list holds no event of the merge. */
+const UNMERGED = "answered 200 (the events do not reach the merge)";
+
 /** `count` events that change nothing about the target. */
 const fill = (count: number): Record<string, unknown>[] =>
   Array.from({ length: count }, () => eventJson("labeled", "09:00:00"));
+
+/**
+ * The event GitHub writes when it merges the pull request. The list is asked
+ * for after the merge, and one that does not hold this event is no record.
+ */
+const MERGED = "merged";
+const merged = (): Record<string, unknown> => eventJson(MERGED, "12:00:00");
 
 // eslint-disable-next-line no-unused-vars
 type Link = (root: string, other: string) => string;
@@ -84,7 +94,7 @@ interface PageOf {
 interface ChangesRow {
   /** The pages of the list, the first one first. */
   pages: PageOf[];
-  /** Answer `chain` further pages of one event each, every page but the last with a next link. */
+  /** Answer `chain` further pages of one event each, every page but the last with a next link; the event of the last one is the merge. */
   chain?: number;
   /** Other lists the stub holds, by their path: a correct adapter asks for none of them. */
   others?: Record<string, unknown>;
@@ -104,7 +114,7 @@ async function run(row: ChangesRow): Promise<void> {
     const from = pages.length;
     for (let n = 1; n <= row.chain; n += 1) {
       pages.push({
-        json: [eventJson("labeled", "09:00:00")],
+        json: [n < row.chain ? eventJson("labeled", "09:00:00") : merged()],
         ...(n < row.chain ? { link: next(from + n + 1) } : {}),
       });
     }
@@ -141,6 +151,15 @@ async function run(row: ChangesRow): Promise<void> {
   expect(foreign.hits).toEqual([]);
 }
 
+describe("the stub of this suite", () => {
+  it("serves no events that a test did not set: a request without a route is an error, never an empty list", async () => {
+    expect((await failing(hostAt(stub).targetChanges())).message).toBe(
+      `github: GET ${EVENTS_PATH} answered 599`,
+    );
+    expect(stub.hitsOf(EVENTS_PATH)).toHaveLength(1);
+  });
+});
+
 describe("targetChanges: the changes of the target of the pull request", () => {
   it("maps every event that changes the target to its time, in the order of the host, and reads nothing else of it", async () => {
     await run({
@@ -165,20 +184,24 @@ describe("targetChanges: the changes of the target of the pull request", () => {
     expect(EVENTS_PATH).toBe(`${P}/issues/${PULL}/events`);
     stub.on(PULL_PATH, { status: 500, json: { message: "not asked for" } });
     await run({
-      pages: [{ json: [eventJson(CHANGED, "10:30:00")] }],
+      pages: [{ json: [eventJson(CHANGED, "10:30:00"), merged()] }],
       expect: { changes: [change("10:30:00")] },
       asked: [1],
     });
     expect(stub.hitsOf(PULL_PATH)).toEqual([]);
   });
 
-  it("an empty list is a record: the host holds no change", async () => {
-    await run({ pages: [{ json: [] }], expect: { changes: [] }, asked: [1] });
+  it("a list of the merge alone is a record: the host holds no change", async () => {
+    await run({
+      pages: [{ json: [merged()] }],
+      expect: { changes: [] },
+      asked: [1],
+    });
   });
 
   it("a list without an event that changes the target is a record too", async () => {
     await run({
-      pages: [{ json: fill(3) }],
+      pages: [{ json: [...fill(3), merged()] }],
       expect: { changes: [] },
       asked: [1],
     });
@@ -204,7 +227,7 @@ describe("targetChanges: the changes of the target of the pull request", () => {
     "toString",
   ])("an event of the kind %j is no change of the target", async (kind) => {
     await run({
-      pages: [{ json: [eventJson(kind, "10:30:00")] }],
+      pages: [{ json: [eventJson(kind, "10:30:00"), merged()] }],
       expect: { changes: [] },
       asked: [1],
     });
@@ -225,6 +248,7 @@ describe("targetChanges: the changes of the target of the pull request", () => {
               actor: { login: CHANGED, id: 2 },
               assignee: { login: AUTOMATIC, id: 3 },
             }),
+            merged(),
           ],
         },
       ],
@@ -236,7 +260,9 @@ describe("targetChanges: the changes of the target of the pull request", () => {
   it("the time is handed on as the host wrote it: a fraction and an offset are a time", async () => {
     const written = "2024-05-01T12:30:00.250+02:00";
     await run({
-      pages: [{ json: [eventJson(CHANGED, "", { created_at: written })] }],
+      pages: [
+        { json: [eventJson(CHANGED, "", { created_at: written }), merged()] },
+      ],
       expect: { changes: [{ at: written }] },
       asked: [1],
     });
@@ -249,6 +275,7 @@ describe("targetChanges: the changes of the target of the pull request", () => {
           json: [
             { event: CHANGED, created_at: "2024-05-01T10:30:00Z" },
             eventJson(CHANGED, "10:31:00", { actor: null }),
+            { event: MERGED, created_at: "2024-05-01T12:00:00Z" },
           ],
         },
       ],
@@ -264,7 +291,7 @@ describe("targetChanges: every page of the list", () => {
       pages: [
         { json: [eventJson(CHANGED, "10:10:00")], link: next(2) },
         { json: [eventJson("labeled", "10:20:00")], link: next(3) },
-        { json: [eventJson(AUTOMATIC, "10:30:00")] },
+        { json: [eventJson(AUTOMATIC, "10:30:00"), merged()] },
       ],
       expect: { changes: [change("10:10:00"), change("10:30:00")] },
       asked: [1, 2, 3],
@@ -279,7 +306,7 @@ describe("targetChanges: every page of the list", () => {
           link: (root) =>
             `<${root}${EVENTS_PATH}?per_page=100&page=2>; rel="next"`,
         },
-        { json: [eventJson(CHANGED, "10:30:00")] },
+        { json: [eventJson(CHANGED, "10:30:00"), merged()] },
       ],
       expect: { changes: [change("10:30:00")] },
       asked: [1, 2],
@@ -290,7 +317,7 @@ describe("targetChanges: every page of the list", () => {
     await run({
       pages: [
         { json: fill(GITHUB_PAGE_SIZE) },
-        { json: [eventJson(CHANGED, "10:30:00")] },
+        { json: [eventJson(CHANGED, "10:30:00"), merged()] },
       ],
       expect: { changes: [change("10:30:00")] },
       asked: [1, 2],
@@ -299,7 +326,7 @@ describe("targetChanges: every page of the list", () => {
 
   it("a page one entry short of full, without a next link, is the end", async () => {
     await run({
-      pages: [{ json: fill(GITHUB_PAGE_SIZE - 1) }],
+      pages: [{ json: [...fill(GITHUB_PAGE_SIZE - 2), merged()] }],
       others: { [pageOf(2)]: [eventJson(CHANGED, "10:30:00")] },
       expect: { changes: [] },
       asked: [1],
@@ -377,6 +404,141 @@ describe("targetChanges: every page of the list", () => {
       });
     },
   );
+});
+
+describe("targetChanges: a list that does not reach the merge is no record", () => {
+  it("an empty list throws: the host has not written the merge yet, or the list is not the one of the pull request", async () => {
+    await run({
+      pages: [{ json: [] }],
+      expect: { error: UNMERGED },
+      asked: [1],
+    });
+  });
+
+  it("a list without the event of the merge throws, whether it holds a change of the target or not", async () => {
+    await run({
+      pages: [{ json: [...fill(3), eventJson("closed", "12:00:00")] }],
+      expect: { error: UNMERGED },
+      asked: [1],
+    });
+    stub.reset();
+    await run({
+      pages: [
+        {
+          json: [
+            eventJson(CHANGED, "10:30:00"),
+            eventJson("closed", "12:00:00"),
+          ],
+        },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1],
+    });
+  });
+
+  it.each([
+    "MERGED",
+    "Merged",
+    "merged ",
+    " merged",
+    "merged_again",
+    "unmerged",
+    "merge",
+    "closed",
+    "referenced",
+    "",
+    "toString",
+  ])("an event of the kind %j is not the merge", async (kind) => {
+    await run({
+      pages: [
+        {
+          json: [eventJson(CHANGED, "10:30:00"), eventJson(kind, "12:00:00")],
+        },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1],
+    });
+  });
+
+  it("the merge is read from the kind of an event alone: a label, a title or a commit that carries the word changes nothing", async () => {
+    await run({
+      pages: [
+        {
+          json: [
+            eventJson("labeled", "10:30:00", {
+              label: { name: MERGED, color: "ffffff" },
+            }),
+            eventJson("renamed", "10:31:00", {
+              rename: { from: "typo", to: MERGED },
+            }),
+            eventJson("closed", "12:00:00", {
+              merged: true,
+              state: MERGED,
+              commit_id: "merged",
+              actor: { login: MERGED, id: 2 },
+            }),
+          ],
+        },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1],
+    });
+  });
+
+  it("the merge counts wherever it stands: first, between other events, last, or on a later page than a change", async () => {
+    for (const json of [
+      [
+        merged(),
+        eventJson(CHANGED, "10:30:00"),
+        eventJson("closed", "12:00:00"),
+      ],
+      [
+        eventJson(CHANGED, "10:30:00"),
+        merged(),
+        eventJson("closed", "12:00:00"),
+      ],
+      [
+        eventJson(CHANGED, "10:30:00"),
+        eventJson("closed", "12:00:00"),
+        merged(),
+      ],
+    ]) {
+      stub.reset();
+      await run({
+        pages: [{ json }],
+        expect: { changes: [change("10:30:00")] },
+        asked: [1],
+      });
+    }
+    stub.reset();
+    await run({
+      pages: [
+        { json: [eventJson(CHANGED, "10:30:00")], link: next(2) },
+        { json: [merged()] },
+      ],
+      expect: { changes: [change("10:30:00")] },
+      asked: [1, 2],
+    });
+  });
+
+  it("the pages are read to their end before the merge is missed: a list whose last page lacks it throws after every page was asked for", async () => {
+    await run({
+      pages: [
+        { json: [eventJson("labeled", "09:50:00")], link: next(2) },
+        { json: [eventJson(CHANGED, "10:30:00")] },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1, 2],
+    });
+  });
+
+  it("an entry that cannot be typed is named before the missing merge", async () => {
+    await run({
+      pages: [{ json: [eventJson(CHANGED, "10:30:00"), { event: MERGED }] }],
+      expect: { error: "answered 200 (an event has no time)" },
+      asked: [1],
+    });
+  });
 });
 
 describe("targetChanges: a list that cannot be read is no record", () => {
@@ -582,7 +744,7 @@ const CONJUNCTS: {
     conjunct:
       "the record is the list of events of the issue, not its timeline, which leaves out a change the host made itself",
     row: {
-      pages: [{ json: [eventJson(AUTOMATIC, "10:30:00")] }],
+      pages: [{ json: [eventJson(AUTOMATIC, "10:30:00"), merged()] }],
       others: { [`${P}/issues/${PULL}/timeline`]: [] },
       expect: { changes: [change("10:30:00")] },
       asked: [1],
@@ -593,7 +755,7 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "the issue is the one with the number of the pull request",
     row: {
-      pages: [{ json: [eventJson(CHANGED, "10:30:00")] }],
+      pages: [{ json: [eventJson(CHANGED, "10:30:00"), merged()] }],
       others: { [`${P}/issues/1/events`]: [] },
       expect: { changes: [change("10:30:00")] },
       asked: [1],
@@ -622,6 +784,7 @@ const CONJUNCTS: {
             eventJson("labeled", "10:10:00"),
             eventJson("labeled", "10:20:00"),
             eventJson(CHANGED, "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -640,6 +803,7 @@ const CONJUNCTS: {
             eventJson(CHANGED, "10:10:00"),
             eventJson("labeled", "10:20:00"),
             eventJson("labeled", "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -659,6 +823,7 @@ const CONJUNCTS: {
             eventJson("labeled", "10:10:00"),
             eventJson(CHANGED, "10:20:00"),
             eventJson("labeled", "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -671,7 +836,7 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "an entry that is no object is an error, never skipped",
     row: {
-      pages: [{ json: [null, eventJson(CHANGED, "10:30:00")] }],
+      pages: [{ json: [null, eventJson(CHANGED, "10:30:00"), merged()] }],
       expect: { error: "answered 200 (an event is no object)" },
       asked: [1],
     },
@@ -686,6 +851,7 @@ const CONJUNCTS: {
           json: [
             { created_at: "2024-05-01T10:20:00Z" },
             eventJson(CHANGED, "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -704,6 +870,7 @@ const CONJUNCTS: {
           json: [
             eventJson("labeled", "10:20:00", { name: CHANGED }),
             eventJson(CHANGED, "10:30:00", { name: "labeled" }),
+            merged(),
           ],
         },
       ],
@@ -723,6 +890,7 @@ const CONJUNCTS: {
             eventJson(CHANGED, "10:30:00", {
               updated_at: "2024-05-01T08:00:00Z",
             }),
+            merged(),
           ],
         },
       ],
@@ -739,6 +907,7 @@ const CONJUNCTS: {
         {
           json: [
             eventJson(CHANGED, "", { created_at: "2024-02-31T10:30:00Z" }),
+            merged(),
           ],
         },
       ],
@@ -755,6 +924,7 @@ const CONJUNCTS: {
         {
           json: [
             eventJson(CHANGED, "", { created_at: ["2024-05-01T10:30:00Z"] }),
+            merged(),
           ],
         },
       ],
@@ -773,6 +943,7 @@ const CONJUNCTS: {
           json: [
             eventJson("labeled", "", { created_at: null }),
             eventJson(CHANGED, "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -791,6 +962,7 @@ const CONJUNCTS: {
           json: [
             eventJson("labeled", "10:20:00"),
             eventJson(CHANGED, "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -808,6 +980,7 @@ const CONJUNCTS: {
           json: [
             eventJson("head_ref_force_pushed", "10:20:00"),
             eventJson("automatic_base_change_failed", "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -826,6 +999,7 @@ const CONJUNCTS: {
           json: [
             eventJson("labeled", "10:20:00"),
             eventJson(CHANGED, "10:30:00"),
+            merged(),
           ],
         },
       ],
@@ -838,7 +1012,7 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "the kind is compared with its case",
     row: {
-      pages: [{ json: [eventJson("BASE_REF_CHANGED", "10:30:00")] }],
+      pages: [{ json: [eventJson("BASE_REF_CHANGED", "10:30:00"), merged()] }],
       expect: { changes: [] },
       asked: [1],
     },
@@ -848,7 +1022,7 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "a change of the target by an account is a change",
     row: {
-      pages: [{ json: [eventJson(CHANGED, "10:30:00")] }],
+      pages: [{ json: [eventJson(CHANGED, "10:30:00"), merged()] }],
       expect: { changes: [change("10:30:00")] },
       asked: [1],
     },
@@ -858,7 +1032,7 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "a change of the target the host made itself is a change",
     row: {
-      pages: [{ json: [eventJson(AUTOMATIC, "10:30:00")] }],
+      pages: [{ json: [eventJson(AUTOMATIC, "10:30:00"), merged()] }],
       expect: { changes: [change("10:30:00")] },
       asked: [1],
     },
@@ -868,8 +1042,72 @@ const CONJUNCTS: {
     function: "targetChanges",
     conjunct: "the kind is compared as a whole, not by how it begins",
     row: {
-      pages: [{ json: [eventJson(`${CHANGED}_again`, "10:30:00")] }],
+      pages: [{ json: [eventJson(`${CHANGED}_again`, "10:30:00"), merged()] }],
       expect: { changes: [] },
+      asked: [1],
+    },
+  },
+  {
+    id: "C-TGC-21",
+    function: "targetChanges",
+    conjunct:
+      "a list that holds no event of the merge is an error, never a record: it does not reach the merge, and a change of the target could be among what it lacks",
+    row: {
+      pages: [
+        {
+          json: [
+            eventJson("labeled", "09:50:00"),
+            eventJson(CHANGED, "10:30:00"),
+            eventJson("closed", "12:00:00"),
+          ],
+        },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1],
+    },
+  },
+  {
+    id: "C-TGC-22",
+    function: "targetChanges",
+    conjunct: "a list that holds the event of the merge is a record",
+    row: {
+      pages: [{ json: [eventJson(CHANGED, "10:30:00"), merged()] }],
+      expect: { changes: [change("10:30:00")] },
+      asked: [1],
+    },
+  },
+  {
+    id: "C-TGC-23",
+    function: "targetChanges",
+    conjunct: "the kind of the event of the merge is compared with its case",
+    row: {
+      pages: [
+        {
+          json: [
+            eventJson(CHANGED, "10:30:00"),
+            eventJson("MERGED", "12:00:00"),
+          ],
+        },
+      ],
+      expect: { error: UNMERGED },
+      asked: [1],
+    },
+  },
+  {
+    id: "C-TGC-24",
+    function: "targetChanges",
+    conjunct:
+      "the kind of the event of the merge is compared as a whole, not by how it begins",
+    row: {
+      pages: [
+        {
+          json: [
+            eventJson(CHANGED, "10:30:00"),
+            eventJson(`${MERGED}_again`, "12:00:00"),
+          ],
+        },
+      ],
+      expect: { error: UNMERGED },
       asked: [1],
     },
   },

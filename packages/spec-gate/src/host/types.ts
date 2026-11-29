@@ -198,11 +198,15 @@ export interface HostAdapter {
    * out, in any order. An empty list says that the host keeps such a
    * record and that it holds no change. An adapter that cannot say so
    * throws: a host that keeps no such record, a request that fails, a list
-   * that is longer than the adapter reads, an entry it cannot type. It
-   * never returns a shortened list, and never an empty one in place of an
-   * answer it does not have: a list that lacks one change makes an approval
-   * count that was given before it. The approval check asks for it after
-   * the merge only, and does not count an approval that a change follows.
+   * that is longer than the adapter reads, an entry it cannot type, a
+   * record that does not reach the merge of the pull request. It never
+   * returns a shortened list, and never an empty one in place of an answer
+   * it does not have: a list that lacks one change makes an approval count
+   * that was given before it. The approval check asks for it after the
+   * merge only, and does not count an approval that a change follows. So
+   * the record it gets must be one the host has written up to the merge:
+   * an adapter whose host marks the merge in that record throws when the
+   * mark is missing.
    */
   targetChanges(): Promise<HostTargetChange[]>;
 }

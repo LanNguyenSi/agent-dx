@@ -38,6 +38,8 @@ import {
 import { runBounded, type Run } from "./canonical/helpers.js";
 import {
   activityJson,
+  eventJson,
+  EVENTS_PATH,
   P,
   PROTECTION_PATH,
   PULL,
@@ -1145,6 +1147,8 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
    * by `alice` on that head, a ruleset that requires one approval, and the
    * settings merged by pull request 3 with an approval by `bob`. `merge` is
    * the merge commit the host reports; without one the pull request is open.
+   * The events of the pull request hold no change of its target, and the
+   * merge only when the host reports one.
    */
   function hostOf(s: Scenario, merge?: string): void {
     stub.reset();
@@ -1185,6 +1189,17 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     // reads: created at `c1` an hour before the review of `alice`.
     stub.on(`${P}/activity`, {
       json: [activityJson(sha("0"), s.c1, "09:00:00", "branch_creation")],
+    });
+    // The events of the pull request, which the check after the merge reads
+    // as well: labeled before the review of `alice`, and merged and closed
+    // when the host says so. The stub serves no list that is not set here.
+    stub.on(EVENTS_PATH, {
+      json: [
+        eventJson("labeled", "09:50:00"),
+        ...(merge === undefined
+          ? []
+          : [eventJson("merged", "12:00:00"), eventJson("closed", "12:00:00")]),
+      ],
     });
   }
 
@@ -1279,6 +1294,59 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     // The same pull request is approved as an open one.
     hostOf(OPEN);
     expect((await run(OPEN, [])).code).toBe(0);
+  });
+
+  it("exits 1 when the target of the pull request was changed after the approval: approved-before-retarget on conditions 1 to 3", async () => {
+    const m = BY.squash;
+    hostOf(m, m.merge);
+    // The same host, and its events hold a change of the target half an
+    // hour after the review of `alice` and before the merge.
+    stub.on(EVENTS_PATH, {
+      json: [
+        eventJson("labeled", "09:50:00"),
+        eventJson("base_ref_changed", "10:30:00"),
+        eventJson("merged", "12:00:00"),
+        eventJson("closed", "12:00:00"),
+      ],
+    });
+    const result = await run(m, ["--merged"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe("");
+    const report = JSON.parse(result.stdout) as ApproveReport;
+    expect(report.mode).toBe("merged");
+    expect(report.approved).toBe(false);
+    expect(failing(report)).toEqual([1, 2, 3]);
+    for (const condition of [1, 2, 3] as const) {
+      expect(cond(report, condition).code).toBe("approved-before-retarget");
+    }
+    expect(cond(report, 1).message).toContain("2024-05-01T10:30:00Z");
+    expect(stub.hitsOf(EVENTS_PATH)).toHaveLength(1);
+    // Without the change the same pull request is approved.
+    expect((await merged(m)).code).toBe(0);
+  });
+
+  it("exits 1 when the events of the pull request do not reach the merge: review-order-unknown on conditions 1 to 3, never a pass", async () => {
+    const m = BY.squash;
+    hostOf(m, m.merge);
+    stub.on(EVENTS_PATH, {
+      json: [eventJson("labeled", "09:50:00"), eventJson("closed", "12:00:00")],
+    });
+    const result = await run(m, ["--merged"]);
+    expect(result.code).toBe(1);
+    const report = JSON.parse(result.stdout) as ApproveReport;
+    expect(report.approved).toBe(false);
+    expect(failing(report)).toEqual([1, 2, 3]);
+    for (const condition of [1, 2, 3] as const) {
+      expect(cond(report, condition).code).toBe("review-order-unknown");
+    }
+    expect(stub.hitsOf(EVENTS_PATH)).toHaveLength(1);
+  });
+
+  it("the stub serves no events that a test did not set: a request without a route fails", async () => {
+    stub.reset();
+    const answer = await fetch(`${stub.url}${EVENTS_PATH}`);
+    expect(answer.status).toBe(599);
+    expect(stub.hitsOf(EVENTS_PATH)).toHaveLength(1);
   });
 
   it("exits 1 for a merged pull request without --merged: it is judged as an open one", async () => {

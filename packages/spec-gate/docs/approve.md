@@ -407,7 +407,7 @@ all of them:
 
 | # | After the merge, the condition asks |
 |---|---|
-| 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the target branch, the pull request as it stood when the review was submitted already brought the spec. |
+| 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec. |
 | 2 | An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`. |
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
 | 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
@@ -1083,11 +1083,14 @@ the approver list is not detected.
   reports now is no such record, and neither is anything a pull request
   says. An empty list says that the host keeps the record and that it holds
   no change. An adapter throws when it cannot say so: its host keeps no such
-  record, its request fails, the list is longer than it reads, or it reads
-  an entry it cannot type. It never returns a shortened list, and never an
+  record, its request fails, the list is longer than it reads, it reads an
+  entry it cannot type, or the record does not reach the merge of the pull
+  request. It never returns a shortened list, and never an
   empty one in place of an answer it does not have: a list that lacks one
   change makes an approval count that was given before it. The check asks
-  for the list after the merge only;
+  for the list in the merged mode only, so the record must be one the host
+  has written up to the merge: an adapter whose host marks the merge in that
+  record throws when the mark is missing;
 - throw when it cannot answer, instead of guessing, and end every call in
   bounded time: the check waits for each answer;
 - keep secrets out of what it returns. What it throws is discarded.
@@ -1205,6 +1208,15 @@ not from which branch to which. The list of events is read and not the
 timeline of the issue: per "Issue event types" the timeline does not carry
 the change GitHub makes itself.
 
+The list must reach the merge. GitHub writes an event of the kind `merged`
+when it merges a pull request, and the method throws for a list in which no
+entry has exactly that kind (`the events do not reach the merge`), after
+every page was read: an empty list, the list of a pull request that is not
+merged, and a list the host has not written to its end are no record,
+because a change of the target could be among what such a list lacks. A list
+that holds the event is taken as the record; where the event stands in the
+list is not read, and its time is compared with nothing.
+
 ### Pages
 
 A list is asked for 100 entries at a time. Per "Using pagination in the REST
@@ -1240,7 +1252,8 @@ and a next link that fails its checks are still errors.
 
 The events of the pull request are read to their end or not at all. They are
 paged by page number like the reviews, and past 30 pages the method throws:
-a list cut at either end could lack the change that follows a review. After
+a list cut at either end could lack the change that follows a review. A list
+that was read to its end and holds no `merged` event throws as well. After
 the merge no approval of such a pull request counts (`review-order-unknown`).
 
 ### Enforcement
@@ -1541,6 +1554,14 @@ Named here instead of closed:
   measured. A change the host no longer lists, or one it records under
   another kind of event than the two the adapter reads, is not seen, and an
   approval before it counts by the rule of the target branch.
+- The GitHub adapter takes the events for the record only when they hold the
+  event of the merge (`merged`); a list without it fails closed
+  (`review-order-unknown`). That GitHub lists this event was measured for
+  pull requests merged by squash only, each of which had one. For a rebase
+  merge and for a merge commit it is not measured, and neither is how long
+  after the merge the list can lag behind. Where the event is missing, no
+  approval of that pull request counts after the merge. The event shows that
+  the list reaches the merge, not that no entry before it is missing.
 - The record says that the target changed and when, not from which branch to
   which. A target that was changed away and back after a review is refused
   like every other change, and so is a change that left what the pull
@@ -1553,7 +1574,10 @@ Named here instead of closed:
   the host stamps after a review is read as after it, and that side is the
   refusal. An approval submitted within 10 seconds after a change of the
   target does not count either; as with an update, approving again once the
-  check has said so helps after a squash or rebase merge only.
+  check has said so helps after a squash or rebase merge only. A review that
+  was started before the target was changed and submitted more than 10
+  seconds after the change counts, although the reviewer may have read the
+  pull request against the earlier target.
 - A host that keeps no record of the changes of a target has an adapter that
   can only throw, and no pull request is approved there after the merge. The
   same holds for a pull request with more events than the adapter reads (30

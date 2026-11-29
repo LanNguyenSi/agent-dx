@@ -64,17 +64,6 @@ export class Stub {
 
   private readonly routes = new Map<string, Route>();
 
-  /**
-   * What a path without a route is answered with. One path has such an
-   * answer: the events of the pull request, as an empty list, which is a
-   * pull request whose target never changed. A suite written before the
-   * adapter read that list keeps the host it describes; a suite about the
-   * list sets its route, and `strict` takes this answer away.
-   */
-  private readonly defaults = new Map<string, Reply>([
-    [EVENTS_PATH, { json: [] }],
-  ]);
-
   private readonly server: http.Server;
 
   /** The root of the stub: `http://127.0.0.1:<port>`. */
@@ -105,12 +94,6 @@ export class Stub {
     return this;
   }
 
-  /** Answers nothing that has no route of its own, for good: `reset` does not bring the default back. */
-  strict(): this {
-    this.defaults.clear();
-    return this;
-  }
-
   /** Forgets every route and every recorded request. */
   reset(): void {
     this.routes.clear();
@@ -136,10 +119,9 @@ export class Stub {
       headers: req.headers,
     };
     this.hits.push(hit);
-    const route =
-      this.routes.get(hit.url) ??
-      this.routes.get(hit.path) ??
-      this.defaults.get(hit.path);
+    // A request without a route is answered with an error, whatever it asks
+    // for: no list is ever served that a suite did not set.
+    const route = this.routes.get(hit.url) ?? this.routes.get(hit.path);
     const reply: Reply =
       route === undefined
         ? { status: 599, json: { message: "the stub has no such route" } }
