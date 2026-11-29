@@ -1,0 +1,107 @@
+/**
+ * `spec-gate init`: installs the skill and the three role files the package
+ * ships into the directories a coding agent reads, for Claude Code, Codex
+ * and opencode. The write rules are in `install.ts`, the file plan in
+ * `plan.ts`; the paths and the update path are described in `docs/init.md`.
+ */
+import { loadAssets } from "./assets.js";
+import { InitError, type InitCode } from "./errors.js";
+import {
+  installFiles,
+  type TargetResult,
+  type TargetStatus,
+} from "./install.js";
+import { ALL_HARNESSES, planFiles, type Harness } from "./plan.js";
+
+export { InitError, type InitCode } from "./errors.js";
+export { composeRole, planFiles, ROLE_ACCESS, ROLE_PREFIX } from "./plan.js";
+export { loadAssets, packagedAssetsDir } from "./assets.js";
+export { tomlString } from "./toml.js";
+export type { Harness, PlannedFile } from "./plan.js";
+export type { TargetResult, TargetStatus } from "./install.js";
+
+export const INIT_SCHEMA = "spec-gate-init/1";
+
+export interface InitOptions {
+  /** `all` or a comma list of `claude`, `codex` and `opencode`; default `claude`. */
+  harness?: string;
+  /** The directory the paths are resolved under; default the working directory. */
+  targetDir?: string;
+  /** Replace a file whose bytes differ. */
+  force?: boolean;
+  /** Test seam: an `assets/` directory in place of the packaged one. */
+  assetsDir?: string;
+}
+
+export interface InitReport {
+  schema: typeof INIT_SCHEMA;
+  /** False exactly when a target is `conflicted`. */
+  ok: boolean;
+  /** The worst of the targets: `conflicted`, else `written`, else `unchanged`. */
+  status: TargetStatus;
+  targets: TargetResult[];
+}
+
+export type InitOutcome =
+  | { ok: true; report: InitReport }
+  | { ok: false; code: InitCode; message: string };
+
+/** The harnesses a `--harness` value names, in the plan's order; refuses anything else. */
+export function parseHarnesses(value: string): Harness[] {
+  if (value === "all") return [...ALL_HARNESSES];
+  const wanted = new Set<Harness>();
+  for (const token of value.split(",")) {
+    const harness = ALL_HARNESSES.find((h) => h === token);
+    if (harness === undefined) {
+      throw new InitError(
+        "unknown_harness",
+        "--harness takes all, or a comma separated list of claude, codex and opencode",
+      );
+    }
+    wanted.add(harness);
+  }
+  return ALL_HARNESSES.filter((h) => wanted.has(h));
+}
+
+function worst(targets: readonly TargetResult[]): TargetStatus {
+  if (targets.some((t) => t.status === "conflicted")) return "conflicted";
+  if (targets.some((t) => t.status === "written")) return "written";
+  return "unchanged";
+}
+
+export function runInit(options: InitOptions = {}): InitOutcome {
+  try {
+    const harnesses = parseHarnesses(options.harness ?? "claude");
+    if (options.targetDir === "") {
+      throw new InitError(
+        "empty_target_dir",
+        "--target-dir needs a directory name",
+      );
+    }
+    const assets =
+      options.assetsDir === undefined
+        ? loadAssets()
+        : loadAssets(options.assetsDir);
+    const files = planFiles(assets, harnesses);
+    const targets = installFiles(
+      options.targetDir ?? process.cwd(),
+      files,
+      options.force === true,
+    );
+    const status = worst(targets);
+    return {
+      ok: true,
+      report: {
+        schema: INIT_SCHEMA,
+        ok: status !== "conflicted",
+        status,
+        targets,
+      },
+    };
+  } catch (err) {
+    if (err instanceof InitError) {
+      return { ok: false, code: err.code, message: err.message };
+    }
+    throw err;
+  }
+}

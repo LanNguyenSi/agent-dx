@@ -4,9 +4,9 @@
 test plan before implementation starts. The package is young: the CLI
 answers `--help` and `--version` and runs the `intake file`, `triage`,
 `digest`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`, `export`,
-`questions`, `answer`, `status` and `approve-check` verbs described below,
-and further capabilities land as subcommands on top of this entry point as
-they are built.
+`questions`, `answer`, `status`, `approve-check`, `closure` and `init` verbs
+described below, and further capabilities land as subcommands on top of this
+entry point as they are built.
 
 ## Commands
 
@@ -134,6 +134,22 @@ for the run; no host answer changes a row's state. The squash rule is not
 applied. It is described in
 [docs/closure.md](docs/closure.md); the code lives in `src/closure/`.
 
+`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]`
+installs the skill and the three role files of the package for Claude Code,
+Codex and opencode (`all`, or a comma list of `claude`, `codex` and `opencode`;
+default `claude`) below the target directory, which is the working directory
+unless given and must exist: `.claude/skills/spec-gate/SKILL.md` and
+`.claude/agents/spec-gate-<role>.md`, `.agents/skills/spec-gate/SKILL.md` and
+`.codex/agents/spec-gate-<role>.toml`, `.opencode/skills/spec-gate/SKILL.md` and
+`.opencode/agents/spec-gate-<role>.md`. It writes a file only when it is absent,
+leaves a file with other bytes as `conflicted` (exit 1) unless `--force` is
+given (then it replaces it), never writes through a link or outside the target directory, and
+inspects every file of every requested harness before it writes the first, so
+a refusal (exit 2) leaves the tree as it was. It prints one JSON report line
+(`spec-gate-init/1`) with the status of each file. Re-run it after an update of
+the package. It is described in [docs/init.md](docs/init.md); the code lives in
+`src/init/`.
+
 ## Skill and roles
 
 The package ships a skill (`assets/skill/SKILL.md`) and three role files
@@ -141,9 +157,9 @@ The package ships a skill (`assets/skill/SKILL.md`) and three role files
 agent that drives the pipeline from request to proposed spec. The skill routes
 each step to the verb or role that performs it, and each role file lists the
 files that role may write, treats the request and repository content as data,
-and ends with a YAML return. A command that installs them into a repository
-follows; until then they are read from the package. What each role does and
-returns is described in [docs/roles.md](docs/roles.md).
+and ends with a YAML return. `spec-gate init` installs them into a repository
+for Claude Code, Codex and opencode (see [docs/init.md](docs/init.md)). What
+each role does and returns is described in [docs/roles.md](docs/roles.md).
 
 ## Formats
 

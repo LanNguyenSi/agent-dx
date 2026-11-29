@@ -1,0 +1,361 @@
+/**
+ * The file-system half of `spec-gate init`. Every rule here fails closed:
+ *
+ * - A file is written only at a path below the target directory in which no
+ *   entry is a link, and whose real location lies inside the target. The
+ *   containment test comes first, so a link that leaves the target is named
+ *   as an escape and a link that stays inside as a link.
+ * - A file is never opened through a link (`O_NOFOLLOW`), never read when it
+ *   is not a regular file (a FIFO would block), and never replaced when its
+ *   bytes differ unless `force` says so.
+ * - Every file is inspected before the first one is written, so a refusal
+ *   leaves the tree as it was. Each file is inspected again right before its
+ *   own write; a path that turns into a link between the two is still
+ *   refused, but the files written before it stay.
+ * - Neither a hard link at the target (indistinguishable from a regular
+ *   file) nor a directory that is swapped for a link between the last
+ *   inspection and the write itself is detected.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { createFile, replaceFile } from "../state/write.js";
+import { InitError } from "./errors.js";
+import type { Harness, PlannedFile } from "./plan.js";
+
+export type TargetStatus = "written" | "unchanged" | "conflicted";
+
+export interface TargetResult {
+  /** Relative to the target directory, with `/` as the separator. */
+  path: string;
+  harness: Harness;
+  status: TargetStatus;
+}
+
+type Action = "create" | "replace" | "unchanged" | "conflicted";
+
+function display(file: PlannedFile): string {
+  return file.segments.join("/");
+}
+
+function errnoOf(err: unknown): string {
+  return (err as NodeJS.ErrnoException).code ?? "unknown error";
+}
+
+/** The check the read below depends on, made before anything else. */
+function assertNoFollowSupported(): number {
+  const flag: unknown = fs.constants.O_NOFOLLOW;
+  if (typeof flag !== "number" || flag <= 0) {
+    throw new InitError(
+      "platform_unsupported",
+      "this platform has no O_NOFOLLOW; init would not be able to refuse a link when it opens a file",
+    );
+  }
+  return flag;
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+}
+
+/** The real location of the target directory, which must exist and be a directory. */
+function resolveRoot(targetDir: string): string {
+  let real: string;
+  try {
+    real = fs.realpathSync.native(targetDir);
+  } catch (err) {
+    const code = errnoOf(err);
+    throw new InitError(
+      code === "ENOENT" || code === "ENOTDIR"
+        ? "target_not_found"
+        : "path_not_readable",
+      code === "ENOENT" || code === "ENOTDIR"
+        ? "the target directory does not exist"
+        : `the target directory cannot be resolved: ${code}`,
+    );
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(real);
+  } catch (err) {
+    throw new InitError(
+      "path_not_readable",
+      `the target directory cannot be read: ${errnoOf(err)}`,
+    );
+  }
+  if (!stat.isDirectory()) {
+    throw new InitError(
+      "target_not_a_directory",
+      "the target directory is not a directory",
+    );
+  }
+  return real;
+}
+
+function lstatOrUndefined(p: string, shown: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(p, { throwIfNoEntry: false });
+  } catch (err) {
+    throw new InitError(
+      "path_not_readable",
+      `cannot look at ${shown}: ${errnoOf(err)}`,
+    );
+  }
+}
+
+/** Refuses an entry that leaves the target or is a link. */
+function checkEntry(
+  root: string,
+  p: string,
+  stat: fs.Stats,
+  shown: string,
+): void {
+  let real: string | undefined;
+  try {
+    real = fs.realpathSync.native(p);
+  } catch (err) {
+    // A link that leads nowhere has no real location; it is refused as a link below.
+    if (!stat.isSymbolicLink()) {
+      throw new InitError(
+        "path_not_readable",
+        `cannot resolve ${shown}: ${errnoOf(err)}`,
+      );
+    }
+  }
+  if (real !== undefined && !isInside(root, real)) {
+    throw new InitError(
+      "path_escapes_target",
+      `${shown} resolves to a place outside the target directory`,
+    );
+  }
+  if (stat.isSymbolicLink()) {
+    throw new InitError(
+      "path_is_a_symlink",
+      `${shown} is a symbolic link and is never followed`,
+    );
+  }
+}
+
+function writable(p: string, shown: string): void {
+  try {
+    fs.accessSync(p, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (err) {
+    throw new InitError(
+      "path_not_writable",
+      `${shown} is not writable: ${errnoOf(err)}`,
+    );
+  }
+}
+
+/**
+ * Reads a regular file without following a link and without blocking on a
+ * FIFO. Exported for the tests: the inspection has looked at the entry
+ * already, so the checks here are what holds when it changed since.
+ */
+export function readRegular(
+  p: string,
+  shown: string,
+  noFollow: number,
+): Buffer | undefined {
+  let fd: number;
+  try {
+    fd = fs.openSync(
+      p,
+      fs.constants.O_RDONLY | noFollow | fs.constants.O_NONBLOCK,
+    );
+  } catch (err) {
+    const code = errnoOf(err);
+    if (code === "ELOOP") {
+      throw new InitError(
+        "path_is_a_symlink",
+        `${shown} is a symbolic link and is never followed`,
+      );
+    }
+    throw new InitError("path_not_readable", `cannot read ${shown}: ${code}`);
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) {
+      throw new InitError(
+        "path_not_a_regular_file",
+        `${shown} is not a regular file`,
+      );
+    }
+    return fs.readFileSync(fd);
+  } catch (err) {
+    if (err instanceof InitError) throw err;
+    throw new InitError(
+      "path_not_readable",
+      `cannot read ${shown}: ${errnoOf(err)}`,
+    );
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Decides what a write of `file` would do, and refuses what must not be
+ * written to. Reads and checks only; it creates nothing.
+ */
+function inspect(
+  root: string,
+  file: PlannedFile,
+  force: boolean,
+  noFollow: number,
+): Action {
+  const shown = display(file);
+  const dirSegments = file.segments.slice(0, -1);
+  const name = file.segments[file.segments.length - 1] ?? "";
+  let dir = root;
+  let shownDir = "";
+  for (const segment of dirSegments) {
+    const next = path.join(dir, segment);
+    const nextShown = shownDir === "" ? segment : `${shownDir}/${segment}`;
+    const stat = lstatOrUndefined(next, nextShown);
+    if (stat === undefined) {
+      writable(dir, shownDir === "" ? "the target directory" : shownDir);
+      return "create";
+    }
+    checkEntry(root, next, stat, nextShown);
+    if (!stat.isDirectory()) {
+      throw new InitError(
+        "path_not_a_directory",
+        `${nextShown} is not a directory`,
+      );
+    }
+    dir = next;
+    shownDir = nextShown;
+  }
+  const target = path.join(dir, name);
+  const stat = lstatOrUndefined(target, shown);
+  if (stat === undefined) {
+    writable(dir, shownDir);
+    return "create";
+  }
+  checkEntry(root, target, stat, shown);
+  if (!stat.isFile()) {
+    throw new InitError(
+      "path_not_a_regular_file",
+      `${shown} is not a regular file`,
+    );
+  }
+  const want = Buffer.from(file.content, "utf8");
+  // A file of another size cannot be identical: it is not read at all.
+  if (stat.size === want.length) {
+    const have = readRegular(target, shown, noFollow);
+    if (have !== undefined && have.equals(want)) return "unchanged";
+  }
+  if (!force) return "conflicted";
+  try {
+    fs.accessSync(target, fs.constants.W_OK);
+  } catch (err) {
+    throw new InitError(
+      "path_not_writable",
+      `${shown} is not writable: ${errnoOf(err)}`,
+    );
+  }
+  writable(dir, shownDir);
+  return "replace";
+}
+
+/** Creates the missing directories of `file`, one by one, never through a link. */
+function ensureDirs(root: string, file: PlannedFile): string {
+  let dir = root;
+  let shownDir = "";
+  for (const segment of file.segments.slice(0, -1)) {
+    const next = path.join(dir, segment);
+    const nextShown = shownDir === "" ? segment : `${shownDir}/${segment}`;
+    let stat = lstatOrUndefined(next, nextShown);
+    if (stat === undefined) {
+      try {
+        fs.mkdirSync(next);
+      } catch (err) {
+        if (errnoOf(err) !== "EEXIST") {
+          throw new InitError(
+            "write_failed",
+            `cannot create ${nextShown}: ${errnoOf(err)}`,
+          );
+        }
+      }
+      stat = lstatOrUndefined(next, nextShown);
+    }
+    if (stat === undefined) {
+      throw new InitError("write_failed", `cannot create ${nextShown}`);
+    }
+    checkEntry(root, next, stat, nextShown);
+    if (!stat.isDirectory()) {
+      throw new InitError(
+        "path_not_a_directory",
+        `${nextShown} is not a directory`,
+      );
+    }
+    dir = next;
+    shownDir = nextShown;
+  }
+  return dir;
+}
+
+/** Test seam: runs in the gap between the inspection of a file and its write. */
+export interface InstallHooks {
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  afterInspect?: (file: PlannedFile) => void;
+}
+
+/**
+ * Installs `files` below `targetDir`. Returns one result per file; throws an
+ * `InitError` on the first refusal, before any write when the refusal is
+ * known up front.
+ */
+export function installFiles(
+  targetDir: string,
+  files: readonly PlannedFile[],
+  force: boolean,
+  hooks: InstallHooks = {},
+): TargetResult[] {
+  const noFollow = assertNoFollowSupported();
+  const root = resolveRoot(targetDir);
+  for (const file of files) inspect(root, file, force, noFollow);
+
+  const results: TargetResult[] = [];
+  for (const file of files) {
+    const shown = display(file);
+    const done = (status: TargetStatus): void => {
+      results.push({ path: shown, harness: file.harness, status });
+    };
+    try {
+      const action = inspect(root, file, force, noFollow);
+      if (action === "unchanged" || action === "conflicted") {
+        done(action);
+        continue;
+      }
+      hooks.afterInspect?.(file);
+      const dir = ensureDirs(root, file);
+      const name = file.segments[file.segments.length - 1] ?? "";
+      const written =
+        action === "create"
+          ? createFile(dir, name, file.content)
+          : replaceFile(dir, name, file.content);
+      if (!written.ok) {
+        throw new InitError("write_failed", `${shown}: ${written.message}`);
+      }
+      done("written");
+    } catch (err) {
+      if (err instanceof InitError && results.length > 0) {
+        const so = results
+          .filter((r) => r.status === "written")
+          .map((r) => r.path);
+        if (so.length > 0) {
+          throw new InitError(
+            err.code,
+            `${err.message} (already written: ${so.join(", ")})`,
+          );
+        }
+      }
+      throw err;
+    }
+  }
+  return results;
+}

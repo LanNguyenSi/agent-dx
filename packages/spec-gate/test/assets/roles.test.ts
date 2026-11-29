@@ -276,7 +276,10 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
 
   it("the skill routes every registered verb", () => {
     const used = new Set(verbTokens(read(SKILL)).map((t) => t.split(" ")[0]));
+    // `init` installs the skill itself; it is not a step of the pipeline.
+    const notASkillStep = new Set(["init"]);
     for (const verb of program.verbs) {
+      if (notASkillStep.has(verb)) continue;
       expect(used.has(verb), `the skill never names spec-gate ${verb}`).toBe(
         true,
       );

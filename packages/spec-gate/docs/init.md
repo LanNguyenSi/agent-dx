@@ -1,0 +1,116 @@
+# `init`
+
+`spec-gate init` installs the skill and the three role files of the package
+(see [roles.md](roles.md)) into the directories a coding agent reads them
+from, for Claude Code, Codex and opencode. It reads them from the package's
+`assets/` directory and writes them below a target directory, which is the
+working directory unless `--target-dir` names another.
+
+```bash
+spec-gate init
+spec-gate init --harness claude,codex --target-dir /path/to/some/repo
+spec-gate init -H all --force
+```
+
+| Option | Meaning |
+|---|---|
+| `-H, --harness <list>` | `all`, or a comma separated list of `claude`, `codex` and `opencode`; default `claude`. Any other value is a usage error. |
+| `-t, --target-dir <dir>` | the directory the paths below are resolved under; it must exist. Default: the working directory. |
+| `--force` | replace a file whose content differs. |
+
+## What is written
+
+| Harness | Skill | Roles (`<role>` is `discoverer`, `translator` or `cold-reader`) |
+|---|---|---|
+| `claude` | `.claude/skills/spec-gate/SKILL.md` | `.claude/agents/spec-gate-<role>.md` |
+| `codex` | `.agents/skills/spec-gate/SKILL.md` | `.codex/agents/spec-gate-<role>.toml` |
+| `opencode` | `.opencode/skills/spec-gate/SKILL.md` | `.opencode/agents/spec-gate-<role>.md` |
+
+These are the only paths `init` writes. The list of roles is read from
+`assets/agents/`; the installer also knows what each role may do, and it
+refuses to run when the directory holds a role it does not know or lacks one
+it does.
+
+- The skill is `assets/skill/SKILL.md`, byte for byte, in every harness.
+- Every role file is named `spec-gate-<role>`, so it never meets a role of
+  another kit (orchestrator-workflow installs `explorer`, `reviewer` and the
+  like into the same directories). `init` writes nothing else under
+  `.claude/agents/`, `.codex/agents/` or `.opencode/agents/`.
+- A Claude role file is the frontmatter `name`, `description` and, for a
+  read-only role, `disallowedTools: Edit, Write, NotebookEdit`, then the text
+  of the asset. An opencode role file has `description`, `mode: subagent` and,
+  for a read-only role, `permission: edit: deny`. A Codex role file is TOML
+  with `name`, `description`, `sandbox_mode = "read-only"` for a read-only role
+  and `developer_instructions`; every value is a TOML basic string with the quote,
+  the backslash and every control character escaped, so no text of a role can
+  end the string or start another key.
+- The only read-only role is the cold-reader: it writes no file, and its return
+  holds the text the main agent saves (see [roles.md](roles.md)). The discoverer
+  and the translator write their own files.
+- A model is never pinned: a role runs on the model the host picks.
+
+## Write rules
+
+For each file, below the target directory:
+
+| What is there | Result | Exit |
+|---|---|---|
+| nothing | the file is written (`written`) | 0 |
+| a regular file with the same bytes | nothing is done (`unchanged`) | 0 |
+| a regular file with other bytes | the file is left as it is (`conflicted`) | 1 |
+| a regular file with other bytes, with `--force` | the file is replaced and keeps its permission bits (`written`) | 0 |
+| a link, anything that is not a regular file, a path that leaves the target, a file or link where a directory belongs, an entry that cannot be read | refusal | 2 |
+
+- The files of a run are decided one by one: a conflicted file does not stop
+  the others from being written. The report lists every file with its status,
+  and the run exits 1 when one is `conflicted`.
+- A refusal (exit 2) is decided before the first file is written: every
+  requested path of every requested harness is inspected first, so one bad path
+  on the last harness leaves the first ones unwritten. The refusals are an
+  unknown harness, a target directory that does not exist or is not a
+  directory, a link at a file or at any directory on its path, a real path that
+  lies outside the target directory, a directory, FIFO, socket or device where a
+  file belongs, a file where a directory belongs, a file that cannot be read when
+  its bytes might equal the text, and a file or directory that cannot be written
+  when a write is due. A missing directory below the target is created, one level
+  at a time and never through a link; the target directory itself is never
+  created.
+- A link is never followed, whether it dangles, points inside the target or
+  points outside, and whether or not `--force` is given. The target directory
+  itself may be a link: it is resolved once, and everything below it is checked
+  against that real location. The check for a path that leaves the target comes
+  before the check for a link, so the refusal names the first one that holds.
+- A file is created by linking a finished temporary file to a name that must
+  not exist yet, and replaced by renaming one over it, so a reader sees the old
+  file or the new one whole. An existing file is read without following a link
+  and without blocking, and a file of another size than the text is not read.
+- The window between the inspection of a file and its write is not closed. A
+  link or file planted there is still refused (each file is inspected again right
+  before it is written), but the files written before it stay, and the message
+  lists them. A hard link at a target path cannot be told from a regular file
+  and is written through like one.
+- Option values are never echoed: an error names a path below the target
+  directory, never the directory itself or a value that was typed.
+
+## Output and exit codes
+
+One JSON line on stdout, `spec-gate-init/1`:
+
+```json
+{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"}]}
+```
+
+`status` is the worst of the targets (`conflicted`, then `written`, then
+`unchanged`); `ok` is false exactly when it is `conflicted`. The paths are
+relative to the target directory. Exit 0 when every file is `written` or
+`unchanged`, 1 when one is `conflicted`, 2 on a usage error or refusal, with one
+line `spec-gate: init: <code>: <message>` on stderr and nothing on stdout.
+
+## Updating
+
+There is no manifest and no ledger. After a new version of the package, run
+`init` again: files the person never edited are `unchanged` or, when the text
+changed, `conflicted`, because `init` cannot tell an older release from a
+local edit. Compare the file with the asset, then run `init --force` (for one
+harness with `-H`) to replace it. A file the person edited and wants to keep is
+left alone by every run without `--force`.
