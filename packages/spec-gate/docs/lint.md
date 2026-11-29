@@ -30,7 +30,7 @@ spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--fi
 | `triage.json` | no | the triage format; decides the profile |
 | `source/meta.json` | no (the full profile reports its absence through `ledger-complete`) | `base_commit` and `commands_ref` (each a full commit id, 40 or 64 lower-case hex digits, both required) and the source line list (`lines[]`, each `{ id, kind }`) |
 | `acks.yaml` | no | acknowledged warnings, see below |
-| `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent`, then free text that is never read |
+| `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open; a file that is there must parse in every profile and status) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent`, then free text that is never read |
 | `evidence/` | no | the runner's evidence directory, one `TP-<n>.jsonl` per test-plan row, JSON Lines (see [formats.md](formats.md)); the layout itself is checked, see the evidence rules |
 | the file given to `--config` | no | repo-wide settings in `.spec-gate/config.yaml` format; it sits outside the spec directory and is only read for `--config`, which cannot be combined with git inputs |
 | `.spec-gate/config.yaml` at the reference commit | no | the same settings, read from git instead of a path when git inputs are given; see "Git inputs" |
@@ -152,8 +152,10 @@ finding, a `rule-skipped` one included, is printed on stdout, exit 1, and
 nothing is written. On a clean final lint it changes the frontmatter line
 `status: draft` to `status: proposed` (no other byte of `spec.md` changes, so
 the digest stays the same) and creates `bindings.log` with the propose entry
-for the commit at `HEAD`; it prints `proposed <id> at <commit>`. Commit both
-files next. `spec.md` is written first and `bindings.log` second: a run
+for the commit at `HEAD`; it prints `proposed <id> at <commit>`. The cold
+read is read from the work tree and must be committed together with the
+propose commit: propose compares only `spec.md` and `bindings.yaml` with
+`HEAD` and does not check that yet. Commit both files next. `spec.md` is written first and `bindings.log` second: a run
 stopped between the two leaves a proposed spec without a log, which
 `bindings-log` reports. To recover, restore `spec.md` from `HEAD` (for example
 `git checkout -- <spec-dir>/spec.md`) and run `propose` again.
@@ -793,17 +795,22 @@ without, so under `--final` it becomes a `rule-skipped` error) judges one
 thing, freshness: the file exists, and its `digest` equals the digest of the
 normative layer that the lint computes itself from the `spec.md` and
 `testplan.yaml` it read and the argv lists of `.spec-gate/commands.yaml` at
-`commands_ref` (the same value `spec-gate digest` prints, see
+`commands_ref` (for a `commands_ref` that is an ancestor of the reference
+commit, the same value `spec-gate digest` prints, see
 [digest.md](digest.md); the digest code is called, no process is started).
 The codes: `coldread-missing` (no file), `coldread-stale` (the digest in the
 file is not the current one; the message names both) and
 `coldread-digest-failed` (the current digest cannot be computed: `commands_ref`
-is not a commit, the command set cannot be read at it or a row names a command
-the set lacks; it is never a pass). A file that is a link, not a regular
+is not a commit or is not an ancestor of the reference commit
+(`commands-ref-untrusted`), the command set cannot be read at it or a row
+names a command the set lacks; it is never a pass). A file that is a link, not a regular
 file, over the size limit or not UTF-8 is a `file` finding, and one that does
 not parse, has a key other than `digest` and `independent`, lacks one, or
 holds a digest that is not `sha256:` and 64 lower-case hex digits is a
-`format` finding; `coldread` then skips `input-failed`. The rule proves that
+`format` finding; `coldread` then skips `input-failed`. Those loader findings
+are not gated and do not depend on the profile: a `review/coldread.md` that is
+there must parse in every profile and status (a draft without `--final` and a
+light spec included), while the rules themselves are skipped there. The rule proves that
 a cold read was written for the current normative layer. It cannot prove that
 a reading took place. `coldread-not-independent` (warning, not
 acknowledgeable, needs no git): the file says `independent: false`, the

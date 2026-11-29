@@ -124,6 +124,19 @@ describe("review/coldread.md", () => {
     );
   });
 
+  it("the delimiter lines are exactly --- : trailing white space opens or closes nothing", () => {
+    const body = `digest: ${DIGEST}\nindependent: true\n`;
+    for (const tail of [" ", "\t", "  "]) {
+      expect(codes(`---${tail}\n${body}---\nNo findings.\n`), "open").toEqual([
+        "missing-frontmatter @ frontmatter",
+      ]);
+      // the closing line is not one, so the frontmatter is never closed
+      expect(codes(`---\n${body}---${tail}\nNo findings.\n`), "close").toEqual([
+        "unterminated-frontmatter @ frontmatter",
+      ]);
+    }
+  });
+
   it("refuses what the hardened YAML path refuses: duplicate keys, aliases, tags", () => {
     expect(
       codes(
@@ -138,7 +151,7 @@ describe("review/coldread.md", () => {
     ).toMatch(/^yaml-tag/);
   });
 
-  it("refuses a forbidden character in the frontmatter, once per line", () => {
+  it("refuses a forbidden character in the frontmatter, once per line, with the line of the file in its message", () => {
     const result = parseColdRead(
       file(`digest: ${DIGEST}\nindependent: true # a\u202ecomment\n`),
     );
@@ -149,6 +162,10 @@ describe("review/coldread.md", () => {
     );
     expect(forbidden).toHaveLength(1);
     expect(forbidden[0]!.line).toBe(3);
+    // The message the parser's own scan gives: the YAML path would number
+    // the line inside the frontmatter text ("line 2"), not in the file.
+    expect(forbidden[0]!.message).toMatch(/^the line contains /);
+    expect(forbidden[0]!.message).not.toMatch(/line 2/);
   });
 
   it("refuses an input over the size limit and never throws", () => {

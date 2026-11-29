@@ -835,7 +835,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approvals` | every approval that stands, on the head or not: `login`, `commit`, `at_head`, `problem` (`null` for an approver that counts). After the merge the head is the head commit the host reports for the pull request. `problem` is about the account: an approval that does not count for the time it was given (see "When the approval was given") is listed with the `problem` of its account, and conditions 1, 2 and 3 say that it does not count |
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
 | `commands` | the commands the spec at the commit that was judged refers to, each with `name` and `argv`, sorted by name; `null` when they cannot be read (see "Commands") |
-| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies |
+| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`) |
 
 ### Commands
 
@@ -1331,8 +1331,17 @@ Named here instead of closed:
 - `cold-read-not-independent` (in `gaps` when the cold read at the commit that
   is judged says `independent: false`): the cold reader worked with the
   author's context. The check read the file from git at that commit; it does
-  not make the approval fail. A cold read that is missing, stale or does not
-  parse fails condition 4 instead and adds no gap.
+  not make the approval fail. A cold read that is missing or does not parse
+  fails condition 4 and adds no gap; a stale one that says `independent: false`
+  still adds `cold-read-not-independent`.
+- `cold-read-not-resolved` (in `gaps` when the final lint of the full profile
+  found nothing against `review/coldread.md` but the file cannot be read or
+  parsed from git at that exact path at the commit that is judged: absent
+  there, a failed git read, not UTF-8, or not parsable). The lint reads the
+  work tree through the file system, which on a volume that folds case finds
+  `review/COLDREAD.md` for `review/coldread.md`, so its independence is not
+  known. The approval does not fail on it. A light spec needs no cold read
+  and gets no such gap.
 - Admin bypass and every other bypass actor: who may bypass a ruleset or a
   branch protection is not read. That is the bypass list of a ruleset, and
   `enforce_admins` and the bypass allowances of a classic protection. Any

@@ -1694,12 +1694,47 @@ describe("coldread", () => {
   });
 
   describe("where the rule does not apply", () => {
-    it("a draft that is not final: not evaluated (gate), whatever the file holds", async () => {
+    it("a draft that is not final and has no cold read: not evaluated (gate)", async () => {
       const { repo } = await specWith({ fresh: false });
       const report = lintIn(repo, DEFAULT);
       expect(skipReasonOf(report, "coldread")).toBe("gate");
       expect(skipReasonOf(report, "coldread-not-independent")).toBe("gate");
       expect(coldErrors(report)).toEqual([]);
+    });
+
+    // The rules are skipped, the loader is not: a cold read that is there
+    // must parse, in every profile and every status.
+    const NO_FRONTMATTER = "No findings.\n";
+    const formatErrors = (r: LintReport) =>
+      r.errors
+        .filter((f) => f.rule === "format")
+        .map((f) => ({ file: f.file, code: f.code }));
+
+    it("a draft that is not final with a malformed cold read: the rules are skipped (gate), the file is a format error", async () => {
+      const { repo } = await specWith({ fresh: false });
+      fs.mkdirSync(path.join(repo.spec, "review"), { recursive: true });
+      fs.writeFileSync(path.join(repo.spec, COLDREAD_FILE), NO_FRONTMATTER);
+      const report = lintIn(repo, DEFAULT);
+      expect(skipReasonOf(report, "coldread")).toBe("gate");
+      expect(coldErrors(report)).toEqual([]);
+      expect(formatErrors(report)).toEqual([
+        { file: COLDREAD_FILE, code: "missing-frontmatter" },
+      ]);
+      expect(report.ok).toBe(false);
+    });
+
+    it("the light profile with a malformed cold read: the rules are skipped (profile), the file is a format error", async () => {
+      const { repo } = await specWith({ fresh: false });
+      fs.rmSync(path.join(repo.spec, "triage.json"));
+      fs.mkdirSync(path.join(repo.spec, "review"), { recursive: true });
+      fs.writeFileSync(path.join(repo.spec, COLDREAD_FILE), NO_FRONTMATTER);
+      const report = lintIn(repo, DEFAULT, { final: true, profile: "light" });
+      expect(skipReasonOf(report, "coldread")).toBe("profile");
+      expect(coldErrors(report)).toEqual([]);
+      expect(formatErrors(report)).toEqual([
+        { file: COLDREAD_FILE, code: "missing-frontmatter" },
+      ]);
+      expect(report.ok).toBe(false);
     });
 
     it("a proposed spec without --final is judged: the status opens the gate", async () => {
