@@ -590,7 +590,7 @@ describe("the greenfield precondition", () => {
   const DEAD_END = [
     "cannot pass the final lint or the digest",
     "`drafts/commands.yaml`, for a pull request of its own that adds the command set",
-    "After that pull request merges, a new run starts with a new intake under a new spec id, which gets a new `commands_ref`, and carries the draft spec over",
+    "After that pull request merges, the new run starts with a new intake of the same ticket file under a new spec id: `spec-gate intake file <path> --id <new-id> --carry-from <old-id>`. The command sets a new `commands_ref` and carries the draft spec over by copying `spec.md` (with the new id and the new refs), `testplan.yaml`, `bindings.yaml`, and `questions.json` and `triage.json` when the old spec has them, and the discoverer records `discovery.md` again at the new `commands_ref`",
     "Never edit `commands_ref` or `base_commit` by hand",
   ];
 
