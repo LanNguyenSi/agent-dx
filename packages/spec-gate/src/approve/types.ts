@@ -72,7 +72,7 @@ export type ConditionName = (typeof CONDITIONS)[number]["name"];
 
 /** What each condition asks in the merged mode, by condition number. */
 export const MERGED_SUMMARIES: Record<ConditionNumber, string> = {
-  1: "The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the target branch, the pull request as it stood when the review was submitted already brought the spec.",
+  1: "The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec.",
   2: "An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`.",
   3: "The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch.",
   4: "The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error.",
@@ -125,6 +125,7 @@ export const FAILURE_CODES = {
   "spec-not-in-merge": [3],
   "review-order-unknown": [1, 2, 3],
   "approved-before-base-move": [1, 2, 3],
+  "approved-before-retarget": [1, 2, 3],
   "spec-unreadable": [4],
   "status-not-proposed": [4],
   "checkout-not-default-tip": [4],

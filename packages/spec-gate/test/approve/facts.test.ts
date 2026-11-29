@@ -6,6 +6,7 @@ import {
   hostFor,
   moved,
   pullRequestOf,
+  retargeted,
   review,
   type Scenario,
 } from "./helpers.js";
@@ -76,6 +77,7 @@ describe("readHostFacts: a good host", () => {
       },
       configCommit: { ok: true, value: { commit: BASE, approver: "bob" } },
       targetRefUpdates: null,
+      targetChanges: null,
     });
   });
 
@@ -130,6 +132,7 @@ describe("readHostFacts: a method that fails gives no fact", () => {
       enforcement: { "specs/": { ok: false }, ".spec-gate/": { ok: false } },
       configCommit: { ok: false },
       targetRefUpdates: null,
+      targetChanges: null,
     });
     expect(JSON.stringify(facts)).not.toContain("SECRET");
   });
@@ -149,6 +152,7 @@ describe("readHostFacts: a method that fails gives no fact", () => {
       enforcement: { "specs/": { ok: false }, ".spec-gate/": { ok: false } },
       configCommit: { ok: false },
       targetRefUpdates: null,
+      targetChanges: null,
     });
   });
 
@@ -407,6 +411,7 @@ describe("readHostFacts: the updates of the target branch", () => {
       "reviewEnforcement .spec-gate/",
       "lastConfigCommit",
       "targetRefUpdates",
+      "targetChanges",
     ]);
   });
 
@@ -526,5 +531,129 @@ describe("readHostFacts: the updates of the target branch", () => {
     );
     expect((await facts([trap])).targetRefUpdates).toEqual({ ok: false });
     expect((await facts(trap)).targetRefUpdates).toEqual({ ok: false });
+  });
+});
+
+describe("readHostFacts: the changes of the target of the pull request", () => {
+  const facts = (value: unknown) =>
+    readHostFacts(hostFor(S, { targetChanges: value }), "merged");
+
+  it("after the merge the host is asked for them once, after the updates of the target branch", async () => {
+    const host = hostFor(S);
+    await readHostFacts(host, "merged");
+    expect(host.calls.filter((call) => call === "targetChanges")).toEqual([
+      "targetChanges",
+    ]);
+    expect(host.calls.at(-1)).toBe("targetChanges");
+    expect(host.calls.at(-2)).toBe("targetRefUpdates");
+  });
+
+  it("in the open mode the host is not asked, and the fact is null whatever the host would say", async () => {
+    for (const value of [boom, [], [retargeted("10:30")], null]) {
+      const host = hostFor(S, { targetChanges: value });
+      expect((await openFacts(host)).targetChanges).toBeNull();
+      expect(host.calls).not.toContain("targetChanges");
+    }
+  });
+
+  it("hands every change on in the order of the host, each with its instant and only the fields of the type", async () => {
+    const read = await facts([
+      { ...retargeted("10:30"), actor: "dev", event: "base_ref_changed" },
+      { at: "2024-05-01T11:30:00.250+02:00" },
+      retargeted("10:35"),
+    ]);
+    expect(read.targetChanges).toEqual({
+      ok: true,
+      value: [
+        { ...retargeted("10:30"), instant: Date.UTC(2024, 4, 1, 10, 30) },
+        {
+          at: "2024-05-01T11:30:00.250+02:00",
+          instant: Date.UTC(2024, 4, 1, 9, 30, 0, 250),
+        },
+        { ...retargeted("10:35"), instant: Date.UTC(2024, 4, 1, 10, 35) },
+      ],
+    });
+  });
+
+  it("an empty list is a fact, and so are two changes of one instant: no order is asked of the list", async () => {
+    expect((await facts([])).targetChanges).toEqual({ ok: true, value: [] });
+    const read = await facts([retargeted("10:30"), retargeted("10:30")]);
+    expect(read.targetChanges).toMatchObject({
+      ok: true,
+      value: [{ at: "2024-05-01T10:30:00Z" }, { at: "2024-05-01T10:30:00Z" }],
+    });
+  });
+
+  it("a method that fails gives no fact, leaves the other facts and keeps nothing of what was thrown", async () => {
+    for (const value of [
+      boom,
+      () => Promise.reject(new Error("token=SECRET https://host.example/api")),
+    ]) {
+      const read = await facts(value);
+      expect(read.targetChanges).toEqual({ ok: false });
+      expect(read.pullRequest.ok).toBe(true);
+      expect(read.reviews.ok).toBe(true);
+      expect(read.targetRefUpdates?.ok).toBe(true);
+      expect(JSON.stringify(read)).not.toContain("SECRET");
+    }
+  });
+
+  it("a method that is missing gives no fact", async () => {
+    const host = {
+      ...hostFor(S),
+      targetChanges: undefined,
+    } as unknown as HostAdapter;
+    expect((await readHostFacts(host, "merged")).targetChanges).toEqual({
+      ok: false,
+    });
+  });
+
+  const good = retargeted("09:30");
+
+  it.each([
+    ["null", null],
+    ["nothing", undefined],
+    ["a string", "2024-05-01T09:30:00Z"],
+    ["a number", 0],
+    ["an object that carries a list", { 0: good, length: 1 }],
+    ["one change that is not in a list", good],
+    ["an entry that is null", [good, null]],
+    ["an entry that is a time alone", [good, "2024-05-01T09:30:00Z"]],
+    ["an entry that is an array carrying the field", [Object.assign([], good)]],
+    ["a field that is inherited, not own", [Object.create(good) as unknown]],
+    ["an entry without a time", [{}]],
+    ["a time under another name", [{ created_at: good.at }]],
+    ["a time that is null", [{ at: null }]],
+    ["a time as number", [{ at: 1714555800000 }]],
+    ["a time as a date", [{ at: new Date("2024-05-01T09:30:00Z") }]],
+    ["a time as a list", [{ at: [good.at] }]],
+    ["a date alone", [{ at: "2024-05-01" }]],
+    ["a time without a zone", [{ at: "2024-05-01T09:30:00" }]],
+    ["a time without seconds", [{ at: "2024-05-01T09:30Z" }]],
+    ["31 February", [{ at: "2024-02-31T09:30:00Z" }]],
+    ["the hour 24", [{ at: "2024-05-01T24:00:00Z" }]],
+    ["an empty time", [{ at: "" }]],
+    ["one bad entry after good ones", [good, retargeted("09:40"), { at: 1 }]],
+    ["one bad entry before good ones", [{ at: 1 }, good]],
+    [
+      "a hole in the list",
+      Object.assign(Array<unknown>(3), { 0: good, 2: good }),
+    ],
+  ])("no fact: %s", async (_what, value) => {
+    expect((await facts(value)).targetChanges).toEqual({ ok: false });
+  });
+
+  it("a value whose fields throw when read gives no fact", async () => {
+    const trap = new Proxy(
+      {},
+      {
+        get: boom,
+        getOwnPropertyDescriptor: boom,
+        has: boom,
+        ownKeys: boom,
+      },
+    );
+    expect((await facts([trap])).targetChanges).toEqual({ ok: false });
+    expect((await facts(trap)).targetChanges).toEqual({ ok: false });
   });
 });

@@ -170,9 +170,9 @@ judge another tree than the one that was reviewed.
 Codes: `host-failed`, `head-mismatch`, `no-approval`, `approval-stale`; after
 the merge `not-merged` in place of `head-mismatch`, and, when approvals stand
 on the head commit and none of them counts (see "When the approval was
-given"), `approved-before-base-move`, `review-order-unknown`,
-`review-commit-unavailable`, `ambiguous-merge-base`, `git-failed` and
-`shallow-repository`.
+given"), `approved-before-base-move`, `approved-before-retarget`,
+`review-order-unknown`, `review-commit-unavailable`, `ambiguous-merge-base`,
+`git-failed` and `shallow-repository`.
 
 ### 2. An allowed approver
 
@@ -239,7 +239,8 @@ Codes: `host-failed`, `config-invalid`, `target-not-default`,
 merge, in place of `head-in-reference`: `not-merged`, `merge-not-on-default`,
 `head-unavailable`, `merge-shape-unknown`, `ambiguous-merge-base`,
 `config-in-merge`, and, when no approval of the head commit counts,
-`approved-before-base-move` and `review-order-unknown`.
+`approved-before-base-move`, `approved-before-retarget` and
+`review-order-unknown`.
 
 ### 3. The digest that was approved
 
@@ -263,7 +264,8 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
 `git-failed`; after the merge `digest-mismatch-after-merge` in place of
 `digest-mismatch`, `review-not-proposed`, `spec-not-in-merge` and
 `ambiguous-merge-base`, and, when no approval of the head commit counts,
-`approved-before-base-move`, `review-order-unknown` and `shallow-repository`.
+`approved-before-base-move`, `approved-before-retarget`,
+`review-order-unknown` and `shallow-repository`.
 
 ### 4. Proposed, and the final lint is clean
 
@@ -396,14 +398,16 @@ text of the pull request. It needs three more facts of the host: whether the
 pull request is merged, the commit the merge put on the target branch
 (`merged` and `mergeCommit` of `HostPullRequest`), and the host's record of
 the updates of the target branch (`targetRefUpdates`), from which it reads
-where that branch pointed when a review was submitted.
+where that branch pointed when a review was submitted. A fourth says whether
+that branch was the target then: the host's record of the changes of the
+target of the pull request (`targetChanges`).
 
 The eight conditions keep their numbers and names, and `approved` is still
 all of them:
 
 | # | After the merge, the condition asks |
 |---|---|
-| 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the target branch, the pull request as it stood when the review was submitted already brought the spec. |
+| 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec. |
 | 2 | An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`. |
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
 | 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
@@ -433,7 +437,8 @@ moves on.
 - An approval of the head commit counts for conditions 1, 2 and 3 only when
   the pull request, as the host showed it when the review was submitted,
   already brought the spec (`approved-before-base-move`,
-  `review-order-unknown`, see "When the approval was given").
+  `approved-before-retarget`, `review-order-unknown`, see "When the approval
+  was given").
 - Condition 3 also asks that the pull request is the one that brought the
   spec to the state judged at the tip (`spec-not-in-merge`, see "The pull
   request that brought the spec").
@@ -733,6 +738,37 @@ stand. D is known only when all of the following holds; everything else is
   it is not, and neither is the all-zero id a deleted branch leaves in the
   record.
 
+D is read from the record of the branch the host reports as the target now.
+That is the branch the reviewer was shown the pull request against only when
+the target of the pull request did not change at or after the review. A pull
+request stacked on a branch that already holds the proposed spec shows a
+reviewer the rest alone. Once its target is changed to the default branch,
+the same commits bring the spec, and the record of the default branch says
+nothing about what the reviewer was shown. So before D is read, the check
+asks the host for every change of the target of the pull request
+(`targetChanges` of the adapter) and puts each one in an order with the
+review, by the rule and the margin that hold for an update (`orderToReview`
+in `src/approve/binding.ts`):
+
+| The changes of the target on record | The approval |
+|---|---|
+| none | the table above decides |
+| every one more than 10 seconds before the review | the table above decides |
+| one in the second of the review or in the 10 seconds before it | does not count: `review-order-unknown` |
+| one after the review | does not count: `approved-before-retarget` |
+| not reported, or one entry cannot be read | does not count: `review-order-unknown` |
+
+An approval counts only when the record proves that no change of the target
+happened at or after the review; everything else is never a pass. The record
+must be whole: an adapter whose host keeps none, whose request fails or that
+reads an entry it cannot type throws, and an answer that is no list of
+changes with a time each leaves no record. A change after the review wins
+over one in the margin, and the message names the time of the newest change
+after the review, the commit of the review and the reviewer. The record of
+the target branch is asked for first: when the adapter reports neither, the
+code is `review-order-unknown`. The time of the review is the same as above,
+so an approver who approves again after the change counts.
+
 Two more cases leave nothing to read a merge base from and keep their own
 codes: a shallow repository (`shallow-repository`, or `git-failed` when git
 cannot say) and an approved commit that is not in the repository
@@ -764,7 +800,13 @@ default branch held; the first pull request that brings a spec; and an
 approver who approves again after the move, since the latest approving
 review is the one that counts.
 
-The open mode asks no such question and does not ask the host for the record.
+It also refuses the stacked pull request that was approved against the branch
+below it and merged into the default branch after its target was changed,
+however it was merged, and approves it when the review was submitted more
+than 10 seconds after the change.
+
+The open mode asks no such question and does not ask the host for the record,
+nor for the changes of the target.
 
 ### The measuring base and `base` after the merge
 
@@ -803,9 +845,9 @@ conditions 7 and 8. A `bindings.log` it replaced is not: see "Known gaps".
   On GitHub that commit stays readable as `refs/pull/<number>/head` after a
   squash or rebase merge.
 - `--base` is optional and nothing is measured from it.
-- The token must be able to read the record of the target branch (see "Token
-  and permissions"). Without it no approval counts
-  (`review-order-unknown`, exit 1).
+- The token must be able to read the record of the target branch and the
+  events of the pull request (see "Token and permissions"). Without either no
+  approval counts (`review-order-unknown`, exit 1).
 - The exit codes are those of the open mode: 0 only for `approved: true`. An
   open pull request with `--merged` exits 1 (`not-merged`).
 - When the default branch moves on, the answer of an earlier run is about an
@@ -1000,7 +1042,7 @@ the approver list is not detected.
 
 ## What a host adapter must guarantee
 
-`HostAdapter` (`src/host/types.ts`) has six methods. An adapter must:
+`HostAdapter` (`src/host/types.ts`) has seven methods. An adapter must:
 
 - take every value from the host's own event or API, never from text of the
   pull request (title, body, comments, commit messages, labels);
@@ -1033,6 +1075,22 @@ the approver list is not detected.
   an entry it cannot type, throws: a list with a hole in it, or one that
   lacks its newest entries, would name another commit for a time. The check
   asks for the record after the merge only;
+- return every change of the branch the pull request targets
+  (`targetChanges`) from the host's own record of the pull request, each with
+  the time the host recorded: every change the host recorded, all pages, none
+  left out, in any order. The record is the event the host itself wrote when
+  the target was changed, by an account or by the host; the target the host
+  reports now is no such record, and neither is anything a pull request
+  says. An empty list says that the host keeps the record and that it holds
+  no change. An adapter throws when it cannot say so: its host keeps no such
+  record, its request fails, the list is longer than it reads, it reads an
+  entry it cannot type, or the record does not reach the merge of the pull
+  request. It never returns a shortened list, and never an
+  empty one in place of an answer it does not have: a list that lacks one
+  change makes an approval count that was given before it. The check asks
+  for the list in the merged mode only, so the record must be one the host
+  has written up to the merge: an adapter whose host marks the merge in that
+  record throws when the mark is missing;
 - throw when it cannot answer, instead of guessing, and end every call in
   bounded time: the check waits for each answer;
 - keep secrets out of what it returns. What it throws is discarded.
@@ -1074,8 +1132,9 @@ anything is sent, and the refusal does not repeat the value.
 One adapter is one view of the host. It asks for the pull request and for the
 enforcement once and keeps the answer, a failure too, so the branch whose
 enforcement it reports is the branch it reports as the target. Reviews, the
-last change under `.spec-gate/`, CI runs and the record of the target branch
-are asked for on every call. Make a new adapter for a new check.
+last change under `.spec-gate/`, CI runs, the record of the target branch and
+the changes of the target are asked for on every call. Make a new adapter for
+a new check.
 
 ### Requests
 
@@ -1093,6 +1152,7 @@ is `base.ref` of the pull request.
 | `lastConfigCommit()` | `/commits?sha={branch}&path=.spec-gate&per_page=1`; `/commits/{sha}/pulls`, every page; `/pulls/{n}/reviews`, every page | "List commits", "List pull requests associated with a commit" |
 | `ciRunStatus(commit, run)` | `/actions/runs/{id}` | "Get a workflow run" |
 | `targetRefUpdates()` | `/activity?ref=refs/heads/{branch}`, page after page by its cursor, up to the cap | "List repository activities" |
+| `targetChanges()` | `/issues/{number}/events`, every page | "List issue events", "Issue event types" |
 
 The pull request: `author` is `user.login`, `head` is `head.sha`, `base` is
 `base.sha` and `targetRef` is `refs/heads/` followed by `base.ref`. `merged`
@@ -1131,6 +1191,34 @@ because the entries that remain would name another commit for a time. The
 its entries with each other; the approval check refuses a list that is not
 the newest first.
 
+A change of the target is an entry of the list of events of the issue that
+has the number of the pull request (on GitHub a pull request is an issue of
+the same number), whose `event` is `base_ref_changed` (an account changed the
+base branch) or `automatic_base_change_succeeded` (GitHub changed it itself,
+as after the branch below a stacked pull request was merged and deleted).
+These are the two kinds "Issue event types" documents for a base branch that
+changed; `at` is `created_at`. The kind is compared as it is written. Every
+entry of the list must be an object with a text as `event` and a time with a
+zone as `created_at`, whatever its kind, and the method throws for one that
+is not: an entry that cannot be read is never dropped, because it could be
+the change that follows a review. Nothing else of an event is read: not the
+`actor`, not a label, a title or a commit. The event names neither the old
+nor the new target, so the adapter reports that the target changed and when,
+not from which branch to which. The list of events is read and not the
+timeline of the issue: per "Issue event types" the timeline does not carry
+the change GitHub makes itself.
+
+The list must reach the merge. GitHub writes an event of the kind `merged`
+when it merges a pull request, and the method throws for a list in which no
+entry has exactly that kind (`the events do not reach the merge`), after
+every page was read: an empty list, the list of a pull request that is not
+merged, and a list the host has not written to its end are no record,
+because a change of the target could be among what such a list lacks (for a
+pull request that is not merged, `--merged` therefore reports
+`review-order-unknown` on condition 3 beside `not-merged`). A list
+that holds the event is taken as the record; where the event stands in the
+list is not read, and its time is compared with nothing.
+
 ### Pages
 
 A list is asked for 100 entries at a time. Per "Using pagination in the REST
@@ -1163,6 +1251,12 @@ entry it gets for the beginning of the branch. A review older than every
 entry that was read is `review-order-unknown`, and a review the entries reach
 is judged as with the whole record. A request that fails, on whichever page,
 and a next link that fails its checks are still errors.
+
+The events of the pull request are read to their end or not at all. They are
+paged by page number like the reviews, and past 30 pages the method throws:
+a list cut at either end could lack the change that follows a review. A list
+that was read to its end and holds no `merged` event throws as well. After
+the merge no approval of such a pull request counts (`review-order-unknown`).
 
 ### Enforcement
 
@@ -1261,8 +1355,8 @@ verified. This adapter never answers `unknown`.
 ### Errors and limits
 
 The adapter throws instead of guessing, and the approval check turns that
-into `host-failed` (for the record of the target branch, into
-`review-order-unknown`):
+into `host-failed` (for the record of the target branch and for the changes
+of the target, into `review-order-unknown`):
 
 - any status other than 200, except the ones named above (403 and 404 for a
   source of the enforcement, 404 for a CI run);
@@ -1300,7 +1394,7 @@ fine-grained personal access tokens"; in a workflow the keys of
 
 | Permission | For |
 |---|---|
-| Pull requests: read (`pull-requests: read`) | the pull request, its reviews, the pull requests of a commit |
+| Pull requests: read (`pull-requests: read`) | the pull request, its reviews, the pull requests of a commit, and after the merge the events of the pull request |
 | Contents: read (`contents: read`) | the commits of the target branch, and after the merge the record of its updates |
 | Actions: read (`actions: read`) | CI runs |
 | Metadata: read (every token has it) | the rules of rulesets |
@@ -1318,6 +1412,15 @@ protection alone reads as `unknown` and the check fails closed.
 The list of activities stands under the same permission as the commits in
 "Permissions required for fine-grained personal access tokens". A token that
 may not read it gets an error, and after the merge no approval counts then
+(`review-order-unknown`).
+
+The list of events of a pull request stands under "Pull requests: read" or
+"Issues: read" in "Permissions required for fine-grained personal access
+tokens": either one is enough there, so the permission the adapter needs for
+the pull request covers it. That is what GitHub documents, not a measurement
+with such a token: the one thing measured is the scope the endpoint names as
+accepted for a classic token, `repo`. A token that may not read the list
+gets an error, and after the merge no approval counts then
 (`review-order-unknown`).
 
 ## Known gaps
@@ -1441,11 +1544,50 @@ Named here instead of closed:
   count. A host that keeps no record of the updates of a branch has an
   adapter that can only throw, and no pull request is approved there after
   the merge.
-- A target that was changed after a review: the record that is read is the
-  one of the branch the host reports as the target now. What the pull
-  request showed against an earlier target is not asked. Whether a host
-  takes an approval away when the target of a pull request changes is a
-  setting of the host.
+- A target that was changed, in the open mode: the check after the merge does
+  not count an approval that was submitted before the last change of the
+  target of the pull request (`approved-before-retarget`, see "When the
+  approval was given"). The open mode does not ask for the changes: there an
+  approval counts although the pull request was shown against another branch
+  when it was given. A job that runs only the open mode leaves this open.
+- The changes of the target are the host's word. The check reads them from
+  the one record the host keeps, the events of the pull request, and cannot
+  verify that the list is whole. How long a host keeps an event is not
+  measured. A change the host no longer lists, or one it records under
+  another kind of event than the two the adapter reads, is not seen, and an
+  approval before it counts by the rule of the target branch.
+- The GitHub adapter takes the events for the record only when they hold the
+  event of the merge (`merged`); a list without it fails closed
+  (`review-order-unknown`). That GitHub lists this event was measured for
+  pull requests merged by squash only, each of which had one. For a rebase
+  merge and for a merge commit it is not measured, and neither is how long
+  after the merge the list can lag behind. Where the event is missing, no
+  approval of that pull request counts after the merge. The event shows that
+  the list reaches the merge, not that no entry before it is missing.
+- The record says that the target changed and when, not from which branch to
+  which. A target that was changed away and back after a review is refused
+  like every other change, and so is a change that left what the pull
+  request showed as it was.
+- The order of a review and a change of the target has the margin, and the
+  limits, of the order of a review and an update: the two times come from
+  two records of the host, a change stamped up to 10 seconds before a review
+  has no order with it, and one stamped 11 seconds or more before it is read
+  as before it. How far the two records can differ is not measured. A change
+  the host stamps after a review is read as after it, and that side is the
+  refusal. An approval submitted within 10 seconds after a change of the
+  target does not count either; as with an update, approving again once the
+  check has said so helps after a squash or rebase merge only. A review that
+  was started before the target was changed and submitted more than 10
+  seconds after the change counts, although the reviewer may have read the
+  pull request against the earlier target.
+- A host that keeps no record of the changes of a target has an adapter that
+  can only throw, and no pull request is approved there after the merge. The
+  same holds for a pull request with more events than the adapter reads (30
+  pages of 100) and for a token that may not read them.
+- Whether a host takes an approval away when the target of a pull request
+  changes is a setting of the host, and the check does not rely on it: an
+  approval the host took away is `DISMISSED` and counts nowhere, and one it
+  left standing is judged by the changes on record.
 - A review submitted after the merge is judged by the same rule, with the
   commit the target branch pointed to then. After a merge commit the head
   lies in the history of that commit, the merge base is the head itself and

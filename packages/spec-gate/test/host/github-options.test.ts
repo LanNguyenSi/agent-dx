@@ -369,6 +369,7 @@ describe("createGitHubHost: what a request carries", () => {
       "pullRequest",
       "reviewEnforcement",
       "reviews",
+      "targetChanges",
       "targetRefUpdates",
     ]);
     for (const method of Object.values(host)) {

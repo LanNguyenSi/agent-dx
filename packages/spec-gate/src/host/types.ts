@@ -134,6 +134,15 @@ export interface HostRefUpdate {
   kind: RefUpdateKind;
 }
 
+/**
+ * One change of the branch a pull request targets (a retarget), from the
+ * host's own record of what happened to that pull request.
+ */
+export interface HostTargetChange {
+  /** When the host recorded it: an ISO 8601 date-time with `Z` or a numeric offset. */
+  at: string;
+}
+
 export interface HostAdapter {
   /** The pull request the check is about. */
   pullRequest(): Promise<HostPullRequest>;
@@ -179,4 +188,27 @@ export interface HostAdapter {
    * a move of the branch from it.
    */
   targetRefUpdates(): Promise<HostRefUpdate[]>;
+  /**
+   * Every change of the branch the pull request targets, from the host's
+   * own record of the pull request (the event the host itself wrote when
+   * the target was changed, by an account or by the host), never from text
+   * of the pull request and never from the target the host reports now.
+   *
+   * The guarantee: every change the host recorded, all pages, none left
+   * out, in any order. An empty list says that the host keeps such a
+   * record and that it holds no change. An adapter that cannot say so
+   * throws: a host that keeps no such record, a request that fails, a list
+   * that is longer than the adapter reads, an entry it cannot type, a
+   * record that does not reach the merge of the pull request. It never
+   * returns a shortened list, and never an empty one in place of an answer
+   * it does not have: a list that lacks one change makes an approval count
+   * that was given before it. The approval check asks for it in the merged
+   * mode only (also for a pull request that is not merged, for which an
+   * adapter whose host marks the merge throws), and does not count an
+   * approval that a change follows. So
+   * the record it gets must be one the host has written up to the merge:
+   * an adapter whose host marks the merge in that record throws when the
+   * mark is missing.
+   */
+  targetChanges(): Promise<HostTargetChange[]>;
 }

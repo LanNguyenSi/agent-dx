@@ -25,6 +25,8 @@ export const PULL_PATH = `${P}/pulls/${PULL}`;
 export const REVIEWS_PATH = `${PULL_PATH}/reviews`;
 export const RULES_PATH = `${P}/rules/branches/main`;
 export const PROTECTION_PATH = `${P}/branches/main/protection`;
+/** The events of the pull request: those of the issue that has its number. */
+export const EVENTS_PATH = `${P}/issues/${PULL}/events`;
 
 /** A full commit id made of one hex digit. */
 export const sha = (digit: string): string => digit.repeat(40);
@@ -117,6 +119,8 @@ export class Stub {
       headers: req.headers,
     };
     this.hits.push(hit);
+    // A request without a route is answered with an error, whatever it asks
+    // for: no list is ever served that a suite did not set.
     const route = this.routes.get(hit.url) ?? this.routes.get(hit.path);
     const reply: Reply =
       route === undefined
@@ -322,6 +326,33 @@ export function activityJson(
     timestamp: `2024-05-01T${time}Z`,
     activity_type: type,
     actor: { login: "dev", id: 1, type: "User" },
+    ...over,
+  };
+}
+
+let eventId = 0;
+
+/**
+ * An event of the pull request as
+ * `GET /repos/{owner}/{repo}/issues/{issue_number}/events` gives it, of the
+ * kind `event`, created at `time` (`HH:MM:SS`) of the day of `reviewJson`.
+ */
+export function eventJson(
+  event: string,
+  time: string,
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
+  eventId += 1;
+  return {
+    id: eventId,
+    node_id: `EV_${eventId}`,
+    url: `https://api.github.com/repos/acme/widgets/issues/events/${eventId}`,
+    actor: { login: "dev", id: 1, type: "User" },
+    event,
+    commit_id: null,
+    commit_url: null,
+    created_at: `2024-05-01T${time}Z`,
+    performed_via_github_app: null,
     ...over,
   };
 }

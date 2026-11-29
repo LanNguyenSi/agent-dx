@@ -42,6 +42,7 @@ export const CONJUNCT_TABLES = [
   "github-ci",
   "github-errors",
   "github-activity",
+  "github-target-changes",
 ] as const;
 export type ConjunctTable = (typeof CONJUNCT_TABLES)[number];
 
@@ -2729,6 +2730,123 @@ const activity: Omit<ConjunctMutant, "table">[] = [
   },
 ];
 
+/**
+ * The changes of the target of the pull request: which list is asked for,
+ * what every entry of it must be, which entries are changes, and that the
+ * list reaches the merge.
+ */
+const targetChanges: Omit<ConjunctMutant, "table">[] = [
+  {
+    id: "C-TGC-01",
+    match: "/issues/${pullNumber}/events`;",
+    with: "/issues/${pullNumber}/timeline`;",
+  },
+  {
+    id: "C-TGC-02",
+    match: "/issues/${pullNumber}/events`;",
+    with: "/issues/1/events`;",
+  },
+  {
+    id: "C-TGC-03",
+    match: "const events = await list(path);",
+    with: 'const events = await list(path, [], "report");',
+  },
+  {
+    id: "C-TGC-04",
+    match: "for (const event of events.items) {",
+    with: "for (const event of events.items.slice(0, 1)) {",
+  },
+  {
+    id: "C-TGC-05",
+    match: "for (const event of events.items) {",
+    with: "for (const event of events.items.slice(-1)) {",
+  },
+  {
+    id: "C-TGC-06",
+    match: "for (const event of events.items) {",
+    with: "for (const event of [events.items[0], events.items.at(-1)]) {",
+  },
+  {
+    id: "C-TGC-07",
+    match: 'throw failure(path, 200, "an event is no object");',
+    with: "continue;",
+  },
+  {
+    id: "C-TGC-08",
+    match: 'throw failure(path, 200, "an event has no kind");',
+    with: "continue;",
+    untyped: true,
+  },
+  {
+    id: "C-TGC-09",
+    match: "const kind = event.event;",
+    with: "const kind = event.name;",
+  },
+  {
+    id: "C-TGC-10",
+    match: "const created = event.created_at;",
+    with: "const created = event.updated_at;",
+  },
+  {
+    id: "C-TGC-11",
+    match: "instantOf(created) === null",
+    with: "(instantOf(created) === null && false)",
+  },
+  {
+    id: "C-TGC-12",
+    match: 'typeof created !== "string" || instantOf(created) === null',
+    with: "instantOf(created as string) === null",
+    untyped: true,
+  },
+  // The time is asked of every event, before its kind is looked at.
+  {
+    id: "C-TGC-13",
+    match: 'typeof created !== "string" || instantOf(created) === null',
+    with: 'TARGET_CHANGE_EVENTS.includes(kind) && (typeof created !== "string" || instantOf(created) === null)',
+    untyped: true,
+  },
+  {
+    id: "C-TGC-14",
+    match: ".includes(kind)) continue;",
+    with: ".includes(kind)) break;",
+  },
+  {
+    id: "C-TGC-15",
+    match: "if (!TARGET_CHANGE_EVENTS.includes(kind)) continue;",
+    with: "if (false) continue;",
+  },
+  {
+    id: "C-TGC-16",
+    match: "if (!TARGET_CHANGE_EVENTS.includes(kind)) continue;",
+    with: "if (TARGET_CHANGE_EVENTS.includes(kind)) continue;",
+  },
+  {
+    id: "C-TGC-17",
+    match: "TARGET_CHANGE_EVENTS.includes(kind)",
+    with: "TARGET_CHANGE_EVENTS.includes(kind.toLowerCase())",
+  },
+  { id: "C-TGC-18", match: '"base_ref_changed",', with: "" },
+  { id: "C-TGC-19", match: '"automatic_base_change_succeeded",', with: "" },
+  {
+    id: "C-TGC-20",
+    match: "TARGET_CHANGE_EVENTS.includes(kind)",
+    with: "TARGET_CHANGE_EVENTS.some((name) => kind.startsWith(name))",
+  },
+  // A list without the event of the merge is no record.
+  { id: "C-TGC-21", match: "if (!merged) {", with: "if (false) {" },
+  { id: "C-TGC-22", match: "if (!merged) {", with: "if (merged) {" },
+  {
+    id: "C-TGC-23",
+    match: 'kind === "merged"',
+    with: 'kind.toLowerCase() === "merged"',
+  },
+  {
+    id: "C-TGC-24",
+    match: 'kind === "merged"',
+    with: 'kind.startsWith("merged")',
+  },
+];
+
 export const CONJUNCT_MUTANTS: readonly ConjunctMutant[] = [
   ...options.map((m) => ({ ...m, table: "github-options" as const })),
   ...pull.map((m) => ({ ...m, table: "github-pull" as const })),
@@ -2744,6 +2862,10 @@ export const CONJUNCT_MUTANTS: readonly ConjunctMutant[] = [
   ...ci.map((m) => ({ ...m, table: "github-ci" as const })),
   ...errors.map((m) => ({ ...m, table: "github-errors" as const })),
   ...activity.map((m) => ({ ...m, table: "github-activity" as const })),
+  ...targetChanges.map((m) => ({
+    ...m,
+    table: "github-target-changes" as const,
+  })),
 ];
 
 /** The ids of the conjuncts whose rows a test file holds, in order. */

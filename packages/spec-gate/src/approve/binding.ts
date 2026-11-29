@@ -125,6 +125,33 @@ const secondOf = (instant: number): number => Math.floor(instant / 1000);
  */
 export const REVIEW_ORDER_MARGIN_SECONDS = 10;
 
+/** Where a time from a record of the host stands to the time of a review. */
+export const REVIEW_ORDERS = ["before", "within-margin", "after"] as const;
+export type ReviewOrder = (typeof REVIEW_ORDERS)[number];
+
+/**
+ * Where `instant`, a time from a record of the host, stands to a review
+ * submitted at `review`. Both are compared to the second.
+ *
+ * - `before`: its second lies more than `REVIEW_ORDER_MARGIN_SECONDS`
+ *   seconds before the second of the review;
+ * - `within-margin`: it is the second of the review or one of the
+ *   `REVIEW_ORDER_MARGIN_SECONDS` seconds before it. The two have no order;
+ * - `after`: everything else, which is a later second by however little,
+ *   and a time or a review that is no number.
+ *
+ * One rule for every record of the host that is put in an order with a
+ * review: the updates of the target branch (`targetAt`) and the changes of
+ * the target of a pull request. Only `before` ever lets an approval count,
+ * so that is the one answer that is given on proof alone.
+ */
+export function orderToReview(instant: number, review: number): ReviewOrder {
+  const at = secondOf(instant);
+  const second = secondOf(review);
+  if (at < second - REVIEW_ORDER_MARGIN_SECONDS) return "before";
+  return at <= second ? "within-margin" : "after";
+}
+
 /**
  * The commit the target branch pointed to at `instant`, by `updates`, the
  * record of its updates with the newest first (`readHostFacts` gives no
@@ -149,9 +176,11 @@ export function targetAt(
   instant: number,
 ): TargetAt {
   const second = secondOf(instant);
-  const margin = second - REVIEW_ORDER_MARGIN_SECONDS;
-  const inMargin = (at: number): boolean => at >= margin && at <= second;
-  if (updates.some((update) => inMargin(secondOf(update.instant)))) {
+  if (
+    updates.some(
+      (update) => orderToReview(update.instant, instant) === "within-margin",
+    )
+  ) {
     return { known: false, why: "within-margin" };
   }
   const index = updates.findIndex(
