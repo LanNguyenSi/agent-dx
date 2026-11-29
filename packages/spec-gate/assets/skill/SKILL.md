@@ -58,7 +58,8 @@ command that runs the repository's tests.
 `spec-gate triage <spec-dir>` derives the class from `triage.json` and writes
 `class` and `rule_version`. `spec-gate status <spec-dir>` shows the stored and
 the derived class. Only `actionable` (full profile) and `no-spec-needed`
-(light profile) lead to a spec. `unsuitable`, `decision`, `split` and
+(light profile: a `GOAL`, the acceptance criteria, the non-goals and one
+test-plan row, no baseline evidence step and no cold read) lead to a spec. `unsuitable`, `decision`, `split` and
 `clarify` end the run here: report the class and the reasons, and do not
 write a spec.
 
@@ -68,8 +69,20 @@ The translator writes `spec.md`, `testplan.yaml`, `bindings.yaml` and
 `questions.json`, with the source ledger covering every source line. When the
 discoverer recorded `Test command at commands_ref: none`, it also adds the
 greenfield default and its `static` test-plan row and drafts the test command
-in `drafts/commands.yaml`; its role file holds the rule. After the questions
-are answered it runs once more and turns each answer into a decision line.
+in `drafts/commands.yaml`; its role file holds the rule. On the light profile
+it writes only the `GOAL`, the acceptance criteria, the non-goals and one
+test-plan row. After the questions are answered it runs once more and turns
+each answer into a decision line.
+
+A greenfield spec cannot pass the final lint or the digest under this spec id,
+because `commands_ref` is set once, at intake. When the translator returns
+`blocked` with `greenfield: added`, the run stops here with status `blocked`
+and reports that reason. The deliverable of that run is
+`drafts/commands.yaml`, for a pull request of its own that adds the command
+set. After that pull request merges, a new run starts with a new intake under
+a new spec id, which gets a new `commands_ref`, and carries the draft spec
+over. Never edit `commands_ref` or `base_commit` by hand: reference revisions
+are set by code.
 
 ### [4] Questions (main agent, with the people who answer)
 
@@ -80,19 +93,30 @@ The author is the login of the person who answered, never the agent's own, and
 `--accept-recommended` is used only when that person chose the recommended
 option. Then run the translator's decision pass of step [3].
 
+### [4b] Baseline evidence (host runner; no role, no verb)
+
+The host runner fills `evidence/` from the command set at `commands_ref`. No
+model role and not the main agent writes an envelope there, and this skill has
+no verb for it. The light profile has no such step.
+
 ### [5] Lint (main agent)
 
 `spec-gate lint <spec-dir>` prints one JSON report line and exits 1 on
 findings. Hand errors back to the translator and repeat. A warning is either
 fixed or acknowledged with
 `spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>`, with a real
-reason; acknowledging a warning only to silence it is not allowed.
+reason; acknowledging a warning only to silence it is not allowed. The
+warnings `unproven` and `stale-evidence` are fixed by the runner of step [4b],
+not acknowledged away.
 
 ### [6] Cold read (cold-reader, then main agent)
 
+The light profile has no cold read: skip to the final lint of item 5.
+
 1. Run `spec-gate digest <spec-dir> --repo <repo>` first. The cold-reader runs
    it itself, copies its single line into `digest`, and only then reads.
-2. The cold-reader reads the spec directory and returns the text of
+2. The cold-reader reads the spec directory, except `discovery.md` and
+   `drafts/`, which are author context it never opens, and returns the text of
    `review/coldread.md` in its YAML return. It writes no file.
 3. The main agent saves that text verbatim as `<spec-dir>/review/coldread.md`.
    With subagents and a briefing that held nothing but the spec directory, the
@@ -108,7 +132,7 @@ reason; acknowledging a warning only to silence it is not allowed.
 
 `spec-gate propose <spec-dir> --repo <repo> --default-ref <default-ref>` runs
 the final lint again and, when it is clean, sets `status: proposed` and
-creates `bindings.log`. Commit `spec.md`, `bindings.log` and the cold read
+creates `bindings.log`. Commit `spec.md`, `bindings.log` and (on the full profile) the cold read
 together; the commit, the push, the pull request, the review and the merge
 are host actions under the host's confirmation rules. For the pull request,
 `spec-gate repo-check --repo <repo> --default-ref <default-ref>` checks the
@@ -139,6 +163,7 @@ says per test-plan row whether the evidence proves it.
 | `spec.md` content, `testplan.yaml`, `bindings.yaml` | translator; `spec.md` `status` by `propose`; bindings after `proposed` by `bind` |
 | `questions.json` questions | translator; answers by `answer` |
 | `drafts/commands.yaml` | translator (a proposal that never runs) |
+| `evidence/` | the host runner; never a model role or the main agent |
 | `acks.yaml` | `lint-ack` |
 | `review/coldread.md` | the main agent, from the cold-reader's return |
 | `bindings.log` | `propose` and `bind` |

@@ -77,18 +77,32 @@ that case:
    `.spec-gate/commands.yaml`, as a proposal for a pull request of its own.
    The draft never runs, and you never write `.spec-gate/commands.yaml`
    itself.
-4. Say in your return that the spec waits for that command set to be merged:
-   the final lint reports the row's command as unknown until the command set
-   at `commands_ref` holds it, so the spec cannot be proposed before then.
+4. Under this spec id the spec cannot pass the final lint or the digest:
+   `commands_ref` is set once, at intake, and the command set at that commit
+   does not hold the row's command. Return `blocked` after you wrote your
+   files, with `greenfield: added` and that reason. The deliverable of that run
+   is `drafts/commands.yaml`, for a pull request of its own that adds the
+   command set. After that pull request merges, a new run starts with a new
+   intake under a new spec id, which gets a new `commands_ref`, and carries the
+   draft spec over. Never edit `commands_ref` or `base_commit` by hand:
+   reference revisions are set by code.
 
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask
 the main agent to have the discoverer record it.
 
+## Light profile
+
+When the class is `no-spec-needed`, the profile is light and the spec is
+small: one `GOAL`, the acceptance criteria, the non-goals and one test-plan
+row. Write no default, decision or question that the request does not force.
+No cold read follows a light spec.
+
 ## Stop conditions
 
 - `triage.json` carries no class, or a class that leads to no spec: return
   `blocked`.
+- The greenfield rule applied: return `blocked` as step 4 of that rule says.
 - A requirement of the request cannot be written as a checkable statement
   without a decision that only a person can make: write the question, mark the
   point as a residual if it stays open, and return `partial`.

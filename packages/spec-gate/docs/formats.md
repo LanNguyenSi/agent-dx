@@ -27,6 +27,8 @@ directory is not compared with the `id`. Repo-wide settings live in
 | `specs/<id>/triage.json` | the triage fields and the derived class |
 | `specs/<id>/spec.md` | goal, acceptance, non-goals, defaults, decisions, residuals, source ledger |
 | `specs/<id>/testplan.yaml` | the normative checks |
+| `specs/<id>/discovery.md` | the discoverer's record of the repository facts the translation relies on; read by no check and not part of the digest |
+| `specs/<id>/drafts/commands.yaml` | the translator's draft of a command set, a proposal for a pull request of its own; never run, read by no check and not part of the digest |
 | `specs/<id>/bindings.yaml` | the binding of each check to a concrete test |
 | `specs/<id>/bindings.log` | the record of every binding change after `proposed`, written by `propose` and `bind` |
 | `specs/<id>/questions.json` | questions and their answers |

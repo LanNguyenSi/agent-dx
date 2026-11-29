@@ -15,6 +15,8 @@ the cold-read file goes into your return, and the main agent saves it.
 - The spec directory `specs/<id>/`: `spec.md`, `testplan.yaml`,
   `bindings.yaml`, `questions.json`, `triage.json` and `source/`.
 - The repository, to check that a named test, file or command exists.
+- Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
+  they are author context.
 - Nothing from the author's conversation, drafts or discovery notes. If your
   briefing held any of that, you are not independent (see Independence).
 
