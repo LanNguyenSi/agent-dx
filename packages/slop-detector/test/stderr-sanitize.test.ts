@@ -17,12 +17,12 @@ import path from "node:path";
 import { allPacks } from "../src/packs/registry.js";
 import type { PackDefinition } from "../src/types.js";
 
-const HOSTILE = "ghost\x1b[31m\x07\nforged.md";
-const VISIBLE = "ghost\\x1b[31m\\x07\\nforged.md";
+const HOSTILE = "ghost\x1b[31m\x07\nforged\nagain.md";
+const VISIBLE = "ghost\\x1b[31m\\x07\\nforged\\nagain.md";
 
 const mcpError = vi.hoisted(() => ({
-  raw: "transport died\x1b[31m\x07\nforged line",
-  visible: "transport died\\x1b[31m\\x07\\nforged line",
+  raw: "transport died\x1b[31m\x07\nforged line\nagain",
+  visible: "transport died\\x1b[31m\\x07\\nforged line\\nagain",
 }));
 
 vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({

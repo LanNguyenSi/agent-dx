@@ -617,8 +617,8 @@ describe("cli check stderr error lines are one sanitized line", () => {
   const builtEntry = path.join(packageRoot, "dist", "cli.js");
   // ESC + SGR payload, BEL, and a newline, raw on one side of the CLI and
   // visible-escape on stderr after sanitizing plus the one-line escape.
-  const hostile = "ghost\x1b[31m\x07\nforged.md";
-  const visible = "ghost\\x1b[31m\\x07\\nforged.md";
+  const hostile = "ghost\x1b[31m\x07\nforged\nagain.md";
+  const visible = "ghost\\x1b[31m\\x07\\nforged\\nagain.md";
 
   beforeAll(() => {
     ensureBuilt();
