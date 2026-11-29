@@ -15,6 +15,7 @@ import {
 } from "./mcp-descriptions.js";
 import { renderSummary, runSlopCheck } from "./mcp-check.js";
 import { classifyStdoutError } from "./stdout-error.js";
+import { sanitizeForTerminal } from "./util/terminal.js";
 
 // Single source of truth for the version string emitted by both the MCP
 // `name+version` handshake and the `--version` CLI short-circuit. Read
@@ -112,9 +113,16 @@ async function main(): Promise<void> {
   await server.connect(transport);
 }
 
+// Same contract as the CLI's stderr error lines (see cli.ts): one line,
+// control characters visible and a literal newline escaped, so a startup
+// error can neither forge a second stderr line nor drive the terminal.
+function writeStderrError(prefix: string, message: string): void {
+  const oneLine = sanitizeForTerminal(message).replace(/\n/g, "\\n");
+  process.stderr.write(`${prefix}: ${oneLine}\n`);
+}
+
 main().catch((err) => {
-  process.stderr.write(
-    `slop-detector-mcp: ${err instanceof Error ? err.message : String(err)}\n`,
-  );
+  const msg = err instanceof Error ? err.message : String(err);
+  writeStderrError("slop-detector-mcp", msg);
   process.exit(1);
 });
