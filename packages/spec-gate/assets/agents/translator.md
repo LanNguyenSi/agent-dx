@@ -51,14 +51,25 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
 - Write non-goals, including the paths that must not change.
 - Take the open questions of the "Open questions" list in `discovery.md` into
   `questions.json`, or answer one from the repository with a cited fact
-  (a path) when the repository settles it.
-- Where the request leaves a behaviour open, either record a default (`DF`
-  with `reason` and `affects_behavior`) or ask a question. A default is an
+  (a path) when the repository settles it. Every entry of the "Open questions"
+  list in `discovery.md` ends as a question in `questions.json`, or as a `DF`
+  or `AC` whose `reason` or source cites the request line or the repository
+  path that settles it.
+- An open behaviour choice whose result a user of the change can observe (an
+  output, an error, an accepted input) and that neither a line of the request
+  nor a cited repository fact settles is a question in `questions.json`,
+  never a default: class `divergence` when request lines contradict each
+  other, otherwise `blind-spot`. A default (`DF` with `reason` and
+  `affects_behavior`) is allowed only for a choice with no observable result
+  (`affects_behavior: false`), or for one that a request line or a repository
+  path settles; its `reason` cites that line ID or path (the greenfield
+  default below is its own rule). A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
   write a decision only from an answer in `questions.json`, copying its
   channel, author, time and comment URL into the provenance.
-- Ask the smallest set of questions that decides the spec. Mark a question
-  `blocking` when the spec cannot be proposed without the answer; give a
+- Ask the smallest set of questions that decides the spec: a point the
+  repository settles is not asked, it becomes a cited `DF` or `AC`. Mark a
+  question `blocking` when the spec cannot be proposed without the answer; give a
   `recommended` option only on a `divergence` question.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding.

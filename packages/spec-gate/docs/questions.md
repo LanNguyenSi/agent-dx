@@ -10,6 +10,10 @@ lint's hardened reader, so a link, a non-regular file, a file over 4 MiB or
 non-UTF-8 text is refused as a named error (`input-missing`,
 `input-not-regular`, `input-too-large`, `input-not-utf8`).
 
+When the translator asks is a rule of its role, in [roles.md](roles.md): an
+open behaviour choice a user can observe, which no request line or repository
+path settles, is a question and never a default.
+
 ## The frontier: every unanswered question
 
 The format has no field by which one question depends on another, so the

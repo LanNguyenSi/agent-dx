@@ -100,6 +100,17 @@ person amends the ticket and runs a plain new intake under a new spec id, then
 the discoverer and triage run again; the old directory is not reused and
 `--carry-from` does not apply. See [triage.md](triage.md), "After clarify".
 
+The translator asks, it does not default, an open behaviour choice whose
+result a user of the change can observe (an output, an error, an accepted
+input) when neither a line of the request nor a cited repository fact settles
+it: that is a question in `questions.json`, class `divergence` when request
+lines contradict each other and `blind-spot` otherwise. A default (`DF`) is
+allowed only for a choice with no observable result (`affects_behavior:
+false`) or for one that a request line or a repository path settles, and its
+`reason` cites that line ID or path. Every entry of the "Open questions" list
+ends as a question or as a `DF` or `AC` that cites what settles it, and a
+point the repository settles is never asked.
+
 ## The greenfield rule
 
 The discoverer reads `.spec-gate/commands.yaml` at `commands_ref` and records
