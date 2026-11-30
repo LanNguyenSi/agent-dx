@@ -126,6 +126,11 @@ that no file-level vitest pair fits) instead of drafting the pair. Never write
 line is not one, and the run selects no test and still passes. Run
 `spec-gate lint` with git inputs to see the `selector-command-trap` rule.
 
+On a carried spec (`source/meta.json` has `carried_from`) whose new discovery
+names a test command, retire the carried greenfield default and its `static`
+row through `retired_ids` in the frontmatter, and rewrite the Context that
+says no command is set.
+
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask
 the main agent to have the discoverer record it.

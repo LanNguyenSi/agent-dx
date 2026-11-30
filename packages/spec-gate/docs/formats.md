@@ -268,6 +268,9 @@ the final lint or the digest under its own spec ID, because its
   value would not read back as the same string), so a trailing comment or
   the original quoting on those three lines is not kept. The result is
   parsed again and must be the old spec with those three values.
+- The carried spec still holds the greenfield default and its `static` row.
+  When the new discovery names a test command, the translator retires both
+  through `retired_ids` and rewrites the Context that says no command is set.
 - `specs/<old-id>/` is only read, never changed. The cold read has to be
   written again for the new digest.
 

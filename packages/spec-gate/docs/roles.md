@@ -135,7 +135,13 @@ command sets a new `commands_ref` and carries the draft spec over by copying
 them, and the discoverer records `discovery.md` again at the new
 `commands_ref`. Never edit `commands_ref` or `base_commit` by hand: reference
 revisions are set by code. The carry-over records the old spec id as
-`carried_from` in the new `source/meta.json` (see formats.md).
+`carried_from` in the new `source/meta.json` (see formats.md). On a carried
+spec whose new discovery names a test command, the translator retires the
+carried greenfield default and its `static` row through `retired_ids` and
+rewrites the Context that says no command is set. The carried `triage.json`
+holds `class` and `rule_version`; after `--carry-from` the discoverer rewrites
+`triage.json` without `class` and `rule_version`, and `spec-gate triage` runs
+again before the translator.
 
 ## The cold read
 

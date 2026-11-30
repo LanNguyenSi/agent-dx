@@ -501,6 +501,47 @@ describe("each role owns exactly its files", () => {
     );
   });
 
+  it.each([
+    [
+      "translator.md",
+      () => read(roleFile("translator")),
+      "On a carried spec (`source/meta.json` has `carried_from`) whose new discovery names a test command, retire the carried greenfield default and its `static` row through `retired_ids` in the frontmatter, and rewrite the Context that says no command is set.",
+    ],
+    [
+      "docs/formats.md",
+      () => read("docs/formats.md"),
+      "When the new discovery names a test command, the translator retires both through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+    [
+      "docs/roles.md",
+      () => read(ROLES_DOC),
+      "the translator retires the carried greenfield default and its `static` row through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+    [
+      "SKILL.md",
+      () => read(SKILL),
+      "the translator retires the carried greenfield default and its `static` row through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+  ])(
+    "%s says a carried greenfield default is retired when a command exists",
+    (_n, get, clause) => {
+      expect(get().replace(/\s+/g, " ")).toContain(clause);
+    },
+  );
+
+  it.each([
+    ["SKILL.md", () => read(SKILL)],
+    ["docs/roles.md", () => read(ROLES_DOC)],
+  ])("%s says triage runs again after the carry-over", (_n, get) => {
+    const text = get().replace(/\s+/g, " ");
+    expect(text).toContain(
+      "rewrites `triage.json` without `class` and `rule_version`",
+    );
+    expect(text).toContain(
+      "`spec-gate triage` runs again before the translator",
+    );
+  });
+
   it("the cold-reader says it is read-only and names no file", () => {
     const sec =
       section(read(roleFile("cold-reader")), "Files you may write") ?? "";
