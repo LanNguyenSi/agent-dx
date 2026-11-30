@@ -18,9 +18,11 @@
  *
  * D is not known when the host fails or answers out of type, when no update
  * on record is older than the review, when an update lies in the second of
- * the review or in the margin before it, when the record has a gap at the
- * review, and when the commit it names is not in the repository or not in
- * the history of the default ref. The open mode asks no such question.
+ * the review or in the margin before it, when the record does not hold the
+ * update of the merge (an entry whose `after` is the merge commit the host
+ * reports for the pull request), when the record has a gap at the review,
+ * and when the commit it names is not in the repository or not in the
+ * history of the default ref. The open mode asks no such question.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
@@ -271,6 +273,8 @@ describe(
       "an update of the target branch lies in the second of the review or in the 10 seconds before it, and which of the two came first is not told";
     const GAP =
       "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended";
+    const MERGE_NOT_RECORDED =
+      "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge, and what it lacks could be a move of the branch before the review";
 
     /**
      * D unknown. Every row keeps the review at 10:25, where the full record
@@ -355,6 +359,35 @@ describe(
           moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
         ],
         why: () => GAP,
+      },
+      {
+        what: "the record does not hold the update of the merge: a list that ends between the review and the merge, whole as far as it goes",
+        record: (m) => sneakyRecord(m).slice(1),
+        why: () => MERGE_NOT_RECORDED,
+      },
+      {
+        what: "the record does not hold the update of the merge and the update after the review does not start where the one before it ended: the missing update of the merge is the reason",
+        record: (m) => [
+          moved(m.held, m.c1, "10:30"),
+          ...sneakyRecord(m).slice(1),
+        ],
+        why: () => MERGE_NOT_RECORDED,
+      },
+      {
+        what: "an update of the record starts at the merge commit and none ends there",
+        record: (m) => [
+          moved(m.merge, m.pre, "10:40", "force_push"),
+          ...sneakyRecord(m).slice(1),
+        ],
+        why: () => MERGE_NOT_RECORDED,
+      },
+      {
+        what: "the update of the merge names the merge commit of another pull request",
+        record: (m) => [
+          moved(m.pre, m.c1, "10:40", "pr_merge"),
+          ...sneakyRecord(m).slice(1),
+        ],
+        why: () => MERGE_NOT_RECORDED,
       },
       {
         what: "the record names a commit the repository does not have",
@@ -443,6 +476,96 @@ describe(
       expect(
         specDigestAt(MOVED_UNDER.dir, MOVED_UNDER.c1, SPEC_REL),
       ).toBeNull();
+    });
+  },
+);
+
+describe(
+  "a record cut at its newest end names no commit for a review",
+  { timeout: 60_000 },
+  () => {
+    /**
+     * The record of `MOVED_UNDER` with one more update below: the branch was
+     * created at the settings commit at 08:00 and took the proposed spec at
+     * 09:00 (`held`). A review at 10:00 saw the default branch hold the spec.
+     */
+    const whole = (m: Sneaky): HostRefUpdate[] => [
+      moved(m.pre, m.merge, "10:40", "pr_merge"),
+      moved(m.held, m.drafted, "10:20"),
+      moved(m.c1, m.held, "09:00", "pr_merge"),
+      moved(NO_COMMIT, m.c1, "08:00", "branch_creation"),
+    ];
+    const at10 = (record: HostRefUpdate[]) =>
+      reviewedAt(0, { targetRefUpdates: record });
+
+    it("the whole record refuses the approval: approved-before-base-move", async () => {
+      const report = await at10(whole(MOVED_UNDER));
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition).code).toBe("approved-before-base-move");
+      }
+      expect(cond(report, 1).message).toContain(
+        `when it was submitted the target branch pointed to ${MOVED_UNDER.held}`,
+      );
+      expect(report.approved).toBe(false);
+    });
+
+    it("the list that lacks the update that brought the spec and every update after it names the commit before, where the spec was not: review-order-unknown, never approved", async () => {
+      const cut = whole(MOVED_UNDER).slice(3);
+      expect(cut).toEqual([
+        moved(NO_COMMIT, MOVED_UNDER.c1, "08:00", "branch_creation"),
+      ]);
+      // Read as the record, the list says the branch pointed to the settings
+      // commit, which holds no spec: the approval would count.
+      expect(
+        specDigestAt(MOVED_UNDER.dir, MOVED_UNDER.c1, SPEC_REL),
+      ).toBeNull();
+      expect(
+        await git(MOVED_UNDER.dir, [
+          "merge-base",
+          "--all",
+          MOVED_UNDER.head,
+          MOVED_UNDER.c1,
+        ]),
+      ).toBe(MOVED_UNDER.c1);
+      const report = await at10(cut);
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "review-order-unknown",
+        });
+      }
+      expect(cond(report, 1).message).toBe(
+        unknown(
+          MOVED_UNDER,
+          "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge, and what it lacks could be a move of the branch before the review",
+        ),
+      );
+      expect(failing(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+    });
+
+    it("every cut at the newest end that loses the update of the merge is review-order-unknown, whenever the review was submitted", async () => {
+      for (const lost of [1, 2, 3]) {
+        for (const minute of [0, 25]) {
+          const report = await reviewedAt(minute, {
+            targetRefUpdates: whole(MOVED_UNDER).slice(lost),
+          });
+          expect(cond(report, 1).code, `${lost} lost, minute ${minute}`).toBe(
+            "review-order-unknown",
+          );
+          expect(report.approved, `${lost} lost, minute ${minute}`).toBe(false);
+        }
+      }
+    });
+
+    it("the same lists with the update of the merge on top are read: the approval of 10:25 counts, the one of 10:00 does not", async () => {
+      const late = await reviewedAt(25, {
+        targetRefUpdates: whole(MOVED_UNDER),
+      });
+      expect(codes(late)).toEqual(ALL_OK);
+      expect(late.approved).toBe(true);
+      const early = await at10(whole(MOVED_UNDER));
+      expect(early.approved).toBe(false);
     });
   },
 );

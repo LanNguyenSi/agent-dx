@@ -293,6 +293,15 @@ describe('docs/approve.md, "After the merge"', () => {
       "The margin covers an update stamped before the review only: an update stamped after the review, by however little, is read as after it",
       `An update ${REVIEW_ORDER_MARGIN_SECONDS + 1} seconds before the review is before it`,
       "the update that follows the review in time starts where the update before it ended",
+      "the record holds the update of the merge: an entry whose `after` is the merge commit the host reports for the pull request (`mergeCommit`)",
+      "A list without it does not reach the merge and names no commit for any review",
+      "The record must reach the merge. A host writes the newest update last, and a list it has not written to its end lacks its newest updates with nothing in it to show that",
+      "Read as the record, such a list names the commit before an update it lacks",
+      "The assurance: after the merge the record names a commit for a review only when it holds an update whose `after` is the merge commit the host reports for the pull request, and a record without one is `review-order-unknown` whatever else it holds, so a record cut at its newest end before the merge never names an older commit for a review",
+      '"Not known" is `review-order-unknown`',
+      "An update that only starts at the merge commit is not M, and a pull request for which the host names no merge commit has none, as one that is not merged: no approval of it has a known order",
+      "When several reasons hold, the message names the first of: an update in the margin, no update older than the review, no update of the merge, a gap",
+      "M shows that the record was written up to the merge and no more",
       "the commit the record names is in the repository and is the commit `defaultRef` names or an ancestor of it",
       "a shallow repository (`shallow-repository`, or `git-failed` when git cannot say) and an approved commit that is not in the repository (`review-commit-unavailable`)",
       "the condition carries the code of the first approval in the order of `approvals`, and its message gives the reason of every one",
@@ -319,10 +328,28 @@ describe('docs/approve.md, "After the merge"', () => {
     ]) {
       expect(section, row).toContain(row);
     }
-    // The reasons of the pure rule, each with its sentence above.
+    // The truth table of the update of the merge, M: one row per case of
+    // "the record must hold the update of the merge" in binding.test.ts.
+    for (const row of [
+      "| The record holds M | The review | Updates newer than the review | The update after the review starts where the one before it ended | D |",
+      "| no | | none | | not known |",
+      "| no | | some | yes | not known |",
+      "| no | | some | no | not known |",
+      "| yes | older than M | M at least | yes | the `after` of the newest update older than the review |",
+      "| yes | older than M | M at least | no | not known |",
+      `| yes | in the second of M or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds after it | | | not known |`,
+      "| yes | newer than M | none | | the merge commit |",
+      "| yes | newer than M | some | yes | the `after` of the newest update older than the review |",
+      "| yes | newer than M | some | no | not known |",
+    ]) {
+      expect(section, row).toContain(row);
+    }
+    // The reasons of the pure rule, each with its sentence above, in the
+    // order in which the message names one when several hold.
     expect([...TARGET_UNKNOWN]).toEqual([
       "within-margin",
       "not-covered",
+      "merge-not-recorded",
       "gap",
     ]);
     const whole = doc.replace(/\s+/g, " ");
@@ -341,6 +368,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "`HostAdapter` (`src/host/types.ts`) has seven methods",
       "The check asks for the record after the merge only",
       "The token must be able to read the record of the target branch",
+      "What an adapter cannot see is a list its host has not written to its end. The check does not take that on trust: it reads the record only when it holds the update of the merge, an entry whose `after` is `mergeCommit`",
     ]) {
       expect(whole, phrase).toContain(phrase);
     }
@@ -401,6 +429,18 @@ describe('docs/approve.md, "After the merge"', () => {
       "the adapter reads its newest 30 pages of 100 updates; a review older than the entries that were read does not count",
       "if it does not, the list ends there, and a review older than that page does not count",
       "A host that keeps no record of the updates of a branch has an adapter that can only throw",
+      "The record of the target branch is anchored at the merge and nowhere else",
+      "It does not show that no entry before the merge is missing",
+      "for a review submitted after the merge, a list that lacks its newest updates names the merge commit, or a later commit the list holds, although the branch had moved on by then",
+      "A merge without an update of its own: where a host moves the target branch over the merge commits of several pull requests in one update",
+      "For the others the record holds no update of the merge, and no approval counts after the merge (`review-order-unknown`)",
+      "The list of reviews is the host's word, in both modes",
+      "the pull request carries no count of its reviews, and no entry of the list names the one that follows it",
+      "A list the host has not written to its end leaves an approval standing that a later request for changes took away",
+      "The check relies on the host to answer with the reviews as they are when it is asked",
+      "The same holds for the reviews of the pull request that brought the last change under `.spec-gate/`",
+      "The pull requests of a commit are the host's word as well",
+      "a list that lacks one is read as a list of one, and the approver is taken from the pull request it holds",
       "A review submitted after the merge is judged by the same rule",
       "A target that was changed, in the open mode: the check after the merge does not count an approval that was submitted before the last change of the target of the pull request (`approved-before-retarget`",
       "The open mode does not ask for the changes: there an approval counts although the pull request was shown against another branch when it was given",

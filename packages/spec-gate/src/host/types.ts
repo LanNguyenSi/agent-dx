@@ -183,9 +183,13 @@ export interface HostAdapter {
    * oldest update the host has, and a time older than the last entry has
    * no known place in the list. An adapter whose request fails, or that
    * reads an entry it cannot type, throws; it never returns a list with a
-   * hole in it or one that lacks its newest entries. The approval check
-   * asks for it after the merge only, and reads the order of a review and
-   * a move of the branch from it.
+   * hole in it or one that lacks its newest entries. What an adapter cannot
+   * see is a list its host has not written to its end, which is in order
+   * and whole as far as it goes. The approval check does not take that on
+   * trust: it reads the record only when it holds the update of the merge,
+   * an entry whose `after` is the `mergeCommit` of the pull request. The
+   * approval check asks for it after the merge only, and reads the order
+   * of a review and a move of the branch from it.
    */
   targetRefUpdates(): Promise<HostRefUpdate[]>;
   /**
