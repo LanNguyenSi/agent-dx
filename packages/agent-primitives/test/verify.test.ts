@@ -16,7 +16,6 @@ import {
   DEFAULT_DETECTORS,
   VerifyUsageError,
   deriveCheckName,
-  XOVERRIDE_WITHOUT_CHECKS_HINT,
 } from "../src/verify/index.js";
 import {
   DEFAULTS_FILE_MAX_BYTES,
@@ -138,62 +137,10 @@ describe("verify: check resolution", () => {
     });
   });
 
-  describe("-x without -c hint", () => {
-    const HINT =
-      "hint: -x given without -c: the default check list (build,typecheck,lint,test) still runs; pass -c <names> to choose the run set";
-
-    it("fires when -x is given and no -c is: the default list still runs", async () => {
-      const cwd = makeTmpDir();
-      writePackageJson(cwd, {});
-      const { fn, calls } = makeStubExec();
-      const result = await verify({
-        cwd,
-        logDir: makeTmpDir(),
-        overrides: { mycheck: "echo hi" },
-        execFn: fn,
-      });
-      expect(XOVERRIDE_WITHOUT_CHECKS_HINT).toBe(HINT);
-      expect(result.warnings).toContain(HINT);
-      // The hint is the claim it makes: the default checks were looked up
-      // beside the override.
-      expect(result.checks.map((c) => c.name)).toEqual([
-        "build",
-        "typecheck",
-        "lint",
-        "test",
-        "mycheck",
-      ]);
-      expect(calls).toEqual(["echo hi"]);
-    });
-
-    it("fires once for several -x", async () => {
-      const cwd = makeTmpDir();
-      writePackageJson(cwd, {});
-      const result = await verify({
-        cwd,
-        logDir: makeTmpDir(),
-        overrides: { a: "echo a", b: "echo b" },
-        execFn: makeStubExec().fn,
-      });
-      expect(result.warnings.filter((w) => w === HINT)).toHaveLength(1);
-    });
-
-    it("does not fire when -c is given, even an empty list", async () => {
-      const cwd = makeTmpDir();
-      writePackageJson(cwd, {});
-      for (const checks of [["mycheck"], []]) {
-        const result = await verify({
-          cwd,
-          logDir: makeTmpDir(),
-          checks,
-          overrides: { mycheck: "echo hi" },
-          execFn: makeStubExec().fn,
-        });
-        expect(result.warnings).not.toContain(HINT);
-      }
-    });
-
-    it("does not fire with neither -x nor -c", async () => {
+  describe("explicit checks without -c run alone", () => {
+    const names = (r: { checks: { name: string }[] }) =>
+      r.checks.map((c) => c.name);
+    const setup = () => {
       const cwd = makeTmpDir();
       writePackageJson(cwd, {
         build: "b",
@@ -201,15 +148,110 @@ describe("verify: check resolution", () => {
         lint: "l",
         test: "x",
       });
+      return cwd;
+    };
+
+    it("-x alone runs only the -x check, with no hint and no default list", async () => {
+      const cwd = setup();
+      const { fn, calls } = makeStubExec();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        overrides: { mycheck: "echo hi" },
+        execFn: fn,
+      });
+      expect(names(result)).toEqual(["mycheck"]);
+      expect(calls).toEqual(["echo hi"]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("several -x alone run exactly those checks", async () => {
+      const cwd = setup();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        overrides: { a: "echo a", b: "echo b" },
+        execFn: makeStubExec().fn,
+      });
+      expect(names(result)).toEqual(["a", "b"]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("--argv alone runs only the argv check", async () => {
+      const cwd = setup();
+      const { fn, calls } = makeStubExec();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        argvChecks: { t: ["echo", "x"] },
+        execFn: fn,
+      });
+      expect(names(result)).toEqual(["t"]);
+      expect(calls).toEqual(["echo x"]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("--argv together with -x and no -c runs just those two", async () => {
+      const cwd = setup();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        overrides: { a: "echo a" },
+        argvChecks: { t: ["echo", "x"] },
+        execFn: makeStubExec().fn,
+      });
+      expect(names(result).sort()).toEqual(["a", "t"]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("-c with --argv keeps the listed checks and adds the argv check", async () => {
+      const cwd = setup();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        checks: ["build"],
+        argvChecks: { t: ["echo", "x"] },
+        execFn: makeStubExec().fn,
+      });
+      expect(names(result)).toEqual(["build", "t"]);
+    });
+
+    it("-c with -x keeps the listed checks and adds the override-only check", async () => {
+      const cwd = setup();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        checks: ["build"],
+        overrides: { mycheck: "echo hi" },
+        execFn: makeStubExec().fn,
+      });
+      expect(names(result)).toEqual(["build", "mycheck"]);
+    });
+
+    it("an empty -c with --argv runs only the argv check", async () => {
+      const cwd = setup();
+      const result = await verify({
+        cwd,
+        logDir: makeTmpDir(),
+        checks: [],
+        argvChecks: { t: ["echo", "x"] },
+        execFn: makeStubExec().fn,
+      });
+      expect(names(result)).toEqual(["t"]);
+    });
+
+    it("neither -x, --argv nor -c runs the default list", async () => {
+      const cwd = setup();
       const result = await verify({
         cwd,
         logDir: makeTmpDir(),
         execFn: makeStubExec().fn,
       });
+      expect(names(result)).toEqual(["build", "typecheck", "lint", "test"]);
       expect(result.warnings).toEqual([]);
     });
 
-    it("does not fire with -c and no -x", async () => {
+    it("-c and no -x runs the listed checks only", async () => {
       const cwd = makeTmpDir();
       writePackageJson(cwd, { test: "x" });
       const result = await verify({
@@ -218,6 +260,7 @@ describe("verify: check resolution", () => {
         checks: ["test"],
         execFn: makeStubExec().fn,
       });
+      expect(names(result)).toEqual(["test"]);
       expect(result.warnings).toEqual([]);
     });
   });
@@ -6565,7 +6608,7 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
     ]);
   });
 
-  it("file + -x: the -x command wins over the preset for that check, the other preset entries still run", async () => {
+  it("file + -c + -x: the -x command wins over the preset for that check, the other listed preset entries still run", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { compile: "b", "test:ci": "te" });
     writeDefaultsFile(cwd, {
@@ -6576,6 +6619,7 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
     const result = await verify({
       cwd,
       logDir,
+      checks: ["build", "test"],
       overrides: { test: "echo overridden" },
       execFn: fn,
     });
@@ -6583,7 +6627,7 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
     expect(result.checks.map((c) => c.source)).toEqual(["preset", "exec"]);
   });
 
-  it("--repeat keeps each check's own source on the merged row and on the full row, and the preset hint is reported once", async () => {
+  it("--repeat keeps each check's own source on the merged row and on the full row", async () => {
     // `mergeRuns` builds the merged row from the last run's result, which is
     // what carries `source` through; a merge that rebuilt the row without it
     // (or stamped one value on every check) would report `none` or a single
@@ -6599,6 +6643,7 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
     const result = await verify({
       cwd,
       logDir,
+      checks: ["build", "test"],
       overrides: { test: "echo overridden" },
       execFn: fn,
       repeat: 3,
@@ -6614,22 +6659,12 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
     expect(result.checks.map((c) => c.runs)).toEqual([3, 3]);
     expect(result.checks.map((c) => c.source)).toEqual(["preset", "exec"]);
     expect(result.fullChecks?.map((c) => c.source)).toEqual(["preset", "exec"]);
-    expect(
-      result.warnings.filter((w) =>
-        w.startsWith(
-          "hint: -x given without -c: the repo preset check list (build,test)",
-        ),
-      ),
-    ).toHaveLength(1);
+    expect(result.warnings.filter((w) => w.startsWith("hint:"))).toEqual([]);
   });
 
-  it("file + -x with no -c: the hint names the PRESET list in the preset's own run order, and the built-in wording is gone", async () => {
-    // The preset counterpart of "-x without -c hint > fires when -x is
-    // given and no -c is: that case (no file) pins the built-in wording
-    // byte-for-byte, this one pins the preset wording and proves the
-    // built-in list is not what ran. `order: ["test"]` makes the run order
-    // disagree with the file's key order, so a hint built from the keys
-    // rather than the run list is caught too.
+  it("file + -x with no -c: only the -x check runs, the preset list does not run beside it and no hint is given", async () => {
+    // `order: ["test"]` would make the preset run list "test,build"; none
+    // of it runs when an explicit check is given without -c.
     const cwd = makeTmpDir();
     writePackageJson(cwd, { compile: "b", t: "te" });
     writeDefaultsFile(cwd, {
@@ -6643,16 +6678,26 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
       overrides: { lint: "echo L" },
       execFn: fn,
     });
-    expect(result.warnings).toContain(
-      "hint: -x given without -c: the repo preset check list (test,build) still runs; pass -c <names> to choose the run set",
-    );
-    expect(result.warnings).not.toContain(XOVERRIDE_WITHOUT_CHECKS_HINT);
-    expect(result.checks.map((c) => c.name)).toEqual(["test", "build", "lint"]);
-    expect(calls).toEqual([
-      "npm run t --silent",
-      "npm run compile --silent",
-      "echo L",
-    ]);
+    expect(result.warnings).toEqual([]);
+    expect(result.checks.map((c) => c.name)).toEqual(["lint"]);
+    expect(calls).toEqual(["echo L"]);
+  });
+
+  it("file + --argv with no -c: only the argv check runs", async () => {
+    const cwd = makeTmpDir();
+    writePackageJson(cwd, { compile: "b", t: "te" });
+    writeDefaultsFile(cwd, {
+      verify: { checks: { build: "compile", test: "t" } },
+    });
+    const { fn, calls } = makeStubExec();
+    const result = await verify({
+      cwd,
+      logDir: makeTmpDir(),
+      argvChecks: { a: ["echo", "x"] },
+      execFn: fn,
+    });
+    expect(result.checks.map((c) => c.name)).toEqual(["a"]);
+    expect(calls).toEqual(["echo x"]);
   });
 
   it("file + -c + -x: -c gives the order, the preset gives the script, -x still wins where it speaks", async () => {

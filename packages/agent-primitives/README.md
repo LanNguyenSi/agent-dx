@@ -30,8 +30,9 @@ for teams shipping with AI agents.
   default, or the repository `.agent-primitives.json` preset when it has a
   `verify` section) and reports a compact, bounded summary instead of raw
   output. Opt-in, it also runs argv-form checks without a shell (with a
-  validated selector) and writes one evidence envelope per check, described
-  by the shipped JSON Schema `schemas/evidence-envelope.json`.
+  validated selector) and writes one evidence envelope per check (replacing
+  the file, or adding to it with `--evidence-append`), described by the
+  shipped JSON Schema `schemas/evidence-envelope.json`.
 - `probe`: runs one mutation probe (or a `--plan` of several), confirms the
   baseline passes first, and reports whether the target test caught the
   mutant, restoring the file afterward either way.
