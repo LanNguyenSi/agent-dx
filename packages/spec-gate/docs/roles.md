@@ -67,7 +67,7 @@ directory belongs to a verb or to a person.
 | Role | May write | Never writes |
 |---|---|---|
 | discoverer | `triage.json` (the six fields and `blocking_unknowns`), `discovery.md` (including its "Open questions" list) | `class`, `rule_version`, `spec.md`, `testplan.yaml`, `source/`, `.spec-gate/` |
-| translator | `spec.md` content, `testplan.yaml`, `bindings.yaml`, `questions.json` (questions only), `drafts/commands.yaml` | `status` beyond `draft`, `base_commit`, `commands_ref`, answers, `triage.json`, `acks.yaml`, `bindings.log`, `review/coldread.md`, `.spec-gate/` |
+| translator | `spec.md` content, `testplan.yaml`, `bindings.yaml`, `questions.json` (questions only), `drafts/commands.yaml` | `status` beyond `draft`, any later change to `base_commit` or `commands_ref` (it copies both verbatim from `source/meta.json` into the first `spec.md`), answers, `triage.json`, `acks.yaml`, `bindings.log`, `review/coldread.md`, `.spec-gate/` |
 | cold-reader | nothing | every file |
 
 `discovery.md` and `drafts/commands.yaml` are rows of the layout table in
@@ -100,6 +100,19 @@ person amends the ticket and runs a plain new intake under a new spec id, then
 the discoverer and triage run again; the old directory is not reused and
 `--carry-from` does not apply. See [triage.md](triage.md), "After clarify".
 
+The translator asks, it does not default, an open behaviour choice whose
+result a user of the change can observe (an output, an error, an accepted
+input) when neither a line of the request nor a cited repository fact settles
+it: that is a question in `questions.json`, class `divergence` when request
+lines contradict each other and `blind-spot` otherwise. A default (`DF`) is
+allowed only for a choice with no observable result (`affects_behavior:
+false`) or for one that a request line or a repository path settles, and its
+`reason` cites that line ID or path. A request line settles a choice only
+when it gives a different result under each option; an example that every
+option produces alike settles nothing. Every entry of the "Open questions" list
+ends as a question or as a `DF` or `AC` that cites what settles it, and a
+point the repository settles is never asked.
+
 ## The greenfield rule
 
 The discoverer reads `.spec-gate/commands.yaml` at `commands_ref` and records
@@ -124,7 +137,13 @@ command sets a new `commands_ref` and carries the draft spec over by copying
 them, and the discoverer records `discovery.md` again at the new
 `commands_ref`. Never edit `commands_ref` or `base_commit` by hand: reference
 revisions are set by code. The carry-over records the old spec id as
-`carried_from` in the new `source/meta.json` (see formats.md).
+`carried_from` in the new `source/meta.json` (see formats.md). On a carried
+spec whose new discovery names a test command, the translator retires the
+carried greenfield default and its `static` row through `retired_ids` and
+rewrites the Context that says no command is set. The carried `triage.json`
+holds `class` and `rule_version`; after `--carry-from` the discoverer rewrites
+`triage.json` without `class` and `rule_version`, and `spec-gate triage` runs
+again before the translator.
 
 ## The cold read
 

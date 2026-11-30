@@ -101,7 +101,11 @@ command sets a new `commands_ref` and carries the draft spec over by copying
 `bindings.yaml`, and `questions.json` and `triage.json` when the old spec has
 them, and the discoverer records `discovery.md` again at the new
 `commands_ref`. Never edit `commands_ref` or `base_commit` by hand: reference
-revisions are set by code.
+revisions are set by code. After `--carry-from` the discoverer rewrites
+`triage.json` without `class` and `rule_version`, then `spec-gate triage` runs
+again before the translator. When the new discovery names a test command, the
+translator retires the carried greenfield default and its `static` row through
+`retired_ids` and rewrites the Context that says no command is set.
 
 ### [4] Questions (main agent, with the people who answer)
 
@@ -120,8 +124,10 @@ no verb for it. The light profile has no such step.
 
 ### [5] Lint (main agent)
 
-`spec-gate lint <spec-dir>` prints one JSON report line and exits 1 on
-findings. Hand errors back to the translator and repeat. A warning is either
+`spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>`
+prints one JSON report line and exits 1 on findings. Pass the git inputs:
+the plain call lists the git rules under `skipped`, so a greenfield spec or a
+selector trap looks clean. Hand errors back to the translator and repeat. A warning is either
 fixed or acknowledged with
 `spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>`, with a real
 reason; acknowledging a warning only to silence it is not allowed. The

@@ -35,7 +35,10 @@ it under open questions.
 - `specs/<id>/drafts/commands.yaml`
 
 You write the content of `spec.md`, but never the frontmatter `status` beyond
-`draft`, `base_commit` or `commands_ref`: those are set by code. In
+`draft`. For the first `spec.md` you copy `base_commit` and `commands_ref`
+verbatim from `source/meta.json` (no verb seeds a first `spec.md`, and lint
+compares both values with `source/meta.json`), and you never change them
+afterwards: a carry-over sets them by code. In
 `questions.json` you write questions, never answers; `spec-gate answer` writes
 those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
 `review/coldread.md`, anything under `source/`, or `.spec-gate/`.
@@ -51,19 +54,38 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
 - Write non-goals, including the paths that must not change.
 - Take the open questions of the "Open questions" list in `discovery.md` into
   `questions.json`, or answer one from the repository with a cited fact
-  (a path) when the repository settles it.
-- Where the request leaves a behaviour open, either record a default (`DF`
-  with `reason` and `affects_behavior`) or ask a question. A default is an
+  (a path) when the repository settles it. Every entry of the "Open questions"
+  list in `discovery.md` ends as a question in `questions.json`, or as a `DF`
+  or `AC` whose `reason` or source cites the request line or the repository
+  path that settles it.
+- An open behaviour choice whose result a user of the change can observe (an
+  output, an error, an accepted input) and that neither a line of the request
+  nor a cited repository fact settles is a question in `questions.json`,
+  never a default: class `divergence` when request lines contradict each
+  other, otherwise `blind-spot`. A default (`DF` with `reason` and
+  `affects_behavior`) is allowed only for a choice with no observable result
+  (`affects_behavior: false`), or for one that a request line or a repository
+  path settles; its `reason` cites that line ID or path (the greenfield
+  default below is its own rule). A request line settles a choice only when
+  it gives a different result under each option: an example that every option
+  produces alike (a cut that truncating and rounding both give) settles
+  nothing, and the choice stays a question. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
   write a decision only from an answer in `questions.json`, copying its
   channel, author, time and comment URL into the provenance.
-- Ask the smallest set of questions that decides the spec. Mark a question
-  `blocking` when the spec cannot be proposed without the answer; give a
+- Ask the smallest set of questions that decides the spec: a point the
+  repository settles is not asked, it becomes a cited `DF` or `AC`. Mark a
+  question `blocking` when the spec cannot be proposed without the answer; give a
   `recommended` option only on a `divergence` question.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding.
-- Run `spec-gate lint <spec-dir>` yourself when you can and fix the errors that
-  are yours before you return.
+- Run `spec-gate lint <spec-dir> --repo <repo> --default-ref
+  refs/remotes/<remote>/<default>` yourself when you can and fix the errors
+  that are yours before you return. `--default-ref` takes the full
+  remote-tracking ref: a short ref such as `origin/main` is refused and a
+  local branch misleads. The plain call `spec-gate lint <spec-dir>` lists the
+  git rules (`static-command-unknown`, `selector-command-trap`, stale
+  evidence) under `skipped`, so a greenfield spec looks clean without them.
 
 ## Greenfield rule
 
@@ -106,6 +128,11 @@ that no file-level vitest pair fits) instead of drafting the pair. Never write
 `-t {selector}` with a list form: `-t` takes a test-name pattern, a discovery
 line is not one, and the run selects no test and still passes. Run
 `spec-gate lint` with git inputs to see the `selector-command-trap` rule.
+
+On a carried spec (`source/meta.json` has `carried_from`) whose new discovery
+names a test command, retire the carried greenfield default and its `static`
+row through `retired_ids` in the frontmatter, and rewrite the Context that
+says no command is set.
 
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask

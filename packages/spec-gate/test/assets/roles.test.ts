@@ -455,6 +455,105 @@ describe("each role owns exactly its files", () => {
     );
   });
 
+  it("the translator asks an observable open behaviour choice instead of defaulting it", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    for (const clause of [
+      // A1
+      "An open behaviour choice whose result a user of the change can observe (an output, an error, an accepted input) and that neither a line of the request nor a cited repository fact settles is a question in `questions.json`, never a default: class `divergence` when request lines contradict each other, otherwise `blind-spot`.",
+      // A2
+      "A default (`DF` with `reason` and `affects_behavior`) is allowed only for a choice with no observable result (`affects_behavior: false`), or for one that a request line or a repository path settles; its `reason` cites that line ID or path",
+      // A3
+      'Every entry of the "Open questions" list in `discovery.md` ends as a question in `questions.json`, or as a `DF` or `AC` whose `reason` or source cites the request line or the repository path that settles it.',
+      // A4
+      "a point the repository settles is not asked, it becomes a cited `DF` or `AC`",
+      // A2: a non-discriminating example settles nothing
+      "A request line settles a choice only when it gives a different result under each option: an example that every option produces alike (a cut that truncating and rounding both give) settles nothing, and the choice stays a question.",
+    ])
+      expect(text).toContain(clause);
+  });
+
+  it("docs/roles.md mirrors the ask-or-default rule", () => {
+    const text = read(ROLES_DOC).replace(/\s+/g, " ");
+    for (const clause of [
+      "result a user of the change can observe (an output, an error, an accepted input) when neither a line of the request nor a cited repository fact settles it: that is a question in `questions.json`, class `divergence` when request lines contradict each other and `blind-spot` otherwise.",
+      "A default (`DF`) is allowed only for a choice with no observable result (`affects_behavior: false`) or for one that a request line or a repository path settles, and its `reason` cites that line ID or path.",
+      'Every entry of the "Open questions" list ends as a question or as a `DF` or `AC` that cites what settles it, and a point the repository settles is never asked.',
+      "A request line settles a choice only when it gives a different result under each option; an example that every option produces alike settles nothing.",
+    ])
+      expect(text).toContain(clause);
+  });
+
+  it("the translator lints with the full remote-tracking ref and copies the refs verbatim", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    for (const clause of [
+      "Run `spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>` yourself when you can",
+      "`--default-ref` takes the full remote-tracking ref: a short ref such as `origin/main` is refused and a local branch misleads.",
+      "The plain call `spec-gate lint <spec-dir>` lists the git rules (`static-command-unknown`, `selector-command-trap`, stale evidence) under `skipped`",
+      "For the first `spec.md` you copy `base_commit` and `commands_ref` verbatim from `source/meta.json`",
+      "and you never change them afterwards: a carry-over sets them by code.",
+    ])
+      expect(text).toContain(clause);
+  });
+
+  it("the skill's lint step passes the git inputs", () => {
+    const text = read(SKILL).replace(/\s+/g, " ");
+    for (const clause of [
+      "`spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>` prints one JSON report line",
+      "the plain call lists the git rules under `skipped`, so a greenfield spec or a selector trap looks clean.",
+    ])
+      expect(text).toContain(clause);
+  });
+
+  it("docs/roles.md and formats.md say the translator copies the refs verbatim", () => {
+    expect(read(ROLES_DOC).replace(/\s+/g, " ")).toContain(
+      "any later change to `base_commit` or `commands_ref` (it copies both verbatim from `source/meta.json` into the first `spec.md`)",
+    );
+    expect(read("docs/formats.md").replace(/\s+/g, " ")).toContain(
+      "No verb seeds a first `spec.md`: the translator copies `base_commit` and `commands_ref` verbatim from `source/meta.json` into it and never changes them afterwards (a carry-over sets them by code), and lint compares both with `source/meta.json`.",
+    );
+  });
+
+  it.each([
+    [
+      "translator.md",
+      () => read(roleFile("translator")),
+      "On a carried spec (`source/meta.json` has `carried_from`) whose new discovery names a test command, retire the carried greenfield default and its `static` row through `retired_ids` in the frontmatter, and rewrite the Context that says no command is set.",
+    ],
+    [
+      "docs/formats.md",
+      () => read("docs/formats.md"),
+      "When the new discovery names a test command, the translator retires both through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+    [
+      "docs/roles.md",
+      () => read(ROLES_DOC),
+      "the translator retires the carried greenfield default and its `static` row through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+    [
+      "SKILL.md",
+      () => read(SKILL),
+      "the translator retires the carried greenfield default and its `static` row through `retired_ids` and rewrites the Context that says no command is set.",
+    ],
+  ])(
+    "%s says a carried greenfield default is retired when a command exists",
+    (_n, get, clause) => {
+      expect(get().replace(/\s+/g, " ")).toContain(clause);
+    },
+  );
+
+  it.each([
+    ["SKILL.md", () => read(SKILL)],
+    ["docs/roles.md", () => read(ROLES_DOC)],
+  ])("%s says triage runs again after the carry-over", (_n, get) => {
+    const text = get().replace(/\s+/g, " ");
+    expect(text).toContain(
+      "rewrites `triage.json` without `class` and `rule_version`",
+    );
+    expect(text).toContain(
+      "`spec-gate triage` runs again before the translator",
+    );
+  });
+
   it("the cold-reader says it is read-only and names no file", () => {
     const sec =
       section(read(roleFile("cold-reader")), "Files you may write") ?? "";
