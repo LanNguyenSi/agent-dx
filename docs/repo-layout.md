@@ -21,10 +21,11 @@ root needs to be set up first.
 - `orchestrator-workflow`, `okf-kit`, `agent-primitives`, and `friction-log`
   are published to npm from `<package>/v<version>` tags (see
   `.github/workflows/publish-npm.yml`).
-- `spec-gate` is prepared for npm under a scoped name (the command stays
-  `spec-gate`) and is not yet published; it will be published from
-  `spec-gate/v<version>` tags by `.github/workflows/publish-npm.yml`, the first
-  release being 0.1.0.
+- `spec-gate` is published to npm under the scoped name
+  `@lannguyensi/spec-gate` (the command stays `spec-gate`), from
+  `spec-gate/v<version>` tags like the other published packages; the first
+  version, 0.1.0, was published by hand because a trusted publisher can only
+  be set up for a package that already exists on npm.
 - `slop-detector` is deliberately unpublished: the bare `slop-detector` name
   on npm belongs to an unrelated third-party package. It runs from a local
   build (see the root README's Quick start and Usage) and ships an MCP server

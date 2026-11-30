@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
 
 - `gate_version` in every JSON report line (lint, repo-check, propose findings, triage, questions, status, approve-check, closure, drift, init, and the two lines of `intake file --check`): the version of the spec-gate that wrote the report, read once from the `package.json` next to `dist`, always the last field. `digest` prints a bare `sha256:` line and `export` prints the YAML briefing, so neither carries it.
