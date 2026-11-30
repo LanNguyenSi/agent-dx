@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-11-30
+
 ### Added
 
 - Spec handover: `00-goal.md` carries a `spec` marker binding a run to one
