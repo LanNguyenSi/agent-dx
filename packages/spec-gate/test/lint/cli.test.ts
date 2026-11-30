@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { GATE_VERSION } from "../gate-version.js";
 import { runCli, scratch, specDir, edited } from "./helpers.js";
 
 const NO_TRIAGE = { "triage.json": null };
@@ -8,7 +9,9 @@ const NO_TRIAGE = { "triage.json": null };
 function report(stdout: string): Record<string, unknown> {
   expect(stdout.endsWith("\n")).toBe(true);
   expect(stdout.trimEnd().includes("\n")).toBe(false);
-  return JSON.parse(stdout) as Record<string, unknown>;
+  const parsed = JSON.parse(stdout) as Record<string, unknown>;
+  expect(parsed["gate_version"]).toBe(GATE_VERSION);
+  return parsed;
 }
 
 describe("spec-gate lint", () => {
@@ -61,6 +64,7 @@ describe("spec-gate lint", () => {
         { rule: "static-command-unknown", reason: "no-git" },
       ],
       counts: { errors: 0, warnings: 0, acked: 0 },
+      gate_version: GATE_VERSION,
     });
   });
 

@@ -26,6 +26,7 @@ The first matching row wins, in this order.
 | 6     | `actionable`     | otherwise                                                 |
 
 `row` in the report is the order number of the row that decided.
+The report ends with `gate_version`, the version of the spec-gate that wrote it.
 
 ## Unknown precedence
 

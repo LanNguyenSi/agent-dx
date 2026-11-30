@@ -29,6 +29,8 @@ Prints one JSON line (`spec-gate-questions/1`) and writes nothing:
 - `spec`: the `spec.md` frontmatter id; `spec.md` is required.
 - `questions`: the unanswered questions, numeric ID order.
 - `counts`: `total`, `answered`, `unanswered` and `blocking_unanswered`.
+- `gate_version`: the version of the spec-gate that wrote the report, always the
+  last field.
 
 A `questions.json` that is absent is no questions. Exits 0 with no unanswered
 question, 1 with at least one listed, and 2 on a usage error or a file that
@@ -84,7 +86,8 @@ nothing: the id, the `status`, the `path` as given, the triage class as the
 file stored it and as `src/triage/` derives it with its `profile`, the
 question counts, the open residuals, the bindings counted by status together
 with the test-plan rows that hold no binding, the `bindings.log` entry count
-and propose commit, and the ack count.
+and propose commit, and the ack count. It ends with `gate_version`, the version of the spec-gate that
+wrote the report.
 
 A file that does not load is reported as `null` and names its code in an
 `errors` list. An optional file that is simply absent is not an error: a

@@ -917,6 +917,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
 | `commands` | the commands the spec at the commit that was judged refers to, each with `name` and `argv`, sorted by name; `null` when they cannot be read (see "Commands") |
 | `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`) |
+| `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 ### Commands
 

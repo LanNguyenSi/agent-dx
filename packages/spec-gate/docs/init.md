@@ -116,10 +116,11 @@ For each file, below the target directory:
 One JSON line on stdout, `spec-gate-init/1`:
 
 ```json
-{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"}]}
+{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"}],"gate_version":"<version>"}
 ```
 
-`status` is the worst of the targets (`conflicted`, then `written`, then
+`gate_version` is the version of the spec-gate that wrote the report, always the
+last field. `status` is the worst of the targets (`conflicted`, then `written`, then
 `unchanged`); `ok` is false exactly when it is `conflicted`. The paths are
 relative to the target directory. Exit 0 when every file is `written` or
 `unchanged`, 1 when one is `conflicted`, 2 on a usage error or refusal, and

@@ -33,6 +33,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { reportJson } from "../gate-version.js";
 import {
   isSpecId,
   MAX_SPEC_ID_LENGTH,
@@ -280,10 +281,10 @@ export async function intakeFile(
     const metaPath = path.join(sourceDir, "meta.json");
     const recorded = readRecordedMetaFile(metaPath, `${shown}/meta.json`);
     if (sha256Hex(bytes) === recorded.sha256) {
-      return { stdout: JSON.stringify({ status: "ok" }), exitCode: 0 };
+      return { stdout: reportJson({ status: "ok" }), exitCode: 0 };
     }
     const drift = diffSourceLines(recorded.lines, lines);
-    return { stdout: JSON.stringify(drift), exitCode: 1 };
+    return { stdout: reportJson(drift), exitCode: 1 };
   }
 
   if (fs.existsSync(sourceDir)) {

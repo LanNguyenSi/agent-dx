@@ -154,6 +154,7 @@ One JSON line, `spec-gate-closure/1`, fields in this order:
 | `rows` | one entry per test-plan row, in test-plan order |
 | `counts` | the number of rows per state: `proven`, `failed`, `unproven`, `not-decidable`, `pending-post-deploy` |
 | `unknown_rows` | the TP IDs of well-named evidence files that are no test-plan row (`lint` reports them as `evidence-unknown-row`), in numeric order |
+| `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 A row holds `id`, `kind`, `state`, `reason`, `self_reported`,
 `ci_unverified`, `counted` (the number of counted envelopes) and `ignored`;

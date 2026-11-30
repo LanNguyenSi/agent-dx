@@ -1,0 +1,29 @@
+import * as fs from "node:fs";
+
+/**
+ * The version of this gate, read once from the `package.json` next to `dist`.
+ * Every JSON report line carries it as `gate_version`, so a report says which
+ * gate wrote it.
+ */
+let cached: string | undefined;
+
+export function readGateVersion(): string {
+  if (cached !== undefined) return cached;
+  const url = new URL("../package.json", import.meta.url);
+  const pkg = JSON.parse(fs.readFileSync(url, "utf8")) as { version?: unknown };
+  if (typeof pkg.version !== "string" || pkg.version === "") {
+    throw new Error(`spec-gate: no version in ${url.pathname}`);
+  }
+  cached = pkg.version;
+  return cached;
+}
+
+/** The JSON text of a report, with the gate version as the last field. */
+export function reportJson(report: object): string {
+  return JSON.stringify({ ...report, gate_version: readGateVersion() });
+}
+
+/** One JSON report line: `reportJson`, newline included. */
+export function reportLine(report: object): string {
+  return `${reportJson(report)}\n`;
+}

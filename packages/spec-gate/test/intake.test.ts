@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, expect, it, vi } from "vitest";
+import { GATE_VERSION } from "./gate-version.js";
 import { splitSourceLines } from "../src/formats/index.js";
 import {
   gitEnv,
@@ -602,7 +603,10 @@ it("--check on an unchanged file exits 0 with status ok and does not fetch", asy
     fx.repo,
   );
   expect([run.code, run.stderr]).toEqual([0, ""]);
-  expect(JSON.parse(run.stdout)).toEqual({ status: "ok" });
+  expect(JSON.parse(run.stdout)).toEqual({
+    status: "ok",
+    gate_version: GATE_VERSION,
+  });
 });
 
 it("--check after a changed file exits 1 and names the changed, added and removed line ids", async () => {
@@ -643,11 +647,13 @@ it("--check after a changed file exits 1 and names the changed, added and remove
   expect(addedRun.code).toBe(1);
   const addedDrift = JSON.parse(addedRun.stdout) as {
     status: string;
+    gate_version: string;
     changed_lines: { old: string; new: string }[];
     added: string[];
     removed: string[];
   };
   expect(addedDrift.status).toBe("source-drift");
+  expect(addedDrift.gate_version).toBe(GATE_VERSION);
   expect(addedDrift.changed_lines).toEqual([
     { old: oldSplit.value[1]!.id, new: addedSplit.value[1]!.id },
   ]);
@@ -1428,6 +1434,7 @@ it("--check reports drift with empty lists when the hash differs but every line 
     changed_lines: [],
     added: [],
     removed: [],
+    gate_version: GATE_VERSION,
   });
 });
 

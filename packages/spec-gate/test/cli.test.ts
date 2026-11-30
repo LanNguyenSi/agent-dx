@@ -13,6 +13,7 @@ import {
   expect,
   it,
 } from "vitest";
+import { GATE_VERSION } from "./gate-version.js";
 import type { ApproveReport } from "../src/approve/index.js";
 import {
   afterMerge,
@@ -97,7 +98,8 @@ describe("spec-gate CLI", () => {
   it("--help exits 0 and names the program", async () => {
     const run = await runCli(["--help"]);
     expect(run.code).toBe(0);
-    expect(run.stdout).toContain(`Usage: ${pkg.name}`);
+    // The command is `spec-gate`, whatever the npm name of the package is.
+    expect(run.stdout).toContain("Usage: spec-gate");
   });
 
   it("an unknown option exits non-zero with a usage message on stderr", async () => {
@@ -212,6 +214,19 @@ describe("spec-gate CLI", () => {
       expect(run.stdout.trim()).toBe("9.8.7");
     });
 
+    it("reports the version of the package.json next to dist as gate_version", async () => {
+      const cli = copyCli(JSON.stringify({ version: "9.8.7", type: "module" }));
+      const dir = path.join(scratch(), "specs", "s1");
+      for (const [rel, text] of Object.entries(validFiles())) {
+        const file = path.join(dir, rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      }
+      const run = await runCli(["status", dir], cli);
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({ gate_version: "9.8.7" });
+    });
+
     it("fails loudly when package.json has no version", async () => {
       const cli = copyCli(JSON.stringify({ type: "module" }));
       const run = await runCli(["--version"], cli);
@@ -262,9 +277,11 @@ describe("spec-gate questions, answer and status", () => {
       expect(run.code).toBe(1);
       const report = JSON.parse(run.stdout) as {
         format: string;
+        gate_version: string;
         counts: { unanswered: number };
       };
       expect(report.format).toBe("spec-gate-questions/1");
+      expect(report.gate_version).toBe(GATE_VERSION);
       expect(report.counts.unanswered).toBe(1);
     });
 
@@ -364,9 +381,11 @@ describe("spec-gate questions, answer and status", () => {
       expect(run.code).toBe(0);
       const report = JSON.parse(run.stdout) as {
         format: string;
+        gate_version: string;
         status: string;
       };
       expect(report.format).toBe("spec-gate-status/1");
+      expect(report.gate_version).toBe(GATE_VERSION);
       expect(report.status).toBe("draft");
     });
 

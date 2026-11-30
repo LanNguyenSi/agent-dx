@@ -29,6 +29,7 @@ import {
   type GitHubHostOptions,
   type HostAdapter,
 } from "../host/index.js";
+import { reportLine } from "../gate-version.js";
 import { checkApproval } from "./check.js";
 import type { ApproveRequest, ApproveResult } from "./types.js";
 
@@ -139,7 +140,7 @@ async function attempt(
   }
   return {
     exitCode: result.report.approved === true ? 0 : 1,
-    stdout: `${JSON.stringify(result.report)}\n`,
+    stdout: reportLine(result.report),
     stderr: "",
   };
 }
