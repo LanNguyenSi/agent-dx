@@ -44,8 +44,16 @@ list `blocking_unknowns`. You never write `class` or `rule_version`: the
 - Read the whole request before you answer a field. Quote the line IDs or
   text that support each value as evidence; a field you cannot support is
   `unknown`, not a guess.
-- Put a point that blocks a safe spec into `blocking_unknowns`: something only
-  a person can answer, such as which of two behaviours is wanted.
+- Put a point into `blocking_unknowns` only when no safe spec can be written
+  at all without it: what the request is for, which repository or component
+  it targets, or whether it is wanted at all. A choice between behaviours that
+  a spec can carry as a question (which of two outputs, which edge-case rule)
+  is not a blocker: list it under `open_questions` for the translator, who
+  asks it in `questions.json`. A point the repository already settles (a
+  documented convention, an existing check) is neither: record the fact and
+  its path in `discovery.md`.
+- Write each open question into `discovery.md` as well, in a short "Open
+  questions" list: the translator reads `discovery.md`, not your return.
 - Record in `discovery.md` what the translator needs to find without reading
   the whole repository again: the code and tests the request touches, how the
   repository tests today, and what could not be determined.

@@ -50,6 +50,7 @@ describe("rule registry", () => {
       "commands-ref-not-ancestor",
       "spec-changes-config",
       "static-command-unknown",
+      "selector-command-trap",
       "bindings-log",
       "stale-evidence",
       "unproven",
@@ -68,6 +69,7 @@ describe("rule registry", () => {
       "commands-ref-not-ancestor",
       "spec-changes-config",
       "static-command-unknown",
+      "selector-command-trap",
     ]);
     for (const rule of RULES) {
       const fullOnly =
@@ -123,6 +125,7 @@ describe("rule registry", () => {
       "commands-ref-not-ancestor",
       "spec-changes-config",
       "static-command-unknown",
+      "selector-command-trap",
       "bindings-log",
       "stale-evidence",
       "unproven",
@@ -160,6 +163,7 @@ describe("rule registry", () => {
       "commands-ref-not-ancestor",
       "spec-changes-config",
       "static-command-unknown",
+      "selector-command-trap",
       "bindings-log",
       "stale-evidence",
       "coldread",
@@ -179,6 +183,7 @@ describe("rule registry", () => {
       "commands-ref-not-ancestor",
       "spec-changes-config",
       "static-command-unknown",
+      "selector-command-trap",
       "evidence-unknown-row",
     ]) {
       const rule = RULES.find((r) => r.id === id)!;
@@ -314,9 +319,9 @@ describe("the engine applies the registry", () => {
     const final = run({}, true);
     expect(final.mode).toBe("final");
     expect(final.status).toBe("draft");
-    // the six rules that need a repository did not run: that is a final error
+    // the seven rules that need a repository did not run: that is a final error
     expect(final.errors.map((f) => f.rule)).toEqual([
-      ...Array(6).fill("rule-skipped"),
+      ...Array(7).fill("rule-skipped"),
       "gated-test",
     ]);
   });

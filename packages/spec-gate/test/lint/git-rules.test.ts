@@ -722,6 +722,234 @@ describe("static-command-unknown", () => {
   );
 });
 
+describe("selector-command-trap", () => {
+  const RULE = "selector-command-trap";
+  const TYPECHECK = ["npm", "run", "typecheck"];
+
+  /** A command set with a discovery argv, one `unit` command and `typecheck`. */
+  const setOf = (discovery: string[] | null, unit: string[]): string =>
+    (discovery === null
+      ? ""
+      : `discovery:\n  argv: ${JSON.stringify(discovery)}\n`) +
+    "commands:\n" +
+    `  typecheck:\n    argv: ${JSON.stringify(TYPECHECK)}\n` +
+    `  unit:\n    argv: ${JSON.stringify(unit)}\n`;
+
+  /** A repository whose default branch holds `commands`, and a spec on top of it. */
+  async function withSet(commands: string, plan?: string) {
+    const repo = await Repo.create();
+    await repo.commit({ "README.md": "one\n" }, "init");
+    const c1 = await repo.commit(
+      { ".spec-gate/commands.yaml": commands },
+      "commands",
+    );
+    await repo.setRef(REMOTE_MAIN, c1);
+    await repo.checkout("pr", c1);
+    await repo.commit(
+      specFiles({ base: c1, ref: c1, ...(plan ? { plan } : {}) }),
+      "spec",
+    );
+    return repo;
+  }
+
+  const trapped = (code: string, option: string) => [
+    expect.objectContaining({
+      level: "error",
+      file: "repo:.spec-gate/commands.yaml",
+      path: "commands.unit",
+      id: "unit",
+      code,
+      message: expect.stringContaining(`passes {selector} to ${option}`),
+    }),
+  ];
+
+  const FAIL_ROWS: [string, string[], string[], string, string][] = [
+    [
+      "vitest list with -t {selector}",
+      ["npx", "vitest", "list"],
+      ["npx", "vitest", "run", "-t", "{selector}"],
+      "vitest-name-pattern",
+      "-t",
+    ],
+    [
+      "vitest list with --testNamePattern {selector}",
+      ["npx", "vitest", "list"],
+      ["npx", "vitest", "run", "--testNamePattern", "{selector}"],
+      "vitest-name-pattern",
+      "--testNamePattern",
+    ],
+    [
+      "vitest list --filesOnly still is a trap: paths are not name patterns",
+      ["npx", "vitest", "list", "--filesOnly"],
+      ["npx", "vitest", "run", "-t", "{selector}"],
+      "vitest-name-pattern",
+      "-t",
+    ],
+    [
+      "a vitest binary path as the program of both argv lists",
+      ["node_modules/.bin/vitest", "list", "--json"],
+      ["./node_modules/.bin/vitest", "run", "-t", "{selector}"],
+      "vitest-name-pattern",
+      "-t",
+    ],
+    [
+      "vitest list with the kebab spelling --test-name-pattern {selector}",
+      ["npx", "vitest@4", "list"],
+      ["npx", "vitest@4", "run", "--test-name-pattern", "{selector}"],
+      "vitest-name-pattern",
+      "--test-name-pattern",
+    ],
+    [
+      "jest --listTests with -t {selector}",
+      ["npx", "jest", "--listTests"],
+      ["npx", "jest", "-t", "{selector}"],
+      "jest-name-pattern",
+      "-t",
+    ],
+  ];
+  for (const [title, discovery, unit, code, option] of FAIL_ROWS) {
+    gitCase(RULE, "fail", title, async () => {
+      const repo = await withSet(setOf(discovery, unit));
+      const report = lintIn(repo, DEFAULT);
+      expect(ofRule(report, RULE)).toEqual(trapped(code, option));
+      return report;
+    });
+  }
+
+  const PASS_ROWS: [string, string[] | null, string[]][] = [
+    [
+      "the working file-level vitest pair: list --filesOnly with run {selector}",
+      ["npx", "vitest", "list", "--filesOnly"],
+      ["npx", "vitest", "run", "{selector}"],
+    ],
+    [
+      "the working jest pair: --listTests with jest {selector}",
+      ["npx", "jest", "--listTests"],
+      ["npx", "jest", "{selector}"],
+    ],
+    [
+      "a pytest pair: --collect-only -q node ids with pytest {selector}",
+      ["pytest", "--collect-only", "-q"],
+      ["pytest", "{selector}"],
+    ],
+    [
+      "-t with a literal value and no {selector}",
+      ["npx", "vitest", "list"],
+      ["npx", "vitest", "run", "-t", "login works"],
+    ],
+    [
+      "no discovery entry: nothing to compare the command with",
+      null,
+      ["npx", "vitest", "run", "-t", "login works"],
+    ],
+  ];
+  for (const [title, discovery, unit] of PASS_ROWS) {
+    gitCase(RULE, "pass", title, async () => {
+      const repo = await withSet(setOf(discovery, unit));
+      return lintIn(repo, DEFAULT);
+    });
+  }
+
+  gitCase(
+    RULE,
+    "pass",
+    "a {selector} command with no discovery entry is an invalid set: the other rules report it, this one gives no finding",
+    async () => {
+      const repo = await withSet(
+        setOf(null, ["npx", "vitest", "run", "-t", "{selector}"]),
+        STATIC_PLAN,
+      );
+      const report = lintIn(repo, DEFAULT);
+      expect(ofRule(report, "static-command-unknown")).toEqual([
+        expect.objectContaining({ code: "commands-file-invalid" }),
+      ]);
+      return report;
+    },
+  );
+
+  gitCase(
+    RULE,
+    "pass",
+    "a commands_ref that failed the ancestry check: its command set is never read",
+    async () => {
+      const { repo, c1 } = await plainHistory();
+      const fork = await repo.commit(
+        {
+          ".spec-gate/commands.yaml": setOf(
+            ["npx", "vitest", "list"],
+            ["npx", "vitest", "run", "-t", "{selector}"],
+          ),
+        },
+        "fork commands",
+      );
+      await repo.commit(specFiles({ base: c1, ref: fork }), "spec");
+      const report = lintIn(repo, DEFAULT);
+      expect(ofRule(report, "commands-ref-not-ancestor")).toHaveLength(1);
+      return report;
+    },
+  );
+
+  gitCase(
+    RULE,
+    "fail",
+    "the command set is read at commands_ref, not at the head: a trap there still counts when the pull request head fixes the file",
+    async () => {
+      const trap = setOf(
+        ["npx", "vitest", "list"],
+        ["npx", "vitest", "run", "-t", "{selector}"],
+      );
+      const repo = await withSet(trap);
+      await repo.commit(
+        {
+          ".spec-gate/commands.yaml": setOf(
+            ["npx", "vitest", "list", "--filesOnly"],
+            ["npx", "vitest", "run", "{selector}"],
+          ),
+        },
+        "the head changes the set",
+      );
+      const report = lintIn(repo, DEFAULT);
+      expect(ofRule(report, "spec-changes-config")).toHaveLength(1);
+      expect(ofRule(report, RULE)).toEqual(
+        trapped("vitest-name-pattern", "-t"),
+      );
+      return report;
+    },
+  );
+
+  it("is skipped without git inputs, and an error under --final", async () => {
+    const repo = await withSet(
+      setOf(
+        ["npx", "vitest", "list"],
+        ["npx", "vitest", "run", "-t", "{selector}"],
+      ),
+    );
+    const plain = lintIn(repo, undefined);
+    expect(skipReasonOf(plain, RULE)).toBe("no-git");
+    expect(ofRule(plain, RULE)).toEqual([]);
+    const final = lintIn(repo, undefined, { final: true });
+    expect(ofRule(final, "rule-skipped")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: RULE, code: "no-git" }),
+      ]),
+    );
+  });
+
+  it("runs in the light profile too", async () => {
+    const repo = await withSet(
+      setOf(
+        ["npx", "vitest", "list"],
+        ["npx", "vitest", "run", "-t", "{selector}"],
+      ),
+    );
+    fs.rmSync(path.join(repo.spec, "triage.json"));
+    const report = lintIn(repo, DEFAULT, { profile: "light" });
+    expect(report.profile).toBe("light");
+    expect(skipReasonOf(report, RULE)).toBeUndefined();
+    expect(ofRule(report, RULE)).toHaveLength(1);
+  });
+});
+
 describe("a valid spec on a plain history passes every rule", () => {
   it("raises no finding and skips nothing but the status gates", async () => {
     const { repo, c0, c1 } = await plainHistory();
@@ -840,7 +1068,7 @@ describe("bindings-log", { timeout: 60_000 }, () => {
 });
 
 describe("stale-evidence", () => {
-  const SELECTOR_TEMPLATE = ["npx", "vitest", "run", "-t", "{selector}"];
+  const SELECTOR_TEMPLATE = ["npx", "vitest", "run", "{selector}"];
   const TYPECHECK_TEMPLATE = ["npm", "run", "typecheck"];
   const SELECTOR_DIGEST = expectedCommandsDigest(SELECTOR_TEMPLATE);
   const TYPECHECK_DIGEST = expectedCommandsDigest(TYPECHECK_TEMPLATE);
@@ -985,13 +1213,7 @@ describe("stale-evidence", () => {
         specWithEvidence(c1, {
           [`${SPEC_REL}/evidence/TP-2.jsonl`]: envelope(
             c1,
-            expectedCommandsDigest([
-              "npx",
-              "vitest",
-              "run",
-              "-t",
-              "login works",
-            ]),
+            expectedCommandsDigest(["npx", "vitest", "run", "login works"]),
             { selector: "login works" },
           ),
           [`${SPEC_REL}/evidence/TP-3.jsonl`]: cleanTp3(c1),

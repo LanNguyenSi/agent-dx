@@ -634,6 +634,54 @@ describe("the greenfield precondition", () => {
     },
   );
 
+  it("the discoverer marks only a true blocker and writes open questions into discovery.md", () => {
+    const text = read(roleFile("discoverer")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "Put a point into `blocking_unknowns` only when no safe spec can be written at all without it",
+    );
+    expect(text).toContain(
+      "A choice between behaviours that a spec can carry as a question (which of two outputs, which edge-case rule) is not a blocker: list it under `open_questions` for the translator, who asks it in `questions.json`.",
+    );
+    expect(text).toContain(
+      'Write each open question into `discovery.md` as well, in a short "Open questions" list',
+    );
+    expect(text).not.toContain("something only a person can answer");
+  });
+
+  it("the translator takes the open questions of discovery.md into questions.json", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      'Take the open questions of the "Open questions" list in `discovery.md` into `questions.json`, or answer one from the repository with a cited fact',
+    );
+  });
+
+  it.each([
+    ["SKILL.md", () => read(SKILL), "After `clarify` (from"],
+    ["docs/triage.md", () => read("docs/triage.md"), "## After clarify"],
+    ["docs/roles.md", () => read(ROLES_DOC), "After a `clarify` the"],
+  ])(
+    "%s names the re-entry after clarify: a new intake under a new id",
+    (_n, get, marker) => {
+      const text = get().replace(/\s+/g, " ");
+      const at = text.indexOf(marker);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const para = text.slice(at, at + 700);
+      expect(para).toMatch(/new intake[^.]*new spec id/);
+      expect(para).toMatch(/`--carry-from`[^.]*does not apply/);
+    },
+  );
+
+  it("the skill and the triage page give the re-entry command and the fate of the old directory", () => {
+    for (const text of [read(SKILL), read("docs/triage.md")]) {
+      const t = text.replace(/\s+/g, " ");
+      expect(t).toContain(
+        "`spec-gate intake file <amended ticket> --id <new-id> --repo <repo>`",
+      );
+      expect(t).toContain("The old spec directory is not reused");
+      expect(t).toContain("never part of it unless");
+    }
+  });
+
   it("the translator adds nothing when the line names a command or is missing", () => {
     const sec = (
       section(read(roleFile("translator")), "Greenfield rule") ?? ""
@@ -643,6 +691,22 @@ describe("the greenfield precondition", () => {
     );
     expect(sec).toContain(
       "When the line is missing or says anything else, do not guess",
+    );
+  });
+
+  it("the translator drafts a discovery form the selector command accepts, never -t with a list form", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "choose a discovery form whose lines the selector command accepts as they are: a selector is one argv element copied from a discovery line. For vitest that is the vitest list command with its flag that lists test files, --filesOnly, with `vitest run {selector}`.",
+    );
+    expect(text).toContain(
+      "instead of drafting the pair. Never write `-t {selector}` with a list form",
+    );
+    expect(text).toContain(
+      "That pair works when no vitest project has a name; otherwise `vitest list` prefixes each line with `[name] ` and `vitest run` does not accept that line, so name the gap (ask, or report that no file-level vitest pair fits) instead of drafting the pair.",
+    );
+    expect(text).toContain(
+      "Run `spec-gate lint` with git inputs to see the `selector-command-trap` rule.",
     );
   });
 
