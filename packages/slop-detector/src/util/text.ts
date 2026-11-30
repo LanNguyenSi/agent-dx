@@ -35,7 +35,14 @@ export function lineIndexWorkCount(): number {
 }
 
 function newlinePositions(text: string): number[] {
-  if (cachedText === text) return cachedNewlines;
+  if (cachedText === text) {
+    // Equal content, possibly another string object (a copy of the file
+    // text). The index is the same, so keep the newest object: the next
+    // lookup with it is then an identity comparison, where comparing it
+    // with the old object would read the whole text again on every call.
+    cachedText = text;
+    return cachedNewlines;
+  }
   indexBuilds++;
   lineWork += text.length;
   const positions: number[] = [];

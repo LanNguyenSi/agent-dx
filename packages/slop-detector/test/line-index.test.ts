@@ -69,6 +69,30 @@ describe("offsetToLineCol", () => {
     }
   });
 
+  it("does not compare the whole text on every lookup with an equal copy", () => {
+    // A copy with the same content is a different string object. Comparing
+    // it with the cached one reads the whole text, so lookups that keep
+    // using the copy must be answered by identity after the first one.
+    // Time is compared with a run on one object in the same process, so
+    // runner speed cancels out; the gap between the two is about two orders
+    // of magnitude when the cache keeps the stale object.
+    const lines = [];
+    for (let i = 0; i < 20000; i++) lines.push("      - run: echo ${{ x }}");
+    const text = lines.join("\n");
+    const copy = (" " + text).slice(1);
+    const calls = 40000;
+    const timeCalls = (target: string): number => {
+      const started = performance.now();
+      for (let i = 0; i < calls; i++) offsetToLineCol(target, i * 10);
+      return performance.now() - started;
+    };
+    offsetToLineCol(text, 0); // the cache holds `text`
+    const sameObject = Math.max(timeCalls(text), 5);
+    const equalCopy = timeCalls(copy);
+    expect(offsetToLineCol(copy, 30)).toEqual(offsetToLineCol(text, 30));
+    expect(equalCopy).toBeLessThan(50 * sameObject);
+  });
+
   it("builds the index once for many lookups on one text", () => {
     // Distinct string objects with equal content share the index too.
     const text = ["one", "two", "three"].join("\n");
@@ -133,10 +157,9 @@ describe("finding positions scale with file size plus findings", () => {
 
   // Implementation-agnostic guard: it times the real workload at n and 4n
   // findings and compares the two, so it also fails for a lookup that
-  // bypasses the counters above. The current pipeline measures a ratio of
-  // about 7.5 (the per-finding cost grows somewhat with the file outside the
-  // line lookup), a scanning lookup measures 13 to 17; the bound sits between
-  // them, and comparing two runs on the same machine keeps the check
+  // bypasses the counters above. Linear work measures a ratio of about 4,
+  // a scanning lookup 13 to 17; the bound leaves room for runner noise and
+  // sits below the scanning range, and comparing two runs on the same machine keeps the check
   // independent of runner speed.
   it(
     "grows near-linearly when the finding count quadruples",
