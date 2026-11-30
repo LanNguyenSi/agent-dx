@@ -364,6 +364,33 @@ escape sequences). eslint 10
 requires Node `^20.19.0 || ^22.13.0 || >=24`,
 narrower than the `>=20` this package itself requires; that floor
 applies to developing this package, not to a caller running the built CLI.
+A check that ran no test is never `pass`. When a check's status would be
+`pass` (the command exited `0`, or `--pass-regex` decided `pass` on any exit
+code) and its combined output is a summary that `probe`'s zero-tests guard
+reads as "no test executed" (see [probe.md](probe.md)), the check is
+`error`, not `fail` or `skipped`: `reason: "no_tests_executed"`, a failure
+that says the command exited `0` but ran no test (naming the runner and
+carrying the output tail), `summary.errors >= 1`, and a run-level warning
+`<name>: no_tests_executed: ...`. An evidence envelope records `result:
+"error"` through the usual status mapping; the envelope schema is
+unchanged. The recognised forms are vitest (every test skipped or todo,
+`No test files found`, a JSON summary with nothing executed), `node --test`
+(`tests 0`), pytest (nothing collected, or only skipped or deselected
+tests), `go test` (`[no tests to run]` on every package, or only `[no test
+files]`) and PHPUnit (`No tests executed!`, an all-skipped run, a stated
+`OK (0 tests, ...)`, a PHPUnit 9 warnings-only run). The rule reads the
+output, not the selected detector, wins over `--pass-regex` (a match never
+turns a no-test run into a pass), and only ever downgrades a `pass`: a
+non-zero exit keeps its `fail` or `error`. Output no known runner summary
+matches (jest, any unrecognised runner, `tsc`, `eslint`) keeps today's
+result, so the rule covers the recognised forms only. A PHPUnit run whose
+output cannot be read either way (a banner-truncated tally, a mid-suite
+`exit()`/`die()`) is not claimed to have run nothing: it stays `pass` with
+the `zero_tests_ambiguous:` warning. A run of a suite that is deliberately
+all skipped or todo, or a filter that matches nothing (a `-t` name that
+selects no test), therefore reports `error`: run without the filter or fix
+the selector. Under `--repeat`, a merged `error` carries the reason when
+any run ran no test.
 Whatever the detector, a check that ends `fail` or `error` with zero
 parsed failures always gets one synthetic failure entry (naming `timedOut`, or the exit code, plus the output tail) instead of shipping an
 empty `failures` list, and an `error` check always reports at least one `summary.errors`; this synthetic entry is added on top of whatever count
@@ -496,10 +523,18 @@ shell in between, give it as a JSON array of strings:
 
 ```sh
 agent-primitives verify -c unit \
-  --argv 'unit=["npx","vitest","run","-t","{selector}"]' \
-  --selector 'unit=parses an empty file' \
-  --discovery unit=discovered-tests.txt
+  --argv 'unit=["npx","vitest","run","{selector}"]' \
+  --selector 'unit=test/parser.test.ts' \
+  --discovery unit=discovered-files.txt
 ```
+
+Here `discovered-files.txt` is the output of `npx vitest list --filesOnly`,
+one test file per line, and `{selector}` is a file filter. Do not pair an
+`npx vitest list` entry (`file > describe > name`) with `-t {selector}`:
+`-t` matches on the test name alone, a full `file > describe > name` line
+selects no test, and the run is then reported as `error`
+(`no_tests_executed`) rather than `pass`. One placeholder cannot carry a
+file and a test name together.
 
 - `--argv <name=json>` (repeatable): check `name` is executed straight from
   the list, program first. The result row says `source: "argv"` and carries

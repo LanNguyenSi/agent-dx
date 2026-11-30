@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `verify`: a test check that ran no test is `error`, no longer `pass`. A
+  check whose status would be `pass` (exit `0`, or a `--pass-regex` match
+  on any exit code) while its output is a recognised "no test executed"
+  summary (vitest with every test skipped or todo, or no test files;
+  `node --test` with `tests 0`; pytest, `go test` and PHPUnit with nothing
+  executed) now has status `error`, `reason: "no_tests_executed"`, a
+  failure saying the command exited `0` but ran no test, and the evidence
+  envelope records `result: "error"` (the envelope schema is unchanged).
+  The zero-test reading wins over `--pass-regex`, a non-zero exit keeps its
+  status, and output of an unrecognised runner (jest, say) is unchanged.
+  Before, a `-t` filter that matched no test (`Tests  7 skipped (7)`, exit
+  `0`) was recorded as `pass`, and a consumer that counts a `pass`
+  envelope as proof accepted a check that ran nothing; PHPUnit's
+  no-tests-executed case was a `pass` with a warning and is now `error`
+  too (an unreadable PHPUnit result still warns `zero_tests_ambiguous:`
+  and stays `pass`). The `verify.md` argv example paired `vitest run -t
+  {selector}` with a discovery of full test names, which selects nothing;
+  it now pairs `vitest list --filesOnly` with `vitest run {selector}`.
+  Upgrade note: a suite that is deliberately all skipped or todo, or a
+  filter that matches nothing, now reports `error`; run without the filter
+  or fix the selector.
+
 ## [0.23.0] - 2026-11-25
 
 ### Security

@@ -78,9 +78,10 @@ tests) the verdict is that agreed value, not `"ambiguous"`: the count is
 unreadable, the zero-tests question is not.
 
 The two callers collapse that third value in opposite directions, on
-purpose. `verify` warns `no_tests_executed:` only for `"zero"` and emits
-a distinct `zero_tests_ambiguous:` warning for `"ambiguous"`, so it
-never asserts a hollow pass it cannot actually read; both texts carry
+purpose. `verify` makes the check `error` (`no_tests_executed`) only for
+`"zero"` and emits a distinct `zero_tests_ambiguous:` warning, status
+unchanged, for `"ambiguous"`, so it never asserts a hollow pass it cannot
+actually read; both texts carry
 the reading's own reason (for the missing-version cause: the unreadable
 count, both readings' executed totals, and which of the two the summary
 printed beside it carries). `probe` refuses on anything but
@@ -223,27 +224,22 @@ the counter's own line, since a bare `.test()` cannot tell a same-line
 match from a two-line one when the counter line alone, with no leading
 markers, is already a valid match by itself.
 
-**`verify` now warns on a hollow phpunit pass, too.** Before this, only
-`probe`'s zero-tests guard (via `phpunitZeroTestsVerdict`) caught a
-warnings-only, all-skipped, or empty/filtered PHPUnit run; a plain
-`verify` call read the same run as an ordinary `pass` with nothing to
-say about it. `verify` now pushes a `no_tests_executed:` detector
-warning onto any phpunit check whose own status is `pass` while
-PHPUnit's own output states that it executed nothing -- carrying the
-reading's own reason clause, so the text says which of the two origins
-it came from (the explicit `No tests executed!` line, or the tally
-derivation) instead of naming a tally line the explicit case does not
-have -- reusing `phpunitZeroTestsVerdict` rather than re-deriving it,
-and only for a `phpunit`-selected check: a non-`phpunit` detector
-selection never gets this warning, however its own output reads. The
-check's `status` itself is NOT changed to anything else: the status
-stays the verdict (`pass`), same as every other check here, and this
-warning is only the signal that the pass is hollow, for a caller that
-wants to notice; the warning's own wording names the status rather than
-an exit code, since `--pass-regex` can decide `pass` on a non-zero exit.
-A caller that must actually refuse a hollow pass, not merely be warned
-about it, still wants `probe`'s own zero-tests guard (or `--pass-regex`
-naming a real summary line), not this warning.
+**`verify` no longer passes a phpunit run that executed nothing.** A
+phpunit check whose own status would be `pass` while PHPUnit's output
+states that it executed nothing (the explicit `No tests executed!` line,
+or the tally derivation) is `error` with `reason: "no_tests_executed"`, a
+failure naming the cause, and a `no_tests_executed:` warning carrying the
+reading's own reason clause, so the text says which of the two origins it
+came from instead of naming a tally line the explicit case does not have.
+It reuses `phpunitZeroTestsVerdict` rather than re-deriving it, through
+the same zero-tests reading `probe` uses for every runner, and applies to
+any output that reading recognises whichever detector was selected (see
+[verify.md](verify.md)). It wins over `--pass-regex`, which can decide
+`pass` on a non-zero exit, and its wording names the `--pass-regex` and
+the real exit code in that case rather than claiming an exit code of `0`.
+Only the `"zero"` reading counts: an `"ambiguous"` reading leaves the
+status `pass` and warns `zero_tests_ambiguous:`, since the output does not
+state that nothing ran.
 
 **The pass predicate** (`--pass-regex`/`passWhen.regex`) is implemented on
 both `probe` and `verify`; each documents its own option in its own

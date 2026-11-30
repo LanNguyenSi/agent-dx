@@ -5119,7 +5119,7 @@ describe("verify: phpunit zero_tests_ambiguous warning (a banner-less green PHPU
     expect(ambiguous[0]).toContain("leaving 15");
   });
 
-  it("a genuinely zero-executed run whose version IS stated keeps the no_tests_executed claim and gets no ambiguity warning", async () => {
+  it("a genuinely zero-executed run whose version IS stated is error with the no_tests_executed claim and gets no ambiguity warning", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -5136,7 +5136,8 @@ describe("verify: phpunit zero_tests_ambiguous warning (a banner-less green PHPU
       execFn: fn,
       detectors: [phpunitDetector],
     });
-    expect(result.checks[0].status).toBe("pass");
+    expect(result.checks[0].status).toBe("error");
+    expect(result.checks[0].reason).toBe("no_tests_executed");
     expect(result.warnings.some((w) => w.includes("no_tests_executed:"))).toBe(
       true,
     );
@@ -5147,7 +5148,7 @@ describe("verify: phpunit zero_tests_ambiguous warning (a banner-less green PHPU
 });
 
 describe("phpunitDetector: selection and banner-anchoring guards", () => {
-  it("a non-phpunit detector selection with zero-test-looking output gets no no_tests_executed warning (the detector === phpunitDetector guard)", async () => {
+  it("a non-phpunit detector selection with zero-test-looking output is still error: the rule reads the output, not the selected detector", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -5156,11 +5157,10 @@ describe("phpunitDetector: selection and banner-anchoring guards", () => {
     // of the detector pool here, so `selectDetector` falls to the
     // generic fallback instead (vitest's own detector does not match
     // this output either -- pinned elsewhere: "vitest, tsc, and eslint
-    // detectors do not match phpunit captured output"). The phpunit-only
-    // `no_tests_executed:` warning must never fire for a non-phpunit
-    // selection, however the underlying output reads: without the
-    // `detector === phpunitDetector` guard, this exact case would get
-    // the warning even though no phpunit-specific parsing ever ran.
+    // detectors do not match phpunit captured output"). The zero-test
+    // rule is not tied to the selected detector, so it still fires; the
+    // phpunit-only `zero_tests_ambiguous:` warning (gated on the
+    // `detector === phpunitDetector` selection) must not.
     const output = readCaptured("phpunit-warnings");
     expect(zeroTests(output)).toBe("zero");
     const { fn } = makeStubExec({
@@ -5177,11 +5177,13 @@ describe("phpunitDetector: selection and banner-anchoring guards", () => {
       detectors: [vitestDetector],
     });
     const check = result.checks[0];
-    expect(check.status).toBe("pass");
+    // The zero-test rule reads the OUTPUT, not the selected detector: a
+    // phpunit-shaped no-test run is `error` whichever detector parsed it.
+    // The phpunit-only ambiguity warning is still gated on the phpunit
+    // detector having been selected.
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
     expect(check.detector).toBe("generic");
-    expect(result.warnings.some((w) => w.includes("no_tests_executed:"))).toBe(
-      false,
-    );
     expect(
       result.warnings.some((w) => w.includes("zero_tests_ambiguous:")),
     ).toBe(false);
@@ -6097,8 +6099,8 @@ describe("phpunitDetector: unreadable-result tightening mutants, each pinned by 
   });
 });
 
-describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
-  it("a warnings-only phpunit run stays status pass but gets the no_tests_executed warning", async () => {
+describe("verify: a phpunit run that executed no test is error with a no_tests_executed warning", () => {
+  it("a warnings-only phpunit run is status error with reason no_tests_executed and the warning", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -6116,13 +6118,14 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
       detectors: [phpunitDetector],
     });
     const check = result.checks[0];
-    expect(check.status).toBe("pass");
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
     expect(result.warnings.some((w) => w.includes("no_tests_executed:"))).toBe(
       true,
     );
   });
 
-  it("an all-skipped phpunit run (exit 0) also gets the warning", async () => {
+  it("an all-skipped phpunit run (exit 0) is also error with the warning", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -6140,13 +6143,14 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
       detectors: [phpunitDetector],
     });
     const check = result.checks[0];
-    expect(check.status).toBe("pass");
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
     expect(result.warnings.some((w) => w.includes("no_tests_executed:"))).toBe(
       true,
     );
   });
 
-  it("an empty/filtered phpunit run (No tests executed!, exit 0) also gets the warning", async () => {
+  it("an empty/filtered phpunit run (No tests executed!, exit 0) is also error with the warning", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -6164,7 +6168,8 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
       detectors: [phpunitDetector],
     });
     const check = result.checks[0];
-    expect(check.status).toBe("pass");
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
     expect(result.warnings.some((w) => w.includes("no_tests_executed:"))).toBe(
       true,
     );
@@ -6194,7 +6199,7 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
     );
   });
 
-  it("a failing (non-zero exit) phpunit run never gets the pass-only warning, even if its tally shows zero executed", async () => {
+  it("a failing (non-zero exit) phpunit run never gets the pass-only downgrade or warning, even if its tally shows zero executed", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -6213,6 +6218,7 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
     });
     const check = result.checks[0];
     expect(check.status).toBe("fail");
+    expect(check.reason).toBeUndefined();
     // `phpunit-warnings.txt` (PHPUnit 9.6.36, plain `Warnings: 1`, not
     // executed under 9, its own banner stating that 9) genuinely reads
     // as zero executed tests, independent of exit code (asserted
@@ -6227,7 +6233,7 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
     );
   });
 
-  it("the warning wording names the status, not the exit code, since --pass-regex can decide pass on a non-zero exit", async () => {
+  it("the wording names the --pass-regex and the real exit code, never a claim of exit 0, when a predicate decided pass on a non-zero exit", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });
     const logDir = makeTmpDir();
@@ -6246,20 +6252,23 @@ describe("verify: phpunit no_tests_executed detector warning (AC-005)", () => {
       passRegexes: { test: compilePassRegex("Warnings: 1") },
     });
     const check = result.checks[0];
-    expect(check.status).toBe("pass");
+    // The predicate matched on exit 7, but its pass is not a proof: the
+    // zero-test rule wins over `--pass-regex`.
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
+    expect(check.failures[0].message).toContain(
+      "--pass-regex (Warnings: 1) decided pass on exit code 7 but the command ran no test (phpunit reported no executed test)",
+    );
     expect(
       result.warnings.some((w) =>
         w.includes(
-          "no_tests_executed: phpunit executed no test at all even though the check passed: phpunit's own tally line leaves zero executed tests once every not-executed category is taken out of its stated total.",
+          "test: no_tests_executed: --pass-regex (Warnings: 1) decided pass on exit code 7 but the command ran no test (phpunit reported no executed test): phpunit's own tally line leaves zero executed tests once every not-executed category is taken out of its stated total",
         ),
       ),
     ).toBe(true);
-    // The old wording claimed an exit code of 0, which is false here
-    // (exit 7, matched only via --pass-regex): pin that the message
-    // never claims that.
-    expect(
-      result.warnings.some((w) => w.includes("even though the check exited 0")),
-    ).toBe(false);
+    // The wording must not claim an exit code of 0, which is false here
+    // (exit 7, matched only via --pass-regex).
+    expect(result.warnings.some((w) => w.includes("exited 0"))).toBe(false);
   });
 });
 
@@ -6951,5 +6960,222 @@ describe("verify: repo preset (.agent-primitives.json verify.checks)", () => {
       status: "error",
     });
     expect(result.reason).toBe("aborted");
+  });
+});
+
+describe("verify: a check that exited 0 but ran no test is error, never pass", () => {
+  const COMMAND = "npm run test --silent";
+
+  /** One `test` check whose command exits `exitCode` with `stdoutTail`,
+   * optionally under a `--pass-regex`; returns the whole verify result. */
+  async function runTestCheck(
+    stdoutTail: string,
+    options: { exitCode?: number; passRegex?: string } = {},
+  ) {
+    const cwd = makeTmpDir();
+    writePackageJson(cwd, { test: "run-tests" });
+    const logDir = makeTmpDir();
+    const { fn } = makeStubExec({
+      [COMMAND]: { exitCode: options.exitCode ?? 0, stdoutTail },
+    });
+    return verify({
+      cwd,
+      logDir,
+      checks: ["test"],
+      execFn: fn,
+      detectors: DEFAULT_DETECTORS,
+      ...(options.passRegex === undefined
+        ? {}
+        : { passRegexes: { test: compilePassRegex(options.passRegex) } }),
+    });
+  }
+
+  const VITEST_SELECTOR_MISS =
+    " Test Files  1 skipped (1)\n      Tests  7 skipped (7)\n";
+  const VITEST_NO_TEST_FILES =
+    "\n RUN  v4.1.12 /project\n\nNo test files found, exiting with code 0\n\ninclude: **/*.{test,spec}.?(c|m)[jt]s?(x)\n";
+
+  /** The shared contract of a downgraded check: status error, the
+   * machine-readable reason, a failure naming the cause, errors >= 1. */
+  function expectNoTestsError(
+    result: Awaited<ReturnType<typeof runTestCheck>>,
+  ): void {
+    const check = result.checks[0];
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
+    expect(check.summary.errors).toBeGreaterThanOrEqual(1);
+    expect(check.failures.length).toBeGreaterThanOrEqual(1);
+    expect(check.failures[0].message).toContain("exited 0 but ran no test");
+    expect(result.status).toBe("error");
+    expect(
+      result.warnings.some((w) => w.startsWith("test: no_tests_executed:")),
+    ).toBe(true);
+  }
+
+  // Truth table row 1.
+  it("row 1: exit 0, vitest all skipped, no pass-regex -> error / no_tests_executed", async () => {
+    expectNoTestsError(await runTestCheck(VITEST_SELECTOR_MISS));
+  });
+
+  it("row 1 (captured): the captured all-skipped vitest output is the same verdict", async () => {
+    const result = await runTestCheck(readCaptured("vitest-all-skipped"));
+    expectNoTestsError(result);
+    expect(result.checks[0].detector).toBe("vitest");
+  });
+
+  // Row 2: vitest exits 0 for "No test files found" only under
+  // `--passWithNoTests` (measured), so the row is applicable.
+  it("row 2: exit 0, vitest 'No test files found, exiting with code 0' -> error", async () => {
+    expectNoTestsError(await runTestCheck(VITEST_NO_TEST_FILES));
+  });
+
+  // Row 3.
+  it("row 3: exit 0, vitest with 1 passed and 6 skipped -> pass, no reason", async () => {
+    const result = await runTestCheck(
+      " Test Files  1 passed (1)\n      Tests  1 passed | 6 skipped (7)\n",
+    );
+    const check = result.checks[0];
+    expect(check.status).toBe("pass");
+    expect(check.reason).toBeUndefined();
+    expect(result.status).toBe("pass");
+  });
+
+  // Row 4: one test per runner.
+  for (const [label, output] of [
+    ["node:test", "ℹ tests 0\nℹ pass 0\nℹ fail 0\n"],
+    ["pytest (all skipped)", readCaptured("pytest-skipped-only")],
+    ["go ([no tests to run])", readCaptured("go-test-no-tests-to-run")],
+    ["phpunit (all skipped)", readCaptured("phpunit-all-skipped")],
+  ] as const) {
+    it(`row 4: exit 0, ${label} zero-test output -> error / no_tests_executed`, async () => {
+      expectNoTestsError(await runTestCheck(output));
+    });
+  }
+
+  // Row 5: the rule only ever downgrades a pass.
+  it("row 5: exit 1, vitest all skipped -> fail, unchanged", async () => {
+    const result = await runTestCheck(VITEST_SELECTOR_MISS, { exitCode: 1 });
+    const check = result.checks[0];
+    expect(check.status).toBe("fail");
+    expect(check.reason).toBeUndefined();
+    expect(check.failures[0].message).toContain("exit code 1");
+    expect(result.warnings.some((w) => w.includes("no_tests_executed"))).toBe(
+      false,
+    );
+  });
+
+  // Row 6: precedence of the zero-test rule over --pass-regex.
+  it("row 6: exit 0, vitest all skipped, a matching pass-regex -> error (the regex never turns a no-test run into pass)", async () => {
+    const result = await runTestCheck(VITEST_SELECTOR_MISS, {
+      passRegex: "skipped",
+    });
+    expectNoTestsError(result);
+    expect(result.checks[0].passRegex).toBe("skipped");
+  });
+
+  it("row 6b: exit 1 with a matching pass-regex (a predicate-decided pass) and no test run -> error too, naming the exit code", async () => {
+    const result = await runTestCheck(VITEST_SELECTOR_MISS, {
+      exitCode: 1,
+      passRegex: "skipped",
+    });
+    const check = result.checks[0];
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
+    expect(check.failures[0].message).toContain("ran no test");
+    expect(check.failures[0].message).toContain("exit code 1");
+  });
+
+  it("row 6c: exit 0, vitest all skipped, a pass-regex that does NOT match -> fail (the predicate's own verdict, untouched)", async () => {
+    const result = await runTestCheck(VITEST_SELECTOR_MISS, {
+      passRegex: "everything is fine",
+    });
+    const check = result.checks[0];
+    expect(check.status).toBe("fail");
+    expect(check.reason).toBeUndefined();
+  });
+
+  // Row 7: output that is not a recognised test summary keeps today's pass.
+  for (const [label, output] of [
+    ["generic output", "all good, 0 issues\n"],
+    ["empty output", ""],
+    ["eslint warnings only", readCaptured("eslint-warnings")],
+  ] as const) {
+    it(`row 7: exit 0, ${label} with no test summary -> pass (unchanged)`, async () => {
+      const result = await runTestCheck(output);
+      expect(result.checks[0].status).toBe("pass");
+      expect(result.checks[0].reason).toBeUndefined();
+      expect(result.warnings.some((w) => w.includes("no_tests_executed"))).toBe(
+        false,
+      );
+    });
+  }
+
+  // Row 8: phpunit's warning-only behaviour is replaced.
+  it("row 8: exit 0, phpunit 'No tests executed!' -> error (was pass plus a warning)", async () => {
+    const result = await runTestCheck(
+      readCaptured("phpunit-no-tests-executed"),
+    );
+    expectNoTestsError(result);
+    expect(result.checks[0].detector).toBe("phpunit");
+  });
+
+  it("row 8b: an ambiguous phpunit reading (exit()/die() mid-suite) stays a pass with the zero_tests_ambiguous warning, because nothing in the output states that no test ran", async () => {
+    const result = await runTestCheck(readCaptured("phpunit-exit-mid-suite"));
+    const check = result.checks[0];
+    expect(check.status).toBe("pass");
+    expect(check.reason).toBeUndefined();
+    expect(
+      result.warnings.some((w) => w.includes("zero_tests_ambiguous:")),
+    ).toBe(true);
+    expect(
+      result.warnings.some((w) => w.includes("test: no_tests_executed:")),
+    ).toBe(false);
+  });
+
+  it("the failure text names the cause and carries the output tail; the failures invariant holds", async () => {
+    const check = (await runTestCheck(VITEST_SELECTOR_MISS)).checks[0];
+    expect(check.failures).toHaveLength(1);
+    expect(check.failures[0].name).toBe("test");
+    expect(check.failures[0].message).toBe(
+      "the command exited 0 but ran no test (vitest reported no executed test): Test Files  1 skipped (1)\n      Tests  7 skipped (7)",
+    );
+    expect(check.summary.errors).toBe(1);
+  });
+
+  it("a repeated check where one run ran no test reports error with the reason", async () => {
+    const cwd = makeTmpDir();
+    writePackageJson(cwd, { test: "run-tests" });
+    const outputs = [
+      " Test Files  1 passed (1)\n      Tests  2 passed (2)\n",
+      VITEST_SELECTOR_MISS,
+    ];
+    let call = 0;
+    const execFn: ExecLike = async (_cmd, options) => ({
+      exitCode: 0,
+      durationMs: 1,
+      stdoutTail: outputs[call++] ?? "",
+      stderrTail: "",
+      logPath: path.join(options.logDir, "stub.log"),
+      timedOut: false,
+      aborted: false,
+      logWriteFailed: false,
+      outputMayBeIncomplete: false,
+      stdioClosed: true,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+    const result = await verify({
+      cwd,
+      logDir: makeTmpDir(),
+      checks: ["test"],
+      repeat: 2,
+      execFn,
+      detectors: DEFAULT_DETECTORS,
+    });
+    const check = result.checks[0];
+    expect(check.status).toBe("error");
+    expect(check.reason).toBe("no_tests_executed");
+    expect(check.passed).toBe(1);
+    expect(check.failed).toBe(1);
   });
 });
