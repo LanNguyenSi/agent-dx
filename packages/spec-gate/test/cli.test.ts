@@ -1205,9 +1205,14 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
       json: [reviewJson("bob", "APPROVED", sha("d"), 1)],
     });
     // The record of the target branch, which the check after the merge
-    // reads: created at `c1` an hour before the review of `alice`.
+    // reads: created at `c1` an hour before the review of `alice`, and moved
+    // to the merge commit when the host reports one. The check reads the
+    // record only when it holds that update.
     stub.on(`${P}/activity`, {
-      json: [activityJson(sha("0"), s.c1, "09:00:00", "branch_creation")],
+      json: [
+        ...(merge === undefined ? [] : [activityJson(s.c1, merge, "12:00:00")]),
+        activityJson(sha("0"), s.c1, "09:00:00", "branch_creation"),
+      ],
     });
     // The events of the pull request, which the check after the merge reads
     // as well: labeled before the review of `alice`, and merged and closed

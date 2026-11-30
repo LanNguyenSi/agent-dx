@@ -91,6 +91,8 @@ export const TARGET_UNKNOWN = [
   "within-margin",
   /** No update is older than the time asked for: the record does not reach back to it. */
   "not-covered",
+  /** No update put the merge commit on the branch: the record does not reach the merge. */
+  "merge-not-recorded",
   /** The update after the time does not start where the update before it ended. */
   "gap",
 ] as const;
@@ -155,7 +157,8 @@ export function orderToReview(instant: number, review: number): ReviewOrder {
 /**
  * The commit the target branch pointed to at `instant`, by `updates`, the
  * record of its updates with the newest first (`readHostFacts` gives no
- * list in another order).
+ * list in another order), for the pull request whose merge put the commit
+ * `merge` on that branch (`null` when the host names no merge commit).
  *
  * It is the `after` of the newest update that is older than `instant` by
  * more than the margin, and it is known only when all of this holds:
@@ -168,12 +171,29 @@ export function orderToReview(instant: number, review: number): ReviewOrder {
  *   nothing about the time before it, and the oldest entry of a record is
  *   never taken for the beginning of the branch. A record that was cut at
  *   its old end is read the same way;
+ * - the record holds the update of the merge, an entry whose `after` is
+ *   `merge`. A host writes the newest update last, and a list it has not
+ *   written to its end lacks its newest entries with nothing to show for
+ *   it: what it holds is in order, with none left out in between. Read as
+ *   the record, such a list names the commit before an update it lacks. The
+ *   merge moved the branch to `merge`, so a record that reaches the merge
+ *   holds that update, and a list without it is not the record of any time,
+ *   whatever else it holds. An update that only starts at `merge` is not
+ *   that update, and without a merge commit there is none;
  * - the update that follows it in time, when there is one, starts at that
  *   `after`: otherwise the branch moved in between without an entry.
+ *
+ * The update of the merge shows that the record was written up to the
+ * merge. It says nothing about what follows the merge: a time after it is
+ * read from the entries the record holds.
+ *
+ * When several of these fail, the reason is the first of: an update in the
+ * margin, no update older than `instant`, no update of the merge, a gap.
  */
 export function targetAt(
   updates: readonly RecordedUpdate[],
   instant: number,
+  merge: string | null,
 ): TargetAt {
   const second = secondOf(instant);
   if (
@@ -187,6 +207,9 @@ export function targetAt(
     (update) => secondOf(update.instant) < second,
   );
   if (index < 0) return { known: false, why: "not-covered" };
+  if (!updates.some((update) => update.after === merge)) {
+    return { known: false, why: "merge-not-recorded" };
+  }
   const last = updates[index]!;
   const next = updates[index - 1];
   if (next !== undefined && next.before !== last.after) {

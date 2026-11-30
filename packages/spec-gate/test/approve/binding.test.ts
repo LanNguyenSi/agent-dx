@@ -155,6 +155,16 @@ describe("targetAt", () => {
   ];
   const known = (commit: string): TargetAt => ({ known: true, commit });
   const not = (why: TargetUnknown): TargetAt => ({ known: false, why });
+  /**
+   * `targetAt` for a record whose newest update is the one of the merge:
+   * the merge commit is the `after` of that update, and `D` for a record
+   * without an entry. The cases about a record that does not hold the update
+   * of the merge stand in a block of their own below.
+   */
+  const pointedAt = (
+    record: readonly RecordedUpdate[],
+    instant: number,
+  ): TargetAt => targetAt(record, instant, record[0]?.after ?? D);
 
   it.each([
     ["between two updates: the after of the older one", "10:25:00", known(C)],
@@ -198,25 +208,25 @@ describe("targetAt", () => {
     ["before the oldest update", "08:59:59", not("not-covered")],
     ["long before the record", "00:00:00", not("not-covered")],
   ] as const)("%s", (_what, time, expected) => {
-    expect(targetAt(RECORD, at(time))).toEqual(expected);
+    expect(pointedAt(RECORD, at(time))).toEqual(expected);
   });
 
   it("an empty record covers no time", () => {
-    expect(targetAt([], at("10:00:00"))).toEqual(not("not-covered"));
+    expect(pointedAt([], at("10:00:00"))).toEqual(not("not-covered"));
   });
 
   it("a time that is no time is before every record", () => {
-    expect(targetAt(RECORD, -Infinity)).toEqual(not("not-covered"));
+    expect(pointedAt(RECORD, -Infinity)).toEqual(not("not-covered"));
   });
 
   it("an update recorded with a fraction lies in its second: a review earlier in that second has no order with it, and the margin counts whole seconds", () => {
     const record = [update(B, C, "10:20:00.500"), update(A, B, "09:00:00")];
-    expect(targetAt(record, at("10:20:00.100"))).toEqual(not("within-margin"));
-    expect(targetAt(record, at("10:20:00.900"))).toEqual(not("within-margin"));
-    expect(targetAt(record, at("10:20:10.100"))).toEqual(not("within-margin"));
+    expect(pointedAt(record, at("10:20:00.100"))).toEqual(not("within-margin"));
+    expect(pointedAt(record, at("10:20:00.900"))).toEqual(not("within-margin"));
+    expect(pointedAt(record, at("10:20:10.100"))).toEqual(not("within-margin"));
     // 10.6 seconds later, and in the eleventh second after the update's.
-    expect(targetAt(record, at("10:20:11.100"))).toEqual(known(C));
-    expect(targetAt(record, at("10:19:59.900"))).toEqual(known(B));
+    expect(pointedAt(record, at("10:20:11.100"))).toEqual(known(C));
+    expect(pointedAt(record, at("10:19:59.900"))).toEqual(known(B));
   });
 
   it("the margin is 10 seconds", () => {
@@ -225,7 +235,7 @@ describe("targetAt", () => {
 
   it("the margin wins over a record that does not reach back: one update, in the margin of the time", () => {
     for (const time of ["10:00:00", "10:00:10"]) {
-      expect(targetAt([update(A, B, "10:00:00")], at(time))).toEqual(
+      expect(pointedAt([update(A, B, "10:00:00")], at(time))).toEqual(
         not("within-margin"),
       );
     }
@@ -239,10 +249,10 @@ describe("targetAt", () => {
       update(A, B, "10:20:00"),
       update(X, A, "09:00:00"),
     ];
-    expect(targetAt(record, at("10:20:10"))).toEqual(not("within-margin"));
+    expect(pointedAt(record, at("10:20:10"))).toEqual(not("within-margin"));
     // The older update is in the margin, the newer one is not yet there.
-    expect(targetAt(record, at("10:20:04"))).toEqual(not("within-margin"));
-    expect(targetAt(record, at("10:20:16"))).toEqual(known(C));
+    expect(pointedAt(record, at("10:20:04"))).toEqual(not("within-margin"));
+    expect(pointedAt(record, at("10:20:16"))).toEqual(known(C));
   });
 
   it("a record cut at its old end: a time older than every entry has no known place, a time the entries reach has the same answer as in the whole record", () => {
@@ -252,10 +262,12 @@ describe("targetAt", () => {
       update(A, B, "09:00:00"),
     ];
     const cut = whole.slice(0, 2);
-    expect(targetAt(whole, at("10:10:00"))).toEqual(known(B));
-    expect(targetAt(cut, at("10:10:00"))).toEqual(not("not-covered"));
+    expect(pointedAt(whole, at("10:10:00"))).toEqual(known(B));
+    expect(pointedAt(cut, at("10:10:00"))).toEqual(not("not-covered"));
     for (const time of ["10:25:00", "10:45:00", "10:20:05"]) {
-      expect(targetAt(cut, at(time)), time).toEqual(targetAt(whole, at(time)));
+      expect(pointedAt(cut, at(time)), time).toEqual(
+        pointedAt(whole, at(time)),
+      );
     }
   });
 
@@ -265,11 +277,11 @@ describe("targetAt", () => {
       update(B, C, "10:20:00"),
       update(A, B, "09:00:00"),
     ];
-    expect(targetAt(record, at("10:25:00"))).toEqual(not("gap"));
+    expect(pointedAt(record, at("10:25:00"))).toEqual(not("gap"));
     // The record is whole around another time, and says where the branch
     // pointed then; after the newest update there is nothing to compare.
-    expect(targetAt(record, at("09:30:00"))).toEqual(known(B));
-    expect(targetAt(record, at("10:45:00"))).toEqual(known(D));
+    expect(pointedAt(record, at("09:30:00"))).toEqual(known(B));
+    expect(pointedAt(record, at("10:45:00"))).toEqual(known(D));
   });
 
   it("a gap below the time does not matter: only the update that follows the time is compared", () => {
@@ -278,8 +290,8 @@ describe("targetAt", () => {
       update(B, C, "10:20:00"),
       update(A, X, "09:00:00"),
     ];
-    expect(targetAt(record, at("10:25:00"))).toEqual(known(C));
-    expect(targetAt(record, at("09:30:00"))).toEqual(not("gap"));
+    expect(pointedAt(record, at("10:25:00"))).toEqual(known(C));
+    expect(pointedAt(record, at("09:30:00"))).toEqual(not("gap"));
   });
 
   it("two updates of one second: the newer one, which the host lists first, names the commit", () => {
@@ -288,16 +300,162 @@ describe("targetAt", () => {
       update(A, B, "09:00:00"),
       update(X, A, "08:00:00"),
     ];
-    expect(targetAt(record, at("10:00:00"))).toEqual(known(C));
-    expect(targetAt(record, at("08:30:00"))).toEqual(known(A));
+    expect(pointedAt(record, at("10:00:00"))).toEqual(known(C));
+    expect(pointedAt(record, at("08:30:00"))).toEqual(known(A));
   });
 
   it("names every reason a record does not say where the branch pointed", () => {
     expect([...TARGET_UNKNOWN]).toEqual([
       "within-margin",
       "not-covered",
+      "merge-not-recorded",
       "gap",
     ]);
+  });
+
+  /**
+   * The record names a commit for a time only when it holds the update of
+   * the merge: an entry whose `after` is the merge commit. A list the host
+   * has not written to its end lacks its newest entries and shows nothing
+   * of it, so without that update it is not the record of any time.
+   *
+   * The branch here: created at A, moved to B at 09:00 and to C at 10:20,
+   * merged at 10:40 (C to M, the merge commit), moved on to D at 11:00.
+   */
+  describe("the record must hold the update of the merge", () => {
+    const M = "f".repeat(40);
+    const WHOLE = [
+      update(M, D, "11:00:00"),
+      update(C, M, "10:40:00"),
+      update(B, C, "10:20:00"),
+      update(A, B, "09:00:00"),
+    ];
+    const UNRECORDED = not("merge-not-recorded");
+
+    it("no update of the merge, and no update newer than the time (cut at its newest end before the time): not known, where the list alone names the commit before an update it lacks", () => {
+      // The whole record says C for 10:25; the list that ends at 09:00 would say B.
+      expect(targetAt(WHOLE, at("10:25:00"), M)).toEqual(known(C));
+      expect(targetAt(WHOLE.slice(3), at("10:25:00"), M)).toEqual(UNRECORDED);
+    });
+
+    it("no update of the merge, an update newer than the time that starts where the one before it ended (cut between the time and the merge): not known", () => {
+      expect(targetAt(WHOLE.slice(2), at("10:10:00"), M)).toEqual(UNRECORDED);
+    });
+
+    it("no update of the merge and a gap at the time: not known, and the missing update of the merge is the reason", () => {
+      const record = [update(X, C, "10:20:00"), update(A, B, "09:00:00")];
+      expect(targetAt(record, at("10:10:00"), M)).toEqual(UNRECORDED);
+      // The same list with the update of the merge on top has the gap alone.
+      expect(
+        targetAt([update(C, M, "10:40:00"), ...record], at("10:10:00"), M),
+      ).toEqual(not("gap"));
+    });
+
+    it("no update of the merge and no update older than the time: not known, and the record that does not reach back is the reason", () => {
+      expect(targetAt(WHOLE.slice(2, 3), at("10:10:00"), M)).toEqual(
+        not("not-covered"),
+      );
+      expect(targetAt([], at("10:10:00"), M)).toEqual(not("not-covered"));
+    });
+
+    it("no update of the merge and an update in the margin of the time: not known, and the margin is the reason", () => {
+      expect(targetAt(WHOLE.slice(2), at("10:20:05"), M)).toEqual(
+        not("within-margin"),
+      );
+    });
+
+    it("an update that only starts at the merge commit is not the update of the merge", () => {
+      // Nothing follows the time and an update precedes it: only the
+      // missing update of the merge stands between this list and an answer.
+      const record = [update(M, C, "10:50:00"), update(A, B, "09:00:00")];
+      expect(targetAt(record, at("11:30:00"), M)).toEqual(UNRECORDED);
+      expect(targetAt(record, at("11:30:00"), C)).toEqual(known(C));
+    });
+
+    it("a pull request without a merge commit has no update of the merge, whatever the record holds", () => {
+      expect(targetAt(WHOLE, at("10:25:00"), null)).toEqual(UNRECORDED);
+    });
+
+    it("the merge commit is compared whole: another commit than the record names is not found in it", () => {
+      expect(targetAt(WHOLE, at("10:25:00"), X)).toEqual(UNRECORDED);
+      expect(targetAt(WHOLE, at("10:25:00"), M.slice(0, 12))).toEqual(
+        UNRECORDED,
+      );
+    });
+
+    it("the update of the merge on record, the time before it, the update after the time starts where the one before it ended: the after of the newest update older than the time", () => {
+      expect(targetAt(WHOLE, at("10:25:00"), M)).toEqual(known(C));
+      expect(targetAt(WHOLE, at("09:30:00"), M)).toEqual(known(B));
+      // The update of the merge is the newest entry: the same answers.
+      expect(targetAt(WHOLE.slice(1), at("10:25:00"), M)).toEqual(known(C));
+      expect(targetAt(WHOLE.slice(1), at("09:30:00"), M)).toEqual(known(B));
+    });
+
+    it("the update of the merge on record, the time before it, a gap at the time: not known", () => {
+      const record = [
+        update(M, D, "11:00:00"),
+        update(X, M, "10:40:00"),
+        update(B, C, "10:20:00"),
+        update(A, B, "09:00:00"),
+      ];
+      expect(targetAt(record, at("10:25:00"), M)).toEqual(not("gap"));
+    });
+
+    it("the update of the merge on record, the time in its second or in the margin after it: not known", () => {
+      for (const time of ["10:40:00", "10:40:10"]) {
+        expect(targetAt(WHOLE, at(time), M), time).toEqual(
+          not("within-margin"),
+        );
+      }
+    });
+
+    it("the update of the merge on record, the time older than every update: not known", () => {
+      expect(targetAt(WHOLE, at("08:00:00"), M)).toEqual(not("not-covered"));
+      expect(targetAt(WHOLE.slice(1, 2), at("10:25:00"), M)).toEqual(
+        not("not-covered"),
+      );
+    });
+
+    it("the update of the merge on record, the time after it, no later update on record: the merge commit", () => {
+      expect(targetAt(WHOLE.slice(1), at("10:50:00"), M)).toEqual(known(M));
+      // Later than every update the whole record holds, too.
+      expect(targetAt(WHOLE, at("11:05:00"), M)).toEqual(known(D));
+    });
+
+    it("the update of the merge on record, the time after it, a later update that starts where it ended: the after of the newest update older than the time", () => {
+      expect(targetAt(WHOLE, at("10:50:00"), M)).toEqual(known(M));
+    });
+
+    it("the update of the merge on record, the time after it, a gap at the time: not known", () => {
+      const record = [update(X, D, "11:00:00"), ...WHOLE.slice(1)];
+      expect(targetAt(record, at("10:50:00"), M)).toEqual(not("gap"));
+    });
+
+    it("every cut at the newest end: one that loses the update of the merge is not known at any time, one that keeps it answers as the whole record for every time before the merge", () => {
+      const times = [
+        "09:30:00",
+        "10:10:00",
+        "10:25:00",
+        "10:50:00",
+        "11:05:00",
+      ];
+      const beforeMerge = times.slice(0, 3);
+      for (let lost = 1; lost <= WHOLE.length; lost += 1) {
+        const cut = WHOLE.slice(lost);
+        const keeps = cut.some((entry) => entry.after === M);
+        expect(keeps, `${lost} lost`).toBe(lost === 1);
+        for (const time of keeps ? beforeMerge : times) {
+          const got = targetAt(cut, at(time), M);
+          if (keeps) {
+            expect(got, `${lost} lost, ${time}`).toEqual(
+              targetAt(WHOLE, at(time), M),
+            );
+          } else {
+            expect(got.known, `${lost} lost, ${time}`).toBe(false);
+          }
+        }
+      }
+    });
   });
 });
 

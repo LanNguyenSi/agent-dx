@@ -573,6 +573,8 @@ const TARGET_UNKNOWN_WHY: Record<TargetUnknown, string> = {
   "within-margin": `an update of the target branch lies in the second of the review or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds before it, and which of the two came first is not told`,
   "not-covered":
     "the host's record of the target branch holds no update older than the review, so it does not reach back to it",
+  "merge-not-recorded":
+    "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge, and what it lacks could be a move of the branch before the review",
   gap: "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended",
 };
 
@@ -624,12 +626,13 @@ function approvedAt(
  *
  * D is not known when the host did not report the record, when the record
  * does not say it (no update older than the review, an update in the second
- * of the review or in the margin before it, a gap at the review), and when
- * the commit it names is not in the repository or not in the history of the
- * default ref, as after a forced move of the branch. Two more cases leave
- * nothing to read a merge base from and keep their own codes: a history
- * that cannot be relied on, and an approved commit that is not in the
- * repository. None of these is ever a pass.
+ * of the review or in the margin before it, no update whose `after` is the
+ * merge commit the host reports for the pull request, a gap at the review),
+ * and when the commit it names is not in the repository or not in the
+ * history of the default ref, as after a forced move of the branch. Two
+ * more cases leave nothing to read a merge base from and keep their own
+ * codes: a history that cannot be relied on, and an approved commit that is
+ * not in the repository. None of these is ever a pass.
  *
  * D is read from the record of the branch the host reports as the target
  * now, so the table holds only when that was the target at the review. The
@@ -701,7 +704,12 @@ function orderProblem(
   ) {
     return unknown(CHANGE_WITHIN_MARGIN);
   }
-  const target = targetAt(updates.value, submitted);
+  // The record is read only when it reaches the merge of this pull request:
+  // the merge commit is the one the host's own pull record names.
+  const merge = facts.pullRequest.ok
+    ? facts.pullRequest.value.mergeCommit
+    : null;
+  const target = targetAt(updates.value, submitted, merge);
   if (!target.known) return unknown(TARGET_UNKNOWN_WHY[target.why]);
   const pointed = target.commit;
   if (!isCommit(repo, pointed)) {

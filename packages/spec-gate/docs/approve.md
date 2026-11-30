@@ -731,12 +731,51 @@ stand. D is known only when all of the following holds; everything else is
   before it. The margin covers an update stamped before the review only: an
   update stamped after the review, by however little, is read as after it
   (see "Known gaps" for what that leaves open);
+- the record holds the update of the merge: an entry whose `after` is the
+  merge commit the host reports for the pull request (`mergeCommit`). A list
+  without it does not reach the merge and names no commit for any review
+  (see "The record must reach the merge" below);
 - the update that follows the review in time starts where the update before
   it ended. Otherwise the branch moved in between without an entry;
 - the commit the record names is in the repository and is the commit
   `defaultRef` names or an ancestor of it. After a forced move of the branch
   it is not, and neither is the all-zero id a deleted branch leaves in the
   record.
+
+The record must reach the merge. A host writes the newest update last, and a
+list it has not written to its end lacks its newest updates with nothing in
+it to show that: what it holds is in order, with none left out in between.
+Read as the record, such a list names the commit before an update it lacks,
+and an approval given after the default branch took the spec is judged
+against the commit before and counts. The merge moved the target branch to
+the merge commit, so a record that reaches the merge holds the update that
+did it. The assurance: after the merge the record names a commit for a
+review only when it holds an update whose `after` is the merge commit the
+host reports for the pull request, and a record without one is
+`review-order-unknown` whatever else it holds, so a record cut at its newest
+end before the merge never names an older commit for a review. With M that
+update:
+
+| The record holds M | The review | Updates newer than the review | The update after the review starts where the one before it ended | D |
+|---|---|---|---|---|
+| no | | none | | not known |
+| no | | some | yes | not known |
+| no | | some | no | not known |
+| yes | older than M | M at least | yes | the `after` of the newest update older than the review |
+| yes | older than M | M at least | no | not known |
+| yes | in the second of M or in the 10 seconds after it | | | not known |
+| yes | newer than M | none | | the `after` of the newest update older than the review (the merge commit when no update follows M) |
+| yes | newer than M | some | yes | the `after` of the newest update older than the review |
+| yes | newer than M | some | no | not known |
+
+"Not known" is `review-order-unknown`. An update that only starts at the
+merge commit is not M, and a pull request for which the host names no merge
+commit has none, as one that is not merged: no approval of it has a known
+order. When several reasons hold, the message names the first of: an update
+in the margin, no update older than the review, no update of the merge, a
+gap. M shows that the record was written up to the merge and no more: the
+rows of a review newer than M read the updates the record holds, and what
+follows the merge is the host's word (see "Known gaps").
 
 D is read from the record of the branch the host reports as the target now.
 That is the branch the reviewer was shown the pull request against only when
@@ -1074,8 +1113,12 @@ the approver list is not detected.
   oldest one the host has. A commit date is no such record, and neither is
   anything a pull request says. An adapter whose request fails, or that reads
   an entry it cannot type, throws: a list with a hole in it, or one that
-  lacks its newest entries, would name another commit for a time. The check
-  asks for the record after the merge only;
+  lacks its newest entries, would name another commit for a time. What an
+  adapter cannot see is a list its host has not written to its end. The
+  check does not take that on trust: it reads the record only when it holds
+  the update of the merge, an entry whose `after` is `mergeCommit` (see
+  "When the approval was given"). The check asks for the record after the
+  merge only;
 - return every change of the branch the pull request targets
   (`targetChanges`) from the host's own record of the pull request, each with
   the time the host recorded: every change the host recorded, all pages, none
@@ -1252,6 +1295,14 @@ entry it gets for the beginning of the branch. A review older than every
 entry that was read is `review-order-unknown`, and a review the entries reach
 is judged as with the whole record. A request that fails, on whichever page,
 and a next link that fails its checks are still errors.
+
+The newest end is not the adapter's to judge. A list the host has not
+written to its end is in order and whole as far as it goes, and nothing in
+it shows what it lacks, so the adapter hands on the list as the host gave
+it. The approval check takes it for the record only when it holds the update
+of the merge, an entry whose `after` is the `merge_commit_sha` of the pull
+request; without that entry every approval is `review-order-unknown` (see
+"When the approval was given").
 
 The events of the pull request are read to their end or not at all. They are
 paged by page number like the reviews, and past 30 pages the method throws:
@@ -1545,6 +1596,38 @@ Named here instead of closed:
   count. A host that keeps no record of the updates of a branch has an
   adapter that can only throw, and no pull request is approved there after
   the merge.
+- The record of the target branch is anchored at the merge and nowhere else.
+  The check reads it only when it holds the update whose `after` is the merge
+  commit of the pull request, which shows that the list was written up to
+  the merge. It does not show that no entry before the merge is missing: an
+  entry missing between two others is noticed only where the review lies
+  between them, by the update after the review that does not start where the
+  one before it ended. Nor does it show anything after the merge: for a
+  review submitted after the merge, a list that lacks its newest updates
+  names the merge commit, or a later commit the list holds, although the
+  branch had moved on by then.
+- A merge without an update of its own: where a host moves the target branch
+  over the merge commits of several pull requests in one update, as a merge
+  queue that merges a group at once may, only the last of them is the
+  `after` of an update. For the others the record holds no update of the
+  merge, and no approval counts after the merge (`review-order-unknown`).
+  How GitHub records the merge of such a group is not measured.
+- The list of reviews is the host's word, in both modes. The adapter reads
+  every page, and nothing the host returns says that the list is whole: the
+  pull request carries no count of its reviews, and no entry of the list
+  names the one that follows it. A list the host has not written to its end
+  leaves an approval standing that a later request for changes took away,
+  and a list that shows an earlier state shows a dismissed approval as
+  `APPROVED`. The check relies on the host to answer with the reviews as
+  they are when it is asked. The same holds for the reviews of the pull
+  request that brought the last change under `.spec-gate/`.
+- The pull requests of a commit are the host's word as well. The `approver`
+  of the last change under `.spec-gate/` is read when exactly one pull
+  request the host lists for that commit was merged into the target branch
+  of this repository with that commit as its `merge_commit_sha`, and each of
+  these is compared. That no second such pull request exists is not shown
+  by anything in the list: a list that lacks one is read as a list of one,
+  and the approver is taken from the pull request it holds.
 - A target that was changed, in the open mode: the check after the merge does
   not count an approval that was submitted before the last change of the
   target of the pull request (`approved-before-retarget`, see "When the

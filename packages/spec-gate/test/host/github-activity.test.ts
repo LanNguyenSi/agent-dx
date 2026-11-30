@@ -619,23 +619,26 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
       ),
     );
     const at = (time: string): number => Date.parse(`2024-05-01T${time}Z`);
+    // The newest update is the one of the merge here: the record reaches
+    // the merge, and only its old end is missing.
+    const merge = updates[0]!.after;
     // The oldest entry that was read is the one of 10:29; the entry of
     // 10:28 was not read. A review of 10:28:30 lies after an update the
     // host has, and before every update that was read: its place is not
     // known, and the oldest entry read is not taken for the branch then.
     expect(updates.at(-1)!.at).toBe("2024-05-01T10:29:00Z");
-    expect(targetAt(recorded(updates), at("10:28:30"))).toEqual({
+    expect(targetAt(recorded(updates), at("10:28:30"), merge)).toEqual({
       known: false,
       why: "not-covered",
     });
-    expect(targetAt(recorded(updates), at("09:00:00"))).toEqual({
+    expect(targetAt(recorded(updates), at("09:00:00"), merge)).toEqual({
       known: false,
       why: "not-covered",
     });
     // A review the entries reach has the place it has in the whole record:
     // the newest update before 10:45:30 is the one of 10:45, on page 14.
     expect(updates[13]!.at).toBe("2024-05-01T10:45:00Z");
-    expect(targetAt(recorded(updates), at("10:45:30"))).toEqual({
+    expect(targetAt(recorded(updates), at("10:45:30"), merge)).toEqual({
       known: true,
       commit: updates[13]!.after,
     });
@@ -649,8 +652,13 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
     // `fill` ends at 09:58:20; an update the host did not hand on may lie
     // between that entry and the review.
     expect(updates.at(-1)!.at).toBe("2024-05-01T09:58:20Z");
+    // With the newest update as the one of the merge, as above.
     expect(
-      targetAt(recorded(updates), Date.parse("2024-05-01T09:58:00Z")),
+      targetAt(
+        recorded(updates),
+        Date.parse("2024-05-01T09:58:00Z"),
+        updates[0]!.after,
+      ),
     ).toEqual({ known: false, why: "not-covered" });
   });
 

@@ -428,6 +428,70 @@ describe(
       expect(report.approved).toBe(false);
     });
 
+    /**
+     * A record cut at its newest end: the host answers with a list that
+     * lacks its newest updates and is in order and whole as far as it goes.
+     * Nothing in such a list shows what it lacks, so the adapter hands it on
+     * as it came, and the check does not read a list without the update of
+     * the merge.
+     */
+    const MERGE_NOT_RECORDED =
+      "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge";
+
+    async function expectOrderUnknown(): Promise<void> {
+      const report = await checkMerged();
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "review-order-unknown",
+        });
+      }
+      expect(cond(report, 1).message).toContain(MERGE_NOT_RECORDED);
+      expect(failingConditions(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+      // The list was asked for once and answered: the refusal is the check's.
+      expect(stub.hitsOf(ACTIVITY)).toHaveLength(1);
+    }
+
+    it("not approved: the record ends between the review and the merge, so the update of the merge is missing", async () => {
+      // The review of 10:25 counts by the whole record (see the first case).
+      serve(25);
+      const cut = [
+        activityJson(M.held, M.drafted, "10:20:00"),
+        activityJson(sha("0"), M.held, "09:00:00", "branch_creation"),
+      ];
+      stub.on(ACTIVITY, { json: cut });
+      // The adapter does not judge the newest end: it gives what the host gave.
+      expect(
+        (await hostAt(stub).targetRefUpdates()).map((update) => update.after),
+      ).toEqual([M.drafted, M.held]);
+      stub.hits.length = 0;
+      await expectOrderUnknown();
+    });
+
+    it("not approved: the record ends before the review, so the update that brought the spec and every update after the review are missing", async () => {
+      // The branch was created at the settings commit at 08:00 and took the
+      // proposed spec at 09:00. By the whole record the review of 10:00 was
+      // given while the default branch held the spec.
+      serve(0);
+      const whole = [
+        activityJson(M.pre, M.merge, "10:40:00", "pr_merge"),
+        activityJson(M.held, M.drafted, "10:20:00"),
+        activityJson(M.c1, M.held, "09:00:00", "pr_merge"),
+        activityJson(sha("0"), M.c1, "08:00:00", "branch_creation"),
+      ];
+      stub.on(ACTIVITY, { json: whole });
+      const refused = await checkMerged();
+      expect(cond(refused, 1).code).toBe("approved-before-base-move");
+      expect(refused.approved).toBe(false);
+      // The list that ends at 08:00 names the settings commit for the
+      // review, where the spec was not: read as the record it would make
+      // the approval count.
+      stub.hits.length = 0;
+      stub.on(ACTIVITY, { json: whole.slice(3) });
+      await expectOrderUnknown();
+    });
+
     it("not approved: a token that may not read the record, and nothing the host said reaches the report", async () => {
       serve(25);
       stub.on(ACTIVITY, {

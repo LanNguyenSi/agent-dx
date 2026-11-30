@@ -794,17 +794,45 @@ const give = (value: unknown): unknown =>
   typeof value === "function" ? (value as () => unknown)() : value;
 
 /**
+ * The record of the target branch a host has when a test names none: created
+ * at `c1` an hour before the reviews and, when `pullRequest` names a merge
+ * commit, moved from `c1` to that commit an hour after them, since a host
+ * that merged a pull request has the update of the merge on record. That
+ * update is a plain push, so the record does not say what the merge pushed.
+ */
+function defaultRecord(s: Scenario, pullRequest: unknown): HostRefUpdate[] {
+  let merge: unknown;
+  try {
+    merge =
+      typeof pullRequest === "object" && pullRequest !== null
+        ? (pullRequest as { mergeCommit?: unknown }).mergeCommit
+        : undefined;
+  } catch {
+    // A value whose fields throw when read names no merge commit.
+    merge = undefined;
+  }
+  return [
+    ...(typeof merge === "string" && /^[0-9a-f]{40}$/.test(merge)
+      ? [moved(s.c1, merge, "11:00")]
+      : []),
+    moved(NO_COMMIT, s.c1, "09:00", "branch_creation"),
+  ];
+}
+
+/**
  * A host for `s` on which everything holds unless `says` changes it: a pull
  * request by `dev` from the head to the default branch, one approval by
  * `alice` on the head, both paths enforced, a target branch that was
  * created at `c1` an hour before the reviews and has no later update on
- * record, and a target that never changed.
+ * record but the one of the merge of a merged pull request (see
+ * `defaultRecord`), and a target that never changed.
  */
 export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
   const calls: string[] = [];
   const has = (key: keyof HostSays) => Object.hasOwn(says, key);
+  const pullRequest = has("pullRequest") ? says.pullRequest : pullRequestOf(s);
   const facts = {
-    pullRequest: has("pullRequest") ? says.pullRequest : pullRequestOf(s),
+    pullRequest,
     reviews: has("reviews")
       ? says.reviews
       : [review("alice", "APPROVED", s.head)],
@@ -814,7 +842,7 @@ export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
       : { commit: s.c1, approver: "bob" },
     targetRefUpdates: has("targetRefUpdates")
       ? says.targetRefUpdates
-      : [moved(NO_COMMIT, s.c1, "09:00", "branch_creation")],
+      : defaultRecord(s, pullRequest),
     targetChanges: has("targetChanges") ? says.targetChanges : [],
   };
   return {

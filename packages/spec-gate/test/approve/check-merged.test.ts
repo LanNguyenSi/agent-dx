@@ -384,8 +384,14 @@ describe("the pull request must be merged", { timeout: 60_000 }, () => {
           "the host does not report the pull request as merged; the check after the merge judges a merged pull request only",
       });
     }
+    // A pull request that is not merged has no merge commit, so the record
+    // of the target branch holds no update of its merge: the approval has no
+    // known order, and condition 3 says so before it looks for a digest.
+    expect(cond(report, 3)).toMatchObject({ code: "review-order-unknown" });
+    expect(cond(report, 3).message).toContain(
+      "holds no update that put the merge commit of the pull request on it",
+    );
     // The spec is not on the default branch at all.
-    expect(cond(report, 3)).toMatchObject({ code: "digest-unavailable" });
     expect(cond(report, 4)).toMatchObject({ code: "spec-unreadable" });
     expect(report.merge).toBeNull();
     expect(report.approved).toBe(false);
@@ -480,7 +486,12 @@ describe(
       const report = await checkLanded(SQUASH, {
         pullRequest: landedPull(SQUASH, { mergeCommit: null }),
       });
-      expect(failing(report)).toEqual([2, 4, 7, 8]);
+      // Without a merge commit no update of the record is the one of the
+      // merge, so the approval has no known order either: conditions 1 and 3.
+      expect(failing(report)).toEqual([1, 2, 3, 4, 7, 8]);
+      for (const condition of [1, 3] as const) {
+        expect(cond(report, condition).code).toBe("review-order-unknown");
+      }
       expect(cond(report, 8)).toMatchObject({
         code: "merge-not-on-default",
         message:
@@ -1756,7 +1767,7 @@ describe("the merge push of the host's record", { timeout: 120_000 }, () => {
     expect(failing(report)).toEqual([1, 2, 3, 7]);
   });
 
-  it("a record that ends before the merge push (a page cap): the three steps of the rule", async () => {
+  it("a list that does not reach the merge: the three steps of the rule", async () => {
     const m = await mergedOverSettings();
     const report = await checkLanded(m, {
       targetRefUpdates: [
@@ -1765,8 +1776,30 @@ describe("the merge push of the host's record", { timeout: 120_000 }, () => {
         moved(NO_COMMIT, m.c1, "09:00", "branch_creation"),
       ],
     });
-    // The branch is where the review saw it, so the approval counts; only
-    // the merge push is missing from the record.
+    // The merge push is missing from the record, so the record does not say
+    // what the merge pushed. A list that does not reach the merge is not
+    // read for the order of the approval either: what it lacks at its
+    // newest end could be a move of the branch before the review.
+    expect(cond(report, 1).code).toBe("review-order-unknown");
+    expect(cond(report, 1).message).toContain(
+      "holds no update that put the merge commit of the pull request on it",
+    );
+    expect(report.merge).toMatchObject(THREE);
+    expect(failing(report)).toEqual([1, 2, 3, 7]);
+  });
+
+  it("the same record with the push of the merge commit as a plain push: the three steps of the rule, and the approval counts", async () => {
+    const m = await mergedOverSettings();
+    const report = await checkLanded(m, {
+      targetRefUpdates: [
+        // The update of the merge, of a kind that does not say what a merge
+        // pushed: the record reaches the merge and names no merge push.
+        moved(m.joined, m.merge, "10:40"),
+        moved(m.settings, m.joined, "10:30"),
+        moved(m.c1, m.settings, "09:01"),
+        moved(NO_COMMIT, m.c1, "09:00", "branch_creation"),
+      ],
+    });
     expect(report.approvals[0]!.problem).toBeNull();
     expect(report.merge).toMatchObject(THREE);
     expect(failing(report)).toEqual([2, 7]);
