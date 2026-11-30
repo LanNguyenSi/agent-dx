@@ -2,9 +2,12 @@ import { describe, it, expect } from "vitest";
 import { checkText } from "../src/engine.js";
 import { defaultConfig } from "../src/config.js";
 import { allPacks } from "../src/packs/registry.js";
-import { lineIndexBuildCount, offsetToLineCol } from "../src/util/text.js";
+import {
+  lineIndexBuildCount,
+  lineIndexWorkCount,
+  offsetToLineCol,
+} from "../src/util/text.js";
 
-const BOUND_MS = 8000;
 const TIMEOUT_MS = 60000;
 
 // The scan the index replaced, kept as the oracle for the positions.
@@ -66,6 +69,30 @@ describe("offsetToLineCol", () => {
     }
   });
 
+  it("does not compare the whole text on every lookup with an equal copy", () => {
+    // A copy with the same content is a different string object. Comparing
+    // it with the cached one reads the whole text, so lookups that keep
+    // using the copy must be answered by identity after the first one.
+    // Time is compared with a run on one object in the same process, so
+    // runner speed cancels out; the gap between the two is about two orders
+    // of magnitude when the cache keeps the stale object.
+    const lines = [];
+    for (let i = 0; i < 20000; i++) lines.push("      - run: echo ${{ x }}");
+    const text = lines.join("\n");
+    const copy = (" " + text).slice(1);
+    const calls = 40000;
+    const timeCalls = (target: string): number => {
+      const started = performance.now();
+      for (let i = 0; i < calls; i++) offsetToLineCol(target, i * 10);
+      return performance.now() - started;
+    };
+    offsetToLineCol(text, 0); // the cache holds `text`
+    const sameObject = Math.max(timeCalls(text), 5);
+    const equalCopy = timeCalls(copy);
+    expect(offsetToLineCol(copy, 30)).toEqual(offsetToLineCol(text, 30));
+    expect(equalCopy).toBeLessThan(20 * sameObject);
+  });
+
   it("builds the index once for many lookups on one text", () => {
     // Distinct string objects with equal content share the index too.
     const text = ["one", "two", "three"].join("\n");
@@ -82,14 +109,13 @@ describe("offsetToLineCol", () => {
 
 describe("finding positions scale with file size plus findings", () => {
   // Each step interpolating an input into run: is one finding, placed
-  // further into the file than the last. On a developer machine the index
-  // builds all of them in well under a second, while a scan from offset 0
-  // per finding takes about 20 s and grows with the square of the finding
-  // count. CI measured about five times slower than a developer machine,
-  // so the bound leaves the linear path more than that margin and still
-  // sits far below the scan; the test timeout is above the bound.
+  // further into the file than the last. A scan from offset 0 per finding,
+  // or an index rebuilt per finding, grows with the square of the finding
+  // count. The guards below count work and index builds instead of timing
+  // them, so a slow runner cannot fail the test; the test timeout is only
+  // a hang guard, far above the time of the linear path.
   it(
-    "builds twenty thousand findings in one file within a CI-safe bound",
+    "builds twenty thousand findings in one file with linear work",
     () => {
       const n = 20000;
       const lines = [
@@ -104,20 +130,82 @@ describe("finding positions scale with file size plus findings", () => {
       }
       const text = lines.join("\n");
       const buildsBefore = lineIndexBuildCount();
-      const started = Date.now();
+      const workBefore = lineIndexWorkCount();
       const findings = checkText(text, ".github/workflows/publish.yml", {
         packs: allPacks,
         config: defaultConfig(),
         packFilter: ["workflow-slop"],
       }).filter((v) => v.ruleId === "workflow-slop/run-expression");
-      const elapsed = Date.now() - started;
       expect(findings).toHaveLength(n);
       expect(findings[n - 1].line).toBe(5 + n);
       expect(findings[n - 1].column).toBe(19);
-      // Deterministic form of the same contract: 20000 findings reuse the
-      // index of the one file instead of rebuilding it per finding.
-      expect(lineIndexBuildCount() - buildsBefore).toBeLessThanOrEqual(5);
-      expect(elapsed).toBeLessThan(BOUND_MS);
+      // 20000 findings reuse the index of the one file instead of
+      // rebuilding it per finding. At least one build proves the lookups go
+      // through the index at all.
+      const builds = lineIndexBuildCount() - buildsBefore;
+      expect(builds).toBeGreaterThanOrEqual(1);
+      expect(builds).toBeLessThanOrEqual(5);
+      // Work is the indexed text length per build plus the binary-search
+      // steps: about 1.2 times the text length when linear, orders of magnitude
+      // more when the cost grows with the square of the finding count.
+      const work = lineIndexWorkCount() - workBefore;
+      expect(work).toBeGreaterThanOrEqual(text.length);
+      expect(work).toBeLessThanOrEqual(2 * text.length);
+    },
+    TIMEOUT_MS,
+  );
+
+  // Implementation-agnostic guard: it times the real workload at n and 4n
+  // findings and compares the two, so it also fails for a lookup that
+  // bypasses the counters above. Linear work measures a ratio of about 4,
+  // a scanning lookup about 12 to 17; the bound leaves room for runner noise and
+  // sits below the scanning range, and comparing two runs on the same machine keeps the check
+  // independent of runner speed.
+  it(
+    "grows near-linearly when the finding count quadruples",
+    () => {
+      const small = 5000;
+      const large = 4 * small;
+      const bound = 11;
+      const runOnce = (count: number): number => {
+        const lines = [
+          "on: push",
+          "jobs:",
+          "  build:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+        ];
+        for (let i = 0; i < count; i++) {
+          lines.push("      - run: echo ${{ inputs.version }}");
+        }
+        const text = lines.join("\n");
+        const started = performance.now();
+        const findings = checkText(text, ".github/workflows/publish.yml", {
+          packs: allPacks,
+          config: defaultConfig(),
+          packFilter: ["workflow-slop"],
+        }).filter((v) => v.ruleId === "workflow-slop/run-expression");
+        const elapsed = performance.now() - started;
+        expect(findings).toHaveLength(count);
+        return elapsed;
+      };
+      const median = (count: number): number => {
+        const times = [runOnce(count), runOnce(count), runOnce(count)];
+        times.sort((a, b) => a - b);
+        return times[1];
+      };
+      runOnce(small); // warm-up
+      const timeSmall = median(small);
+      const timeLarge = median(large);
+      // A denominator this small would make the ratio noise.
+      expect(timeSmall).toBeGreaterThan(5);
+      const ratio = timeLarge / timeSmall;
+      if (process.env.LINE_INDEX_SHOW_RATIO) {
+        console.log(
+          `ratio ${ratio.toFixed(2)} small ${timeSmall.toFixed(1)} large ${timeLarge.toFixed(1)}`,
+        );
+      }
+      expect(ratio).toBeLessThan(bound);
     },
     TIMEOUT_MS,
   );
