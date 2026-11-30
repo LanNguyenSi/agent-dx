@@ -618,7 +618,11 @@ package and exported as `agent-primitives/schemas/evidence-envelope.json`;
   text is written with one append call, and `evidence.count` states how many
   lines this run wrote, not how many the file holds. A symlink is followed,
   as without the flag. No locking is done: two runs appending to one file at
-  the same time are not supported. `--evidence-append` without `--evidence`
+  the same time are not supported, and neither is another writer between the
+  last-byte check and the append. The check opens the file for reading, so
+  an existing file that is write-only for the user fails as
+  `evidence_write_failed`, and a FIFO or other special file blocks: append
+  only to regular files. `--evidence-append` without `--evidence`
   is a usage error (`evidence_option_without_file`).
 - An evidence file that cannot be written (also with `--evidence-append`: a
   directory, an unwritable path) makes a `pass` run an `error`

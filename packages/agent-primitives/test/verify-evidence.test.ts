@@ -1475,6 +1475,33 @@ describe("cli verify: evidence and argv", () => {
       expect(fs.readFileSync(file, "utf8")).toBe(earlier);
     });
 
+    it("row 5b: a failing run keeps its status when the file is unterminated, and nothing is written", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, [
+        "-c",
+        "",
+        "-x",
+        "a=exit 1",
+        "--evidence",
+        file,
+        "--phase",
+        "baseline",
+        "--evidence-append",
+      ]);
+      expect(run.json.status).toBe("fail");
+      expect(run.json.checks[0].status).toBe("fail");
+      expect(run.json).not.toHaveProperty("evidence");
+      expect(
+        (run.json.warnings as string[]).some((w) =>
+          w.includes("nothing was appended"),
+        ),
+      ).toBe(true);
+      expect(fs.readFileSync(file, "utf8")).toBe(earlier);
+    });
+
     it("row 6: an empty file receives this run's lines", async () => {
       const cwd = makeRepo();
       const file = path.join(fileDir(), "e.jsonl");
