@@ -634,6 +634,54 @@ describe("the greenfield precondition", () => {
     },
   );
 
+  it("the discoverer marks only a true blocker and writes open questions into discovery.md", () => {
+    const text = read(roleFile("discoverer")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "Put a point into `blocking_unknowns` only when no safe spec can be written at all without it",
+    );
+    expect(text).toContain(
+      "A choice between behaviours that a spec can carry as a question (which of two outputs, which edge-case rule) is not a blocker: list it under `open_questions` for the translator, who asks it in `questions.json`.",
+    );
+    expect(text).toContain(
+      'Write each open question into `discovery.md` as well, in a short "Open questions" list',
+    );
+    expect(text).not.toContain("something only a person can answer");
+  });
+
+  it("the translator takes the open questions of discovery.md into questions.json", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      'Take the open questions of the "Open questions" list in `discovery.md` into `questions.json`, or answer one from the repository with a cited fact',
+    );
+  });
+
+  it.each([
+    ["SKILL.md", () => read(SKILL), "After `clarify` (from"],
+    ["docs/triage.md", () => read("docs/triage.md"), "## After clarify"],
+    ["docs/roles.md", () => read(ROLES_DOC), "After a `clarify` the"],
+  ])(
+    "%s names the re-entry after clarify: a new intake under a new id",
+    (_n, get, marker) => {
+      const text = get().replace(/\s+/g, " ");
+      const at = text.indexOf(marker);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const para = text.slice(at, at + 700);
+      expect(para).toMatch(/new intake[^.]*new spec id/);
+      expect(para).toMatch(/`--carry-from`[^.]*does not apply/);
+    },
+  );
+
+  it("the skill and the triage page give the re-entry command and the fate of the old directory", () => {
+    for (const text of [read(SKILL), read("docs/triage.md")]) {
+      const t = text.replace(/\s+/g, " ");
+      expect(t).toContain(
+        "`spec-gate intake file <amended ticket> --id <new-id> --repo <repo>`",
+      );
+      expect(t).toContain("The old spec directory is not reused");
+      expect(t).toContain("never part of it unless");
+    }
+  });
+
   it("the translator adds nothing when the line names a command or is missing", () => {
     const sec = (
       section(read(roleFile("translator")), "Greenfield rule") ?? ""

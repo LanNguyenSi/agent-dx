@@ -49,6 +49,9 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   that proves it (`red-first`, `stays-green`, `measurement`, `static`,
   `manual`, `runtime` or `post-deploy`).
 - Write non-goals, including the paths that must not change.
+- Take the open questions of the "Open questions" list in `discovery.md` into
+  `questions.json`, or answer one from the repository with a cited fact
+  (a path) when the repository settles it.
 - Where the request leaves a behaviour open, either record a default (`DF`
   with `reason` and `affects_behavior`) or ask a question. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
