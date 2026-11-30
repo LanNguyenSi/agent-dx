@@ -7211,6 +7211,22 @@ describe("verify: a check that exited 0 but ran no test is error, never pass", (
       expect(result.checks[0].reason).toBeUndefined();
     });
 
+    it("a prefixed console line shaped like a passed summary does not count as a summary -> error", async () => {
+      const result = await runTestCheck(
+        `log: Tests  1 passed (1)\n\n${SKIPPED}`,
+      );
+      expect(result.checks[0].status).toBe("error");
+      expect(result.checks[0].reason).toBe("no_tests_executed");
+    });
+
+    it("a zero-count passed segment does not count as executed -> error", async () => {
+      const result = await runTestCheck(
+        `${SKIPPED}\n      Tests  0 passed | 2 skipped (2)\n`,
+      );
+      expect(result.checks[0].status).toBe("error");
+      expect(result.checks[0].reason).toBe("no_tests_executed");
+    });
+
     it("control: two all-skipped summaries and nothing executed -> error", async () => {
       const result = await runTestCheck(`${SKIPPED}\n${SKIPPED}`);
       expect(result.checks[0].status).toBe("error");
