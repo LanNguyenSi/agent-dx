@@ -97,6 +97,7 @@ const PINNED_PACKAGES = [
   "okf-kit",
   "orchestrator-workflow",
   "slop-detector",
+  "spec-gate",
 ];
 
 function writeAllPinnedPackages() {
@@ -434,12 +435,12 @@ describe("check-release-changelogs.mjs", () => {
       );
     });
 
-    it("still passes when a sixth, unpinned package with its own CHANGELOG is present", () => {
+    it("still passes when a seventh, unpinned package with its own CHANGELOG is present", () => {
       writeAllPinnedPackages();
       writePackage("extra-package", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
       const result = run([], { expect: null });
       expect(result.status).toBe(0);
-      expect(result.stdout).toMatch(/OK \(6 package/);
+      expect(result.stdout).toMatch(/OK \(7 package/);
     });
 
     it('--expect "" opts out: an empty expectation list never fires, even with every pinned package missing', () => {

@@ -61,7 +61,7 @@
  *  5. checked-package-scope (only when the expectation list is
  *     non-empty, see --expect below): a list of packages this repository
  *     is already known to check (agent-primitives, friction-log, okf-kit,
- *     orchestrator-workflow, slop-detector by default) must still all be
+ *     orchestrator-workflow, slop-detector, spec-gate by default) must still all be
  *     in the checked set computed by "Scope" below. Without this, a
  *     package silently losing its CHANGELOG.md (deleted by accident, or
  *     the package flipped to `"private": true`) only shows up as a
@@ -127,6 +127,7 @@ const EXPECTED_CHECKED_PACKAGES = [
   "okf-kit",
   "orchestrator-workflow",
   "slop-detector",
+  "spec-gate",
 ];
 
 // The prerelease identifier character class shared by VERSION_HEADING_RE
