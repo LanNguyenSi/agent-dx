@@ -12,6 +12,7 @@ export interface LineCol {
 let cachedText: string | undefined;
 let cachedNewlines: number[] = [];
 let indexBuilds = 0;
+let lineWork = 0;
 
 /**
  * How many times a line index was built since the process started. Exists
@@ -22,9 +23,21 @@ export function lineIndexBuildCount(): number {
   return indexBuilds;
 }
 
+/**
+ * Units of work the offset-to-line resolution did since the process
+ * started: the length of every text an index was built for plus every step
+ * of the binary searches. Exists so a test can assert that the cost stays
+ * linear in the text size instead of timing it; nothing in the packs reads
+ * it.
+ */
+export function lineIndexWorkCount(): number {
+  return lineWork;
+}
+
 function newlinePositions(text: string): number[] {
   if (cachedText === text) return cachedNewlines;
   indexBuilds++;
+  lineWork += text.length;
   const positions: number[] = [];
   let i = text.indexOf("\n");
   while (i !== -1) {
@@ -49,6 +62,7 @@ export function offsetToLineCol(text: string, offset: number): LineCol {
   let lo = 0;
   let hi = newlines.length;
   while (lo < hi) {
+    lineWork++;
     const mid = (lo + hi) >>> 1;
     if (newlines[mid] < limit) lo = mid + 1;
     else hi = mid;

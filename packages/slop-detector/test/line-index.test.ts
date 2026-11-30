@@ -2,9 +2,12 @@ import { describe, it, expect } from "vitest";
 import { checkText } from "../src/engine.js";
 import { defaultConfig } from "../src/config.js";
 import { allPacks } from "../src/packs/registry.js";
-import { lineIndexBuildCount, offsetToLineCol } from "../src/util/text.js";
+import {
+  lineIndexBuildCount,
+  lineIndexWorkCount,
+  offsetToLineCol,
+} from "../src/util/text.js";
 
-const BOUND_MS = 8000;
 const TIMEOUT_MS = 60000;
 
 // The scan the index replaced, kept as the oracle for the positions.
@@ -82,14 +85,13 @@ describe("offsetToLineCol", () => {
 
 describe("finding positions scale with file size plus findings", () => {
   // Each step interpolating an input into run: is one finding, placed
-  // further into the file than the last. On a developer machine the index
-  // builds all of them in well under a second, while a scan from offset 0
-  // per finding takes about 20 s and grows with the square of the finding
-  // count. CI measured about five times slower than a developer machine,
-  // so the bound leaves the linear path more than that margin and still
-  // sits far below the scan; the test timeout is above the bound.
+  // further into the file than the last. A scan from offset 0 per finding,
+  // or an index rebuilt per finding, grows with the square of the finding
+  // count. The guards below count work and index builds instead of timing
+  // them, so a slow runner cannot fail the test; the test timeout is only
+  // a hang guard, far above the time of the linear path.
   it(
-    "builds twenty thousand findings in one file within a CI-safe bound",
+    "builds twenty thousand findings in one file with linear work",
     () => {
       const n = 20000;
       const lines = [
@@ -104,20 +106,27 @@ describe("finding positions scale with file size plus findings", () => {
       }
       const text = lines.join("\n");
       const buildsBefore = lineIndexBuildCount();
-      const started = Date.now();
+      const workBefore = lineIndexWorkCount();
       const findings = checkText(text, ".github/workflows/publish.yml", {
         packs: allPacks,
         config: defaultConfig(),
         packFilter: ["workflow-slop"],
       }).filter((v) => v.ruleId === "workflow-slop/run-expression");
-      const elapsed = Date.now() - started;
       expect(findings).toHaveLength(n);
       expect(findings[n - 1].line).toBe(5 + n);
       expect(findings[n - 1].column).toBe(19);
-      // Deterministic form of the same contract: 20000 findings reuse the
-      // index of the one file instead of rebuilding it per finding.
-      expect(lineIndexBuildCount() - buildsBefore).toBeLessThanOrEqual(5);
-      expect(elapsed).toBeLessThan(BOUND_MS);
+      // 20000 findings reuse the index of the one file instead of
+      // rebuilding it per finding. At least one build proves the lookups go
+      // through the index at all.
+      const builds = lineIndexBuildCount() - buildsBefore;
+      expect(builds).toBeGreaterThanOrEqual(1);
+      expect(builds).toBeLessThanOrEqual(5);
+      // Work is the indexed text length per build plus the binary-search
+      // steps: about 1.2 times the text length when linear, orders of magnitude
+      // more when the cost grows with the square of the finding count.
+      const work = lineIndexWorkCount() - workBefore;
+      expect(work).toBeGreaterThanOrEqual(text.length);
+      expect(work).toBeLessThanOrEqual(2 * text.length);
     },
     TIMEOUT_MS,
   );
