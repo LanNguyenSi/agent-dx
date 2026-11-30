@@ -124,8 +124,10 @@ no verb for it. The light profile has no such step.
 
 ### [5] Lint (main agent)
 
-`spec-gate lint <spec-dir>` prints one JSON report line and exits 1 on
-findings. Hand errors back to the translator and repeat. A warning is either
+`spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>`
+prints one JSON report line and exits 1 on findings. Pass the git inputs:
+the plain call lists the git rules under `skipped`, so a greenfield spec or a
+selector trap looks clean. Hand errors back to the translator and repeat. A warning is either
 fixed or acknowledged with
 `spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>`, with a real
 reason; acknowledging a warning only to silence it is not allowed. The

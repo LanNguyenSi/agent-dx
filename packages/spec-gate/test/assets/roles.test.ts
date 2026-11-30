@@ -492,6 +492,15 @@ describe("each role owns exactly its files", () => {
       expect(text).toContain(clause);
   });
 
+  it("the skill's lint step passes the git inputs", () => {
+    const text = read(SKILL).replace(/\s+/g, " ");
+    for (const clause of [
+      "`spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>` prints one JSON report line",
+      "the plain call lists the git rules under `skipped`, so a greenfield spec or a selector trap looks clean.",
+    ])
+      expect(text).toContain(clause);
+  });
+
   it("docs/roles.md and formats.md say the translator copies the refs verbatim", () => {
     expect(read(ROLES_DOC).replace(/\s+/g, " ")).toContain(
       "any later change to `base_commit` or `commands_ref` (it copies both verbatim from `source/meta.json` into the first `spec.md`)",
