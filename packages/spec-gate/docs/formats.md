@@ -268,6 +268,9 @@ the final lint or the digest under its own spec ID, because its
   value would not read back as the same string), so a trailing comment or
   the original quoting on those three lines is not kept. The result is
   parsed again and must be the old spec with those three values.
+- The carried spec still holds the greenfield default and its `static` row.
+  When the new discovery names a test command, the translator retires both
+  through `retired_ids` and rewrites the Context that says no command is set.
 - `specs/<old-id>/` is only read, never changed. The cold read has to be
   written again for the new digest.
 
@@ -326,7 +329,10 @@ Free prose. Nothing in it is normative.
 
 Frontmatter: `id`, `source` (always the literal `source/meta.json`),
 `base_commit`, `commands_ref`, `status`
-(`draft`, `proposed` or `superseded`) are required. `superseded_by` is
+(`draft`, `proposed` or `superseded`) are required. No verb seeds a first
+`spec.md`: the translator copies `base_commit` and `commands_ref` verbatim
+from `source/meta.json` into it and never changes them afterwards (a
+carry-over sets them by code), and lint compares both with `source/meta.json`. `superseded_by` is
 required with `superseded` and not allowed otherwise. `retired_ids` is
 optional. Unknown keys are rejected; in particular there is no `approved`:
 approval is derived, never stored. The frontmatter is YAML parsed with the
