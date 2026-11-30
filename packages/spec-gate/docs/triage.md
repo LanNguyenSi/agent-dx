@@ -77,7 +77,7 @@ and the triage run again on the new id. The old spec directory is not reused,
 and `--carry-from` does not apply: it carries a greenfield draft spec only,
 and needs the same ticket bytes. The old directory stays as a record, or the
 person deletes it before the spec pull request; that pull request holds the
-proposed `spec.md` and `bindings.log` of the new id, so the old directory is
+spec directory of the new id, so the old directory is
 never part of it unless it is committed on purpose. `unsuitable`, `decision`
 and `split` end the run without this way back.
 
