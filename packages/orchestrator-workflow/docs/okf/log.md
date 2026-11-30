@@ -1,5 +1,7 @@
 # Bundle log
 
+- 2026-11-30T10:52:24Z, orchestrator-workflow 0.54.0 release: the npx pins in README.md, INSTALL-AGENT.md, docs/install-reference.md and docs/model-routing-reference.md moved from 0.53.0 to 0.54.0; install-fence-mechanics, model-preselection, run-state-lifecycle-and-markers and subagent-contracts-superset re-verified (none cites the pinned version).
+
 - 2026-11-30T10:38:33Z, orchestrator-workflow 0.54.0 release: CHANGELOG gained the 0.54.0 heading; review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset re-verified (their CHANGELOG citations are heading-anchored and still resolve), log.md CHANGELOG line citations re-pointed by 2.
 
 - 2026-11-29T07:11:13Z, spec handover, review fixes: `assets/agents/reviewer.md` (the spec check item, same eight lines) and `assets/skill/references/spec-handover.md` now make a final-lint error or a digest other than the marker's a high finding, name the `--default-ref` placeholder `<target-branch-ref>`, and name the orchestrator as the actor of closure; `test/spec-handover.test.ts` pins them. No cited line moved. Re-verified: `review-gate-and-waivers.md` and `subagent-contracts-superset.md` (they cite `reviewer.md` only outside the spec check item, at unchanged lines; their review-gate and contract claims still hold). Re-stamped two docs.
