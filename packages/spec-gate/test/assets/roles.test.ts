@@ -697,7 +697,13 @@ describe("the greenfield precondition", () => {
   it("the translator drafts a discovery form the selector command accepts, never -t with a list form", () => {
     const text = read(roleFile("translator")).replace(/\s+/g, " ");
     expect(text).toContain(
-      "choose a discovery form whose lines the selector command accepts as they are: a selector is one argv element copied from a discovery line. For vitest that is vitest list --filesOnly (a vitest flag, so not in code font here) with `vitest run {selector}`. Never write `-t {selector}` with a list form",
+      "choose a discovery form whose lines the selector command accepts as they are: a selector is one argv element copied from a discovery line. For vitest that is the vitest list command with its flag that lists test files, --filesOnly, with `vitest run {selector}`.",
+    );
+    expect(text).toContain(
+      "instead of drafting the pair. Never write `-t {selector}` with a list form",
+    );
+    expect(text).toContain(
+      "That pair works when no vitest project has a name; otherwise `vitest list` prefixes each line with `[name] ` and `vitest run` does not accept that line, so name the gap (ask, or report that no file-level vitest pair fits) instead of drafting the pair.",
     );
     expect(text).toContain(
       "Run `spec-gate lint` with git inputs to see the `selector-command-trap` rule.",

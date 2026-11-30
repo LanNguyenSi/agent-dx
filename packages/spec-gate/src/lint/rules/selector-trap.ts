@@ -44,30 +44,36 @@ export const SELECTOR_TRAPS: readonly SelectorTrap[] = [
     id: "vitest-name-pattern",
     runner: "vitest",
     discovery: ["list"],
-    nameOptions: ["-t", "--testNamePattern"],
+    nameOptions: ["-t", "--testNamePattern", "--test-name-pattern"],
     message:
-      "vitest list prints a file path or a `file > describe > name` line, and -t takes a test-name pattern that such a line does not match, so a selector taken from discovery selects no test and vitest exits 0 with every test skipped; use `vitest list --filesOnly` as discovery and `vitest run {selector}` as the command",
+      "vitest list prints a file path or a `file > describe > name` line, and -t takes a test-name pattern that such a line does not match, so a selector taken from discovery selects no test and vitest exits 0 with every test skipped; use `vitest list --filesOnly` as discovery and `vitest run {selector}` as the command (the pair works only when no vitest project has a name: otherwise `vitest list` prefixes each line with `[name] ` and `vitest run` does not accept that line)",
   },
   {
     id: "jest-name-pattern",
     runner: "jest",
     discovery: ["--listTests"],
-    nameOptions: ["-t", "--testNamePattern"],
+    nameOptions: ["-t", "--testNamePattern", "--test-name-pattern"],
     message:
       "jest --listTests prints test file paths, and -t takes a test-name pattern that a path does not match, so a selector taken from discovery selects no test; use `jest {selector}`, which takes a path",
   },
 ];
 
+/** A trailing `@<version>` after a non-empty name: `vitest@4.1.12`, not `@scope/pkg`. */
+const VERSION_SUFFIX_RE = /^(.+)@[\^~]?\d[0-9A-Za-z.+-]*$/;
+
 /**
  * Whether `token` is an element of `argv`: an exact element, or the
- * basename of the first element (`node_modules/.bin/vitest`). Never a
- * match on a joined string.
+ * basename of the first element (`node_modules/.bin/vitest`), in either case
+ * without one trailing `@<version>` (`vitest@4`). Never a match on a joined
+ * string.
  */
 function hasToken(argv: readonly string[], token: string): boolean {
-  return argv.some(
-    (element, i) =>
-      element === token || (i === 0 && element.split(/[\\/]/).pop() === token),
-  );
+  return argv.some((raw, i) => {
+    const element = raw.replace(VERSION_SUFFIX_RE, "$1");
+    return (
+      element === token || (i === 0 && element.split(/[\\/]/).pop() === token)
+    );
+  });
 }
 
 /**

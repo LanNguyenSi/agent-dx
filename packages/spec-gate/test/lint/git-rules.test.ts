@@ -793,6 +793,13 @@ describe("selector-command-trap", () => {
       "-t",
     ],
     [
+      "vitest list with the kebab spelling --test-name-pattern {selector}",
+      ["npx", "vitest@4", "list"],
+      ["npx", "vitest@4", "run", "--test-name-pattern", "{selector}"],
+      "vitest-name-pattern",
+      "--test-name-pattern",
+    ],
+    [
       "jest --listTests with -t {selector}",
       ["npx", "jest", "--listTests"],
       ["npx", "jest", "-t", "{selector}"],

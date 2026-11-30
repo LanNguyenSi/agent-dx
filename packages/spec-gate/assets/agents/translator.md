@@ -98,11 +98,14 @@ that case:
 When you draft `drafts/commands.yaml`, or read the command set to pick a
 selector, choose a discovery form whose lines the selector command accepts as
 they are: a selector is one argv element copied from a discovery line. For
-vitest that is vitest list --filesOnly (a vitest flag, so not in code font
-here) with `vitest run {selector}`. Never write `-t {selector}` with a list
-form: `-t` takes a test-name pattern, a discovery line is not one, and the run
-selects no test and still passes. Run `spec-gate lint` with git inputs to see
-the `selector-command-trap` rule.
+vitest that is the vitest list command with its flag that lists test files,
+--filesOnly, with `vitest run {selector}`. That pair works when no vitest
+project has a name; otherwise `vitest list` prefixes each line with `[name] `
+and `vitest run` does not accept that line, so name the gap (ask, or report
+that no file-level vitest pair fits) instead of drafting the pair. Never write
+`-t {selector}` with a list form: `-t` takes a test-name pattern, a discovery
+line is not one, and the run selects no test and still passes. Run
+`spec-gate lint` with git inputs to see the `selector-command-trap` rule.
 
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask

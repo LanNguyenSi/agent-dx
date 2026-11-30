@@ -674,7 +674,9 @@ reference, so one selector template is the only one a runner can pick; a
 later version may add a binding-layer `command` field and lift this. A
 selector is one argv element taken from a discovery line, so the command must
 accept a discovery line as it is. `-t` takes a test-name pattern and does not
-accept a `vitest list` line. Any other
+accept a `vitest list` line. The `vitest list --filesOnly` pair of the example
+works only when no vitest project has a name: otherwise `vitest list` prefixes
+each line with `[name] ` and `vitest run` does not accept that line. Any other
 whole element of the form `{name}` (braces around an identifier, any case,
 optional inner spaces) is rejected (`unknown-placeholder`), and so are case
 and spacing variants of `{selector}`. Command names are

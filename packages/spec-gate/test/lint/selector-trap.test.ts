@@ -106,6 +106,62 @@ describe("trapsOf: the known-trap table", () => {
     expect(ids(["npx", "jest", "{selector}"], discovery)).toEqual([]);
   });
 
+  it("the kebab spelling --test-name-pattern is matched for vitest and jest, separate and with =", () => {
+    expect(
+      ids(
+        ["npx", "vitest", "run", "--test-name-pattern", "{selector}"],
+        ["npx", "vitest", "list"],
+      ),
+    ).toEqual([["vitest-name-pattern", "--test-name-pattern"]]);
+    expect(
+      ids(
+        ["npx", "vitest", "run", "--test-name-pattern={selector}"],
+        ["npx", "vitest", "list"],
+      ),
+    ).toEqual([["vitest-name-pattern", "--test-name-pattern"]]);
+    expect(
+      ids(
+        ["npx", "jest", "--test-name-pattern", "{selector}"],
+        ["npx", "jest", "--listTests"],
+      ),
+    ).toEqual([["jest-name-pattern", "--test-name-pattern"]]);
+  });
+
+  it("a versioned runner element matches: vitest@4, vitest@4.1.12, jest@29, in the command and in discovery", () => {
+    for (const v of ["vitest@4", "vitest@4.1.12", "vitest@^4.1.0"]) {
+      expect(
+        ids(["npx", v, "run", "-t", "{selector}"], ["npx", v, "list"]),
+        v,
+      ).toEqual([["vitest-name-pattern", "-t"]]);
+    }
+    expect(
+      ids(
+        ["npx", "jest@29", "-t", "{selector}"],
+        ["npx", "jest@29.7.0", "--listTests"],
+      ),
+    ).toEqual([["jest-name-pattern", "-t"]]);
+    expect(
+      ids(
+        ["./node_modules/.bin/vitest@4", "run", "-t", "{selector}"],
+        ["npx", "vitest", "list"],
+      ),
+    ).toEqual([["vitest-name-pattern", "-t"]]);
+  });
+
+  it("a scoped package is not mangled by the version strip, and a non-version suffix is no version", () => {
+    const list = ["npx", "vitest", "list"];
+    expect(ids(["npx", "@vitest/ui", "-t", "{selector}"], list)).toEqual([]);
+    // `@scope/vitest` is another program, not vitest, with or without a version.
+    expect(ids(["npx", "@scope/vitest", "-t", "{selector}"], list)).toEqual([]);
+    expect(ids(["npx", "@scope/vitest@4", "-t", "{selector}"], list)).toEqual(
+      [],
+    );
+    expect(ids(["npx", "vitest@beta", "-t", "{selector}"], list)).toEqual([]);
+    expect(
+      ids(["npx", "@4", "-t", "{selector}"], ["npx", "@4", "list"]),
+    ).toEqual([]);
+  });
+
   it("jest: a discovery that is not --listTests is no known trap", () => {
     expect(
       ids(["npx", "jest", "-t", "{selector}"], ["npx", "jest", "--json"]),

@@ -666,28 +666,35 @@ Selector trap. `selector-command-trap` needs git inputs, runs in both
 profiles, is not gated and cannot be acknowledged. It reads the command set of
 `.spec-gate/commands.yaml` at `commands_ref` (read at that commit only, like
 `static-command-unknown`) and reports each command that passes `{selector}` as
-the value of a test-name option (`-t` or `--testNamePattern`) when the
-`discovery` command is a list form whose lines are not name patterns. Lint never runs discovery, so
-the rule judges the two argv lists and nothing else. The known traps, one
+the value of a test-name option (`-t`, `--testNamePattern` or
+`--test-name-pattern`) when the `discovery` command is a list form whose lines
+are not name patterns. Lint never runs discovery, so the rule judges the two
+argv lists and nothing else. The known traps, one
 table in `src/lint/rules/selector-trap.ts`:
 
 | Discovery argv has | Command argv has | Why it fails |
 |---|---|---|
-| `vitest` and `list` (any flags, `--filesOnly` included) | `vitest` and `{selector}` after `-t` or `--testNamePattern` | `vitest list` prints paths or `file > describe > name` lines, `-t` takes a name pattern; no test matches and the run is a pass with every test skipped |
-| `jest` and `--listTests` | `jest` and `{selector}` after `-t` or `--testNamePattern` | `--listTests` prints file paths, `-t` takes a name pattern |
+| `vitest` and `list` (any flags, `--filesOnly` included) | `vitest` and `{selector}` after `-t`, `--testNamePattern` or `--test-name-pattern` | `vitest list` prints paths or `file > describe > name` lines, `-t` takes a name pattern; no test matches and the run is a pass with every test skipped |
+| `jest` and `--listTests` | `jest` and `{selector}` after `-t`, `--testNamePattern` or `--test-name-pattern` | `--listTests` prints file paths, `-t` takes a name pattern |
 
 A program is matched by an exact argv element or by the basename of the first
-element (`npx vitest`, `pnpm exec vitest`, `node_modules/.bin/vitest`), never
-on a joined string. The table is a list of known traps, not a proof: a pair
-that is not in it (a pytest `--collect-only -q` with `pytest {selector}`, a
-discovery command that is not a list form, a command set without `discovery`)
-gets no finding, and a clean result does not show that the selector reaches a
-test. The working file-level pair is `vitest list --filesOnly` with
-`vitest run {selector}`. One error per command and trap, file
+element (`npx vitest`, `pnpm exec vitest`, `node_modules/.bin/vitest`), each
+without one trailing `@<version>` (`npx vitest@4`), never on a joined string.
+The table is a list of known traps, not a proof: a pair that is not in it (a
+pytest `--collect-only -q` with `pytest {selector}`, a discovery command that
+is not a list form, a command set without `discovery`, a package script that
+forwards the selector such as `npm test -- -t {selector}`) gets no finding,
+and a clean result does not show that the selector reaches a test. The working
+file-level pair is `vitest list --filesOnly` with `vitest run {selector}`. It
+works only when no vitest project has a name: otherwise `vitest list`
+prefixes each line with `[name] ` and `vitest run` does not accept that line.
+One error per command and trap, file
 `repo:.spec-gate/commands.yaml`, path `commands.<name>`, id the command name,
 code the trap (`vitest-name-pattern`, `jest-name-pattern`). A command set that
-cannot be read at `commands_ref` is reported by the other rules and gives no
-finding here; a git read that fails is one error with the git error's code.
+cannot be read at `commands_ref` (not a trusted reference, missing, invalid)
+gives no finding from this rule: `static-command-unknown` reports it when the
+test plan has a static row, and otherwise `stale-evidence` does in the full
+profile, when a row needs the set. A git read that fails is one error with the git error's code.
 
 Bindings log. `bindings-log` needs git inputs and is gated; it runs in both
 profiles and cannot be acknowledged. A spec directory that is not

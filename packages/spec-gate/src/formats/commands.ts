@@ -13,7 +13,9 @@
  *
  * A selector is one argv element taken from a discovery line, so the
  * command must accept a discovery line as it is: `-t` takes a test-name
- * pattern and does not accept a `vitest list` line.
+ * pattern and does not accept a `vitest list` line. The pair above works
+ * only when no vitest project has a name: otherwise `vitest list` prefixes
+ * each line with `[name] ` and `vitest run` does not accept that line.
  *
  * A command is an argv list, never a shell string: a string where an
  * argv list belongs is rejected (`shell-string`). The one placeholder is
