@@ -655,10 +655,10 @@ the approval check reports it.
 
 ```yaml
 discovery:
-  argv: ["npx", "vitest", "list"]
+  argv: ["npx", "vitest", "list", "--filesOnly"]
 commands:
   unit:
-    argv: ["npx", "vitest", "run", "-t", "{selector}"]
+    argv: ["npx", "vitest", "run", "{selector}"]
   typecheck:
     argv: ["npm", "run", "typecheck"]
 ```
@@ -671,7 +671,10 @@ the command whose output lists the valid selectors; it takes no placeholder
 and is required once any command uses `{selector}`. At most one command may
 use `{selector}` (`multiple-selector-commands`): a binding carries no command
 reference, so one selector template is the only one a runner can pick; a
-later version may add a binding-layer `command` field and lift this. Any other
+later version may add a binding-layer `command` field and lift this. A
+selector is one argv element taken from a discovery line, so the command must
+accept a discovery line as it is. `-t` takes a test-name pattern and does not
+accept a `vitest list` line. Any other
 whole element of the form `{name}` (braces around an identifier, any case,
 optional inner spaces) is rejected (`unknown-placeholder`), and so are case
 and spacing variants of `{selector}`. Command names are

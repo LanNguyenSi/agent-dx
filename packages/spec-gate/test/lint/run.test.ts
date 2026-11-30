@@ -148,6 +148,7 @@ describe("an ackable rule must name its target", () => {
 const NEEDS_GIT = new Set([
   "base-commit-not-ancestor",
   "commands-ref-not-ancestor",
+  "selector-command-trap",
   "spec-changes-config",
   "static-command-unknown",
 ]);
@@ -212,6 +213,7 @@ describe("ack-unused only for a rule that was evaluated", () => {
     expect(final.acked.map((f) => f.rule)).toEqual(["custom-rule"]);
     // only the rules that need a repository are left skipped under --final
     expect(final.skipped.map((s) => s.reason)).toEqual([
+      "no-git",
       "no-git",
       "no-git",
       "no-git",
@@ -374,6 +376,7 @@ describe("ack-unused only for a rule that was evaluated", () => {
     ).toEqual([
       "base-commit-not-ancestor",
       "commands-ref-not-ancestor",
+      "selector-command-trap",
       "spec-changes-config",
       "static-command-unknown",
     ]);
@@ -403,6 +406,7 @@ describe("the skipped list", () => {
       { rule: "coldread-not-independent", reason: "gate" },
       { rule: "commands-ref-not-ancestor", reason: "no-git" },
       { rule: "residual-open", reason: "gate" },
+      { rule: "selector-command-trap", reason: "no-git" },
       { rule: "spec-changes-config", reason: "no-git" },
       { rule: "stale-evidence", reason: "no-git" },
       { rule: "static-command-unknown", reason: "no-git" },

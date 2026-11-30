@@ -42,10 +42,10 @@ export const STATIC_PLAN =
 
 /** A command set with the selector command and `typecheck`, for the evidence rules. */
 export const COMMANDS_WITH_SELECTOR =
-  'discovery:\n  argv: ["npx", "vitest", "list"]\n' +
+  'discovery:\n  argv: ["npx", "vitest", "list", "--filesOnly"]\n' +
   "commands:\n" +
   '  typecheck:\n    argv: ["npm", "run", "typecheck"]\n' +
-  '  unit:\n    argv: ["npx", "vitest", "run", "-t", "{selector}"]\n';
+  '  unit:\n    argv: ["npx", "vitest", "run", "{selector}"]\n';
 
 /**
  * The valid test plan plus a selector-bound stays-green row (TP-2) and a

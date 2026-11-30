@@ -92,6 +92,15 @@ that case:
    `commands_ref`. Never edit `commands_ref` or `base_commit` by hand:
    reference revisions are set by code.
 
+When you draft `drafts/commands.yaml`, or read the command set to pick a
+selector, choose a discovery form whose lines the selector command accepts as
+they are: a selector is one argv element copied from a discovery line. For
+vitest that is vitest list --filesOnly (a vitest flag, so not in code font
+here) with `vitest run {selector}`. Never write `-t {selector}` with a list
+form: `-t` takes a test-name pattern, a discovery line is not one, and the run
+selects no test and still passes. Run `spec-gate lint` with git inputs to see
+the `selector-command-trap` rule.
+
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask
 the main agent to have the discoverer record it.

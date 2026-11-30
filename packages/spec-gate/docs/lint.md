@@ -522,6 +522,7 @@ that they exist; the rules that need git are covered as described under
 | `commands-ref-not-ancestor` | error | light, full | no | no | The frontmatter commands_ref is the full id of a commit in the repository and an ancestor of the reference commit, checked like base_commit. |
 | `spec-changes-config` | error | light, full | no | no | No path under .spec-gate/ (the first path component compared without regard to case, after Unicode normalisation) differs between the measuring base (the one merge base of HEAD and the --default-ref commit) and HEAD, renames not detected; changes made only on the default branch do not count. |
 | `static-command-unknown` | error | light, full | no | no | Every static test-plan row's check_command_ref names a command of .spec-gate/commands.yaml at commands_ref; a missing or invalid command set there is an error, and the set is not read at a commands_ref that failed its ancestry check. |
+| `selector-command-trap` | error | light, full | no | no | A command of .spec-gate/commands.yaml at commands_ref passes {selector} as the value of a test-name option (-t, --testNamePattern) while the discovery command is a list form whose lines are not name patterns: vitest list (any flags), jest --listTests. A selector taken from such a line matches no test and the runner records a pass with every test skipped. A known-trap list, not a proof: a pair not in the list gets no finding. |
 | `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; and a proposed spec has not left its directory. |
 | `stale-evidence` | warning | full | no | yes | A baseline envelope is stale: its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale. Acknowledge with the row ID; an unreadable command set is acknowledged with ID commands. |
 | `unproven` | warning | full | no | yes | A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID. |
@@ -660,6 +661,33 @@ without them.
   `commands_ref` that failed `commands-ref-not-ancestor` is never read: the rule
   then reports one error with code `commands-ref-untrusted`. A spec with no
   static row needs no command set.
+
+Selector trap. `selector-command-trap` needs git inputs, runs in both
+profiles, is not gated and cannot be acknowledged. It reads the command set of
+`.spec-gate/commands.yaml` at `commands_ref` (read at that commit only, like
+`static-command-unknown`) and reports each command that passes `{selector}` as
+the value of a test-name option (`-t` or `--testNamePattern`) when the
+`discovery` command is a list form whose lines are not name patterns. Lint never runs discovery, so
+the rule judges the two argv lists and nothing else. The known traps, one
+table in `src/lint/rules/selector-trap.ts`:
+
+| Discovery argv has | Command argv has | Why it fails |
+|---|---|---|
+| `vitest` and `list` (any flags, `--filesOnly` included) | `vitest` and `{selector}` after `-t` or `--testNamePattern` | `vitest list` prints paths or `file > describe > name` lines, `-t` takes a name pattern; no test matches and the run is a pass with every test skipped |
+| `jest` and `--listTests` | `jest` and `{selector}` after `-t` or `--testNamePattern` | `--listTests` prints file paths, `-t` takes a name pattern |
+
+A program is matched by an exact argv element or by the basename of the first
+element (`npx vitest`, `pnpm exec vitest`, `node_modules/.bin/vitest`), never
+on a joined string. The table is a list of known traps, not a proof: a pair
+that is not in it (a pytest `--collect-only -q` with `pytest {selector}`, a
+discovery command that is not a list form, a command set without `discovery`)
+gets no finding, and a clean result does not show that the selector reaches a
+test. The working file-level pair is `vitest list --filesOnly` with
+`vitest run {selector}`. One error per command and trap, file
+`repo:.spec-gate/commands.yaml`, path `commands.<name>`, id the command name,
+code the trap (`vitest-name-pattern`, `jest-name-pattern`). A command set that
+cannot be read at `commands_ref` is reported by the other rules and gives no
+finding here; a git read that fails is one error with the git error's code.
 
 Bindings log. `bindings-log` needs git inputs and is gated; it runs in both
 profiles and cannot be acknowledged. A spec directory that is not

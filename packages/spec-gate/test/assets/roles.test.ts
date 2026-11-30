@@ -646,6 +646,16 @@ describe("the greenfield precondition", () => {
     );
   });
 
+  it("the translator drafts a discovery form the selector command accepts, never -t with a list form", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "choose a discovery form whose lines the selector command accepts as they are: a selector is one argv element copied from a discovery line. For vitest that is vitest list --filesOnly (a vitest flag, so not in code font here) with `vitest run {selector}`. Never write `-t {selector}` with a list form",
+    );
+    expect(text).toContain(
+      "Run `spec-gate lint` with git inputs to see the `selector-command-trap` rule.",
+    );
+  });
+
   it("the translator describes the light profile and no cold read", () => {
     const sec = (
       section(read(roleFile("translator")), "Light profile") ?? ""

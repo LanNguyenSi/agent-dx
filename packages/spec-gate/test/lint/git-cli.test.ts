@@ -152,6 +152,7 @@ describe("resolving the git inputs", () => {
     ).toEqual([
       "base-commit-not-ancestor",
       "commands-ref-not-ancestor",
+      "selector-command-trap",
       "spec-changes-config",
       "stale-evidence",
       "static-command-unknown",
@@ -676,11 +677,13 @@ describe("rule-skipped under --final", () => {
       ["bindings-log", "no-git"],
       ["coldread", "no-git"],
       ["commands-ref-not-ancestor", "no-git"],
+      ["selector-command-trap", "no-git"],
       ["spec-changes-config", "no-git"],
       ["static-command-unknown", "no-git"],
     ]);
     expect(final.ok).toBe(false);
     expect(final.skipped.map((s) => s.reason)).toEqual([
+      "no-git",
       "no-git",
       "no-git",
       "no-git",
