@@ -935,7 +935,9 @@ describe("selector-command-trap", () => {
         ["npx", "vitest", "run", "-t", "{selector}"],
       ),
     );
+    fs.rmSync(path.join(repo.spec, "triage.json"));
     const report = lintIn(repo, DEFAULT, { profile: "light" });
+    expect(report.profile).toBe("light");
     expect(skipReasonOf(report, RULE)).toBeUndefined();
     expect(ofRule(report, RULE)).toHaveLength(1);
   });
