@@ -8,6 +8,19 @@ answers `--help` and `--version` and runs the `intake file`, `triage`,
 verbs described below, and further capabilities land as subcommands on top of
 this entry point as they are built.
 
+## Install
+
+From 0.1.0 on the package is published on npm as `@lannguyensi/spec-gate`;
+the command it installs is `spec-gate`.
+
+```sh
+npx @lannguyensi/spec-gate --help
+npm i -D @lannguyensi/spec-gate   # then: npx spec-gate --help
+```
+
+Every JSON report line ends with `gate_version`, the version of the spec-gate
+that wrote it.
+
 ## Commands
 
 `spec-gate intake file <path> --id <spec-id>` creates `specs/<id>/source/`

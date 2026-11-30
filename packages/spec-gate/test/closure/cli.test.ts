@@ -10,6 +10,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runBounded } from "../canonical/helpers.js";
+import { GATE_VERSION } from "../gate-version.js";
 import { Stub } from "../host/stub.js";
 import { REMOTE_MAIN, SPEC_REL } from "../lint/git-helpers.js";
 import {
@@ -224,7 +225,9 @@ describe("spec-gate closure: report and exit", { timeout: 60_000 }, () => {
         '{"id":"TP-5","kind":"manual","state":"not-decidable","reason":"kind-needs-review","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[],"evidence_location":"review/reset-mail.png"},' +
         '{"id":"TP-6","kind":"runtime","state":"not-decidable","reason":"kind-needs-review","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[],"evidence_location":"review/runtime.md"},' +
         '{"id":"TP-7","kind":"post-deploy","state":"pending-post-deploy","reason":"post-deploy","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[]}' +
-        '],"counts":{"proven":2,"failed":0,"unproven":1,"not-decidable":3,"pending-post-deploy":1},"unknown_rows":[]}\n',
+        '],"counts":{"proven":2,"failed":0,"unproven":1,"not-decidable":3,"pending-post-deploy":1},"unknown_rows":[],"gate_version":"' +
+        GATE_VERSION +
+        '"}\n',
     );
   });
 
@@ -240,9 +243,11 @@ describe("spec-gate closure: report and exit", { timeout: 60_000 }, () => {
     expect(run.code).toBe(0);
     const report = JSON.parse(run.stdout) as {
       ok: boolean;
+      gate_version: string;
       counts: Record<string, number>;
     };
     expect(report.ok).toBe(true);
+    expect(report.gate_version).toBe(GATE_VERSION);
     expect(report.counts).toEqual({
       proven: 3,
       failed: 0,

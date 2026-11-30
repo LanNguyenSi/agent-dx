@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { GATE_VERSION } from "../gate-version.js";
 import { REPO_CHECK_FORMAT } from "../../src/repo/index.js";
 import { runBounded } from "../canonical/helpers.js";
 import { REMOTE_MAIN, Repo } from "../lint/git-helpers.js";
@@ -49,7 +50,9 @@ describe("spec-gate repo-check (CLI)", { timeout: 60_000 }, () => {
       "head",
       "spec_files",
       "findings",
+      "gate_version",
     ]);
+    expect(report["gate_version"]).toBe(GATE_VERSION);
     expect(report["format"]).toBe(REPO_CHECK_FORMAT);
     expect(report["ok"]).toBe(true);
     expect(run.stdout).not.toContain(repo.dir);

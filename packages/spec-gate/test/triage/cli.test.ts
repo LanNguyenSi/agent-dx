@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { GATE_VERSION } from "../gate-version.js";
 
 const execFileAsync = promisify(execFile);
 const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -81,6 +82,7 @@ describe("spec-gate triage", () => {
       row: 1,
       unknown_fields: [],
       profile: null,
+      gate_version: GATE_VERSION,
     });
     const written = JSON.parse(
       fs.readFileSync(path.join(dir, "triage.json"), "utf8"),

@@ -12,6 +12,7 @@ import {
   coldreadText,
   refreshColdread,
 } from "../lint/git-helpers.js";
+import { GATE_VERSION } from "../gate-version.js";
 import { runCli } from "../lint/helpers.js";
 import {
   BIND_BINDINGS,
@@ -270,7 +271,11 @@ describe("spec-gate propose", { timeout: 60_000 }, () => {
       format: string;
       ok: boolean;
     };
-    expect(report).toMatchObject({ format: "spec-gate-lint/1", ok: false });
+    expect(report).toMatchObject({
+      format: "spec-gate-lint/1",
+      ok: false,
+      gate_version: GATE_VERSION,
+    });
 
     const usage = await runCli(["propose"]);
     expect(usage.code).toBe(2);

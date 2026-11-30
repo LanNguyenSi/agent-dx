@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { GATE_VERSION } from "../gate-version.js";
 import { runBounded } from "../canonical/helpers.js";
 import {
   assetText,
@@ -30,11 +31,13 @@ describe("spec-gate init", { timeout: 60_000 }, () => {
     expect(run.stdout.trimEnd().split("\n").length).toBe(1);
     const report = JSON.parse(run.stdout) as {
       schema: string;
+      gate_version: string;
       ok: boolean;
       status: string;
       targets: { path: string; harness: string; status: string }[];
     };
     expect(report.schema).toBe("spec-gate-init/1");
+    expect(report.gate_version).toBe(GATE_VERSION);
     expect(report).toMatchObject({ ok: true, status: "written" });
     expect(report.targets.map((t) => t.path)).toEqual(expectedPaths("claude"));
     expect(

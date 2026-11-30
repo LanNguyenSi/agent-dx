@@ -106,6 +106,7 @@ One JSON line, `spec-gate-drift/1`, fields in this order:
 | `interrupt_candidates` | the Non-goal IDs that cover at least one hit, sorted |
 | `review_only` | the Non-goal IDs that name no `paths` entry, sorted; never a hit |
 | `gaps` | always `["discovery-not-read"]`: see "What is not checked" |
+| `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 ## Exit codes
 

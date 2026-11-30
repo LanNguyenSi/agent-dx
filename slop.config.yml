@@ -135,6 +135,9 @@ placement:
     - "LanNguyenSi/agent-dx/packages/slop-detector/action@"
     # The reusable workflow's public `uses:` reference, same reason.
     - "LanNguyenSi/agent-dx/\\.github/workflows/workflow-guard\\.yml@"
+    # The npm name of spec-gate is scoped to the owner, so its install lines
+    # cannot be made org-neutral.
+    - "@lannguyensi/spec-gate"
     - "https://github\\.com/LanNguyenSi/"
     - "https://raw\\.githubusercontent\\.com/LanNguyenSi/"
     # Same two URLs, lowercase org-path form: marker matching has no
