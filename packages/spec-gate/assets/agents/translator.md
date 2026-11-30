@@ -66,7 +66,10 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   `affects_behavior`) is allowed only for a choice with no observable result
   (`affects_behavior: false`), or for one that a request line or a repository
   path settles; its `reason` cites that line ID or path (the greenfield
-  default below is its own rule). A default is an
+  default below is its own rule). A request line settles a choice only when
+  it gives a different result under each option: an example that every option
+  produces alike (a cut that truncating and rounding both give) settles
+  nothing, and the choice stays a question. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
   write a decision only from an answer in `questions.json`, copying its
   channel, author, time and comment URL into the provenance.
