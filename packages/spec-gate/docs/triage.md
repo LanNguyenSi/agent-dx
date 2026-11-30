@@ -66,6 +66,25 @@ that end with no spec have no profile.
 | `actionable`                                 | `full`  |
 | `unsuitable`, `decision`, `split`, `clarify` | none    |
 
+## After clarify
+
+`clarify` ends the run, from either cause (an unknown field of rows 1 to 3 or
+a non-empty `blocking_unknowns`). The person answers the open points by
+amending the ticket, then runs a plain new intake of the amended ticket under
+a new spec id: `spec-gate intake file <amended ticket> --id <new-id> --repo
+<repo>`, with the same remaining options as the first intake. The discoverer
+and the triage run again on the new id. The old spec directory is not reused,
+and `--carry-from` does not apply: it carries a greenfield draft spec only,
+and needs the same ticket bytes. The old directory stays as a record, or the
+person deletes it before the spec pull request; that pull request holds the
+proposed `spec.md` and `bindings.log` of the new id, so the old directory is
+never part of it unless it is committed on purpose. `unsuitable`, `decision`
+and `split` end the run without this way back.
+
+A discoverer marks a point as blocking only when no safe spec can be written
+without it. A choice between behaviours is not a blocker: it goes to the
+translator as an open question, which asks it in `questions.json`.
+
 ## Writing triage.json
 
 The verb never edits `triage.json` in place. It writes the new content to a
