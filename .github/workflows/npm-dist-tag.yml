@@ -149,6 +149,11 @@ jobs:
 
           echo "Will point ${PACKAGE}@${TAG} at ${VERSION}"
 
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
       - name: Resolve the npm name of the package directory
         # `package` is a directory name; npm is called with the name in
         # packages/<dir>/package.json (a scoped package differs from its
@@ -164,11 +169,6 @@ jobs:
           name=$(node .github/scripts/resolve-npm-name.mjs "$PACKAGE")
           echo "npm name of ${PACKAGE}: ${name}"
           echo "name=${name}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
 
       - name: Preflight, check the NPM_AGENT_DX_TOKEN for validity and expiry
         # Not a presence test: a revoked or expired token is set, so

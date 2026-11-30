@@ -236,7 +236,8 @@ string and a `lines` array of `{ id, kind }`). `intake file --check` reads the
 existing `meta.json` and the file again, fetches nothing and writes nothing:
 same hash exits 0 with `{ "status": "ok" }`, a different hash exits 1 with
 `{ "status": "source-drift", "changed_lines": [...], "added": [...],
-"removed": [...] }`, where the diff aligns the recorded `lines` with the
+"removed": [...] }` (both lines end with `gate_version`, the version of the
+spec-gate that wrote them), where the diff aligns the recorded `lines` with the
 current ones by position and `changed_lines` lists `{ "old", "new" }` IDs
 of positions whose ID changed, `removed` old IDs of positions no longer
 present and `added` new IDs of new positions, each in position order. A

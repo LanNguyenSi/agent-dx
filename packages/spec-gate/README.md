@@ -10,8 +10,8 @@ this entry point as they are built.
 
 ## Install
 
-The package is published on npm as `@lannguyensi/spec-gate`; the command it
-installs is `spec-gate`.
+From 0.1.0 on the package is published on npm as `@lannguyensi/spec-gate`;
+the command it installs is `spec-gate`.
 
 ```sh
 npx @lannguyensi/spec-gate --help

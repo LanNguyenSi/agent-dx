@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `gate_version` in every JSON report line (lint, repo-check, propose findings, triage, questions, status, approve-check, closure, drift, init): the version of the spec-gate that wrote the report, read once from the `package.json` next to `dist`, always the last field. `digest` prints a bare `sha256:` line and `export` prints the YAML briefing, so neither carries it.
+- `gate_version` in every JSON report line (lint, repo-check, propose findings, triage, questions, status, approve-check, closure, drift, init, and the two lines of `intake file --check`): the version of the spec-gate that wrote the report, read once from the `package.json` next to `dist`, always the last field. `digest` prints a bare `sha256:` line and `export` prints the YAML briefing, so neither carries it.
 - Initial package scaffold: CLI with --help and --version.
 - Format schemas and pure parsers for `spec.md`, `testplan.yaml`, `bindings.yaml`, `triage.json`, `questions.json`, `.spec-gate/config.yaml`, `.spec-gate/commands.yaml` and evidence envelopes, with the field-to-layer table, the per-kind required fields, ID and source-line ID handling, the reference-state table and the evidence phase rules, documented in `docs/formats.md`.
 - `spec-gate digest <spec-dir> [--repo <path>]`: a deterministic `sha256:` digest of the normative layer of a spec, frontmatter `id` included (canonical JSON per RFC 8785, whitespace normalised in prose fields only, `commands_ref` a full commit ID and the referenced argv lists read from git at that commit, from a regular file at the repository root only; `input`, `steps`, `environment` and `verifier` are kept exactly), with golden fixtures and the rules in `docs/digest.md`.
@@ -69,4 +69,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.0]
 
-The scaffold version in package.json. It was never published; its changes are listed under [Unreleased] above.
+The scaffold version in package.json. It was never published; its changes are listed in the first release above.

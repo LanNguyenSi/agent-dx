@@ -18,10 +18,12 @@ export function readGateVersion(): string {
   return cached;
 }
 
-/**
- * One JSON report line, with the gate version as the last field: the line
- * every report verb writes, newline included.
- */
+/** The JSON text of a report, with the gate version as the last field. */
+export function reportJson(report: object): string {
+  return JSON.stringify({ ...report, gate_version: readGateVersion() });
+}
+
+/** One JSON report line: `reportJson`, newline included. */
 export function reportLine(report: object): string {
-  return `${JSON.stringify({ ...report, gate_version: readGateVersion() })}\n`;
+  return `${reportJson(report)}\n`;
 }
