@@ -1112,6 +1112,97 @@ describe("verify: argv-form checks and selectors", () => {
   });
 });
 
+describe("cli verify: a check that ran no test never records pass", () => {
+  /** Runs `verify -c "" -x a=<command> [--pass-regex a=<regex>]` with
+   * `--evidence`, and returns the CLI result plus the one envelope line. */
+  async function runWithEvidence(command: string, passRegex?: string) {
+    const cwd = makeRepo();
+    const file = path.join(makeTmpDir(), "e.jsonl");
+    const run = await spawnCli([
+      "-C",
+      cwd,
+      "-l",
+      makeTmpDir(),
+      "verify",
+      "-c",
+      "",
+      "-x",
+      `a=${command}`,
+      ...(passRegex === undefined ? [] : ["--pass-regex", `a=${passRegex}`]),
+      "--evidence",
+      file,
+      "--phase",
+      "baseline",
+    ]);
+    const json = JSON.parse(run.stdout) as Record<string, any>;
+    const envelope = JSON.parse(
+      fs.readFileSync(file, "utf8").trimEnd(),
+    ) as EvidenceEnvelope;
+    return { ...run, json, envelope };
+  }
+
+  const ALL_SKIPPED =
+    "printf ' Test Files  1 skipped (1)\\n      Tests  7 skipped (7)\\n'";
+
+  it("row 1: a vitest run that skipped every test (exit 0) records result error, check status error, reason no_tests_executed", async () => {
+    const { code, json, envelope } = await runWithEvidence(ALL_SKIPPED);
+    expect(code).toBe(2);
+    expect(json.status).toBe("error");
+    expect(json.checks[0]).toMatchObject({
+      status: "error",
+      exitCode: 0,
+      reason: "no_tests_executed",
+    });
+    expect(json.checks[0].failures[0].message).toContain(
+      "exited 0 but ran no test",
+    );
+    expect(envelope.result).toBe("error");
+    expect(envelope.exit).toBe(0);
+    expect(validate(schema, envelope)).toEqual([]);
+  });
+
+  it("row 2: vitest 'No test files found, exiting with code 0' (exit 0 under --passWithNoTests) records result error", async () => {
+    const { json, envelope } = await runWithEvidence(
+      "printf 'No test files found, exiting with code 0\\n'",
+    );
+    expect(json.checks[0]).toMatchObject({
+      status: "error",
+      reason: "no_tests_executed",
+    });
+    expect(envelope.result).toBe("error");
+    expect(validate(schema, envelope)).toEqual([]);
+  });
+
+  it("row 6: a matching --pass-regex does not turn the no-test run into a pass", async () => {
+    const { json, envelope } = await runWithEvidence(ALL_SKIPPED, "skipped");
+    expect(json.checks[0]).toMatchObject({
+      status: "error",
+      reason: "no_tests_executed",
+      passRegex: "skipped",
+    });
+    expect(envelope.result).toBe("error");
+  });
+
+  it("controls: one passed test beside the skipped ones, and non-test output, still record result pass", async () => {
+    const mixed = await runWithEvidence(
+      "printf ' Test Files  1 passed (1)\\n      Tests  1 passed | 6 skipped (7)\\n'",
+    );
+    expect(mixed.code).toBe(0);
+    expect(mixed.json.checks[0].status).toBe("pass");
+    expect(mixed.json.checks[0]).not.toHaveProperty("reason");
+    expect(mixed.envelope.result).toBe("pass");
+    const plain = await runWithEvidence("echo all good");
+    expect(plain.envelope.result).toBe("pass");
+  });
+
+  it("a failing run keeps result fail: only a pass is downgraded", async () => {
+    const { envelope, json } = await runWithEvidence(`${ALL_SKIPPED}; exit 1`);
+    expect(json.checks[0].status).toBe("fail");
+    expect(json.checks[0]).not.toHaveProperty("reason");
+    expect(envelope.result).toBe("fail");
+  });
+});
+
 describe("cli verify: evidence and argv", () => {
   async function cli(cwd: string, args: string[]) {
     const run = await spawnCli([

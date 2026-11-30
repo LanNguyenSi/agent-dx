@@ -125,10 +125,14 @@ export interface CheckResult {
   detector?: string;
   summary: Summary;
   failures: Failure[];
-  /** Present when no command could be resolved for a requested check.
-   * A no-script check is recorded instead of silently falling out of the
-   * run, and makes the enclosing verify result a non-pass. */
-  reason?: "no_script";
+  /** `no_script`: present when no command could be resolved for a
+   * requested check. A no-script check is recorded instead of silently
+   * falling out of the run, and makes the enclosing verify result a
+   * non-pass. `no_tests_executed`: the check's command would have passed
+   * (exit `0`, or a `--pass-regex` match) but its output is a recognised
+   * test summary stating that no test executed, so `status` is `error`
+   * instead of `pass`. */
+  reason?: "no_script" | "no_tests_executed";
   logPath?: string;
   /** Present only when this check had a `--pass-regex` predicate AND that
    * predicate was actually consulted to decide `status` (i.e. `status`

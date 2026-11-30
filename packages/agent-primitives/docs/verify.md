@@ -364,6 +364,44 @@ escape sequences). eslint 10
 requires Node `^20.19.0 || ^22.13.0 || >=24`,
 narrower than the `>=20` this package itself requires; that floor
 applies to developing this package, not to a caller running the built CLI.
+
+A check whose output shows that no test ran is not `pass`. When a check's
+status would be `pass` (the command exited `0`, or `--pass-regex` decided
+`pass` on any exit code) and its combined output is a summary that `probe`'s
+zero-tests guard reads as "no test executed" (see [probe.md](probe.md)), the
+check is `error`, not `fail` or `skipped`: `reason: "no_tests_executed"`, a
+failure that says the command exited `0` but ran no test (naming the runner
+and carrying the output tail; when `--pass-regex` decided `pass` on a
+non-zero exit, the text names the predicate and the exit code instead),
+`summary.errors >= 1`, and a run-level warning `<name>: no_tests_executed:
+...`. An evidence envelope records `result: "error"` through the usual
+status mapping; the envelope schema is unchanged.
+
+The rule covers the recognised plain-text summaries (colour escapes are
+stripped first) of vitest (every test skipped or todo, vitest's own `No
+test files found` line or the phrase under a vitest banner, a JSON summary
+with nothing executed), `node --test` (`tests 0`), pytest (nothing
+collected, or only skipped or deselected tests), `go test` (`[no tests to
+run]` on every package, or only `[no test files]`) and PHPUnit (`No tests
+executed!`, an all-skipped run, a stated `OK (0 tests, ...)`, a PHPUnit 9
+warnings-only run). A check that prints several vitest `Tests` summaries
+is judged on all of them: one showing a passed or failed test keeps the
+`pass`, whichever comes first. The rule reads the output, not the selected
+detector, wins over `--pass-regex` (a match never turns a no-test run into
+a pass), and only ever downgrades a `pass`: a non-zero exit keeps its
+`fail` or `error`. It does not cover vitest's tap and junit reporters,
+`go test -json`, an all-skipped `node --test` run (`tests N` with `skipped
+N`), a summary pushed out of the captured output tail, or a runner with no
+reader (jest and others): their output keeps today's result. A PHPUnit run
+whose output cannot be read either way (a banner-truncated tally, a
+mid-suite `exit()`/`die()`) is not claimed to have run nothing: it stays
+`pass` with the `zero_tests_ambiguous:` warning. A suite that is
+deliberately all skipped or todo, or a filter that matches nothing (a `-t`
+name that selects no test, vitest `--passWithNoTests` over no files),
+therefore reports `error`: run without the filter or fix the selector.
+Under `--repeat`, a merged `error` carries the reason when any run ran no
+test.
+
 Whatever the detector, a check that ends `fail` or `error` with zero
 parsed failures always gets one synthetic failure entry (naming `timedOut`, or the exit code, plus the output tail) instead of shipping an
 empty `failures` list, and an `error` check always reports at least one `summary.errors`; this synthetic entry is added on top of whatever count
@@ -496,10 +534,18 @@ shell in between, give it as a JSON array of strings:
 
 ```sh
 agent-primitives verify -c unit \
-  --argv 'unit=["npx","vitest","run","-t","{selector}"]' \
-  --selector 'unit=parses an empty file' \
-  --discovery unit=discovered-tests.txt
+  --argv 'unit=["npx","vitest","run","{selector}"]' \
+  --selector 'unit=test/parser.test.ts' \
+  --discovery unit=discovered-files.txt
 ```
+
+Here `discovered-files.txt` is the output of `npx vitest list --filesOnly`,
+one test file per line, and `{selector}` is a file filter. Do not pair an
+`npx vitest list` entry (`file > describe > name`) with `-t {selector}`:
+`-t` matches on the test name alone, a full `file > describe > name` line
+selects no test, and the run is then reported as `error`
+(`no_tests_executed`) rather than `pass`. One placeholder cannot carry a
+file and a test name together.
 
 - `--argv <name=json>` (repeatable): check `name` is executed straight from
   the list, program first. The result row says `source: "argv"` and carries

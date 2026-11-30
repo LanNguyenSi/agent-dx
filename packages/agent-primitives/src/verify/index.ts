@@ -23,6 +23,7 @@ import {
   substituteSelector,
 } from "./evidence.js";
 import type { EvidenceEnvelope } from "./evidence.js";
+import { verifyZeroTestsReading } from "./zero-tests.js";
 import { genericDetector } from "./detectors/generic.js";
 import { vitestDetector } from "./detectors/vitest.js";
 import { tscDetector } from "./detectors/tsc.js";
@@ -577,6 +578,18 @@ function mergeRuns(
     })),
   };
 
+  // `...last` carries the last run's own reason onto a merged status it
+  // may not explain (an earlier run ran no test, the last one passed):
+  // the reason is re-derived from every run instead.
+  if (
+    status === "error" &&
+    runs.some((r) => r.result.reason === "no_tests_executed")
+  ) {
+    fullResult.reason = "no_tests_executed";
+  } else {
+    delete fullResult.reason;
+  }
+
   let cappedFailures = failures;
   let truncatedByMaxFailures = false;
   if (cappedFailures.length > maxFailures) {
@@ -918,51 +931,75 @@ async function runOnce(
     exitCode: execResult.exitCode,
   });
 
-  // A phpunit check whose own STATUS is `pass` while its tally shows
-  // zero tests actually ran (an empty/filtered suite, an all-skipped
-  // run, or a PHPUnit 9 warnings-only run such as `Tests: 1,
-  // Assertions: 0, Warnings: 1.`) still keeps that `pass` status here
-  // -- the status is the verdict, not this warning (see
-  // docs/non-js-test-runners.md) -- but
-  // a reader is told the pass is hollow. Checked against `status`, not
-  // the exit code: `--pass-regex` can decide `pass` on a non-zero exit
-  // (a green suite that PHPUnit itself exits non-zero for, over a
-  // deprecation notice, say), and the warning below is worded on that
-  // same status rather than claiming an exit code that may not be `0`
-  // at all. Reuses `phpunitZeroTestsVerdict` (the same reading
-  // `probe`'s own zero-tests guard is built on) rather than re-deriving
-  // the tally here, so the two never drift apart.
+  // A check whose own status is `pass` -- by exit code `0`, or decided
+  // `pass` by `--pass-regex` on any exit code -- while its combined
+  // output is a recognised "no test executed" summary (vitest all
+  // skipped/todo or no test files, node:test, pytest, go, phpunit; the
+  // same reading `probe`'s zero-tests guard is built on) proved nothing:
+  // it is `error`, with the machine-readable reason `no_tests_executed`
+  // and a failure naming the cause. Runs before the failures invariant
+  // below so that invariant sees the failure this adds, and ahead of any
+  // `--pass-regex` consequence: a predicate match never turns a no-test
+  // run into a pass. Only a `pass` is ever touched, so a non-zero exit
+  // keeps its `fail`/`error` unchanged, and output no known runner
+  // summary matches (jest, any unrecognised runner) keeps today's result.
   //
-  // Three-valued on purpose: `no_tests_executed:` is claimed ONLY for
-  // the `"zero"` reading, i.e. only where PHPUnit itself stated that
-  // nothing ran. Wherever the question cannot be answered from the
-  // output -- a tally whose reading turns on a PHPUnit major version
-  // the output does not state (a truncated capture whose banner fell
-  // off the front), or an output with no result report in it at all
-  // (a mid-suite `exit()`/`die()`) -- this warns
-  // `zero_tests_ambiguous:` with the reason instead: claiming
-  // `no_tests_executed:` there asserts something the output does not
-  // say, which is exactly the false claim both a green, banner-
-  // truncated PHPUnit 11 run and a completed `--no-results` run got
-  // from earlier versions of this branch.
-  //
-  // Both texts carry the reading's OWN `reason` rather than a
-  // hardcoded sentence about a tally line: the `"zero"` verdict has
-  // two origins (PHPUnit's `No tests executed!` line and a tally
-  // derivation), and naming the tally line for both of them was a
-  // claim about output that the explicit-statement case does not
-  // have.
-  if (status === "pass" && detector === phpunitDetector) {
-    const zeroTests = phpunitZeroTestsVerdict(output);
-    if (zeroTests.verdict === "zero") {
+  // PHPUnit's reading is three-valued and only its `"zero"` value (PHPUnit
+  // itself stated that nothing ran) counts here: `ZeroTestsEvidence`
+  // marks the `"ambiguous"` value (the output cannot be read either way:
+  // a banner-truncated tally, a mid-suite `exit()`/`die()`) as detected
+  // with `ambiguous: true` for `probe`'s fail-safe refusal, and
+  // `no_tests_executed` would claim something such an output does not
+  // say. That case keeps its `pass` and gets the `zero_tests_ambiguous:`
+  // warning below, naming the reading's own reason.
+  let noTestsVia: string | undefined;
+  if (status === "pass") {
+    const zeroTests = verifyZeroTestsReading(
+      execResult.stdoutTail,
+      execResult.stderrTail,
+      truncated,
+    );
+    if (zeroTests.detected && zeroTests.ambiguous !== true) {
+      status = "error";
+      noTestsVia = zeroTests.via ?? "a test runner";
+      const cause =
+        passRegex !== undefined && execResult.exitCode !== 0
+          ? `--pass-regex (${passRegex.source}) decided pass on exit code ${String(execResult.exitCode)} but the command ran no test (${noTestsVia} reported no executed test)`
+          : `the command exited 0 but ran no test (${noTestsVia} reported no executed test)`;
+      const phpunitReason =
+        zeroTests.via === "phpunit"
+          ? phpunitZeroTestsVerdict(output).reason
+          : undefined;
+      // `summary.errors >= 1` for this `error` is the failures invariant's
+      // own job below, as for every other `error` check.
       parsed = {
-        ...parsed,
+        summary: parsed.summary,
+        failures: [
+          {
+            name,
+            message: `${cause}: ${output.trim().length > 0 ? output.trim() : "(no output)"}`,
+          },
+          ...parsed.failures,
+        ],
         warnings: [
           ...parsed.warnings,
-          `no_tests_executed: phpunit executed no test at all even though the check passed: ${zeroTests.reason}.`,
+          `no_tests_executed: ${cause}${phpunitReason === undefined ? "" : `: ${phpunitReason}`}`,
         ],
       };
-    } else if (zeroTests.verdict === "ambiguous") {
+    }
+  }
+
+  // A phpunit check that passed while whether it executed any test at
+  // all cannot be read from its own output (see above) is told so, not
+  // claimed hollow: `zero_tests_ambiguous:` carries the reading's OWN
+  // `reason` rather than a hardcoded sentence about a tally line, since
+  // the ambiguous verdict has two origins (a tally whose reading turns on
+  // a PHPUnit major version the output does not state, and an output with
+  // no result report in it at all). Checked against `status`, not the
+  // exit code: `--pass-regex` can decide `pass` on a non-zero exit.
+  if (status === "pass" && detector === phpunitDetector) {
+    const zeroTests = phpunitZeroTestsVerdict(output);
+    if (zeroTests.verdict === "ambiguous") {
       parsed = {
         ...parsed,
         warnings: [
@@ -1060,6 +1097,7 @@ async function runOnce(
     ...(passRegex !== undefined && exitStatus !== "error"
       ? { passRegex: passRegex.source }
       : {}),
+    ...(noTestsVia === undefined ? {} : { reason: "no_tests_executed" }),
   };
   return {
     result: fullResult,
