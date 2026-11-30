@@ -4,7 +4,8 @@
  *
  * - `selector-command-trap` (error, needs git, both profiles): a command of
  *   `.spec-gate/commands.yaml` at `commands_ref` passes `{selector}` as the
- *   value of a test-name option (`-t`, `--testNamePattern`) while the
+ *   value of a test-name option (`-t`, `--testNamePattern`,
+ *   `--test-name-pattern`) while the
  *   discovery command is a list form whose lines are not name patterns. A
  *   selector copied from such a line matches no test, the runner skips
  *   every test and exits 0, and the run records a pass. The check is a

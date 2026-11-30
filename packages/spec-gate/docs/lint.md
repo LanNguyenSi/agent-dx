@@ -683,7 +683,9 @@ without one trailing `@<version>` (`npx vitest@4`), never on a joined string.
 The table is a list of known traps, not a proof: a pair that is not in it (a
 pytest `--collect-only -q` with `pytest {selector}`, a discovery command that
 is not a list form, a command set without `discovery`, a package script that
-forwards the selector such as `npm test -- -t {selector}`) gets no finding,
+forwards the selector such as `npm test -- -t {selector}`, a runner with a
+dist-tag or range instead of a version such as `npx vitest@latest`) gets no
+finding,
 and a clean result does not show that the selector reaches a test. The working
 file-level pair is `vitest list --filesOnly` with `vitest run {selector}`. It
 works only when no vitest project has a name: otherwise `vitest list`
@@ -694,7 +696,8 @@ code the trap (`vitest-name-pattern`, `jest-name-pattern`). A command set that
 cannot be read at `commands_ref` (not a trusted reference, missing, invalid)
 gives no finding from this rule: `static-command-unknown` reports it when the
 test plan has a static row, and otherwise `stale-evidence` does in the full
-profile, when a row needs the set. A git read that fails is one error with the git error's code.
+profile once a baseline envelope exists for a row that needs the set; before
+any baseline is gathered, no rule reports it. A git read that fails is one error with the git error's code.
 
 Bindings log. `bindings-log` needs git inputs and is gated; it runs in both
 profiles and cannot be acknowledged. A spec directory that is not
