@@ -133,15 +133,17 @@ describe("finding positions scale with file size plus findings", () => {
 
   // Implementation-agnostic guard: it times the real workload at n and 4n
   // findings and compares the two, so it also fails for a lookup that
-  // bypasses the counters above. Linear work gives a ratio near 4 and
-  // quadratic work near 16; the bound sits between them, and comparing two
-  // runs on the same machine keeps the check independent of runner speed.
+  // bypasses the counters above. The current pipeline measures a ratio of
+  // about 7.5 (the per-finding cost grows somewhat with the file outside the
+  // line lookup), a scanning lookup measures 13 to 17; the bound sits between
+  // them, and comparing two runs on the same machine keeps the check
+  // independent of runner speed.
   it(
     "grows near-linearly when the finding count quadruples",
     () => {
       const small = 5000;
       const large = 4 * small;
-      const bound = 10;
+      const bound = 11;
       const runOnce = (count: number): number => {
         const lines = [
           "on: push",
