@@ -3,13 +3,19 @@
  *
  * ```yaml
  * discovery:
- *   argv: ["npx", "vitest", "list"]
+ *   argv: ["npx", "vitest", "list", "--filesOnly"]
  * commands:
  *   unit:
- *     argv: ["npx", "vitest", "run", "-t", "{selector}"]
+ *     argv: ["npx", "vitest", "run", "{selector}"]
  *   typecheck:
  *     argv: ["npm", "run", "typecheck"]
  * ```
+ *
+ * A selector is one argv element taken from a discovery line, so the
+ * command must accept a discovery line as it is: `-t` takes a test-name
+ * pattern and does not accept a `vitest list` line. The pair above works
+ * only when no vitest project has a name: otherwise `vitest list` prefixes
+ * each line with `[name] ` and `vitest run` does not accept that line.
  *
  * A command is an argv list, never a shell string: a string where an
  * argv list belongs is rejected (`shell-string`). The one placeholder is

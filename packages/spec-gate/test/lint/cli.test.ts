@@ -55,6 +55,7 @@ describe("spec-gate lint", () => {
         { rule: "coldread-not-independent", reason: "gate" },
         { rule: "commands-ref-not-ancestor", reason: "no-git" },
         { rule: "residual-open", reason: "gate" },
+        { rule: "selector-command-trap", reason: "no-git" },
         { rule: "spec-changes-config", reason: "no-git" },
         { rule: "stale-evidence", reason: "no-git" },
         { rule: "static-command-unknown", reason: "no-git" },
@@ -152,6 +153,7 @@ describe("spec-gate lint", () => {
       ["rule-skipped", "bindings-log", "no-git"],
       ["rule-skipped", "coldread", "no-git"],
       ["rule-skipped", "commands-ref-not-ancestor", "no-git"],
+      ["rule-skipped", "selector-command-trap", "no-git"],
       ["rule-skipped", "spec-changes-config", "no-git"],
       ["rule-skipped", "static-command-unknown", "no-git"],
     ]);
