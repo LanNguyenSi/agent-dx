@@ -90,7 +90,7 @@ describe("offsetToLineCol", () => {
     const sameObject = Math.max(timeCalls(text), 5);
     const equalCopy = timeCalls(copy);
     expect(offsetToLineCol(copy, 30)).toEqual(offsetToLineCol(text, 30));
-    expect(equalCopy).toBeLessThan(50 * sameObject);
+    expect(equalCopy).toBeLessThan(20 * sameObject);
   });
 
   it("builds the index once for many lookups on one text", () => {
@@ -158,7 +158,7 @@ describe("finding positions scale with file size plus findings", () => {
   // Implementation-agnostic guard: it times the real workload at n and 4n
   // findings and compares the two, so it also fails for a lookup that
   // bypasses the counters above. Linear work measures a ratio of about 4,
-  // a scanning lookup 13 to 17; the bound leaves room for runner noise and
+  // a scanning lookup about 12 to 17; the bound leaves room for runner noise and
   // sits below the scanning range, and comparing two runs on the same machine keeps the check
   // independent of runner speed.
   it(
