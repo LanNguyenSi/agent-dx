@@ -1767,7 +1767,7 @@ describe("the merge push of the host's record", { timeout: 120_000 }, () => {
     expect(failing(report)).toEqual([1, 2, 3, 7]);
   });
 
-  it("a record that ends before the merge push (a page cap): the three steps of the rule", async () => {
+  it("a list that does not reach the merge: the three steps of the rule", async () => {
     const m = await mergedOverSettings();
     const report = await checkLanded(m, {
       targetRefUpdates: [

@@ -338,7 +338,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "| yes | older than M | M at least | yes | the `after` of the newest update older than the review |",
       "| yes | older than M | M at least | no | not known |",
       `| yes | in the second of M or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds after it | | | not known |`,
-      "| yes | newer than M | none | | the merge commit |",
+      "| yes | newer than M | none | | the `after` of the newest update older than the review (the merge commit when no update follows M) |",
       "| yes | newer than M | some | yes | the `after` of the newest update older than the review |",
       "| yes | newer than M | some | no | not known |",
     ]) {
