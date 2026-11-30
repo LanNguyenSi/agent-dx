@@ -13,6 +13,7 @@ import { EVIDENCE_RULES } from "./rules/evidence.js";
 import { FORM_RULES } from "./rules/form.js";
 import { BINDINGS_LOG_RULES } from "./rules/bindings-log.js";
 import { REF_RULES } from "./rules/refs.js";
+import { SELECTOR_TRAP_RULES } from "./rules/selector-trap.js";
 import type {
   InputName,
   RuleContext,
@@ -116,6 +117,7 @@ export const RULES: readonly RuleDef[] = [
   ...FORM_RULES,
   ...CONTENT_RULES,
   ...REF_RULES,
+  ...SELECTOR_TRAP_RULES,
   ...BINDINGS_LOG_RULES,
   ...EVIDENCE_RULES,
   ...COLDREAD_RULES,

@@ -35,6 +35,13 @@
       "rule": "rule-skipped",
       "file": "$",
       "path": "$",
+      "id": "selector-command-trap",
+      "code": "no-git"
+    },
+    {
+      "rule": "rule-skipped",
+      "file": "$",
+      "path": "$",
       "id": "spec-changes-config",
       "code": "no-git"
     },

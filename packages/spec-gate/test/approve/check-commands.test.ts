@@ -32,9 +32,9 @@ const staticRow = (id: string, name: string): string =>
  * sorted shows.
  */
 const SET =
-  'discovery:\n  argv: ["npx", "vitest", "list"]\n' +
+  'discovery:\n  argv: ["npx", "vitest", "list", "--filesOnly"]\n' +
   "commands:\n" +
-  '  run-one:\n    argv: ["npx", "vitest", "run", "-t", "{selector}"]\n' +
+  '  run-one:\n    argv: ["npx", "vitest", "run", "{selector}"]\n' +
   '  typecheck:\n    argv: ["npm", "run", "typecheck"]\n' +
   '  lint:\n    argv: ["npm", "run", "lint"]\n' +
   '  build:\n    argv: ["npm", "run", "build"]\n';
@@ -47,7 +47,7 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
     const report = await check(s);
     expect(report.commands).toEqual([
       { name: "lint", argv: ["npm", "run", "lint"] },
-      { name: "run-one", argv: ["npx", "vitest", "run", "-t", "{selector}"] },
+      { name: "run-one", argv: ["npx", "vitest", "run", "{selector}"] },
       { name: "typecheck", argv: ["npm", "run", "typecheck"] },
     ]);
     expect(report.gaps).toEqual([]);
@@ -147,7 +147,7 @@ describe("specCommandsAt", { timeout: 60_000 }, () => {
     ok: true,
     commands: [
       { name: "lint", argv: ["npm", "run", "lint"] },
-      { name: "run-one", argv: ["npx", "vitest", "run", "-t", "{selector}"] },
+      { name: "run-one", argv: ["npx", "vitest", "run", "{selector}"] },
       { name: "typecheck", argv: ["npm", "run", "typecheck"] },
     ],
   };

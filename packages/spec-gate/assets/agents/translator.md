@@ -49,6 +49,9 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   that proves it (`red-first`, `stays-green`, `measurement`, `static`,
   `manual`, `runtime` or `post-deploy`).
 - Write non-goals, including the paths that must not change.
+- Take the open questions of the "Open questions" list in `discovery.md` into
+  `questions.json`, or answer one from the repository with a cited fact
+  (a path) when the repository settles it.
 - Where the request leaves a behaviour open, either record a default (`DF`
   with `reason` and `affects_behavior`) or ask a question. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
@@ -91,6 +94,18 @@ that case:
    has them, and the discoverer records `discovery.md` again at the new
    `commands_ref`. Never edit `commands_ref` or `base_commit` by hand:
    reference revisions are set by code.
+
+When you draft `drafts/commands.yaml`, or read the command set to pick a
+selector, choose a discovery form whose lines the selector command accepts as
+they are: a selector is one argv element copied from a discovery line. For
+vitest that is the vitest list command with its flag that lists test files,
+--filesOnly, with `vitest run {selector}`. That pair works when no vitest
+project has a name; otherwise `vitest list` prefixes each line with `[name] `
+and `vitest run` does not accept that line, so name the gap (ask, or report
+that no file-level vitest pair fits) instead of drafting the pair. Never write
+`-t {selector}` with a list form: `-t` takes a test-name pattern, a discovery
+line is not one, and the run selects no test and still passes. Run
+`spec-gate lint` with git inputs to see the `selector-command-trap` rule.
 
 When the line names a command, add no such default and no such row. When the
 line is missing or says anything else, do not guess: return `partial` and ask

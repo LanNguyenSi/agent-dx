@@ -39,7 +39,13 @@ export function rowTemplate(
 }
 
 export type Templates =
-  | { ok: true; selectorArgv?: string[]; byName: Map<string, string[]> }
+  | {
+      ok: true;
+      selectorArgv?: string[];
+      /** The `discovery` argv of the set, when it has one. */
+      discoveryArgv?: string[];
+      byName: Map<string, string[]>;
+    }
   | { ok: false; code: string; message: string };
 
 /**
@@ -99,7 +105,11 @@ export function templatesAtCommandsRef(
     byName.set(command.name, command.argv);
     if (command.usesSelector) selectorArgv = command.argv;
   }
-  return selectorArgv
-    ? { ok: true, selectorArgv, byName }
-    : { ok: true, byName };
+  const discoveryArgv = parsed.value.discovery;
+  return {
+    ok: true,
+    ...(selectorArgv ? { selectorArgv } : {}),
+    ...(discoveryArgv ? { discoveryArgv } : {}),
+    byName,
+  };
 }
