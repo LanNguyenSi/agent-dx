@@ -64,6 +64,18 @@ test-plan row, no baseline evidence step and no cold read) lead to a spec. `unsu
 `clarify` end the run here: report the class and the reasons, and do not
 write a spec.
 
+After `clarify` (from unknown fields or from blocking unknowns) the run can
+start again: the person answers the open points (the unknown fields or the
+blocking unknowns) by amending the ticket, then a plain new intake of the amended ticket runs under a new spec id,
+`spec-gate intake file <amended ticket> --id <new-id> --repo <repo>` with the
+same remaining options as the first intake, and the discoverer and triage run
+again on the new id. The old spec directory is not reused and `--carry-from`
+does not apply (it carries a greenfield draft spec only). The old directory
+stays as a record; the person deletes it before the spec pull request if it
+should not be kept. The spec pull request holds the spec directory of the new
+id, so the old directory is never part of it unless
+someone commits it on purpose. The other three classes end the run for good.
+
 ### [3] Translate (translator)
 
 The translator writes `spec.md`, `testplan.yaml`, `bindings.yaml` and

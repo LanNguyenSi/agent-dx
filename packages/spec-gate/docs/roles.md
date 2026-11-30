@@ -66,7 +66,7 @@ directory belongs to a verb or to a person.
 
 | Role | May write | Never writes |
 |---|---|---|
-| discoverer | `triage.json` (the six fields and `blocking_unknowns`), `discovery.md` | `class`, `rule_version`, `spec.md`, `testplan.yaml`, `source/`, `.spec-gate/` |
+| discoverer | `triage.json` (the six fields and `blocking_unknowns`), `discovery.md` (including its "Open questions" list) | `class`, `rule_version`, `spec.md`, `testplan.yaml`, `source/`, `.spec-gate/` |
 | translator | `spec.md` content, `testplan.yaml`, `bindings.yaml`, `questions.json` (questions only), `drafts/commands.yaml` | `status` beyond `draft`, `base_commit`, `commands_ref`, answers, `triage.json`, `acks.yaml`, `bindings.log`, `review/coldread.md`, `.spec-gate/` |
 | cold-reader | nothing | every file |
 
@@ -90,6 +90,15 @@ what is missing. The other fields:
 | discoverer | `summary`, `files_written`, `test_command_at_commands_ref` (`none` or the command name), `blocking_unknowns`, `open_questions` |
 | translator | `summary`, `files_written`, `greenfield` (`added`, `not-needed` or `undetermined`), `questions_open`, `open_questions` |
 | cold-reader | `summary`, `digest`, `independent`, `coldread_md`, `open_questions` |
+
+The discoverer's `open_questions` also go into `discovery.md`, because the
+translator reads `discovery.md` and not the return: it takes them into
+`questions.json`, or answers one from the repository with a cited fact. A point
+belongs in `blocking_unknowns` only when no safe spec can be written without
+it; a choice between behaviours is an open question. After a `clarify` the
+person amends the ticket and runs a plain new intake under a new spec id, then
+the discoverer and triage run again; the old directory is not reused and
+`--carry-from` does not apply. See [triage.md](triage.md), "After clarify".
 
 ## The greenfield rule
 
