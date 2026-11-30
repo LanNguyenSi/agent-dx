@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { GATE_VERSION } from "../gate-version.js";
 import { runBounded } from "../canonical/helpers.js";
 import { runCli } from "../lint/helpers.js";
 import { makeDriftRepo, REMOTE_MAIN, type DriftRepo } from "./helpers.js";
@@ -51,9 +52,11 @@ describe("spec-gate drift exit codes", () => {
     expect(run.stderr).toBe("");
     const report = JSON.parse(run.stdout) as {
       format: string;
+      gate_version: string;
       hits: unknown[];
     };
     expect(report.format).toBe("spec-gate-drift/1");
+    expect(report.gate_version).toBe(GATE_VERSION);
     expect(report.hits).toEqual([]);
   });
 

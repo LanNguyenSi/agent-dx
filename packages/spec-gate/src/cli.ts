@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import fs from "node:fs";
 import process from "node:process";
 import { Command, CommanderError, Option } from "commander";
 import { intakeFile } from "./adapters/file.js";
@@ -24,21 +23,13 @@ import {
   statusSpecDir,
   type AnswerRequest,
 } from "./state/index.js";
+import { readGateVersion, reportLine } from "./gate-version.js";
 import { runTriage } from "./triage/index.js";
 import {
   ExportError,
   checkSlicerReturn,
   exportSpecDir,
 } from "./exporters/index.js";
-
-function readVersion(): string {
-  const url = new URL("../package.json", import.meta.url);
-  const pkg = JSON.parse(fs.readFileSync(url, "utf8")) as { version?: unknown };
-  if (typeof pkg.version !== "string" || pkg.version === "") {
-    throw new Error(`spec-gate: no version in ${url.pathname}`);
-  }
-  return pkg.version;
-}
 
 const program = new Command();
 
@@ -48,7 +39,7 @@ program
     "Turn a ticket or intent into a checked, reviewable spec and test plan " +
       "before implementation starts.",
   )
-  .version(readVersion())
+  .version(readGateVersion())
   .helpOption("-h, --help", "display help for spec-gate")
   .showHelpAfterError()
   // No error line of the parser, here or in a verb created below (they
@@ -183,7 +174,7 @@ program
   .action((specDir: string) => {
     const result = runTriage(specDir);
     if (result.ok) {
-      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.stdout.write(reportLine(result.report));
       return;
     }
     process.stderr.write(`${result.message}\n`);
@@ -275,7 +266,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );
@@ -363,7 +354,7 @@ program
         return;
       }
       if (result.kind === "findings") {
-        process.stdout.write(`${JSON.stringify(result.report)}\n`);
+        process.stdout.write(reportLine(result.report));
         process.exitCode = 1;
         return;
       }
@@ -457,7 +448,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(`${JSON.stringify(result.report)}\n`);
+    process.stdout.write(reportLine(result.report));
     process.exitCode = result.report.ok ? 0 : 1;
   });
 
@@ -572,7 +563,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(`${JSON.stringify(result.report)}\n`);
+    process.stdout.write(reportLine(result.report));
     process.exitCode = result.report.counts.unanswered > 0 ? 1 : 0;
   });
 
@@ -660,7 +651,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(`${JSON.stringify(result.report)}\n`);
+    process.stdout.write(reportLine(result.report));
     process.exitCode = 0;
   });
 
@@ -751,7 +742,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );
@@ -811,7 +802,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.hits.length > 0 ? 1 : 0;
     },
   );
@@ -858,7 +849,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(`${JSON.stringify(result.report)}\n`);
+      process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );

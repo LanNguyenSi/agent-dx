@@ -14,6 +14,7 @@ import {
   type ApproveRequest,
   type ApproveResult,
 } from "../../src/approve/index.js";
+import { GATE_VERSION } from "../gate-version.js";
 import type { GitHubHostOptions, HostAdapter } from "../../src/host/index.js";
 
 /** Not a real token. */
@@ -172,7 +173,7 @@ describe("runApproveCheck: exit codes", () => {
     );
     expect(out).toEqual({
       exitCode: 0,
-      stdout: `${JSON.stringify(approved)}\n`,
+      stdout: `${JSON.stringify({ ...approved, gate_version: GATE_VERSION })}\n`,
       stderr: "",
     });
   });
@@ -182,7 +183,7 @@ describe("runApproveCheck: exit codes", () => {
     const out = await run(ARGS, ENV, seams({ kind: "report", report: not }));
     expect(out).toEqual({
       exitCode: 1,
-      stdout: `${JSON.stringify(not)}\n`,
+      stdout: `${JSON.stringify({ ...not, gate_version: GATE_VERSION })}\n`,
       stderr: "",
     });
   });
@@ -438,6 +439,9 @@ describe("runApproveCheck: the token reaches no output", () => {
   it("an output without the token is passed on unchanged", async () => {
     const out = await run(ARGS, ENV, seams());
     expect(out.exitCode).toBe(0);
-    expect(JSON.parse(out.stdout)).toEqual(report());
+    expect(JSON.parse(out.stdout)).toEqual({
+      ...report(),
+      gate_version: GATE_VERSION,
+    });
   });
 });

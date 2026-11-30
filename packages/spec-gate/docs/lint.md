@@ -55,7 +55,7 @@ A file that did not parse is skipped by every rule that needs it. A broken
 One line on stdout, format `spec-gate-lint/1`:
 
 ```json
-{"format":"spec-gate-lint/1","spec":"<frontmatter id or null>","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[],"acked":[],"skipped":[],"counts":{"errors":0,"warnings":0,"acked":0}}
+{"format":"spec-gate-lint/1","spec":"<frontmatter id or null>","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[],"acked":[],"skipped":[],"counts":{"errors":0,"warnings":0,"acked":0},"gate_version":"<version>"}
 ```
 
 | Field | Meaning |
@@ -70,6 +70,7 @@ One line on stdout, format `spec-gate-lint/1`:
 | `acked` | acknowledged warnings, each a finding plus `reason` |
 | `skipped` | the rules not evaluated in this run, each `{ rule, reason }`, sorted by rule id |
 | `counts` | the length of `errors`, `warnings` and `acked` |
+| `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 A finding is `{ rule, level, file, path, id?, line?, code?, message }`:
 
@@ -260,7 +261,7 @@ from the object database of a partial clone, also exits 2 and never passes.
 The report is one JSON line:
 
 ```json
-{"format":"spec-gate-repo-check/1","ok":false,"reference":"<commit>","diff_base":"<commit>","head":"<commit>","spec_files":3,"findings":[{"path":"specs/a/spec.md","code":"spec-removed","message":"..."}]}
+{"format":"spec-gate-repo-check/1","ok":false,"reference":"<commit>","diff_base":"<commit>","head":"<commit>","spec_files":3,"findings":[{"path":"specs/a/spec.md","code":"spec-removed","message":"..."}],"gate_version":"<version>"}
 ```
 
 `reference` is the `--default-ref` commit, `diff_base` the measuring base the
@@ -268,6 +269,8 @@ two trees are compared from (the tree of the diff base against the tree of
 `HEAD`), and `head` the commit `HEAD` names, all full commit ids; `--base`
 changes none of them.
 `spec_files` counts the regular files named `spec.md` at the diff base.
+`gate_version` is the version of the spec-gate that wrote the report, as in the
+lint report.
 Findings are sorted by `path`, then `code`, then `message`; a path is
 repository-relative and the report holds no absolute path. Exit codes: 0
 without findings, 1 with findings, 2 on a usage error (a missing `--repo`, no
