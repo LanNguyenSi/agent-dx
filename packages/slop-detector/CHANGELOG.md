@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Test only, no behaviour change: the line-index scaling test no longer asserts a wall-clock bound, which failed at random on slow shared runners. It asserts a deterministic work count (a new `lineIndexWorkCount` export next to `lineIndexBuildCount`) and the index build count instead, so a per-finding scan or a per-finding index rebuild still fails it.
+- Test only, no behaviour change: the line-index scaling test no longer asserts an absolute wall-clock bound, which failed at random on slow shared runners. It now asserts the index build count and a deterministic work count (a new `lineIndexWorkCount` export next to `lineIndexBuildCount`), which catch a per-finding scan through the counted paths or a per-finding index rebuild, and a second test compares the run time at 5000 and 20000 findings (ratio below 10, linear is about 4 and quadratic about 16), which also catches an uncounted quadratic lookup.
 
 ## [0.9.0] - 2026-10-12
 

@@ -130,4 +130,58 @@ describe("finding positions scale with file size plus findings", () => {
     },
     TIMEOUT_MS,
   );
+
+  // Implementation-agnostic guard: it times the real workload at n and 4n
+  // findings and compares the two, so it also fails for a lookup that
+  // bypasses the counters above. Linear work gives a ratio near 4 and
+  // quadratic work near 16; the bound sits between them, and comparing two
+  // runs on the same machine keeps the check independent of runner speed.
+  it(
+    "grows near-linearly when the finding count quadruples",
+    () => {
+      const small = 5000;
+      const large = 4 * small;
+      const bound = 10;
+      const runOnce = (count: number): number => {
+        const lines = [
+          "on: push",
+          "jobs:",
+          "  build:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+        ];
+        for (let i = 0; i < count; i++) {
+          lines.push("      - run: echo ${{ inputs.version }}");
+        }
+        const text = lines.join("\n");
+        const started = performance.now();
+        const findings = checkText(text, ".github/workflows/publish.yml", {
+          packs: allPacks,
+          config: defaultConfig(),
+          packFilter: ["workflow-slop"],
+        }).filter((v) => v.ruleId === "workflow-slop/run-expression");
+        const elapsed = performance.now() - started;
+        expect(findings).toHaveLength(count);
+        return elapsed;
+      };
+      const median = (count: number): number => {
+        const times = [runOnce(count), runOnce(count), runOnce(count)];
+        times.sort((a, b) => a - b);
+        return times[1];
+      };
+      runOnce(small); // warm-up
+      const timeSmall = median(small);
+      const timeLarge = median(large);
+      // A denominator this small would make the ratio noise.
+      expect(timeSmall).toBeGreaterThan(5);
+      const ratio = timeLarge / timeSmall;
+      if (process.env.LINE_INDEX_SHOW_RATIO) {
+        console.log(
+          `ratio ${ratio.toFixed(2)} small ${timeSmall.toFixed(1)} large ${timeLarge.toFixed(1)}`,
+        );
+      }
+      expect(ratio).toBeLessThan(bound);
+    },
+    TIMEOUT_MS,
+  );
 });
