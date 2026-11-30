@@ -35,7 +35,10 @@ it under open questions.
 - `specs/<id>/drafts/commands.yaml`
 
 You write the content of `spec.md`, but never the frontmatter `status` beyond
-`draft`, `base_commit` or `commands_ref`: those are set by code. In
+`draft`. For the first `spec.md` you copy `base_commit` and `commands_ref`
+verbatim from `source/meta.json` (no verb seeds a first `spec.md`, and lint
+compares both values with `source/meta.json`), and you never change them
+afterwards: a carry-over sets them by code. In
 `questions.json` you write questions, never answers; `spec-gate answer` writes
 those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
 `review/coldread.md`, anything under `source/`, or `.spec-gate/`.
@@ -73,8 +76,13 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   `recommended` option only on a `divergence` question.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding.
-- Run `spec-gate lint <spec-dir>` yourself when you can and fix the errors that
-  are yours before you return.
+- Run `spec-gate lint <spec-dir> --repo <repo> --default-ref
+  refs/remotes/<remote>/<default>` yourself when you can and fix the errors
+  that are yours before you return. `--default-ref` takes the full
+  remote-tracking ref: a short ref such as `origin/main` is refused and a
+  local branch misleads. The plain call `spec-gate lint <spec-dir>` lists the
+  git rules (`static-command-unknown`, `selector-command-trap`, stale
+  evidence) under `skipped`, so a greenfield spec looks clean without them.
 
 ## Greenfield rule
 

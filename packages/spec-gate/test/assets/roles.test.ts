@@ -480,6 +480,27 @@ describe("each role owns exactly its files", () => {
       expect(text).toContain(clause);
   });
 
+  it("the translator lints with the full remote-tracking ref and copies the refs verbatim", () => {
+    const text = read(roleFile("translator")).replace(/\s+/g, " ");
+    for (const clause of [
+      "Run `spec-gate lint <spec-dir> --repo <repo> --default-ref refs/remotes/<remote>/<default>` yourself when you can",
+      "`--default-ref` takes the full remote-tracking ref: a short ref such as `origin/main` is refused and a local branch misleads.",
+      "The plain call `spec-gate lint <spec-dir>` lists the git rules (`static-command-unknown`, `selector-command-trap`, stale evidence) under `skipped`",
+      "For the first `spec.md` you copy `base_commit` and `commands_ref` verbatim from `source/meta.json`",
+      "and you never change them afterwards: a carry-over sets them by code.",
+    ])
+      expect(text).toContain(clause);
+  });
+
+  it("docs/roles.md and formats.md say the translator copies the refs verbatim", () => {
+    expect(read(ROLES_DOC).replace(/\s+/g, " ")).toContain(
+      "any later change to `base_commit` or `commands_ref` (it copies both verbatim from `source/meta.json` into the first `spec.md`)",
+    );
+    expect(read("docs/formats.md").replace(/\s+/g, " ")).toContain(
+      "No verb seeds a first `spec.md`: the translator copies `base_commit` and `commands_ref` verbatim from `source/meta.json` into it and never changes them afterwards (a carry-over sets them by code), and lint compares both with `source/meta.json`.",
+    );
+  });
+
   it("the cold-reader says it is read-only and names no file", () => {
     const sec =
       section(read(roleFile("cold-reader")), "Files you may write") ?? "";

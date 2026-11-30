@@ -326,7 +326,10 @@ Free prose. Nothing in it is normative.
 
 Frontmatter: `id`, `source` (always the literal `source/meta.json`),
 `base_commit`, `commands_ref`, `status`
-(`draft`, `proposed` or `superseded`) are required. `superseded_by` is
+(`draft`, `proposed` or `superseded`) are required. No verb seeds a first
+`spec.md`: the translator copies `base_commit` and `commands_ref` verbatim
+from `source/meta.json` into it and never changes them afterwards (a
+carry-over sets them by code), and lint compares both with `source/meta.json`. `superseded_by` is
 required with `superseded` and not allowed otherwise. `retired_ids` is
 optional. Unknown keys are rejected; in particular there is no `approved`:
 approval is derived, never stored. The frontmatter is YAML parsed with the

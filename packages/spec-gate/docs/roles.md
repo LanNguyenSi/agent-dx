@@ -67,7 +67,7 @@ directory belongs to a verb or to a person.
 | Role | May write | Never writes |
 |---|---|---|
 | discoverer | `triage.json` (the six fields and `blocking_unknowns`), `discovery.md` (including its "Open questions" list) | `class`, `rule_version`, `spec.md`, `testplan.yaml`, `source/`, `.spec-gate/` |
-| translator | `spec.md` content, `testplan.yaml`, `bindings.yaml`, `questions.json` (questions only), `drafts/commands.yaml` | `status` beyond `draft`, `base_commit`, `commands_ref`, answers, `triage.json`, `acks.yaml`, `bindings.log`, `review/coldread.md`, `.spec-gate/` |
+| translator | `spec.md` content, `testplan.yaml`, `bindings.yaml`, `questions.json` (questions only), `drafts/commands.yaml` | `status` beyond `draft`, any later change to `base_commit` or `commands_ref` (it copies both verbatim from `source/meta.json` into the first `spec.md`), answers, `triage.json`, `acks.yaml`, `bindings.log`, `review/coldread.md`, `.spec-gate/` |
 | cold-reader | nothing | every file |
 
 `discovery.md` and `drafts/commands.yaml` are rows of the layout table in
