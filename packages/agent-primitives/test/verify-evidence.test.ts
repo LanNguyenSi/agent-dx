@@ -1593,6 +1593,30 @@ describe("cli verify: evidence and argv", () => {
       expect(fs.readFileSync(file, "utf8")).toBe(earlier);
     });
 
+    it("an explicit check that ran no test runs alone and appends an error envelope", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}\n';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, [
+        "-x",
+        "test=printf ' Test Files  1 skipped (1)\\n      Tests  3 skipped (3)\\n'",
+        "--evidence",
+        file,
+        "--phase",
+        "baseline",
+        "--evidence-append",
+      ]);
+      expect(run.json.status).toBe("error");
+      expect(run.json.checks).toHaveLength(1);
+      expect(run.json.checks[0].reason).toBe("no_tests_executed");
+      const after = fs.readFileSync(file, "utf8");
+      expect(after.startsWith(earlier)).toBe(true);
+      const added = after.slice(earlier.length).trimEnd().split("\n");
+      expect(added).toHaveLength(1);
+      expect(JSON.parse(added[0]!)).toMatchObject({ result: "error" });
+    });
+
     it("row 6: an empty file receives this run's lines", async () => {
       const cwd = makeRepo();
       const file = path.join(fileDir(), "e.jsonl");
