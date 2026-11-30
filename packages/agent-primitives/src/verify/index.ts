@@ -7,7 +7,6 @@ import { truncationNote, nonZeroPassWarning } from "../pass-regex.js";
 import { UsageError } from "../envelope.js";
 import { CHECK_NAME_PATTERN } from "../check-names.js";
 import { containmentRoot } from "../probe/containment.js";
-import { detectKnownZeroTestsEvidence } from "../probe/zero-tests.js";
 import type { DefaultsFileVerify } from "../probe/defaults-file.js";
 import { readDefaultsFile } from "../probe/defaults-file.js";
 import {
@@ -24,6 +23,7 @@ import {
   substituteSelector,
 } from "./evidence.js";
 import type { EvidenceEnvelope } from "./evidence.js";
+import { verifyZeroTestsReading } from "./zero-tests.js";
 import { genericDetector } from "./detectors/generic.js";
 import { vitestDetector } from "./detectors/vitest.js";
 import { tscDetector } from "./detectors/tsc.js";
@@ -954,7 +954,7 @@ async function runOnce(
   // warning below, naming the reading's own reason.
   let noTestsVia: string | undefined;
   if (status === "pass") {
-    const zeroTests = detectKnownZeroTestsEvidence(
+    const zeroTests = verifyZeroTestsReading(
       execResult.stdoutTail,
       execResult.stderrTail,
       truncated,

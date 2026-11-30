@@ -7178,4 +7178,174 @@ describe("verify: a check that exited 0 but ran no test is error, never pass", (
     expect(check.passed).toBe(1);
     expect(check.failed).toBe(1);
   });
+
+  // A check that prints more than one summary is judged on all of them:
+  // only when none shows an executed test is it a no-test run.
+  describe("several summaries in one check", () => {
+    const SKIPPED = " Test Files  1 skipped (1)\n      Tests  7 skipped (7)\n";
+    const PASSED = " Test Files  1 passed (1)\n      Tests  3 passed (3)\n";
+
+    it("all-skipped summary first, then a summary with passed tests -> pass", async () => {
+      const result = await runTestCheck(`${SKIPPED}\n${PASSED}`);
+      expect(result.checks[0].status).toBe("pass");
+      expect(result.checks[0].reason).toBeUndefined();
+    });
+
+    it("a summary with passed tests first, then an all-skipped one -> pass", async () => {
+      const result = await runTestCheck(`${PASSED}\n${SKIPPED}`);
+      expect(result.checks[0].status).toBe("pass");
+      expect(result.checks[0].reason).toBeUndefined();
+    });
+
+    it("a console line that looks like an all-skipped summary before the real summary with passed tests -> pass", async () => {
+      const result = await runTestCheck(
+        `stdout | a.test.ts\n      Tests  2 skipped (2)\n\n${PASSED}`,
+      );
+      expect(result.checks[0].status).toBe("pass");
+    });
+
+    it("a summary with a failed segment counts as executed -> pass for the zero-test rule", async () => {
+      const result = await runTestCheck(
+        `${SKIPPED}\n Test Files  1 failed (1)\n      Tests  1 failed | 2 skipped (3)\n`,
+      );
+      expect(result.checks[0].reason).toBeUndefined();
+    });
+
+    it("control: two all-skipped summaries and nothing executed -> error", async () => {
+      const result = await runTestCheck(`${SKIPPED}\n${SKIPPED}`);
+      expect(result.checks[0].status).toBe("error");
+      expect(result.checks[0].reason).toBe("no_tests_executed");
+    });
+  });
+
+  // `FORCE_COLOR=1` and `--color=yes` wrap the summaries in SGR escapes.
+  describe("coloured output", () => {
+    it("node:test `tests 0` wrapped in SGR escapes -> error", async () => {
+      const result = await runTestCheck(
+        "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n\x1b[34mℹ fail 0\x1b[39m\n",
+      );
+      expectNoTestsError(result);
+    });
+
+    it("pytest `no tests ran` banner wrapped in SGR escapes -> error", async () => {
+      const result = await runTestCheck(
+        "collected 0 items\n\n\x1b[33m============================ \x1b[33mno tests ran\x1b[0m\x1b[33m in 0.00s\x1b[0m\x1b[33m =============================\x1b[0m\n",
+      );
+      expectNoTestsError(result);
+    });
+
+    it("pytest quiet `no tests ran` wrapped in SGR escapes -> error", async () => {
+      const result = await runTestCheck(
+        "\x1b[33m\x1b[33mno tests ran\x1b[0m\x1b[33m in 0.00s\x1b[0m\x1b[0m\n",
+      );
+      expectNoTestsError(result);
+    });
+
+    it("control: coloured node:test output with executed tests -> pass", async () => {
+      const result = await runTestCheck(
+        "\x1b[34mℹ tests 1\x1b[39m\n\x1b[34mℹ pass 1\x1b[39m\n",
+      );
+      expect(result.checks[0].status).toBe("pass");
+    });
+
+    it("the failure text still carries the tail as printed", async () => {
+      const coloured = "\x1b[34mℹ tests 0\x1b[39m\n";
+      const result = await runTestCheck(coloured);
+      expect(result.checks[0].failures[0].message).toContain("node_test");
+    });
+  });
+
+  // `truncated` is forwarded to the reader: its go branch rests on the
+  // ABSENCE of a package line that ran, and a truncated tail may have
+  // lost that very line.
+  describe("a truncated tail", () => {
+    const goHeaders = Array.from(
+      { length: 61 },
+      () => "ok  \texample.com/n\t0.01s [no tests to run]",
+    ).join("\n");
+
+    async function runGo(stdoutTruncated: boolean) {
+      const cwd = makeTmpDir();
+      writePackageJson(cwd, { test: "run-tests" });
+      const { fn } = makeStubExec({
+        [COMMAND]: { exitCode: 0, stdoutTail: goHeaders, stdoutTruncated },
+      });
+      return verify({
+        cwd,
+        logDir: makeTmpDir(),
+        checks: ["test"],
+        execFn: fn,
+        detectors: DEFAULT_DETECTORS,
+      });
+    }
+
+    it("go `[no tests to run]` lines in a truncated tail (the ran line scrolled out) -> pass, no reason", async () => {
+      const result = await runGo(true);
+      expect(result.checks[0].status).toBe("pass");
+      expect(result.checks[0].reason).toBeUndefined();
+    });
+
+    it("control: the same lines in an untruncated tail -> error", async () => {
+      expectNoTestsError(await runGo(false));
+    });
+  });
+
+  // vitest's "no test files" statement is read only where it is
+  // vitest's own: its real line, or a vitest banner.
+  describe("the vitest no-test-files phrase", () => {
+    it("a lint or build output that merely mentions the phrase -> pass", async () => {
+      const result = await runTestCheck(
+        "eslint: 0 problems. note: a CI script warns 'No test files found' when the glob is empty\n",
+      );
+      expect(result.checks[0].status).toBe("pass");
+      expect(result.checks[0].reason).toBeUndefined();
+    });
+
+    it("vitest's real --passWithNoTests line -> error", async () => {
+      expectNoTestsError(
+        await runTestCheck(
+          "\n RUN  v4.1.12 /project\n\nNo test files found, exiting with code 0\n",
+        ),
+      );
+    });
+
+    it("the phrase under a vitest banner without the exit-code suffix -> error", async () => {
+      expectNoTestsError(
+        await runTestCheck("\n RUN  v4.1.12 /project\n\nNo test files found\n"),
+      );
+    });
+
+    it("the real line alone, without a banner (a trimmed tail) -> error", async () => {
+      expectNoTestsError(
+        await runTestCheck("No test files found, exiting with code 0\n"),
+      );
+    });
+  });
+
+  // The same readings apply to what the check wrote to stderr.
+  describe("output on stderr", () => {
+    async function runStderr(stderrTail: string) {
+      const cwd = makeTmpDir();
+      writePackageJson(cwd, { test: "run-tests" });
+      const { fn } = makeStubExec({
+        [COMMAND]: { exitCode: 0, stdoutTail: "", stderrTail },
+      });
+      return verify({
+        cwd,
+        logDir: makeTmpDir(),
+        checks: ["test"],
+        execFn: fn,
+        detectors: DEFAULT_DETECTORS,
+      });
+    }
+
+    it("coloured node:test `tests 0` on stderr -> error", async () => {
+      expectNoTestsError(await runStderr("\x1b[34mℹ tests 0\x1b[39m\n"));
+    });
+
+    it("the no-test-files phrase mentioned on stderr by a non-vitest tool -> pass", async () => {
+      const result = await runStderr("warn: No test files found in config\n");
+      expect(result.checks[0].status).toBe("pass");
+    });
+  });
 });
