@@ -1108,19 +1108,6 @@ async function runOnce(
   };
 }
 
-/** The warning for `-x` given without `-c` (see `verify()`); a stable
- * `hint:` prefix lets a caller tell it from a result warning. */
-export const XOVERRIDE_WITHOUT_CHECKS_HINT = `hint: -x given without -c: the default check list (${DEFAULT_CHECKS.join(",")}) still runs; pass -c <names> to choose the run set`;
-
-/** The same hint when a repo preset supplied the run list: the built-in
- * names would be false there (it is the preset's list that runs), so the
- * preset's own names in the preset's own run order are named instead. The
- * suffix is shared with the built-in wording so a reader who knows one
- * recognises the other. */
-function presetXOverrideWithoutChecksHint(names: string[]): string {
-  return `hint: -x given without -c: the repo preset check list (${names.join(",")}) still runs; pass -c <names> to choose the run set`;
-}
-
 /**
  * Runs the configured checks in order (build, typecheck, lint, test by
  * default) through exec.ts, one at a time, selecting a detector per check
@@ -1158,8 +1145,19 @@ export async function verify(options: VerifyOptions): Promise<VerifyResult> {
   // order), not the built-in one; with `-c` the preset only supplies
   // commands, and each `-c` name resolves against preset and package.json
   // alike.
+  //
+  // Explicit checks given without `-c` (`-x` or `--argv`) are the whole run
+  // set: neither the built-in list nor the preset's list runs beside them.
+  // With `-c` the listed names run and the explicit checks are added.
+  const explicitChecksGiven =
+    Object.keys(explicitOverrides).length > 0 || argvNames.length > 0;
   const requestedItems =
-    options.checks ?? (preset ? presetRunList(preset) : DEFAULT_CHECKS);
+    options.checks ??
+    (explicitChecksGiven
+      ? []
+      : preset
+        ? presetRunList(preset)
+        : DEFAULT_CHECKS);
 
   // A `-c` item that is not a valid check name is accepted as an implicit
   // `-x`: the item itself becomes that check's command (merged into
@@ -1394,35 +1392,6 @@ export async function verify(options: VerifyOptions): Promise<VerifyResult> {
   const scripts = readScripts(options.cwd);
   const warnings: string[] = [];
   warnings.push(...implicitWarnings);
-  // `-x` alone adds its check to the run list instead of replacing it: a
-  // caller who wrote `-x name=cmd` to run just that command otherwise finds
-  // the whole default list (or, with a repo preset, the whole preset list)
-  // running (and skipped as `no_script`) beside it. Said once, in the
-  // warnings, when no `-c` was given and at least one `-x` was; the list it
-  // names is the one that actually runs, so the preset's own names go into
-  // the preset wording.
-  if (
-    options.checks === undefined &&
-    Object.keys(explicitOverrides).length > 0
-  ) {
-    warnings.push(
-      preset
-        ? presetXOverrideWithoutChecksHint(presetRunList(preset))
-        : XOVERRIDE_WITHOUT_CHECKS_HINT,
-    );
-  }
-  // The same hint for `--argv`: its check is added to the run list, not
-  // the whole list, so the default (or preset) list still runs beside it.
-  // `-x` already said so above when both were given.
-  if (
-    options.checks === undefined &&
-    Object.keys(explicitOverrides).length === 0 &&
-    argvNames.length > 0
-  ) {
-    warnings.push(
-      `hint: --argv given without -c: the ${preset ? "repo preset" : "default"} check list (${(preset ? presetRunList(preset) : DEFAULT_CHECKS).join(",")}) still runs; pass -c <names> to choose the run set`,
-    );
-  }
   const namesNeedingScripts = names.some(
     (name) =>
       !Object.prototype.hasOwnProperty.call(overrides, name) &&

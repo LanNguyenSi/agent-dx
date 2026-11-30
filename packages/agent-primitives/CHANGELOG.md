@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `verify --evidence-append` adds this run's evidence envelopes to the end
+  of the `--evidence` file instead of replacing it, so one file can keep
+  the baseline and the later closure envelopes of one work item. An absent
+  or empty file is created; existing lines are kept byte for byte; a
+  non-empty file that does not end in a newline is refused with
+  `evidence_append_unterminated` and left unchanged. Only valid together
+  with `--evidence`; concurrent appending runs on one file are not
+  supported.
+
+### Changed
+
+- `verify` with `-x` or `--argv` and no `-c` now runs only the explicit
+  checks, not the default (or repo preset) list beside them; the hint
+  that announced the old behaviour is gone. With `-c` the listed checks
+  plus the explicit ones run, as before. The rule is in `verify()`, so
+  library callers get it too. Upgrade note: a call that gave `-x` or
+  `--argv` without `-c` and relied on the default checks running beside it
+  now needs `-c build,typecheck,lint,test` (or the list it wants).
+
 ### Security
 
 - `verify`: a test check whose output shows that no test ran is `error`,

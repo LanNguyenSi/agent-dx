@@ -1314,6 +1314,28 @@ const SUMMARY_FLAG_HELP = (what: string): string =>
 const PRINT_FLAG_HELP =
   "print only these comma-separated top-level envelope fields (dotted paths descend into objects, not into arrays) as one JSON object instead of the envelope; read from the unreduced result, so -m does not shorten a field; an unknown field is a usage error; takes precedence over -f; exit codes unchanged";
 
+/** True when the file exists, is not empty and its last byte is not a
+ * newline. An absent file is fine (it is created); any other read error
+ * propagates so the caller reports `evidence_write_failed`. */
+function endsWithoutNewline(file: string): boolean {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 interface VerifyCliOptions {
   checks?: string[];
   exec: Record<string, string>;
@@ -1322,6 +1344,7 @@ interface VerifyCliOptions {
   selector: Record<string, string>;
   discovery: Record<string, string>;
   evidence?: string;
+  evidenceAppend?: boolean;
   phase?: EvidencePhase;
   producer?: EvidenceProducer;
   ciRun?: string;
@@ -1378,6 +1401,10 @@ program
     "write one evidence envelope per check to <file> (JSON Lines, schema schemas/evidence-envelope.json); needs --phase and a git work tree",
   )
   .option(
+    "--evidence-append",
+    "append this run's envelopes to the --evidence file instead of replacing it (the file is created when absent; a non-empty file whose last byte is not a newline is refused with evidence_append_unterminated and left unchanged); only with --evidence; two runs appending to one file at once are not supported",
+  )
+  .option(
     "--phase <phase>",
     `the evidence phase (${EVIDENCE_PHASES.join(" or ")}); only with --evidence`,
     parseEvidencePhase,
@@ -1428,12 +1455,18 @@ program
     // mapper, ahead of any preset error the run would otherwise report.
     try {
       if (opts.evidence === undefined) {
-        const stray = (["phase", "producer", "ciRun"] as const).find(
-          (key) => opts[key] !== undefined,
-        );
+        const stray = (
+          ["phase", "producer", "ciRun", "evidenceAppend"] as const
+        ).find((key) => opts[key] !== undefined);
         if (stray !== undefined) {
+          const flag =
+            stray === "ciRun"
+              ? "ci-run"
+              : stray === "evidenceAppend"
+                ? "evidence-append"
+                : stray;
           throw new VerifyUsageError(
-            `verify: --${stray === "ciRun" ? "ci-run" : stray} only applies together with --evidence`,
+            `verify: --${flag} only applies together with --evidence`,
             "evidence_option_without_file",
           );
         }
@@ -1507,12 +1540,32 @@ program
     let evidenceNote: { file: string; count: number } | undefined;
     if (opts.evidence !== undefined && result.evidence !== undefined) {
       const lines = result.evidence.map((e) => `${JSON.stringify(e)}\n`);
+      const evidencePath = path.resolve(global.cwd, opts.evidence);
       try {
-        fs.writeFileSync(
-          path.resolve(global.cwd, opts.evidence),
-          lines.join(""),
-        );
-        evidenceNote = { file: opts.evidence, count: lines.length };
+        if (opts.evidenceAppend === true) {
+          // An existing file must end in a newline, or the first appended
+          // line would be glued onto the last one and corrupt both. The
+          // check and the write are one decision: a refused file is left
+          // byte-unchanged.
+          const unterminated = endsWithoutNewline(evidencePath);
+          if (unterminated) {
+            result = {
+              ...result,
+              status: result.status === "pass" ? "error" : result.status,
+              reason: result.reason ?? "evidence_append_unterminated",
+              warnings: [
+                ...result.warnings,
+                `evidence: ${opts.evidence} is not empty and does not end in a newline; nothing was appended`,
+              ],
+            };
+          } else {
+            fs.appendFileSync(evidencePath, lines.join(""));
+            evidenceNote = { file: opts.evidence, count: lines.length };
+          }
+        } else {
+          fs.writeFileSync(evidencePath, lines.join(""));
+          evidenceNote = { file: opts.evidence, count: lines.length };
+        }
       } catch (err) {
         result = {
           ...result,

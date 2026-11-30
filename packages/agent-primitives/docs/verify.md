@@ -179,7 +179,7 @@ Precedence, and what runs:
 | file alone (no `-c`) | the preset's own list (`order`, then the remaining keys in file order), NOT the built-in list; every check resolves to its preset script                                                                                               |
 | `-c` alone (no file) | unchanged: the `-c` names, each resolved against `package.json`                                                                                                                                                                        |
 | file + `-c`          | the `-c` order selects from the union of the preset names and the built-ins; a selected preset name still runs its preset script                                                                                                       |
-| file + `-x`          | the run list is the preset list; `-x` wins for the check it names, the other preset entries resolve as usual                                                                                                                           |
+| file + `-x`          | only the `-x` check runs (an explicit check without `-c` is the whole run set, see Check resolution); the preset list does not run beside it                                                                                           |
 | file + `-c` + `-x`   | `-c` gives the order, the preset gives the script, `-x` wins wherever it speaks (an implicit `-x` from a command `-c` item counts as `-x`)                                                                                             |
 | `verify` key absent  | the built-in list, exactly as before this option existed                                                                                                                                                                               |
 | `checks` empty       | nothing runs: `status: "usage_error"`, `reason: "empty_preset"`, exit `2`                                                                                                                                                              |
@@ -213,17 +213,18 @@ a `-x` command without recomputing the precedence.
 
 ## Check resolution
 
-`-x` alone does not replace the run list: `verify -x name=cmd` runs
-`build`, `typecheck`, `lint` and `test` as well as `name`, and each default
-check without a script or `-x` override is a `no_script` non-pass. With a
-repo preset and no `-c` the same is true of the preset's own list: it runs
-beside `name` (the `file + -x` row above), not the built-in list. When at
-least one `-x` is given and `-c` is not, the `warnings` carry a hint naming
-the list that still runs: without a preset
-`hint: -x given without -c: the default check list (build,typecheck,lint,test) still runs; pass -c <names> to choose the run set`,
-with one
-`hint: -x given without -c: the repo preset check list (<names in run order>) still runs; pass -c <names> to choose the run set`.
-Giving `-c` (even an empty list) or giving no `-x` leaves it out.
+An explicit check given without `-c` is the whole run set. `verify -x
+name=cmd` runs `name` and nothing else, and so does `verify --argv name=[...]`
+(or both together: just those checks); neither the built-in list
+(`build`, `typecheck`, `lint`, `test`) nor a repo preset's list runs beside
+them, and no hint is printed. With `-c` the listed names run and the
+explicit checks are added after them (`-c build -x extra=cmd` runs `build`
+and `extra`; `-c ''` with `--argv` runs just the argv checks). With none of
+`-c`, `-x` and `--argv` the preset's list, or the built-in list, runs as
+before. The rule lives in the library: `verify()` called with `overrides` or
+`argvChecks` and without `checks` behaves the same way. To keep the default
+checks beside an explicit one, name them: `-c build,typecheck,lint,test -x
+extra=cmd`.
 
 Check resolution, per name: an `-x` override wins; then a repo preset entry
 runs the script it names; otherwise a matching `package.json`
@@ -558,7 +559,8 @@ file and a test name together.
   zsh, dash, ksh); an `execFn` that uses csh, tcsh, fish or cmd.exe must
   honour `options.argv`. A selector must be one line without control
   characters (`selector_invalid` otherwise). The name follows the same rules as any check name. It runs where
-  `-c` puts it, or after the listed checks when `-c` does not name it, and
+  `-c` puts it, after the listed checks when `-c` does not name it, and alone
+  when there is no `-c` (see Check resolution), and
   it wins over a repository preset entry and a `package.json` script of the
   same name. Naming the same check with `-x` is a usage error
   (`argv_name_collision`), and so is giving `--argv` twice for one check.
@@ -650,10 +652,29 @@ package and exported as `agent-primitives/schemas/evidence-envelope.json`;
 - `producer` and `phase` are labels the caller supplies; `verify` cannot
   tell a CI job from a workstation. A consumer that trusts `producer: ci`
   checks the `ci_run` reference against the CI itself.
-- An evidence file that cannot be written makes a `pass` run an `error`
+- `--evidence-append` (only with `--evidence`) adds this run's lines to the
+  end of the file instead of replacing it, so one file can hold the
+  baseline and the later closure envelopes of the same work. An absent or
+  empty file is created or filled with exactly this run's lines; a file
+  that already holds lines keeps them byte for byte. A non-empty file whose
+  last byte is not a newline is refused: the checks run as usual, nothing
+  is written, the file stays unchanged, and a `pass` run becomes an `error`
+  with `reason: "evidence_append_unterminated"` (exit `2`), because the
+  first appended line would otherwise be glued onto the last one. The run's
+  text is written with one append call, and `evidence.count` states how many
+  lines this run wrote, not how many the file holds. A symlink is followed,
+  as without the flag. No locking is done: two runs appending to one file at
+  the same time are not supported, and neither is another writer between the
+  last-byte check and the append. The check opens the file for reading, so
+  an existing file that is write-only for the user fails as
+  `evidence_write_failed`, and a FIFO or other special file blocks: append
+  only to regular files. `--evidence-append` without `--evidence`
+  is a usage error (`evidence_option_without_file`).
+- An evidence file that cannot be written (also with `--evidence-append`: a
+  directory, an unwritable path) makes a `pass` run an `error`
   (`reason: "evidence_write_failed"`, exit `2`); a run that already failed
-  keeps its status. `--phase`, `--producer` and `--ci-run`
-  without `--evidence` are a usage error (`evidence_option_without_file`),
+  keeps its status. `--phase`, `--producer`, `--ci-run` and
+  `--evidence-append` without `--evidence` are a usage error (`evidence_option_without_file`),
   and `--evidence` without `--phase` is `evidence_phase_required`.
 
 ## Compact views: --summary and --print

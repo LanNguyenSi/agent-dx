@@ -532,7 +532,7 @@ describe("drift --summary under --strict", () => {
   });
 });
 
-describe("verify --summary and the -x without -c hint (CLI)", () => {
+describe("verify --summary and -x without -c (CLI)", () => {
   it("prints one line per check with the first failure, then the totals line", async () => {
     const repo = verifyRepo();
     const run = await spawnCli(["-C", repo, ...VERIFY_ARGS, "--summary"]);
@@ -596,7 +596,7 @@ describe("verify --summary and the -x without -c hint (CLI)", () => {
     expect(JSON.parse(uncapped.stdout)).toEqual({ truncated: false });
   });
 
-  it("-x without -c puts the hint in warnings; -c or neither does not", async () => {
+  it("-x without -c runs only that check and gives no hint; -c, an empty -c or neither give none either", async () => {
     const repo = verifyRepo();
     const withX = await spawnCli([
       "-C",
@@ -605,12 +605,14 @@ describe("verify --summary and the -x without -c hint (CLI)", () => {
       "-x",
       "a=node -e 0",
       "--print",
-      "warnings",
+      "warnings,checks",
     ]);
-    const warnings = JSON.parse(withX.stdout).warnings as string[];
-    expect(warnings[0]).toBe(
-      "hint: -x given without -c: the default check list (build,typecheck,lint,test) still runs; pass -c <names> to choose the run set",
-    );
+    const printed = JSON.parse(withX.stdout) as {
+      warnings: string[];
+      checks: { name: string }[];
+    };
+    expect(printed.warnings).toEqual([]);
+    expect(printed.checks.map((c) => c.name)).toEqual(["a"]);
     const withC = await spawnCli([
       "-C",
       repo,

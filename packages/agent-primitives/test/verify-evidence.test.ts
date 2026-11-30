@@ -933,17 +933,18 @@ describe("verify: argv-form checks and selectors", () => {
       expect(calls.map((c) => c.cmd)).toEqual(["echo x", "true"]);
     });
 
-    it("--argv without -c warns that the default list still runs", async () => {
+    it("--argv without -c runs only the argv check, with no default-list hint", async () => {
       const cwd = makeRepo();
+      const { fn, calls } = makeStubExec();
       const result = await verify({
         cwd,
         logDir: makeTmpDir(),
         argvChecks: { t: ["echo", "x"] },
-        execFn: makeStubExec().fn,
+        execFn: fn,
       });
-      expect(result.warnings.join("\n")).toContain(
-        "hint: --argv given without -c: the default check list",
-      );
+      expect(result.checks.map((c) => c.name)).toEqual(["t"]);
+      expect(calls.map((c) => c.cmd)).toEqual(["echo x"]);
+      expect(result.warnings.join("\n")).not.toContain("hint:");
     });
 
     it("an argv check with a bad name is refused like any check name", async () => {
@@ -1445,6 +1446,7 @@ describe("cli verify: evidence and argv", () => {
       ["--phase", "baseline"],
       ["--producer", "local"],
       ["--ci-run", "1"],
+      ["--evidence-append"],
     ]) {
       const run = await cli(cwd, ["-c", "", "-x", "a=exit 0", ...extra]);
       expect(run.code, extra.join(" ")).toBe(2);
@@ -1487,6 +1489,204 @@ describe("cli verify: evidence and argv", () => {
       ]);
       expect(run.code, extra.join(" ")).toBe(2);
     }
+  });
+
+  describe("--evidence-append", () => {
+    const evidenceArgs = (file: string, ...more: string[]) => [
+      "-c",
+      "",
+      "-x",
+      "a=exit 0",
+      "--evidence",
+      file,
+      "--phase",
+      "baseline",
+      ...more,
+    ];
+    const fileDir = () => makeTmpDir();
+
+    it("row 1: an absent file is created and holds exactly this run's lines", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      expect(run.code).toBe(0);
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toBe("");
+      expect(run.json.evidence).toEqual({ file, count: 1 });
+    });
+
+    it("row 2: an absent file is created without the flag", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const run = await cli(cwd, evidenceArgs(file));
+      expect(run.code).toBe(0);
+      expect(fs.readFileSync(file, "utf8").split("\n")).toHaveLength(2);
+    });
+
+    it("row 3: existing lines are kept byte-identical and this run's lines follow", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}\n{"earlier":2}\n';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      expect(run.code).toBe(0);
+      const after = fs.readFileSync(file, "utf8");
+      expect(after.startsWith(earlier)).toBe(true);
+      const added = after.slice(earlier.length).trimEnd().split("\n");
+      expect(added).toHaveLength(1);
+      expect(JSON.parse(added[0]!)).toMatchObject({ phase: "baseline" });
+      // count says what THIS run wrote, not the file's line count.
+      expect(run.json.evidence).toEqual({ file, count: 1 });
+    });
+
+    it("row 4: without the flag the file is truncated to this run's lines", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      fs.writeFileSync(file, '{"earlier":1}\n{"earlier":2}\n');
+      const run = await cli(cwd, evidenceArgs(file));
+      expect(run.code).toBe(0);
+      const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!)).toMatchObject({ phase: "baseline" });
+    });
+
+    it("row 5: a non-empty file without a final newline is refused and left unchanged", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      expect(run.code).toBe(2);
+      expect(run.json.status).toBe("error");
+      expect(run.json.reason).toBe("evidence_append_unterminated");
+      expect(run.json).not.toHaveProperty("evidence");
+      expect(run.json.checks).toHaveLength(1);
+      expect(run.json.checks[0].status).toBe("pass");
+      expect(fs.readFileSync(file, "utf8")).toBe(earlier);
+    });
+
+    it("row 5b: a failing run keeps its status when the file is unterminated, and nothing is written", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, [
+        "-c",
+        "",
+        "-x",
+        "a=exit 1",
+        "--evidence",
+        file,
+        "--phase",
+        "baseline",
+        "--evidence-append",
+      ]);
+      expect(run.json.status).toBe("fail");
+      expect(run.json.checks[0].status).toBe("fail");
+      expect(run.json).not.toHaveProperty("evidence");
+      expect(
+        (run.json.warnings as string[]).some((w) =>
+          w.includes("nothing was appended"),
+        ),
+      ).toBe(true);
+      expect(fs.readFileSync(file, "utf8")).toBe(earlier);
+    });
+
+    it("an explicit check that ran no test runs alone and appends an error envelope", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      const earlier = '{"earlier":1}\n';
+      fs.writeFileSync(file, earlier);
+      const run = await cli(cwd, [
+        "-x",
+        "test=printf ' Test Files  1 skipped (1)\\n      Tests  3 skipped (3)\\n'",
+        "--evidence",
+        file,
+        "--phase",
+        "baseline",
+        "--evidence-append",
+      ]);
+      expect(run.json.status).toBe("error");
+      expect(run.json.checks).toHaveLength(1);
+      expect(run.json.checks[0].reason).toBe("no_tests_executed");
+      const after = fs.readFileSync(file, "utf8");
+      expect(after.startsWith(earlier)).toBe(true);
+      const added = after.slice(earlier.length).trimEnd().split("\n");
+      expect(added).toHaveLength(1);
+      expect(JSON.parse(added[0]!)).toMatchObject({ result: "error" });
+    });
+
+    it("row 6: an empty file receives this run's lines", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      fs.writeFileSync(file, "");
+      const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      expect(run.code).toBe(0);
+      expect(fs.readFileSync(file, "utf8").trimEnd().split("\n")).toHaveLength(
+        1,
+      );
+    });
+
+    it("row 7: a directory as the path is evidence_write_failed", async () => {
+      const cwd = makeRepo();
+      const dir = fileDir();
+      const run = await cli(cwd, evidenceArgs(dir, "--evidence-append"));
+      expect(run.code).toBe(2);
+      expect(run.json.status).toBe("error");
+      expect(run.json.reason).toBe("evidence_write_failed");
+      expect(run.json.warnings.join("\n")).toContain(
+        "evidence: could not write",
+      );
+    });
+
+    it("row 7: a missing parent directory is evidence_write_failed", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "missing-dir", "e.jsonl");
+      const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      expect(run.code).toBe(2);
+      expect(run.json.reason).toBe("evidence_write_failed");
+    });
+
+    it("row 9: a symlink is followed, as the plain write follows it today", async () => {
+      const cwd = makeRepo();
+      const dir = fileDir();
+      const target = path.join(dir, "target.jsonl");
+      const link = path.join(dir, "link.jsonl");
+      fs.writeFileSync(target, '{"earlier":1}\n');
+      fs.symlinkSync(target, link);
+      const plain = await cli(cwd, evidenceArgs(link));
+      expect(plain.code).toBe(0);
+      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(
+        fs.readFileSync(target, "utf8").trimEnd().split("\n"),
+      ).toHaveLength(1);
+      const appended = await cli(cwd, evidenceArgs(link, "--evidence-append"));
+      expect(appended.code).toBe(0);
+      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(
+        fs.readFileSync(target, "utf8").trimEnd().split("\n"),
+      ).toHaveLength(2);
+    });
+
+    it("a second appending run adds its lines after the first run's", async () => {
+      const cwd = makeRepo();
+      const file = path.join(fileDir(), "e.jsonl");
+      await cli(cwd, evidenceArgs(file, "--evidence-append"));
+      const second = await cli(
+        cwd,
+        evidenceArgs(file, "--evidence-append").map((a) =>
+          a === "baseline" ? "closure" : a,
+        ),
+      );
+      expect(second.code).toBe(0);
+      const phases = fs
+        .readFileSync(file, "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((l) => (JSON.parse(l) as { phase: string }).phase);
+      expect(phases).toEqual(["baseline", "closure"]);
+    });
   });
 
   it("an unwritable evidence file turns a pass into an error and says so", async () => {
