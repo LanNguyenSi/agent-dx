@@ -10,7 +10,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkApproval } from "../../src/approve/index.js";
 import type { LintRunResult } from "../../src/lint/index.js";
 import type { RuleContext, RuleFinding } from "../../src/lint/types.js";
-import { build, check, cond, failing, hostFor, requestFor } from "./helpers.js";
+import { REMOTE_MAIN } from "../lint/git-helpers.js";
+import {
+  build,
+  check,
+  checkLanded,
+  cond,
+  failing,
+  hostFor,
+  land,
+  requestFor,
+} from "./helpers.js";
 
 const seam = vi.hoisted(() => ({
   /** Replaces the result of the final lint. */
@@ -119,6 +129,66 @@ describe("condition 4 and the final lint", { timeout: 60_000 }, () => {
     const report = await check(s);
     expect(cond(report, 4)).toMatchObject({ ok: false, code: "head-moved" });
     expect(report.head).toBe(s.head);
+    expect(report.approved).toBe(false);
+    expect(failing(report)).toEqual([4]);
+  });
+
+  /** Moves the default ref to `commit`, as a fetch would while the lint runs. */
+  function moveRef(dir: string, commit: string): void {
+    execFileSync("git", ["-C", dir, "update-ref", REMOTE_MAIN, commit], {
+      stdio: "ignore",
+    });
+  }
+
+  it("the default ref moved while the lint ran: default-ref-moved, no ref value in the message", async () => {
+    const s = await build();
+    seam.afterLint = (result) => {
+      moveRef(s.dir, s.draft);
+      return result;
+    };
+    const report = await check(s);
+    expect(cond(report, 4)).toMatchObject({
+      ok: false,
+      code: "default-ref-moved",
+    });
+    expect(JSON.stringify(cond(report, 4))).not.toContain(s.draft);
+    expect(JSON.stringify(cond(report, 4))).not.toContain(REMOTE_MAIN);
+    expect(report.approved).toBe(false);
+    expect(failing(report)).toEqual([4]);
+  });
+
+  it("the default ref moved while the lint ran, after the merge: default-ref-moved", async () => {
+    const m = await land(await build(), "merge-commit");
+    seam.afterLint = (result) => {
+      moveRef(m.dir, m.draft);
+      return result;
+    };
+    const report = await checkLanded(m);
+    expect(cond(report, 4)).toMatchObject({
+      ok: false,
+      code: "default-ref-moved",
+    });
+    expect(report.approved).toBe(false);
+    expect(failing(report)).toEqual([4]);
+  });
+
+  it("the default ref cannot be read again after the lint: git-failed, a report and no exception", async () => {
+    const s = await build();
+    const error = await gitError();
+    // The first call resolves the git inputs, the second is the check's own,
+    // the third the re-read after the lint (the lint's own reads are not
+    // counted here: the wrapper sits on the module the check imports).
+    seam.resolveRefCalls = 0;
+    let lintRan = false;
+    seam.afterLint = (result) => {
+      lintRan = true;
+      return result;
+    };
+    seam.onResolveRef = () => {
+      if (lintRan) throw error;
+    };
+    const report = await check(s);
+    expect(cond(report, 4)).toMatchObject({ ok: false, code: "git-failed" });
     expect(report.approved).toBe(false);
     expect(failing(report)).toEqual([4]);
   });
