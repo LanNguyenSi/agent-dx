@@ -1,5 +1,21 @@
 # Formats
 
+## In one minute
+
+A spec is a directory of plain files, `specs/<id>/`: the request as it was
+filed, the triage answers, `spec.md` (goal, acceptance criteria, non-goals,
+decisions, and a source ledger that gives every line of the request one fate),
+`testplan.yaml` (how each criterion is proven), `bindings.yaml` (which test
+proves which row) and `questions.json`. Every normative line carries a stable ID
+such as `AC-1` or `TP-2`, and IDs are never reused. The parsers are strict on
+purpose: an unknown key, a duplicate ID or an invisible character is an error,
+not something skipped. The commits a check reads at (`base_commit`,
+`commands_ref`) are set by code, never by a model.
+
+See each file in a real spec directory, with the command that wrote or checked
+it, in the [worked example](example.md). The reference below is the exact
+grammar.
+
 This page describes the files `spec-gate` reads and writes, how each one is
 parsed, and which revision of each input a step reads. The parsers live in
 `src/formats/`. They are pure: text (or an already decoded value) in, a

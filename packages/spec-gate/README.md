@@ -1,224 +1,165 @@
 # spec-gate
 
-`spec-gate` turns a ticket or intent into a checked, reviewable spec and
-test plan before implementation starts. The package is young: the CLI
-answers `--help` and `--version` and runs the `intake file`, `triage`,
-`digest`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`, `export`,
-`questions`, `answer`, `status`, `approve-check`, `closure`, `drift` and `init`
-verbs described below, and further capabilities land as subcommands on top of
-this entry point as they are built.
+A ticket says what someone wants; it rarely says how anyone will know the work
+is right. `spec-gate` turns a ticket or intent into a checked, reviewable spec
+and test plan before implementation starts: every line of the request ends up
+as a criterion, a decision or a recorded reason to drop it, every criterion is
+tied to a test that proves it, open questions go to a person, and a spec only
+counts as approved when a named approver has reviewed exactly the text that
+will be built. The CLI does the checks and the state changes; three agent
+roles (discoverer, translator, cold-reader) do the reading and writing that
+need judgement; people answer questions and approve.
 
-## Install
+## The chain
 
-From 0.1.0 on the package is published on npm as `@lannguyensi/spec-gate`;
-the command it installs is `spec-gate`.
-
-```sh
-npx @lannguyensi/spec-gate --help
-npm i -D @lannguyensi/spec-gate   # then: npx spec-gate --help
+```
+ ticket or intent                                   (a person)
+        |
+ [0] intake .......... CLI           source/ with the request and the base commit
+ [1] discover ........ discoverer    triage.json, discovery.md          (agent role)
+ [2] triage .......... CLI           class: actionable | no-spec-needed | a class that ends the run
+ [3] translate ....... translator    spec.md, testplan.yaml, bindings.yaml,
+        |                            questions.json                     (agent role)
+ [4] questions ....... CLI + people  answers recorded, translator turns them into decisions
+ [4b] evidence ....... host runner   baseline envelopes (never a model, no verb)
+ [5] lint ............ CLI           errors go back to the translator
+ [6] cold read ....... cold-reader   then the main agent saves it; lint --final
+        |
+ [7] propose ......... CLI           then commit, pull request, review, merge:
+        |                            host actions, an approver; CI runs
+        |                            repo-check and approve-check
+ [8] hand over ....... CLI           export, drift, closure
 ```
 
-Every JSON report line ends with `gate_version`, the version of the spec-gate
-that wrote it.
+The classes that end the run are `unsuitable`, `decision`, `split` and
+`clarify`. `no-spec-needed` is the light profile: it skips the baseline evidence
+[4b] and the cold read of [6], and the final lint still runs.
+
+A Mermaid version of this chain, the life of a spec (`draft`, `proposed`,
+approved and merged) and the decision flow of `approve-check` are in
+[docs/diagrams.md](docs/diagrams.md).
+
+## Install and quickstart
+
+The package is on npm as `@lannguyensi/spec-gate`; the command it installs is
+`spec-gate`. It needs Node 20 or newer and a git repository whose remote has a
+default branch. In that repository:
+
+```sh
+npm i -D @lannguyensi/spec-gate
+npx spec-gate --version
+```
+
+```
+0.1.0
+```
+
+Install the skill and the three role files for Claude Code (`--harness` also
+takes `codex`, `opencode` or `all`):
+
+```sh
+npx spec-gate init
+```
+
+```
+{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"},{"path":".claude/agents/spec-gate-cold-reader.md","harness":"claude","status":"written"}, ...],"gate_version":"0.1.0"}
+```
+
+Write the request into a file and take it in as a spec:
+
+```sh
+npx spec-gate intake file ticket.md --id quiet-flag
+npx spec-gate status specs/quiet-flag
+```
+
+```
+{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"0.1.0"}
+```
+
+`intake` prints nothing and exits 0; it created `specs/quiet-flag/source/` with
+the request and its base commit. The two `input-missing` errors say that
+`spec.md` and `testplan.yaml` do not exist yet: they are written by the
+translator role, which you start by asking your agent to follow the installed
+`spec-gate` skill. Every JSON report line ends with `gate_version`, the
+version of the spec-gate that wrote it.
+
+## A worked example
+
+[docs/example.md](docs/example.md) takes one small request, a change to a
+`truncate` function, through the whole chain with the real CLI: the two ticket
+lines that disagree become a question, a person answers it, the answer becomes
+a decision, a test plan and a cold read are written, and `propose` makes the
+spec reviewable. It shows every file of the spec directory and the output of
+every command that can run offline, and names the steps that need a pull
+request on GitHub (`approve-check`, `closure` against the host). The files are
+in the repository under `packages/spec-gate/examples/truncate-ellipsis/`.
 
 ## Commands
 
-`spec-gate intake file <path> --id <spec-id>` creates `specs/<id>/source/`
-in the target repository from a local file, with `base_commit` and
-`commands_ref` set to the head of the remote default branch. The file
-format is described in [docs/formats.md](docs/formats.md). Each git call
-times out after 15 seconds; `--git-timeout <seconds>` or
-`SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also
-carries the greenfield draft spec `specs/<old-id>/` of the same repository
-over to the new spec ID once the command set it needs has merged: a fresh
-`source/` with the new refs, the translation files copied, and in `spec.md`
-only the `id`, `base_commit` and `commands_ref` lines changed (see
-[docs/formats.md](docs/formats.md#carrying-a-greenfield-spec-over)).
+One line per verb; the full description of each is in
+[docs/commands.md](docs/commands.md). Exit codes: 0 means done or clean, 1
+means findings or "not yet", 2 means a usage error or a refusal.
 
-`spec-gate triage <spec-dir>` derives the triage class from
-`<spec-dir>/triage.json`, writes `class` and `rule_version` back through a
-temporary file renamed into place, and prints the derivation; a
-`triage.json` or a `<spec-dir>` that is a symlink, or a file or directory that
-cannot be written, is refused with a named error. The rule is documented in
-[docs/triage.md](docs/triage.md).
+| Verb | What it does | Details |
+|---|---|---|
+| `intake file` | creates `specs/<id>/source/` from a ticket file, with the base and command-set commits (`--check`: did the file change; `--carry-from`: carry a greenfield draft over) | [formats.md](docs/formats.md) |
+| `triage` | derives the triage class from `triage.json` and writes it back | [triage.md](docs/triage.md) |
+| `digest` | prints the digest of the normative layer of a spec | [digest.md](docs/digest.md) |
+| `lint` | checks a spec directory, one JSON report line | [lint.md](docs/lint.md) |
+| `lint-ack` | acknowledges one warning, with a reason | [lint.md](docs/lint.md) |
+| `propose` | refuses unless the judged files are committed, runs the final lint, sets `status: proposed`, creates `bindings.log` | [lint.md](docs/lint.md) |
+| `bind` | changes one binding of a proposed spec, logged | [lint.md](docs/lint.md) |
+| `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |
+| `questions` | lists the unanswered questions | [questions.md](docs/questions.md) |
+| `answer` | records one answer with its channel and author | [questions.md](docs/questions.md) |
+| `status` | prints status, class, question counts, residuals, bindings and acks, offline | [questions.md](docs/questions.md) |
+| `approve-check` | says whether the proposed spec of a GitHub pull request is approved; `--merged` checks after the merge | [approve.md](docs/approve.md) |
+| `export` | prints the slicer briefing of a merged spec; `--check` verifies a slicer return | [export.md](docs/export.md) |
+| `drift` | lists paths changed since the base commit that a binding or non-goal covers | [drift.md](docs/drift.md) |
+| `closure` | says per test-plan row whether the evidence proves it | [closure.md](docs/closure.md) |
+| `init` | installs the skill and the three role files | [init.md](docs/init.md) |
 
-`spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>] [--repo <dir>] [--default-ref <ref>] [--base <commit>]`
-checks a spec directory and prints one JSON report line (`spec-gate-lint/1`);
-it exits 0 without errors, 1 with findings (with `--strict`, also for
-unacknowledged warnings) and 2 on a usage error (including `--config` with an
-empty path or together with `--default-ref` or `--base`, and a git input that
-does not resolve). With `--default-ref <full ref name>` it also checks the
-reference states of the spec against git, offline and read-only (it never
-fetches), in the repository `--repo <dir>` names, which is required with it
-and never discovered from `<spec-dir>`; a change is measured from the one merge
-base of `HEAD` and the `--default-ref` commit, and several merge bases, none or
-a shallow repository exit 2. `--base <full commit id>` is optional: it must lie
-on `--default-ref`, measures nothing, and without `--default-ref` exits 2.
-Without git inputs those rules are skipped, and under `--final` a skipped error
-rule fails the run. A full spec also needs `review/coldread.md`, written for
-the digest of its normative layer, once it is `proposed` or under `--final`.
-`spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>` acknowledges one
-warning in `acks.yaml`. The rules, the report, profiles and exit codes are
-described in [docs/lint.md](docs/lint.md); the code lives in `src/lint/`.
+The options of the verbs that take git inputs or a host:
 
-`spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base
-<commit>]` first refuses unless `spec.md`, `bindings.yaml`, `testplan.yaml`
-and, when present, `review/coldread.md`, `triage.json`, `questions.json`,
-`source/meta.json`, `acks.yaml` and the files of `evidence/` are the committed
-files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too).
-Only then does it run the final lint with those git inputs (resolved as for
-`lint`) and, when it is clean, set the frontmatter `status` to `proposed` and
-create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
-lint has findings and 2 on any refusal. `spec-gate bind <spec-dir> <tp-id> --status
-<new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
-[--notes <text>]` changes one binding of a proposed spec, appending the full
-new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
-written and 2 on any refusal. Both are described in
-[docs/lint.md](docs/lint.md), the log format in
-[docs/formats.md](docs/formats.md); the code lives in `src/state/`.
+```
+spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>]
+                          [--repo <dir>] [--default-ref <ref>] [--base <commit>]
+spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
+spec-gate repo-check --repo <dir> --default-ref <ref> [--base <commit>]
+spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
+                        --github-repo <owner/name> --pr <number> [--api-url <url>] [--merged]
+spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
+spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
+spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>
+```
 
-`spec-gate repo-check --repo <dir> --default-ref <ref> [--base <commit>]`
-checks the whole repository rather than one spec directory: every `spec.md`
-at the diff base (the one merge base of `HEAD` and the `--default-ref`
-commit, resolved as for `lint`) that is not a draft or has a `bindings.log` must still be
-at its path at `HEAD`, parse, keep its id, not go back to `draft` and keep
-its log. It prints one JSON report line (`spec-gate-repo-check/1`) and exits
-0 without findings, 1 with findings and 2 on a usage error. CI runs it on
-every pull request, not only on spec pull requests; it is described in
-[docs/lint.md](docs/lint.md) ("Repository check"), the code lives in
-`src/repo/`.
-
-`spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>`
-prints the deterministic `ow` slicer briefing of a proposed spec whose
-`spec.md`, `testplan.yaml` and `bindings.yaml` are merged unchanged on the
-default branch (the work-tree copies must be byte-equal to the copies at
-the `--default-ref` commit, read offline through the same hardened git
-layer as `lint`; otherwise a named error exits 2), and
-`spec-gate export <spec-dir> --check <slicer-return.yaml>` exits 0 when
-every qualified AC and TP id of the spec appears as a whole token in a
-string field of at least one task of the slicer return, 1 with the missing
-ids listed, 2 on a usage or parse error; the briefing keys, the path
-conventions and the token rule are described in
-[docs/export.md](docs/export.md); the code lives in `src/exporters/`.
-
-`spec-gate questions <spec-dir>` prints one JSON line
-(`spec-gate-questions/1`) with a spec's unanswered questions in numeric ID
-order and their counts, exiting 0 with none unanswered and 1 with at least one
-listed. `spec-gate answer <spec-dir> <question-id> (--answer <text> [--option
-<label>] | --accept-recommended) --channel <file|chat|comment> --author <login>
-[--comment-url <url>]` appends one answer to a draft spec's `questions.json`,
-with the time taken from the clock and the channel, author and optional
-comment URL recorded as provenance; it exits 0 when written and 2 on any
-refusal. `spec-gate status <spec-dir>` prints one offline JSON line
-(`spec-gate-status/1`) with the spec's status, triage class stored and derived,
-question counts, open residuals, bindings by status, `bindings.log` entry count
-and propose commit, and ack count, exiting 0 for a report. The frontier rule,
-the provenance and the exit codes are described in
-[docs/questions.md](docs/questions.md); the code lives in `src/state/`.
-
-`spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base
-<commit>] --github-repo <owner/name> --pr <number> [--api-url <url>]` checks
-whether the proposed spec of an open GitHub pull request is approved and
-prints one JSON report line (`spec-gate-approve/1`) with the eight conditions,
-the repository check among them, and the commands the spec refers to. It
-exits 0 when approved, 1 when not and 2 on a usage error or refusal; only 0
-means approved. The token is read from the environment variable
-`GITHUB_TOKEN` only: no command line option takes it, and spec-gate never
-prints the value of an option in its error output (the option's name stays).
-A bare argument before the verb name is printed as an unknown command, so the
-token belongs in the environment only. The checkout
-must be at the head commit of the pull request, not at a merge of it. It is
-described in [docs/approve.md](docs/approve.md) ("CLI"); the code lives in
-`src/approve/` and `src/host/`.
-
-`spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start
-<commit> [--head <commit>] [--github-repo <owner/name> [--api-url <url>]]`
-prints one JSON report line
-(`spec-gate-closure/1`) that says for every row of the test plan, as the
-merged spec commit holds it, whether the evidence files in the spec directory
-prove it at or after the start commit: `proven`, `failed`, `unproven`,
-`not-decidable` (measurement, manual and runtime rows, which are for review)
-or `pending-post-deploy`, with the reason and every envelope that does not
-count. `spec.md` and `testplan.yaml` are read at the merged spec commit, never
-from the work tree; `bindings.yaml` and `evidence/` are read from the spec
-directory. An envelope counts only when its phase is `closure`, its commit
-lies on `start..head`, its work tree was clean and its digest and selector
-match the row's command and binding. It exits 0 when no row is `failed` or
-`unproven`, 1 when one is, and 2 on a usage error or a refusal (a start commit
-that is not the merged spec commit or a descendant of it, or not an ancestor of
-(or equal to) the `--default-ref` commit, a head that is not the start or a
-descendant of it, a merged spec that is not proposed, a command set that cannot
-be read, an evidence or bindings file that does not load). It is
-read-only, and offline unless `--github-repo <owner/name>` asks for the host:
-with it the run of every counted `producer: ci` envelope is checked against
-that GitHub repository (the token from `GITHUB_TOKEN`, as for
-`approve-check`) and the row is marked verified only when the host vouches
-for the run; no host answer changes a row's state. The squash rule is not
-applied. It is described in
-[docs/closure.md](docs/closure.md); the code lives in `src/closure/`.
-
-`spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>`
-prints one JSON report line (`spec-gate-drift/1`) listing every path that
-changed between a merged proposed spec's `base_commit` and `--to` that a
-binding `file` or `fixtures` entry or a Non-goal `paths` entry covers, with
-the Non-goal IDs of each hit and the Non-goal IDs that name no paths listed
-under `review_only`. It reads the spec, test plan and bindings from the
-`--default-ref` tree through the export merged check and measures the changes
-with one `git diff-tree` of `base_commit` with `--to`, both sides of a rename
-included. It fails closed: `--to` must be `base_commit` or a descendant of it
-on the default branch, `base_commit` an ancestor of the default commit, and a
-Non-goal path it cannot judge is a refusal, never a silent "no drift". It
-exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. It is
-read-only and offline, and `discovery.md` (free text, no path grammar) is never
-matched. It is described in [docs/drift.md](docs/drift.md); the code lives in
-`src/drift/`.
-
-`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]`
-installs the skill and the three role files of the package for Claude Code,
-Codex and opencode (`all`, or a comma list of `claude`, `codex` and `opencode`;
-default `claude`) below the target directory, which is the working directory
-unless given and must exist: `.claude/skills/spec-gate/SKILL.md` and
-`.claude/agents/spec-gate-<role>.md`, `.agents/skills/spec-gate/SKILL.md` and
-`.codex/agents/spec-gate-<role>.toml`, `.opencode/skills/spec-gate/SKILL.md` and
-`.opencode/agents/spec-gate-<role>.md`. It writes a file only when it is absent,
-leaves a file with other bytes as `conflicted` (exit 1) unless `--force` is
-given (then it replaces it), refuses a link and a path outside the target
-directory, and inspects every file of every requested harness before it writes
-the first, so a refusal known from the tree (exit 2) leaves the tree as it was.
-A directory replaced by a link after its last check is followed and the write
-can land outside the target; `init` then reports `write_failed` for that file
-when the link is still in place at its check after the write (see
-[docs/init.md](docs/init.md)). It prints one JSON report line
-(`spec-gate-init/1`) with the status of each file. Re-run it after an update of
-the package. It is described in [docs/init.md](docs/init.md); the code lives in
-`src/init/`.
+`--default-ref` takes the full name of the remote-tracking ref, for example
+`refs/remotes/origin/main`. The token for `approve-check` and `closure` is read
+from the environment variable `GITHUB_TOKEN` only; no option takes it. After
+the merge, `spec-gate approve-check --merged` checks that the spec on the
+default branch is the one that was approved.
 
 ## Skill and roles
 
-The package ships a skill (`assets/skill/SKILL.md`) and three role files
-(`assets/agents/discoverer.md`, `translator.md` and `cold-reader.md`) for an
-agent that drives the pipeline from request to proposed spec. The skill routes
-each step to the verb or role that performs it, and each role file lists the
-files that role may write, treats the request and repository content as data,
-and ends with a YAML return. `spec-gate init` installs them into a repository
-for Claude Code, Codex and opencode (see [docs/init.md](docs/init.md)). What
-each role does and returns is described in [docs/roles.md](docs/roles.md).
+The package ships a skill and three role files for an agent that drives the
+chain, and `spec-gate init` installs them below the target directory:
 
-## Formats
+- Claude Code: `.claude/skills/spec-gate/SKILL.md` and
+  `.claude/agents/spec-gate-<role>.md`
+- Codex: `.agents/skills/spec-gate/SKILL.md` and
+  `.codex/agents/spec-gate-<role>.toml`
+- opencode: `.opencode/skills/spec-gate/SKILL.md` and
+  `.opencode/agents/spec-gate-<role>.md`
 
-The files `spec-gate` reads and writes, their grammars, the field-to-layer
-table and the revision each step reads each input at are described in
-[docs/formats.md](docs/formats.md). The parsers live in `src/formats/`.
+What each role does and returns is in [docs/roles.md](docs/roles.md); the
+installer is described in [docs/init.md](docs/init.md).
 
-## Digest
+## More documentation
 
-`spec-gate digest <spec-dir> [--repo <path>]` prints the digest of the
-normative layer of a spec directory, reading the commands from a git work
-tree whose git directory is the one a checkout has (a pull request cannot
-commit one of its own). What goes in, what stays out, the
-canonical form and the errors are described in [docs/digest.md](docs/digest.md).
-The code lives in `src/canonical/`.
-
-## Approval
-
-Whether a proposed spec counts as approved is derived by `checkApproval` in `src/approve/` from the facts a host adapter (`src/host/`) supplies and from git; `spec-gate approve-check` runs it for a pull request on GitHub. After the merge, `spec-gate approve-check --merged` checks from the tip of the default branch whether what the merged pull request left there is the spec that was approved; an approval counts there only when the host's record of the target branch shows that the pull request already brought the spec when the review was submitted, so the token must be able to read that record (the permission that reads the commits of the branch), and only when the events of the pull request show no change of its target at or after the review, so the token must also be able to read those events (covered by the permission for pull requests). The conditions, the report and the limits are described in [docs/approve.md](docs/approve.md).
+- [docs/formats.md](docs/formats.md): the files spec-gate reads and writes, their
+  grammars, and the revision each step reads each input at.
+- [docs/lint.md](docs/lint.md), [docs/approve.md](docs/approve.md): the rules
+  behind `lint` and `approve-check`.
+- [docs/diagrams.md](docs/diagrams.md): the three diagrams.
+- [docs/commands.md](docs/commands.md): every verb in full.
+- [CHANGELOG.md](CHANGELOG.md).

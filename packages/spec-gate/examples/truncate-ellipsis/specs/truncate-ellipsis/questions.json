@@ -1,0 +1,34 @@
+{
+  "questions": [
+    {
+      "id": "QN-1",
+      "target": "AC-2",
+      "class": "divergence",
+      "blocking": true,
+      "question": "Does the ellipsis count toward max? With max 5, truncate(\"hello world\", 5) is \"hell…\" if it does and \"hello…\" if it does not.",
+      "options": [
+        {
+          "label": "counts",
+          "consequence": "the result keeps max-1 characters of the text and is exactly max long"
+        },
+        {
+          "label": "extra",
+          "consequence": "the result keeps max characters of the text and is max+1 long, so AC-2 cannot hold"
+        }
+      ],
+      "recommended": "counts",
+      "evidence": "L4-667bd1b2034c says the result is never longer than max, L6-bfc77b3c1821 says to keep the first max characters before the ellipsis"
+    }
+  ],
+  "answers": [
+    {
+      "question": "QN-1",
+      "answer": "counts",
+      "option": "counts",
+      "channel": "comment",
+      "author": "alice",
+      "time": "2026-12-01T06:29:47Z",
+      "comment_url": "https://example.com/toy-text-utils/issues/1#comment-2"
+    }
+  ]
+}

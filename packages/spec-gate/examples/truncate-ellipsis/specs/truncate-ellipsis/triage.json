@@ -1,0 +1,29 @@
+{
+  "single_goal": {
+    "value": "yes",
+    "evidence": "L3-1b27c34ce4a1 to L7-ab319fe8cafe all describe one change to the result of truncate"
+  },
+  "code_related": {
+    "value": "yes",
+    "evidence": "the request changes the behaviour of the function truncate in src/truncate.js"
+  },
+  "core_is_decision": {
+    "value": "no",
+    "evidence": "the request says what the result must look like; no choice between approaches is asked for"
+  },
+  "scope_within_request": {
+    "value": "yes",
+    "evidence": "the request names one function and its result, and the repository holds that function"
+  },
+  "multiple_repos": {
+    "value": "no",
+    "evidence": "truncate lives in src/truncate.js of this repository only"
+  },
+  "trivial": {
+    "value": "no",
+    "evidence": "L4-667bd1b2034c and L6-bfc77b3c1821 can give two different results for the same input"
+  },
+  "blocking_unknowns": [],
+  "class": "actionable",
+  "rule_version": 1
+}

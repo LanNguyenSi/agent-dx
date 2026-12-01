@@ -1,0 +1,8 @@
+TP-1:
+  status: new
+  selector: test/truncate-ellipsis.test.js
+  file: test/truncate-ellipsis.test.js
+TP-2:
+  status: existing
+  selector: test/truncate.test.js
+  file: test/truncate.test.js
