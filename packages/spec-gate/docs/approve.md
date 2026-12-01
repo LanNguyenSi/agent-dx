@@ -312,6 +312,9 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   resolves the ref itself, so a ref that moved while it ran could have
   measured another base. A ref that moves and returns to the same commit
   during the lint is not seen.
+  The lint's own verdict is reported first: a ref that moves and makes the
+  lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
+  `default-ref-moved`.
 
 Codes: `spec-unreadable`, `status-not-proposed`, `worktree-not-head`,
 `ambiguous-merge-base`, `lint-failed`, `lint-errors`, `head-moved`,

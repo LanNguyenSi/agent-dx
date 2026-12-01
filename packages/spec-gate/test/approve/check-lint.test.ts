@@ -1,7 +1,7 @@
 /**
  * The outcomes of the check that a repository on disk cannot be made to
  * produce: the final lint refusing to run after the git inputs resolved,
- * `HEAD` moving while it runs, and a git read failing in the middle of a
+ * `HEAD` or the default ref moving while it runs, and a git read failing in the middle of a
  * condition. The lint and the git primitives are wrapped so a test can act in
  * that moment; without a hook every wrapped function is the real one.
  */
@@ -175,10 +175,7 @@ describe("condition 4 and the final lint", { timeout: 60_000 }, () => {
   it("the default ref cannot be read again after the lint: git-failed, a report and no exception", async () => {
     const s = await build();
     const error = await gitError();
-    // The first call resolves the git inputs, the second is the check's own,
-    // the third the re-read after the lint (the lint's own reads are not
-    // counted here: the wrapper sits on the module the check imports).
-    seam.resolveRefCalls = 0;
+    // The throw fires on every resolveRef after the lint returned.
     let lintRan = false;
     seam.afterLint = (result) => {
       lintRan = true;
@@ -188,7 +185,11 @@ describe("condition 4 and the final lint", { timeout: 60_000 }, () => {
       if (lintRan) throw error;
     };
     const report = await check(s);
-    expect(cond(report, 4)).toMatchObject({ ok: false, code: "git-failed" });
+    expect(cond(report, 4)).toMatchObject({
+      ok: false,
+      code: "git-failed",
+      message: "the default ref could not be read again",
+    });
     expect(report.approved).toBe(false);
     expect(failing(report)).toEqual([4]);
   });
