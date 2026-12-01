@@ -78,7 +78,7 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   question `blocking` when the spec cannot be proposed without the answer; give a
   `recommended` option only on a `divergence` question.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
-  `bindings.yaml` when you know it; a `manual` row has no binding.
+  `bindings.yaml` when you know it; a `manual` row has no binding. Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`), because a test file run for two rows cannot show which test was red.
 - Run `spec-gate lint <spec-dir> --repo <repo> --default-ref
   refs/remotes/<remote>/<default>` yourself when you can and fix the errors
   that are yours before you return. `--default-ref` takes the full

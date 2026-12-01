@@ -125,7 +125,7 @@ start commit to the head).
 | Kind | `proven` | `failed` | `unproven` | otherwise |
 |---|---|---|---|---|
 | `stays-green` | a counted `pass` at the start commit itself, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` | no counted envelope, the latest is a `skip`, or no `pass` at the start commit | |
-| `red-first` | the last counted `fail` is followed by a counted `pass` at a strict descendant of its commit, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` and a `pass` came before it (`latest-fail`, `latest-error`; checked first), or no `pass` follows the last `fail` and none sits at its commit (`no-green-after-red`) | no counted `fail` (green without red; an `error` or a `skip` is not red), nothing counted, a `skip` latest when a `pass` follows the last `fail` or sits at its commit (`latest-skip`), or the latest is a `pass` and the only `pass` beside the last `fail` is at the same commit (`red-and-green-at-one-commit`: a rerun is no red-then-green) | |
+| `red-first` | the last counted `fail` is followed by a counted `pass` at a strict descendant of its commit, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` and a `pass` came before it (`latest-fail`, `latest-error`; checked first), or no `pass` follows the last `fail` and none sits at its commit (`no-green-after-red`) | no counted `fail` (green without red; an `error` or a `skip` is not red), nothing counted, a `skip` latest when a `pass` follows the last `fail` or sits at its commit (`latest-skip`), the latest is a `pass` and the only `pass` beside the last `fail` is at the same commit (`red-and-green-at-one-commit`: a rerun is no red-then-green), or the row would be `red-then-green` but its selector is bound to another non-static row (`shared-selector`) | |
 | `static` | the latest counted envelope is a `pass` with `exit: 0` | the latest is a `fail` or an `error` | nothing counted, the latest is a `skip`, or a `pass` with another exit | |
 | `measurement`, `manual`, `runtime` | | | | `not-decidable`, reason `kind-needs-review` |
 | `post-deploy` | | | | `pending-post-deploy` |
@@ -136,7 +136,7 @@ A row of the first three kinds without an evidence file is `unproven`
 `reason` codes are `pass-at-start-and-latest-pass`, `red-then-green`,
 `latest-pass-exit-zero`, `latest-fail`, `latest-error`, `latest-skip`,
 `no-pass-at-start`, `no-red`, `no-green-after-red`,
-`red-and-green-at-one-commit`, `pass-exit-not-zero`,
+`red-and-green-at-one-commit`, `shared-selector`, `pass-exit-not-zero`,
 `no-counted-evidence`, `no-evidence-file`, `unordered-evidence`,
 `kind-needs-review` and `post-deploy`.
 
@@ -214,6 +214,23 @@ host is asked.
   not whether a probe was run against it.
 - The red reason of a `red-first` row (`red_reason`, `fail_match`): the
   envelope holds no output.
+- Which test was red. A selector names a test or a test file, and a file
+  runs every test in it: a `fail` and a later `pass` of one selector say that
+  something in it was red and later green, not which test. So a `red-first`
+  row whose selector is bound to at least one other non-static row of the
+  plan (the same string in `bindings.yaml`, compared exactly, no path
+  normalisation) cannot be proven row by row: where it would be
+  `red-then-green` it is `unproven` with reason `shared-selector`, and `ok` is
+  false. The report names no partner; the rows that share are the ones whose
+  `bindings.yaml` selector is the same string. A `static` row has no selector
+  and never shares; a verdict other than `red-then-green` (a `failed` row, no
+  red) and a `stays-green` row (a whole-file pass does show each test green)
+  are judged as before. The check compares strings only: two spellings of one
+  file, a directory and a file inside it, and a single row on a file that holds
+  other tests are not detected and still prove `red-then-green`. Per-test
+  selectors are not supported: closure cannot tell the tests behind one
+  selector apart, so to prove such a row, bind it to a selector of its own that
+  no other row uses.
 - The squash rule (`evidenceSurvivesSquash`): it needs facts about the merge
   and the pull request's CI run that no host adapter reports yet. Until it
   does, an envelope at a commit the head does not hold, such as a commit of a
