@@ -379,6 +379,58 @@ describe("the skill routes the pipeline", () => {
     );
   });
 
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+  it("the cold-read step ends after a round without high or medium findings, at most three rounds", () => {
+    const step = flat(stepText("6"));
+    expect(step).toContain(
+      "The loop ends after a round that reports no high or medium finding, and at the latest after the third round;",
+    );
+    expect(step).toContain(
+      "findings left after the third round stay in `review/coldread.md` for the approver.",
+    );
+    expect(flat(read(ROLES_DOC))).toContain(
+      "The loop ends after a round that reports no high or medium finding, and at the latest after the third round;",
+    );
+  });
+
+  it("from the second round the cold reader gets the previous cold read and the normative diff", () => {
+    const step = flat(stepText("6"));
+    expect(step).toContain(
+      "From the second round the main agent briefs the cold-reader with the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+    );
+    expect(step).toContain(
+      "The cold-reader still runs `spec-gate digest` first.",
+    );
+    expect(step).toContain("so a delta read can still say `independent: true`");
+    const doc = flat(read(ROLES_DOC));
+    expect(doc).toContain(
+      "From the second round the cold-reader gets the previous `review/coldread.md` and the diff of the normative layer since the previous read (a delta read), and still runs `spec-gate digest` first.",
+    );
+    const role = flat(read(roleFile("cold-reader")));
+    expect(role).toContain(
+      "From the second round the main agent gives you the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+    );
+    expect(role).toContain("You still run `spec-gate digest` first");
+  });
+
+  it("the cold-reader template records a full or a delta read and a severity per finding", () => {
+    const role = flat(read(roleFile("cold-reader")));
+    expect(role).toContain(
+      "Read: full | delta, round <n>, previous digest sha256:<64 lower-case hex digits>",
+    );
+    expect(role).toContain("`Read: full`");
+    expect(role).toContain(
+      "Read: delta, round <n>, previous digest sha256:<...>",
+    );
+    expect(role).toContain(
+      "Each finding starts with its severity: high, medium or low.",
+    );
+    expect(flat(read(ROLES_DOC))).toContain(
+      "`Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`",
+    );
+  });
+
   it("the cold-read step keeps the discovery record and drafts from the cold-reader", () => {
     expect(stepText("6")).toContain(
       "except `discovery.md` and `drafts/`, which are author context it never opens",

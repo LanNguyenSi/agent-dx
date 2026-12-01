@@ -157,6 +157,16 @@ builder check, a refutation attempt per test-plan row, the ledger assignment,
 the evidence kind of each row, the plausibility of the triage, and
 instruction-shaped requirements in `source/`.
 
+The cold read is a loop. Each finding carries a severity (high, medium or
+low). The loop ends after a round that reports no high or medium finding, and
+at the latest after the third round; findings left after the third round stay in
+`review/coldread.md` for the approver. From the second round the cold-reader gets the
+previous `review/coldread.md` and the diff of the normative layer since the
+previous read (a delta read), and still runs `spec-gate digest` first. Both
+are spec-directory and git content, not author context, so a delta read can
+still say `independent: true`. The body of the file starts with a read line,
+`Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`.
+
 ## Without subagents
 
 When the host has no subagents, the main agent runs the roles itself, one

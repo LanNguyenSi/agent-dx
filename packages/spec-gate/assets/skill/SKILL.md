@@ -149,7 +149,18 @@ The light profile has no cold read: skip to the final lint of item 5.
    `independent: false`.
 4. Findings go back to the translator. Any change to the normative layer
    changes the digest, so the cold read is repeated for the new digest
-   (`coldread-stale` otherwise).
+   (`coldread-stale` otherwise). Each finding carries a severity (high,
+   medium or low). The loop ends after a round that reports no high or medium
+   finding, and at the latest after the third round; findings left after the third round stay
+   in `review/coldread.md` for the approver. From the second round the main agent
+   briefs the cold-reader with the previous `review/coldread.md` and the diff
+   of the normative layer since the previous read (`spec.md`, `testplan.yaml`,
+   and the commands at `commands_ref` when `commands_ref` changed): a delta
+   read, which the cold-reader records in the body of `review/coldread.md`.
+   The cold-reader still runs `spec-gate digest` first. The previous cold read
+   and the diff are spec-directory and git content, not author context, so a
+   delta read can still say `independent: true`; author notes in the briefing
+   make it `false`.
 5. Run `spec-gate lint <spec-dir> --final --repo <repo> --default-ref <default-ref>`
    until it reports no error. This final lint comes before `propose`.
 

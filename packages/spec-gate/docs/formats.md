@@ -784,6 +784,9 @@ Findings, in the reader's own words.
   (`coldread-not-independent`) and the approval check lists the gap
   `cold-read-not-independent`.
 - The body is free text that no code reads, and it is not part of the digest.
+  The read line at its start (`Read: full`, or `Read: delta, round <n>,
+  previous digest sha256:<...>`) is a convention of the cold-reader role, not
+  part of the format.
   The frontmatter lines follow the character rule below.
 - Any other key, a missing key, a frontmatter that is missing or not closed,
   a value of the wrong type and the YAML problems of "YAML and JSON input"
