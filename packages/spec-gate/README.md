@@ -17,7 +17,7 @@ need judgement; people answer questions and approve.
         |
  [0] intake .......... CLI           source/ with the request and the base commit
  [1] discover ........ discoverer    triage.json, discovery.md          (agent role)
- [2] triage .......... CLI           class: actionable | no-spec-needed | stop
+ [2] triage .......... CLI           class: actionable | no-spec-needed | a class that ends the run
  [3] translate ....... translator    spec.md, testplan.yaml, bindings.yaml,
         |                            questions.json                     (agent role)
  [4] questions ....... CLI + people  answers recorded, translator turns them into decisions
@@ -30,6 +30,10 @@ need judgement; people answer questions and approve.
         |                            repo-check and approve-check
  [8] hand over ....... CLI           export, drift, closure
 ```
+
+The classes that end the run are `unsuitable`, `decision`, `split` and
+`clarify`. `no-spec-needed` is the light profile: it skips the baseline evidence
+[4b] and the cold read of [6], and the final lint still runs.
 
 A Mermaid version of this chain, the life of a spec (`draft`, `proposed`,
 approved and merged) and the decision flow of `approve-check` are in

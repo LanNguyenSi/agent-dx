@@ -8,7 +8,9 @@ The files of the example are committed in the repository under
 `packages/spec-gate/examples/truncate-ellipsis/`. They are not part of the npm
 package, so read them on GitHub or in a clone. A test
 (`test/example.test.ts`) rebuilds the target repository, runs the CLI on those
-files and fails when they stop agreeing, so what you read here still runs.
+files, and fails when the example files stop passing the CLI or when the digest
+and the report lines of `triage`, `status`, `repo-check` and `drift` printed by
+the CLI are no longer the ones pasted on this page.
 
 ## The request
 
@@ -76,9 +78,40 @@ real use an agent role writes these files. The commands are written
 what it printed (long lines are cut and marked with `...`). The commands that
 need GitHub were not run and are shown without output.
 
+## Set up the toy repository
+
+To follow along, make a working directory (called `demo` here) that holds a bare
+repository as `origin` and the toy repository itself, and take the files of
+`base/` from a clone of this repository (`$CLONE` is its path):
+
+```sh
+mkdir demo && cd demo
+git init -q --bare -b main origin.git
+git init -q -b main toy
+cd toy
+git remote add origin ../origin.git
+cp -R $CLONE/packages/spec-gate/examples/truncate-ellipsis/base/. .
+git add -A
+git commit -q -m "Add truncate and its test"
+git push -q origin main
+git fetch -q origin
+git switch -q -c spec/truncate-ellipsis
+cd ..
+```
+
+The commit id in `base_commit` below comes from a fixed author and fixed dates. To get the same ids, export these before the `git commit`:
+`GIT_AUTHOR_NAME="Example Author"`, `GIT_AUTHOR_EMAIL=author@example.com`,
+`GIT_COMMITTER_NAME="Example Author"`, `GIT_COMMITTER_EMAIL=author@example.com`,
+and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` both `2000-01-01T00:00:00+0000`.
+With other values everything still works, and every commit id on this page is
+different. Save the request shown above as `ticket.md` in `demo`, next to `toy`.
+Install `spec-gate` as shown in the README (`npm i -D @lannguyensi/spec-gate`
+and `npx`, or any other way to get it on your `PATH`).
+
 ## Step 0: intake (CLI)
 
-Run from the directory above the toy repository, on a new branch of it:
+Run from `demo`, the directory above the toy repository (the branch was made in
+the set-up above):
 
 ```sh
 spec-gate intake file ticket.md --id truncate-ellipsis --repo toy
@@ -141,7 +174,8 @@ a blocking unknown: a spec can carry it as a question. No check reads
 
 ## Step 2: triage (CLI)
 
-Inside `specs/truncate-ellipsis`:
+Inside `demo/toy/specs/truncate-ellipsis`, the directory step 0 created, where
+the next steps run until the page says otherwise:
 
 ```sh
 spec-gate triage .
@@ -374,14 +408,24 @@ the spec is. The remedy for the warning comes first.
 Baseline evidence is gathered by a runner, never by a model and never by the
 main agent, and spec-gate has no verb for it. The runner runs the row's command
 in a clean checkout at `base_commit` and writes one envelope. Here the runner is
-`agent-primitives verify`, in a clean work tree of the base commit (a dirty work
-tree makes the envelope stale):
+`agent-primitives verify`, a separate package (`npm i -g agent-primitives`, see
+its README); any runner that writes the same envelope, described in
+[formats.md](formats.md) under "Evidence", will do. It runs in a clean work tree
+of the base commit, because a dirty work tree makes the envelope stale. From the
+root of the toy repository (`demo/toy`):
 
 ```sh
 git worktree add --detach ../baseline 314c29eb47640fada5ea245c5a94b40f905103c9
 cd ../baseline
 git ls-files test > ../discovery.txt
 agent-primitives verify -c unit --argv unit='["node","--test","{selector}"]' --selector unit=test/truncate.test.js --discovery unit=../discovery.txt --evidence ../toy/specs/truncate-ellipsis/evidence/TP-2.jsonl --phase baseline --producer local
+```
+
+Then go back to the root of the toy repository and remove the extra work tree:
+
+```sh
+cd ../toy
+git worktree remove --force ../baseline
 ```
 
 It printed a JSON envelope of its own (`"status":"pass"`, the command
@@ -431,8 +475,9 @@ Exit 1, with one error: the spec has no cold read yet.
 
 ## Step 6: cold read (CLI, cold-reader role, main agent)
 
-First the digest, a SHA-256 of the part of the spec an approver signs off (the
-normative layer; see [digest.md](digest.md)):
+Still from the root of the toy repository, as in every step below. First the
+digest, a SHA-256 of the part of the spec an approver signs off (the normative
+layer; see [digest.md](digest.md)):
 
 ```sh
 spec-gate digest specs/truncate-ellipsis --repo .
@@ -459,8 +504,8 @@ file, so `independent` is false. ...
 
 Two things to see. The first read of this example found that `NG-2` left a
 builder guessing whether a `max` below 1 must keep its old result. The
-translator reworded `NG-2` and also wrote down the unit of `max` as `NG-3`; that
-changed the digest, so the cold read was done again for the new one (the digest
+translator reworded `NG-2` and `NG-3` (the cold-read file says the same; `NG-3`
+states the unit of `max`); that changed the digest, so the cold read was done again for the new one (the digest
 above is the new one). A cold read is only valid for the digest
 it names. And `independent: false` is honest here: the same session wrote the
 spec and read it. With an agent session that has subagents, the cold-reader runs
@@ -491,8 +536,8 @@ warning left.
 
 ## Step 7: propose (CLI; commit and pull request are host actions)
 
-`propose` refuses unless every file it judges is committed at `HEAD`. So the
-spec directory is committed first (this is a host action: a person or an agent
+From the root of the toy repository. `propose` refuses unless every file it
+judges is committed at `HEAD`. So the spec directory is committed first (this is a host action: a person or an agent
 under the host's confirmation rules does it):
 
 ```sh
@@ -547,7 +592,7 @@ every pull request.
 
 ## The steps that need GitHub
 
-These two need an open or merged pull request on GitHub and a token in
+These two (run from the root of the toy repository) need an open or merged pull request on GitHub and a token in
 `GITHUB_TOKEN`, so this example does not run them and shows no output. The
 commands are:
 
@@ -588,8 +633,16 @@ closing evidence to show. See [closure.md](closure.md).
 
 ## Step 8: hand over (CLI)
 
-For the steps that run offline, the pull request is stood in for by pushing the
-branch to the local `origin` as its default branch. Then `export` prints the
+From the root of the toy repository. For the steps that run offline, the pull
+request is stood in for by pushing the branch to the local `origin` as its
+default branch, and fetching it:
+
+```sh
+git push -q origin spec/truncate-ellipsis:main
+git fetch -q origin
+```
+
+Then `export` prints the
 briefing for whoever slices the work. It needs the spec merged unchanged:
 
 ```sh

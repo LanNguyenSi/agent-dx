@@ -3,7 +3,7 @@
 This page holds the full description of every verb. For a first walk through
 the chain, read the [README](../README.md) and the [worked example](example.md)
 first; [diagrams.md](diagrams.md) shows the order of the verbs and who acts at
-each step. Each verb has a short "In one minute" entry in the README table and,
+each step. Each verb has a one-line entry in the README table and,
 where it has one, a page of its own for the rules.
 
 ## Install notes
@@ -23,7 +23,15 @@ that wrote it.
 
 `spec-gate intake file <path> --id <spec-id>` creates `specs/<id>/source/`
 in the target repository from a local file, with `base_commit` and
-`commands_ref` set to the head of the remote default branch. The file
+`commands_ref` set to the head of the remote default branch. Its other options
+are `--repo <dir>` (the target repository, default the git toplevel of the
+current directory), `--remote <name>` (the remote whose default branch sets
+`base_commit` and `commands_ref`, default `origin`), `--author <name>` (the
+author recorded on the body section), `--attach <path>` (record a local
+attachment by name, hash, size and type, repeatable; the file is never copied),
+`--no-raw` (do not write `ticket.md` and record `raw: false`) and `--check`
+(compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2
+on an error; it writes nothing and does not fetch). The file
 format is described in [formats.md](formats.md). Each git call
 times out after 15 seconds; `--git-timeout <seconds>` or
 `SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also

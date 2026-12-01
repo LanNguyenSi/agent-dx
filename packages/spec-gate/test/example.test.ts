@@ -59,6 +59,17 @@ function cli(cwd: string, args: string[]): Promise<Run> {
   });
 }
 
+/** The page whose pasted output the test compares with the CLI's. */
+const EXAMPLE_DOC = fs.readFileSync(
+  path.join(PKG_DIR, "docs/example.md"),
+  "utf8",
+);
+
+/** A report line without its `gate_version`, which changes with every release. */
+function withoutGateVersion(line: string): string {
+  return line.replace(/"gate_version":"[^"]*"/, '"gate_version":"<version>"');
+}
+
 function exampleFile(rel: string): string {
   return fs.readFileSync(path.join(EXAMPLE, SPEC_REL, rel), "utf8");
 }
@@ -167,12 +178,14 @@ beforeAll(async () => {
   const triageFile = fs.readFileSync(path.join(specDir, "triage.json"), "utf8");
   const status = await cli(repo, ["status", SPEC_REL]);
 
+  // As on the pull request: before the merge.
+  const repoCheck = await cli(repo, ["repo-check", ...gitInputs]);
+
   // The merge of the pull request, stood in for by a push to the default
   // branch of the local origin.
   await git(repo, ["push", "-q", "origin", "spec/truncate-ellipsis:main"], 3);
   await git(repo, ["fetch", "-q", "origin"], 3);
   const mergedTip = await git(repo, ["rev-parse", DEFAULT_REF], 3);
-  const repoCheck = await cli(repo, ["repo-check", ...gitInputs]);
   const exportOw = await cli(repo, [
     "export",
     SPEC_REL,
@@ -301,7 +314,7 @@ describe("examples/truncate-ellipsis", () => {
     expect(report.bindings_log.propose_commit).toBe(built.draftCommit);
   });
 
-  it("passes the repository check and exports and drifts cleanly once merged", () => {
+  it("passes the repository check, and exports and drifts cleanly once merged", () => {
     expect(built.repoCheck.code, built.repoCheck.stderr).toBe(0);
     expect(built.exportOw.code, built.exportOw.stderr).toBe(0);
     expect(built.exportOw.stdout).toContain(
@@ -310,5 +323,20 @@ describe("examples/truncate-ellipsis", () => {
     expect(built.drift.code, built.drift.stderr).toBe(0);
     const report = JSON.parse(built.drift.stdout) as { hits: unknown[] };
     expect(report.hits).toEqual([]);
+  });
+
+  it("prints the digest and the report lines that docs/example.md pastes", () => {
+    const pasted = EXAMPLE_DOC.split("\n").map(withoutGateVersion);
+    for (const run of [
+      built.digest,
+      built.triage,
+      built.status,
+      built.repoCheck,
+      built.drift,
+    ]) {
+      expect(run.code, run.stderr).toBe(0);
+      const line = withoutGateVersion(run.stdout.trim());
+      expect(pasted, line).toContain(line);
+    }
   });
 });

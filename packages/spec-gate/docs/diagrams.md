@@ -17,12 +17,14 @@ flowchart TD
   I --> D["[1] discoverer<br/>(agent role)<br/>triage.json, discovery.md"]
   D --> TR["[2] triage<br/>(CLI) writes the class"]
   TR -->|"unsuitable, decision, split, clarify"| END1["The run ends:<br/>report the class"]
-  TR -->|"actionable or no-spec-needed"| TL["[3] translator<br/>(agent role)<br/>spec.md, testplan.yaml,<br/>bindings.yaml, questions.json"]
+  TR -->|"actionable (full profile)<br/>or no-spec-needed (light profile)"| TL["[3] translator<br/>(agent role)<br/>spec.md, testplan.yaml,<br/>bindings.yaml, questions.json"]
   TL --> Q["[4] questions, answer<br/>(CLI) and the people<br/>who answer"]
   Q -->|"answers in"| TL2["[3] translator, decision pass<br/>(agent role)"]
   TL2 --> EV["[4b] baseline evidence<br/>(host runner, no verb)"]
+  TL2 -->|"light profile: no baseline evidence"| L
   EV --> L["[5] lint, lint-ack<br/>(CLI)"]
   L -->|"errors go back"| TL2
+  L -->|"light profile: no cold read"| FL
   L --> CR["[6] digest (CLI), cold-reader<br/>(agent role), main agent<br/>saves review/coldread.md"]
   CR --> FL["[6] lint --final<br/>(CLI)"]
   FL -->|"findings change the digest:<br/>read again"| TL2
@@ -41,7 +43,9 @@ The same chain as a list. Who acts is in brackets.
    base commit and the command set commit.
 3. [1] [discoverer] fills `triage.json` and writes `discovery.md`.
 4. [2] [CLI] `triage` derives the class. `unsuitable`, `decision`, `split` and
-   `clarify` end the run; `actionable` and `no-spec-needed` go on.
+   `clarify` end the run; `actionable` (full profile) and `no-spec-needed`
+   (light profile) go on. The light profile skips [4b] baseline evidence and the
+   cold read of [6]; the final lint still runs.
 5. [3] [translator] writes `spec.md`, `testplan.yaml`, `bindings.yaml` and
    `questions.json`.
 6. [4] [CLI, people] `questions` lists the open ones, `answer` records what a
@@ -103,7 +107,7 @@ flowchart TD
   C -->|no| R2
   C -->|yes| HF["Ask the host for its facts<br/>(a host error becomes host-failed<br/>for the conditions that need the fact)"]
   HF --> SH{"Shallow repository?"}
-  SH -->|yes| SHF["conditions 2, 4, 7, 8 fail:<br/>shallow-repository"]
+  SH -->|yes| SHF["open mode: conditions 2, 4, 7, 8 fail,<br/>merged mode also 1 and 3:<br/>shallow-repository"]
   SH -->|no| M{"--merged?"}
   M -->|"no: open mode"| O1["Measure from the one merge base<br/>of HEAD and the default ref"]
   O1 --> O2{"HEAD is the pull request head?"}
@@ -142,7 +146,8 @@ The same flow as a list:
    `.spec-gate/`. A host error is not a refusal: every condition that needed
    the fact is `host-failed`, and the exit code is 1.
 4. A shallow repository fails conditions 2, 4, 7 and 8 with
-   `shallow-repository`; nothing is measured in it.
+   `shallow-repository` in open mode, and also conditions 1 and 3 in merged
+   mode; nothing is measured in it.
 5. Open mode (no `--merged`): the pull request is measured from the one merge
    base of `HEAD` and the default ref. `HEAD` must be the head the host
    reports (otherwise `head-mismatch`) and must not already be in the default
