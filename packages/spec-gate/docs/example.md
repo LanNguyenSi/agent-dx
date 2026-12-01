@@ -415,6 +415,7 @@ of the base commit, because a dirty work tree makes the envelope stale. From the
 root of the toy repository (`demo/toy`):
 
 ```sh
+mkdir -p specs/truncate-ellipsis/evidence
 git worktree add --detach ../baseline 314c29eb47640fada5ea245c5a94b40f905103c9
 cd ../baseline
 git ls-files test > ../discovery.txt
