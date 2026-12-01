@@ -155,7 +155,7 @@ The light profile has no cold read: skip to the final lint of item 5.
    in `review/coldread.md` for the approver. After the round that ends the
    loop the normative layer stays as read; any later change to it makes the
    cold read stale (`coldread-stale` blocks the final lint) and needs one more
-   read, a delta read being enough, before `propose`. From the second round the main agent
+   read, a delta read being enough, before `propose`. That read only restores a current digest: it is not a loop round and does not count toward the three. From the second round the main agent
    briefs the cold-reader with the previous `review/coldread.md` and the diff
    of the normative layer since the previous read (`spec.md`, `testplan.yaml`,
    and the commands at `commands_ref` when `commands_ref` changed): a delta

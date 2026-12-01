@@ -172,7 +172,7 @@ delta read can still say `independent: true`. After the round that ends the loop
 read; remaining findings go to the approver in `review/coldread.md`. Any later
 change to the normative layer makes the cold read stale (`coldread-stale`
 blocks the final lint) and needs one more read, a delta read being enough,
-before `propose`. The body of the file starts with a read line,
+before `propose`. That read only restores a current digest: it is not a loop round and does not count toward the three. The body of the file starts with a read line,
 `Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`.
 
 ## Without subagents
