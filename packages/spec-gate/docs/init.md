@@ -95,15 +95,31 @@ For each file, below the target directory:
   stay, and the message lists them. A directory that is replaced by a link after
   its last check is followed, because `node:fs` has no open relative to a
   directory: the write can land outside the target directory. After each write
-  `init` resolves the real location of the file, and a file that lies outside
-  the target ends the run with `write_failed` for that file (its relative path
-  and the files already written are named). The check is made by path after
-  the write: a directory that is swapped back before it is not noticed, and the
-  run can then report `written` for a file that also landed outside. The file outside the target may exist by then: the check comes after
-  the write, and an existing file of the same name outside is replaced under
-  `--force`. A directory that `init` creates in that window is checked after it
-  is created, so a link that leads outside ends the run with a refusal, but the
-  directory it created outside stays. The content and the file names are fixed
+  `init` checks the file by three path lookups: the path is resolved to its real
+  location, then the device and inode of what the resolved path names are
+  taken, and the file is read back at its path without following a link at its
+  own name. The file read back must have that device and inode, the planned
+  size (a file of another size is not read) and the planned bytes. A file that
+  lies outside the target, that cannot be read back (it is gone, a link, not a
+  regular file, unreadable), that is another file than the one whose identity
+  was taken or that holds other bytes ends the run with `write_failed` for that
+  file (its relative path and the files already written are named); a swap that
+  falls after the identity is taken is caught this way. The checks are made by
+  path after the write, so they show what is at the path now and not where the
+  write went: `O_NOFOLLOW` covers the file's own name only, and a link at a
+  directory above it is followed. What stays unnoticed is: a directory that
+  becomes a link between the resolution and the taking of the identity and
+  stays one for the read-back, after which the run can report `written` with
+  any bytes at the path inside; and the planned bytes put at the checked path
+  by the same party (planted, or hard-linked to the file that was written
+  outside), after which the run reports `written` for a file that also landed
+  outside. A directory replaced by a link that leads to another place inside
+  the target is followed as well and not reported. The file outside the target
+  may exist by then: the checks come after the write, and an existing file of
+  the same name outside is replaced under `--force`. A directory that `init`
+  creates in that window is checked after it is created, so a link that leads
+  outside ends the run with a refusal, but the directory it created outside
+  stays. The content and the file names are fixed
   by the package.
 - A hard link at a target path is not detected. Without `--force` the file is
   `conflicted` when its bytes differ. With `--force` the name is replaced by a

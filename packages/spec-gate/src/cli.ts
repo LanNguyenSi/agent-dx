@@ -20,6 +20,9 @@ import {
   bindSpecDir,
   proposeSpecDir,
   questionsSpecDir,
+  sourceLinesSpecDir,
+  sourceLinesJson,
+  sourceLinesText,
   statusSpecDir,
   type AnswerRequest,
 } from "./state/index.js";
@@ -655,6 +658,45 @@ program
     process.exitCode = 0;
   });
 
+// `source-lines` lists the units of `source/ticket.md` under the IDs of
+// `source/meta.json`: exit 0 for a listing, 2 for a usage error and every
+// refusal (nothing is printed on stdout then). The text of a unit comes
+// from an untrusted ticket and is printed with its control, bidi and other
+// format characters escaped.
+program
+  .command("source-lines")
+  .description(
+    "list the units of a spec's source/ticket.md read-only and offline: per unit the source line ID, its position " +
+      "(the number in the ID, not a file line), the line of source/ticket.md, its kind and its normalised text, " +
+      "tab separated with control and bidi characters escaped, or with --json one JSON line (spec-gate-source-lines/1); " +
+      "refuses a spec without source/ticket.md (--no-raw) and a ticket whose lines no longer match source/meta.json; exits 0 for a listing, 2 on usage errors or a refusal",
+  )
+  .argument(
+    "<spec-dir>",
+    "directory with source/meta.json and source/ticket.md",
+  )
+  .option(
+    "--json",
+    "print one JSON line (spec-gate-source-lines/1) instead of the tab separated listing",
+  )
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action((specDir: string, opts: { json?: boolean }) => {
+    const result = sourceLinesSpecDir(specDir);
+    if (!result.ok) {
+      process.stderr.write(`${result.message}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    process.stdout.write(
+      opts.json === true
+        ? sourceLinesJson(result.report)
+        : sourceLinesText(result.report),
+    );
+    process.exitCode = 0;
+  });
+
 // `closure` exits 0 for a report with no row failed or unproven, 1 for a
 // report with one, and 2 for a usage error, a refusal (a precondition that
 // does not hold; no report is printed then) or an unexpected exception.
@@ -817,7 +859,8 @@ program
     "install the spec-gate skill and its three role files for Claude Code, Codex and opencode, " +
       "and print one JSON report line (spec-gate-init/1); writes only new or unedited files, " +
       "refuses a link and a path outside the target directory (a directory replaced by a link after its last check is followed; " +
-      "the run then ends with write_failed for that file when the link is still in place at its check); exits 0 when done, 1 when a file differs " +
+      "each file is checked after its write for its real location and read back, and the run ends with write_failed for a file that lies outside, " +
+      "cannot be read back or holds other bytes than planned; both checks are by path after the write, docs/init.md states what stays unnoticed); exits 0 when done, 1 when a file differs " +
       "and --force was not given, 2 on a usage error or refusal",
   )
   .option(

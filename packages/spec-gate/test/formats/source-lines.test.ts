@@ -32,6 +32,7 @@ describe("source line hash and ID", () => {
     expect(lines[0]).toEqual({
       position: 1,
       kind: "text",
+      line: 1,
       normalized: "Hello world",
       hash: HELLO_HASH,
       id: "L1-64ec88ca00b2",
@@ -111,6 +112,56 @@ describe("splitting a source text", () => {
       [2, "one"],
       [3, "two"],
     ]);
+  });
+
+  it("gives each unit the file line it starts on, whatever the kind", () => {
+    const text = [
+      "# Title", // 1
+      "", // 2
+      "- item", // 3
+      "see ![shot](a.png) here ![b](b.png)", // 4
+      "", // 5
+      "```js", // 6
+      "code one", // 7
+      "code two", // 8
+      "```", // 9
+      "last", // 10
+    ].join("\n");
+    expect(split(text).map((l) => [l.position, l.kind, l.line])).toEqual([
+      [1, "text", 1],
+      [2, "text", 3],
+      [3, "text", 4],
+      [4, "image", 4],
+      [5, "image", 4],
+      [6, "code", 6],
+      [7, "text", 10],
+    ]);
+  });
+
+  it("takes the line of a code unit at its opening fence, not the closing one", () => {
+    const units = split("one\n\n\n~~~\na\nb\nc\n~~~\ntwo");
+    expect(units.map((l) => [l.kind, l.line])).toEqual([
+      ["text", 1],
+      ["code", 4],
+      ["text", 9],
+    ]);
+  });
+
+  it("gives the same lines for \\n, \\r\\n and \\r line breaks and behind a byte order mark", () => {
+    const lines = ["one", "", "- two", "```", "x", "```", "three"];
+    const expected = split(lines.join("\n")).map((l) => l.line);
+    expect(expected).toEqual([1, 3, 4, 7]);
+    expect(split(lines.join("\r\n")).map((l) => l.line)).toEqual(expected);
+    expect(split(lines.join("\r")).map((l) => l.line)).toEqual(expected);
+    expect(split(BOM + lines.join("\n")).map((l) => l.line)).toEqual(expected);
+  });
+
+  it("does not put the line into the ID or the hash", () => {
+    const early = split("same")[0]!;
+    const late = split("\n\n\nsame")[0]!;
+    expect(late.line).toBe(4);
+    expect(late.id).toBe(early.id);
+    expect(late.hash).toBe(early.hash);
   });
 
   it("accepts \\n, \\r\\n and \\r line breaks alike", () => {

@@ -285,6 +285,24 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
   });
 });
 
+describe("source-lines in the roles", () => {
+  it("is a registered verb with a --json option", () => {
+    expect(program.verbs.has("source-lines")).toBe(true);
+    expect(program.options.get("source-lines")?.has("--json")).toBe(true);
+  });
+
+  it.each([
+    SKILL,
+    roleFile("discoverer"),
+    roleFile("translator"),
+    roleFile("cold-reader"),
+    ROLES_DOC,
+  ])("%s names spec-gate source-lines where it asks for line IDs", (rel) => {
+    const tokens = verbTokens(read(rel));
+    expect(tokens, rel).toContain("source-lines");
+  });
+});
+
 describe("the installed names of the roles", () => {
   const flat = (rel: string): string => read(rel).replace(/\s+/g, " ");
 

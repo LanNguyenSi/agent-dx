@@ -51,7 +51,8 @@ whether the request file changed since.
 The discoverer reads the request in `source/` and the repository at
 `base_commit`, writes the six triage fields and the blocking unknowns into
 `triage.json` (never `class` or `rule_version`), and records what it found in
-`discovery.md`, including whether the command set at `commands_ref` names a
+`discovery.md` (it takes the source line IDs from `spec-gate source-lines
+<spec-dir>`, which lists them with their lines in `source/ticket.md`), including whether the command set at `commands_ref` names a
 command that runs the repository's tests.
 
 ### [2] Triage (main agent)
@@ -79,7 +80,8 @@ someone commits it on purpose. The other three classes end the run for good.
 ### [3] Translate (translator)
 
 The translator writes `spec.md`, `testplan.yaml`, `bindings.yaml` and
-`questions.json`, with the source ledger covering every source line. When the
+`questions.json`, with the source ledger covering every source line (the IDs
+and lines to cover come from `spec-gate source-lines <spec-dir>`). When the
 discoverer recorded `Test command at commands_ref: none`, it also adds the
 greenfield default and its `static` test-plan row and drafts the test command
 in `drafts/commands.yaml`; its role file holds the rule. Each `red-first` row needs a selector that no other non-static row uses (with the file-level selector pair, a test file of its own); otherwise `spec-gate closure` reports it as `unproven` (`shared-selector`). On the light profile
