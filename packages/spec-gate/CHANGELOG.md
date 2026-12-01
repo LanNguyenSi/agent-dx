@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `spec-gate source-lines <spec-dir> [--json]`: a read-only, offline verb that lists the units of `source/ticket.md` with the source line ID, the position (the number in the ID, not a file line), the file line, the kind and the normalised text, so the discoverer, translator and cold-reader quote line IDs without counting lines by hand. Text mode prints tab separated rows with the control, format (bidi, zero-width) and separator characters of the untrusted ticket escaped as `\u{XX}`; `--json` prints one `spec-gate-source-lines/1` line. It refuses (exit 2) a spec without `source/ticket.md` (`--no-raw`), a ticket that is a link and a ticket whose IDs no longer match `source/meta.json`. `splitSourceLines` returns the file `line` of every unit; `source/meta.json` and the IDs are unchanged. The skill and the role files name the verb where they ask for line IDs.
+
 ### Changed
 
 - `closure` no longer reports a `red-first` row as `proven` (`red-then-green`) when its selector is bound to another non-static row: such a row is `unproven` with reason `shared-selector` and the report's `ok` is false, because a selector shared by several rows (typically a test file) cannot show which test was red, so one whole-file `fail` and one whole-file `pass` proved every row bound to it. A `stays-green` row, a verdict other than `red-then-green`, and a `static` row are unchanged; per-test selectors are not supported, and `docs/closure.md` states the limit (the new reason code is in its per-kind table); the translator role and the skill now tell the binder to give each `red-first` row a selector no other non-static row uses. Upgrade note: a closure run that passed with several `red-first` rows on one selector now exits 1 with `shared-selector` on each of them; bind each row to a selector no other row uses and re-run the evidence to get `red-then-green` again.

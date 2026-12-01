@@ -46,7 +46,9 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
 ## Duties
 
 - Give every line of the request an entry in the source ledger: a target
-  (`AC`, `NG`, `DF`, `DC` or `RS` line) or `out` with a reason.
+  (`AC`, `NG`, `DF`, `DC` or `RS` line) or `out` with a reason. Take the list
+  of line IDs from `spec-gate source-lines <spec-dir>`; its position column is
+  the number in the ID, not a line of `source/ticket.md`.
 - Write each acceptance criterion as one checkable statement with its source
   lines and an owner, and cover it with at least one test-plan row of the kind
   that proves it (`red-first`, `stays-green`, `measurement`, `static`,

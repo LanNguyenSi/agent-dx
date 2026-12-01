@@ -20,6 +20,9 @@ import {
   bindSpecDir,
   proposeSpecDir,
   questionsSpecDir,
+  sourceLinesSpecDir,
+  sourceLinesJson,
+  sourceLinesText,
   statusSpecDir,
   type AnswerRequest,
 } from "./state/index.js";
@@ -652,6 +655,45 @@ program
       return;
     }
     process.stdout.write(reportLine(result.report));
+    process.exitCode = 0;
+  });
+
+// `source-lines` lists the units of `source/ticket.md` under the IDs of
+// `source/meta.json`: exit 0 for a listing, 2 for a usage error and every
+// refusal (nothing is printed on stdout then). The text of a unit comes
+// from an untrusted ticket and is printed with its control, bidi and other
+// format characters escaped.
+program
+  .command("source-lines")
+  .description(
+    "list the units of a spec's source/ticket.md read-only and offline: per unit the source line ID, its position " +
+      "(the number in the ID, not a file line), the line of source/ticket.md, its kind and its normalised text, " +
+      "tab separated with control and bidi characters escaped, or with --json one JSON line (spec-gate-source-lines/1); " +
+      "refuses a spec without source/ticket.md (--no-raw) and a ticket whose lines no longer match source/meta.json; exits 0 for a listing, 2 on usage errors or a refusal",
+  )
+  .argument(
+    "<spec-dir>",
+    "directory with source/meta.json and source/ticket.md",
+  )
+  .option(
+    "--json",
+    "print one JSON line (spec-gate-source-lines/1) instead of the tab separated listing",
+  )
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action((specDir: string, opts: { json?: boolean }) => {
+    const result = sourceLinesSpecDir(specDir);
+    if (!result.ok) {
+      process.stderr.write(`${result.message}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    process.stdout.write(
+      opts.json === true
+        ? sourceLinesJson(result.report)
+        : sourceLinesText(result.report),
+    );
     process.exitCode = 0;
   });
 
