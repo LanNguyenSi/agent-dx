@@ -436,7 +436,7 @@ describe(
      * the merge.
      */
     const MERGE_NOT_RECORDED =
-      "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge";
+      "the host's record of the target branch holds no update by which the host merged the pull request (an update of kind pr_merge or merge_queue_merge whose after is its merge commit), so it does not reach the merge";
 
     async function expectOrderUnknown(): Promise<void> {
       const report = await checkMerged();

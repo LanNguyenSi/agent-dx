@@ -39,9 +39,11 @@ export type CiRunStatus = (typeof CI_RUN_STATES)[number];
 
 /**
  * The kinds of update a host records for a branch. The approval check reads
- * the kind in one place, to tell the update that merged a pull request from a
- * later push of the same commit; it is typed so that an update of a kind the
- * adapter does not know is never handed on as one it knows.
+ * the kind to tell the update that merged a pull request (`pr_merge`,
+ * `merge_queue_merge`) from any other update that names the same commit, both
+ * where it measures what landed and where it orders a review; it is typed so
+ * that an update of a kind the adapter does not know is never handed on as one
+ * it knows.
  */
 export const REF_UPDATE_KINDS = [
   "push",
@@ -186,10 +188,12 @@ export interface HostAdapter {
    * hole in it or one that lacks its newest entries. What an adapter cannot
    * see is a list its host has not written to its end, which is in order
    * and whole as far as it goes. The approval check does not take that on
-   * trust: it reads the record only when it holds the update of the merge,
-   * an entry whose `after` is the `mergeCommit` of the pull request. The
-   * approval check asks for it after the merge only, and reads the order
-   * of a review and a move of the branch from it.
+   * trust: it reads the record only when it holds the update of the merge
+   * (an entry of kind `pr_merge` or `merge_queue_merge` whose `after` is the
+   * `mergeCommit` of the pull request) and an update newer than the review,
+   * joined to them in one unbroken chain. The approval check asks for it
+   * after the merge only, and reads the order of a review and a move of the
+   * branch from it.
    */
   targetRefUpdates(): Promise<HostRefUpdate[]>;
   /**

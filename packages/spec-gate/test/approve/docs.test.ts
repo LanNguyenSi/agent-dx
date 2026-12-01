@@ -292,16 +292,32 @@ describe('docs/approve.md, "After the merge"', () => {
       'the margin keeps such a difference from being read as "the branch moved before the review"',
       "The margin covers an update stamped before the review only: an update stamped after the review, by however little, is read as after it",
       `An update ${REVIEW_ORDER_MARGIN_SECONDS + 1} seconds before the review is before it`,
-      "the update that follows the review in time starts where the update before it ended",
-      "the record holds the update of the merge: an entry whose `after` is the merge commit the host reports for the pull request (`mergeCommit`)",
+      "the update that follows the review in time starts where the update before it ended, and so does every update between those two and the update of the merge",
+      "the record holds the update of the merge: an entry of kind `pr_merge` or `merge_queue_merge` whose `after` is the merge commit the host reports for the pull request (`mergeCommit`)",
       "A list without it does not reach the merge and names no commit for any review",
-      "The record must reach the merge. A host writes the newest update last, and a list it has not written to its end lacks its newest updates with nothing in it to show that",
+      "an update newer than the review is on record. For a review submitted before the merge the update of the merge is one. A review submitted after the merge has no order until the target branch has a later update",
+      "The record must reach the merge and the review. A host writes the newest update last, and a list it has not written to its end lacks its newest updates with nothing in it to show that",
       "Read as the record, such a list names the commit before an update it lacks",
-      "The assurance: after the merge the record names a commit for a review only when it holds an update whose `after` is the merge commit the host reports for the pull request, and a record without one is `review-order-unknown` whatever else it holds, so a record cut at its newest end before the merge never names an older commit for a review",
+      "E, the update of the merge: the update the host itself made to merge the pull request or its merge-queue group, an entry of kind `pr_merge` or `merge_queue_merge` whose `after` is the merge commit the host reports for the pull request",
+      "the update before R: the newest update that is older than R by more than the margin. D is its `after`",
+      "the update after R: the oldest update that is newer than R",
+      "The assurance: after the merge the record names a commit for a review only when it holds E, an update before R and an update after R, and every update from the newest of the three down to the oldest starts where the update before it ended",
+      "A record that lacks one of the three, or that breaks between them, is `review-order-unknown` whatever else it holds",
+      "So a list that lacks its newest updates never names another commit for a review than the whole record does: cut before the merge it lacks E, cut after the merge and before the review it holds no update after R, and cut after the review it lacks nothing the answer is read from",
+      "A review submitted after the merge counts only when the record reaches past the review: until the target branch has a later update the approval has no order, and from then on it is judged like any other",
+      "Only the host's own update of the merge is E",
+      "a `push` or a `force_push` that puts the branch back on the merge commit, a `branch_creation` at it",
+      "It is not the merge and does not show that the list holds the merge, so it never stands in for E",
+      "An update that only starts at the merge commit is not E either",
+      "Where the record holds no E, no approval has a known order",
+      "A rebase merge of N commits is one update whose `after` is the last replayed commit, the merge commit the host reports, and that update is E",
+      "from the newest of E and the update after R down to the oldest of E and the update before R, and when several updates are E, from the newest of them and down to the oldest of them",
+      "A break above the newest of these updates or below the oldest is not read",
+      "Comparing the whole list would add no proof",
       '"Not known" is `review-order-unknown`',
-      "An update that only starts at the merge commit is not M, and a pull request for which the host names no merge commit has none, as one that is not merged: no approval of it has a known order",
-      "When several reasons hold, the message names the first of: an update in the margin, no update older than the review, no update of the merge, a gap",
-      "M shows that the record was written up to the merge and no more",
+      "When several reasons hold, the message names the first of: an update in the margin, no update older than the review, no update of the merge, no update newer than the review, a gap",
+      "E shows that the record was written up to the merge, and the update after R that it was written past the review",
+      "That no updates are missing between them whose ends meet is the host's word",
       "the commit the record names is in the repository and is the commit `defaultRef` names or an ancestor of it",
       "a shallow repository (`shallow-repository`, or `git-failed` when git cannot say) and an approved commit that is not in the repository (`review-commit-unavailable`)",
       "the condition carries the code of the first approval in the order of `approvals`, and its message gives the reason of every one",
@@ -328,28 +344,39 @@ describe('docs/approve.md, "After the merge"', () => {
     ]) {
       expect(section, row).toContain(row);
     }
-    // The truth table of the update of the merge, M: one row per case of
-    // "the record must hold the update of the merge" in binding.test.ts.
-    for (const row of [
-      "| The record holds M | The review | Updates newer than the review | The update after the review starts where the one before it ended | D |",
-      "| no | | none | | not known |",
-      "| no | | some | yes | not known |",
-      "| no | | some | no | not known |",
-      "| yes | older than M | M at least | yes | the `after` of the newest update older than the review |",
-      "| yes | older than M | M at least | no | not known |",
-      `| yes | in the second of M or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds after it | | | not known |`,
-      "| yes | newer than M | none | | the `after` of the newest update older than the review (the merge commit when no update follows M) |",
-      "| yes | newer than M | some | yes | the `after` of the newest update older than the review |",
-      "| yes | newer than M | some | no | not known |",
-    ]) {
-      expect(section, row).toContain(row);
-    }
+    // The truth table of the record, with E the update of the merge and R
+    // the review: one row per case of "the truth table of the record" in
+    // binding.test.ts, in the same order.
+    const table = [
+      "| The record holds | R | An update after R | The chain from the newest to the oldest of E, the update after R and the update before R | D |",
+      "|---|---|---|---|---|",
+      "| E of kind `pr_merge` | before E | E at least | whole | the `after` of the update before R |",
+      "| E of kind `merge_queue_merge` | before E | E at least | whole | the `after` of the update before R |",
+      "| a `push` whose `after` is the merge commit, and no E | | | | not known: no update of the merge |",
+      "| a `force_push` whose `after` is the merge commit, and no E | | | | not known: no update of the merge |",
+      "| a `branch_creation` whose `after` is the merge commit, and no E | | | | not known: no update of the merge |",
+      "| no update whose `after` is the merge commit | | | | not known: no update of the merge |",
+      "| E | after E | one | whole | the `after` of the update before R: the merge commit, or a later commit the record holds |",
+      "| E | after E | none | | not known: no update newer than the review |",
+      `| E | in the second of an update or in the ${REVIEW_ORDER_MARGIN_SECONDS} seconds after it, E included | | | not known: an update in the margin |`,
+      "| E | older than every update | | | not known: no update older than the review |",
+      "| E | before E | E at least | broken at R | not known: a gap |",
+      "| E | before E | E at least | broken between the update after R and E | not known: a gap |",
+      "| E | after E | one | broken at R | not known: a gap |",
+      "| E | after E | one | broken between E and the update before R | not known: a gap |",
+      "| E | before or after E | as in the rows above | broken only above the newest or below the oldest of the three | as without the break |",
+      "| E of a rebase merge of N commits: one `pr_merge` whose `after` is the last replayed commit | before or after E | as in the rows above | whole | as in the rows above |",
+      "| the update of a merge-queue group whose `after` is the merge commit of another member | | | | not known: no update of the merge |",
+    ];
+    // The rows stand together, in this order, and the table has no other.
+    expect(section).toContain(`\n\n${table.join("\n")}\n\n`);
     // The reasons of the pure rule, each with its sentence above, in the
     // order in which the message names one when several hold.
     expect([...TARGET_UNKNOWN]).toEqual([
       "within-margin",
       "not-covered",
       "merge-not-recorded",
+      "no-newer-update",
       "gap",
     ]);
     const whole = doc.replace(/\s+/g, " ");
@@ -368,7 +395,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "`HostAdapter` (`src/host/types.ts`) has seven methods",
       "The check asks for the record after the merge only",
       "The token must be able to read the record of the target branch",
-      "What an adapter cannot see is a list its host has not written to its end. The check does not take that on trust: it reads the record only when it holds the update of the merge, an entry whose `after` is `mergeCommit`",
+      "What an adapter cannot see is a list its host has not written to its end. The check does not take that on trust: it reads the record for a review only when it holds the update of the merge, an entry of kind `pr_merge` or `merge_queue_merge` whose `after` is `mergeCommit`, and an update newer than the review",
     ]) {
       expect(whole, phrase).toContain(phrase);
     }
@@ -401,6 +428,8 @@ describe('docs/approve.md, "After the merge"', () => {
       "The check never fetches",
       "`--base` is optional and nothing is measured from it",
       "An open pull request with `--merged` exits 1 (`not-merged`)",
+      "An approval submitted after the merge counts only once the target branch has an update newer than that review",
+      "A run before that update exits 1 (`review-order-unknown`); run the check again after it",
     ]) {
       expect(job, phrase).toContain(phrase);
     }
@@ -429,9 +458,17 @@ describe('docs/approve.md, "After the merge"', () => {
       "the adapter reads its newest 30 pages of 100 updates; a review older than the entries that were read does not count",
       "if it does not, the list ends there, and a review older than that page does not count",
       "A host that keeps no record of the updates of a branch has an adapter that can only throw",
-      "The record of the target branch is anchored at the merge and nowhere else",
-      "It does not show that no entry before the merge is missing",
-      "for a review submitted after the merge, a list that lacks its newest updates names the merge commit, or a later commit the list holds, although the branch had moved on by then",
+      "approving again helps after a squash or rebase merge only, and there only once the target branch has an update newer than the new review",
+      "A review submitted after the merge waits for the next update of the target branch",
+      "The record names a commit for it only when it holds an update newer than the review, which shows that the list was written past the review",
+      "Until the target branch moves again such an approval does not count (`review-order-unknown`), however long that takes, and the check must be run again after that update",
+      "On a branch that gets no further update it never counts",
+      "The chain of the record shows a missing update only where two ends do not meet",
+      "Updates that are missing together and whose ends meet, as when the branch moved away and came back to the same commit, leave a chain that is whole, and nothing in the list shows them",
+      "Above the newest and below the oldest of the updates the answer is read from, no entry is compared",
+      "The kind of an update is the host's word",
+      "A host that records the merge of a pull request under another kind has no update of the merge on record, and no approval counts there after the merge (`review-order-unknown`)",
+      "A review submitted after the merge is judged by the same rule, with the commit the target branch pointed to then, once the record holds an update newer than the review; until then it is `review-order-unknown`",
       "A merge without an update of its own: where a host moves the target branch over the merge commits of several pull requests in one update",
       "For the others the record holds no update of the merge, and no approval counts after the merge (`review-order-unknown`)",
       "The list of reviews is the host's word, in both modes",

@@ -794,11 +794,19 @@ const give = (value: unknown): unknown =>
   typeof value === "function" ? (value as () => unknown)() : value;
 
 /**
+ * A commit no repository of a test holds. The default record says the target
+ * branch stood there right before the merge.
+ */
+export const OFF_CHAIN = "5".repeat(40);
+
+/**
  * The record of the target branch a host has when a test names none: created
  * at `c1` an hour before the reviews and, when `pullRequest` names a merge
- * commit, moved from `c1` to that commit an hour after them, since a host
- * that merged a pull request has the update of the merge on record. That
- * update is a plain push, so the record does not say what the merge pushed.
+ * commit, merged to that commit an hour after them, since a host that merged
+ * a pull request has the update of the merge on record, of the kind of a
+ * merge. That update starts at `OFF_CHAIN`, where the branch was forced half
+ * a minute before: a commit that is no step of the first-parent chain of the
+ * merge commit, so the record does not say what the merge pushed.
  */
 function defaultRecord(s: Scenario, pullRequest: unknown): HostRefUpdate[] {
   let merge: unknown;
@@ -813,7 +821,10 @@ function defaultRecord(s: Scenario, pullRequest: unknown): HostRefUpdate[] {
   }
   return [
     ...(typeof merge === "string" && /^[0-9a-f]{40}$/.test(merge)
-      ? [moved(s.c1, merge, "11:00")]
+      ? [
+          moved(OFF_CHAIN, merge, "11:00", "pr_merge"),
+          moved(s.c1, OFF_CHAIN, "10:59:30", "force_push"),
+        ]
       : []),
     moved(NO_COMMIT, s.c1, "09:00", "branch_creation"),
   ];
@@ -824,7 +835,7 @@ function defaultRecord(s: Scenario, pullRequest: unknown): HostRefUpdate[] {
  * request by `dev` from the head to the default branch, one approval by
  * `alice` on the head, both paths enforced, a target branch that was
  * created at `c1` an hour before the reviews and has no later update on
- * record but the one of the merge of a merged pull request (see
+ * record but the ones around the merge of a merged pull request (see
  * `defaultRecord`), and a target that never changed.
  */
 export function hostFor(s: Scenario, says: HostSays = {}): FakeHost {
