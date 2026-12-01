@@ -1064,6 +1064,185 @@ describe("the file is read back after the write", () => {
     expect(result.message).not.toContain("denied");
   });
 
+  /**
+   * Runs `act` once, right after the location check has looked at the role
+   * file (its `lstat`), before the read-back opens it. `arm` starts it.
+   */
+  function afterLocationCheck(act: () => void) {
+    let armed = false;
+    const realLstat = fs.lstatSync;
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const result = Reflect.apply(realLstat, fs, [p, ...rest]) as fs.Stats;
+      if (armed && String(p).endsWith(roleName)) {
+        armed = false;
+        act();
+      }
+      return result;
+    }) as typeof fs.lstatSync);
+    return {
+      arm: () => {
+        armed = true;
+      },
+      restore: () => spy.mockRestore(),
+    };
+  }
+
+  it("a directory that is a link for the write, a plain directory with other bytes for the location check and a link again for the read-back ends write_failed", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const plain = path.join(scratch(), "plain");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const gap = afterLocationCheck(() => {
+      fs.renameSync(path.join(dir, agents), plain);
+      fs.symlinkSync(outside, path.join(dir, agents));
+    });
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: {
+            ...swap.hooks,
+            ...afterWriteOf(() => {
+              swap.fresh();
+              fs.writeFileSync(path.join(dir, role), "not the planned bytes");
+              gap.arm();
+            }),
+          },
+        }),
+      );
+    } finally {
+      gap.restore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir, outside, aside, plain);
+    expect(result.message).toContain("not_the_checked_file");
+    expect(result.message).toContain("already written");
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+  });
+
+  it("a file replaced by another file with the planned bytes after the location check is write_failed", () => {
+    const dir = scratch();
+    const gap = afterLocationCheck(() => {
+      const copy = path.join(dir, "copy.md");
+      fs.copyFileSync(path.join(dir, role), copy);
+      fs.renameSync(copy, path.join(dir, role));
+    });
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf(() => gap.arm()),
+        }),
+      );
+    } finally {
+      gap.restore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not_the_checked_file");
+  });
+
+  it("the documented limit: the planned bytes put at the checked path by the same party are reported written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const result = runInit({
+      targetDir: dir,
+      hooks: {
+        ...swap.hooks,
+        ...afterWriteOf((planned) => {
+          swap.fresh();
+          fs.writeFileSync(path.join(dir, role), planned);
+        }),
+      },
+    });
+    if (!result.ok) throw new Error(`expected written, got ${result.message}`);
+    expect(result.report.targets.find((t) => t.path === role)?.status).toBe(
+      "written",
+    );
+    // the file also landed outside, which is what the checks cannot see
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+  });
+
+  it("a longer file is refused on its size, before a byte is read", () => {
+    const dir = scratch();
+    let armed = false;
+    let reads = 0;
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+      f: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (armed && typeof f === "number") reads += 1;
+      return Reflect.apply(realRead, fs, [f, ...rest]) as Buffer;
+    }) as typeof fs.readFileSync);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf((planned) => {
+            fs.writeFileSync(path.join(dir, role), `${planned}${planned}`);
+            armed = true;
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+    expect(reads).toBe(0);
+  });
+
+  describe.each([
+    ["EIO", "EIO"],
+    [undefined, "unknown error"],
+  ])("a failing close after the read (code %s)", (code, shownCode) => {
+    it(`is write_failed and shows ${shownCode}, never the original message`, () => {
+      const dir = scratch();
+      let armed = false;
+      const realClose = fs.closeSync;
+      const original = `close failed for ${dir}/secret-place`;
+      const spy = vi.spyOn(fs, "closeSync").mockImplementation(((
+        fd: number,
+      ) => {
+        realClose(fd);
+        if (!armed) return;
+        armed = false;
+        const err = new Error(original) as NodeJS.ErrnoException;
+        if (code !== undefined) err.code = code;
+        throw err;
+      }) as typeof fs.closeSync);
+      let result: ReturnType<typeof refused>;
+      try {
+        result = refused(
+          runInit({
+            targetDir: dir,
+            hooks: afterWriteOf(() => {
+              armed = true;
+            }),
+          }),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      expect(result.code).toBe("write_failed");
+      expectRelativeOnly(result.message, dir);
+      expect(result.message).toContain(`(${shownCode})`);
+      expect(result.message).not.toContain("secret-place");
+      expect(result.message).not.toContain("close failed");
+    });
+  });
+
   it("a normal run, an unchanged run and a --force replace still report written and unchanged", () => {
     const dir = scratch();
     const first = runInit({ targetDir: dir });

@@ -818,7 +818,7 @@ program
       "and print one JSON report line (spec-gate-init/1); writes only new or unedited files, " +
       "refuses a link and a path outside the target directory (a directory replaced by a link after its last check is followed; " +
       "each file is checked after its write for its real location and read back, and the run ends with write_failed for a file that lies outside, " +
-      "cannot be read back or holds other bytes than planned); exits 0 when done, 1 when a file differs " +
+      "cannot be read back or holds other bytes than planned; both checks are by path after the write, docs/init.md states what stays unnoticed); exits 0 when done, 1 when a file differs " +
       "and --force was not given, 2 on a usage error or refusal",
   )
   .option(

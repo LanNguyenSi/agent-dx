@@ -220,9 +220,10 @@ directory, and inspects every file of every requested harness before it writes
 the first, so a refusal known from the tree (exit 2) leaves the tree as it was.
 A directory replaced by a link after its last check is followed and the write
 can land outside the target; after each write `init` checks the real location
-of the file and reads it back, and reports `write_failed` for that file when it
-lies outside, cannot be read back or holds other bytes than planned (see
-[init.md](init.md), which also states what stays unnoticed). It prints one JSON report line
+of the file and reads back that same file, and reports `write_failed` for that
+file when it lies outside, cannot be read back, is another file or holds other
+bytes than planned (see [init.md](init.md), which also states what stays
+unnoticed). It prints one JSON report line
 (`spec-gate-init/1`) with the status of each file. Re-run it after an update of
 the package. It is described in [init.md](init.md); the code lives in
 `src/init/`.

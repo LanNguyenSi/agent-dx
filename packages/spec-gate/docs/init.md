@@ -95,16 +95,21 @@ For each file, below the target directory:
   stay, and the message lists them. A directory that is replaced by a link after
   its last check is followed, because `node:fs` has no open relative to a
   directory: the write can land outside the target directory. After each write
-  `init` resolves the real location of the file and reads the file back at its
-  path, without following a link at its name; the bytes must be the planned
-  ones. A file that lies outside the target, that cannot be read back (it is
-  gone, a link, not a regular file, unreadable) or that holds other bytes ends
-  the run with `write_failed` for that file (its relative path and the files
-  already written are named). Both checks are made by path after the write, so
-  they show what is at the path now and not where the write went: a directory
-  that is swapped back before them, with the planned bytes put at the path
-  inside by the same party, is not noticed, and the run can then report
-  `written` for a file that also landed outside. The file outside the target
+  `init` resolves the real location of the file (taking the device and inode of
+  what it names) and reads the file back at its path, without following a link
+  at its own name. The file read back must be that same file, of the planned
+  size (a file of another size is not read), with the planned bytes. A file that
+  lies outside the target, that cannot be read back (it is gone, a link, not a
+  regular file, unreadable), that is another file than the one checked or that
+  holds other bytes ends the run with `write_failed` for that file (its
+  relative path and the files already written are named). Both checks are made
+  by path after the write, so they show what is at the path now and not where
+  the write went: `O_NOFOLLOW` covers the file's own name only, and a link at a
+  directory above it is followed. What stays unnoticed is the planned bytes put
+  at the checked path by the same party (planted, or hard-linked to the file
+  that was written outside): the run then reports `written` for a file that
+  also landed outside. A directory replaced by a link that leads to another
+  place inside the target is followed as well and not reported. The file outside the target
   may exist by then: the checks come after the write, and an existing file of
   the same name outside is replaced under `--force`. A directory that `init`
   creates in that window is checked after it is created, so a link that leads
