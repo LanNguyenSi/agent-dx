@@ -1,0 +1,5 @@
+discovery:
+  argv: ["git", "ls-files", "test"]
+commands:
+  unit:
+    argv: ["node", "--test", "{selector}"]

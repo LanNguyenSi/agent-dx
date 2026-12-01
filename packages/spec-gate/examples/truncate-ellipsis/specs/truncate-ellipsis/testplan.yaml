@@ -1,0 +1,15 @@
+- id: TP-1
+  covers: [AC-1, AC-2, AC-3]
+  kind: red-first
+  claim: "a text longer than max comes back cut and marked, and a text of exactly max characters comes back whole"
+  input: 'truncate("hello world", 5), truncate("abcdefgh", 3), truncate("abcdef", 5) and truncate("abcde", 5)'
+  expected: '"hell…", "ab…", "abcd…" and "abcde"'
+  oracle: "AC-1, AC-2, AC-3 and DC-1"
+  level: unit
+  seam: "truncate in src/truncate.js"
+  red_reason: "truncate returns the plain slice today, so the first three results have no ellipsis"
+- id: TP-2
+  covers: [AC-3]
+  kind: stays-green
+  claim: "a text shorter than max comes back unchanged"
+  probe_hint: "make truncate always append the ellipsis, and the test must fail"

@@ -1,5 +1,20 @@
 # Lint
 
+## In one minute
+
+`spec-gate lint <spec-dir>` reads a spec directory, runs a fixed list of rules
+and prints one JSON line. An error means the spec is not ready and gives exit 1;
+a warning is visible but does not fail the run (unless `--strict`), and a
+warning that can be acknowledged takes a reason through `lint-ack`. Three modes
+matter in practice. A plain `lint` reads the files only, and lists the rules that
+need git under `skipped`. With `--repo` and `--default-ref` the git rules run
+too. With `--final` the spec is judged as if it were `proposed`, and a skipped
+rule is an error, so a final run that did not look is not a pass. `propose` runs
+the final lint itself before it changes anything.
+
+The [worked example](example.md) runs all three on one spec and shows the line
+each prints. The reference below lists every rule.
+
 `spec-gate lint <spec-dir>` checks a spec directory and prints one JSON
 report line. It is deterministic: the same files give the same report, byte
 for byte, and the report holds no absolute path and no time. The engine
