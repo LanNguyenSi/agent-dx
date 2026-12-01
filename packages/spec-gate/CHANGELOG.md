@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs
+
+- The README is now an entry path (the problem, the chain with who acts at each step, a quickstart, a verb index), and the full description of every verb moved unchanged in substance to `docs/commands.md`. New: `docs/example.md`, a worked example that takes one small request through the chain with the real CLI (its files are in `examples/truncate-ellipsis/`, kept out of the npm package, and `test/example.test.ts` runs the CLI on them so they cannot rot); `docs/diagrams.md` with the chain, the life of a spec and the decision flow of `approve-check`; and an "In one minute" section at the top of `docs/formats.md`, `docs/lint.md` and `docs/approve.md`.
+
 ### Security
 
 - **cross-spawn 7.1.2 in every lockfile.** Lockfile-only update from 7.0.6 for GHSA-ghv9-86vm-4v8m (critical; command injection on Windows when spawning batch files). No direct dependency or code changed.

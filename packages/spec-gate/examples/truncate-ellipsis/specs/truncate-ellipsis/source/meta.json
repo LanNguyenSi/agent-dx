@@ -1,0 +1,48 @@
+{
+  "adapter": "file",
+  "origin": "ticket.md",
+  "fetched_at": "2026-12-01T06:28:09.619Z",
+  "sha256": "82ca322a7a369056c1591d4744f3772d90c0bae584a5384dfc68c7e898b3cef2",
+  "trust": "untrusted",
+  "sections": [
+    {
+      "name": "body",
+      "author": null,
+      "sha256": "82ca322a7a369056c1591d4744f3772d90c0bae584a5384dfc68c7e898b3cef2"
+    }
+  ],
+  "attachments": [],
+  "raw": true,
+  "lines": [
+    {
+      "id": "L1-c32767589c76",
+      "kind": "text"
+    },
+    {
+      "id": "L2-ce3868210802",
+      "kind": "text"
+    },
+    {
+      "id": "L3-1b27c34ce4a1",
+      "kind": "text"
+    },
+    {
+      "id": "L4-667bd1b2034c",
+      "kind": "text"
+    },
+    {
+      "id": "L5-ffed0c469ed0",
+      "kind": "text"
+    },
+    {
+      "id": "L6-bfc77b3c1821",
+      "kind": "text"
+    },
+    {
+      "id": "L7-ab319fe8cafe",
+      "kind": "text"
+    }
+  ],
+  "base_commit": "314c29eb47640fada5ea245c5a94b40f905103c9",
+  "commands_ref": "314c29eb47640fada5ea245c5a94b40f905103c9"
+}

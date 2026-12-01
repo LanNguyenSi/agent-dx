@@ -1,0 +1,1 @@
+{"schema_version":1,"phase":"baseline","producer":"local","time":"2026-12-01T06:30:05.729Z","commit":"314c29eb47640fada5ea245c5a94b40f905103c9","dirty":false,"commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","selector":"test/truncate.test.js","command":["node","--test","test/truncate.test.js"],"exit":0,"result":"pass"}

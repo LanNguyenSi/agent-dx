@@ -1,5 +1,21 @@
 # Approval check
 
+## In one minute
+
+A spec has no stored "approved" state. `spec-gate approve-check` derives it,
+each time it is asked, from the reviews of a GitHub pull request and from git,
+by eight conditions: among them, an approving review stands on the head commit,
+the approver is allowed and is not the author or an agent, the digest of the spec
+did not change after the review, the spec is `proposed` with a clean final lint,
+the host enforces a review, and nothing under `.spec-gate/` changed. It exits 0
+only when all eight hold; exit 1 means "not approved", exit 2 means it could not
+run. `--merged` asks the same question after the merge, from the tip of the
+default branch. The decision flow is drawn in [diagrams.md](diagrams.md), and
+[example.md](example.md) shows where the check sits in the chain (the check
+itself needs a pull request on GitHub, so the example does not run it).
+
+The reference below describes both modes and the host adapter.
+
 A spec in the tree is `draft` or `proposed`. There is no `approved` status to
 write: "approved" is derived, each time it is asked for, from facts about the
 pull request that carries the spec. `checkApproval` in `src/approve/` is that

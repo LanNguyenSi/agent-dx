@@ -1,0 +1,4 @@
+questions:
+  warn_above: 7
+approvers: [alice]
+agent_identities: [spec-bot]

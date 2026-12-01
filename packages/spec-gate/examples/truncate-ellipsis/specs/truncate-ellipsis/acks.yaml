@@ -1,0 +1,3 @@
+- rule: "self-reported"
+  id: "TP-2"
+  reason: "The baseline envelope was produced on the author's machine with agent-primitives verify; closure evidence comes from CI."
