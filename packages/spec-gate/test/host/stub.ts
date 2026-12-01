@@ -132,8 +132,14 @@ export class Stub {
     const body =
       reply.body ??
       (reply.json === undefined ? "" : JSON.stringify(reply.json));
+    // One connection per request. A kept-alive connection is closed by the
+    // server after its idle timeout, and a suite that blocks its own event
+    // loop for seconds (spawnSync) lets that timer fire at the moment the
+    // client reuses the socket: the client then sees ECONNRESET, which the
+    // adapter reports as host-failed.
     res.writeHead(reply.status ?? 200, {
       "content-type": "application/json; charset=utf-8",
+      connection: "close",
       ...reply.headers,
     });
     if (reply.cut === true) {
