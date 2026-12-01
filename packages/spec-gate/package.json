@@ -1,6 +1,6 @@
 {
   "name": "@lannguyensi/spec-gate",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Turn a ticket or intent into a checked, reviewable spec and test plan before implementation starts",
   "type": "module",
   "bin": {

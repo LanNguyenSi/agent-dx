@@ -182,7 +182,7 @@ spec-gate triage .
 ```
 
 ```
-{"class":"actionable","rule_version":1,"row":6,"unknown_fields":[],"profile":"full","gate_version":"0.1.1"}
+{"class":"actionable","rule_version":1,"row":6,"unknown_fields":[],"profile":"full","gate_version":"0.1.2"}
 ```
 
 Exit 0. The verb derived the class from the six fields by the table in
@@ -394,7 +394,7 @@ spec-gate lint .
 ```
 
 ```
-{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"unproven","level":"warning","file":"testplan.yaml","path":"TP-2.kind","id":"TP-2","message":"TP-2 is stays-green and has no fresh passing baseline envelope in evidence/TP-2.jsonl: ..."}],"acked":[],"skipped":[{"rule":"base-commit-not-ancestor","reason":"no-git"},{"rule":"binding-status","reason":"gate"}, ...],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"0.1.1"}
+{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"unproven","level":"warning","file":"testplan.yaml","path":"TP-2.kind","id":"TP-2","message":"TP-2 is stays-green and has no fresh passing baseline envelope in evidence/TP-2.jsonl: ..."}],"acked":[],"skipped":[{"rule":"base-commit-not-ancestor","reason":"no-git"},{"rule":"binding-status","reason":"gate"}, ...],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"0.1.2"}
 ```
 
 Exit 0: no error. Two things in the line matter. The warning `unproven` says that
@@ -452,7 +452,7 @@ spec-gate lint specs/truncate-ellipsis --repo . --default-ref refs/remotes/origi
 ```
 
 ```
-{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"self-reported","level":"warning","file":"evidence/TP-2.jsonl","path":"$","id":"TP-2","message":"TP-2 has an envelope of producer local: ..."}],"acked":[],"skipped":[{"rule":"binding-status","reason":"gate"},{"rule":"bindings-log","reason":"gate"},{"rule":"coldread","reason":"gate"},{"rule":"coldread-not-independent","reason":"gate"},{"rule":"residual-open","reason":"gate"}],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"0.1.1"}
+{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"self-reported","level":"warning","file":"evidence/TP-2.jsonl","path":"$","id":"TP-2","message":"TP-2 has an envelope of producer local: ..."}],"acked":[],"skipped":[{"rule":"binding-status","reason":"gate"},{"rule":"bindings-log","reason":"gate"},{"rule":"coldread","reason":"gate"},{"rule":"coldread-not-independent","reason":"gate"},{"rule":"residual-open","reason":"gate"}],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"0.1.2"}
 ```
 
 Exit 0. `unproven` is gone and the git rules ran. The new warning,
@@ -576,7 +576,7 @@ spec-gate status specs/truncate-ellipsis
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"6ce89c650b5388490e91e88f0fcb94901cb82dd6"},"acks":1,"errors":[],"gate_version":"0.1.1"}
+{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"6ce89c650b5388490e91e88f0fcb94901cb82dd6"},"acks":1,"errors":[],"gate_version":"0.1.2"}
 ```
 
 ```sh
@@ -584,7 +584,7 @@ spec-gate repo-check --repo . --default-ref refs/remotes/origin/main
 ```
 
 ```
-{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","spec_files":0,"findings":[],"gate_version":"0.1.1"}
+{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","spec_files":0,"findings":[],"gate_version":"0.1.2"}
 ```
 
 `repo-check` looks at the whole repository, not at one spec: here it found no
@@ -688,7 +688,7 @@ spec-gate drift specs/truncate-ellipsis --repo . --default-ref refs/remotes/orig
 ```
 
 ```
-{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"0.1.1"}
+{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"0.1.2"}
 ```
 
 Exit 0: no path that a binding or a path-bearing non-goal covers has changed.
