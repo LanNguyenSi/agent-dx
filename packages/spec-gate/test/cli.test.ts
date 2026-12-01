@@ -26,6 +26,7 @@ import {
   keep,
   keepLanded,
   land,
+  OFF_CHAIN,
   otherSpec,
   crissCross,
   relogged,
@@ -1205,12 +1206,20 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
       json: [reviewJson("bob", "APPROVED", sha("d"), 1)],
     });
     // The record of the target branch, which the check after the merge
-    // reads: created at `c1` an hour before the review of `alice`, and moved
+    // reads: created at `c1` an hour before the review of `alice`, and merged
     // to the merge commit when the host reports one. The check reads the
-    // record only when it holds that update.
+    // record only when it holds that update, of the kind of a merge. It
+    // starts at a commit that is no step of the first-parent chain of the
+    // merge commit, where the branch was forced half a minute before, so
+    // the record does not say what the merge pushed.
     stub.on(`${P}/activity`, {
       json: [
-        ...(merge === undefined ? [] : [activityJson(s.c1, merge, "12:00:00")]),
+        ...(merge === undefined
+          ? []
+          : [
+              activityJson(OFF_CHAIN, merge, "12:00:00", "pr_merge"),
+              activityJson(s.c1, OFF_CHAIN, "11:59:30", "force_push"),
+            ]),
         activityJson(sha("0"), s.c1, "09:00:00", "branch_creation"),
       ],
     });
