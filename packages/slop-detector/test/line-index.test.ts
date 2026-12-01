@@ -155,18 +155,28 @@ describe("finding positions scale with file size plus findings", () => {
     TIMEOUT_MS,
   );
 
-  // Implementation-agnostic guard: it times the real workload at n and 4n
+  // Implementation-agnostic guard: it measures the real workload at n and 4n
   // findings and compares the two, so it also fails for a lookup that
-  // bypasses the counters above. Linear work measures a ratio of about 4,
-  // a scanning lookup about 12 to 17; the bound leaves room for runner noise and
-  // sits below the scanning range, and comparing two runs on the same machine keeps the check
-  // independent of runner speed.
+  // bypasses the counters above. Linear work gives a ratio of about 4, a
+  // scanning lookup about 12 to 14; the bound sits between the two.
+  //
+  // The measure is CPU time of the process (user plus system), not wall
+  // time: a run that is descheduled while other test workers or other jobs
+  // use the machine still reads the CPU it used. The ratio compares the
+  // fastest run of each size, taken over interleaved rounds, because noise
+  // only ever adds time, so the minimum is the least disturbed sample of
+  // each size. More rounds run only while the ratio is above the bound: a
+  // systematic super-linear cost stays above it in every round, a burst of
+  // noise in one phase does not.
   it(
     "grows near-linearly when the finding count quadruples",
     () => {
-      const small = 5000;
+      const small = 2000;
       const large = 4 * small;
-      const bound = 11;
+      const bound = 8;
+      const maxRounds = 4;
+      const cpuMs = (usage: NodeJS.CpuUsage): number =>
+        (usage.user + usage.system) / 1000;
       const runOnce = (count: number): number => {
         const lines = [
           "on: push",
@@ -179,30 +189,30 @@ describe("finding positions scale with file size plus findings", () => {
           lines.push("      - run: echo ${{ inputs.version }}");
         }
         const text = lines.join("\n");
-        const started = performance.now();
+        const started = process.cpuUsage();
         const findings = checkText(text, ".github/workflows/publish.yml", {
           packs: allPacks,
           config: defaultConfig(),
           packFilter: ["workflow-slop"],
         }).filter((v) => v.ruleId === "workflow-slop/run-expression");
-        const elapsed = performance.now() - started;
+        const elapsed = cpuMs(process.cpuUsage(started));
         expect(findings).toHaveLength(count);
         return elapsed;
       };
-      const median = (count: number): number => {
-        const times = [runOnce(count), runOnce(count), runOnce(count)];
-        times.sort((a, b) => a - b);
-        return times[1];
-      };
       runOnce(small); // warm-up
-      const timeSmall = median(small);
-      const timeLarge = median(large);
-      // A denominator this small would make the ratio noise.
-      expect(timeSmall).toBeGreaterThan(5);
-      const ratio = timeLarge / timeSmall;
+      let fastestSmall = Infinity;
+      let fastestLarge = Infinity;
+      let ratio = Infinity;
+      for (let round = 0; round < maxRounds && ratio >= bound; round++) {
+        fastestSmall = Math.min(fastestSmall, runOnce(small));
+        fastestLarge = Math.min(fastestLarge, runOnce(large));
+        // A denominator this small would make the ratio noise.
+        expect(fastestSmall).toBeGreaterThan(5);
+        ratio = fastestLarge / fastestSmall;
+      }
       if (process.env.LINE_INDEX_SHOW_RATIO) {
         console.log(
-          `ratio ${ratio.toFixed(2)} small ${timeSmall.toFixed(1)} large ${timeLarge.toFixed(1)}`,
+          `ratio ${ratio.toFixed(2)} small ${fastestSmall.toFixed(1)} large ${fastestLarge.toFixed(1)}`,
         );
       }
       expect(ratio).toBeLessThan(bound);
