@@ -376,6 +376,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "within-margin",
       "not-covered",
       "merge-not-recorded",
+      "no-newer-update",
       "gap",
     ]);
     const whole = doc.replace(/\s+/g, " ");

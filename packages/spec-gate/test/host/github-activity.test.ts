@@ -514,10 +514,11 @@ const commitNo = (n: number): string => n.toString(16).padStart(40, "0");
 
 /** What the pure rule reads of the updates an adapter gave. */
 const recorded = (updates: readonly HostRefUpdate[]): RecordedUpdate[] =>
-  updates.map(({ before, after, at }) => ({
+  updates.map(({ before, after, at, kind }) => ({
     before,
     after,
     instant: Date.parse(at),
+    kind,
   }));
 
 describe("targetRefUpdates: a record the adapter does not read to its end", () => {
@@ -575,7 +576,8 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
   /**
    * One update per page, one minute apart from 10:58 down, each starting
    * where the older one ended. Page `n` holds the move from commit
-   * `count - n` to commit `count - n + 1`.
+   * `count - n` to commit `count - n + 1`. The newest update is the merge of
+   * a pull request.
    */
   const minuteOf = (n: number): string =>
     `10:${String(59 - n).padStart(2, "0")}:00`;
@@ -589,6 +591,7 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
             commitNo(count - n + 1),
             commitNo(count - n + 2),
             minuteOf(n),
+            n === 1 ? { activity_type: "pr_merge" } : {},
           ),
         ],
         ...(n < count ? { link: next(`c${n + 1}`) } : {}),
@@ -615,7 +618,12 @@ describe("targetRefUpdates: a record the adapter does not read to its end", () =
     );
     expect(updates).toEqual(
       Array.from({ length: GITHUB_MAX_PAGES }, (_, i) =>
-        update(commitNo(count - i), commitNo(count - i + 1), minuteOf(i + 1)),
+        update(
+          commitNo(count - i),
+          commitNo(count - i + 1),
+          minuteOf(i + 1),
+          i === 0 ? "pr_merge" : "push",
+        ),
       ),
     );
     const at = (time: string): number => Date.parse(`2024-05-01T${time}Z`);

@@ -19,8 +19,10 @@
  * D is not known when the host fails or answers out of type, when no update
  * on record is older than the review, when an update lies in the second of
  * the review or in the margin before it, when the record does not hold the
- * update of the merge (an entry whose `after` is the merge commit the host
- * reports for the pull request), when the record has a gap at the review,
+ * update of the merge (an entry of kind `pr_merge` or `merge_queue_merge`
+ * whose `after` is the merge commit the host reports for the pull request),
+ * when no update on record is newer than the review, when the record has a
+ * gap between the updates around the review and the update of the merge,
  * and when the commit it names is not in the repository or not in the
  * history of the default ref. The open mode asks no such question.
  */
@@ -135,6 +137,26 @@ const recordOf = (m: Landed & { pre: string }): HostRefUpdate[] => [
 /** The message of a condition for which the one approval, by alice, does not count. */
 const unknown = (m: Landed, why: string): string =>
   `no approving review of the head commit counts: the approval of the commit ${m.head} by alice does not count: the commit the target branch pointed to when it was submitted is not known (${why}). An approval whose place in the order of the target branch is unknown is never taken for one of a pull request that showed the spec`;
+
+const MERGE_NOT_RECORDED =
+  "the host's record of the target branch holds no update by which the host merged the pull request (an update of kind pr_merge or merge_queue_merge whose after is its merge commit), so it does not reach the merge, and what it lacks could be a move of the branch before the review";
+const NO_NEWER_UPDATE =
+  "the host's record of the target branch holds no update newer than the review, so it does not show that it reaches past the review, and what it lacks could be a move of the branch before it; a review submitted after the merge has an order only once the target branch has a later update";
+
+/**
+ * The record of `MOVED_UNDER` with a detour between a review at 10:25 and
+ * the merge: at 10:30 the branch is forced back to `held`, at 10:35 it is
+ * pushed to the draft again, and the merge at 10:40 starts there. A review
+ * at 10:25 saw the draft, as in `sneakyRecord`, and two updates lie between
+ * it and the update of the merge.
+ */
+const detour = (m: Sneaky): HostRefUpdate[] => [
+  moved(m.drafted, m.merge, "10:40", "pr_merge"),
+  moved(m.held, m.drafted, "10:35"),
+  moved(m.drafted, m.held, "10:30", "force_push"),
+  moved(m.held, m.drafted, "10:20"),
+  moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
+];
 
 /** Runs the check for `MOVED_UNDER` with one approval by alice at `minute` past 10. */
 async function reviewedAt(minute: number, says: HostSays = {}) {
@@ -272,9 +294,7 @@ describe(
     const WITHIN_MARGIN =
       "an update of the target branch lies in the second of the review or in the 10 seconds before it, and which of the two came first is not told";
     const GAP =
-      "the host's record of the target branch has a gap at the review: the update after it does not start where the update before it ended";
-    const MERGE_NOT_RECORDED =
-      "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge, and what it lacks could be a move of the branch before the review";
+      "the host's record of the target branch has a gap between the updates the order is read from (the updates around the review and the update of the merge): an update does not start where the update before it ended";
 
     /**
      * D unknown. Every row keeps the review at 10:25, where the full record
@@ -361,6 +381,31 @@ describe(
         why: () => GAP,
       },
       {
+        what: "the update of the merge does not start where the update before it ended, away from the review: the two updates around the review are whole",
+        record: (m) => [
+          moved(m.held, m.merge, "10:40", "pr_merge"),
+          ...detour(m).slice(1),
+        ],
+        why: () => GAP,
+      },
+      {
+        what: "an update between the review and the update of the merge does not start where the update before it ended",
+        record: (m) => [
+          detour(m)[0]!,
+          moved(m.c1, m.drafted, "10:35"),
+          ...detour(m).slice(2),
+        ],
+        why: () => GAP,
+      },
+      ...(["push", "force_push", "branch_creation"] as const).map((kind) => ({
+        what: `the only update whose after is the merge commit is a ${kind}, which is not the update of the merge`,
+        record: (m: Sneaky) => [
+          moved(m.pre, m.merge, "10:40", kind),
+          ...sneakyRecord(m).slice(1),
+        ],
+        why: () => MERGE_NOT_RECORDED,
+      })),
+      {
         what: "the record does not hold the update of the merge: a list that ends between the review and the merge, whole as far as it goes",
         record: (m) => sneakyRecord(m).slice(1),
         why: () => MERGE_NOT_RECORDED,
@@ -402,7 +447,8 @@ describe(
       {
         what: "the target branch did not exist at the review: the record names the id of no commit",
         record: (m) => [
-          moved(NO_COMMIT, m.merge, "10:40", "branch_creation"),
+          moved(m.pre, m.merge, "10:40", "pr_merge"),
+          moved(NO_COMMIT, m.pre, "10:30", "branch_creation"),
           moved(m.held, NO_COMMIT, "10:20", "branch_deletion"),
           moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
         ],
@@ -416,7 +462,8 @@ describe(
         // Its merge base with the head is the settings commit, which holds
         // no spec: read from there, the approval would count.
         record: (m) => [
-          moved(m.draft, m.merge, "10:40", "force_push"),
+          moved(m.pre, m.merge, "10:40", "pr_merge"),
+          moved(m.draft, m.pre, "10:30", "force_push"),
           moved(m.held, m.draft, "10:20", "force_push"),
           moved(NO_COMMIT, m.held, "09:00", "branch_creation"),
         ],
@@ -451,6 +498,14 @@ describe(
         expect(JSON.stringify(report)).not.toContain("SECRET");
       },
     );
+
+    it("the record with a detour between the review and the merge, whole: the approval counts, so its rows above differ in the one update they change", async () => {
+      const report = await reviewedAt(25, {
+        targetRefUpdates: detour(MOVED_UNDER),
+      });
+      expect(codes(report)).toEqual(ALL_OK);
+      expect(report.approved).toBe(true);
+    });
 
     it("the force-push fixture names a commit the repository has: only its place in the history makes it unknown", async () => {
       expect(
@@ -535,10 +590,7 @@ describe(
         });
       }
       expect(cond(report, 1).message).toBe(
-        unknown(
-          MOVED_UNDER,
-          "the host's record of the target branch holds no update that put the merge commit of the pull request on it, so it does not reach the merge, and what it lacks could be a move of the branch before the review",
-        ),
+        unknown(MOVED_UNDER, MERGE_NOT_RECORDED),
       );
       expect(failing(report)).toEqual([1, 2, 3]);
       expect(report.approved).toBe(false);
@@ -1052,11 +1104,15 @@ describe(
   "a review submitted after the merge is judged by the same rule",
   { timeout: 60_000 },
   () => {
-    // The target branch then points to the merge commit, or beyond it.
+    /** A commit the branch moved on to after the merge; it is never read. */
+    const NEXT = "9".repeat(40);
+    // The target branch then points to the merge commit, or beyond it, and
+    // the record says so only when it holds an update newer than the review:
+    // here the branch moved on at 10:50, five minutes after the review.
     const late = (m: Landed & { pre: string }) =>
       checkLanded(m, {
         reviews: [review("alice", "APPROVED", m.head, 45)],
-        targetRefUpdates: recordOf(m),
+        targetRefUpdates: [moved(m.merge, NEXT, "10:50"), ...recordOf(m)],
       });
 
     it("after a merge commit the head lies in the history of that commit: the merge base is the head, and the approval does not count", async () => {
@@ -1079,6 +1135,108 @@ describe(
         expect(report.approved).toBe(true);
       },
     );
+  },
+);
+
+describe(
+  "a review submitted after the merge counts only when the record reaches past it",
+  { timeout: 60_000 },
+  () => {
+    const at45 = (m: Landed, record: HostRefUpdate[]) =>
+      checkLanded(m, {
+        reviews: [review("alice", "APPROVED", m.head, 45)],
+        targetRefUpdates: record,
+      });
+    const refused = (
+      report: Awaited<ReturnType<typeof at45>>,
+      m: Landed,
+      why: string,
+    ) => {
+      for (const condition of [1, 2, 3] as const) {
+        expect(cond(report, condition)).toMatchObject({
+          ok: false,
+          code: "review-order-unknown",
+          message: unknown(m, why),
+        });
+      }
+      expect(failing(report)).toEqual([1, 2, 3]);
+      expect(report.approved).toBe(false);
+    };
+
+    it.each(["merge-commit", "squash", "rebase"] as const)(
+      "after a %s merge, the update of the merge is the newest on record: review-order-unknown, until the target branch has a later update",
+      async (how) => {
+        const m = FIRST[how];
+        refused(await at45(m, recordOf(m)), m, NO_NEWER_UPDATE);
+      },
+    );
+
+    /**
+     * The branch was forced to the head of the pull request two minutes
+     * after the squash and put back ten minutes after it: at 10:45 it held
+     * the reviewed commits themselves, and a pull request shows no change
+     * against a branch that holds its head.
+     */
+    const moved45 = (m: Landed & { pre: string }): HostRefUpdate[] => [
+      moved(m.head, m.merge, "10:50", "force_push"),
+      moved(m.merge, m.head, "10:42", "force_push"),
+      ...recordOf(m),
+    ];
+
+    it("a list cut after the update of the merge, and a review after a move the list lacks: the list alone names the merge commit, and the approval is review-order-unknown", async () => {
+      const m = FIRST.squash;
+      // The whole record: the branch pointed to the head at the review.
+      const whole = await at45(m, moved45(m));
+      refused(
+        whole,
+        m,
+        `the commit ${m.head} the host's record names is not in the history of the default ref, as after a forced move of the branch`,
+      );
+      // Cut after the update of the merge, the list names the merge commit,
+      // against which the approval would count.
+      expect(moved45(m).slice(2)).toEqual(recordOf(m));
+      refused(await at45(m, moved45(m).slice(2)), m, NO_NEWER_UPDATE);
+      // Cut after the move of 10:42, the list names the commit the whole
+      // record names, and it still holds no update newer than the review.
+      refused(await at45(m, moved45(m).slice(1)), m, NO_NEWER_UPDATE);
+    });
+
+    it("a later update that only names the merge commit again does not stand in for an update newer than the review: a review after it has none", async () => {
+      const m = FIRST.squash;
+      // The re-push of 10:50 is the newest update, and the review follows it.
+      const report = await checkLanded(m, {
+        reviews: [review("alice", "APPROVED", m.head, 55)],
+        targetRefUpdates: moved45(m),
+      });
+      refused(report, m, NO_NEWER_UPDATE);
+    });
+
+    it("an update between the update of the merge and the update before the review that does not start where the one before it ended: review-order-unknown, although the two updates around the review are whole", async () => {
+      const m = FIRST.squash;
+      const NEXT = "9".repeat(40);
+      // 10:42 forced below the merge commit, 10:50 pushed forward to it
+      // again, 10:58 moved on. A review at 10:55 saw the merge commit.
+      const record = (from: string): HostRefUpdate[] => [
+        moved(m.merge, NEXT, "10:58"),
+        moved(m.pre, m.merge, "10:50"),
+        moved(from, m.pre, "10:42", "force_push"),
+        ...recordOf(m),
+      ];
+      const at55 = (from: string) =>
+        checkLanded(m, {
+          reviews: [review("alice", "APPROVED", m.head, 55)],
+          targetRefUpdates: record(from),
+        });
+      const whole = await at55(m.merge);
+      expect(codes(whole)).toEqual(ALL_OK);
+      expect(whole.approved).toBe(true);
+      // The forced move starts at another commit than the merge ended at.
+      refused(
+        await at55(m.c1),
+        m,
+        "the host's record of the target branch has a gap between the updates the order is read from (the updates around the review and the update of the merge): an update does not start where the update before it ended",
+      );
+    });
   },
 );
 
