@@ -375,6 +375,19 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   );
   if (!templates.ok) refuse(templates.code, templates.message);
 
+  // How many non-static rows each selector is bound to. A selector bound to
+  // several rows (a test file) cannot show which test was red, so a
+  // red-first row on one is not proven row by row (see below). A static row
+  // has no selector, and a binding of a TP ID that is no plan row counts
+  // for nothing.
+  const selectorRows = new Map<string, number>();
+  for (const row of plan) {
+    const selector =
+      row.kind === "static" ? undefined : bindings[row.id]?.selector;
+    if (selector === undefined) continue;
+    selectorRows.set(selector, (selectorRows.get(selector) ?? 0) + 1);
+  }
+
   const rows: ClosureRow[] = [];
   const ci: CiTarget[] = [];
   plan.forEach((row: TestPlanRow, rowIndex) => {
@@ -408,6 +421,16 @@ function judge(specDir: string, request: ClosureRequest): Judged {
         exit: env.exit,
       }));
       verdict = judgeRow(row.kind, list, start, envelopes !== undefined);
+      // Only a red-then-green verdict claims a red that belongs to this row;
+      // every other verdict (a failure, no red, a rerun) stays as judged.
+      if (
+        row.kind === "red-first" &&
+        verdict.reason === "red-then-green" &&
+        commands.selector !== null &&
+        (selectorRows.get(commands.selector) ?? 0) > 1
+      ) {
+        verdict = { state: "unproven", reason: "shared-selector" };
+      }
     }
     const out: ClosureRow = {
       id: row.id,
