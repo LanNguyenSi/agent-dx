@@ -144,6 +144,12 @@ request by `L<position>-<hash>`.
   plus its content with whitespace collapsed; an image unit's text is
   `image:` plus its target. Case is kept.
 - Empty units are dropped and the rest numbered from 1: that is the position.
+  "Source line N" means the unit at position N, not line N of
+  `source/ticket.md`: a blank line, a rule or a fenced block moves them apart,
+  and an image shares its line with the text around it. The file line of a
+  unit (for a code unit, its opening fence) is not part of the ID or of
+  `meta.json`; `spec-gate source-lines <spec-dir>` lists every ID with its
+  position, its file line, its kind and its normalised text.
 - The hash is the SHA-256 of the UTF-8 bytes of the normalised text, and the
   ID uses its first 12 lower-case hex characters, for example
   `L3-64ec88ca00b2`.
@@ -784,6 +790,9 @@ Findings, in the reader's own words.
   (`coldread-not-independent`) and the approval check lists the gap
   `cold-read-not-independent`.
 - The body is free text that no code reads, and it is not part of the digest.
+  The read line at its start (`Read: full`, or `Read: delta, round <n>,
+  previous digest sha256:<...>`) is a convention of the cold-reader role, not
+  part of the format.
   The frontmatter lines follow the character rule below.
 - Any other key, a missing key, a frontmatter that is missing or not closed,
   a value of the wrong type and the YAML problems of "YAML and JSON input"

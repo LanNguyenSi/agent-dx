@@ -15,11 +15,26 @@
  * - Two limits remain. The writes go through paths and `node:fs` has no
  *   directory-descriptor-relative open, so a directory replaced by a link
  *   after its last check is followed and the write can land outside the
- *   target. After each write the real location of the file is checked, and a
- *   file that lies outside the target ends the run with `write_failed` (the
- *   file outside may exist by then). A hard link at a target path is not
- *   detected either: without `force` the file is `conflicted`, with `force`
- *   the name is replaced by a rename and the other name keeps the old content.
+ *   target. After each write the file is checked by three path lookups: the
+ *   path is resolved to its real location, then the device and inode of what
+ *   the resolved path names are taken, and the file is read back at its path
+ *   (its own name never followed as a link). The read-back must have that
+ *   device and inode, the planned size and the planned bytes. A file that lies
+ *   outside the target, that cannot be read back (a link at its own name
+ *   included), that is another file or that differs ends the run with
+ *   `write_failed` (the file outside may exist by then); a swap that falls
+ *   after the identity is taken is caught this way. `O_NOFOLLOW` covers the
+ *   file's own name only, a link at a directory above it is followed. What
+ *   stays unnoticed: a directory that becomes a link between the resolution
+ *   and the taking of the identity and stays one for the read-back (the run
+ *   can then report `written` with any bytes at the path inside); and the
+ *   planned bytes put at the checked path (planted, or hard-linked to the
+ *   file written outside) by the same party. The run then reports `written`
+ *   for a file that also landed outside. A directory replaced by a link to
+ *   another place inside the target is followed and not reported either. A
+ *   hard link at a target path is not detected: without `force` the file is
+ *   `conflicted`, with `force` the name is replaced by a rename and the other
+ *   name keeps the old content.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -159,11 +174,15 @@ function writable(p: string, shown: string): void {
  * Reads a regular file without following a link and without blocking on a
  * FIFO. Exported for the tests: the inspection has looked at the entry
  * already, so the checks here are what holds when it changed since.
+ * `beforeRead` sees the status of the opened descriptor, after the regular
+ * file check and before a byte is read; what it throws ends the read.
  */
 export function readRegular(
   p: string,
   shown: string,
   noFollow: number,
+  // eslint-disable-next-line no-unused-vars
+  beforeRead?: (status: fs.Stats) => void,
 ): Buffer | undefined {
   let fd: number;
   try {
@@ -182,12 +201,14 @@ export function readRegular(
     throw new InitError("path_not_readable", `cannot read ${shown}: ${code}`);
   }
   try {
-    if (!fs.fstatSync(fd).isFile()) {
+    const status = fs.fstatSync(fd);
+    if (!status.isFile()) {
       throw new InitError(
         "path_not_a_regular_file",
         `${shown} is not a regular file`,
       );
     }
+    beforeRead?.(status);
     return fs.readFileSync(fd);
   } catch (err) {
     if (err instanceof InitError) throw err;
@@ -306,20 +327,30 @@ function ensureDirs(root: string, file: PlannedFile): string {
   return dir;
 }
 
+/** Which file the location check looked at: device and inode. */
+interface FileIdentity {
+  dev: number;
+  ino: number;
+}
+
 /**
  * After a write: the file must really lie below the root. A directory that was
  * replaced by a link after its last check leads the write elsewhere, and the
- * run must not report `written` for it.
+ * run must not report `written` for it. Returns the identity of the file the
+ * resolved location names, so the read-back can be tied to it.
  */
 function assertWrittenInside(
   root: string,
   dir: string,
   name: string,
   shown: string,
-): void {
+): FileIdentity {
   let real: string;
+  let identity: FileIdentity;
   try {
     real = fs.realpathSync.native(path.join(dir, name));
+    const status = fs.lstatSync(real);
+    identity = { dev: status.dev, ino: status.ino };
   } catch (err) {
     throw new InitError(
       "write_failed",
@@ -330,6 +361,57 @@ function assertWrittenInside(
     throw new InitError(
       "write_failed",
       `${shown}: a directory on its path was replaced by a link and the file was written outside the target directory`,
+    );
+  }
+  return identity;
+}
+
+/**
+ * After a write: the file at its path inside the target is read back, without
+ * following a link at its own name, and must have the device and inode the
+ * location check took from the resolved path, the planned size and exactly the
+ * planned bytes. The size is compared on the descriptor before a byte is read.
+ * A write that was led elsewhere by a swapped directory leaves nothing, other
+ * bytes or another file here. Whatever fails, the run says `write_failed` for
+ * the relative path only.
+ */
+function assertReadBack(
+  dir: string,
+  name: string,
+  shown: string,
+  expected: string,
+  noFollow: number,
+  checked: FileIdentity,
+): void {
+  const planned = Buffer.from(expected, "utf8");
+  let actual: Buffer | undefined;
+  try {
+    actual = readRegular(path.join(dir, name), shown, noFollow, (status) => {
+      if (status.dev !== checked.dev || status.ino !== checked.ino) {
+        throw new InitError(
+          "write_failed",
+          `${shown}: the file read back is not the file whose location was checked (not_the_checked_file)`,
+        );
+      }
+      if (status.size !== planned.length) {
+        throw new InitError(
+          "write_failed",
+          `${shown}: its content after the write is not the planned content`,
+        );
+      }
+    });
+  } catch (err) {
+    if (err instanceof InitError && err.code === "write_failed") throw err;
+    const why = err instanceof InitError ? err.code : errnoOf(err);
+    throw new InitError(
+      "write_failed",
+      `${shown}: it cannot be read back after the write (${why})`,
+    );
+  }
+  if (actual === undefined || !actual.equals(planned)) {
+    throw new InitError(
+      "write_failed",
+      `${shown}: its content after the write is not the planned content`,
     );
   }
 }
@@ -348,6 +430,9 @@ export interface InstallHooks {
   /** After the directories exist, right before the file is written. */
   // eslint-disable-next-line no-unused-vars
   afterEnsureDirs?: (file: PlannedFile) => void;
+  /** After the file is written, before the checks that follow the write. */
+  // eslint-disable-next-line no-unused-vars
+  afterWrite?: (file: PlannedFile) => void;
 }
 
 /**
@@ -389,7 +474,9 @@ export function installFiles(
       if (!written.ok) {
         throw new InitError("write_failed", `${shown}: ${written.message}`);
       }
-      assertWrittenInside(root, dir, name, shown);
+      hooks.afterWrite?.(file);
+      const checked = assertWrittenInside(root, dir, name, shown);
+      assertReadBack(dir, name, shown, file.content, noFollow, checked);
       done("written");
     } catch (err) {
       if (err instanceof InitError && results.length > 0) {
