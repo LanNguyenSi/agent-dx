@@ -753,7 +753,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${NOT_REPLAY}: the propose entry names a commit that is not in the repository`,
+          message: `${NOT_REPLAY}: the propose entry names a commit that is not in the repository, and the default branch before the pull request holds no bindings.log for this spec with the same propose entry to anchor it`,
         });
       });
 
@@ -893,7 +893,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${BAD_ANCHOR}: the commit the propose entry names is not an ancestor of the head commit`,
+          message: `${BAD_ANCHOR}: the commit the propose entry names is not an ancestor of the head commit, and the default branch before the pull request holds no bindings.log for this spec with the same propose entry to anchor it`,
         });
         expect(report.approved).toBe(false);
       },
@@ -1026,6 +1026,78 @@ describe(
         );
       },
     );
+
+    describe("a later pull request on a spec that an earlier one merged", () => {
+      // The base no-unused-vars rule reads the names in a signature as variables.
+      // eslint-disable-next-line no-unused-vars
+      type Files = (first: Built & Landed) => Record<string, Change>;
+      // eslint-disable-next-line no-unused-vars
+      type Edit = (first: Built & Landed) => void;
+      /**
+       * The spec is merged by a squash (so its propose commit is no ancestor
+       * of what follows) and a second pull request starts at the merge. Its
+       * log is the merged one, anchored by the merged state of the default
+       * branch before it.
+       */
+      async function later(
+        how: "merge-commit" | "squash" | "rebase",
+        files: Files,
+        edit?: Edit,
+      ): Promise<Built & Landed> {
+        const first = await land(await bound(), "squash");
+        await first.repo.checkout("later", first.landed);
+        edit?.(first);
+        const head = await first.repo.commit(
+          files(first),
+          "second pull request",
+        );
+        await first.repo.sh("branch", "-f", "pr", head);
+        return land({ ...first, head }, how);
+      }
+
+      it.each(shapes)(
+        "%s: a binding changed by hand, and a later commit puts it back: not approved",
+        async (how) => {
+          let original = "";
+          const second = await later(how, (first) => {
+            original = bindingsText(first);
+            return {
+              [BINDINGS]: original.replace(
+                "selector: login works",
+                "selector: login still works",
+              ),
+            };
+          });
+          const m = await afterMerge(second, { [BINDINGS]: original });
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+          });
+          expect(cond(report, 4).message).toContain(
+            `${BAD_ANCHOR}: the binding of TP-2 at the head commit`,
+          );
+        },
+      );
+
+      it.each(shapes)(
+        "%s: a bind with spec-gate bind on it: the merged state anchors the head's log",
+        async (how) => {
+          const second = await later(
+            how,
+            () => ({}),
+            (first) => {
+              bindOk(first.repo, "TP-2", {
+                status: "existing",
+                selector: "login still works",
+              });
+            },
+          );
+          const report = await checkLanded(second);
+          expect(cond(report, 4)).toMatchObject({ ok: true });
+        },
+      );
+    });
 
     describe("bindings.yaml that is a link or not UTF-8", () => {
       const NOT_UTF8 = Buffer.concat([

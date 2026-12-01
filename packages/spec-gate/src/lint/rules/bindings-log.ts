@@ -243,13 +243,13 @@ export function checkLog(ctx: RuleContext): RuleFinding[] {
 }
 
 /** The anchor of a log merged at the diff base: its bindings and the bind entries after it. */
-interface MergedAnchor {
+export interface MergedAnchor {
   bindings: Bindings;
   binds: BindEntry[];
 }
 
 /** A merged log the diff base holds, refused because `bindings.yaml` there no longer matches it. */
-interface MergedMismatch {
+export interface MergedMismatch {
   /** The TP IDs whose binding differs from their last merged bind entry. */
   mismatch: string[];
 }
@@ -264,7 +264,7 @@ interface MergedMismatch {
  * those after the merged log's last line; that the log at HEAD extends the
  * merged one byte for byte is `log-rewritten`'s check.
  */
-function mergedAnchor(
+export function mergedAnchor(
   git: GitInputs,
   specPath: string,
   log: BindingsLog,

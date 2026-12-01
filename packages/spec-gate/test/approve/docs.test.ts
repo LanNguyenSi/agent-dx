@@ -516,10 +516,11 @@ describe('docs/approve.md, "After the merge"', () => {
     for (const phrase of [
       "the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones",
       "The head's own log is held to what the open mode holds a log to, and `bindings.yaml` at the head commit is measured against it, not only the tip",
-      "the commit the propose entry names is in the repository and is an ancestor of the head commit; at that commit `spec.md` is a draft and no `bindings.log` exists",
-      "every bind entry of the head's log names a TP ID the running set has and keeps to the kind the test plan at the head gives its row",
-      "equals `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
-      "The checks of the commit and of the bind entries are the functions the `bindings-log` rule runs",
+      "the commit the propose entry names is in the repository and is an ancestor of the head commit, `spec.md` at that commit must be a draft with no `bindings.log`",
+      "the default branch before the pull request (the commit the pull request branched from after a squash or rebase merge, the first parent of the merge commit after a merge commit) must hold a `bindings.log` for the spec with the same propose entry",
+      "every bind entry after the anchor must name a TP ID the running set has and keep to the kind the test plan at the head gives its row",
+      "must equal `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
+      "The checks of the commit, of the merged anchor and of the bind entries are the functions the `bindings-log` rule runs",
       "or whose log was rewritten to name another commit as its anchor, is not approved, whether or not a later commit of the default branch puts the bindings back",
     ]) {
       expect(flat, phrase).toContain(phrase);

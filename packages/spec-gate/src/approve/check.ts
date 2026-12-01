@@ -44,6 +44,8 @@ import {
   replayBindings,
   sha256Tag,
   validateConfig,
+  type BindEntry,
+  type Bindings,
   type BindingsLog,
   type ColdRead,
   type SpecGateConfig,
@@ -61,6 +63,7 @@ import { resolveGitInputs, type GitRequest } from "../lint/git/resolve.js";
 import {
   bindEntryProblems,
   kinAtDiffBase,
+  mergedAnchor,
   proposeCommitShape,
   proposeUnreachable,
 } from "../lint/rules/bindings-log.js";
@@ -805,23 +808,31 @@ function orderOf(
  * it. After a squash or rebase merge the propose commit is no ancestor of the
  * tip, so no run reads the log's anchor at all. The head is therefore held to
  * the open mode's checks here, in this order, each a finding with its own
- * reason:
+ * reason. The anchor of its log is one of two:
  *
- * - the propose entry names a commit that is in the repository and an
- *   ancestor of the head commit (`proposeUnreachable` of the rule);
- * - at that commit `spec.md` is a draft and no `bindings.log` exists
- *   (`proposeCommitShape` of the rule), so a log cannot re-anchor the
- *   bindings at a later commit;
- * - `bindings.yaml` read from git at that commit is a regular UTF-8 file
- *   that parses and hashes to the propose entry;
- * - `bindings.yaml` and `testplan.yaml` at the head commit are regular UTF-8
- *   files that parse;
- * - every bind entry of the log names a TP ID the running set has and keeps
- *   to the kind the test plan at the head gives its row (`bindEntryProblems`
- *   of the rule, one function for both);
- * - the replay of the bind entries over the anchor equals `bindings.yaml` at
- *   the head commit as parsed bindings, over the whole set of TP IDs (a
- *   missing, an extra and a changed one all differ).
+ * - the propose commit the propose entry names, when it is a commit of the
+ *   repository and an ancestor of the head commit (`proposeUnreachable` of
+ *   the rule). At that commit `spec.md` is a draft and no `bindings.log`
+ *   exists (`proposeCommitShape` of the rule), so a log cannot re-anchor the
+ *   bindings at a later commit; `bindings.yaml` read from git there is a
+ *   regular UTF-8 file that parses and hashes to the propose entry; all bind
+ *   entries are replayed over it;
+ * - otherwise (a log merged by an earlier squash or rebase merge, whose
+ *   propose commit is in no history the head has), the merged state of the
+ *   default branch before the pull request (the commit the pull request
+ *   branched from after a squash or rebase merge, the first parent of the
+ *   merge commit after a merge commit), as the rule reads it
+ *   (`mergedAnchor`): the log it holds for the spec has the same propose
+ *   entry, and `bindings.yaml` there parses and holds the last bound value of
+ *   every TP ID that log binds; the bind entries after that log are replayed
+ *   over that file. A head with no such merged state has no anchor.
+ *
+ * Then `bindings.yaml` and `testplan.yaml` at the head commit are regular
+ * UTF-8 files that parse; every bind entry replayed names a TP ID the running
+ * set has and keeps to the kind the test plan at the head gives its row
+ * (`bindEntryProblems` of the rule, one function for both); and the replay
+ * equals `bindings.yaml` at the head commit as parsed bindings, over the whole
+ * set of TP IDs (a missing, an extra and a changed one all differ).
  *
  * A file that is absent, is not a regular file, is not UTF-8 or does not
  * parse is a finding: nothing unreadable passes. A git read that fails
@@ -840,45 +851,76 @@ function headBindingsProblem(
       "bindings-after-merge",
       `the bindings at the head commit of the pull request are not the replay of its own ${BINDINGS_LOG_FILE}: ${why}`,
     );
+  let anchor: Bindings;
+  let binds: readonly BindEntry[];
+  let at: string;
   const unreachable = proposeUnreachable(repo, commit, landing.head);
-  if (unreachable !== null) {
-    return notReplay(
+  if (unreachable === null) {
+    const shape = proposeCommitShape(repo, commit, s.specPath);
+    if (shape.length > 0) {
+      const codes = shape.map((f) => f.code);
+      return notReplay(
+        [
+          codes.includes("propose-not-draft")
+            ? "spec.md at the propose commit is not a draft"
+            : null,
+          codes.includes("propose-log-present")
+            ? `${BINDINGS_LOG_FILE} already exists at the propose commit`
+            : null,
+        ]
+          .filter((why) => why !== null)
+          .join("; "),
+      );
+    }
+    const anchorBytes = regularBlobBytes(repo, commit, bindingsPath);
+    if (anchorBytes === null) {
+      return notReplay(
+        `${BINDINGS_FILE} at the propose commit is missing or is not a regular file`,
+      );
+    }
+    if (sha256Tag(anchorBytes) !== log.propose.bindings) {
+      return notReplay(
+        `the hash of ${BINDINGS_FILE} at the propose commit is not the one the propose entry records`,
+      );
+    }
+    const anchorText = decodeUtf8(anchorBytes);
+    const parsed = anchorText === null ? null : parseBindings(anchorText);
+    if (parsed === null || !parsed.ok) {
+      return notReplay(`${BINDINGS_FILE} at the propose commit does not parse`);
+    }
+    anchor = parsed.value;
+    binds = log.binds;
+    at = "at the propose commit";
+  } else {
+    const before = landing.reviewedBase ?? landing.firstParent;
+    const merged = mergedAnchor(
+      {
+        repo,
+        reference: s.defaultCommit,
+        diffBase: before,
+        head: landing.head,
+      },
+      s.specPath,
+      log,
+      regularBlobBytes(repo, before, repoPathOf(s.specPath, BINDINGS_LOG_FILE)),
+    );
+    const why =
       unreachable.code === "propose-not-a-commit"
         ? "the propose entry names a commit that is not in the repository"
-        : "the commit the propose entry names is not an ancestor of the head commit",
-    );
-  }
-  const shape = proposeCommitShape(repo, commit, s.specPath);
-  if (shape.length > 0) {
-    const codes = shape.map((f) => f.code);
-    return notReplay(
-      [
-        codes.includes("propose-not-draft")
-          ? "spec.md at the propose commit is not a draft"
-          : null,
-        codes.includes("propose-log-present")
-          ? `${BINDINGS_LOG_FILE} already exists at the propose commit`
-          : null,
-      ]
-        .filter((why) => why !== null)
-        .join("; "),
-    );
-  }
-  const anchorBytes = regularBlobBytes(repo, commit, bindingsPath);
-  if (anchorBytes === null) {
-    return notReplay(
-      `${BINDINGS_FILE} at the propose commit is missing or is not a regular file`,
-    );
-  }
-  if (sha256Tag(anchorBytes) !== log.propose.bindings) {
-    return notReplay(
-      `the hash of ${BINDINGS_FILE} at the propose commit is not the one the propose entry records`,
-    );
-  }
-  const anchorText = decodeUtf8(anchorBytes);
-  const anchor = anchorText === null ? null : parseBindings(anchorText);
-  if (anchor === null || !anchor.ok) {
-    return notReplay(`${BINDINGS_FILE} at the propose commit does not parse`);
+        : "the commit the propose entry names is not an ancestor of the head commit";
+    if (merged === null) {
+      return notReplay(
+        `${why}, and the default branch before the pull request holds no ${BINDINGS_LOG_FILE} for this spec with the same propose entry to anchor it`,
+      );
+    }
+    if ("mismatch" in merged) {
+      return notReplay(
+        `${why}, and ${BINDINGS_FILE} on the default branch before the pull request does not match its ${BINDINGS_LOG_FILE} for ${merged.mismatch.join(", ")}`,
+      );
+    }
+    anchor = merged.bindings;
+    binds = merged.binds;
+    at = "on the default branch before the pull request";
   }
   const headBytes = regularBlobBytes(repo, landing.head, bindingsPath);
   if (headBytes === null) {
@@ -904,10 +946,10 @@ function headBindingsProblem(
     );
   }
   const problems = bindEntryProblems(
-    anchor.value,
-    log.binds,
+    anchor,
+    binds,
     new Map(plan.value.map((row) => [row.id, row.kind] as const)),
-    "at the propose commit",
+    at,
   );
   if (problems.length > 0) {
     const first = problems[0]!;
@@ -916,7 +958,7 @@ function headBindingsProblem(
     return notReplay(`${first.message}${more}`);
   }
   const differing = differingBindings(
-    replayBindings(anchor.value, log.binds),
+    replayBindings(anchor, binds),
     head.value,
   );
   if (differing.length === 0) return null;
@@ -926,7 +968,7 @@ function headBindingsProblem(
       ? ` and ${differing.length - DIFFERING_SHOWN} more`
       : "";
   return notReplay(
-    `the binding of ${shown}${more} at the head commit is not the one the replay of the log over the propose commit gives; a binding changes with spec-gate bind only`,
+    `the binding of ${shown}${more} at the head commit is not the one the replay of the log over its anchor gives; a binding changes with spec-gate bind only`,
   );
 }
 

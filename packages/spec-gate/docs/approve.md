@@ -496,20 +496,28 @@ moves on.
   log written on the default branch later would be anchored at whatever
   commit it names. The head's own log is held to what the open mode holds
   a log to, and `bindings.yaml` at the head commit is measured against it,
-  not only the tip. In this order, each failure with its own reason: the
+  not only the tip. The log is anchored in one of two ways. Where the
   commit the propose entry names is in the repository and is an ancestor of
-  the head commit; at that commit `spec.md` is a draft and no `bindings.log`
-  exists; `bindings.yaml` read from git at that commit is a regular UTF-8
-  file that parses and hashes to the propose entry; `bindings.yaml` and
-  `testplan.yaml` at the head commit are regular UTF-8 files that parse;
-  every bind entry of the head's log names a TP ID the running set has and
-  keeps to the kind the test plan at the head gives its row (for a row of a
-  red-first kind, never from `existing` back to `new`); and the replay of
-  the bind entries over `bindings.yaml` at the propose commit equals
-  `bindings.yaml` at the head commit as parsed bindings, over every TP ID (a
-  missing, an extra and a changed one all differ). The checks of the commit
-  and of the bind entries are the functions the `bindings-log` rule runs
-  (see [lint.md](lint.md)). So a head whose bindings were changed without a
+  the head commit, `spec.md` at that commit must be a draft with no
+  `bindings.log`, and `bindings.yaml` read from git there must be a regular
+  UTF-8 file that parses and hashes to the propose entry. Where it is not
+  (the log was merged by an earlier squash or rebase merge, so its propose
+  commit is in no history the head has), the default branch before the pull
+  request (the commit the pull request branched from after a squash or
+  rebase merge, the first parent of the merge commit after a merge commit)
+  must hold a `bindings.log` for the spec with the same propose entry, and
+  `bindings.yaml` there must parse and hold the last bound value of every TP
+  ID that log binds; a head with no such merged state has no anchor. Then
+  `bindings.yaml` and `testplan.yaml` at the head commit must be regular
+  UTF-8 files that parse; every bind entry after the anchor must name a TP
+  ID the running set has and keep to the kind the test plan at the head
+  gives its row (for a row of a red-first kind, never from `existing` back
+  to `new`); and the replay of those bind entries over `bindings.yaml` at the
+  anchor must equal `bindings.yaml` at the head commit as parsed bindings,
+  over every TP ID (a missing, an extra and a changed one all differ). Each
+  failure has its own reason. The checks of the commit, of the merged
+  anchor and of the bind entries are the functions the `bindings-log` rule
+  runs (see [lint.md](lint.md)). So a head whose bindings were changed without a
   log entry that passes these checks, or whose log was rewritten to name
   another commit as its anchor, is not approved, whether or not a later
   commit of the default branch puts the bindings back. A finding is
