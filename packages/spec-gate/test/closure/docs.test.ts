@@ -14,6 +14,12 @@ describe("docs/closure.md", () => {
     for (const state of ROW_STATES) expect(doc).toContain(`\`${state}\``);
   });
 
+  it("names the shared-selector reason and the limit it stands for", () => {
+    expect(doc).toContain("`shared-selector`");
+    expect(doc).toContain("Which test was red");
+    expect(doc).toContain("Per-test selectors are not supported");
+  });
+
   it("is linked from the README and the changelog names the verb", () => {
     expect(read("../../README.md")).toContain("docs/closure.md");
     expect(read("../../CHANGELOG.md")).toContain("spec-gate closure");

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `closure` no longer reports a `red-first` row as `proven` (`red-then-green`) when its selector is bound to another non-static row: such a row is `unproven` with reason `shared-selector` and the report's `ok` is false, because a selector shared by several rows (typically a test file) cannot show which test was red, so one whole-file `fail` and one whole-file `pass` proved every row bound to it. A `stays-green` row, a verdict other than `red-then-green`, and a `static` row are unchanged; per-test selectors are not supported, and `docs/closure.md` states the limit (the new reason code is in its per-kind table). Upgrade note: a closure run that passed with several `red-first` rows on one selector now exits 1 with `shared-selector` on each of them; bind each row to a selector no other row uses and re-run the evidence to get `red-then-green` again.
 - `closure --github-repo` refuses, as `ci-pairs-too-many` (exit 2), a run whose counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs, before the first host call; the message names the cap and repeats nothing from the evidence. Upgrade note: a closure run with `--github-repo` over more than 100 distinct pairs now refuses instead of asking the host for each; duplicates of one pair count once, and a run without `--github-repo` is unchanged.
 
 ## [0.1.1] - 2026-12-01
