@@ -60,6 +60,13 @@ export interface SourceLine {
   /** 1-based position among the non-empty units. */
   position: number;
   kind: SourceLineKind;
+  /**
+   * 1-based line of the unit in the BOM-stripped text, line ends of every
+   * style counted alike: the line of a text unit, the line of the image
+   * reference (an image shares its line with the text unit of that line),
+   * the opening fence of a code unit. Not part of the ID or the hash.
+   */
+  line: number;
   /** The normalised text the hash is computed over. */
   normalized: string;
   /** Full SHA-256, lower-case hex. */
@@ -229,6 +236,7 @@ export function normalizeSourceText(line: string, stats?: ScanStats): string {
 
 interface Unit {
   kind: SourceLineKind;
+  line: number;
   normalized: string;
 }
 
@@ -262,6 +270,7 @@ export function splitSourceLines(
         `^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`,
       );
       const inner: string[] = [];
+      const fenceLine = i + 1;
       i += 1;
       while (i < lines.length && !closeRe.test(lines[i]!)) {
         inner.push(lines[i]!);
@@ -273,16 +282,23 @@ export function splitSourceLines(
         .normalize("NFC")
         .replace(/\s+/g, " ")
         .trim();
-      units.push({ kind: "code", normalized: `code:${body}` });
+      units.push({
+        kind: "code",
+        line: fenceLine,
+        normalized: `code:${body}`,
+      });
       continue;
     }
     const found = scanBracketLinks(line, true, stats);
     const rest = replaceMatches(line, found, "blank");
     const normalized = normalizeSourceText(rest, stats);
-    if (normalized !== "") units.push({ kind: "text", normalized });
+    if (normalized !== "") {
+      units.push({ kind: "text", line: i + 1, normalized });
+    }
     for (const m of found) {
       units.push({
         kind: "image",
+        line: i + 1,
         normalized: `image:${m.target.normalize("NFC")}`,
       });
     }
@@ -295,6 +311,7 @@ export function splitSourceLines(
       return {
         position,
         kind: u.kind,
+        line: u.line,
         normalized: u.normalized,
         hash,
         id: formatSourceLineId(position, hash),

@@ -42,7 +42,8 @@ list `blocking_unknowns`. You never write `class` or `rule_version`: the
 ## Duties
 
 - Read the whole request before you answer a field. Quote the line IDs or
-  text that support each value as evidence; a field you cannot support is
+  text that support each value as evidence (`spec-gate source-lines
+  <spec-dir>` lists the line IDs with their lines in `source/ticket.md`); a field you cannot support is
   `unknown`, not a guess.
 - Put a point into `blocking_unknowns` only when no safe spec can be written
   at all without it: what the request is for, which repository or component

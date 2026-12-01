@@ -41,6 +41,30 @@ over to the new spec ID once the command set it needs has merged: a fresh
 only the `id`, `base_commit` and `commands_ref` lines changed (see
 [formats.md](formats.md#carrying-a-greenfield-spec-over)).
 
+## source-lines
+
+`spec-gate source-lines <spec-dir> [--json]` lists the units of
+`source/ticket.md` read-only and offline, so a role can quote the source line
+IDs of the ledger without counting lines. Per unit it gives the ID, the
+position (the number in the ID, which is not a line of the file), the line of
+`source/ticket.md` (for a code unit the opening fence; an image shares the
+line of its text), the kind and the normalised text. Text mode prints one
+row per unit with the five values separated by tabs; the text comes from an
+untrusted ticket, so every control character (C0, DEL, C1), format character
+(bidi controls, zero-width characters, tags) and line or paragraph separator
+in it is printed as `\u{XX}`, and a backslash is left as it is. With
+`--json` it prints one JSON line (`spec-gate-source-lines/1`, `gate_version`
+last) of `{ "id", "position", "line", "kind", "text" }` entries, in which the
+same characters are `\uXXXX` escapes and the text round-trips exactly. The
+ticket is split again and its IDs and kinds must equal `lines` of
+`source/meta.json` in order. It exits 0 for a listing and 2 for a usage error
+or a refusal, with one stderr line and nothing on stdout: no `source/meta.json`
+or one that does not load, no `source/ticket.md` (a spec taken with
+`--no-raw` keeps no text), a link or another file that is not a regular file,
+or a ticket edited after the intake. The messages name relative paths only.
+The code lives in `src/state/`; the IDs are described in
+[formats.md](formats.md).
+
 ## triage
 
 `spec-gate triage <spec-dir>` derives the triage class from

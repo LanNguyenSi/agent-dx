@@ -19,9 +19,9 @@ the CLI and the format pages.
 | Step | What happens | Performed by |
 |---|---|---|
 | [0] | intake of the request into `specs/<id>/source/` | `spec-gate intake file` |
-| [1] | the six triage fields, the blocking unknowns, a discovery record | discoverer |
+| [1] | the six triage fields, the blocking unknowns, a discovery record | discoverer, which takes the source line IDs from `spec-gate source-lines` |
 | [2] | the triage class and the profile it leads to | `spec-gate triage`, `spec-gate status` |
-| [3] | `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json` | translator |
+| [3] | `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json` | translator, which takes the source line IDs from `spec-gate source-lines` |
 | [4] | open questions listed and answered by people | `spec-gate questions`, `spec-gate answer`, then the translator again |
 | [4b] | the baseline evidence under `evidence/`, from the command set at `commands_ref`; none on the light profile | the host runner (no role, no verb, never the main agent) |
 | [5] | the lint | `spec-gate lint`, `spec-gate lint-ack`; `unproven` and `stale-evidence` are fixed by the runner, not acknowledged away |
@@ -148,7 +148,8 @@ again before the translator.
 ## The cold read
 
 The cold-reader is read-only. It runs `spec-gate digest <spec-dir> --repo
-<repo>` first, copies the line into `digest`, reads, and returns the whole text
+<repo>` first, copies the line into `digest`, lists the source lines for the
+ledger check with `spec-gate source-lines <spec-dir>`, reads, and returns the whole text
 of `review/coldread.md` as `coldread_md`. The main agent saves that text
 verbatim; the file format is in [formats.md](formats.md) and the rules that
 read it in [lint.md](lint.md). The cold-reader does not open

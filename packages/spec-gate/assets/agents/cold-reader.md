@@ -53,7 +53,8 @@ per item:
 - **Refutation attempt per test-plan row.** For each `TP-<n>`, try to describe
   an implementation that is wrong but would pass the row. A row you can refute
   is a finding, with the wrong implementation named.
-- **Ledger assignment.** Check that each source line is assigned to the target
+- **Ledger assignment.** List the source lines with `spec-gate source-lines
+  <spec-dir>` and check that each is assigned to the target
   it belongs to, that no requirement-like line is assigned `out`, and that
   each `out` reason holds.
 - **Evidence kind.** Check that each row's kind is the right way to prove its
