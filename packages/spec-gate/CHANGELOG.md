@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `approve-check --merged` condition 4 now measures `bindings.yaml` at the approved head commit against that head's own `bindings.log`. Before, the runs of the `bindings-log` rule compared the tip with the logs and never the head's bindings with the head's log, so a pull request whose head carried bindings changed by hand without a log entry was approved as soon as a later commit of the default branch put the bindings back to what the log replays. The bindings at the head must now equal the replay of the head's bind entries over `bindings.yaml` read from git at the commit the propose entry names (which must hash to that entry), compared as parsed bindings over the whole set of TP IDs. A propose commit that is not in the repository, and a `bindings.yaml` at the head or the propose commit that is missing, not a regular file, not UTF-8 or unparsable, fail the condition. The code is `bindings-after-merge`, with its own message that names the TP IDs that differ and no file content (`headBindingsProblem` in `src/approve/check.ts`; `docs/approve.md`, "After the merge"). Upgrade note: a pull request whose head had bindings the head's own log does not replay, and that an earlier version approved after the default branch restored them, is now reported `bindings-after-merge`.
+
 ## [0.1.1] - 2026-12-01
 
 ### Docs

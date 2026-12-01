@@ -506,6 +506,19 @@ describe('docs/approve.md, "After the merge"', () => {
     }
     // What the earlier text said about a later check.
     expect(doc).not.toContain("is a separate, later check");
+    // The head's bindings are measured against the head's own log: no gap.
+    expect(doc).not.toContain(
+      "Nor is `bindings.yaml` at the approved head compared",
+    );
+    expect(gaps).not.toContain("compared with the head's own log");
+    const flat = doc.replace(/\s+/g, " ");
+    for (const phrase of [
+      "the bindings at the head are the replay of the head's own log",
+      "must equal `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
+      "a head whose bindings were changed by hand without an entry is not approved, whether or not a later commit of the default branch puts them back",
+    ]) {
+      expect(flat, phrase).toContain(phrase);
+    }
   });
 
   it("describes the merge facts of the adapter and the fields of the report", () => {

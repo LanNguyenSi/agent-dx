@@ -426,7 +426,7 @@ all of them:
 | 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec. |
 | 2 | An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`. |
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
-| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
+| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the head are the replay of the head's own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
 | 5 | `agent_identities` is not empty and shares no account with `approvers`. |
 | 6 | The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`. |
 | 7 | No path under `.spec-gate/` differs over a range of the merge. |
@@ -494,9 +494,21 @@ moves on.
   of the spec that parses, so that it has a propose entry; a head without
   one (no log, an empty or a cut-off one) is `bindings-after-merge`, since a
   log written on the default branch later would be anchored at whatever
-  commit it names. A finding is `bindings-after-merge`; the message names
-  the commit it was measured from (the head commit, the first parent, or a
-  step below it) and the codes of the rule, never the content of a file.
+  commit it names. The bindings at the head commit are measured against
+  that log as well, not only the tip: `bindings.yaml` read from git at the
+  commit the propose entry names must hash to the entry, the bind entries of
+  the head's log are replayed over it, and the result must equal
+  `bindings.yaml` at the head commit as parsed bindings, over every TP ID (a
+  missing, an extra and a changed one all differ). A `bindings.yaml` that is
+  missing, is not a regular file, is not UTF-8 or does not parse, at the head
+  or at the propose commit, and a propose commit that is not in the
+  repository, fail the condition. So a head whose bindings were changed by
+  hand without an entry is not approved, whether or not a later commit of
+  the default branch puts them back. A finding is `bindings-after-merge`;
+  the message names the commit it was measured from (the head commit, the
+  first parent, or a step below it) and the codes of the rule, or, for the
+  bindings of the head against its own log, the TP IDs that differ, never
+  the content of a file.
   This covers a squash that carried other bindings than the approved head,
   a log entry of the head dropped or rewritten on the way to the tip, a
   later commit that changed `bindings.yaml` without a log entry, and a pull
@@ -1623,12 +1635,7 @@ Named here instead of closed:
   a recomputed hash chain and bindings that match it) is not noticed, as
   long as the log the approved head holds is still extended and the bindings
   at the tip are the replay of the entries after it. The removal of a log is
-  noticed in both modes, by condition 8. Nor is `bindings.yaml` at the
-  approved head compared with the head's own log when the propose commit
-  already lies on the default branch: a head whose bindings were changed by
-  hand without an entry is refused right after the merge, but approved once
-  a later commit of the default branch puts the bindings back to what the
-  log replays.
+  noticed in both modes, by condition 8.
 - Which pull request, in the open mode: an approval of a commit counts for
   every spec in the tree of that commit, whether the pull request changed
   that spec or not. The check after the merge asks that the pull request

@@ -36,9 +36,14 @@ import { SPEC_FILE } from "../canonical/index.js";
 import {
   BINDINGS_LOG_FILE,
   COLDREAD_FILE,
+  differingBindings,
+  parseBindings,
   parseBindingsLog,
   parseColdRead,
+  replayBindings,
+  sha256Tag,
   validateConfig,
+  type BindingsLog,
   type ColdRead,
   type SpecGateConfig,
 } from "../formats/index.js";
@@ -115,6 +120,11 @@ import {
   type Gap,
   type ReportedApproval,
 } from "./types.js";
+
+/** The file whose bindings the head commit is measured against its own log by. */
+const BINDINGS_FILE = "bindings.yaml";
+/** How many TP IDs the message of a head that is not its log's replay names. */
+const DIFFERING_SHOWN = 5;
 
 type Failure = { ok: false; code: FailureCode; message: string };
 type Outcome = { ok: true; message: string } | Failure;
@@ -780,6 +790,83 @@ function orderOf(
 }
 
 /**
+ * Why `bindings.yaml` at the head commit is not the replay of the head's own
+ * log, or `null` when it is.
+ *
+ * The runs of the `bindings-log` rule measure the tip from the head and from
+ * the steps below the merge: they never compare the head's bindings with
+ * the head's log. A head whose bindings were changed by hand without an
+ * entry, and that a later commit of the default branch put back to what the
+ * log replays, would otherwise pass. Here the anchor is `bindings.yaml` read
+ * from git at the commit the propose entry names, which must hash to the
+ * entry; the bind entries of the head's log are replayed over it, and the
+ * result must equal the head's `bindings.yaml` as parsed bindings, over the
+ * whole set of TP IDs (a missing, an extra and a changed one all differ).
+ * A file that is absent, is not a regular file, is not UTF-8 or does not
+ * parse, and a propose commit that is not in the repository, are findings:
+ * nothing unreadable passes. A git read that fails throws, and the condition
+ * is `git-failed`.
+ */
+function headBindingsProblem(
+  s: Subject,
+  landing: Landing,
+  log: BindingsLog,
+): Failure | null {
+  const repo = s.git.repo;
+  const bindingsPath = repoPathOf(s.specPath, BINDINGS_FILE);
+  const notReplay = (why: string): Failure =>
+    fails(
+      "bindings-after-merge",
+      `the bindings at the head commit of the pull request are not the replay of its own ${BINDINGS_LOG_FILE}: ${why}`,
+    );
+  if (!isCommit(repo, log.propose.commit)) {
+    return notReplay(
+      `the propose entry names a commit that is not in the repository`,
+    );
+  }
+  const anchorBytes = regularBlobBytes(repo, log.propose.commit, bindingsPath);
+  if (anchorBytes === null) {
+    return notReplay(
+      `${BINDINGS_FILE} at the propose commit is missing or is not a regular file`,
+    );
+  }
+  if (sha256Tag(anchorBytes) !== log.propose.bindings) {
+    return notReplay(
+      `the hash of ${BINDINGS_FILE} at the propose commit is not the one the propose entry records`,
+    );
+  }
+  const anchorText = decodeUtf8(anchorBytes);
+  const anchor = anchorText === null ? null : parseBindings(anchorText);
+  if (anchor === null || !anchor.ok) {
+    return notReplay(`${BINDINGS_FILE} at the propose commit does not parse`);
+  }
+  const headBytes = regularBlobBytes(repo, landing.head, bindingsPath);
+  if (headBytes === null) {
+    return notReplay(
+      `${BINDINGS_FILE} at the head commit is missing or is not a regular file`,
+    );
+  }
+  const headText = decodeUtf8(headBytes);
+  const head = headText === null ? null : parseBindings(headText);
+  if (head === null || !head.ok) {
+    return notReplay(`${BINDINGS_FILE} at the head commit does not parse`);
+  }
+  const differing = differingBindings(
+    replayBindings(anchor.value, log.binds),
+    head.value,
+  );
+  if (differing.length === 0) return null;
+  const shown = differing.slice(0, DIFFERING_SHOWN).join(", ");
+  const more =
+    differing.length > DIFFERING_SHOWN
+      ? ` and ${differing.length - DIFFERING_SHOWN} more`
+      : "";
+  return notReplay(
+    `the binding of ${shown}${more} at the head commit is not the one the replay of the log over the propose commit gives; a binding changes with spec-gate bind only`,
+  );
+}
+
+/**
  * Why the bindings at the tip of the default branch are not the ones the
  * merged pull request was approved with, or `null` when they are.
  *
@@ -792,8 +879,11 @@ function orderOf(
  *   it must hold a `bindings.log` at the spec's path that parses (so it
  *   has a propose entry; a head without one was never a proposed spec the
  *   lint passes, and a log written on the default branch later would
- *   anchor at whatever commit it names). Its log must be extended by the
- *   log at the tip, and the bindings at the
+ *   anchor at whatever commit it names). The bindings at the head must be
+ *   the replay of that log over its propose commit (`headBindingsProblem`),
+ *   so that a head whose bindings were changed by hand, and put back by a
+ *   later commit of the default branch, is not approved. Its log must be
+ *   extended by the log at the tip, and the bindings at the
  *   tip must be the replay of the entries after it (a squash that carried
  *   other bindings, an entry dropped or rewritten after the review, a later
  *   commit that changed `bindings.yaml` without an entry);
@@ -828,12 +918,15 @@ function bindingsProblem(
     repoPathOf(s.specPath, BINDINGS_LOG_FILE),
   );
   const headText = headLog === null ? null : decodeUtf8(headLog);
-  if (headText === null || !parseBindingsLog(headText).ok) {
+  const parsedLog = headText === null ? null : parseBindingsLog(headText);
+  if (parsedLog === null || !parsedLog.ok) {
     return fails(
       "bindings-after-merge",
       `the head commit of the pull request holds no ${BINDINGS_LOG_FILE} for this spec that parses; the bindings at ${whereOf(s)} have no approved log to be measured from`,
     );
   }
+  const own = headBindingsProblem(s, landing, parsedLog.value);
+  if (own !== null) return own;
   const bases = [
     {
       name: "the head commit of the pull request",
