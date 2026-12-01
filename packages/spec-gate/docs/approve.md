@@ -426,7 +426,7 @@ all of them:
 | 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec. |
 | 2 | An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`. |
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
-| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the head are the replay of the head's own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
+| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
 | 5 | `agent_identities` is not empty and shares no account with `approvers`. |
 | 6 | The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`. |
 | 7 | No path under `.spec-gate/` differs over a range of the merge. |
@@ -506,9 +506,9 @@ moves on.
   hand without an entry is not approved, whether or not a later commit of
   the default branch puts them back. A finding is `bindings-after-merge`;
   the message names the commit it was measured from (the head commit, the
-  first parent, or a step below it) and the codes of the rule, or, for the
-  bindings of the head against its own log, the TP IDs that differ, never
-  the content of a file.
+  first parent, or a step below it) and the codes of the rule, never the
+  content of a file. For the bindings of the head against its own log it
+  names the TP IDs that differ (at most five), also never a content.
   This covers a squash that carried other bindings than the approved head,
   a log entry of the head dropped or rewritten on the way to the tip, a
   later commit that changed `bindings.yaml` without a log entry, and a pull

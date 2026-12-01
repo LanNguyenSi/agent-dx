@@ -513,9 +513,9 @@ describe('docs/approve.md, "After the merge"', () => {
     expect(gaps).not.toContain("compared with the head's own log");
     const flat = doc.replace(/\s+/g, " ");
     for (const phrase of [
-      "the bindings at the head are the replay of the head's own log",
       "must equal `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
       "a head whose bindings were changed by hand without an entry is not approved, whether or not a later commit of the default branch puts them back",
+      "The bindings at the head commit are measured against that log as well, not only the tip",
     ]) {
       expect(flat, phrase).toContain(phrase);
     }
