@@ -175,9 +175,8 @@ a large evidence set never opens one host call per pair at once. More than
 100 distinct pairs is refused as `ci-pairs-too-many` before the first host
 call, and nothing from the evidence is repeated in the refusal; duplicate
 envelopes of one pair count once, and without `--github-repo` there is no
-cap. The answer
-marks the row; it decides nothing: no answer, and no host failure, changes a
-row's `state` or the report's `ok` or the exit code.
+cap. The answer marks the row; it decides nothing: no answer, and no host
+failure, changes a row's `state` or the report's `ok` or the exit code.
 
 | The host's answer for a pair | The pair is marked | The row with such an envelope |
 |---|---|---|
@@ -197,7 +196,9 @@ rules as `approve-check`: no option takes the token; a refusal names the
 input that is wrong and never its value; before the report or an error line
 is returned, both are searched for the token and an output that holds it is
 withheld as a whole (`token-in-output`). A host that fails mid-check is not
-a refusal (the number of pairs is the one host-related refusal): its pairs are `host-failed` and the report is printed.
+a refusal: its pairs are `host-failed` and the report is printed. The only
+refusal about the pairs themselves is `ci-pairs-too-many`, made before the
+host is asked.
 
 ## Exit codes
 

@@ -325,6 +325,22 @@ describe(
       expect(row.ci_unverified).toBe(true);
     });
 
+    it("asks once for a pair that two rows share, and gives each row the answer", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-1", [
+        ci(s.a, "7", { result: "fail" }),
+        ci(s.b, "7"),
+      ]);
+      writeEvidence(s.repo, "TP-2", [ci(s.a, "7")]);
+      const made = fakeHost();
+      const report = await reportWithHost(s, made.host);
+      expect(made.calls).toEqual([
+        [s.a, "7"],
+        [s.b, "7"],
+      ]);
+      expect(rowOf(report, "TP-2").ci_status).toBe("verified");
+    });
+
     it("asks once per pair for two run ids at one commit, and keeps the answers apart", async () => {
       const s = await scenario();
       writeEvidence(s.repo, "TP-2", [ci(s.spec, "1"), ci(s.spec, "2")]);
@@ -745,6 +761,10 @@ describe(
       expect(run.result.message).toContain(String(CI_PAIR_CAP));
       expect(run.result.message).not.toContain(s.spec);
       expect(run.result.message).not.toMatch(/\b5\d{3}\b/);
+      // Nothing numeric but the cap: no count taken from the evidence.
+      expect(
+        run.result.message.split(String(CI_PAIR_CAP)).join(""),
+      ).not.toMatch(/[0-9]/);
       expect(made.calls).toHaveLength(0);
     });
 
