@@ -162,9 +162,17 @@ low). The loop ends after a round that reports no high or medium finding, and
 at the latest after the third round; findings left after the third round stay in
 `review/coldread.md` for the approver. From the second round the cold-reader gets the
 previous `review/coldread.md` and the diff of the normative layer since the
-previous read (a delta read), and still runs `spec-gate digest` first. Both
-are spec-directory and git content, not author context, so a delta read can
-still say `independent: true`. The body of the file starts with a read line,
+previous read (a delta read), and still runs `spec-gate digest` first. After each cold
+read the main agent keeps a copy of the normative files the digest covers,
+outside the spec directory; for the next read it hands over a mechanical
+unified diff of that copy against the current files, with no commentary added,
+and the briefing names the round number. Without such a copy the next read is
+a full read. The previous cold read and that diff are not author context, so a
+delta read can still say `independent: true`. After the round that ends the loop the normative layer stays as
+read; remaining findings go to the approver in `review/coldread.md`. Any later
+change to the normative layer makes the cold read stale (`coldread-stale`
+blocks the final lint) and needs one more read, a delta read being enough,
+before `propose`. The body of the file starts with a read line,
 `Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`.
 
 ## Without subagents

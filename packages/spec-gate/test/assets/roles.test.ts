@@ -414,6 +414,37 @@ describe("the skill routes the pipeline", () => {
     expect(role).toContain("You still run `spec-gate digest` first");
   });
 
+  it("the delta diff comes from a kept copy and a later change needs one more read", () => {
+    const skill = flat(stepText("6"));
+    const doc = flat(read(ROLES_DOC));
+    const role = flat(read(roleFile("cold-reader")));
+    for (const text of [skill, doc]) {
+      expect(text).toContain(
+        "keeps a copy of the normative files the digest covers, outside the spec directory",
+      );
+      expect(text).toContain(
+        "a mechanical unified diff of that copy against the current files, with no commentary added",
+      );
+      expect(text).toContain(
+        "Without such a copy the next read is a full read.",
+      );
+      expect(text).toContain("the normative layer stays as read");
+      expect(text).toContain(
+        "makes the cold read stale (`coldread-stale` blocks the final lint) and needs one more read, a delta read being enough, before `propose`",
+      );
+      expect(text).toContain("the briefing names the round number");
+    }
+    expect(role).toContain("The briefing names the round number.");
+    expect(role).toContain(
+      "Findings left when the loop ends stay in `review/coldread.md` for the approver, and the normative layer stays as you read it: any later change makes this cold read stale and needs one more read.",
+    );
+    expect(role).toContain("The diff is mechanical, with no commentary;");
+    expect(role).toContain("at most three rounds");
+    expect(role).toContain(
+      "Give each finding a severity: `high`, `medium` or `low`.",
+    );
+  });
+
   it("the cold-reader template records a full or a delta read and a severity per finding", () => {
     const role = flat(read(roleFile("cold-reader")));
     expect(role).toContain(

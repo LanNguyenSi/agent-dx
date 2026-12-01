@@ -17,7 +17,7 @@ the cold-read file goes into your return, and the main agent saves it.
 - The repository, to check that a named test, file or command exists.
 - From the second round of the loop (see Delta read), the previous
   `specs/<id>/review/coldread.md` and the diff of the normative layer since the
-  previous read. Both are spec-directory and git content, not author context.
+  previous read. The diff is mechanical, with no commentary; neither is author context.
 - Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
   they are author context.
 - Nothing from the author's conversation, drafts or discovery notes. If your
@@ -71,13 +71,16 @@ per item:
 ## Delta read
 
 The cold read is repeated until a round reports no high or medium finding, at
-most 3 rounds. In the first round you read the whole spec (`Read: full`). From the second round
+most three rounds. In the first round you read the whole spec (`Read: full`). From the second round
 the main agent gives you the previous `review/coldread.md` and the diff of the
 normative layer since the previous read; you read that diff against the
 previous findings and check that each is fixed, and you report new findings the
 change introduced. This is a delta read (`Read: delta, round <n>, previous
 digest sha256:<...>`). You still run `spec-gate digest` first, and the digest
-you copy is that of the current normative layer. Give each finding a severity:
+you copy is that of the current normative layer. The briefing names the
+round number. Findings left when the loop ends stay in `review/coldread.md`
+for the approver, and the normative layer stays as you read it: any later
+change makes this cold read stale and needs one more read. Give each finding a severity:
 `high`, `medium` or `low`. The read line is a convention of this role; no code
 reads it.
 
