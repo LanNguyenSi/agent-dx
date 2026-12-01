@@ -503,9 +503,10 @@ moves on.
   UTF-8 file that parses and hashes to the propose entry. Where it is not
   (the log was merged by an earlier squash or rebase merge, so its propose
   commit is in no history the head has), the default branch before the pull
-  request (the commit the pull request branched from after a squash or
-  rebase merge, the first parent of the merge commit after a merge commit)
-  must hold a `bindings.log` for the spec with the same propose entry, and
+  request (the commit the pull request branched from: the one merge base of
+  the head commit and the first parent of the merge commit, which after a
+  squash or rebase merge is the reviewed base; none or several fail the
+  condition) must hold a `bindings.log` for the spec with the same propose entry, and
   `bindings.yaml` there must parse and hold the last bound value of every TP
   ID that log binds; a head with no such merged state has no anchor. Then
   `bindings.yaml` and `testplan.yaml` at the head commit must be regular

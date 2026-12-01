@@ -830,9 +830,6 @@ function specText(s: Built): string {
   return fs.readFileSync(path.join(s.spec, "spec.md"), "utf8");
 }
 
-const BAD_ANCHOR =
-  "the bindings at the head commit of the pull request are not the replay of its own bindings.log";
-
 describe(
   "the head's log is held to what the open mode holds a log to",
   { timeout: 60_000 },
@@ -862,7 +859,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${BAD_ANCHOR}: spec.md at the propose commit is not a draft; bindings.log already exists at the propose commit`,
+          message: `${NOT_REPLAY}: spec.md at the propose commit is not a draft; bindings.log already exists at the propose commit`,
         });
         expect(report.approved).toBe(false);
       },
@@ -893,7 +890,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${BAD_ANCHOR}: the commit the propose entry names is not an ancestor of the head commit, and the default branch before the pull request holds no bindings.log for this spec with the same propose entry to anchor it`,
+          message: `${NOT_REPLAY}: the commit the propose entry names is not an ancestor of the head commit, and the default branch before the pull request holds no bindings.log for this spec with the same propose entry to anchor it`,
         });
         expect(report.approved).toBe(false);
       },
@@ -919,7 +916,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${BAD_ANCHOR}: spec.md at the propose commit is not a draft`,
+          message: `${NOT_REPLAY}: spec.md at the propose commit is not a draft`,
         });
       },
     );
@@ -936,7 +933,7 @@ describe(
         expect(cond(report, 4)).toMatchObject({
           ok: false,
           code: "bindings-after-merge",
-          message: `${BAD_ANCHOR}: bindings.log already exists at the propose commit`,
+          message: `${NOT_REPLAY}: bindings.log already exists at the propose commit`,
         });
       },
     );
@@ -985,7 +982,7 @@ describe(
           code: "bindings-after-merge",
         });
         expect(cond(report, 4).message).toContain(
-          `${BAD_ANCHOR}: the bind entry for TP-1 sets status new after existing: kind red-first moves from new to existing, never back`,
+          `${NOT_REPLAY}: the bind entry for TP-1 sets status new after existing: kind red-first moves from new to existing, never back`,
         );
         expect(report.approved).toBe(false);
       },
@@ -1002,7 +999,7 @@ describe(
           code: "bindings-after-merge",
         });
         expect(cond(report, 4).message).toContain(
-          `${BAD_ANCHOR}: the bind entry for TP-9 names a TP ID that bindings.yaml did not have at the propose commit`,
+          `${NOT_REPLAY}: the bind entry for TP-9 names a TP ID that bindings.yaml did not have at the propose commit`,
         );
       },
     );
@@ -1022,7 +1019,7 @@ describe(
           code: "bindings-after-merge",
         });
         expect(cond(report, 4).message).toContain(
-          `${BAD_ANCHOR}: testplan.yaml at the head commit is missing, is not a regular file or does not parse`,
+          `${NOT_REPLAY}: testplan.yaml at the head commit is missing, is not a regular file or does not parse`,
         );
       },
     );
@@ -1075,7 +1072,7 @@ describe(
             code: "bindings-after-merge",
           });
           expect(cond(report, 4).message).toContain(
-            `${BAD_ANCHOR}: the binding of TP-2 at the head commit`,
+            `${NOT_REPLAY}: the binding of TP-2 at the head commit`,
           );
         },
       );
@@ -1097,6 +1094,105 @@ describe(
           expect(cond(report, 4)).toMatchObject({ ok: true });
         },
       );
+    });
+
+    /**
+     * The pull request edits the spec in place on a branch from the commit
+     * `from`, and `main` gains a bind between the branch point and the
+     * merge when `gain` says so.
+     */
+    async function branchedFrom(gain: boolean): Promise<Built & Landed> {
+      const first = await land(await bound(), "squash");
+      await first.repo.checkout("later", first.landed);
+      editSpec(first.dir);
+      const head = await first.repo.commit({}, "the spec says 403");
+      await first.repo.checkout("main");
+      if (gain) {
+        bindOk(first.repo, "TP-2", {
+          status: "existing",
+          selector: "login still works",
+        });
+        await commitSpec(first.repo, "a bind on the default branch");
+      }
+      await first.repo.sh("branch", "-f", "pr", head);
+      return { ...first, head };
+    }
+
+    it.each(shapes)(
+      "%s: the default branch gained a bind between the branch point and the merge: the log is anchored at the branch point",
+      async (how) => {
+        const m = await land(await branchedFrom(true), how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({ ok: true });
+        expect(failing(report)).not.toContain(4);
+      },
+    );
+
+    it.each(shapes)(
+      "%s: the same pull request when the default branch gained nothing",
+      async (how) => {
+        const m = await land(await branchedFrom(false), how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({ ok: true });
+      },
+    );
+
+    it.each(["merge-commit", "squash"] as const)(
+      "%s: the commit the pull request branched from holds a bindings.yaml that does not match the merged log",
+      async (how) => {
+        const first = await land(await bound(), "squash");
+        // The default branch changes a binding the merged log binds, by
+        // hand, and the pull request branches from there.
+        await first.repo.checkout("main");
+        await first.repo.commit(
+          {
+            [BINDINGS]: bindingsText(first).replace(
+              "selector: a new name",
+              "selector: a hand edit",
+            ),
+          },
+          "change a bound binding by hand on the default branch",
+        );
+        await first.repo.checkout("later", await first.repo.head());
+        editSpec(first.dir);
+        const head = await first.repo.commit({}, "the spec says 403");
+        await first.repo.sh("branch", "-f", "pr", head);
+        const m = await land({ ...first, head }, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+        });
+        expect(cond(report, 4).message).toContain(
+          "does not match its bindings.log for TP-1",
+        );
+      },
+    );
+
+    it("merge-commit: the head and the first parent have two merge bases: no one commit to anchor the log at", async () => {
+      const first = await land(await bound(), "squash");
+      // A criss-cross: the branch and the default branch each merge the
+      // other's newest commit, so the head and the first parent of the
+      // final merge commit have the two commits as merge bases.
+      await first.repo.checkout("later", first.landed);
+      const a = await first.repo.commit({ "a.txt": "a\n" }, "a");
+      await first.repo.checkout("main");
+      const b = await first.repo.commit({ "b.txt": "b\n" }, "b");
+      await first.repo.checkout("later");
+      await first.repo.sh("merge", "-q", "--no-ff", "-m", "take b", b);
+      const head = await first.repo.head();
+      await first.repo.checkout("main");
+      await first.repo.sh("merge", "-q", "--no-ff", "-m", "take a", a);
+      await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge later", head);
+      const merge = await first.repo.head();
+      await first.repo.setRef(REMOTE_MAIN, merge);
+      const m: Built & Landed = { ...first, head, merge, landed: merge };
+      const report = await checkLanded(m);
+      expect(cond(report, 4)).toMatchObject({
+        ok: false,
+        code: "bindings-after-merge",
+      });
+      expect(cond(report, 4).message).toContain("have 2 merge bases");
     });
 
     describe("bindings.yaml that is a link or not UTF-8", () => {

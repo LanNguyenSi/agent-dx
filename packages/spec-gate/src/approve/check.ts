@@ -820,9 +820,9 @@ function orderOf(
  * - otherwise (a log merged by an earlier squash or rebase merge, whose
  *   propose commit is in no history the head has), the merged state of the
  *   default branch before the pull request (the commit the pull request
- *   branched from after a squash or rebase merge, the first parent of the
- *   merge commit after a merge commit), as the rule reads it
- *   (`mergedAnchor`): the log it holds for the spec has the same propose
+ *   branched from: `reviewedBase` after a squash or rebase merge, the one
+ *   merge base of the head and the first parent after a merge commit; none
+ *   or several fail), as the rule reads it (`mergedAnchor`): the log it holds for the spec has the same propose
  *   entry, and `bindings.yaml` there parses and holds the last bound value of
  *   every TP ID that log binds; the bind entries after that log are replayed
  *   over that file. A head with no such merged state has no anchor.
@@ -892,7 +892,19 @@ function headBindingsProblem(
     binds = log.binds;
     at = "at the propose commit";
   } else {
-    const before = landing.reviewedBase ?? landing.firstParent;
+    let before = landing.reviewedBase;
+    if (before === null) {
+      // A merge commit: the commit the pull request branched from, as for
+      // the other shapes, not the first parent, which holds what the default
+      // branch gained since.
+      const bases = mergeBases(repo, landing.head, landing.firstParent);
+      if (bases.length !== 1) {
+        return notReplay(
+          `the commit the propose entry names is not an ancestor of the head commit, and the head commit and the first parent of its merge commit have ${bases.length === 0 ? "no merge base" : `${bases.length} merge bases`}, so there is no one commit the pull request branched from to anchor the log at`,
+        );
+      }
+      before = bases[0]!;
+    }
     const merged = mergedAnchor(
       {
         repo,
