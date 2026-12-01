@@ -965,6 +965,20 @@ function proposedAndClean(
   if (resolveHead(s.git.repo) !== s.git.head) {
     return fails("head-moved", "HEAD moved while the check ran");
   }
+  // The lint resolved the default ref on its own. A ref that moved since the
+  // check resolved it measured another base than the rest of the check used.
+  // A ref that moved and came back to the same commit is not seen.
+  try {
+    if (resolveRef(s.git.repo, s.request.defaultRef) !== s.defaultCommit) {
+      return fails(
+        "default-ref-moved",
+        "the default ref moved while the check ran",
+      );
+    }
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return fails("git-failed", "the default ref could not be read again");
+  }
   return holds(
     `the status at ${whereOf(s)} is proposed and the final lint has no error`,
   );

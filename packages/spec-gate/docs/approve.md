@@ -307,10 +307,18 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   naming `coldread`. The cold read is the one in the spec directory at the
   head, which the work-tree check above makes the one the commit holds.
 - `HEAD` is still the commit the check started at (`head-moved`).
+- The default ref still resolves to the commit the check started with
+  (`default-ref-moved`; `git-failed` when it cannot be read again). The lint
+  resolves the ref itself, so a ref that moved while it ran could have
+  measured another base. A ref that moves and returns to the same commit
+  during the lint is not seen.
+  The lint's own verdict is reported first: a ref that moves and makes the
+  lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
+  `default-ref-moved`.
 
 Codes: `spec-unreadable`, `status-not-proposed`, `worktree-not-head`,
 `ambiguous-merge-base`, `lint-failed`, `lint-errors`, `head-moved`,
-`git-failed`, `shallow-repository`; after the merge also
+`default-ref-moved`, `git-failed`, `shallow-repository`; after the merge also
 `checkout-not-default-tip`, `bindings-after-merge`, and, when where the
 pull request landed is not known, `host-failed`, `not-merged`,
 `merge-not-on-default`, `head-unavailable`, `merge-shape-unknown`.
