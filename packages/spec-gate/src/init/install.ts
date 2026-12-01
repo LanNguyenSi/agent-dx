@@ -15,21 +15,26 @@
  * - Two limits remain. The writes go through paths and `node:fs` has no
  *   directory-descriptor-relative open, so a directory replaced by a link
  *   after its last check is followed and the write can land outside the
- *   target. After each write the real location of the file is checked (its
- *   device and inode are taken then), and the file is read back at its path:
- *   it must be that same file, of the planned size, with the planned bytes. A
- *   file that lies outside the target, that cannot be read back (a link at
- *   its own name included), that is another file or that differs ends the run
- *   with `write_failed` (the file outside may exist by then). Both checks are
- *   made by path: `O_NOFOLLOW` covers the file's own name only, a link at a
- *   directory above it is followed. What stays unnoticed is the planned bytes
- *   put at the checked path (planted, or hard-linked to the file written
- *   outside) by the same party, so the run reports `written` for a file that
- *   also landed outside; a directory replaced by a link to another place
- *   inside the target is followed and not reported either. A hard link at a
- *   target path is not detected: without `force` the file is `conflicted`,
- *   with `force` the name is replaced by a rename and the other name keeps the
- *   old content.
+ *   target. After each write the file is checked by three path lookups: the
+ *   path is resolved to its real location, then the device and inode of what
+ *   the resolved path names are taken, and the file is read back at its path
+ *   (its own name never followed as a link). The read-back must have that
+ *   device and inode, the planned size and the planned bytes. A file that lies
+ *   outside the target, that cannot be read back (a link at its own name
+ *   included), that is another file or that differs ends the run with
+ *   `write_failed` (the file outside may exist by then); a swap that falls
+ *   after the identity is taken is caught this way. `O_NOFOLLOW` covers the
+ *   file's own name only, a link at a directory above it is followed. What
+ *   stays unnoticed: a directory that becomes a link between the resolution
+ *   and the taking of the identity and stays one for the read-back (the run
+ *   can then report `written` with any bytes at the path inside); and the
+ *   planned bytes put at the checked path (planted, or hard-linked to the
+ *   file written outside) by the same party. The run then reports `written`
+ *   for a file that also landed outside. A directory replaced by a link to
+ *   another place inside the target is followed and not reported either. A
+ *   hard link at a target path is not detected: without `force` the file is
+ *   `conflicted`, with `force` the name is replaced by a rename and the other
+ *   name keeps the old content.
  */
 import fs from "node:fs";
 import path from "node:path";

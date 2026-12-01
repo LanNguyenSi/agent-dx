@@ -1090,7 +1090,7 @@ describe("the file is read back after the write", () => {
     };
   }
 
-  it("a directory that is a link for the write, a plain directory with other bytes for the location check and a link again for the read-back ends write_failed", () => {
+  it("a link again after the identity is taken (link for the write, plain directory with other bytes at the check) ends write_failed", () => {
     const dir = scratch();
     const outside = scratch();
     const aside = path.join(scratch(), "aside");
@@ -1125,7 +1125,7 @@ describe("the file is read back after the write", () => {
     expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
   });
 
-  it("a file replaced by another file with the planned bytes after the location check is write_failed", () => {
+  it("a file replaced by another file with the planned bytes after the identity is taken is write_failed", () => {
     const dir = scratch();
     const gap = afterLocationCheck(() => {
       const copy = path.join(dir, "copy.md");
@@ -1146,6 +1146,74 @@ describe("the file is read back after the write", () => {
     expect(result.code).toBe("write_failed");
     expectRelativeOnly(result.message, dir);
     expect(result.message).toContain("not_the_checked_file");
+  });
+
+  it("the documented limit: a link again between the resolution and the identity (any bytes inside) is reported written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const plain = path.join(scratch(), "plain");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    let armed = false;
+    const realNative = fs.realpathSync.native;
+    const spy = vi.spyOn(fs.realpathSync, "native").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const resolved = Reflect.apply(realNative, fs.realpathSync, [
+        p,
+        ...rest,
+      ]) as string;
+      if (armed && String(p).endsWith(roleName)) {
+        armed = false;
+        // the path was resolved through the plain directory; now it is a link
+        fs.renameSync(path.join(dir, agents), plain);
+        fs.symlinkSync(outside, path.join(dir, agents));
+        backAfterOpen = true;
+      }
+      return resolved;
+    }) as typeof fs.realpathSync.native);
+    // the plain directory is back right after the read-back has opened the file
+    let backAfterOpen = false;
+    const realOpen = fs.openSync;
+    const openSpy = vi.spyOn(fs, "openSync").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const fd = Reflect.apply(realOpen, fs, [p, ...rest]) as number;
+      if (backAfterOpen && String(p).endsWith(roleName)) {
+        backAfterOpen = false;
+        fs.rmSync(path.join(dir, agents));
+        fs.renameSync(plain, path.join(dir, agents));
+      }
+      return fd;
+    }) as typeof fs.openSync);
+    let result: ReturnType<typeof runInit>;
+    try {
+      result = runInit({
+        targetDir: dir,
+        hooks: {
+          ...swap.hooks,
+          ...afterWriteOf(() => {
+            swap.fresh();
+            fs.writeFileSync(path.join(dir, role), "not the planned bytes");
+            armed = true;
+          }),
+        },
+      });
+    } finally {
+      openSpy.mockRestore();
+      spy.mockRestore();
+    }
+    if (!result.ok) throw new Error(`expected written, got ${result.message}`);
+    expect(result.report.targets.find((t) => t.path === role)?.status).toBe(
+      "written",
+    );
+    // the bytes at the path inside are not the planned ones, the planned file is outside
+    expect(fs.readFileSync(path.join(dir, role), "utf8")).toBe(
+      "not the planned bytes",
+    );
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
   });
 
   it("the documented limit: the planned bytes put at the checked path by the same party are reported written", () => {
@@ -1190,6 +1258,38 @@ describe("the file is read back after the write", () => {
           targetDir: dir,
           hooks: afterWriteOf((planned) => {
             fs.writeFileSync(path.join(dir, role), `${planned}${planned}`);
+            armed = true;
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+    expect(reads).toBe(0);
+  });
+
+  it("a shorter file is refused on its size, before a byte is read", () => {
+    const dir = scratch();
+    let armed = false;
+    let reads = 0;
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+      f: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (armed && typeof f === "number") reads += 1;
+      return Reflect.apply(realRead, fs, [f, ...rest]) as Buffer;
+    }) as typeof fs.readFileSync);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf((planned) => {
+            fs.writeFileSync(path.join(dir, role), planned.slice(0, -1));
             armed = true;
           }),
         }),
