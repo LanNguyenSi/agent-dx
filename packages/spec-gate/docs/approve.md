@@ -426,7 +426,7 @@ all of them:
 | 1 | The host reports the pull request as merged, and an approving review that counts stands on the head commit the host reports for it: by the host's record of the changes of the target of the pull request no change of the target happened at or after the review, and by the host's record of the target branch the pull request as it stood when the review was submitted already brought the spec. |
 | 2 | An approver of that head commit whose approval counts is in `approvers`, is not the pull request author and is not an agent identity; the settings are read at the tip of the default branch, the pull request targeted the default branch, its merge commit is on the default branch and no range of the merge changes a path under `.spec-gate/`. |
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
-| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
+| 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
 | 5 | `agent_identities` is not empty and shares no account with `approvers`. |
 | 6 | The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`. |
 | 7 | No path under `.spec-gate/` differs over a range of the merge. |
@@ -494,21 +494,30 @@ moves on.
   of the spec that parses, so that it has a propose entry; a head without
   one (no log, an empty or a cut-off one) is `bindings-after-merge`, since a
   log written on the default branch later would be anchored at whatever
-  commit it names. The bindings at the head commit are measured against
-  that log as well, not only the tip: `bindings.yaml` read from git at the
-  commit the propose entry names must hash to the entry, the bind entries of
-  the head's log are replayed over it, and the result must equal
+  commit it names. The head's own log is held to what the open mode holds
+  a log to, and `bindings.yaml` at the head commit is measured against it,
+  not only the tip. In this order, each failure with its own reason: the
+  commit the propose entry names is in the repository and is an ancestor of
+  the head commit; at that commit `spec.md` is a draft and no `bindings.log`
+  exists; `bindings.yaml` read from git at that commit is a regular UTF-8
+  file that parses and hashes to the propose entry; `bindings.yaml` and
+  `testplan.yaml` at the head commit are regular UTF-8 files that parse;
+  every bind entry of the head's log names a TP ID the running set has and
+  keeps to the kind the test plan at the head gives its row (for a row of a
+  red-first kind, never from `existing` back to `new`); and the replay of
+  the bind entries over `bindings.yaml` at the propose commit equals
   `bindings.yaml` at the head commit as parsed bindings, over every TP ID (a
-  missing, an extra and a changed one all differ). A `bindings.yaml` that is
-  missing, is not a regular file, is not UTF-8 or does not parse, at the head
-  or at the propose commit, and a propose commit that is not in the
-  repository, fail the condition. So a head whose bindings were changed by
-  hand without an entry is not approved, whether or not a later commit of
-  the default branch puts them back. A finding is `bindings-after-merge`;
-  the message names the commit it was measured from (the head commit, the
-  first parent, or a step below it) and the codes of the rule, never the
-  content of a file. For the bindings of the head against its own log it
-  names the TP IDs that differ (at most five), also never a content.
+  missing, an extra and a changed one all differ). The checks of the commit
+  and of the bind entries are the functions the `bindings-log` rule runs
+  (see [lint.md](lint.md)). So a head whose bindings were changed without a
+  log entry that passes these checks, or whose log was rewritten to name
+  another commit as its anchor, is not approved, whether or not a later
+  commit of the default branch puts the bindings back. A finding is
+  `bindings-after-merge`; the message names the commit it was measured from
+  (the head commit, the first parent, or a step below it) and the codes of
+  the rule, never the content of a file. For the head against its own log it
+  gives the reason, and for the bindings the TP IDs that differ (at most
+  five), also never a content.
   This covers a squash that carried other bindings than the approved head,
   a log entry of the head dropped or rewritten on the way to the tip, a
   later commit that changed `bindings.yaml` without a log entry, and a pull
@@ -1635,7 +1644,11 @@ Named here instead of closed:
   a recomputed hash chain and bindings that match it) is not noticed, as
   long as the log the approved head holds is still extended and the bindings
   at the tip are the replay of the entries after it. The removal of a log is
-  noticed in both modes, by condition 8.
+  noticed in both modes, by condition 8. The head's own log is held to what
+  the open mode holds it to and to no more: a bind entry written by hand
+  with a valid hash chain, a TP ID the anchor has and a status its row's
+  kind allows is the same as one `spec-gate bind` wrote, as it is in the
+  open mode.
 - Which pull request, in the open mode: an approval of a commit counts for
   every spec in the tree of that commit, whether the pull request changed
   that spec or not. The check after the merge asks that the pull request

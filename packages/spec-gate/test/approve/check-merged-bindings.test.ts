@@ -31,11 +31,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { serializeProposeEntry, sha256Tag } from "../../src/formats/index.js";
+import {
+  parseBindings,
+  parseBindingsLog,
+  serializeNextBind,
+  serializeProposeEntry,
+  sha256Tag,
+} from "../../src/formats/index.js";
 import { LintGitError } from "../../src/lint/git/index.js";
 import type { GitInputs } from "../../src/lint/types.js";
+import { serializeBindings } from "../../src/state/bind.js";
 import { proposeSpecDir } from "../../src/state/index.js";
-import { REMOTE_MAIN, SPEC_REL, cloneMain } from "../lint/git-helpers.js";
+import {
+  REMOTE_MAIN,
+  SPEC_REL,
+  cloneMain,
+  type Change,
+} from "../lint/git-helpers.js";
 import { BIND_BINDINGS, bindOk, commitSpec } from "../state/helpers.js";
 import {
   FILLERS,
@@ -49,6 +61,7 @@ import {
   editSpec,
   failing,
   land,
+  propose,
   stepsOf,
   type Built,
   type Landed,
@@ -458,7 +471,7 @@ describe(
 /** The head of `s` with `files` committed on the pull request on top of it. */
 async function withHeadEdit(
   s: Built,
-  files: Record<string, string | null>,
+  files: Record<string, Change>,
   message: string,
 ): Promise<Built> {
   return { ...s, head: await s.repo.commit(files, message) };
@@ -483,6 +496,35 @@ function bindingsText1(
   // eslint-disable-next-line no-unused-vars
 ): (text: string) => string {
   return (text) => text.replace(from, to);
+}
+
+/** What `anchoredAtX` commits as X and as Y, given the draft it starts from. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type AnchorFiles = (s: Built) => Promise<Anchor>;
+interface Anchor {
+  atX: Record<string, Change>;
+  back: Record<string, Change>;
+}
+
+/**
+ * A draft spec with the history D, X, Y: `atX` is committed on D as X, `back`
+ * on X as Y, the spec is proposed at Y (its log names Y), and a last commit
+ * rewrites the log to one propose entry that names X and records the hash
+ * `hash`. The head holds the bindings of Y.
+ */
+async function anchoredAtX(files: AnchorFiles, hash: string): Promise<Built> {
+  const s = await build({ propose: false });
+  const { atX, back } = await files(s);
+  const x = await s.repo.commit(atX, "x: the commit the log will name");
+  await s.repo.commit(back, "y: back to a plain draft");
+  await propose(s.repo);
+  const line = serializeProposeEntry(x, hash);
+  const head = await s.repo.commit(
+    { [LOG]: `${line}\n` },
+    "rewrite the log to name x",
+  );
+  return { ...s, head };
 }
 
 const NOT_REPLAY =
@@ -716,14 +758,14 @@ describe(
       });
 
       it("the propose commit holds no bindings.yaml for the spec", async () => {
-        const s = await build();
-        const forged = serializeProposeEntry(s.c1, sha256Tag("x"));
-        const edited = await withHeadEdit(
-          s,
-          { [LOG]: `${forged}\n` },
-          "name a commit without the file",
+        const s = await anchoredAtX(
+          async () => ({
+            atX: { [BINDINGS]: null },
+            back: { [BINDINGS]: BIND_BINDINGS },
+          }),
+          sha256Tag("x"),
         );
-        const m = await land(edited, how);
+        const m = await land(s, how);
         const report = await checkLanded(m);
         expect(cond(report, 4)).toMatchObject({
           ok: false,
@@ -733,16 +775,15 @@ describe(
       });
 
       it("bindings.yaml at the propose commit does not parse, though the entry records its hash", async () => {
-        const s = await build();
         const broken = "TP-1: [\n";
-        const x = await s.repo.commit({ [BINDINGS]: broken }, "broken file");
-        const forged = serializeProposeEntry(x, sha256Tag(broken));
-        const edited = await withHeadEdit(
-          s,
-          { [LOG]: `${forged}\n`, [BINDINGS]: BIND_BINDINGS },
-          "anchor at a file that does not parse",
+        const s = await anchoredAtX(
+          async () => ({
+            atX: { [BINDINGS]: broken },
+            back: { [BINDINGS]: BIND_BINDINGS },
+          }),
+          sha256Tag(broken),
         );
-        const m = await land(edited, how);
+        const m = await land(s, how);
         const report = await checkLanded(m);
         expect(cond(report, 4)).toMatchObject({
           ok: false,
@@ -780,6 +821,301 @@ describe(
         ok: false,
         code: "git-failed",
       });
+    });
+  },
+);
+
+/** The text of `spec.md` in the work tree of `s`. */
+function specText(s: Built): string {
+  return fs.readFileSync(path.join(s.spec, "spec.md"), "utf8");
+}
+
+const BAD_ANCHOR =
+  "the bindings at the head commit of the pull request are not the replay of its own bindings.log";
+
+describe(
+  "the head's log is held to what the open mode holds a log to",
+  { timeout: 60_000 },
+  () => {
+    const shapes = ["merge-commit", "squash", "rebase"] as const;
+    const planHash = sha256Tag(BIND_BINDINGS);
+
+    it.each(shapes)(
+      "%s: the log re-anchored at the commit of a hand edit of the bindings",
+      async (how) => {
+        const s = await build();
+        // The hand edit is a commit of the pull request after the propose,
+        // where the spec is proposed and the log exists; the log is then
+        // rewritten to one propose entry that names it.
+        const edited = await s.repo.commit(
+          { [BINDINGS]: OTHER_BINDINGS },
+          "change a binding by hand",
+        );
+        const head = await s.repo.commit(
+          {
+            [LOG]: `${serializeProposeEntry(edited, sha256Tag(OTHER_BINDINGS))}\n`,
+          },
+          "name the hand edit as the propose commit",
+        );
+        const m = await land({ ...s, head }, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${BAD_ANCHOR}: spec.md at the propose commit is not a draft; bindings.log already exists at the propose commit`,
+        });
+        expect(report.approved).toBe(false);
+      },
+    );
+
+    it.each(shapes)(
+      "%s: the log names a commit of another branch, which is no ancestor of the head",
+      async (how) => {
+        const s = await build({ propose: false });
+        // Another branch from the draft: the spec is a draft there, with no
+        // log and the bindings the pull request wants.
+        await s.repo.checkout("elsewhere", s.draft);
+        const other = await s.repo.commit(
+          { [BINDINGS]: OTHER_BINDINGS },
+          "the bindings, on another branch",
+        );
+        await s.repo.checkout("pr");
+        await propose(s.repo);
+        const head = await s.repo.commit(
+          {
+            [LOG]: `${serializeProposeEntry(other, sha256Tag(OTHER_BINDINGS))}\n`,
+            [BINDINGS]: OTHER_BINDINGS,
+          },
+          "name a commit of another branch",
+        );
+        const m = await land({ ...s, head }, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${BAD_ANCHOR}: the commit the propose entry names is not an ancestor of the head commit`,
+        });
+        expect(report.approved).toBe(false);
+      },
+    );
+
+    it.each(shapes)(
+      "%s: spec.md is not a draft at the propose commit, and no log exists there",
+      async (how) => {
+        const s = await anchoredAtX(async (w) => {
+          const draft = specText(w);
+          return {
+            atX: {
+              [`${SPEC_REL}/spec.md`]: draft.replace(
+                /^status: draft$/m,
+                "status: proposed",
+              ),
+            },
+            back: { [`${SPEC_REL}/spec.md`]: draft },
+          };
+        }, planHash);
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${BAD_ANCHOR}: spec.md at the propose commit is not a draft`,
+        });
+      },
+    );
+
+    it.each(shapes)(
+      "%s: a bindings.log exists at the propose commit, and the spec is a draft there",
+      async (how) => {
+        const s = await anchoredAtX(
+          async () => ({ atX: { [LOG]: "{}\n" }, back: { [LOG]: null } }),
+          planHash,
+        );
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${BAD_ANCHOR}: bindings.log already exists at the propose commit`,
+        });
+      },
+    );
+
+    /** The head of `s` after a bind entry written by hand: `tp` bound to `binding`. */
+    async function handBind(
+      s: Built,
+      tp: string,
+      status: "new" | "existing",
+    ): Promise<Built> {
+      const logPath = path.join(s.spec, "bindings.log");
+      const parsed = parseBindingsLog(fs.readFileSync(logPath, "utf8"));
+      const bindings = parseBindings(bindingsText(s));
+      if (!parsed.ok || !bindings.ok) throw new Error("fixture does not parse");
+      const binding = {
+        status,
+        selector: "a hand-written entry",
+        fixtures: [],
+      };
+      const line = serializeNextBind(parsed.value, tp, binding);
+      return withHeadEdit(
+        s,
+        {
+          [LOG]: `${fs.readFileSync(logPath, "utf8")}${line}\n`,
+          [BINDINGS]: serializeBindings({ ...bindings.value, [tp]: binding }),
+        },
+        "a bind entry written by hand",
+      );
+    }
+
+    it.each(shapes)(
+      "%s: a bind entry moves a red-first row from existing back to new",
+      async (how) => {
+        const s = await bound();
+        bindOk(s.repo, "TP-1", { status: "existing", selector: "a new name" });
+        const moved = await withHeadEdit(
+          s,
+          {},
+          "bind to existing, with spec-gate bind",
+        );
+        const edited = await handBind(moved, "TP-1", "new");
+        const m = await land(edited, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+        });
+        expect(cond(report, 4).message).toContain(
+          `${BAD_ANCHOR}: the bind entry for TP-1 sets status new after existing: kind red-first moves from new to existing, never back`,
+        );
+        expect(report.approved).toBe(false);
+      },
+    );
+
+    it.each(shapes)(
+      "%s: a bind entry names a TP ID the running set does not have",
+      async (how) => {
+        const edited = await handBind(await build(), "TP-9", "existing");
+        const m = await land(edited, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+        });
+        expect(cond(report, 4).message).toContain(
+          `${BAD_ANCHOR}: the bind entry for TP-9 names a TP ID that bindings.yaml did not have at the propose commit`,
+        );
+      },
+    );
+
+    it.each(shapes)(
+      "%s: testplan.yaml at the head does not parse, so the kinds are not known",
+      async (how) => {
+        const s = await withHeadEdit(
+          await bound(),
+          { [`${SPEC_REL}/testplan.yaml`]: "- id: [\n" },
+          "break the test plan",
+        );
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+        });
+        expect(cond(report, 4).message).toContain(
+          `${BAD_ANCHOR}: testplan.yaml at the head commit is missing, is not a regular file or does not parse`,
+        );
+      },
+    );
+
+    describe("bindings.yaml that is a link or not UTF-8", () => {
+      const NOT_UTF8 = Buffer.concat([
+        Buffer.from(BIND_BINDINGS),
+        Buffer.from([0x23, 0x20, 0xff, 0x0a]),
+      ]);
+
+      it.each(shapes)(
+        "%s: a link at the head, restored by a later commit",
+        async (how) => {
+          const s = await bound();
+          const original = bindingsText(s);
+          const edited = await withHeadEdit(
+            s,
+            { [BINDINGS]: { linkTo: "testplan.yaml" } },
+            "bindings.yaml as a link",
+          );
+          const merged = await land(edited, how);
+          const m = await afterMerge(merged, { [BINDINGS]: original });
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+            message: `${NOT_REPLAY}: bindings.yaml at the head commit is missing or is not a regular file`,
+          });
+        },
+      );
+
+      it.each(shapes)(
+        "%s: a byte that is not UTF-8 at the head, restored by a later commit",
+        async (how) => {
+          const s = await bound();
+          const original = bindingsText(s);
+          fs.writeFileSync(
+            path.join(s.spec, "bindings.yaml"),
+            Buffer.concat([
+              Buffer.from(original),
+              Buffer.from([0x23, 0x20, 0xff, 0x0a]),
+            ]),
+          );
+          const edited = await withHeadEdit(s, {}, "a byte that is not UTF-8");
+          const merged = await land(edited, how);
+          const m = await afterMerge(merged, { [BINDINGS]: original });
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+            message: `${NOT_REPLAY}: bindings.yaml at the head commit does not parse`,
+          });
+        },
+      );
+
+      it.each(shapes)("%s: a link at the propose commit", async (how) => {
+        const s = await anchoredAtX(
+          async () => ({
+            atX: { [BINDINGS]: { linkTo: "testplan.yaml" } },
+            back: { [BINDINGS]: BIND_BINDINGS },
+          }),
+          sha256Tag("x"),
+        );
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${NOT_REPLAY}: bindings.yaml at the propose commit is missing or is not a regular file`,
+        });
+      });
+
+      it.each(shapes)(
+        "%s: a byte that is not UTF-8 at the propose commit, the entry records its hash",
+        async (how) => {
+          const s = await build({ propose: false });
+          fs.writeFileSync(path.join(s.spec, "bindings.yaml"), NOT_UTF8);
+          const x = await s.repo.commit({}, "x: a byte that is not UTF-8");
+          await s.repo.commit({ [BINDINGS]: BIND_BINDINGS }, "y: back");
+          await propose(s.repo);
+          const head = await s.repo.commit(
+            { [LOG]: `${serializeProposeEntry(x, sha256Tag(NOT_UTF8))}\n` },
+            "name x",
+          );
+          const m = await land({ ...s, head }, how);
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+            message: `${NOT_REPLAY}: bindings.yaml at the propose commit does not parse`,
+          });
+        },
+      );
     });
   },
 );

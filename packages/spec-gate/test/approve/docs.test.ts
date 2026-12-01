@@ -440,6 +440,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "the check after the merge compares the digest at the tip of the default branch with the digest at the commit of the approving review",
       "reports `merge-shape-unknown` and never approves",
       "Bindings after the merge: condition 4 measures the log at the tip from the approved head and from the start of every measured first-parent step, not from a commit of the default branch after the merge commit",
+      "The head's own log is held to what the open mode holds it to and to no more: a bind entry written by hand with a valid hash chain, a TP ID the anchor has and a status its row's kind allows is the same as one `spec-gate bind` wrote, as it is in the open mode",
       "Which pull request, in the open mode: an approval of a commit counts for every spec in the tree of that commit",
       "The check after the merge asks that the pull request brought the spec to the state judged at the tip (`spec-not-in-merge`); the open mode does not",
       "When an approval was given, in the open mode: the check after the merge asks, per approval, where the target branch pointed when the review was submitted",
@@ -513,9 +514,13 @@ describe('docs/approve.md, "After the merge"', () => {
     expect(gaps).not.toContain("compared with the head's own log");
     const flat = doc.replace(/\s+/g, " ");
     for (const phrase of [
-      "must equal `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
-      "a head whose bindings were changed by hand without an entry is not approved, whether or not a later commit of the default branch puts them back",
-      "The bindings at the head commit are measured against that log as well, not only the tip",
+      "the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones",
+      "The head's own log is held to what the open mode holds a log to, and `bindings.yaml` at the head commit is measured against it, not only the tip",
+      "the commit the propose entry names is in the repository and is an ancestor of the head commit; at that commit `spec.md` is a draft and no `bindings.log` exists",
+      "every bind entry of the head's log names a TP ID the running set has and keeps to the kind the test plan at the head gives its row",
+      "equals `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
+      "The checks of the commit and of the bind entries are the functions the `bindings-log` rule runs",
+      "or whose log was rewritten to name another commit as its anchor, is not approved, whether or not a later commit of the default branch puts the bindings back",
     ]) {
       expect(flat, phrase).toContain(phrase);
     }
