@@ -84,7 +84,7 @@ The translator writes `spec.md`, `testplan.yaml`, `bindings.yaml` and
 and lines to cover come from `spec-gate source-lines <spec-dir>`). When the
 discoverer recorded `Test command at commands_ref: none`, it also adds the
 greenfield default and its `static` test-plan row and drafts the test command
-in `drafts/commands.yaml`; its role file holds the rule. On the light profile
+in `drafts/commands.yaml`; its role file holds the rule. Each `red-first` row needs a selector that no other non-static row uses (with the file-level selector pair, a test file of its own); otherwise `spec-gate closure` reports it as `unproven` (`shared-selector`). On the light profile
 it writes only the `GOAL`, the acceptance criteria, the non-goals and one
 test-plan row, plus the greenfield default and its `static` row when the
 greenfield rule applies. After the questions are answered it runs once more and turns
