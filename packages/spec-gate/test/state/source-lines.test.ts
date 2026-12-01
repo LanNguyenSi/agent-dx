@@ -187,6 +187,19 @@ describe("source-lines refusals", () => {
     }
   });
 
+  it("refuses a spec directory that is a symlink to a valid spec, in every spelling", () => {
+    const real = specWith({ ticket: "one\ntwo" });
+    const link = path.join(tmp(), "link");
+    fs.symlinkSync(real, link);
+    for (const spelling of [link, `${link}/`, `${link}/.`]) {
+      const message = refused(spelling);
+      expect(message).toBe(
+        "source-lines: the spec directory is not a directory",
+      );
+      expect(message).not.toContain(link);
+    }
+  });
+
   it("refuses a spec taken with --no-raw: no ticket.md, and says the text was not kept", () => {
     const dir = specWith({ ticket: null, raw: false });
     expect(refused(dir)).toMatch(/raw: false/);
@@ -198,6 +211,20 @@ describe("source-lines refusals", () => {
   it("refuses a missing ticket.md of a spec that should have one, without the raw: false hint", () => {
     const message = refused(specWith({ ticket: null, raw: true }));
     expect(message).toBe("source-lines: source/ticket.md does not exist");
+  });
+
+  it("does not say raw: false for a meta.json without a raw key and no ticket.md", () => {
+    const dir = specWith({ ticket: null });
+    const metaPath = path.join(dir, "source", "meta.json");
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    delete meta["raw"];
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+    const message = refused(dir);
+    expect(message).toBe("source-lines: source/ticket.md does not exist");
+    expect(message).not.toContain("raw: false");
   });
 
   it("refuses a ticket.md that is a symlink", () => {
@@ -271,6 +298,33 @@ describe("source-lines terminal safety", () => {
       expect(escapeTerminal(`a${ch}b`)).toBe(`a${esc}b`);
     },
   );
+
+  it.each([
+    ["line separator", "\u2028", "\\u{2028}"],
+    ["paragraph separator", "\u2029", "\\u{2029}"],
+  ])("escapeTerminal writes a %s as an escape", (_n, ch, esc) => {
+    expect(escapeTerminal(`a${ch}b`)).toBe(`a${esc}b`);
+  });
+
+  it("the JSON of a text with a line and a paragraph separator holds neither raw", () => {
+    const report: SourceLinesReport = {
+      format: SOURCE_LINES_REPORT_FORMAT,
+      lines: [
+        {
+          id: "L1-000000000000",
+          position: 1,
+          line: 1,
+          kind: "text",
+          text: "a\u2028b\u2029c",
+        },
+      ],
+    };
+    const json = sourceLinesJson(report);
+    expect(json.slice(0, -1)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    expect(json).toContain("\\u2028");
+    expect(json).toContain("\\u2029");
+    expect(JSON.parse(json)).toEqual({ ...report, gate_version: GATE_VERSION });
+  });
 
   it("escapeTerminal writes a byte order mark inside a text as an escape", () => {
     expect(escapeTerminal("a\uFEFFb")).toBe("a\\u{FEFF}b");
@@ -358,6 +412,18 @@ describe("source-lines CLI", () => {
       expect(run.stdout).toBe("");
       expect(run.stderr.trimEnd().split("\n")).toHaveLength(1);
       expect(run.stderr).not.toContain(dir);
+    }
+  });
+
+  it("a spec directory that is a link exits 2 with empty stdout and no echoed path", async () => {
+    const link = path.join(tmp(), "link");
+    fs.symlinkSync(EXAMPLE, link);
+    for (const spelling of [link, `${link}/`, `${link}/.`]) {
+      const run = await cli(["source-lines", spelling]);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr.trimEnd().split("\n")).toHaveLength(1);
+      expect(run.stderr).not.toContain(link);
     }
   });
 
