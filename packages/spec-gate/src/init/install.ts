@@ -368,8 +368,8 @@ function assertWrittenInside(
 
 /**
  * After a write: the file at its path inside the target is read back, without
- * following a link at its own name, and must be the file the location check
- * resolved (same device and inode), of the planned size and with exactly the
+ * following a link at its own name, and must have the device and inode the
+ * location check took from the resolved path, the planned size and exactly the
  * planned bytes. The size is compared on the descriptor before a byte is read.
  * A write that was led elsewhere by a swapped directory leaves nothing, other
  * bytes or another file here. Whatever fails, the run says `write_failed` for
