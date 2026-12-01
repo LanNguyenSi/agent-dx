@@ -37,6 +37,7 @@ import {
   type BindEntry,
   type Bindings,
   type BindingsLog,
+  type TestPlanKind,
 } from "../../formats/index.js";
 import { bindStatusProblem } from "../../state/bind.js";
 import {
@@ -242,13 +243,13 @@ export function checkLog(ctx: RuleContext): RuleFinding[] {
 }
 
 /** The anchor of a log merged at the diff base: its bindings and the bind entries after it. */
-interface MergedAnchor {
+export interface MergedAnchor {
   bindings: Bindings;
   binds: BindEntry[];
 }
 
 /** A merged log the diff base holds, refused because `bindings.yaml` there no longer matches it. */
-interface MergedMismatch {
+export interface MergedMismatch {
   /** The TP IDs whose binding differs from their last merged bind entry. */
   mismatch: string[];
 }
@@ -263,7 +264,7 @@ interface MergedMismatch {
  * those after the merged log's last line; that the log at HEAD extends the
  * merged one byte for byte is `log-rewritten`'s check.
  */
-function mergedAnchor(
+export function mergedAnchor(
   git: GitInputs,
   specPath: string,
   log: BindingsLog,
@@ -302,6 +303,65 @@ function mergedAnchor(
   };
 }
 
+/**
+ * The finding for a propose commit that is not a commit of the repository
+ * or not an ancestor of `head`, or `null` when it is both: a log whose
+ * propose commit is not in the history of the change binds nothing.
+ */
+export function proposeUnreachable(
+  repo: string,
+  commit: string,
+  head: string,
+): RuleFinding | null {
+  if (!isCommit(repo, commit)) {
+    return at(
+      "propose-not-a-commit",
+      `the propose commit ${commit} is not the full id of a commit in the repository`,
+      1,
+    );
+  }
+  if (!isAncestor(repo, commit, head)) {
+    return at(
+      "propose-not-ancestor",
+      `the propose commit ${commit} is not an ancestor of HEAD; a log whose propose commit is not in the history of the change binds nothing`,
+      1,
+    );
+  }
+  return null;
+}
+
+/**
+ * What propose leaves at the propose commit it names: the spec was a draft
+ * and had no log yet. A log that names a later commit would re-anchor the
+ * bindings there.
+ */
+export function proposeCommitShape(
+  repo: string,
+  commit: string,
+  specPath: string,
+): RuleFinding[] {
+  const found: RuleFinding[] = [];
+  if (statusAt(repo, commit, specPath)?.status !== "draft") {
+    found.push(
+      at(
+        "propose-not-draft",
+        `${SPEC} at the propose commit is not a draft; propose runs on a draft`,
+        1,
+      ),
+    );
+  }
+  if (readBlobBytes(repo, commit, repoPathOf(specPath, LOG)) !== null) {
+    found.push(
+      at(
+        "propose-log-present",
+        `${LOG} already exists at the propose commit; propose creates it`,
+        1,
+      ),
+    );
+  }
+  return found;
+}
+
 function checkReplay(
   ctx: RuleContext,
   git: GitInputs,
@@ -310,19 +370,7 @@ function checkReplay(
   merged: Buffer | null,
 ): RuleFinding[] {
   const commit = log.propose.commit;
-  const unreachable = !isCommit(git.repo, commit)
-    ? at(
-        "propose-not-a-commit",
-        `the propose commit ${commit} is not the full id of a commit in the repository`,
-        1,
-      )
-    : !isAncestor(git.repo, commit, git.head)
-      ? at(
-          "propose-not-ancestor",
-          `the propose commit ${commit} is not an ancestor of HEAD; a log whose propose commit is not in the history of the change binds nothing`,
-          1,
-        )
-      : null;
+  const unreachable = proposeUnreachable(git.repo, commit, git.head);
   if (unreachable !== null) {
     // After a squash or rebase merge the log the default branch holds is
     // the anchor; without one the log binds nothing.
@@ -344,27 +392,7 @@ function checkReplay(
       "from the diff base",
     );
   }
-  const found: RuleFinding[] = [];
-  // At the propose commit the spec was a draft and had no log yet: a log that
-  // names a later commit would re-anchor the bindings there.
-  if (statusAt(git.repo, commit, specPath)?.status !== "draft") {
-    found.push(
-      at(
-        "propose-not-draft",
-        `${SPEC} at the propose commit is not a draft; propose runs on a draft`,
-        1,
-      ),
-    );
-  }
-  if (readBlobBytes(git.repo, commit, repoPathOf(specPath, LOG)) !== null) {
-    found.push(
-      at(
-        "propose-log-present",
-        `${LOG} already exists at the propose commit; propose creates it`,
-        1,
-      ),
-    );
-  }
+  const found = proposeCommitShape(git.repo, commit, specPath);
   const proposedBytes = readBlobBytes(
     git.repo,
     commit,
@@ -417,23 +445,16 @@ function checkReplay(
 
 /**
  * The bind entries `binds` over the anchor `anchor`: each names a TP ID the
- * anchor had and keeps to its row's kind, and their replay over the anchor
- * equals `bindings.yaml` of the spec directory. `atAnchor` and `fromAnchor`
- * name the anchor in the messages.
+ * running set had (`atAnchor` names the anchor in the message) and keeps to
+ * its row's kind, `kinds` being the kind of every TP ID of the test plan.
  */
-function checkBinds(
-  ctx: RuleContext,
+export function bindEntryProblems(
   anchor: Bindings,
   binds: readonly BindEntry[],
+  kinds: ReadonlyMap<string, TestPlanKind>,
   atAnchor: string,
-  fromAnchor: string,
 ): RuleFinding[] {
   const found: RuleFinding[] = [];
-  const kinds = new Map(
-    (ctx.inputs.testplan.state === "ok" ? ctx.inputs.testplan.value : []).map(
-      (row) => [row.id, row.kind] as const,
-    ),
-  );
   const statuses = new Map(
     Object.entries(anchor).map(([tp, b]) => [tp, b.status] as const),
   );
@@ -466,6 +487,32 @@ function checkBinds(
     statuses.set(entry.tp, entry.binding.status);
   }
 
+  return found;
+}
+
+/**
+ * The bind entries `binds` over the anchor `anchor`: each names a TP ID the
+ * anchor had and keeps to its row's kind, and their replay over the anchor
+ * equals `bindings.yaml` of the spec directory. `atAnchor` and `fromAnchor`
+ * name the anchor in the messages.
+ */
+function checkBinds(
+  ctx: RuleContext,
+  anchor: Bindings,
+  binds: readonly BindEntry[],
+  atAnchor: string,
+  fromAnchor: string,
+): RuleFinding[] {
+  const found = bindEntryProblems(
+    anchor,
+    binds,
+    new Map(
+      (ctx.inputs.testplan.state === "ok" ? ctx.inputs.testplan.value : []).map(
+        (row) => [row.id, row.kind] as const,
+      ),
+    ),
+    atAnchor,
+  );
   const replay = replayBindings(anchor, binds);
   const head =
     ctx.inputs.bindings.state === "ok" ? ctx.inputs.bindings.value : null;

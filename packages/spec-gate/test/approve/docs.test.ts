@@ -440,6 +440,7 @@ describe('docs/approve.md, "After the merge"', () => {
       "the check after the merge compares the digest at the tip of the default branch with the digest at the commit of the approving review",
       "reports `merge-shape-unknown` and never approves",
       "Bindings after the merge: condition 4 measures the log at the tip from the approved head and from the start of every measured first-parent step, not from a commit of the default branch after the merge commit",
+      "The head's own log is held to what the open mode holds it to and to no more: a bind entry written by hand with a valid hash chain, a TP ID the anchor has and a status its row's kind allows is the same as one `spec-gate bind` wrote, as it is in the open mode",
       "Which pull request, in the open mode: an approval of a commit counts for every spec in the tree of that commit",
       "The check after the merge asks that the pull request brought the spec to the state judged at the tip (`spec-not-in-merge`); the open mode does not",
       "When an approval was given, in the open mode: the check after the merge asks, per approval, where the target branch pointed when the review was submitted",
@@ -506,6 +507,24 @@ describe('docs/approve.md, "After the merge"', () => {
     }
     // What the earlier text said about a later check.
     expect(doc).not.toContain("is a separate, later check");
+    // The head's bindings are measured against the head's own log: no gap.
+    expect(doc).not.toContain(
+      "Nor is `bindings.yaml` at the approved head compared",
+    );
+    expect(gaps).not.toContain("compared with the head's own log");
+    const flat = doc.replace(/\s+/g, " ");
+    for (const phrase of [
+      "the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones",
+      "The head's own log is held to what the open mode holds a log to, and `bindings.yaml` at the head commit is measured against it, not only the tip",
+      "the commit the propose entry names is in the repository and is an ancestor of the head commit, `spec.md` at that commit must be a draft with no `bindings.log`",
+      "the default branch before the pull request (the commit the pull request branched from: the one merge base of the head commit and the first parent of the merge commit, which after a squash or rebase merge is the reviewed base; none or several fail the condition) must hold a `bindings.log` for the spec with the same propose entry",
+      "every bind entry after the anchor must name a TP ID the running set has and keep to the kind the test plan at the head gives its row",
+      "must equal `bindings.yaml` at the head commit as parsed bindings, over every TP ID",
+      "The checks of the commit, of the merged anchor and of the bind entries are the functions the `bindings-log` rule runs",
+      "or whose log was rewritten to name another commit as its anchor, is not approved, whether or not a later commit of the default branch puts the bindings back",
+    ]) {
+      expect(flat, phrase).toContain(phrase);
+    }
   });
 
   it("describes the merge facts of the adapter and the fields of the report", () => {
