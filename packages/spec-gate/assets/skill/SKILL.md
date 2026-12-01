@@ -51,7 +51,8 @@ whether the request file changed since.
 The discoverer reads the request in `source/` and the repository at
 `base_commit`, writes the six triage fields and the blocking unknowns into
 `triage.json` (never `class` or `rule_version`), and records what it found in
-`discovery.md`, including whether the command set at `commands_ref` names a
+`discovery.md` (it takes the source line IDs from `spec-gate source-lines
+<spec-dir>`, which lists them with their lines in `source/ticket.md`), including whether the command set at `commands_ref` names a
 command that runs the repository's tests.
 
 ### [2] Triage (main agent)
@@ -79,10 +80,11 @@ someone commits it on purpose. The other three classes end the run for good.
 ### [3] Translate (translator)
 
 The translator writes `spec.md`, `testplan.yaml`, `bindings.yaml` and
-`questions.json`, with the source ledger covering every source line. When the
+`questions.json`, with the source ledger covering every source line (the IDs
+and lines to cover come from `spec-gate source-lines <spec-dir>`). When the
 discoverer recorded `Test command at commands_ref: none`, it also adds the
 greenfield default and its `static` test-plan row and drafts the test command
-in `drafts/commands.yaml`; its role file holds the rule. On the light profile
+in `drafts/commands.yaml`; its role file holds the rule. Each `red-first` row needs a selector that no other non-static row uses (with the file-level selector pair, a test file of its own); otherwise `spec-gate closure` reports it as `unproven` (`shared-selector`). On the light profile
 it writes only the `GOAL`, the acceptance criteria, the non-goals and one
 test-plan row, plus the greenfield default and its `static` row when the
 greenfield rule applies. After the questions are answered it runs once more and turns
@@ -149,7 +151,25 @@ The light profile has no cold read: skip to the final lint of item 5.
    `independent: false`.
 4. Findings go back to the translator. Any change to the normative layer
    changes the digest, so the cold read is repeated for the new digest
-   (`coldread-stale` otherwise).
+   (`coldread-stale` otherwise). Each finding carries a severity (high,
+   medium or low). The loop ends after a round that reports no high or medium
+   finding, and at the latest after the third round; findings left after the third round stay
+   in `review/coldread.md` for the approver. After the round that ends the
+   loop the normative layer stays as read; any later change to it makes the
+   cold read stale (`coldread-stale` blocks the final lint) and needs one more
+   read, a delta read being enough, before `propose`. That read only restores a current digest: it is not a loop round and does not count toward the three. From the second round the main agent
+   briefs the cold-reader with the previous `review/coldread.md` and the diff
+   of the normative layer since the previous read (`spec.md`, `testplan.yaml`,
+   and the commands at `commands_ref` when `commands_ref` changed): a delta
+   read, which the cold-reader records in the body of `review/coldread.md`.
+   The cold-reader still runs `spec-gate digest` first. After each cold read the main
+   agent keeps a copy of the normative files the digest covers, outside the
+   spec directory; for the next read it hands over a mechanical unified diff of
+   that copy against the current files, with no commentary added, and the
+   briefing names the round number. Without such a copy the next read is a
+   full read. The previous cold read and that diff are not author context, so
+   a delta read can still say `independent: true`; author notes in the briefing
+   make it `false`.
 5. Run `spec-gate lint <spec-dir> --final --repo <repo> --default-ref <default-ref>`
    until it reports no error. This final lint comes before `propose`.
 

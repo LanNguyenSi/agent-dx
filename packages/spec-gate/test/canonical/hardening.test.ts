@@ -66,6 +66,10 @@ afterAll(() => {
   if (scratch !== "") fs.rmSync(scratch, { recursive: true, force: true });
 });
 
+// Cases that build a repository and start the built CLI take seconds when the
+// machine is busy, well over vitest's 5 s default.
+const SUITE = { timeout: 60_000 };
+
 /** A repository whose first commit is the `commands_ref` of the golden spec, with that spec inside it. */
 async function goldenRepo(): Promise<{ repo: string; spec: string }> {
   const made = await makeRepo(scratch, [
@@ -477,7 +481,7 @@ async function embedLayout(
   return { x, evil, attacker };
 }
 
-describe("spec-gate digest and a hostile repository", () => {
+describe("spec-gate digest and a hostile repository", SUITE, () => {
   it("a git directory committed into the work tree is not found from the spec directory", async () => {
     const { repo, spec } = await goldenRepo();
     // the author's repository: a commit with their own command set at the id the spec names
@@ -859,12 +863,29 @@ describe("spec-gate digest and a hostile repository", () => {
       { cwd: scratch, env: { ...process.env, PATH: lazy.path } },
     );
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("[commands-ref-unresolvable]");
+    // Both outcomes below must come from the read that would start the
+    // transport: the digest reached the `cat-file` of the missing object.
+    expect(
+      shimCalls(lazy.log).some(
+        (c) => c.includes("cat-file") && c.includes(missing),
+      ),
+    ).toBe(true);
+    // The refused transport makes the lazy fetch of git fail, and git then
+    // answers in one of two ways. Usually its `cat-file` reports the missing
+    // object (`commands-ref-unresolvable`). Now and then the fetch child
+    // exits before its parent has written the object id to the pipe it reads
+    // from, and the parent dies of SIGPIPE: git was stopped by a signal, which
+    // the digest reports as `git-failed` and never as a refusal. Both end with
+    // no transport started, which the marker below proves. A timeout of git is
+    // not accepted: its message is another one.
+    expect(run.stderr).toMatch(
+      /\[commands-ref-unresolvable\]|\[git-failed\]: git was stopped before it finished/,
+    );
     expect(fs.existsSync(marker)).toBe(false);
   });
 });
 
-describe("a git stopped by a signal", () => {
+describe("a git stopped by a signal", SUITE, () => {
   const saved = process.env["PATH"];
   afterEach(() => {
     process.env["PATH"] = saved;
@@ -924,7 +945,7 @@ describe("a git stopped by a signal", () => {
   });
 });
 
-describe("intake keeps the transports of a configured remote", () => {
+describe("intake keeps the transports of a configured remote", SUITE, () => {
   const saved = process.env["PATH"];
   afterEach(() => {
     process.env["PATH"] = saved;

@@ -60,6 +60,7 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `unknown-argument` | the command line held an argument or option the verb does not know, including a `<spec-dir>` that starts with `-` (a value so given is named in the refusal only as such: it is not repeated) |
 | `token-missing` | `--github-repo` was given and `GITHUB_TOKEN` is absent or empty |
 | `host-input-invalid` | `--github-repo` or `--api-url` is not accepted by the host adapter (a name that is not `<owner>/<name>`, an API root that is not `https:` or a loopback `http:`); `--api-url` without `--github-repo` |
+| `ci-pairs-too-many` | `--github-repo` was given and the counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs (the refusal is made before the host is asked, and repeats nothing from the evidence) |
 | `start-invalid`, `head-invalid` | `--start` or `--head` is not a full commit id (40 or 64 lower-case hex digits) |
 | `spec-dir-invalid` | the spec directory is a symbolic link, not a directory, or a path that cannot be read from a commit |
 | the loader's codes | `bindings.yaml` exists and does not load, or a file under `evidence/` does not load (no row is judged from half-read evidence; `lint` names the findings) |
@@ -124,7 +125,7 @@ start commit to the head).
 | Kind | `proven` | `failed` | `unproven` | otherwise |
 |---|---|---|---|---|
 | `stays-green` | a counted `pass` at the start commit itself, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` | no counted envelope, the latest is a `skip`, or no `pass` at the start commit | |
-| `red-first` | the last counted `fail` is followed by a counted `pass` at a strict descendant of its commit, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` and a `pass` came before it (`latest-fail`, `latest-error`; checked first), or no `pass` follows the last `fail` and none sits at its commit (`no-green-after-red`) | no counted `fail` (green without red; an `error` or a `skip` is not red), nothing counted, a `skip` latest when a `pass` follows the last `fail` or sits at its commit (`latest-skip`), or the latest is a `pass` and the only `pass` beside the last `fail` is at the same commit (`red-and-green-at-one-commit`: a rerun is no red-then-green) | |
+| `red-first` | the last counted `fail` is followed by a counted `pass` at a strict descendant of its commit, and the latest counted envelope is a `pass` | the latest counted envelope is a `fail` or an `error` and a `pass` came before it (`latest-fail`, `latest-error`; checked first), or no `pass` follows the last `fail` and none sits at its commit (`no-green-after-red`) | no counted `fail` (green without red; an `error` or a `skip` is not red), nothing counted, a `skip` latest when a `pass` follows the last `fail` or sits at its commit (`latest-skip`), the latest is a `pass` and the only `pass` beside the last `fail` is at the same commit (`red-and-green-at-one-commit`: a rerun is no red-then-green), or the row would be `red-then-green` but its selector is bound to another non-static row (`shared-selector`) | |
 | `static` | the latest counted envelope is a `pass` with `exit: 0` | the latest is a `fail` or an `error` | nothing counted, the latest is a `skip`, or a `pass` with another exit | |
 | `measurement`, `manual`, `runtime` | | | | `not-decidable`, reason `kind-needs-review` |
 | `post-deploy` | | | | `pending-post-deploy` |
@@ -135,7 +136,7 @@ A row of the first three kinds without an evidence file is `unproven`
 `reason` codes are `pass-at-start-and-latest-pass`, `red-then-green`,
 `latest-pass-exit-zero`, `latest-fail`, `latest-error`, `latest-skip`,
 `no-pass-at-start`, `no-red`, `no-green-after-red`,
-`red-and-green-at-one-commit`, `pass-exit-not-zero`,
+`red-and-green-at-one-commit`, `shared-selector`, `pass-exit-not-zero`,
 `no-counted-evidence`, `no-evidence-file`, `unordered-evidence`,
 `kind-needs-review` and `post-deploy`.
 
@@ -170,9 +171,12 @@ report, whether a run named `ci_run` ran at `commit` in that repository
 (`ciRunStatus`, see "CI runs" in [approve.md](approve.md): `verified` only
 for a completed run of the repository at that commit, about which nothing
 is said as to how it ended). The pairs are asked at most four at a time, so
-a large evidence set never opens one host call per pair at once. The answer
-marks the row; it decides nothing: no answer, and no host failure, changes a
-row's `state` or the report's `ok` or the exit code.
+a large evidence set never opens one host call per pair at once. More than
+100 distinct pairs is refused as `ci-pairs-too-many` before the first host
+call, and nothing from the evidence is repeated in the refusal; duplicate
+envelopes of one pair count once, and without `--github-repo` there is no
+cap. The answer marks the row; it decides nothing: no answer, and no host
+failure, changes a row's `state` or the report's `ok` or the exit code.
 
 | The host's answer for a pair | The pair is marked | The row with such an envelope |
 |---|---|---|
@@ -192,7 +196,9 @@ rules as `approve-check`: no option takes the token; a refusal names the
 input that is wrong and never its value; before the report or an error line
 is returned, both are searched for the token and an output that holds it is
 withheld as a whole (`token-in-output`). A host that fails mid-check is not
-a refusal: its pairs are `host-failed` and the report is printed.
+a refusal: its pairs are `host-failed` and the report is printed. The only
+refusal about the pairs themselves is `ci-pairs-too-many`, made before the
+host is asked.
 
 ## Exit codes
 
@@ -208,6 +214,23 @@ a refusal: its pairs are `host-failed` and the report is printed.
   not whether a probe was run against it.
 - The red reason of a `red-first` row (`red_reason`, `fail_match`): the
   envelope holds no output.
+- Which test was red. A selector names a test or a test file, and a file
+  runs every test in it: a `fail` and a later `pass` of one selector say that
+  something in it was red and later green, not which test. So a `red-first`
+  row whose selector is bound to at least one other non-static row of the
+  plan (the same string in `bindings.yaml`, compared exactly, no path
+  normalisation) cannot be proven row by row: where it would be
+  `red-then-green` it is `unproven` with reason `shared-selector`, and `ok` is
+  false. The report names no partner; the rows that share are the ones whose
+  `bindings.yaml` selector is the same string. A `static` row has no selector
+  and never shares; a verdict other than `red-then-green` (a `failed` row, no
+  red) and a `stays-green` row (a whole-file pass does show each test green)
+  are judged as before. The check compares strings only: two spellings of one
+  file, a directory and a file inside it, and a single row on a file that holds
+  other tests are not detected and still prove `red-then-green`. Per-test
+  selectors are not supported: closure cannot tell the tests behind one
+  selector apart, so to prove such a row, bind it to a selector of its own that
+  no other row uses.
 - The squash rule (`evidenceSurvivesSquash`): it needs facts about the merge
   and the pull request's CI run that no host adapter reports yet. Until it
   does, an envelope at a commit the head does not hold, such as a commit of a

@@ -285,6 +285,24 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
   });
 });
 
+describe("source-lines in the roles", () => {
+  it("is a registered verb with a --json option", () => {
+    expect(program.verbs.has("source-lines")).toBe(true);
+    expect(program.options.get("source-lines")?.has("--json")).toBe(true);
+  });
+
+  it.each([
+    SKILL,
+    roleFile("discoverer"),
+    roleFile("translator"),
+    roleFile("cold-reader"),
+    ROLES_DOC,
+  ])("%s names spec-gate source-lines where it asks for line IDs", (rel) => {
+    const tokens = verbTokens(read(rel));
+    expect(tokens, rel).toContain("source-lines");
+  });
+});
+
 describe("the installed names of the roles", () => {
   const flat = (rel: string): string => read(rel).replace(/\s+/g, " ");
 
@@ -379,6 +397,89 @@ describe("the skill routes the pipeline", () => {
     );
   });
 
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+  it("the cold-read step ends after a round without high or medium findings, at most three rounds", () => {
+    const step = flat(stepText("6"));
+    expect(step).toContain(
+      "The loop ends after a round that reports no high or medium finding, and at the latest after the third round;",
+    );
+    expect(step).toContain(
+      "findings left after the third round stay in `review/coldread.md` for the approver.",
+    );
+    expect(flat(read(ROLES_DOC))).toContain(
+      "The loop ends after a round that reports no high or medium finding, and at the latest after the third round;",
+    );
+  });
+
+  it("from the second round the cold reader gets the previous cold read and the normative diff", () => {
+    const step = flat(stepText("6"));
+    expect(step).toContain(
+      "From the second round the main agent briefs the cold-reader with the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+    );
+    expect(step).toContain(
+      "The cold-reader still runs `spec-gate digest` first.",
+    );
+    expect(step).toContain("so a delta read can still say `independent: true`");
+    const doc = flat(read(ROLES_DOC));
+    expect(doc).toContain(
+      "From the second round the cold-reader gets the previous `review/coldread.md` and the diff of the normative layer since the previous read (a delta read), and still runs `spec-gate digest` first.",
+    );
+    const role = flat(read(roleFile("cold-reader")));
+    expect(role).toContain(
+      "From the second round the main agent gives you the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+    );
+    expect(role).toContain("You still run `spec-gate digest` first");
+  });
+
+  it("the delta diff comes from a kept copy and a later change needs one more read", () => {
+    const skill = flat(stepText("6"));
+    const doc = flat(read(ROLES_DOC));
+    const role = flat(read(roleFile("cold-reader")));
+    for (const text of [skill, doc]) {
+      expect(text).toContain(
+        "keeps a copy of the normative files the digest covers, outside the spec directory",
+      );
+      expect(text).toContain(
+        "a mechanical unified diff of that copy against the current files, with no commentary added",
+      );
+      expect(text).toContain(
+        "Without such a copy the next read is a full read.",
+      );
+      expect(text).toContain("the normative layer stays as read");
+      expect(text).toContain(
+        "makes the cold read stale (`coldread-stale` blocks the final lint) and needs one more read, a delta read being enough, before `propose`",
+      );
+      expect(text).toContain("the briefing names the round number");
+    }
+    expect(role).toContain("The briefing names the round number.");
+    expect(role).toContain(
+      "Findings left when the loop ends stay in `review/coldread.md` for the approver, and the normative layer stays as you read it: any later change makes this cold read stale and needs one more read.",
+    );
+    expect(role).toContain("The diff is mechanical, with no commentary;");
+    expect(role).toContain("at most three rounds");
+    expect(role).toContain(
+      "Give each finding a severity: `high`, `medium` or `low`.",
+    );
+  });
+
+  it("the cold-reader template records a full or a delta read and a severity per finding", () => {
+    const role = flat(read(roleFile("cold-reader")));
+    expect(role).toContain(
+      "Read: full | delta, round <n>, previous digest sha256:<64 lower-case hex digits>",
+    );
+    expect(role).toContain("`Read: full`");
+    expect(role).toContain(
+      "Read: delta, round <n>, previous digest sha256:<...>",
+    );
+    expect(role).toContain(
+      "Each finding starts with its severity: high, medium or low.",
+    );
+    expect(flat(read(ROLES_DOC))).toContain(
+      "`Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`",
+    );
+  });
+
   it("the cold-read step keeps the discovery record and drafts from the cold-reader", () => {
     expect(stepText("6")).toContain(
       "except `discovery.md` and `drafts/`, which are author context it never opens",
@@ -470,6 +571,17 @@ describe("each role owns exactly its files", () => {
       "A request line settles a choice only when it gives a different result under each option: an example that every option produces alike (a cut that truncating and rounding both give) settles nothing, and the choice stays a question.",
     ])
       expect(text).toContain(clause);
+  });
+
+  it("the translator and the skill say a red-first row needs a selector of its own", () => {
+    const translator = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(translator).toContain(
+      "Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`)",
+    );
+    const skill = split(read(SKILL)).body.replace(/\s+/g, " ");
+    expect(skill).toContain(
+      "Each `red-first` row needs a selector that no other non-static row uses (with the file-level selector pair, a test file of its own); otherwise `spec-gate closure` reports it as `unproven` (`shared-selector`).",
+    );
   });
 
   it("docs/roles.md mirrors the ask-or-default rule", () => {

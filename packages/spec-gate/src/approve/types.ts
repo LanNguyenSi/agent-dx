@@ -133,6 +133,7 @@ export const FAILURE_CODES = {
   "lint-failed": [4],
   "lint-errors": [4],
   "head-moved": [4],
+  "default-ref-moved": [4],
   "bindings-after-merge": [4],
   "approval-not-verifiable": [5],
   "approval-not-enforced": [6],

@@ -375,6 +375,19 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   );
   if (!templates.ok) refuse(templates.code, templates.message);
 
+  // How many non-static rows each selector is bound to. A selector bound to
+  // several rows (a test file) cannot show which test was red, so a
+  // red-first row on one is not proven row by row (see below). A static row
+  // has no selector, and a binding of a TP ID that is no plan row counts
+  // for nothing.
+  const selectorRows = new Map<string, number>();
+  for (const row of plan) {
+    const selector =
+      row.kind === "static" ? undefined : bindings[row.id]?.selector;
+    if (selector === undefined) continue;
+    selectorRows.set(selector, (selectorRows.get(selector) ?? 0) + 1);
+  }
+
   const rows: ClosureRow[] = [];
   const ci: CiTarget[] = [];
   plan.forEach((row: TestPlanRow, rowIndex) => {
@@ -408,6 +421,16 @@ function judge(specDir: string, request: ClosureRequest): Judged {
         exit: env.exit,
       }));
       verdict = judgeRow(row.kind, list, start, envelopes !== undefined);
+      // Only a red-then-green verdict claims a red that belongs to this row;
+      // every other verdict (a failure, no red, a rerun) stays as judged.
+      if (
+        row.kind === "red-first" &&
+        verdict.reason === "red-then-green" &&
+        commands.selector !== null &&
+        (selectorRows.get(commands.selector) ?? 0) > 1
+      ) {
+        verdict = { state: "unproven", reason: "shared-selector" };
+      }
     }
     const out: ClosureRow = {
       id: row.id,
@@ -496,6 +519,14 @@ async function askRun(
  */
 const CI_FAN_OUT = 4;
 
+/**
+ * The most distinct `(commit, ci_run)` pairs one run asks the host about.
+ * More is refused before the first host call: the evidence is data from
+ * the work branch, and a host call per pair is a cost the check does not
+ * let it set without bound.
+ */
+export const CI_PAIR_CAP = 100;
+
 async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
   // One distinct pair, asked at most once.
   const pairs: { key: string; commit: string; run: string }[] = [];
@@ -505,6 +536,14 @@ async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
     if (seen.has(key)) continue;
     seen.add(key);
     pairs.push({ key, commit: target.commit, run: target.run });
+  }
+  // Before any host call. The message names the cap only: nothing from the
+  // evidence (no run id, no commit, no count) is repeated.
+  if (pairs.length > CI_PAIR_CAP) {
+    refuse(
+      "ci-pairs-too-many",
+      `the counted ci evidence names more than ${CI_PAIR_CAP} distinct (commit, ci_run) pairs; the host is asked about at most that many, so nothing was asked. Run without --github-repo, or remove evidence that is not needed`,
+    );
   }
   // At most CI_FAN_OUT pairs are asked at a time, so a large evidence set
   // never opens a host call per pair at once.

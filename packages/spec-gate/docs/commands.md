@@ -41,6 +41,30 @@ over to the new spec ID once the command set it needs has merged: a fresh
 only the `id`, `base_commit` and `commands_ref` lines changed (see
 [formats.md](formats.md#carrying-a-greenfield-spec-over)).
 
+## source-lines
+
+`spec-gate source-lines <spec-dir> [--json]` lists the units of
+`source/ticket.md` read-only and offline, so a role can quote the source line
+IDs of the ledger without counting lines. Per unit it gives the ID, the
+position (the number in the ID, which is not a line of the file), the line of
+`source/ticket.md` (for a code unit the opening fence; an image shares the
+line of its text), the kind and the normalised text. Text mode prints one
+row per unit with the five values separated by tabs; the text comes from an
+untrusted ticket, so every control character (C0, DEL, C1), format character
+(bidi controls, zero-width characters, tags) and line or paragraph separator
+in it is printed as `\u{XX}`, and a backslash is left as it is. With
+`--json` it prints one JSON line (`spec-gate-source-lines/1`, `gate_version`
+last) of `{ "id", "position", "line", "kind", "text" }` entries, in which the
+same characters are `\uXXXX` escapes and the text round-trips exactly. The
+ticket is split again and its IDs and kinds must equal `lines` of
+`source/meta.json` in order. It exits 0 for a listing and 2 for a usage error
+or a refusal, with one stderr line and nothing on stdout: no `source/meta.json`
+or one that does not load, no `source/ticket.md` (a spec taken with
+`--no-raw` keeps no text), a spec directory or a file that is a link, a file that is not a regular
+file, or a ticket whose line IDs or kinds differ from `source/meta.json`. An edit that keeps the IDs and kinds is not detected: the listing then shows the lines of the file as it is now. The messages name relative paths only.
+The code lives in `src/state/`; the IDs are described in
+[formats.md](formats.md).
+
 ## triage
 
 `spec-gate triage <spec-dir>` derives the triage class from
@@ -82,7 +106,7 @@ files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too).
 Only then does it run the final lint with those git inputs (resolved as for
 `lint`) and, when it is clean, set the frontmatter `status` to `proposed` and
 create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
-lint has findings and 2 on any refusal. 
+lint has findings and 2 on any refusal.
 
 `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
@@ -125,14 +149,14 @@ conventions and the token rule are described in
 `spec-gate questions <spec-dir>` prints one JSON line
 (`spec-gate-questions/1`) with a spec's unanswered questions in numeric ID
 order and their counts, exiting 0 with none unanswered and 1 with at least one
-listed. 
+listed.
 
 `spec-gate answer <spec-dir> <question-id> (--answer <text> [--option
 <label>] | --accept-recommended) --channel <file|chat|comment> --author <login>
 [--comment-url <url>]` appends one answer to a draft spec's `questions.json`,
 with the time taken from the clock and the channel, author and optional
 comment URL recorded as provenance; it exits 0 when written and 2 on any
-refusal. 
+refusal.
 
 `spec-gate status <spec-dir>` prints one offline JSON line
 (`spec-gate-status/1`) with the spec's status, triage class stored and derived,
@@ -177,7 +201,9 @@ match the row's command and binding. It exits 0 when no row is `failed` or
 that is not the merged spec commit or a descendant of it, or not an ancestor of
 (or equal to) the `--default-ref` commit, a head that is not the start or a
 descendant of it, a merged spec that is not proposed, a command set that cannot
-be read, an evidence or bindings file that does not load). It is
+be read, an evidence or bindings file that does not load, or, with `--github-repo`,
+more than 100 distinct `(commit, ci_run)` pairs among the counted `producer:
+ci` envelopes: `ci-pairs-too-many`). It is
 read-only, and offline unless `--github-repo <owner/name>` asks for the host:
 with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
@@ -219,9 +245,11 @@ given (then it replaces it), refuses a link and a path outside the target
 directory, and inspects every file of every requested harness before it writes
 the first, so a refusal known from the tree (exit 2) leaves the tree as it was.
 A directory replaced by a link after its last check is followed and the write
-can land outside the target; `init` then reports `write_failed` for that file
-when the link is still in place at its check after the write (see
-[init.md](init.md)). It prints one JSON report line
+can land outside the target; after each write `init` checks the real location
+of the file and reads it back, and reports `write_failed` for that file when it
+lies outside, cannot be read back, is not the file whose identity was taken or
+holds other bytes than planned; the checks are by path and do not cover every
+swap (see [init.md](init.md), which states what stays unnoticed). It prints one JSON report line
 (`spec-gate-init/1`) with the status of each file. Re-run it after an update of
 the package. It is described in [init.md](init.md); the code lives in
 `src/init/`.
@@ -255,4 +283,3 @@ table and the revision each step reads each input at are described in
 ## Approval (the check behind approve-check)
 
 Whether a proposed spec counts as approved is derived by `checkApproval` in `src/approve/` from the facts a host adapter (`src/host/`) supplies and from git; `spec-gate approve-check` runs it for a pull request on GitHub. After the merge, `spec-gate approve-check --merged` checks from the tip of the default branch whether what the merged pull request left there is the spec that was approved; an approval counts there only when the host's record of the target branch shows that the pull request already brought the spec when the review was submitted, so the token must be able to read that record (the permission that reads the commits of the branch), and only when the events of the pull request show no change of its target at or after the review, so the token must also be able to read those events (covered by the permission for pull requests). The conditions, the report and the limits are described in [approve.md](approve.md).
-
