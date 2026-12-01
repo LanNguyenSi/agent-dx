@@ -95,15 +95,21 @@ For each file, below the target directory:
   stay, and the message lists them. A directory that is replaced by a link after
   its last check is followed, because `node:fs` has no open relative to a
   directory: the write can land outside the target directory. After each write
-  `init` resolves the real location of the file, and a file that lies outside
-  the target ends the run with `write_failed` for that file (its relative path
-  and the files already written are named). The check is made by path after
-  the write: a directory that is swapped back before it is not noticed, and the
-  run can then report `written` for a file that also landed outside. The file outside the target may exist by then: the check comes after
-  the write, and an existing file of the same name outside is replaced under
-  `--force`. A directory that `init` creates in that window is checked after it
-  is created, so a link that leads outside ends the run with a refusal, but the
-  directory it created outside stays. The content and the file names are fixed
+  `init` resolves the real location of the file and reads the file back at its
+  path, without following a link at its name; the bytes must be the planned
+  ones. A file that lies outside the target, that cannot be read back (it is
+  gone, a link, not a regular file, unreadable) or that holds other bytes ends
+  the run with `write_failed` for that file (its relative path and the files
+  already written are named). Both checks are made by path after the write, so
+  they show what is at the path now and not where the write went: a directory
+  that is swapped back before them, with the planned bytes put at the path
+  inside by the same party, is not noticed, and the run can then report
+  `written` for a file that also landed outside. The file outside the target
+  may exist by then: the checks come after the write, and an existing file of
+  the same name outside is replaced under `--force`. A directory that `init`
+  creates in that window is checked after it is created, so a link that leads
+  outside ends the run with a refusal, but the directory it created outside
+  stays. The content and the file names are fixed
   by the package.
 - A hard link at a target path is not detected. Without `--force` the file is
   `conflicted` when its bytes differ. With `--force` the name is replaced by a

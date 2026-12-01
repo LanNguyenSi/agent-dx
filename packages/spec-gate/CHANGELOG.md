@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `init` reads every file back after writing it: besides its real location, the file at its path inside the target must be a regular file reached without a link at its name and hold exactly the planned bytes. A write that was led outside the target by a directory replaced by a link, and a directory swapped back before the check, now ends with `write_failed` for that file (relative path only, files already written listed) where it could be reported as `written`. Upgrade note: a run that reports `written` after this change has also passed the read-back; a rare `write_failed` on a busy tree means another process changed the file between the write and the read-back, so re-run `init`. A directory that is a link only while the file is written, with the planned bytes put at the path inside by the same party, stays unnoticed (see `docs/init.md`).
+
 ## [0.1.1] - 2026-12-01
 
 ### Docs

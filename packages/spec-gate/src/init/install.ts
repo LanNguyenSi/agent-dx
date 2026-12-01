@@ -15,11 +15,18 @@
  * - Two limits remain. The writes go through paths and `node:fs` has no
  *   directory-descriptor-relative open, so a directory replaced by a link
  *   after its last check is followed and the write can land outside the
- *   target. After each write the real location of the file is checked, and a
- *   file that lies outside the target ends the run with `write_failed` (the
- *   file outside may exist by then). A hard link at a target path is not
- *   detected either: without `force` the file is `conflicted`, with `force`
- *   the name is replaced by a rename and the other name keeps the old content.
+ *   target. After each write the real location of the file is checked and
+ *   the file is read back at its path (its own name is never followed as a
+ *   link); it must hold the planned bytes. A file that lies outside the
+ *   target, that cannot be read back or that differs ends the run with
+ *   `write_failed` (the file outside may exist by then). Both checks are made
+ *   by path, so they show what is at the path now and not where the write
+ *   went: a directory that is a link while the file is written and a plain
+ *   directory afterwards, with the planned bytes put at the path inside by
+ *   the same party, is not noticed, and the run reports `written` for a file
+ *   that also landed outside. A hard link at a target path is not detected
+ *   either: without `force` the file is `conflicted`, with `force` the name
+ *   is replaced by a rename and the other name keeps the old content.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -335,6 +342,37 @@ function assertWrittenInside(
 }
 
 /**
+ * After a write: the file at its path inside the target is read back, without
+ * following a link, and must hold exactly the planned bytes. A write that was
+ * led elsewhere by a swapped directory leaves nothing or other bytes here.
+ * Whatever fails, the run says `write_failed` for the relative path only.
+ */
+function assertReadBack(
+  dir: string,
+  name: string,
+  shown: string,
+  expected: string,
+  noFollow: number,
+): void {
+  let actual: Buffer | undefined;
+  try {
+    actual = readRegular(path.join(dir, name), shown, noFollow);
+  } catch (err) {
+    const why = err instanceof InitError ? err.code : errnoOf(err);
+    throw new InitError(
+      "write_failed",
+      `${shown}: it cannot be read back after the write (${why})`,
+    );
+  }
+  if (actual === undefined || !actual.equals(Buffer.from(expected, "utf8"))) {
+    throw new InitError(
+      "write_failed",
+      `${shown}: its content after the write is not the planned content`,
+    );
+  }
+}
+
+/**
  * Test seams: they run in the gaps of one file's inspection and write. The
  * base no-unused-vars rule reads the names in a signature as variables.
  */
@@ -348,6 +386,9 @@ export interface InstallHooks {
   /** After the directories exist, right before the file is written. */
   // eslint-disable-next-line no-unused-vars
   afterEnsureDirs?: (file: PlannedFile) => void;
+  /** After the file is written, before the checks that follow the write. */
+  // eslint-disable-next-line no-unused-vars
+  afterWrite?: (file: PlannedFile) => void;
 }
 
 /**
@@ -389,7 +430,9 @@ export function installFiles(
       if (!written.ok) {
         throw new InitError("write_failed", `${shown}: ${written.message}`);
       }
+      hooks.afterWrite?.(file);
       assertWrittenInside(root, dir, name, shown);
+      assertReadBack(dir, name, shown, file.content, noFollow);
       done("written");
     } catch (err) {
       if (err instanceof InitError && results.length > 0) {
