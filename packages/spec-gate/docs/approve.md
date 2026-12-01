@@ -811,7 +811,9 @@ update is E.
 The chain is compared over the updates the answer is read from and over no
 other: from the newest of E and the update after R down to the oldest of E
 and the update before R, and when several updates are E, from the newest of
-them and down to the oldest of them. One update missing anywhere in that
+them and down to the oldest of them, so two updates of a merge kind that
+name the merge commit and are not one chain (one merge recorded twice) leave
+no approval with a known order. One update missing anywhere in that
 span leaves two entries whose ends do not meet, at the review or away from
 it. A break above the newest of these updates or below the oldest is not
 read: what is missing there is newer than every update the answer is read
@@ -1368,7 +1370,8 @@ Both cut the record at its old end only: the entries are the newest ones, in
 order and with none left out, and the approval check never takes the oldest
 entry it gets for the beginning of the branch. A review older than every
 entry that was read is `review-order-unknown`, and a review the entries reach
-is judged as with the whole record. A request that fails, on whichever page,
+is judged as with the whole record, as long as the entries also hold the
+update of the merge. A request that fails, on whichever page,
 and a next link that fails its checks are still errors.
 
 The newest end is not the adapter's to judge. A list the host has not
@@ -1672,7 +1675,9 @@ Named here instead of closed:
   review older than the entries that were read does not count. Whether the
   host sends a next link with a full last page is not measured either: if it
   does not, the list ends there, and a review older than that page does not
-  count. A host that keeps no record of the updates of a branch has an
+  count. An approval submitted after the merge also stops counting once the
+  update of the merge is older than the entries that were read. A host that
+  keeps no record of the updates of a branch has an
   adapter that can only throw, and no pull request is approved there after
   the merge.
 - A review submitted after the merge waits for the next update of the target
@@ -1703,7 +1708,6 @@ Named here instead of closed:
   queue that merges a group at once may, only the last of them is the
   `after` of an update. For the others the record holds no update of the
   merge, and no approval counts after the merge (`review-order-unknown`).
-  How GitHub records the merge of such a group is not measured.
 - The list of reviews is the host's word, in both modes. The adapter reads
   every page, and nothing the host returns says that the list is whole: the
   pull request carries no count of its reviews, and no entry of the list

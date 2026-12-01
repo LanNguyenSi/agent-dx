@@ -304,7 +304,7 @@ describe("targetAt", () => {
     expect(pointedAt(record, at("10:45:00"))).toEqual(not("no-newer-update"));
   });
 
-  it("a gap below the time does not matter: only the update that follows the time is compared", () => {
+  it("a gap below the update before the time does not matter: no entry below the oldest of the three is compared", () => {
     const record = [
       update(C, D, "10:40:00", "pr_merge"),
       update(B, C, "10:20:00"),
