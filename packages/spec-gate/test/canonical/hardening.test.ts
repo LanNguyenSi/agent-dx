@@ -863,6 +863,13 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       { cwd: scratch, env: { ...process.env, PATH: lazy.path } },
     );
     expect(run.code).toBe(1);
+    // Both outcomes below must come from the read that would start the
+    // transport: the digest reached the `cat-file` of the missing object.
+    expect(
+      shimCalls(lazy.log).some(
+        (c) => c.includes("cat-file") && c.includes(missing),
+      ),
+    ).toBe(true);
     // The refused transport makes the lazy fetch of git fail, and git then
     // answers in one of two ways. Usually its `cat-file` reports the missing
     // object (`commands-ref-unresolvable`). Now and then the fetch child
