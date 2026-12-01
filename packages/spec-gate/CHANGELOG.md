@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `closure --github-repo` refuses, as `ci-pairs-too-many` (exit 2), a run whose counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs, before the first host call; the message names the cap and repeats nothing from the evidence. Upgrade note: a closure run with `--github-repo` over more than 100 distinct pairs now refuses instead of asking the host for each; duplicates of one pair count once, and a run without `--github-repo` is unchanged.
 - The cold read is now a bounded loop: findings carry a severity, the loop ends after a round with no high or medium finding and at the latest after the third round, and findings left stay in `review/coldread.md` for the approver. From the second round the cold-reader gets the previous cold read and the diff of the normative layer (a delta read) and records the read in a body line (`Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`); the file format, the lint and the approval check are unchanged. Upgrade note: no action is needed; the read line and the severities are conventions of the role file, which `spec-gate init` refreshes.
 
 ## [0.1.1] - 2026-12-01
