@@ -60,6 +60,7 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `unknown-argument` | the command line held an argument or option the verb does not know, including a `<spec-dir>` that starts with `-` (a value so given is named in the refusal only as such: it is not repeated) |
 | `token-missing` | `--github-repo` was given and `GITHUB_TOKEN` is absent or empty |
 | `host-input-invalid` | `--github-repo` or `--api-url` is not accepted by the host adapter (a name that is not `<owner>/<name>`, an API root that is not `https:` or a loopback `http:`); `--api-url` without `--github-repo` |
+| `ci-pairs-too-many` | `--github-repo` was given and the counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs (the refusal is made before the host is asked, and repeats nothing from the evidence) |
 | `start-invalid`, `head-invalid` | `--start` or `--head` is not a full commit id (40 or 64 lower-case hex digits) |
 | `spec-dir-invalid` | the spec directory is a symbolic link, not a directory, or a path that cannot be read from a commit |
 | the loader's codes | `bindings.yaml` exists and does not load, or a file under `evidence/` does not load (no row is judged from half-read evidence; `lint` names the findings) |
@@ -170,7 +171,11 @@ report, whether a run named `ci_run` ran at `commit` in that repository
 (`ciRunStatus`, see "CI runs" in [approve.md](approve.md): `verified` only
 for a completed run of the repository at that commit, about which nothing
 is said as to how it ended). The pairs are asked at most four at a time, so
-a large evidence set never opens one host call per pair at once. The answer
+a large evidence set never opens one host call per pair at once. More than
+100 distinct pairs is refused as `ci-pairs-too-many` before the first host
+call, and nothing from the evidence is repeated in the refusal; duplicate
+envelopes of one pair count once, and without `--github-repo` there is no
+cap. The answer
 marks the row; it decides nothing: no answer, and no host failure, changes a
 row's `state` or the report's `ok` or the exit code.
 
@@ -192,7 +197,7 @@ rules as `approve-check`: no option takes the token; a refusal names the
 input that is wrong and never its value; before the report or an error line
 is returned, both are searched for the token and an output that holds it is
 withheld as a whole (`token-in-output`). A host that fails mid-check is not
-a refusal: its pairs are `host-failed` and the report is printed.
+a refusal (the number of pairs is the one host-related refusal): its pairs are `host-failed` and the report is printed.
 
 ## Exit codes
 

@@ -496,6 +496,14 @@ async function askRun(
  */
 const CI_FAN_OUT = 4;
 
+/**
+ * The most distinct `(commit, ci_run)` pairs one run asks the host about.
+ * More is refused before the first host call: the evidence is data from
+ * the work branch, and a host call per pair is a cost the check does not
+ * let it set without bound.
+ */
+export const CI_PAIR_CAP = 100;
+
 async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
   // One distinct pair, asked at most once.
   const pairs: { key: string; commit: string; run: string }[] = [];
@@ -505,6 +513,14 @@ async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
     if (seen.has(key)) continue;
     seen.add(key);
     pairs.push({ key, commit: target.commit, run: target.run });
+  }
+  // Before any host call. The message names the cap only: nothing from the
+  // evidence (no run id, no commit, no count) is repeated.
+  if (pairs.length > CI_PAIR_CAP) {
+    refuse(
+      "ci-pairs-too-many",
+      `the counted ci evidence names more than ${CI_PAIR_CAP} distinct (commit, ci_run) pairs; the host is asked about at most that many, so nothing was asked. Run without --github-repo, or remove evidence that is not needed`,
+    );
   }
   // At most CI_FAN_OUT pairs are asked at a time, so a large evidence set
   // never opens a host call per pair at once.

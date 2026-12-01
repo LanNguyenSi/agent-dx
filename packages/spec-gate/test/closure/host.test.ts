@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NO_PULL_REQUEST } from "../../src/cli-host.js";
-import { runClosure } from "../../src/closure/index.js";
+import { CI_PAIR_CAP, runClosure } from "../../src/closure/index.js";
 import {
   CI_RUN_STATES,
   type GitHubHostOptions,
@@ -713,6 +713,66 @@ describe(
       );
       expect(peak).toBe(4);
       expect(JSON.stringify(report)).toContain('"ci_status":"host-failed"');
+    });
+  },
+);
+
+describe(
+  "closure with --github-repo: the number of distinct pairs is capped",
+  { timeout: 120_000 },
+  () => {
+    const distinct = (spec: string, n: number): EnvelopeFields[] =>
+      Array.from({ length: n }, (_, i) => ci(spec, String(5000 + i)));
+
+    it("exactly the cap: the report is printed and every pair is asked once", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", distinct(s.spec, CI_PAIR_CAP));
+      const made = fakeHost();
+      const report = await reportWithHost(s, made.host);
+      expect(made.calls).toHaveLength(CI_PAIR_CAP);
+      expect(new Set(made.calls.map(([, run]) => run)).size).toBe(CI_PAIR_CAP);
+      expect(rowOf(report, "TP-2").ci_status).toBe("verified");
+    });
+
+    it("one above the cap: refused before any host call, nothing from the evidence repeated", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", distinct(s.spec, CI_PAIR_CAP + 1));
+      const made = fakeHost();
+      const run = await closureWithHost(s, made.host);
+      expect(run.result.ok).toBe(false);
+      if (run.result.ok) return;
+      expect(run.result.code).toBe("ci-pairs-too-many");
+      expect(run.result.message).toContain(String(CI_PAIR_CAP));
+      expect(run.result.message).not.toContain(s.spec);
+      expect(run.result.message).not.toMatch(/\b5\d{3}\b/);
+      expect(made.calls).toHaveLength(0);
+    });
+
+    it("many envelopes but at most the cap distinct pairs: no refusal", async () => {
+      const s = await scenario();
+      const envelopes = [
+        ...distinct(s.spec, CI_PAIR_CAP),
+        ...distinct(s.spec, CI_PAIR_CAP),
+      ];
+      writeEvidence(s.repo, "TP-2", envelopes);
+      const made = fakeHost();
+      const report = await reportWithHost(s, made.host);
+      expect(made.calls).toHaveLength(CI_PAIR_CAP);
+      expect(rowOf(report, "TP-2").ci_status).toBe("verified");
+    });
+
+    it("without --github-repo the same evidence above the cap gives the offline report", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", distinct(s.spec, CI_PAIR_CAP + 1));
+      const run = await runClosure(s.repo.spec, {
+        repo: s.repo.dir,
+        defaultRef: REMOTE_MAIN,
+        start: s.spec,
+      });
+      expect(run.ok).toBe(true);
+      if (!run.ok) return;
+      expect(rowOf(run.report, "TP-2").ci_unverified).toBe(true);
+      expect(run.report.host).toBeUndefined();
     });
   },
 );

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `closure --github-repo` refuses, as `ci-pairs-too-many` (exit 2), a run whose counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs, before the first host call; the message names the cap and repeats nothing from the evidence. Upgrade note: a closure run with `--github-repo` over more than 100 distinct pairs now refuses instead of asking the host for each; duplicates of one pair count once, and a run without `--github-repo` is unchanged.
+
 ## [0.1.1] - 2026-12-01
 
 ### Docs
