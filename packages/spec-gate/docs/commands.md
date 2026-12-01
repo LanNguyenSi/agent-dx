@@ -177,7 +177,9 @@ match the row's command and binding. It exits 0 when no row is `failed` or
 that is not the merged spec commit or a descendant of it, or not an ancestor of
 (or equal to) the `--default-ref` commit, a head that is not the start or a
 descendant of it, a merged spec that is not proposed, a command set that cannot
-be read, an evidence or bindings file that does not load). It is
+be read, an evidence or bindings file that does not load, or, with `--github-repo`,
+more than 100 distinct `(commit, ci_run)` pairs among the counted `producer:
+ci` envelopes: `ci-pairs-too-many`). It is
 read-only, and offline unless `--github-repo <owner/name>` asks for the host:
 with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
