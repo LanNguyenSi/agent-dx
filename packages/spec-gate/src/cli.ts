@@ -817,7 +817,8 @@ program
     "install the spec-gate skill and its three role files for Claude Code, Codex and opencode, " +
       "and print one JSON report line (spec-gate-init/1); writes only new or unedited files, " +
       "refuses a link and a path outside the target directory (a directory replaced by a link after its last check is followed; " +
-      "the run then ends with write_failed for that file when the link is still in place at its check); exits 0 when done, 1 when a file differs " +
+      "each file is checked after its write for its real location and read back, and the run ends with write_failed for a file that lies outside, " +
+      "cannot be read back or holds other bytes than planned; both checks are by path after the write, docs/init.md states what stays unnoticed); exits 0 when done, 1 when a file differs " +
       "and --force was not given, 2 on a usage error or refusal",
   )
   .option(

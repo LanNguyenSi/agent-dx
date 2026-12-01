@@ -853,6 +853,520 @@ describe("a directory swapped for a link after the last check", () => {
   });
 });
 
+describe("the file is read back after the write", () => {
+  const agents = ".claude/agents";
+  const role = `${agents}/spec-gate-discoverer.md`;
+  const roleName = "spec-gate-discoverer.md";
+
+  /** Runs `act` once, right after the role file is written. */
+  // eslint-disable-next-line no-unused-vars
+  function afterWriteOf(act: (planned: string) => void) {
+    let done = false;
+    return {
+      afterWrite: (file: { segments: string[]; content: string }) => {
+        if (done || file.segments.join("/") !== role) return;
+        done = true;
+        act(file.content);
+      },
+    };
+  }
+
+  /**
+   * Swaps `.claude/agents` for a link to `outside` once its directories exist
+   * (the original directory is set `aside`), and returns the way back.
+   */
+  function linkedForTheWrite(dir: string, outside: string, aside: string) {
+    let done = false;
+    return {
+      hooks: {
+        afterEnsureDirs: (file: { segments: string[] }) => {
+          if (done || file.segments.join("/") !== role) return;
+          done = true;
+          fs.renameSync(path.join(dir, agents), aside);
+          fs.symlinkSync(outside, path.join(dir, agents));
+        },
+      },
+      /** The original directory is back in place. */
+      restore: () => {
+        fs.rmSync(path.join(dir, agents));
+        fs.renameSync(aside, path.join(dir, agents));
+      },
+      /** A new plain directory takes the place of the link. */
+      fresh: () => {
+        fs.rmSync(path.join(dir, agents));
+        fs.mkdirSync(path.join(dir, agents));
+      },
+    };
+  }
+
+  function expectRelativeOnly(message: string, ...absolute: string[]): void {
+    expect(message).toContain(role);
+    for (const a of absolute) expect(message).not.toContain(a);
+  }
+
+  it("create: a directory that is a link for the write and a new directory again with other bytes at the path ends write_failed, not written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const hooks = {
+      ...swap.hooks,
+      ...afterWriteOf(() => {
+        swap.fresh();
+        fs.writeFileSync(path.join(dir, role), "planted");
+      }),
+    };
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir, outside, aside);
+    expect(result.message).toContain(
+      "already written: .claude/skills/spec-gate/SKILL.md",
+    );
+    expect(result.message).toContain("not the planned content");
+    // the write went outside: the location check alone passes after the swap back
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+    expect(fs.readFileSync(path.join(dir, role), "utf8")).toBe("planted");
+  });
+
+  it("create: the same swap with nothing at the path afterwards is write_failed too", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const hooks = {
+      ...swap.hooks,
+      ...afterWriteOf(() => swap.fresh()),
+    };
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir, outside, aside);
+    expect(result.message).toContain("already written");
+  });
+
+  it("--force: a directory that is a link for the write and the original again over a different file inside ends write_failed, because the inside bytes are not the planned ones", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    fs.mkdirSync(path.join(dir, agents), { recursive: true });
+    fs.writeFileSync(path.join(dir, role), "mine");
+    fs.writeFileSync(path.join(outside, roleName), "theirs");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const hooks = {
+      ...swap.hooks,
+      ...afterWriteOf(() => swap.restore()),
+    };
+    const result = refused(runInit({ targetDir: dir, force: true, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir, outside, aside);
+    expect(result.message).toContain("not the planned content");
+    expect(fs.readFileSync(path.join(dir, role), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(outside, roleName), "utf8")).not.toBe(
+      "theirs",
+    );
+  });
+
+  it("a link planted at the file is write_failed for that file, not path_is_a_symlink", () => {
+    const dir = scratch();
+    let planned = "";
+    const hooks = afterWriteOf((content) => {
+      planned = content;
+      // a link to a file inside, holding the planned bytes: the location check passes
+      const twin = path.join(dir, "twin.md");
+      fs.writeFileSync(twin, content);
+      fs.rmSync(path.join(dir, role));
+      fs.symlinkSync(twin, path.join(dir, role));
+    });
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(planned).not.toBe("");
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("cannot be read back");
+    expect(result.message).toContain("path_is_a_symlink");
+    expect(result.message).toContain("already written");
+  });
+
+  it("a directory put in place of the file is write_failed", () => {
+    const dir = scratch();
+    const hooks = afterWriteOf(() => {
+      fs.rmSync(path.join(dir, role));
+      fs.mkdirSync(path.join(dir, role));
+    });
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("path_not_a_regular_file");
+  });
+
+  it("a file that is gone at the read-back is write_failed", () => {
+    const dir = scratch();
+    const hooks = afterWriteOf(() => fs.rmSync(path.join(dir, role)));
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+  });
+
+  it("other bytes of another length are write_failed", () => {
+    const dir = scratch();
+    const hooks = afterWriteOf((content) =>
+      fs.writeFileSync(path.join(dir, role), `${content}more`),
+    );
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+    expect(result.message).toContain("already written");
+  });
+
+  it("other bytes of the same length are write_failed", () => {
+    const dir = scratch();
+    const hooks = afterWriteOf((content) => {
+      const bytes = Buffer.from(content, "utf8");
+      bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1;
+      fs.writeFileSync(path.join(dir, role), bytes);
+    });
+    const result = refused(runInit({ targetDir: dir, hooks }));
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+  });
+
+  it("a read that fails (spy on the open) is write_failed with the relative path only", () => {
+    const dir = scratch();
+    let armed = false;
+    const realOpen = fs.openSync;
+    const spy = vi.spyOn(fs, "openSync").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (armed && String(p).endsWith(roleName)) {
+        const err = new Error(`denied ${String(p)}`) as NodeJS.ErrnoException;
+        err.code = "EACCES";
+        throw err;
+      }
+      return Reflect.apply(realOpen, fs, [p, ...rest]) as number;
+    }) as typeof fs.openSync);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf(() => {
+            armed = true;
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("path_not_readable");
+    expect(result.message).not.toContain("denied");
+  });
+
+  /**
+   * Runs `act` once, right after the location check has looked at the role
+   * file (its `lstat`), before the read-back opens it. `arm` starts it.
+   */
+  function afterLocationCheck(act: () => void) {
+    let armed = false;
+    const realLstat = fs.lstatSync;
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const result = Reflect.apply(realLstat, fs, [p, ...rest]) as fs.Stats;
+      if (armed && String(p).endsWith(roleName)) {
+        armed = false;
+        act();
+      }
+      return result;
+    }) as typeof fs.lstatSync);
+    return {
+      arm: () => {
+        armed = true;
+      },
+      restore: () => spy.mockRestore(),
+    };
+  }
+
+  it("a link again after the identity is taken (link for the write, plain directory with other bytes at the check) ends write_failed", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const plain = path.join(scratch(), "plain");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const gap = afterLocationCheck(() => {
+      fs.renameSync(path.join(dir, agents), plain);
+      fs.symlinkSync(outside, path.join(dir, agents));
+    });
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: {
+            ...swap.hooks,
+            ...afterWriteOf(() => {
+              swap.fresh();
+              fs.writeFileSync(path.join(dir, role), "not the planned bytes");
+              gap.arm();
+            }),
+          },
+        }),
+      );
+    } finally {
+      gap.restore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir, outside, aside, plain);
+    expect(result.message).toContain("not_the_checked_file");
+    expect(result.message).toContain("already written");
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+  });
+
+  it("a file replaced by another file with the planned bytes after the identity is taken is write_failed", () => {
+    const dir = scratch();
+    const gap = afterLocationCheck(() => {
+      const copy = path.join(dir, "copy.md");
+      fs.copyFileSync(path.join(dir, role), copy);
+      fs.renameSync(copy, path.join(dir, role));
+    });
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf(() => gap.arm()),
+        }),
+      );
+    } finally {
+      gap.restore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not_the_checked_file");
+  });
+
+  it("the documented limit: a link again between the resolution and the identity (any bytes inside) is reported written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const plain = path.join(scratch(), "plain");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    let armed = false;
+    const realNative = fs.realpathSync.native;
+    const spy = vi.spyOn(fs.realpathSync, "native").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const resolved = Reflect.apply(realNative, fs.realpathSync, [
+        p,
+        ...rest,
+      ]) as string;
+      if (armed && String(p).endsWith(roleName)) {
+        armed = false;
+        // the path was resolved through the plain directory; now it is a link
+        fs.renameSync(path.join(dir, agents), plain);
+        fs.symlinkSync(outside, path.join(dir, agents));
+        backAfterOpen = true;
+      }
+      return resolved;
+    }) as typeof fs.realpathSync.native);
+    // the plain directory is back right after the read-back has opened the file
+    let backAfterOpen = false;
+    const realOpen = fs.openSync;
+    const openSpy = vi.spyOn(fs, "openSync").mockImplementation(((
+      p: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const fd = Reflect.apply(realOpen, fs, [p, ...rest]) as number;
+      if (backAfterOpen && String(p).endsWith(roleName)) {
+        backAfterOpen = false;
+        fs.rmSync(path.join(dir, agents));
+        fs.renameSync(plain, path.join(dir, agents));
+      }
+      return fd;
+    }) as typeof fs.openSync);
+    let result: ReturnType<typeof runInit>;
+    try {
+      result = runInit({
+        targetDir: dir,
+        hooks: {
+          ...swap.hooks,
+          ...afterWriteOf(() => {
+            swap.fresh();
+            fs.writeFileSync(path.join(dir, role), "not the planned bytes");
+            armed = true;
+          }),
+        },
+      });
+    } finally {
+      openSpy.mockRestore();
+      spy.mockRestore();
+    }
+    if (!result.ok) throw new Error(`expected written, got ${result.message}`);
+    expect(result.report.targets.find((t) => t.path === role)?.status).toBe(
+      "written",
+    );
+    // the bytes at the path inside are not the planned ones, the planned file is outside
+    expect(fs.readFileSync(path.join(dir, role), "utf8")).toBe(
+      "not the planned bytes",
+    );
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+  });
+
+  it("the documented limit: the planned bytes put at the checked path by the same party are reported written", () => {
+    const dir = scratch();
+    const outside = scratch();
+    const aside = path.join(scratch(), "aside");
+    const swap = linkedForTheWrite(dir, outside, aside);
+    const result = runInit({
+      targetDir: dir,
+      hooks: {
+        ...swap.hooks,
+        ...afterWriteOf((planned) => {
+          swap.fresh();
+          fs.writeFileSync(path.join(dir, role), planned);
+        }),
+      },
+    });
+    if (!result.ok) throw new Error(`expected written, got ${result.message}`);
+    expect(result.report.targets.find((t) => t.path === role)?.status).toBe(
+      "written",
+    );
+    // the file also landed outside, which is what the checks cannot see
+    expect(fs.existsSync(path.join(outside, roleName))).toBe(true);
+  });
+
+  it("a longer file is refused on its size, before a byte is read", () => {
+    const dir = scratch();
+    let armed = false;
+    let reads = 0;
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+      f: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (armed && typeof f === "number") reads += 1;
+      return Reflect.apply(realRead, fs, [f, ...rest]) as Buffer;
+    }) as typeof fs.readFileSync);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf((planned) => {
+            fs.writeFileSync(path.join(dir, role), `${planned}${planned}`);
+            armed = true;
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+    expect(reads).toBe(0);
+  });
+
+  it("a shorter file is refused on its size, before a byte is read", () => {
+    const dir = scratch();
+    let armed = false;
+    let reads = 0;
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+      f: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (armed && typeof f === "number") reads += 1;
+      return Reflect.apply(realRead, fs, [f, ...rest]) as Buffer;
+    }) as typeof fs.readFileSync);
+    let result: ReturnType<typeof refused>;
+    try {
+      result = refused(
+        runInit({
+          targetDir: dir,
+          hooks: afterWriteOf((planned) => {
+            fs.writeFileSync(path.join(dir, role), planned.slice(0, -1));
+            armed = true;
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe("write_failed");
+    expectRelativeOnly(result.message, dir);
+    expect(result.message).toContain("not the planned content");
+    expect(reads).toBe(0);
+  });
+
+  describe.each([
+    ["EIO", "EIO"],
+    [undefined, "unknown error"],
+  ])("a failing close after the read (code %s)", (code, shownCode) => {
+    it(`is write_failed and shows ${shownCode}, never the original message`, () => {
+      const dir = scratch();
+      let armed = false;
+      const realClose = fs.closeSync;
+      const original = `close failed for ${dir}/secret-place`;
+      const spy = vi.spyOn(fs, "closeSync").mockImplementation(((
+        fd: number,
+      ) => {
+        realClose(fd);
+        if (!armed) return;
+        armed = false;
+        const err = new Error(original) as NodeJS.ErrnoException;
+        if (code !== undefined) err.code = code;
+        throw err;
+      }) as typeof fs.closeSync);
+      let result: ReturnType<typeof refused>;
+      try {
+        result = refused(
+          runInit({
+            targetDir: dir,
+            hooks: afterWriteOf(() => {
+              armed = true;
+            }),
+          }),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      expect(result.code).toBe("write_failed");
+      expectRelativeOnly(result.message, dir);
+      expect(result.message).toContain(`(${shownCode})`);
+      expect(result.message).not.toContain("secret-place");
+      expect(result.message).not.toContain("close failed");
+    });
+  });
+
+  it("a normal run, an unchanged run and a --force replace still report written and unchanged", () => {
+    const dir = scratch();
+    const first = runInit({ targetDir: dir });
+    if (!first.ok) throw new Error("expected success");
+    expect(first.report.targets.every((t) => t.status === "written")).toBe(
+      true,
+    );
+    const again = runInit({ targetDir: dir });
+    if (!again.ok) throw new Error("expected success");
+    expect(again.report.targets.every((t) => t.status === "unchanged")).toBe(
+      true,
+    );
+    fs.writeFileSync(path.join(dir, role), "mine");
+    const forced = runInit({ targetDir: dir, force: true });
+    if (!forced.ok) throw new Error("expected success");
+    expect(forced.report.targets.find((t) => t.path === role)?.status).toBe(
+      "written",
+    );
+    expect(
+      forced.report.targets.filter((t) => t.status === "written"),
+    ).toHaveLength(1);
+  });
+});
+
 describe("a directory or entry that changes while it is looked at", () => {
   it("a directory that appears between the check and the mkdir is tolerated", () => {
     const dir = scratch();
