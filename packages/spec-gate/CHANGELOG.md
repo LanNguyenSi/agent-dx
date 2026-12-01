@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-01
+
 ### Added
 
 - `spec-gate source-lines <spec-dir> [--json]`: a read-only, offline verb that lists the units of `source/ticket.md` with the source line ID, the position (the number in the ID, not a file line), the file line, the kind and the normalised text, so the discoverer, translator and cold-reader quote line IDs without counting lines by hand. Text mode prints tab separated rows with the control, format (bidi, zero-width) and separator characters of the untrusted ticket escaped as `\u{XX}`; `--json` prints one `spec-gate-source-lines/1` line. It refuses (exit 2) a spec without `source/ticket.md` (`--no-raw`), a ticket that is a link and a ticket whose IDs no longer match `source/meta.json`. `splitSourceLines` returns the file `line` of every unit; `source/meta.json` and the IDs are unchanged. The skill and the role files name the verb where they ask for line IDs.
