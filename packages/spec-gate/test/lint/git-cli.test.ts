@@ -22,6 +22,11 @@ import { runCli, scratch, specDir } from "./helpers.js";
 
 const DEFAULT = { defaultRef: REMOTE_MAIN };
 
+// Every case builds a repository and runs several git processes, some of them
+// through the built CLI: far above vitest's 5 s default when the machine is
+// busy, and the git calls carry their own 30 s limit.
+const SUITE = { timeout: 60_000 };
+
 async function committed() {
   const history = await plainHistory();
   const head = await history.repo.commit(
@@ -36,7 +41,7 @@ async function committed() {
   return { ...history, head };
 }
 
-describe("resolving the git inputs", () => {
+describe("resolving the git inputs", SUITE, () => {
   it("resolves the reference, the diff base and the head once, as full commit ids", async () => {
     const { repo, c1 } = await committed();
     // Seen through a rule: the engine passes the resolved inputs on.
@@ -193,7 +198,7 @@ describe("resolving the git inputs", () => {
   });
 });
 
-describe("usage errors", () => {
+describe("usage errors", SUITE, () => {
   it("a --default-ref that is not a valid full ref name", async () => {
     const { repo } = await committed();
     for (const bad of [
@@ -400,7 +405,7 @@ describe("usage errors", () => {
   });
 });
 
-describe("the built CLI", () => {
+describe("the built CLI", SUITE, () => {
   it("passes the flags through and prints one report line", async () => {
     const { repo, c1 } = await committed();
     for (const args of [
@@ -518,7 +523,7 @@ describe("the built CLI", () => {
   });
 });
 
-describe("the config at the reference commit", () => {
+describe("the config at the reference commit", SUITE, () => {
   const QUESTIONS = JSON.stringify({
     questions: [1, 2, 3].map((n) => ({
       id: `QN-${n}`,
@@ -664,7 +669,7 @@ describe("the config at the reference commit", () => {
   });
 });
 
-describe("rule-skipped under --final", () => {
+describe("rule-skipped under --final", SUITE, () => {
   const skipped = (r: LintReport) =>
     ofRule(r, "rule-skipped").map((f) => [f.id, f.code]);
 
@@ -776,7 +781,7 @@ describe("rule-skipped under --final", () => {
   });
 });
 
-describe("a git rule that cannot read the repository", () => {
+describe("a git rule that cannot read the repository", SUITE, () => {
   const saved = process.env["PATH"];
   afterEach(() => {
     process.env["PATH"] = saved;

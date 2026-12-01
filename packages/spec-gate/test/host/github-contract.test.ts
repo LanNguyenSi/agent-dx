@@ -171,6 +171,13 @@ describe("checkApproval on the GitHub adapter", { timeout: 60_000 }, () => {
     expect(cond(report, 1)).toMatchObject({ ok: false, code: "host-failed" });
     expect(JSON.stringify(report)).not.toContain("boom");
   });
+
+  it("the stub closes the connection after each answer, so a client never reuses one the server closed on its idle timer", async () => {
+    const response = await fetch(`${stub.url}${PULL_PATH}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("connection")).toBe("close");
+    await response.text();
+  });
 });
 
 describe(
