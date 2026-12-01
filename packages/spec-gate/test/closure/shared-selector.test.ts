@@ -257,17 +257,62 @@ describe("closure: shared selector", { timeout: 60_000 }, () => {
     });
   });
 
-  it("selectors that differ only in spelling do not share (exact string equality)", async () => {
-    const { report } = await run(
-      binding("TP-1", "auth spec") + binding("TP-2", "auth  spec"),
-      (s) => ({
-        "TP-1": redThenGreen(s, "auth spec"),
-        "TP-2": redThenGreen(s, "auth  spec"),
-      }),
-    );
-    expect(verdictOf(report, "TP-1").reason).toBe("red-then-green");
-    expect(verdictOf(report, "TP-2").reason).toBe("red-then-green");
-  });
+  it.each([
+    ["inner whitespace", "auth spec", "auth  spec"],
+    ["trailing whitespace", "auth spec", "auth spec "],
+  ])(
+    "selectors that differ only in %s do not share (exact string equality)",
+    async (_name, first, second) => {
+      // Quoted: a plain YAML scalar would lose the trailing space.
+      const quoted = (id: string, selector: string) =>
+        `${id}:\n  status: new\n  selector: ${JSON.stringify(selector)}\n`;
+      const { report } = await run(
+        quoted("TP-1", first) + quoted("TP-2", second),
+        (s) => ({
+          "TP-1": redThenGreen(s, first),
+          "TP-2": redThenGreen(s, second),
+        }),
+      );
+      expect(verdictOf(report, "TP-1").reason).toBe("red-then-green");
+      expect(verdictOf(report, "TP-2").reason).toBe("red-then-green");
+    },
+  );
+
+  it.each([
+    [
+      "measurement",
+      "TP-4",
+      PLAN.slice(PLAN.indexOf("- id: TP-4"), PLAN.indexOf("- id: TP-5")),
+    ],
+    [
+      "runtime",
+      "TP-6",
+      PLAN.slice(PLAN.indexOf("- id: TP-6"), PLAN.indexOf("- id: TP-7")),
+    ],
+  ])(
+    "a %s row bound to the same selector downgrades the red-first row",
+    async (_kind, id, row) => {
+      const plan = redFirstRow("TP-1") + redFirstRow("TP-2") + STATIC_ROW + row;
+      const { report } = await run(
+        binding("TP-1", SHARED) +
+          binding("TP-2", "auth session expired") +
+          binding(id, SHARED),
+        (s) => ({
+          "TP-1": redThenGreen(s, SHARED),
+          "TP-2": redThenGreen(s, "auth session expired"),
+        }),
+        plan,
+      );
+      expect(verdictOf(report, "TP-1")).toEqual({
+        state: "unproven",
+        reason: "shared-selector",
+      });
+      expect(verdictOf(report, "TP-2")).toEqual({
+        state: "proven",
+        reason: "red-then-green",
+      });
+    },
+  );
 
   it("a binding for an id that is not a test-plan row does not make a selector shared", async () => {
     const { report } = await run(

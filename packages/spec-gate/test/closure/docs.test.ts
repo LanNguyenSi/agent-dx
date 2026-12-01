@@ -17,7 +17,15 @@ describe("docs/closure.md", () => {
   it("names the shared-selector reason and the limit it stands for", () => {
     expect(doc).toContain("`shared-selector`");
     expect(doc).toContain("Which test was red");
-    expect(doc).toContain("Per-test selectors are not supported");
+    const flat = doc.replace(/\s+/g, " ");
+    expect(flat).toContain("Per-test selectors are not supported");
+    expect(flat).toContain("The check compares strings only");
+    expect(flat).toContain(
+      "closure cannot tell the tests behind one selector apart",
+    );
+    expect(flat).toContain(
+      "bound to another non-static row (`shared-selector`)",
+    );
   });
 
   it("is linked from the README and the changelog names the verb", () => {

@@ -472,6 +472,17 @@ describe("each role owns exactly its files", () => {
       expect(text).toContain(clause);
   });
 
+  it("the translator and the skill say a red-first row needs a selector of its own", () => {
+    const translator = read(roleFile("translator")).replace(/\s+/g, " ");
+    expect(translator).toContain(
+      "Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`)",
+    );
+    const skill = split(read(SKILL)).body.replace(/\s+/g, " ");
+    expect(skill).toContain(
+      "Each `red-first` row needs a selector that no other non-static row uses (with the file-level selector pair, a test file of its own); otherwise `spec-gate closure` reports it as `unproven` (`shared-selector`).",
+    );
+  });
+
   it("docs/roles.md mirrors the ask-or-default rule", () => {
     const text = read(ROLES_DOC).replace(/\s+/g, " ");
     for (const clause of [
