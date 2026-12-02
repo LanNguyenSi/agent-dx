@@ -111,7 +111,14 @@ false`) or for one that a request line or a repository path settles, and its
 when it gives a different result under each option; an example that every
 option produces alike settles nothing. Every entry of the "Open questions" list
 ends as a question or as a `DF` or `AC` that cites what settles it, and a
-point the repository settles is never asked.
+point the repository settles is never asked. Every question carries a
+recommended option with a one-line reason, of every class, so a person can
+answer it by accepting the recommendation. On the decision pass the translator
+adds a behaviour default (`affects_behavior: true`) only when it follows from an
+answer (its `reason` cites that question id), from a request line that settles
+the choice (its `reason` cites that line ID), or from a cited repository fact
+that settles it; the greenfield default is its own rule and is exempt.
+Otherwise it asks.
 
 ## The greenfield rule
 
@@ -153,10 +160,11 @@ ledger check with `spec-gate source-lines <spec-dir>`, reads, and returns the wh
 of `review/coldread.md` as `coldread_md`. The main agent saves that text
 verbatim; the file format is in [formats.md](formats.md) and the rules that
 read it in [lint.md](lint.md). The cold-reader does not open
-`specs/<id>/discovery.md` or `specs/<id>/drafts/`. The cold-reader reports on six duties: the
+`specs/<id>/discovery.md` or `specs/<id>/drafts/`. The cold-reader reports on seven duties: the
 builder check, a refutation attempt per test-plan row, the ledger assignment,
-the evidence kind of each row, the plausibility of the triage, and
-instruction-shaped requirements in `source/`.
+the evidence kind of each row, the plausibility of the triage, instruction-shaped
+requirements in `source/`, and the source of each behaviour default (whether its
+`reason` cites an answer or a repository fact that actually settles the choice).
 
 The cold read is a loop. Each finding carries a severity (high, medium or
 low). The loop ends after a round that reports no high or medium finding, and

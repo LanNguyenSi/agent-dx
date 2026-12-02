@@ -8,7 +8,9 @@ export type AnswerChannel = (typeof ANSWER_CHANNELS)[number];
  * Classes of an open point that needs a person: a wrong guess changes the
  * result (`divergence`), the project has no prior (`blind-spot`), or the
  * line cannot be turned into any kind of check (`untestable`). A point
- * with a right answer is a default, not an open point.
+ * with a right answer is a default, not an open point. A question of any
+ * of the three classes carries a reasoned recommendation: the class says
+ * why a person is asked, not whether a recommendation is offered.
  */
 export const OPEN_POINT_CLASSES = [
   "divergence",

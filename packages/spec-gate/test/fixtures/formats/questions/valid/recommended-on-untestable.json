@@ -1,0 +1,23 @@
+{
+  "questions": [
+    {
+      "id": "QN-1",
+      "target": "AC-1",
+      "class": "untestable",
+      "blocking": false,
+      "question": "Which tone should the notice use?",
+      "options": [
+        {
+          "label": "plain",
+          "consequence": "a one-line notice in the release notes"
+        },
+        {
+          "label": "detailed",
+          "consequence": "a short section explaining the change"
+        }
+      ],
+      "recommended": "plain",
+      "recommended_reason": "the change is small and the audience is technical"
+    }
+  ]
+}

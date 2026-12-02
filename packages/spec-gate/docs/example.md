@@ -211,6 +211,7 @@ the spec. The first pass wrote the two disagreeing bullets as an open residual,
         { "label": "extra", "consequence": "the result keeps max characters of the text and is max+1 long, so AC-2 cannot hold" }
       ],
       "recommended": "counts",
+      "recommended_reason": "L4-667bd1b2034c makes the length cap a hard limit, which only counting the ellipsis keeps",
       "evidence": "L4-667bd1b2034c says the result is never longer than max, L6-bfc77b3c1821 says to keep the first max characters before the ellipsis"
     }
   ]
@@ -551,7 +552,7 @@ spec-gate propose specs/truncate-ellipsis --repo . --default-ref refs/remotes/or
 ```
 
 ```
-proposed truncate-ellipsis at 6ce89c650b5388490e91e88f0fcb94901cb82dd6
+proposed truncate-ellipsis at 0f22c53691d76589d7b1a1f6215bb4505c5c6aaa
 ```
 
 Exit 0. `propose` ran the final lint again, and since it was clean it did two
@@ -559,7 +560,7 @@ things: set `status: proposed` in `spec.md`, and created `bindings.log`, whose
 first line records the commit it ran at and a hash of `bindings.yaml` there:
 
 ```json
-{"seq":1,"kind":"propose","commit":"6ce89c650b5388490e91e88f0fcb94901cb82dd6","bindings":"sha256:af2a29d491587f69efff33ab87a5ac75bf6e59854a5d712573e48a92d872b09e"}
+{"seq":1,"kind":"propose","commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa","bindings":"sha256:af2a29d491587f69efff33ab87a5ac75bf6e59854a5d712573e48a92d872b09e"}
 ```
 
 From now on a binding changes only through `spec-gate bind`, which appends to
@@ -576,7 +577,7 @@ spec-gate status specs/truncate-ellipsis
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"6ce89c650b5388490e91e88f0fcb94901cb82dd6"},"acks":1,"errors":[],"gate_version":"0.1.2"}
+{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa"},"acks":1,"errors":[],"gate_version":"0.1.2"}
 ```
 
 ```sh
@@ -584,7 +585,7 @@ spec-gate repo-check --repo . --default-ref refs/remotes/origin/main
 ```
 
 ```
-{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","spec_files":0,"findings":[],"gate_version":"0.1.2"}
+{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"ee267f287a8bcc4ec99904a0e6498077f8fd34d7","spec_files":0,"findings":[],"gate_version":"0.1.2"}
 ```
 
 `repo-check` looks at the whole repository, not at one spec: here it found no
@@ -651,7 +652,7 @@ spec-gate export specs/truncate-ellipsis --format ow --repo . --default-ref refs
 ```
 
 ```
-spec_ref: specs/truncate-ellipsis@6577d1f3d64ab50852b08d4fb1757e3ebd903ba4
+spec_ref: specs/truncate-ellipsis@ee267f287a8bcc4ec99904a0e6498077f8fd34d7
 digest: sha256:583e2257fe5fc4466164c937dbc9ac2ca0ab00e36c359a53370a40ca940d3fc0
 goal: A caller of `truncate` can tell from the result that the text was cut.
 acceptance_criteria:
@@ -684,11 +685,11 @@ Last, before the implementation starts, `drift` asks whether the repository move
 under the spec since `base_commit`:
 
 ```sh
-spec-gate drift specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --to 6577d1f3d64ab50852b08d4fb1757e3ebd903ba4
+spec-gate drift specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --to ee267f287a8bcc4ec99904a0e6498077f8fd34d7
 ```
 
 ```
-{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"6577d1f3d64ab50852b08d4fb1757e3ebd903ba4","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"0.1.2"}
+{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"ee267f287a8bcc4ec99904a0e6498077f8fd34d7","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"0.1.2"}
 ```
 
 Exit 0: no path that a binding or a path-bearing non-goal covers has changed.

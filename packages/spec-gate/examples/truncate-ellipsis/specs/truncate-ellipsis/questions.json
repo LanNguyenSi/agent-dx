@@ -17,6 +17,7 @@
         }
       ],
       "recommended": "counts",
+      "recommended_reason": "L4-667bd1b2034c makes the length cap a hard limit, which only counting the ellipsis keeps",
       "evidence": "L4-667bd1b2034c says the result is never longer than max, L6-bfc77b3c1821 says to keep the first max characters before the ellipsis"
     }
   ],

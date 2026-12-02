@@ -6,7 +6,12 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Does the mobile client cache revoked tokens?",
-      "options": []
+      "options": [
+        { "label": "no", "consequence": "each request checks the revocation list" },
+        { "label": "yes", "consequence": "a short cache window serves revoked tokens briefly" }
+      ],
+      "recommended": "no",
+      "recommended_reason": "a cached revocation would keep a revoked token working"
     }
   ],
   "answers": []

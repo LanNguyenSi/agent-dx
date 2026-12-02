@@ -18,7 +18,9 @@
  *
  * `--accept-recommended` is how a `yes` to a recommendation is recorded:
  * the answer and its `option` both take the question's `recommended`
- * label, never the first option. `--option` says which label a free
+ * label, never the first option. Any question class may carry a
+ * recommendation, so `--accept-recommended` answers a question of any class
+ * that has one. `--option` says which label a free
  * `--answer` chose and must be one of the question's options.
  */
 import fs from "node:fs";
@@ -110,6 +112,8 @@ function serializeQuestion(q: Question): Record<string, unknown> {
     })),
   };
   if (q.recommended !== undefined) out["recommended"] = q.recommended;
+  if (q.recommended_reason !== undefined)
+    out["recommended_reason"] = q.recommended_reason;
   if (q.evidence !== undefined) out["evidence"] = q.evidence;
   return out;
 }

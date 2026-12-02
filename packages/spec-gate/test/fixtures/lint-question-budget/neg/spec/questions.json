@@ -6,7 +6,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 1 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 1"
     },
     {
       "id": "QN-2",
@@ -14,7 +18,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 2 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 2"
     },
     {
       "id": "QN-3",
@@ -22,7 +30,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 3 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 3"
     },
     {
       "id": "QN-4",
@@ -30,7 +42,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 4 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 4"
     },
     {
       "id": "QN-5",
@@ -38,7 +54,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 5 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 5"
     },
     {
       "id": "QN-6",
@@ -46,7 +66,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 6 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 6"
     },
     {
       "id": "QN-7",
@@ -54,7 +78,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 7 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 7"
     },
     {
       "id": "QN-8",
@@ -62,7 +90,11 @@
       "class": "blind-spot",
       "blocking": false,
       "question": "Open point number 8 about the token store?",
-      "options": []
+      "options": [
+        { "label": "revoke", "consequence": "all sessions end at once" }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "the safer default for number 8"
     }
   ],
   "answers": []

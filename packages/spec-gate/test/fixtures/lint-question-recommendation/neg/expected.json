@@ -1,0 +1,12 @@
+{
+  "errors": [],
+  "warnings": [
+    {
+      "rule": "question-recommendation",
+      "file": "questions.json",
+      "path": "QN-1.recommended",
+      "id": "QN-1"
+    }
+  ],
+  "acked": []
+}

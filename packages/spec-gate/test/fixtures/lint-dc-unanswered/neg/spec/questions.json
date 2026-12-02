@@ -8,7 +8,9 @@
       "question": "Do sessions that started before the password change stay valid?",
       "options": [
         { "label": "revoke", "consequence": "all sessions end at once" }
-      ]
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "an old token must not outlive the password change"
     }
   ],
   "answers": []

@@ -135,6 +135,42 @@ describe("answer: writing an answer", () => {
     });
   });
 
+  it("accepts a recommendation on a question of every class", () => {
+    for (const cls of ["divergence", "blind-spot", "untestable"]) {
+      const dir = draftSpecDir({
+        "questions.json": questionsFile(
+          [
+            question("QN-1", {
+              class: cls,
+              options: [
+                { label: "revoke", consequence: "sessions end" },
+                { label: "keep", consequence: "sessions stay" },
+              ],
+              recommended: "keep",
+              recommended_reason: "the safer default",
+            }),
+          ],
+          [],
+        ),
+      });
+      const result = answerSpecDir(
+        dir,
+        {
+          question: "QN-1",
+          acceptRecommended: true,
+          channel: "chat",
+          author: "alice",
+        },
+        CLOCK,
+      );
+      expect(result.ok, cls).toBe(true);
+      expect(readQuestions(dir).answers[0], cls).toMatchObject({
+        answer: "keep",
+        option: "keep",
+      });
+    }
+  });
+
   it("records a comment_url only with --channel comment", () => {
     const dir = draftSpecDir({
       "questions.json": questionsFile([question("QN-1")], []),
@@ -566,6 +602,46 @@ describe("answer: the serializer", () => {
     const back = parseQuestions(serializeQuestions(doc));
     expect(back.ok).toBe(true);
     if (back.ok) expect(back.value).toEqual(doc);
+  });
+
+  it("writes recommended_reason right after recommended and round-trips it", () => {
+    const withReason: Questions = {
+      questions: [
+        {
+          id: "QN-1",
+          target: "AC-1",
+          class: "blind-spot",
+          blocking: true,
+          question: "q?",
+          options: [{ label: "a", consequence: "ca" }],
+          recommended: "a",
+          recommended_reason: "because the request implies it",
+        },
+      ],
+      answers: [],
+    };
+    const text = serializeQuestions(withReason);
+    const keys = [
+      ...text
+        .slice(text.indexOf('"questions"'), text.indexOf('"answers"'))
+        .matchAll(/"([a-z_]+)":/g),
+    ]
+      .map((m) => m[1])
+      .filter((k) => k !== "label" && k !== "consequence");
+    expect(keys).toEqual([
+      "questions",
+      "id",
+      "target",
+      "class",
+      "blocking",
+      "question",
+      "options",
+      "recommended",
+      "recommended_reason",
+    ]);
+    const back = parseQuestions(text);
+    expect(back.ok).toBe(true);
+    if (back.ok) expect(back.value).toEqual(withReason);
   });
 });
 

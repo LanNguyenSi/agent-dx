@@ -567,6 +567,7 @@ that they exist; the rules that need git are covered as described under
 | `retired-id-live` | error | full | no | no | No ID of retired_ids is a live test-plan row ID or question ID; live spec IDs are already a format error. |
 | `prose` | warning | full | no | yes | No AC text, test-plan claim or expected contains a whole word of the fixed vague-word list in src/lint/prose.ts. Acknowledge with the AC or row ID. |
 | `question-budget` | warning | full | no | yes | The number of unanswered questions is at most questions.warn_above (default 7, set with --config). Acknowledge with id questions. |
+| `question-recommendation` | warning | full | no | yes | Every question of questions.json carries a recommended option and that recommendation a one-line reason. Acknowledge with the question ID. |
 | `triage-stale` | error | light, full | no | no | triage.json stores the class its own fields derive and the current rule version; it runs in both profiles. |
 | `meta-frontmatter-mismatch` | error | light, full | no | no | base_commit and commands_ref in source/meta.json equal those in the spec.md frontmatter; it needs no repository and runs in both profiles. |
 | `base-commit-not-ancestor` | error | light, full | no | no | The frontmatter base_commit is the full id of a commit in the repository and an ancestor of the reference commit (the --default-ref commit; --base never moves it); a commit that exists only on the pull request head or a fork is an error. |
@@ -671,6 +672,14 @@ one that cannot be read is a `file` finding, both naming `file` as
 path given to `--config`; in both cases the budget falls back to the default of
 7 and the rule still runs. `--config ""` is a usage error: exit 2, one line
 on stderr, no report. The finding is ackable with id `questions`.
+
+Recommendation. `question-recommendation`: every question carries a
+`recommended` option and that recommendation a one-line `recommended_reason`.
+A question with no recommendation warns with path `<QN>.recommended`; a
+recommendation with no reason warns with path `<QN>.recommended_reason`. It
+is a warning, not an error, so a spec written before recommendations became
+the norm still passes at `--final`. Each finding is ackable with the question
+ID.
 
 Reference states. The five rules below check the revisions a spec names; none
 of them can be acknowledged. `meta-frontmatter-mismatch` needs no repository

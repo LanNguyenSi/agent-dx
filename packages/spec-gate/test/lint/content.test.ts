@@ -549,7 +549,9 @@ describe("dc-unanswered: every DC rests on an answered question", () => {
   );
 
   it("passes when the question has an answer", () => {
-    expect(ruleIds(lint({ ...spec, "questions.json": asked }))).toEqual([]);
+    expect(ruleIds(lint({ ...spec, "questions.json": asked }))).toEqual([
+      "question-recommendation",
+    ]);
   });
 
   it("an unanswered question is an error, and so is an unknown question ID", () => {
@@ -636,7 +638,10 @@ describe("dc-self-reported: an answer needs a checkable source", () => {
       "questions.json": questionsFile([question("QN-1")], []),
     });
     expect(findingsOf(report, "dc-self-reported")).toEqual([]);
-    expect(ruleIds(report)).toEqual(["dc-unanswered"]);
+    expect(ruleIds(report)).toEqual([
+      "dc-unanswered",
+      "question-recommendation",
+    ]);
   });
 });
 
@@ -962,6 +967,96 @@ describe("question-budget: the unanswered questions fit the budget", () => {
     expect(report.acked.map((f) => [f.rule, f.id])).toEqual([
       ["question-budget", "questions"],
     ]);
+  });
+});
+
+describe("question-recommendation: every question carries a reasoned recommendation", () => {
+  const opts = [
+    { label: "revoke", consequence: "all sessions end at once" },
+    { label: "keep", consequence: "old sessions stay until expiry" },
+  ];
+  const withRec = (over: Record<string, unknown> = {}) =>
+    questionsFile(
+      [
+        {
+          id: "QN-1",
+          target: "AC-1",
+          class: "divergence",
+          blocking: false,
+          question: "q?",
+          options: opts,
+          ...over,
+        },
+      ],
+      [],
+    );
+
+  it("warns for a question with no recommendation", () => {
+    const report = lint({ "questions.json": withRec() });
+    expect(findingsOf(report, "question-recommendation")).toEqual([
+      expect.objectContaining({
+        level: "warning",
+        file: "questions.json",
+        path: "QN-1.recommended",
+        id: "QN-1",
+      }),
+    ]);
+    // It is a warning, so the run is not an error.
+    expect(report.errors).toEqual([]);
+    expect(report.ok).toBe(true);
+  });
+
+  it("warns for a recommendation with no reason", () => {
+    const report = lint({
+      "questions.json": withRec({ recommended: "revoke" }),
+    });
+    expect(findingsOf(report, "question-recommendation")).toEqual([
+      expect.objectContaining({
+        level: "warning",
+        file: "questions.json",
+        path: "QN-1.recommended_reason",
+        id: "QN-1",
+      }),
+    ]);
+  });
+
+  it("stays silent for a complete recommendation, on every class", () => {
+    for (const cls of ["divergence", "blind-spot", "untestable"]) {
+      const report = lint({
+        "questions.json": withRec({
+          class: cls,
+          recommended: "revoke",
+          recommended_reason: "the request implies it",
+        }),
+      });
+      expect(findingsOf(report, "question-recommendation"), cls).toEqual([]);
+    }
+  });
+
+  it("is not gated and is a warning at --final", () => {
+    const report = lint({ "questions.json": withRec() }, { final: true });
+    expect(skippedReason(report, "question-recommendation")).toBeUndefined();
+    const ofRule = findingsOf(report, "question-recommendation");
+    expect(ofRule).toHaveLength(1);
+    expect(ofRule[0]!.level).toBe("warning");
+  });
+
+  it("is ackable with the question id", () => {
+    const report = lint({
+      "questions.json": withRec(),
+      "acks.yaml":
+        '- rule: "question-recommendation"\n  id: "QN-1"\n  reason: "the team will add the recommendation next pass"\n',
+    });
+    expect(report.acked.map((f) => [f.rule, f.id])).toEqual([
+      ["question-recommendation", "QN-1"],
+    ]);
+  });
+
+  it("absent questions.json skips the rule with input-absent", () => {
+    const report = lint({ "questions.json": null });
+    expect(skippedReason(report, "question-recommendation")).toBe(
+      "input-absent",
+    );
   });
 });
 

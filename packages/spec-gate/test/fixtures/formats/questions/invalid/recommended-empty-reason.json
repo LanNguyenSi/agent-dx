@@ -1,0 +1,19 @@
+{
+  "questions": [
+    {
+      "id": "QN-1",
+      "target": "AC-1",
+      "class": "divergence",
+      "blocking": true,
+      "question": "Should old sessions stay valid?",
+      "options": [
+        {
+          "label": "revoke",
+          "consequence": "all sessions end at once"
+        }
+      ],
+      "recommended": "revoke",
+      "recommended_reason": "   "
+    }
+  ]
+}
