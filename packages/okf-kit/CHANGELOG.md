@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the template pins, and a template whose pin drifted from the release that
   ships it fails this package's own test suite.
 
+### Changed
+
+- The README now opens by explaining what a knowledge bundle is and what goes wrong without the check, adds a real `check` and `docs-for` example, and moves the pilot reference to a Background section.
+
 ## [0.23.0] - 2026-11-25
 
 ### Security

@@ -1,26 +1,69 @@
 # agent-dx
 
-A monorepo workshop for agent-development tooling, built while shipping AI-agent coding workflows in practice.
+AI coding agents write code quickly and are bad at the parts around it: a
+ticket never says how anyone will know the work is right, an agent claims a
+test passed without a trace, documentation drifts away from the code, and the
+same tool frictions are hit again next week because nobody wrote them down.
+`agent-dx` is a set of small, separate tools for teams that let agents do real
+work in their repositories. Each one covers one step of that work, so you can
+adopt one without the others.
 
-## Overview
+## How the packages fit together
 
-`agent-dx` collects the CLIs, linters, and playbooks used to build and review AI-agent coding workflows across this workshop and its sibling repos. It is a folder of independent packages, not an npm workspaces, pnpm, or lerna monorepo: there is no root `package.json` and no shared root `node_modules`. Four packages ship on npm today: orchestrator-workflow, okf-kit, agent-primitives, and friction-log. The rest are working tools or documentation packages. See [Repo layout and package status](docs/repo-layout.md) for how the packages relate to each other.
+The packages follow the path a piece of work takes. The arrows show how the
+agent roles installed by `orchestrator-workflow` use the others, not a
+dependency: every package installs and runs on its own.
 
-## Packages
+```mermaid
+flowchart TD
+  subgraph spec["1. Request to spec"]
+    SG["spec-gate<br/>packages/spec-gate"]
+  end
+  subgraph flow["2. Workflow"]
+    OW["orchestrator-workflow<br/>packages/orchestrator-workflow"]
+  end
+  subgraph check["3. Checking and tooling"]
+    AP["agent-primitives<br/>packages/agent-primitives"]
+    OKF["okf-kit<br/>packages/okf-kit"]
+    SD["slop-detector<br/>packages/slop-detector"]
+    GB["git-batch-cli<br/>packages/git-batch-cli"]
+  end
+  subgraph fb["4. Feedback"]
+    FL[("friction-log<br/>packages/friction-log")]
+  end
+  SG -->|approved spec| OW
+  OW -->|agents run its commands| AP
+  OW -->|agents read its docs| OKF
+  OW -->|agents lint text with it| SD
+  OW -.->|frictions seen in agent sessions| FL
+```
 
-| Package | What it does | npm |
-|---------|--------------|-----|
-| [orchestrator-workflow](packages/orchestrator-workflow) | Installer for an orchestrator-led agent workflow: `.ai/` run state, an `AGENTS.md` policy section, and subagent definitions with preselected models for Claude Code, Codex, and opencode. | published |
-| [okf-kit](packages/okf-kit) | CLI that validates OKF v0.1 and v0.2 knowledge bundles (structure, links, staleness against git history, citation drift), scaffolds a starter bundle with `init`, and lists which docs claim a changed path with `docs-for`. | published |
-| [agent-primitives](packages/agent-primitives) | Agent-first CLI that returns one bounded JSON result per call: mutation-probe and verify runners, a PATH doctor, identifier-drift and commit-hygiene guards, and checkout snapshot/delta, plus an `init` command that installs its own skill document into a harness's skill directory. | published |
-| [slop-detector](packages/slop-detector) | AI-slop linter for PRs: catches leaked tool-call XML, doubled Summary headings, hedging openers, marketing adjectives, and other agent-generated tells across eight rule packs. | not published (name taken by an unrelated package; run from a local build) |
-| [friction-log](packages/friction-log) | Capture, query, and infer agent-workflow frictions. SQLite-backed, sink-pluggable, zero-config default. | published |
-| [spec-gate](packages/spec-gate) | Turn a ticket or intent into a checked, reviewable spec and test plan before implementation starts: intake, triage, lint, propose, approval and closure checks as JSON-reporting CLI verbs. | published as `@lannguyensi/spec-gate` (the command stays `spec-gate`) |
-| [git-batch-cli](packages/git-batch-cli) | Run safe batch git operations across all repos under a folder: sync, status, dirty checks, fetch, with `--strict` for automation. | not published |
-| [agent-engineering-playbook](packages/agent-engineering-playbook) | Guide for building production-ready AI agent systems. | doc package |
-| [agentic-coding-playbook](packages/agentic-coding-playbook) | Practical playbook for teams using AI agents in coding. | doc package |
+In words: `spec-gate` turns a request into a checked spec.
+`orchestrator-workflow` runs the work with one planning agent and narrow
+implementer and reviewer agents, whose instructions name `agent-primitives` and
+`slop-detector` and point at a curated knowledge bundle (the format `okf-kit`
+checks). `git-batch-cli` keeps many
+checkouts current. `friction-log` records what went wrong with the tools.
+
+## Which package when
+
+| Use this | when | npm |
+|---------|------|-----|
+| [spec-gate](packages/spec-gate) | a ticket needs to become a spec with a test for every requirement before anyone builds it. | `@lannguyensi/spec-gate` |
+| [orchestrator-workflow](packages/orchestrator-workflow) | you want a repository to run agent work through a planner, implementers and a reviewer, with every run kept as files. | `orchestrator-workflow` |
+| [agent-primitives](packages/agent-primitives) | an agent should prove its changes: run a test against a deliberately broken copy of the code, run checks and get a short JSON answer, or edit files without half-applied writes. | `agent-primitives` |
+| [okf-kit](packages/okf-kit) | you keep short reference docs that cite source code and want to know when the code has moved on. | `okf-kit` |
+| [slop-detector](packages/slop-detector) | you want to catch agent-written tells in pull requests and docs, such as leaked tool markup, em dashes and doubled headings. | not published (name taken by an unrelated package; run from a local build) |
+| [friction-log](packages/friction-log) | agents keep tripping over the same tool problems and you want them recorded and filed as issues. | `friction-log` |
+| [git-batch-cli](packages/git-batch-cli) | you work in many checkouts and want to fetch, report or fast-forward all of them safely. | not published |
+| [agent-engineering-playbook](packages/agent-engineering-playbook), [agentic-coding-playbook](packages/agentic-coding-playbook) | you want written guidance on building agent systems and on coding with agents. | documentation |
 
 Both playbooks are also published as one searchable site: <https://lannguyensi.github.io/agent-dx/>.
+
+This is a folder of independent packages, not an npm workspaces, pnpm, or lerna
+monorepo: there is no root `package.json` and no shared root `node_modules`.
+See [Repo layout and package status](docs/repo-layout.md) for which packages
+are published, private or documentation only.
 
 ## Quick start
 

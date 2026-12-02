@@ -1,19 +1,30 @@
 # orchestrator-workflow
 
-Installs an orchestrator-led agent workflow into any repository: one `.ai/`
-directory for run state, one marker-fenced policy section in `AGENTS.md`,
-and per-role subagent definitions with preselected models for the harnesses
-you actually use (Claude Code, OpenAI Codex, opencode).
+When a coding agent works on a real task in one long chat, the plan, the
+decisions and the proof that something works live only in that conversation.
+The same agent writes the change and judges it, a review gets skipped when time
+is short, and a week later nobody can say why the change looks the way it
+does. `orchestrator-workflow` gives a repository a fixed way to run agent work
+instead: one main agent (the orchestrator) plans and decides, narrow helper
+agents (subagents) each do one job, such as implementing one task or reviewing
+it, and every unit of work leaves a directory of plain files behind. It is for
+teams that already use a coding agent such as Claude Code, OpenAI Codex or
+opencode and want the work to be reviewable.
+
+It installs that way of working into any repository: one `.ai/` directory for
+run state, one marker-fenced policy section in `AGENTS.md`, and per-role
+subagent definitions with preselected models for the harnesses you actually use
+(Claude Code, OpenAI Codex, opencode). Start with
+[Architecture: why this shape](docs/architecture.md) for the loop diagram and
+the reasoning.
 
 The primary agent acts as the orchestrator: it owns goal, plan, task
 validation, acceptance, and the operator handoff. Review is never skipped:
 non-trivial review goes to a narrow reviewer subagent, and by default so does
 implementation (see [Run modes](#run-modes)); subagents return structured YAML
-evidence, not transcripts, and every unit of work leaves an auditable run
-directory behind. See [Architecture: why this shape](docs/architecture.md) for
-the loop diagram and the reasoning, and [Run contracts](docs/run-contracts.md)
-for the acceptance-criteria contract and the
-decision-authority record every run keeps.
+evidence, not transcripts. See [Run contracts](docs/run-contracts.md) for the
+acceptance-criteria contract and the decision-authority record every run
+keeps.
 
 ## Key features
 

@@ -1,124 +1,40 @@
 # agent-primitives
 
-Agent-first CLI primitives for narrow subagents: a mutation-probe runner, a
-verify runner, a PATH doctor, an identifier-drift guard, a commit-hygiene guard, a bounded-run guard, an all-or-nothing exact-text patcher, checkout snapshot/delta, and linked-worktree creation, removal and
-reporting, each returning one bounded JSON result instead of raw tool output.
+An AI agent that edits code, runs tests and reports back tends to go wrong in
+small, repeatable ways: it edits a file to try a mutation and forgets to put it
+back, it pastes pages of test output into its context, it guesses which tools
+are installed, it leaves a backup file in a commit, or it writes half of a
+multi-file edit and stops. `agent-primitives` is a command-line tool that gives
+an agent safe, narrow versions of those jobs. Every command prints one short
+JSON result and a stable exit code, so the agent reads a verdict instead of a
+log. People can read the same output, but the primary caller is another agent.
 
-## Overview
+## What it does
 
-`agent-primitives` is an agent-first CLI: JSON on stdout by default, one
-bounded result object per invocation, and stable exit codes (`0` ok, `1`
-finding, `2` cannot conclude, including a usage error; `guard` differs, see
-[docs/guard.md](docs/guard.md)). It exists to remove a
-few recurring failure classes in agent-driven review and implementation work:
-hand-edited mutation probes that forget to restore a file, verify output that
-blows past a harness's output cap, and "which binary is even on PATH"
-guesswork. Unlike its sibling packages, it defaults to JSON output (`-f,
---format text` opts into a human-readable rendering instead), because its
-primary caller is another agent, not a terminal. Part of
-[agent-dx](https://github.com/LanNguyenSi/agent-dx), playbooks and tooling
-for teams shipping with AI agents.
+The commands, grouped by the job they do:
 
-## Key features
+- **Prove a change is tested.** `probe` breaks the code on purpose (a mutant),
+  confirms the tests pass first, reruns them against the mutant, restores the
+  file either way, and says whether a test caught it.
+- **Run checks without the noise.** `verify` runs named checks (`build`,
+  `typecheck`, `lint`, `test`, or a repository preset) and reports a bounded
+  summary, optionally with one evidence record per check. `guard` runs a
+  command under a time limit and a memory cap in its own process group and
+  cleans up what it left running.
+- **Keep commits clean.** `hygiene` refuses backup files, rewrites of files that
+  may only be extended, and dropped test cases. `drift` finds prose and
+  comments that still mention an identifier a change deleted or renamed.
+- **Edit and inspect safely.** `patch` replaces exact text in one or more files
+  all or nothing, with a dry-run diff. `snapshot` and `delta` fingerprint a
+  checkout and compare it later.
+- **Work in linked worktrees.** `worktree` creates, lists, removes and sweeps
+  them without touching the main checkout.
+- **Set up.** `doctor` reports which required and optional tools are on `PATH`
+  and a few environment signals. `init` installs the package's own skill
+  document into a harness's skill directory.
 
-- `doctor`: checks a list of required and optional binaries on `PATH`
-  (`rg` is required; the default optional list leads with `ast-grep`,
-  the structural code-search tool the package's skill names for symbol
-  lookups) and reports a few environment signals
-  (git worktree, `node_modules`, whether a rebuild is likely needed).
-- `verify`: runs named checks (`build`, `typecheck`, `lint`, `test` by
-  default, or the repository `.agent-primitives.json` preset when it has a
-  `verify` section) and reports a compact, bounded summary instead of raw
-  output. Opt-in, it also runs argv-form checks without a shell (with a
-  validated selector) and writes one evidence envelope per check (replacing
-  the file, or adding to it with `--evidence-append`), described by the
-  shipped JSON Schema `schemas/evidence-envelope.json`.
-- `probe`: runs one mutation probe (or a `--plan` of several), confirms the
-  baseline passes first, and reports whether the target test caught the
-  mutant, restoring the file afterward either way.
-  `--report mutation-probes` prints the run as ready-to-paste
-  `mutation_probes` items (the orchestrator implementer contract's eleven
-  fields per mutant, merged from the `mutant` record and `mutation_probe`;
-  `--replayed` marks them as replays) instead of the JSON envelope.
-  A mutant can be a line edit (`-r`, `-M`/`-w`) or a unified diff (`-p/--patch`,
-  also `"patch"` in a plan entry): the diff's paths must be `a/` and `b/`
-  prefixed and relative to the repository root (not to `-C`), as plain
-  `git diff` produces (not `--no-prefix` or `--relative`; such a patch is
-  refused with a hint), may touch only the
-  `--file` target, and applies the same in `inplace` and `worktree` isolation,
-  including when the log directory is inside the checkout. `-M`/`-w` may
-  omit `-n/--line` when the `-M` text occurs on exactly one line of
-  `--file`: the probe derives that line (a warning says so) and refuses
-  `match_not_found`/`match_ambiguous` when it occurs on none or several.
-- `init`: installs the package's own skill document into a harness's skill
-  directory.
-- `drift`: finds prose and comments that still cite an identifier a change
-  deleted or renamed.
-- `hygiene`: refuses staged or committed backup files (`*.bak`, `*.orig`,
-  `*~`, and the BSD `sed -i` leftovers `*-e`, `*-E`, `*-n`, `*-r`, `*-s`)
-  and flags rewrites of extend-only files and dropped test cases (each
-  finding lists the dropped tests by name; a whole-file drop is excused only
-  by naming every dropped test), in a git
-  range, the index (`--staged`) or the working tree (`--worktree`); it warns
-  about uncommitted changes to tracked files that the comparison did not
-  cover.
-- `guard`: runs a command under a wall-clock timeout and a memory cap in its
-  own process group, kills the whole group at either limit, then finds, kills
-  and reports anything the command left running, with a distinct exit code
-  for each of timeout, cap and leftovers; for repros, hang probes and fuzz
-  loops.
-- `patch`: replaces exact text in one or more files from a JSON edit plan
-  (or one `--file`/`--old`/`--new` edit), resolving every edit first and
-  writing nothing when one is missing, ambiguous or overlapping; reports
-  the matching tier per edit, keeps line endings, BOM and file mode, and
-  has a `--dry-run` diff preview; refuses to write on a protected branch
-  (`main`, `master`, the branch `origin/HEAD` names, any `--protected`
-  name) unless `--allow-protected` says so.
-- `snapshot` / `delta`: save checkout/index/content fingerprints to a full
-  external artifact and compare the same checkout later.
-- `worktree create`: makes a linked worktree on a new branch with no upstream,
-  from a chosen base, without touching the main checkout; optionally writes
-  the `.ai/run` pointer, symlinks shared dependency directories, runs a setup
-  command and a smoke check, and reports the base sha as a ready
-  `run-base[<repo>] = <sha>` line.
-- `worktree remove`: removes one linked worktree, refusing a dirty, unpushed
-  or (with `--require-merged`, optionally against `--base <rev>`) unmerged one
-  unless `--force`, unlinking the
-  dependency links it finds without ever following them, keeping the branch
-  unless `--delete-branch` says otherwise, and never removing or switching the
-  main checkout. `--sync-main` then runs `git fetch --prune --no-prune-tags
-  origin` and fast-forwards a clean main checkout that is on the default
-  branch with no merge, cherry-pick, revert, rebase, `am` or bisect in
-  progress (otherwise it reports why it did not); an ignored file at a path
-  the fast-forward would add makes it skip before anything is touched, and
-  one at a parent path of such a file makes the merge itself fail, the main
-  checkout untouched either way.
-- `worktree sweep --root <dir> [--dry-run]`: removes every linked worktree
-  among the direct children of `<dir>` that is clean, merged into origin's
-  default branch (a squash merge counts only when `gh` reports its merged pull
-  request at the branch's tip; without `gh` it is skipped) and has commits of
-  its own, with its local branch and its ignored files; everything else is
-  listed with a reason (a branch without commits of its own, as just created
-  or merged by ancestry, is `no_own_commits`). Symlinked children are not
-  followed, and a branch that gained a commit while its worktree was removed
-  is kept. Exit `0` nothing skipped, `1` something skipped or a branch kept
-  (`partial`), `2` refused.
-- `worktree list`: reports every worktree of a repository, or every work tree
-  below `--root`, with its branch, `.ai/run` pointer, dirty state, commits
-  ahead of and behind the default base (or a remote-tracking `--base <rev>`), merge verdict and
-  dependency links.
-- Non-Node repositories are supported: PHP (PHPUnit, PHPStan,
-  PHP_CodeSniffer) output is recognized by `verify` and `probe` alongside
-  vitest, tsc, and eslint; `probe`'s zero-tests guard additionally
-  recognizes pytest's final summary line (`3 passed in 0.01s` and its
-  `no tests ran in 0.00s` zero-tests form), and its byte-identical
-  fallback additionally recognizes `go test`'s package result lines
-  (`ok <pkg> 0.329s`, `ok <pkg> (cached)`, `FAIL <pkg> 0.435s`).
-- Every command accepts the same global flags (`-f/--format`, `-C/--cwd`,
-  `-m/--max-chars`, `-l/--log-dir`, and `--json` as an alias for
-  `-f json`); see
-  [Output shape](docs/output-shape.md) for the JSON envelope and the
-  `-m` reduction algorithm.
+Part of [agent-dx](https://github.com/LanNguyenSi/agent-dx), playbooks and
+tooling for teams shipping with AI agents.
 
 ## Install / quick start
 
@@ -138,23 +54,74 @@ Requires Node >= 20 and git (2.35 or newer for `probe`'s default
 worktree isolation; `doctor` reports its `git-version` check ok from
 2.36).
 
-## Usage
+## Example
+
+Check the last commit of a repository for backup files, extend-only rewrites
+and dropped test cases:
+
+```bash
+agent-primitives hygiene --base HEAD~1 --head HEAD
+```
+
+The command prints one line of JSON and exits `0`. Shown here pretty-printed,
+with `cwd` shortened:
+
+```json
+{
+  "tool": "agent-primitives",
+  "version": "0.24.0",
+  "command": "hygiene",
+  "status": "ok",
+  "durationMs": 103,
+  "cwd": "/path/to/repo",
+  "truncated": false,
+  "logs": [],
+  "warnings": [],
+  "base": "HEAD~1",
+  "head": "HEAD",
+  "base_sha": "07a3561a687943b26b75cea9e9a7c78af3087dce",
+  "head_sha": "9cf1ccc19dd1bedf952bafdc204f97a4dca98d27",
+  "merge_base": "07a3561a687943b26b75cea9e9a7c78af3087dce",
+  "max_delete_percent": 20,
+  "extend_only": [],
+  "intended_declarations": [],
+  "intended_deletions": [],
+  "findings": [],
+  "uncommitted_files": [],
+  "counts": {
+    "files": 2,
+    "backupFiles": 0,
+    "extendOnlyRewrites": 0,
+    "testCaseDrops": 0,
+    "intendedDeletions": 0,
+    "uncommitted": 0
+  }
+}
+```
+
+An empty `findings` list and exit `0` mean the commit is clean; a finding makes
+the status `fail` and the exit code `1`. Exit codes are shared by every
+command: `0` ok, `1` finding, `2` cannot conclude, including a usage error
+(`guard` differs, see [docs/guard.md](docs/guard.md)). `-f text` prints a
+human-readable rendering instead of JSON, and `-m/--max-chars` bounds the
+output size; see [Output shape](docs/output-shape.md).
+
+Another call, a mutation probe:
 
 ```bash
 agent-primitives probe --file src/foo.js -n 12 -r 'return false;' \
   -t 'npm test'
 ```
 
-Mutates line 12 of `src/foo.js` to `return false;`, confirms `npm test`
-passes first (the baseline), reruns it against the mutant, restores the
-file, and reports whether the test caught it (`killed`) or missed it
-(`survived`). A mutant that broke the build instead of a test is
-reported `build_failed` rather than `killed` when the output of the
-mutant run (its tail, or the full log when the tail was truncated) shows
-it in go test, tsc or vitest output. Limits: other toolchains keep
-`killed`, a vitest command should be narrowed to the test files that
-import the mutated module, and a test command that is itself a compiler
-or type check needs `--no-build-detect` (see [`probe`](docs/probe.md)).
+It mutates line 12 of `src/foo.js` to `return false;`, confirms `npm test`
+passes first (the baseline), reruns it against the mutant, restores the file,
+and reports whether the test caught it (`killed`) or missed it (`survived`). A
+mutant that broke the build instead of a test is reported `build_failed`
+rather than `killed` when the output of the mutant run shows it in go test, tsc
+or vitest output. Limits: other toolchains keep `killed`, a vitest command
+should be narrowed to the test files that import the mutated module, and a test
+command that is itself a compiler or type check needs `--no-build-detect` (see
+[`probe`](docs/probe.md)).
 
 ## Documentation
 
@@ -182,69 +149,7 @@ or type check needs `--no-build-detect` (see [`probe`](docs/probe.md)).
   section a `probe` warning points to.
 - [Output shape](docs/output-shape.md): the JSON envelope, global flags,
   and the `-m/--max-chars` reduction algorithm.
-
-## Architecture
-
-`src/cli.ts` registers every command and sends each result through
-`buildEnvelope` in `src/envelope.ts`, which applies the `-m` bound and
-maps the status to the exit code. Each command lives in its own module:
-
-| Command | Module |
-| --- | --- |
-| `doctor` | `src/doctor/index.ts` |
-| `verify` | `src/verify/index.ts`, output detectors in `src/verify/detectors/`, evidence envelope and selector rules in `src/verify/evidence.ts` (schema: `schemas/evidence-envelope.json`) |
-| `probe` | `src/probe/` (`index.ts`, `setup.ts`, `step.ts`, `session.ts`, `isolation.ts` and helpers) |
-| `init` | `src/init/index.ts`, digest ledger in `src/init/ledger.ts`; installs `assets/skill/SKILL.md` |
-| `drift` | `src/drift/` |
-| `hygiene` | `src/hygiene/index.ts`, using `src/drift/git.ts` |
-| `patch` | `src/patch/` (`index.ts` plan and write phase, `branch-guard.ts` protected-branch guard, `engine.ts` matching, `hint.ts`, `diff.ts`) |
-| `guard` | `src/guard/` (`index.ts` run, limits and sweeps; `ps.ts` the process table), spawning through `src/bounded-spawn.ts` |
-| `snapshot`, `delta` | `src/snapshot/` |
-| `worktree` | `src/worktree/` (`create.ts`, `remove.ts`, `sweep.ts`, `sync.ts`, `list.ts`; shared git helpers in `git.ts`, the smoke verdict in `readiness.ts`) |
-
-`verify` spawns its checks through `execCommand` in `src/exec.ts`, and reads
-its optional check preset from the same repository `.agent-primitives.json`
-`probe` reads (`src/probe/defaults-file.ts`, with the name vocabulary both
-share in `src/check-names.ts`).
-`probe` is split into a setup phase (`src/probe/setup.ts`: containment,
-lock, stale-marker recovery, worktree preparation, baseline) and a
-per-mutant step (`src/probe/step.ts`: in-flight marker, apply, test,
-restore, classify), which `--plan` runs once per mutant; a `--plan`
-whose mutants name more than one test command runs each further
-command's baseline through the same baseline gate in `setup.ts`
-(`runBaselineGate`) before its first mutant;
-[docs/probe.md](docs/probe.md) shows the order of its gates. Both phases
-go through `src/probe/session.ts`: its `runPreThenTest` starts the
-baseline's and each mutant's `--pre` and test command through
-`execCommand` (the final `--pre` rebuild under `-i inplace` goes
-through `runFinalRebuild` in the same module, which `probe/index.ts`
-calls through `finalRebuildOrWarn`), and its
-`prepareWorktreeSession` creates the `-i worktree` copy through
-`src/probe/isolation.ts`. `doctor` reuses `src/lock.ts` and
-`src/probe/isolation.ts` to read the markers and scratch worktrees
-`probe` leaves behind. The diagram shows the main imports between the
-`verify`, `probe` and `doctor` modules and the shared ones; output
-helpers that `setup.ts` and `step.ts` also import from `exec.ts` are
-left out.
-
-```mermaid
-flowchart TD
-  VER["verify/index.ts"] -->|execCommand| EXEC["exec.ts"]
-  PRB["probe/index.ts"] --> SET["probe/setup.ts"]
-  PRB --> STP["probe/step.ts"]
-  SET --> SES["probe/session.ts"]
-  STP --> SES
-  PRB -->|finalRebuildOrWarn| SES
-  SET -->|acquireLock| LCK["lock.ts"]
-  STP -->|writeMarker| LCK
-  SES -->|execCommand| EXEC
-  SES -->|beginWorktree| ISO["probe/isolation.ts"]
-  ISO --> CON["probe/containment.ts"]
-  ISO --> LP["probe/link-policy.ts"]
-  LP --> CON
-  DOC["doctor/index.ts"] --> LCK
-  DOC --> ISO
-```
+- [Architecture](docs/architecture.md): which module implements each command and how `verify`, `probe` and `doctor` share code.
 
 ## Development
 
