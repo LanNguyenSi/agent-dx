@@ -39,7 +39,7 @@ import {
   sha256Tag,
   type Spec,
 } from "../formats/index.js";
-import { LintGitError } from "../lint/git/exec.js";
+import { LintGitError, checkIgnore, describeIgnore } from "../lint/git/exec.js";
 import { resolveHead } from "../lint/git/index.js";
 import {
   hasGitInputs,
@@ -373,6 +373,27 @@ export function proposeSpecDir(
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
       return refuse(`${BINDINGS_LOG_FILE} cannot be checked`);
     }
+  }
+
+  // The log must reach the repository: an ignore rule that matches it (and
+  // does not track it, the log not existing yet) would leave the spec
+  // proposed with no log in any commit. The verdict is git's own, from the
+  // exit status of a plain check, so an exception rule is honoured.
+  try {
+    const verdict = checkIgnore(
+      git.repo,
+      repoPathOf(specPath, BINDINGS_LOG_FILE),
+    );
+    if (verdict.ignored) {
+      return refuse(
+        `${repoPathOf(specPath, BINDINGS_LOG_FILE)} would be ignored by git: ${describeIgnore(verdict)}; the log must be committed with the spec, so add an exception for it (for example !${SPECS_DIR}/*/${BINDINGS_LOG_FILE}) or remove the rule; nothing was written`,
+      );
+    }
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return refuse(
+      `whether ${BINDINGS_LOG_FILE} is ignored by git could not be checked (${err.code})`,
+    );
   }
 
   // Every file the final lint reads from the work tree is the file at HEAD:

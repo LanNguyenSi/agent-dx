@@ -174,7 +174,11 @@ describe("spec-gate repo-check", { timeout: 60_000 }, () => {
       { "specs/a/spec.md": null, "specs/a2/spec.md": spec("a", "proposed") },
       "rename",
     );
-    expect(found(repo)).toEqual(["specs/a/spec.md spec-removed"]);
+    // The copy at the new path is proposed with no log beside it.
+    expect(found(repo)).toEqual([
+      "specs/a/spec.md spec-removed",
+      "specs/a2/spec.md log-missing",
+    ]);
   });
 
   it("an off-layout proposed spec moved into specs/ with a forged log is reported", async () => {
@@ -244,16 +248,30 @@ describe("spec-gate repo-check", { timeout: 60_000 }, () => {
     ]);
   });
 
-  it("a draft spec that stops being a draft or is renamed stays clean", async () => {
+  it("a draft spec that stops being a draft is no protected spec, but a proposed one needs its log", async () => {
     const repo = await merged({ "specs/d/spec.md": spec("d", "draft") });
     await repo.commit({ "specs/d/spec.md": spec("e", "proposed") }, "move on");
+    expect(found(repo)).toEqual(["specs/d/spec.md log-missing"]);
+    await repo.commit({ "specs/d/bindings.log": LOG }, "its log");
+    expect(found(repo)).toEqual([]);
+  });
+
+  it("a draft spec that is renamed stays clean", async () => {
+    const repo = await merged({ "specs/d/spec.md": spec("d", "draft") });
+    await repo.commit(
+      { "specs/d/spec.md": null, "specs/e/spec.md": spec("e", "draft") },
+      "rename",
+    );
     expect(found(repo)).toEqual([]);
   });
 
   it("an id changed in place is spec-id-changed", async () => {
     const repo = await merged({ "specs/a/spec.md": spec("a", "proposed") });
     await repo.commit({ "specs/a/spec.md": spec("other", "proposed") }, "id");
-    expect(found(repo)).toEqual(["specs/a/spec.md spec-id-changed"]);
+    expect(found(repo)).toEqual([
+      "specs/a/spec.md log-missing",
+      "specs/a/spec.md spec-id-changed",
+    ]);
   });
 
   it("a proposed spec set back to draft is spec-status-reverted", async () => {
@@ -412,7 +430,10 @@ describe("spec-gate repo-check", { timeout: 60_000 }, () => {
     await repo.checkout("pr", main);
     await repo.sh("rm", "-q", "--cached", "Specs/a/SPEC.md");
     await repo.commitRaw({ "specs/a/spec.md": spec("a", "proposed") }, "lower");
-    expect(found(repo)).toEqual(["Specs/a/SPEC.md spec-removed"]);
+    expect(found(repo)).toEqual([
+      "Specs/a/SPEC.md spec-removed",
+      "specs/a/spec.md log-missing",
+    ]);
   });
 
   it("a log in a case variant is protected too", async () => {

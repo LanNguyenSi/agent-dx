@@ -12,7 +12,9 @@
  * diff base is searched there by the spec's id, not only its path. Every log
  * merged there for this spec must be extended by the log at HEAD (an entry
  * that was merged is never rewritten, even with a recomputed chain, nor
- * removed), and a proposed spec that left its directory is an error.
+ * removed), and a proposed spec that left its directory is an error. A log
+ * that exists in the work tree, is not tracked and is ignored by git is
+ * `log-ignored`: a commit made with `git add` leaves it out.
  *
  * After a squash or rebase merge the propose commit is not in the history
  * of the default branch. When the diff base holds the log of this spec at
@@ -52,6 +54,7 @@ import {
 } from "../../state/git.js";
 import { readSpecFile } from "../files.js";
 import { LintGitError, isAncestor, isCommit } from "../git/index.js";
+import { checkIgnore, describeIgnore } from "../git/exec.js";
 import { valueOf } from "../inputs.js";
 import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
 
@@ -189,6 +192,40 @@ function checkHistory(
  * the rule; a caller that must tell a failed read from a finding calls this.
  */
 export function checkLog(ctx: RuleContext): RuleFinding[] {
+  const found = checkLogContent(ctx);
+  const git = ctx.git;
+  const specDir = ctx.specDir;
+  if (git === undefined || specDir === undefined) return found;
+  const specPath = specPathIn(git.repo, specDir);
+  if (
+    specPath === null ||
+    !isSpecLayoutPath(specPath) ||
+    !readSpecFile(specDir, LOG).ok
+  ) {
+    return found;
+  }
+  return [...found, ...logIgnoredFindings(git, specPath)];
+}
+
+/**
+ * The log exists in the work tree and git would ignore it: it is not
+ * tracked (a tracked path is never ignored) and a rule matches it, so a
+ * commit made with `git add` leaves it out and a clone has none. A path the
+ * git reads do not accept is refused by `checkIgnore` (`path-invalid`).
+ */
+function logIgnoredFindings(git: GitInputs, specPath: string): RuleFinding[] {
+  const logPath = repoPathOf(specPath, LOG);
+  const verdict = checkIgnore(git.repo, logPath);
+  if (!verdict.ignored) return [];
+  return [
+    at(
+      "log-ignored",
+      `${logPath} is not tracked and git ignores it (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception for it (for example !${SPECS_DIR}/*/${LOG}) or track it with git add -f`,
+    ),
+  ];
+}
+
+function checkLogContent(ctx: RuleContext): RuleFinding[] {
   const git = ctx.git;
   const specDir = ctx.specDir;
   if (git === undefined || specDir === undefined) {
@@ -561,7 +598,7 @@ export const BINDINGS_LOG_RULES: readonly RuleDef[] = [
     ackable: false,
     needsGit: true,
     summary:
-      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; and a proposed spec has not left its directory.",
+      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git.",
     needs: ["spec"],
     uses: ["bindings", "testplan"],
     check: checkBindingsLog,

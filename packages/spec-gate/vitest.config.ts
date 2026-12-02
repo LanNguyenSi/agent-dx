@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // Every test file runs with an empty HOME and XDG_CONFIG_HOME, so the
+    // developer's global git ignore cannot change a verdict.
+    setupFiles: ["test/setup/isolate-home.ts"],
     // The suite spawns the built CLI from dist/ as a child process, so
     // dist/ and any future fixture trees under test/fixtures/ must never
     // be picked up as this package's own test files. The worked example's toy

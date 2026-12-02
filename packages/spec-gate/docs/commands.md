@@ -106,7 +106,11 @@ files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too).
 Only then does it run the final lint with those git inputs (resolved as for
 `lint`) and, when it is clean, set the frontmatter `status` to `proposed` and
 create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
-lint has findings and 2 on any refusal.
+lint has findings and 2 on any refusal. The log must be committed with the
+spec: before it writes anything `propose` asks git whether `bindings.log`
+would be ignored (a `.gitignore` or `specs/.gitignore` rule, `.git/info/exclude`
+or a global ignore file) and refuses when it would, naming the file, the line
+and the pattern; add an exception such as `!specs/*/bindings.log`.
 
 `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
@@ -123,7 +127,9 @@ checks the whole repository rather than one spec directory: every `spec.md`
 at the diff base (the one merge base of `HEAD` and the `--default-ref`
 commit, resolved as for `lint`) that is not a draft or has a `bindings.log` must still be
 at its path at `HEAD`, parse, keep its id, not go back to `draft` and keep
-its log. It prints one JSON report line (`spec-gate-repo-check/1`) and exits
+its log, and a proposed spec that `HEAD` adds or changes under `specs/<name>/`
+has its log beside it in the tree (`log-missing`, the sign of a log an ignore
+rule kept out of the commit). It prints one JSON report line (`spec-gate-repo-check/1`) and exits
 0 without findings, 1 with findings and 2 on a usage error. CI runs it on
 every pull request, not only on spec pull requests; it is described in
 [lint.md](lint.md) ("Repository check"), the code lives in
