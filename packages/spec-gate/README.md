@@ -51,7 +51,7 @@ npx spec-gate --version
 ```
 
 ```
-0.1.2
+0.2.0
 ```
 
 Install the skill and the three role files for Claude Code (`--harness` also
@@ -62,7 +62,7 @@ npx spec-gate init
 ```
 
 ```
-{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"},{"path":".claude/agents/spec-gate-cold-reader.md","harness":"claude","status":"written"}, ...],"gate_version":"0.1.2"}
+{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"},{"path":".claude/agents/spec-gate-cold-reader.md","harness":"claude","status":"written"}, ...],"gate_version":"0.2.0"}
 ```
 
 Write the request into a file and take it in as a spec:
@@ -73,7 +73,7 @@ npx spec-gate status specs/quiet-flag
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"0.1.2"}
+{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"0.2.0"}
 ```
 
 `intake` prints nothing and exits 0; it created `specs/quiet-flag/source/` with
