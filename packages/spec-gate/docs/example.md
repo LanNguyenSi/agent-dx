@@ -643,9 +643,9 @@ closure counts an envelope only when the head holds the commit it names. So the
 pull request reaches the default branch by a merge commit or a rebase, never by
 a squash: a squash drops the test-only commit out of the default branch's
 history and closure then lists that `fail` as ignored `not-on-head`, which
-leaves `TP-1` `unproven` with reason `no-red`. The push that stands in for the
-merge in Step 8 keeps every commit of the branch reachable, as a merge commit
-or a rebase would.
+leaves `TP-1` `unproven` (`no-counted-evidence`, or `no-red` once a `pass` is recorded again at the squashed commit). The push in Step 8 merges
+only the spec; it is the implementation pull request, not shown here, whose
+merge method keeps or drops these commits.
 
 ## Step 8: hand over (CLI)
 

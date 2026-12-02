@@ -36,7 +36,7 @@ describe("docs/closure.md", () => {
 
   it("states how a red-first row's evidence is produced, as a test-only commit", () => {
     expect(flatDoc).toContain(
-      "the tests of the row (or of the rows that share its selector, one row group) are committed in a commit that changes no production file, before the commit that turns them green, and the red run is recorded at that test-only commit",
+      "the tests of the row are committed in a commit that changes no production file, before the commit that turns them green, and the red run is recorded at that test-only commit",
     );
     expect(flatDoc).toContain(
       "Its last counted `fail` then names the test-only commit and the counted `pass` names the implementation commit or a descendant of it",
@@ -48,7 +48,10 @@ describe("docs/closure.md", () => {
       "The merge method is therefore part of the evidence and not of the report: the work must reach the default branch by a merge commit or a rebase, which keep the test-only commit of a `red-first` row, and every commit its envelopes name, reachable from the head, while a squash drops them out of that history",
     );
     expect(flatDoc).toContain(
-      "The symptom of a squash is `not-on-head`: the red envelope of the dropped commit is listed as ignored with that reason and the row falls to `unproven` with reason `no-red`, because the squashed commit holds the `pass` and nothing red",
+      "The symptom of a squash is `not-on-head`: every envelope recorded at a commit of the branch is listed as ignored with that reason",
+    );
+    expect(flatDoc).toContain(
+      "The row falls to `unproven` with reason `no-counted-evidence` when nothing was recorded at a commit the head holds, and with reason `no-red` when a `pass` was recorded again at the squashed commit or later",
     );
   });
 });

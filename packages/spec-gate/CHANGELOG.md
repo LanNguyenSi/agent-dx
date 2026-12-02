@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 
-- `docs/closure.md` says how the evidence of a `red-first` row has to be made so the closing check counts it: the tests of the row (or of the rows sharing its selector) go into a commit that changes no production file, before the commit that turns them green, with the red run recorded at that commit, and the work reaches the default branch by a merge commit or a rebase, because a squash drops that commit and the report then lists its red envelope as ignored `not-on-head` with the row `unproven` (`no-red`). `docs/example.md` shows the two commits and the non-squash merge in the worked example. No behaviour changed; `test/closure/docs.test.ts` pins the sentences.
+- `docs/closure.md` says how the evidence of a `red-first` row has to be made so the closing check counts it: the tests of the row go into a commit that changes no production file, before the commit that turns them green, with the red run recorded at that commit, and the work reaches the default branch by a merge commit or a rebase, because a squash drops that commit and the report then lists its red envelope as ignored `not-on-head` with the row `unproven` (`no-counted-evidence`, or `no-red` when a `pass` was recorded again at the squashed commit). `docs/example.md` shows the two commits and the non-squash merge in the worked example. No behaviour changed; `test/closure/docs.test.ts` pins the sentences.
 
 ### Security
 
