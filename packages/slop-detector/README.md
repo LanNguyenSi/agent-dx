@@ -65,7 +65,7 @@ A composite action builds this package from the checkout at the action's ref and
     severity-threshold: block
 ```
 
-`v1` points at the slop-detector 0.9.0 release commit. The fixes listed under 0.10.0 in [CHANGELOG.md](CHANGELOG.md) (symlink and MCP path containment, terminal escaping, pinned action dependencies) are not in that commit, so choose the release commit whose CHANGELOG section contains the fixes you need. The action does not install from the npm registry because the bare `slop-detector` name there belongs to an unrelated package. To run the `workflow-slop` pack in another repository as a separate, minimally permissioned job, call the reusable workflow instead; see [Use from another repo](docs/workflow-slop.md#use-from-another-repo).
+`v1` points at the slop-detector 0.10.0 release commit and moves when a later release is cut, so a `v1` pin can change under you; pin the release commit whose CHANGELOG section contains the fixes you need. 0.10.0 also changes behaviour: a run whose configured regexes or globs exceed the time bound fails with exit 2 (see [CHANGELOG.md](CHANGELOG.md)). The action does not install from the npm registry because the bare `slop-detector` name there belongs to an unrelated package. To run the `workflow-slop` pack in another repository as a separate, minimally permissioned job, call the reusable workflow instead; see [Use from another repo](docs/workflow-slop.md#use-from-another-repo).
 
 | Input | Default | Meaning |
 | --- | --- | --- |
