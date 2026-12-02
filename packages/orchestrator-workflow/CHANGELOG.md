@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `assets/skill/references/spec-handover.md` gained a "Red-first evidence
+  across the merge" section after Closure, so a builder in a spec-bound run
+  produces red-first evidence the spec tool's closing check counts: the tests
+  a `red-first` test-plan row needs are committed on their own, in a commit
+  that changes no production file, before the commit that turns them green,
+  with the red run recorded at that commit, and the merge of the work must
+  keep those commits reachable from the default branch (a merge commit and a
+  rebase do, a squash does not, and the closing check then lists the red
+  envelope as ignored `not-on-head`, which leaves the row unproven). The
+  counting itself stays the spec tool's, named by a pointer to its closure
+  docs, and which role writes that commit is not decided here. Pinned in
+  `test/spec-handover.test.ts`.
+
 ## [0.54.0] - 2026-11-30
 
 ### Added
