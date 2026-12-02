@@ -5,7 +5,7 @@ import { lintSpecDir, type LintReport } from "../../src/lint/index.js";
 import { edited, specDir } from "./helpers.js";
 
 /**
- * Measurement (AC4): three behaviour defaults whose `reason` cites a path that
+ * Measurement: three behaviour defaults whose `reason` cites a path that
  * describes the area but settles nothing between the options the default picked.
  * The lint cannot tell this from a settled reason: it only checks that an
  * `affects_behavior: true` default is covered by a test-plan row. This records

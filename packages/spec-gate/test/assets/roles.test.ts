@@ -591,6 +591,8 @@ describe("each role owns exactly its files", () => {
       "A default (`DF`) is allowed only for a choice with no observable result (`affects_behavior: false`) or for one that a request line or a repository path settles, and its `reason` cites that line ID or path.",
       'Every entry of the "Open questions" list ends as a question or as a `DF` or `AC` that cites what settles it, and a point the repository settles is never asked.',
       "A request line settles a choice only when it gives a different result under each option; an example that every option produces alike settles nothing.",
+      "from a request line that settles the choice (its `reason` cites that line ID)",
+      "the greenfield default is its own rule and is exempt",
     ])
       expect(text).toContain(clause);
   });
@@ -739,9 +741,20 @@ describe("the translator carries a recommendation on every question and defaults
   it("adds a behaviour default on the decision pass only from an answer or a settling fact", () => {
     const sec = duties();
     expect(sec).toContain(
-      "you add a `DF` with `affects_behavior: true` only when it follows from an answer (its `reason` cites that `QN` ID) or from a cited repository fact that settles the choice",
+      "you add a `DF` with `affects_behavior: true` only when it follows from an answer (its `reason` cites that `QN` ID)",
     );
+    expect(sec).toContain("or from a cited repository fact that settles it");
     expect(sec).toContain("ask it as a question instead of defaulting it");
+  });
+
+  it("also takes a request line that settles the choice as a source, and exempts the greenfield default", () => {
+    const sec = duties();
+    expect(sec).toContain(
+      "from a request line that settles the choice (its `reason` cites that line ID)",
+    );
+    expect(sec).toContain(
+      "the greenfield default is its own rule and is exempt",
+    );
   });
 });
 
@@ -973,19 +986,36 @@ describe("the cold-reader duties", () => {
     "Default source.",
   ];
 
-  it("the default-source duty names a behaviour default whose reason does not settle the choice", () => {
+  const defaultSourceDuty = (): string | undefined => {
     const sec = (
       section(read(roleFile("cold-reader")), "Duties") ?? ""
     ).replace(/\s+/g, " ");
-    const duty = sec.split("- **").find((b) => b.startsWith("Default source."));
+    return sec.split("- **").find((b) => b.startsWith("Default source."));
+  };
+
+  it("the default-source duty names a behaviour default whose reason does not settle the choice", () => {
+    const duty = defaultSourceDuty();
     expect(duty).toBeDefined();
     for (const clause of [
       "every default with `affects_behavior: true`",
-      "does its `reason` cite an answer (a `QN` ID) or a repository fact that actually settles the choice",
+      "does its `reason` cite an answer (a `QN` ID)",
+      "or a repository fact that actually settles it",
       "a repository fact",
       "settles nothing",
     ])
       expect(duty, clause).toContain(clause);
+  });
+
+  it("the default-source duty accepts a request line that settles the choice", () => {
+    expect(defaultSourceDuty()).toContain(
+      "a request line that settles the choice (its line ID)",
+    );
+  });
+
+  it("the default-source duty exempts the greenfield default", () => {
+    expect(defaultSourceDuty()).toContain(
+      'The greenfield default (reason "greenfield per discovery") is its own rule and needs no such source.',
+    );
   });
 
   it.each(LABELS)("has the duty %s", (label) => {

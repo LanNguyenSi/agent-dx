@@ -124,6 +124,12 @@ describe("questions.json", () => {
     ).toEqual(["reason-without-recommendation @ QN-1.recommended_reason"]);
   });
 
+  it("reports only the empty value for an empty reason with no recommendation", () => {
+    expect(
+      codes({ questions: [question({ recommended_reason: "" })] }),
+    ).toEqual(["empty-value @ QN-1.recommended_reason"]);
+  });
+
   it("defaults answers to an empty list; an explicit empty list means the same", () => {
     const absent = validateQuestions({ questions: [question()] });
     const empty = validateQuestions({ questions: [question()], answers: [] });

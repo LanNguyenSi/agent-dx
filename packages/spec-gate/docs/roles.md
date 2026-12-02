@@ -115,8 +115,10 @@ point the repository settles is never asked. Every question carries a
 recommended option with a one-line reason, of every class, so a person can
 answer it by accepting the recommendation. On the decision pass the translator
 adds a behaviour default (`affects_behavior: true`) only when it follows from an
-answer (its `reason` cites that question id) or from a cited repository fact
-that settles the choice; otherwise it asks.
+answer (its `reason` cites that question id), from a request line that settles
+the choice (its `reason` cites that line ID), or from a cited repository fact
+that settles it; the greenfield default is its own rule and is exempt.
+Otherwise it asks.
 
 ## The greenfield rule
 

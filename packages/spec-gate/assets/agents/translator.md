@@ -73,9 +73,11 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   produces alike (a cut that truncating and rounding both give) settles
   nothing, and the choice stays a question. On the decision pass, once the
   answers are in, you add a `DF` with `affects_behavior: true` only when it
-  follows from an answer (its `reason` cites that `QN` ID) or from a cited
-  repository fact that settles the choice; anything else is still open, so you
-  ask it as a question instead of defaulting it. A default is an
+  follows from an answer (its `reason` cites that `QN` ID), from a request line
+  that settles the choice (its `reason` cites that line ID), or from a cited
+  repository fact that settles it; the greenfield default is its own rule and
+  is exempt. Anything else is still open, so you ask it as a question instead
+  of defaulting it. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
   write a decision only from an answer in `questions.json`, copying its
   channel, author, time and comment URL into the provenance.
