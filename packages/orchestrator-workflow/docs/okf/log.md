@@ -1,5 +1,7 @@
 # Bundle log
 
+- 2026-12-02T17:49:06Z, README rewrite: the README now opens with the problem it addresses, which moved its later lines by 11, and CHANGELOG.md gained an [Unreleased] entry; install-fence-mechanics, model-preselection, review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset re-verified (their README.md, CHANGELOG.md and INSTALL-AGENT.md citations read the cited text at the cited lines, the CHANGELOG ones are released-version heading anchors, and the three README line citations in run-state-lifecycle-and-markers were already re-pointed). Re-stamped five docs.
+
 - 2026-12-02T13:09:06Z, orchestrator-workflow 0.55.0 release: the npx pins in README.md, INSTALL-AGENT.md, docs/install-reference.md and docs/model-routing-reference.md moved from 0.54.0 to 0.55.0; install-fence-mechanics, model-preselection, run-state-lifecycle-and-markers and subagent-contracts-superset re-verified (none cites the pinned version).
 
 - 2026-12-02T12:03:05Z, Re-stamped after the spec-handover reference gained the red-first evidence and merge-method section; run-state-lifecycle-and-markers, review-gate-and-waivers and subagent-contracts-superset were re-verified against it, no claim changed.
