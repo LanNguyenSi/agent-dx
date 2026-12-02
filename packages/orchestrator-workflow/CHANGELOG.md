@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README now opens with the problem the workflow addresses, who it is for, and a link to `docs/architecture.md`, before the install description.
+
 ## [0.55.0] - 2026-12-02
 
 ### Added

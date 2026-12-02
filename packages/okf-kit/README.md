@@ -1,12 +1,21 @@
 # okf-kit
 
-CLI that validates OKF v0.1 and v0.2 knowledge bundles for structural correctness, staleness, and citation drift.
+A knowledge bundle is a folder of short Markdown reference docs about a
+codebase (how the installer works, what the review rules are), written so that
+both people and AI agents can read them. Each doc says which source files it
+describes and cites exact lines. Without a check, those docs rot quietly: the
+code moves, the cited line now points at something else, a link breaks, and an
+agent that trusts the doc acts on a claim that stopped being true. `okf-kit`
+is the check. It reads the bundle next to the git history of the code and
+reports broken links, malformed frontmatter, docs whose source changed after
+they were last verified, and citations whose line numbers shifted. Run it in
+CI or before a commit.
 
 Part of [agent-dx](https://github.com/LanNguyenSi/agent-dx), playbooks and tooling for teams shipping with AI agents.
 
 ## Overview
 
-`okf-kit` checks knowledge bundles against the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents. The check catalog was shaped by the Phase-0 OKF pilot in agent-tasks ([PR #385](https://github.com/LanNguyenSi/agent-tasks/pull/385)), where a few structural mistakes (bad links, absolute paths) turned out to be easy to make and easy to catch mechanically.
+`okf-kit` checks bundles written in the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents (v0.2 bundles are checked too).
 
 It validates frontmatter shape, link resolution, staleness against git history, and citation drift (a `path:N` citation whose line numbers shifted under it); `init` scaffolds a starter bundle and `docs-for` answers "which docs claim this source path".
 
@@ -21,6 +30,37 @@ It validates frontmatter shape, link resolution, staleness against git history, 
 - Citation targets cover `.ts`, `.js`, `.mjs`, `.md`, `.yml`, `.yaml`, `.json`, `.prisma`, `.go` and `.tsx`; a backticked `` `path.ext:N` ``/`` `path.ext:N-M` `` citation whose extension is outside that set reports an `extension-unrecognised` notice (advisory, never counted toward `--strict`) instead of being silently skipped -- directory-qualified in any form, directory-less in the range or anchored form, with a malformed `#anchor` or without one.
 - `--dirty-as-now` makes a pre-commit `check` run report the same staleness verdict CI reports after the commit lands; see [Staleness](docs/staleness.md).
 - `--require-anchors` and `--prose-line-references` opt into stricter checks for a bundle whose citations are already anchored.
+
+## Example
+
+This repository ships a bundle for `orchestrator-workflow` at
+`packages/orchestrator-workflow/docs/okf`. From the repository root, check it
+for stale docs, broken links and moved citations:
+
+```bash
+okf-kit check packages/orchestrator-workflow/docs/okf --rule sources-fresh,links-resolve,citations-resolve --min-severity warning
+```
+
+```text
+okf-kit: clean, no findings in <repo>/packages/orchestrator-workflow/docs/okf
+```
+
+The exit code is `0`. Each finding prints one line: severity, rule id, file,
+message. An error finding exits `1`; a warning exits `1` only under `--strict`.
+Then ask which docs of the bundle claim a source file:
+
+```bash
+okf-kit docs-for packages/orchestrator-workflow/docs/okf packages/orchestrator-workflow/src/init.ts
+```
+
+```text
+install-fence-mechanics.md: packages/orchestrator-workflow/src/init.ts
+model-preselection.md: packages/orchestrator-workflow/src/init.ts
+operator-install-and-registry.md: packages/orchestrator-workflow/src/init.ts
+```
+
+If you change `src/init.ts`, those three docs are the ones to re-verify. In the
+output above, `<repo>` stands for the absolute path of the checkout.
 
 ## Install
 
@@ -119,6 +159,10 @@ Pin the exact version and use a full (non-shallow) checkout; [CI usage](docs/ci.
 - [Re-stamping docs (`restamp`)](docs/restamp.md): set the stamp of the docs `check` reports stale, after the source commit, with an optional `log.md` entry, and when it refuses.
 - [Prose line references](docs/prose-line-references.md): the opt-in `--prose-line-references` check for line numbers written outside `citations-resolve`'s own grammar.
 - [CI usage](docs/ci.md): shallow-clone caveats, the pinned-version rationale, the template's pin, and the `templates/okf-staleness.yml` warn-only workflow template.
+
+## Background
+
+The check catalog was shaped by the Phase-0 OKF pilot in agent-tasks ([PR #385](https://github.com/LanNguyenSi/agent-tasks/pull/385)), where a few structural mistakes (bad links, absolute paths) turned out to be easy to make and easy to catch mechanically.
 
 ## Development
 
