@@ -524,6 +524,40 @@ describe("placement.markers: a marker that goes over the bound after an early ma
   });
 });
 
+describe("placement.markers: a capped marker whose wider scan goes over the bound", () => {
+  // The marker reaches the per-file cap before the long line. Its wider scan
+  // reads on into that line in the same chunk and goes over the bound, so it
+  // comes back empty: the first scan's matches are still reported.
+  it("keeps the matches of the first scan", () => {
+    const root = scratchDir();
+    write(
+      root,
+      "AGENTS.md",
+      [
+        ...Array.from({ length: 51 }, (_, i) => `contact bob${i + 1}@corp.com`),
+        "zz allowed",
+        "a".repeat(255_000),
+      ].join("\n"),
+    );
+    const value = checkPath(
+      root,
+      options(
+        root,
+        loadFrom(
+          root,
+          `placement:\n  markers:\n${yamlList(["\\w+@corp\\.com"])}\n  allow:\n${yamlList(["zz"])}\n`,
+        ),
+        ["placement-slop"],
+      ),
+    );
+    expect(value.overBound).toHaveLength(1);
+    const lines = value.violations
+      .filter((v) => v.ruleId === "placement-slop/org-marker")
+      .map((v) => v.line);
+    expect(lines).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+  });
+});
+
 describe("the slop_check tool", () => {
   const configYaml = `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList([SHAPES[2]])}\n`;
 
