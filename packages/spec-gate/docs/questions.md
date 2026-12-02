@@ -1,11 +1,12 @@
 # Questions, answers and status
 
 The three state verbs for `questions.json`. The file format (a `questions`
-list and an optional `answers` list, at most one answer per question,
-`recommended` only on a `divergence` question) is in
+list and an optional `answers` list, at most one answer per question, every
+question of any class carrying a reasoned `recommended` option) is in
 [docs/formats.md](formats.md); the lint rules that read answers
-(`residual-open`, `dc-unanswered`, `dc-self-reported`, `question-budget`) are
-in [docs/lint.md](lint.md). All three verbs read every file through the
+(`residual-open`, `dc-unanswered`, `dc-self-reported`, `question-budget`,
+`question-recommendation`) are in [docs/lint.md](lint.md). All three verbs read
+every file through the
 lint's hardened reader, so a link, a non-regular file, a file over 4 MiB or
 non-UTF-8 text is refused as a named error (`input-missing`,
 `input-not-regular`, `input-too-large`, `input-not-utf8`).
@@ -52,8 +53,10 @@ One answer of `--answer <text>` or `--accept-recommended` exactly, plus
 - `--answer <text>` is the free answer; `--option <label>` says which option
   label it chose and must be a label of that question.
 - `--accept-recommended` answers with the question's `recommended` label
-  (the `option` field carries the same label). It is refused on a question
-  with no recommendation; it never takes the first option.
+  (the `option` field carries the same label). A question of any class carries
+  a recommendation, so it answers a question of any class that has one; it is
+  refused on a question with no recommendation, and it never takes the first
+  option.
 - `--comment-url <url>` records the comment that carries the answer; it is
   only allowed with `--channel comment` and must be an `https:` URL.
 

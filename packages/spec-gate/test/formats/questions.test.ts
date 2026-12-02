@@ -81,21 +81,47 @@ describe("questions.json", () => {
     }
   });
 
-  it("lets only a divergence question recommend, and only one of its labels", () => {
-    expect(codes({ questions: [question({ recommended: "a" })] })).toEqual([]);
-    expect(codes({ questions: [question({ recommended: "z" })] })).toEqual([
-      "unknown-option @ QN-1.recommended",
-    ]);
-    for (const cls of ["blind-spot", "untestable"]) {
+  it("lets a question of any class recommend, and only one of its labels", () => {
+    for (const cls of ["divergence", "blind-spot", "untestable"]) {
       expect(
         codes({ questions: [question({ class: cls, recommended: "a" })] }),
         cls,
-      ).toEqual(["recommended-not-allowed @ QN-1.recommended"]);
-      expect(codes({ questions: [question({ class: cls })] }), cls).toEqual([]);
+      ).toEqual([]);
+      expect(
+        codes({
+          questions: [
+            question({
+              class: cls,
+              recommended: "a",
+              recommended_reason: "because",
+            }),
+          ],
+        }),
+        cls,
+      ).toEqual([]);
     }
+    expect(codes({ questions: [question({ recommended: "z" })] })).toEqual([
+      "unknown-option @ QN-1.recommended",
+    ]);
     expect(
       codes({ questions: [question({ recommended: "a", options: [] })] }),
     ).toEqual(["unknown-option @ QN-1.recommended"]);
+  });
+
+  it("refuses an empty recommendation reason and a reason with no recommendation", () => {
+    expect(
+      codes({
+        questions: [question({ recommended: "a", recommended_reason: "" })],
+      }),
+    ).toEqual(["empty-value @ QN-1.recommended_reason"]);
+    expect(
+      codes({
+        questions: [question({ recommended: "a", recommended_reason: "  " })],
+      }),
+    ).toEqual(["empty-value @ QN-1.recommended_reason"]);
+    expect(
+      codes({ questions: [question({ recommended_reason: "because" })] }),
+    ).toEqual(["reason-without-recommendation @ QN-1.recommended_reason"]);
   });
 
   it("defaults answers to an empty list; an explicit empty list means the same", () => {

@@ -651,6 +651,7 @@ to a class is not part of the format: it is a versioned truth table held in
         { "label": "keep", "consequence": "old sessions stay until expiry" }
       ],
       "recommended": "revoke",
+      "recommended_reason": "the request says to log out everywhere",
       "evidence": "the request says to log out everywhere"
     }
   ],
@@ -670,8 +671,12 @@ to a class is not part of the format: it is a versioned truth table held in
 
 `target` is a spec or test-plan ID or a source line ID. `class` is
 `divergence`, `blind-spot` or `untestable`. A question has at most four
-options; `recommended` exists only for `divergence` and must be one of the
-labels. A free answer is always possible: `answer` is free text, `option`
+options. Any question, of any class, may carry a `recommended` option label and
+a one-line `recommended_reason`: the parser checks that a recommendation names
+one of the labels and that a reason, when given, is not empty, and that a reason
+is never given without a recommendation; the lint warns when a question has no
+recommendation or none with a reason (see [lint.md](lint.md),
+`question-recommendation`). A free answer is always possible: `answer` is free text, `option`
 (optional) names the label it chose. An answer must point at an existing
 question and each question has at most one answer. `channel` is `file`,
 `chat` or `comment`; `comment_url` is optional. `answers` may be absent.

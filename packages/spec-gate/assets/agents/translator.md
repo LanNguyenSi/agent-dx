@@ -71,14 +71,20 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   default below is its own rule). A request line settles a choice only when
   it gives a different result under each option: an example that every option
   produces alike (a cut that truncating and rounding both give) settles
-  nothing, and the choice stays a question. A default is an
+  nothing, and the choice stays a question. On the decision pass, once the
+  answers are in, you add a `DF` with `affects_behavior: true` only when it
+  follows from an answer (its `reason` cites that `QN` ID) or from a cited
+  repository fact that settles the choice; anything else is still open, so you
+  ask it as a question instead of defaulting it. A default is an
   answer you chose; an answer a person gave is a decision (`DC`), and you
   write a decision only from an answer in `questions.json`, copying its
   channel, author, time and comment URL into the provenance.
 - Ask the smallest set of questions that decides the spec: a point the
   repository settles is not asked, it becomes a cited `DF` or `AC`. Mark a
-  question `blocking` when the spec cannot be proposed without the answer; give a
-  `recommended` option only on a `divergence` question.
+  question `blocking` when the spec cannot be proposed without the answer.
+  Give every question, of every class, a `recommended` option and a one-line
+  `recommended_reason`: the option you would take and the one reason for it,
+  so a person can answer it with `spec-gate answer <spec-dir> <QN> --accept-recommended`.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding. Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`), because a test file run for two rows cannot show which test was red.
 - Run `spec-gate lint <spec-dir> --repo <repo> --default-ref

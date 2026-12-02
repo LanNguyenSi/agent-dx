@@ -17,6 +17,7 @@
         }
       ],
       "recommended": "revoke",
+      "recommended_reason": "an old token must not outlive the password change",
       "evidence": "SL-3 says log out everywhere"
     }
   ]

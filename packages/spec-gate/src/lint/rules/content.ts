@@ -398,7 +398,37 @@ export function checkProse(ctx: RuleContext): RuleFinding[] {
   return findings;
 }
 
-/** The unanswered questions of questions.json stay at or below the budget. */
+/**
+ * Every question carries a `recommended` option and a `recommended_reason`.
+ * A missing recommendation or a missing reason is a warning, never an error:
+ * a spec written before the recommendation existed stays valid.
+ */
+export function checkQuestionRecommendation(ctx: RuleContext): RuleFinding[] {
+  const questions = valueOf(ctx.inputs.questions);
+  const findings: RuleFinding[] = [];
+  for (const question of questions.questions) {
+    if (question.recommended === undefined) {
+      findings.push({
+        file: QUESTIONS,
+        path: `${question.id}.recommended`,
+        id: question.id,
+        message: `${question.id} has no recommended option: every question carries a recommendation with a one-line reason`,
+      });
+    } else if (question.recommended_reason === undefined) {
+      findings.push({
+        file: QUESTIONS,
+        path: `${question.id}.recommended_reason`,
+        id: question.id,
+        message: `${question.id} recommends ${JSON.stringify(question.recommended)} with no one-line reason`,
+      });
+    }
+  }
+  return findings;
+}
+
+/**
+ * The unanswered questions of questions.json stay at or below the budget.
+ */
 export function checkQuestionBudget(ctx: RuleContext): RuleFinding[] {
   const questions = valueOf(ctx.inputs.questions);
   const answered = new Set(questions.answers.map((a) => a.question));
@@ -613,6 +643,17 @@ export const CONTENT_RULES: readonly RuleDef[] = [
     summary: `The number of unanswered questions is at most questions.warn_above (default ${String(DEFAULT_QUESTIONS_WARN_ABOVE)}, set with --config). Acknowledge with id questions.`,
     needs: ["questions"],
     check: checkQuestionBudget,
+  },
+  {
+    id: "question-recommendation",
+    level: "warning",
+    profiles: FULL,
+    gated: false,
+    ackable: true,
+    summary:
+      "Every question of questions.json carries a recommended option and that recommendation a one-line reason. Acknowledge with the question ID.",
+    needs: ["questions"],
+    check: checkQuestionRecommendation,
   },
   {
     id: "triage-stale",

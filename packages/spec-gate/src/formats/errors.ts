@@ -55,6 +55,7 @@ export type FormatErrorCode =
   | "unknown-option"
   | "duplicate-answer"
   | "recommended-not-allowed"
+  | "reason-without-recommendation"
   // config and commands
   | "shell-string"
   | "selector-embedded"

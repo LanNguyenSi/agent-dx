@@ -269,7 +269,9 @@ describe("spec-gate lint --config", () => {
         class: "blind-spot",
         blocking: false,
         question: `Open point number ${i + 1} about the token store?`,
-        options: [],
+        options: [{ label: "revoke", consequence: "sessions end at once" }],
+        recommended: "revoke",
+        recommended_reason: "the safer default for the store",
       })),
       answers: [],
     });

@@ -16,6 +16,7 @@
  *         { "label": "keep", "consequence": "old sessions stay until expiry" }
  *       ],
  *       "recommended": "revoke",
+ *       "recommended_reason": "the request says to log out everywhere",
  *       "evidence": "SL-3 says 'log out everywhere'"
  *     }
  *   ],
@@ -35,7 +36,10 @@
  *
  * A question has at most four options; a free answer is always possible,
  * so `answer` is free text and `option` (a label) only says which option
- * it chose. `recommended` exists only for `divergence`. An answer must
+ * it chose. Any question, of any class, may carry a `recommended` option label
+ * with a one-line `recommended_reason`; the parser checks that the label is one
+ * of the options and that a reason that is given is not empty, and the lint
+ * warns when a question has no recommendation or no reason. An answer must
  * point at an existing question and may exist at most once per question.
  * `answers` may be absent, which reads as no answers yet.
  */
@@ -74,8 +78,10 @@ export interface Question {
   blocking: boolean;
   question: string;
   options: QuestionOption[];
-  /** The label of the recommended option; `divergence` only. */
+  /** The label of the recommended option; allowed on every class. */
   recommended?: string;
+  /** The one-line reason for the recommendation; only with `recommended`. */
+  recommended_reason?: string;
   evidence?: string;
 }
 
@@ -103,6 +109,7 @@ const QUESTION_KEYS = [
   "question",
   "options",
   "recommended",
+  "recommended_reason",
   "evidence",
 ] as const;
 
@@ -289,19 +296,31 @@ function parseQuestion(
       "recommended",
     );
     if (r !== undefined) {
-      if (cls !== undefined && cls !== "divergence") {
-        sink.add(
-          "recommended-not-allowed",
-          `${base}.recommended`,
-          `only a divergence question carries a recommendation, ${base} is ${cls}`,
-        );
-      } else if (options && !options.some((o) => o.label === r)) {
+      if (options && !options.some((o) => o.label === r)) {
         sink.add(
           "unknown-option",
           `${base}.recommended`,
           `recommended ${JSON.stringify(r)} is not the label of an option`,
         );
       } else recommended = r;
+    }
+  }
+  let recommendedReason: string | undefined;
+  if (hasOwn(rec, "recommended_reason")) {
+    const rr = nonEmptyString(
+      sink,
+      rec["recommended_reason"],
+      `${base}.recommended_reason`,
+      "recommended_reason",
+    );
+    if (rr !== undefined) {
+      if (!hasOwn(rec, "recommended")) {
+        sink.add(
+          "reason-without-recommendation",
+          `${base}.recommended_reason`,
+          `a recommendation reason needs a recommended option, ${base} has none`,
+        );
+      } else recommendedReason = rr;
     }
   }
   let evidence: string | undefined;
@@ -323,6 +342,8 @@ function parseQuestion(
     options: options!,
   };
   if (recommended !== undefined) out.recommended = recommended;
+  if (recommendedReason !== undefined)
+    out.recommended_reason = recommendedReason;
   if (evidence !== undefined) out.evidence = evidence;
   return out;
 }

@@ -585,7 +585,7 @@ program
   .option("--option <label>", "the label of the chosen option; needs --answer")
   .option(
     "--accept-recommended",
-    "answer with the question's recommended option; needs a divergence question that carries one",
+    "answer with the question's recommended option; needs a question that carries one",
   )
   .addOption(
     new Option("--channel <channel>", "where the answer was given")
