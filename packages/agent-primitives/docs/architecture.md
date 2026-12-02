@@ -31,7 +31,7 @@ restore, classify), which `--plan` runs once per mutant; a `--plan`
 whose mutants name more than one test command runs each further
 command's baseline through the same baseline gate in `setup.ts`
 (`runBaselineGate`) before its first mutant;
-[docs/probe.md](docs/probe.md) shows the order of its gates. Both phases
+[probe.md](probe.md) shows the order of its gates. Both phases
 go through `src/probe/session.ts`: its `runPreThenTest` starts the
 baseline's and each mutant's `--pre` and test command through
 `execCommand` (the final `--pre` rebuild under `-i inplace` goes

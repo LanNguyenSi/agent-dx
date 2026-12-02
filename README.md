@@ -10,9 +10,10 @@ adopt one without the others.
 
 ## How the packages fit together
 
-The packages follow the path a piece of work takes. The arrows show how the
-agent roles installed by `orchestrator-workflow` use the others, not a
-dependency: every package installs and runs on its own.
+The packages follow the path a piece of work takes. The arrows out of
+`orchestrator-workflow` show how its agent roles use the others, not a
+dependency: every package installs and runs on its own. `friction-log` is fed
+by a hook you install in your agent, not by `orchestrator-workflow`.
 
 ```mermaid
 flowchart TD
@@ -31,11 +32,12 @@ flowchart TD
   subgraph fb["4. Feedback"]
     FL[("friction-log<br/>packages/friction-log")]
   end
+  Sessions["agent session transcripts<br/>(Stop hook you install)"]
   SG -->|approved spec| OW
   OW -->|agents run its commands| AP
-  OW -->|agents read its docs| OKF
+  OW -->|agents check bundles with it| OKF
   OW -->|agents lint text with it| SD
-  OW -.->|frictions seen in agent sessions| FL
+  Sessions -.->|frictions captured| FL
 ```
 
 In words: `spec-gate` turns a request into a checked spec.
@@ -43,7 +45,8 @@ In words: `spec-gate` turns a request into a checked spec.
 implementer and reviewer agents, whose instructions name `agent-primitives` and
 `slop-detector` and point at a curated knowledge bundle (the format `okf-kit`
 checks). `git-batch-cli` keeps many
-checkouts current. `friction-log` records what went wrong with the tools.
+checkouts current. `friction-log` records what went wrong with the tools, taken
+from agent session transcripts through a Stop hook.
 
 ## Which package when
 
@@ -78,16 +81,9 @@ npx okf-kit@0.23.0 check path/to/bundle
 
 Both pins are the current releases at the time of writing; each package's changelog or `npm view <package> version` shows newer ones.
 
-For any other package, clone the repo, then build that one package locally:
-
-```bash
-git clone https://github.com/LanNguyenSi/agent-dx
-cd agent-dx/packages/<name>
-npm install
-npm run build
-```
-
-`git-batch-cli` is plain JavaScript and has no build step: run `npm install && npm link` in its directory instead.
+For any other package, clone the repo and build that one package locally; the
+steps, including the one package without a build step, are in
+[Repo layout and package status](docs/repo-layout.md).
 
 ## Usage
 

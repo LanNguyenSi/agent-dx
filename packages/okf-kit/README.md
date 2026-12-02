@@ -45,8 +45,9 @@ okf-kit check packages/orchestrator-workflow/docs/okf --rule sources-fresh,links
 okf-kit: clean, no findings in <repo>/packages/orchestrator-workflow/docs/okf
 ```
 
-The exit code is `0`. A finding prints one line per problem (rule id, file,
-message) and exits `1`. Then ask which docs of the bundle claim a source file:
+The exit code is `0`. Each finding prints one line: severity, rule id, file,
+message. An error finding exits `1`; a warning exits `1` only under `--strict`.
+Then ask which docs of the bundle claim a source file:
 
 ```bash
 okf-kit docs-for packages/orchestrator-workflow/docs/okf packages/orchestrator-workflow/src/init.ts

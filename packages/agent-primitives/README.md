@@ -28,7 +28,8 @@ The commands, grouped by the job they do:
   all or nothing, with a dry-run diff. `snapshot` and `delta` fingerprint a
   checkout and compare it later.
 - **Work in linked worktrees.** `worktree` creates, lists, removes and sweeps
-  them without touching the main checkout.
+  them without removing or switching the main checkout; `remove --sync-main`
+  can fast-forward it.
 - **Set up.** `doctor` reports which required and optional tools are on `PATH`
   and a few environment signals. `init` installs the package's own skill
   document into a harness's skill directory.
