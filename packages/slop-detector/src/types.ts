@@ -269,9 +269,11 @@ export interface CheckSummary {
   infoCount: number;
   /**
    * Engine-level configuration warnings, distinct from lint violations —
-   * currently populated with one entry per zero-match glob pattern from
-   * either `entrypointGlobs` or `placement.instructionGlobs`. Absent (not
-   * just empty) when there is nothing to report, so existing consumers
+   * populated with one entry per zero-match glob pattern from either
+   * `entrypointGlobs` or `placement.instructionGlobs`, and one per config
+   * regex or glob that did not finish within the match time bound (see
+   * `util/bounded-match.ts`), naming its config field and pattern. Absent
+   * (not just empty) when there is nothing to report, so existing consumers
    * that don't check for it are unaffected.
    */
   warnings?: string[];

@@ -1,5 +1,11 @@
 import path from "node:path";
 import type { FileKind, ResolvedConfig } from "../types.js";
+import {
+  compiledPattern,
+  testEachBounded,
+  type BoundedPattern,
+} from "./bounded-match.js";
+import { countWildcards } from "./regex-safety.js";
 
 const PROSE_EXT = new Set([".md", ".mdx", ".markdown", ".txt", ".rst"]);
 const CODE_EXT = new Set([
@@ -75,9 +81,20 @@ export function detectFileKind(
   const anchored = anchor
     ? path.relative(anchor, path.resolve(filePath)).split(path.sep).join("/")
     : filePath.split(path.sep).join("/");
-  if (config?.treatAsProse.some((p) => matchesGlob(anchored, p)))
+  if (
+    config &&
+    globsMatchBounded(config, "treatAsProse", config.treatAsProse, [
+      anchored,
+    ]).some(Boolean)
+  )
     return "prose";
-  if (config?.treatAsCode.some((p) => matchesGlob(anchored, p))) return "code";
+  if (
+    config &&
+    globsMatchBounded(config, "treatAsCode", config.treatAsCode, [
+      anchored,
+    ]).some(Boolean)
+  )
+    return "code";
 
   const ext = path.extname(filePath).toLowerCase();
   if (BINARY_EXT.has(ext)) return "binary";
@@ -95,9 +112,117 @@ export function detectFileKind(
   return "prose";
 }
 
-function matchesGlob(filePath: string, glob: string): boolean {
-  const re = globToRegex(glob);
-  return re.test(filePath);
+interface CompiledGlobs {
+  /** The list as it was compiled, to notice a list edited in place. */
+  globs: string[];
+  patterns: BoundedPattern[];
+  wildcards: number[];
+}
+
+// Compiled once per (list, field): config glob lists are stable arrays, and
+// this is the hot path of the directory walk (one call per walked entry).
+const compiledLists = new WeakMap<
+  readonly string[],
+  Map<string, CompiledGlobs>
+>();
+
+// The regular expression of a glob, shared by every list that names it (a
+// list built per call, such as the directory form of an ignore glob, would
+// otherwise compile again each time).
+const GLOB_REGEX_CACHE_LIMIT = 512;
+const globRegexCache = new Map<string, RegExp>();
+
+function cachedGlobRegex(glob: string): RegExp {
+  let re = globRegexCache.get(glob);
+  if (!re) {
+    if (globRegexCache.size >= GLOB_REGEX_CACHE_LIMIT) globRegexCache.clear();
+    re = globToRegex(glob);
+    globRegexCache.set(glob, re);
+  }
+  return re;
+}
+
+function compileGlobs(field: string, globs: readonly string[]): CompiledGlobs {
+  let byField = compiledLists.get(globs);
+  if (!byField) {
+    byField = new Map();
+    compiledLists.set(globs, byField);
+  }
+  let compiled = byField.get(field);
+  if (
+    !compiled ||
+    compiled.globs.length !== globs.length ||
+    compiled.globs.some((g, i) => g !== globs[i])
+  ) {
+    compiled = {
+      globs: [...globs],
+      patterns: globs.map((g) => compiledPattern(field, g, cachedGlobRegex(g))),
+      wildcards: globs.map(countWildcards),
+    };
+    byField.set(field, compiled);
+  }
+  return compiled;
+}
+
+/**
+ * Most steps a glob match may take, by the estimate in `isCheapGlob`, to run
+ * without the time bound. A step costs up to about a tenth of a microsecond
+ * in the worst case measured, so the limit keeps an unbounded run to a few
+ * tens of milliseconds, a tenth of the bound it replaces.
+ */
+const CHEAP_GLOB_STEPS = 250_000;
+
+// True when matching a glob with `wildcards` wildcards against an input of
+// `length` characters cannot take long, so the call skips the time bound and
+// its per-call cost. `globToRegex` turns each wildcard into one loop (a
+// character class with a star, a dot with a star, or an optional group around
+// a dot-star and a slash for a double star followed by a slash) and the rest
+// into literals and single-character classes, with no alternation. A failed
+// match tries at most length + 1 positions per loop, the loops nested one
+// inside the other, and each optional group doubles the paths, so it takes at
+// most 2^w * (length + 1)^w steps. A glob of up to two wildcards on a path of
+// ordinary length is far below the limit; a glob near the 8-wildcard cap is
+// not, and goes through the bound.
+export function isCheapGlob(wildcards: number, length: number): boolean {
+  return 2 ** wildcards * (length + 1) ** wildcards <= CHEAP_GLOB_STEPS;
+}
+
+/**
+ * For each glob of `globs` (config field `field`), whether it matches at
+ * least one of `inputs`. A glob that could run long is matched under the time
+ * bound (`util/bounded-match.ts`); one over the bound is reported and counts
+ * as not matching.
+ */
+export function globsMatchBounded(
+  config: object | undefined,
+  field: string,
+  globs: readonly string[],
+  inputs: readonly string[],
+): boolean[] {
+  const out = new Array<boolean>(globs.length).fill(false);
+  if (globs.length === 0 || inputs.length === 0) return out;
+  const { patterns, wildcards } = compileGlobs(field, globs);
+  let longest = 0;
+  for (const input of inputs) longest = Math.max(longest, input.length);
+  const heavy: number[] = [];
+  for (let i = 0; i < globs.length; i++) {
+    if (isCheapGlob(wildcards[i], longest)) {
+      out[i] = inputs.some((input) => patterns[i].re.test(input));
+    } else {
+      heavy.push(i);
+    }
+  }
+  if (heavy.length > 0) {
+    const hits = testEachBounded(
+      config,
+      heavy.map((i) => patterns[i]),
+      inputs,
+    );
+    heavy.forEach((i, k) => {
+      out[i] = hits[k];
+    });
+  }
+  return out;
 }
 
 export function globToRegex(glob: string): RegExp {

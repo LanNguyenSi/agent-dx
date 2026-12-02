@@ -2,8 +2,8 @@
 // hands to the packs.
 //
 // The engine and every rule are synchronous, so a pattern that backtracks
-// without bound stalls the whole scan (CLI, MCP server and action alike), and
-// a config can be loaded from a file inside the scanned tree. There is no
+// without bound would stall the whole scan (CLI, MCP server and action alike),
+// and a config can be loaded from a file inside the scanned tree. There is no
 // regex-engine dependency to lean on, so this module reads the pattern source
 // itself and refuses the common nested-quantifier shapes:
 //
@@ -16,11 +16,15 @@
 //   - backreferences (`\1`, `\k<name>`),
 //   - patterns longer than `MAX_REGEX_LENGTH` characters.
 //
-// It is a best-effort structural check, not a guarantee, and a pattern it
-// accepts can still stall a scan on a long line: overlapping alternation under
+// This check is the first of two layers. A pattern it accepts can still
+// backtrack for a very long time on a long line: overlapping alternation under
 // one repeat (`(a|a)*`, `(a|ab)*`), adjacent overlapping repeats (`a*a*a*b`,
-// `a+a+x`) and nested fixed counts (`((a+){2}){2}`) are not detected. See
-// `docs/configuration.md`.
+// `a+a+x`) and nested fixed counts (`((a+){2}){2}`) are not detected, and a
+// glob at the wildcard cap can too. The second layer is what keeps such a
+// pattern from stalling a scan: every run of a config regex or glob against
+// text is interrupted after a time bound (`util/bounded-match.ts`), and the
+// pattern is reported once with its config field and treated as not matching
+// for the rest of the run. See `docs/configuration.md`.
 
 /** Longest accepted regex source, in characters. */
 export const MAX_REGEX_LENGTH = 512;
