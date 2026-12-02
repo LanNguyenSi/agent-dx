@@ -416,11 +416,34 @@ const orgMarker: Rule = {
     // Matched per line, not over the whole file text: a pathological
     // pattern's cost is then bounded by line length rather than file
     // size, and the match runs under the time bound (`util/bounded-match.ts`).
-    const found = execAllBounded(
-      config,
-      markers.map((p) => regexPattern("placement.markers", p, "g")),
-      lines,
+    const patterns = markers.map((p) =>
+      regexPattern("placement.markers", p, "g"),
     );
+    // Only the first MAX_MARKER_VIOLATIONS_PER_FILE matches that no allow
+    // span excuses can be reported, so collecting every match would let
+    // memory grow with the match count of a large file. A first pass keeps
+    // that many per marker; only when a marker reached it, and allow spans
+    // exist, are more needed (every excused match sits at its own offset
+    // inside a span, so the span lengths bound how many there can be).
+    let found = execAllBounded(
+      config,
+      patterns,
+      lines,
+      MAX_MARKER_VIOLATIONS_PER_FILE,
+    );
+    if (found.some((f) => f.length >= MAX_MARKER_VIOLATIONS_PER_FILE)) {
+      const spans = allowedSpansFor(file, config);
+      if (spans.length > 0) {
+        let headroom = 0;
+        for (const span of spans) headroom += span.end - span.start + 1;
+        found = execAllBounded(
+          config,
+          patterns,
+          lines,
+          MAX_MARKER_VIOLATIONS_PER_FILE + headroom,
+        );
+      }
+    }
     markerLoop: for (let p = 0; p < markers.length; p++) {
       for (const m of found[p]) {
         const absIndex = lineStarts[m.input] + m.index;

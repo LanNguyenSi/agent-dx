@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   MATCH_TIMEOUT_MS,
+  boundMs,
   describePattern,
   execAllBounded,
   regexPattern,
@@ -184,6 +185,61 @@ describe("execAllBounded", () => {
       )[0];
       expect(got, source).toEqual(expected);
     }
+  });
+
+  it("keeps the first maxPerPattern matches of each pattern, across inputs and chunks", () => {
+    const config = defaultConfig();
+    const small = ["ab ab ab", "ab ab"];
+    const capped = execAllBounded(
+      config,
+      [
+        regexPattern("placement.markers", "ab", "g"),
+        regexPattern("placement.markers", "y", "g"),
+      ],
+      small,
+      4,
+    );
+    expect(capped[0]).toEqual([
+      { input: 0, index: 0, match: "ab" },
+      { input: 0, index: 3, match: "ab" },
+      { input: 0, index: 6, match: "ab" },
+      { input: 1, index: 0, match: "ab" },
+    ]);
+    expect(capped[1]).toEqual([]);
+    // Two inputs too large for one chunk: the cap holds over the whole call.
+    const big = `${"ab ".repeat(100_000)}`;
+    const got = execAllBounded(
+      config,
+      [regexPattern("placement.markers", "ab", "g")],
+      [big, big, big],
+      7,
+    )[0];
+    expect(got).toHaveLength(7);
+    expect(got.every((m) => m.input === 0)).toBe(true);
+    // No cap given: every match is kept.
+    expect(
+      execAllBounded(
+        config,
+        [regexPattern("placement.markers", "ab", "g")],
+        small,
+      )[0],
+    ).toHaveLength(5);
+  });
+
+  it("stops scanning once the cap is reached, so the rest of the input costs nothing", () => {
+    // The first match comes before a run that this pattern backtracks on for
+    // far longer than the bound: with the cap the scan never gets there.
+    const config = defaultConfig();
+    const { value, reports } = runWithBoundReports(config, () =>
+      execAllBounded(
+        config,
+        [regexPattern("placement.markers", "b|a+a+x", "g")],
+        [`b${HEAVY_INPUT}`],
+        1,
+      ),
+    );
+    expect(value[0]).toEqual([{ input: 0, index: 0, match: "b" }]);
+    expect(reports).toEqual([]);
   });
 
   it("returns the matches per pattern", () => {
@@ -433,5 +489,26 @@ describe("isCheapGlob", () => {
       );
       expect(ms, `${glob} at ${n}`).toBeLessThan(MATCH_TIMEOUT_MS);
     }
+  });
+});
+
+describe("boundMs", () => {
+  it("is the base bound for no work and for work below one extra millisecond's worth", () => {
+    expect(boundMs(0, 1)).toBe(MATCH_TIMEOUT_MS);
+    expect(boundMs(0, 5)).toBe(MATCH_TIMEOUT_MS);
+    expect(boundMs(1, 0)).toBe(MATCH_TIMEOUT_MS);
+  });
+
+  it("grows by one millisecond per 50,000 characters of inputs times patterns, rounded up", () => {
+    expect(boundMs(1, 1)).toBe(MATCH_TIMEOUT_MS + 1);
+    expect(boundMs(50_000, 1)).toBe(MATCH_TIMEOUT_MS + 1);
+    expect(boundMs(50_001, 1)).toBe(MATCH_TIMEOUT_MS + 2);
+    expect(boundMs(262_144, 3)).toBe(MATCH_TIMEOUT_MS + 16);
+    expect(boundMs(100_000, 4)).toBe(MATCH_TIMEOUT_MS + 8);
+  });
+
+  it("counts both factors: more patterns or more characters raise it", () => {
+    expect(boundMs(200_000, 2)).toBeGreaterThan(boundMs(200_000, 1));
+    expect(boundMs(400_000, 2)).toBeGreaterThan(boundMs(200_000, 2));
   });
 });

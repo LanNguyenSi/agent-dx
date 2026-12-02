@@ -159,17 +159,22 @@ const TEST_EACH = new vm.Script(
 // Every match of every pattern in every input, as flat quadruples
 // (pattern, input, index, text), a zero-width match stepped over the way
 // `findAllRegex` steps over it.
+//
+// At most `__max` matches are collected per pattern, so what a caller keeps
+// does not grow with the number of matches in the input.
 const EXEC_ALL = new vm.Script(
   `(function () {
   const out = [];
   for (let p = 0; p < __res.length; p++) {
     const re = __res[p];
-    for (let i = 0; i < __inputs.length; i++) {
+    let n = 0;
+    for (let i = 0; i < __inputs.length && n < __max; i++) {
       const s = __inputs[i];
       re.lastIndex = 0;
       let m;
-      while ((m = re.exec(s)) !== null) {
+      while (n < __max && (m = re.exec(s)) !== null) {
         out.push(p, i, m.index, m[0]);
+        n++;
         if (m.index === re.lastIndex) re.lastIndex++;
       }
     }
@@ -187,25 +192,36 @@ function isTimeout(err: unknown): boolean {
   );
 }
 
+/**
+ * The time one call may take: the base bound plus one millisecond per
+ * `CHARS_PER_EXTRA_MS` characters of work (inputs times patterns).
+ */
+export function boundMs(chars: number, patternCount: number): number {
+  return (
+    MATCH_TIMEOUT_MS + Math.ceil((chars * patternCount) / CHARS_PER_EXTRA_MS)
+  );
+}
+
 function runScript(
   script: vm.Script,
   patterns: BoundedPattern[],
   inputs: readonly string[],
+  max: number = Infinity,
 ): unknown {
   let chars = 0;
   for (const input of inputs) chars += input.length;
   const ctx = context as Record<string, unknown>;
   ctx.__res = patterns.map((p) => p.re);
   ctx.__inputs = inputs;
+  ctx.__max = max;
   try {
     return script.runInContext(context, {
-      timeout:
-        MATCH_TIMEOUT_MS +
-        Math.ceil((chars * patterns.length) / CHARS_PER_EXTRA_MS),
+      timeout: boundMs(chars, patterns.length),
     });
   } finally {
     ctx.__res = undefined;
     ctx.__inputs = undefined;
+    ctx.__max = undefined;
   }
 }
 
@@ -336,18 +352,23 @@ export function testEachBounded(
 /**
  * Every match of each pattern (compiled with the `g` flag) in each of
  * `inputs`, per pattern in input order and, inside one input, in match order.
- * A pattern over the bound, or already known to be, has no matches.
+ * A pattern over the bound, or already known to be, has no matches. With
+ * `maxPerPattern`, a pattern keeps its first that many matches only (the
+ * rest are not collected, so memory does not grow with the match count).
  */
 export function execAllBounded(
   config: object | undefined,
   patterns: BoundedPattern[],
   inputs: readonly string[],
+  maxPerPattern: number = Infinity,
 ): BoundedMatch[][] {
   const state = stateOf(config);
   const result: BoundedMatch[][] = patterns.map(() => []);
   for (const [from, to] of chunkInputs(inputs)) {
     const slice = inputs.slice(from, to);
-    const idx = liveIndexes(state, patterns);
+    const idx = liveIndexes(state, patterns).filter(
+      (i) => result[i].length < maxPerPattern,
+    );
     if (idx.length === 0) break;
     const found = guarded<BoundedMatch[]>(
       state,
@@ -358,6 +379,7 @@ export function execAllBounded(
           EXEC_ALL,
           ix.map((i) => patterns[i]),
           slice,
+          maxPerPattern,
         ) as unknown[];
         const perPattern: BoundedMatch[][] = ix.map(() => []);
         for (let k = 0; k < flat.length; k += 4) {
@@ -372,7 +394,10 @@ export function execAllBounded(
       [],
     );
     idx.forEach((patternIndex, k) => {
-      for (const m of found[k]) result[patternIndex].push(m);
+      for (const m of found[k]) {
+        if (result[patternIndex].length >= maxPerPattern) break;
+        result[patternIndex].push(m);
+      }
     });
   }
   return result;

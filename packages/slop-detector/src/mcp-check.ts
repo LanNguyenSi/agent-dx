@@ -173,3 +173,19 @@ export function renderSummary(summary: CheckSummary): string {
   );
   return lines.join("\n");
 }
+
+/**
+ * The `slop_check` tool result for a finished scan: the rendered text, plus
+ * `isError` when a config pattern went over the match time bound. The scan
+ * ran to the end and the text carries every finding, but such a run failed,
+ * the same outcome as the CLI's exit 2, so it is not reported as clean.
+ */
+export function summaryToToolResult(summary: CheckSummary): {
+  content: Array<{ type: "text"; text: string }>;
+  isError?: true;
+} {
+  const content = [{ type: "text" as const, text: renderSummary(summary) }];
+  return (summary.overBound?.length ?? 0) > 0
+    ? { content, isError: true }
+    : { content };
+}

@@ -115,6 +115,8 @@ export function detectFileKind(
 interface CompiledGlobs {
   /** The list as it was compiled, to notice a list edited in place. */
   globs: string[];
+  /** The configured text each glob is reported and disabled under. */
+  sources: string[];
   patterns: BoundedPattern[];
   wildcards: number[];
 }
@@ -142,7 +144,11 @@ function cachedGlobRegex(glob: string): RegExp {
   return re;
 }
 
-function compileGlobs(field: string, globs: readonly string[]): CompiledGlobs {
+function compileGlobs(
+  field: string,
+  globs: readonly string[],
+  sources: readonly string[],
+): CompiledGlobs {
   let byField = compiledLists.get(globs);
   if (!byField) {
     byField = new Map();
@@ -152,11 +158,16 @@ function compileGlobs(field: string, globs: readonly string[]): CompiledGlobs {
   if (
     !compiled ||
     compiled.globs.length !== globs.length ||
-    compiled.globs.some((g, i) => g !== globs[i])
+    compiled.globs.some(
+      (g, i) => g !== globs[i] || compiled!.sources[i] !== sources[i],
+    )
   ) {
     compiled = {
       globs: [...globs],
-      patterns: globs.map((g) => compiledPattern(field, g, cachedGlobRegex(g))),
+      sources: [...sources],
+      patterns: globs.map((g, i) =>
+        compiledPattern(field, sources[i], cachedGlobRegex(g)),
+      ),
       wildcards: globs.map(countWildcards),
     };
     byField.set(field, compiled);
@@ -192,16 +203,22 @@ export function isCheapGlob(wildcards: number, length: number): boolean {
  * least one of `inputs`. A glob that could run long is matched under the time
  * bound (`util/bounded-match.ts`); one over the bound is reported and counts
  * as not matching.
+ *
+ * `sources` names the configured text of each glob in `globs` when a glob in
+ * `globs` is derived from it (the directory form of a `dir/**` ignore glob):
+ * the report and the disabled-for-this-run state use that text, so one
+ * configured glob is reported once whichever form went over the bound.
  */
 export function globsMatchBounded(
   config: object | undefined,
   field: string,
   globs: readonly string[],
   inputs: readonly string[],
+  sources: readonly string[] = globs,
 ): boolean[] {
   const out = new Array<boolean>(globs.length).fill(false);
   if (globs.length === 0 || inputs.length === 0) return out;
-  const { patterns, wildcards } = compileGlobs(field, globs);
+  const { patterns, wildcards } = compileGlobs(field, globs, sources);
   let longest = 0;
   for (const input of inputs) longest = Math.max(longest, input.length);
   const heavy: number[] = [];

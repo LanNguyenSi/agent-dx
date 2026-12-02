@@ -64,8 +64,9 @@ export interface CheckOptions {
  * match time bound (`util/bounded-match.ts`) is treated as not matching, and
  * a single document has no warnings channel to say so in, so the run fails
  * with an error naming the config field and the pattern instead. Directory
- * and file scans (`checkFiles`, `checkPath`) report it in
- * `CheckSummary.warnings` and carry on.
+ * and file scans (`checkFiles`, `checkPath`) scan to the end and report it in
+ * `CheckSummary.warnings` and `CheckSummary.overBound`; the caller fails the
+ * run for it (the CLI exits 2, the `slop_check` tool returns an error).
  */
 export function checkText(
   text: string,
@@ -82,7 +83,8 @@ export function checkText(
 
 /**
  * Adds the over-bound reports of a run (see `runWithBoundReports`) to the
- * summary's warnings.
+ * summary's warnings and lists them in `overBound`, which marks the run as
+ * failed for the CLI and the MCP tool.
  */
 function withBoundReports(
   summary: CheckSummary,
@@ -90,6 +92,7 @@ function withBoundReports(
 ): CheckSummary {
   if (reports.length > 0) {
     summary.warnings = [...(summary.warnings ?? []), ...reports];
+    summary.overBound = [...reports];
   }
   return summary;
 }
@@ -830,19 +833,16 @@ function shouldIgnore(
   ) {
     return true;
   }
-  // `dir/**` also ignores the directory `dir` itself.
-  return (
-    isDirectory &&
-    globsMatchBounded(
-      config,
-      "ignorePaths",
-      directoryGlobs(config.ignorePaths),
-      [normalized],
-    ).some(Boolean)
-  );
-}
-
-/** The `dir` of every `dir/**` glob in `globs`. */
-function directoryGlobs(globs: readonly string[]): string[] {
-  return globs.filter((g) => g.endsWith("/**")).map((g) => g.slice(0, -3));
+  // `dir/**` also ignores the directory `dir` itself. The directory form is
+  // matched under the configured glob's own text, so it is reported once,
+  // under what the config says.
+  if (!isDirectory) return false;
+  const sources = config.ignorePaths.filter((g) => g.endsWith("/**"));
+  return globsMatchBounded(
+    config,
+    "ignorePaths",
+    sources.map((g) => g.slice(0, -3)),
+    [normalized],
+    sources,
+  ).some(Boolean);
 }

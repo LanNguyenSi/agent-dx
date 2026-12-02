@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,11 @@ import { checkFiles, checkPath, checkText } from "../src/engine.js";
 import { loadConfig, mergeConfig } from "../src/config.js";
 import { MATCH_TIMEOUT_MS } from "../src/util/bounded-match.js";
 import { allPacks } from "../src/packs/registry.js";
-import { renderSummary, runSlopCheck } from "../src/mcp-check.js";
+import {
+  renderSummary,
+  runSlopCheck,
+  summaryToToolResult,
+} from "../src/mcp-check.js";
 import type { CheckOptions } from "../src/engine.js";
 import type { ResolvedConfig } from "../src/types.js";
 import { ensureBuilt } from "./built-cli.js";
@@ -103,6 +107,8 @@ describe("placement.markers over the time bound", () => {
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(`placement.markers pattern "${shape}"`);
+    // The run is marked failed: the same reports, listed once more.
+    expect(value.overBound).toEqual(reports);
     // The other marker still fires, in the file scanned after the heavy one.
     expect(
       value.violations.filter((v) => v.ruleId === "placement-slop/org-marker"),
@@ -122,6 +128,7 @@ describe("placement.markers over the time bound", () => {
     );
     expect(ms).toBeLessThan(RUN_BOUND_MS);
     expect(value.warnings).toBeUndefined();
+    expect(value.overBound).toBeUndefined();
     expect(value.violations).toEqual([]);
   });
 
@@ -276,6 +283,22 @@ describe("globs over the time bound", () => {
     expect(value.violations.map((v) => path.basename(v.path))).toEqual([
       "other.md",
     ]);
+  });
+
+  it("ignorePaths: a dir/** glob is reported once, under the text the config has", () => {
+    const root = scratchDir();
+    const dirGlob = "*a*a*a*a*a*a*b/**";
+    write(root, `${"a".repeat(70)}/inner.md`, "plain text\n");
+    write(root, "other.md", "F1 was fixed\n");
+    const config = loadFrom(root, `ignorePaths:\n${yamlList([dirGlob])}\n`);
+    const { value, ms } = timed(() =>
+      checkPath(root, options(root, config, ["review-slop"])),
+    );
+    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    const reports = boundReports(value.warnings);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain(`ignorePaths pattern "${dirGlob}"`);
+    expect(value.overBound).toEqual(reports);
   });
 
   it("treatAsProse: reported once", () => {
@@ -475,6 +498,46 @@ describe("the slop_check tool", () => {
     expect(renderSummary(value)).toContain(
       `placement.markers pattern "${SHAPES[2]}"`,
     );
+    // The scan ran to the end and the text has everything, but the tool
+    // result is an error: the run failed.
+    const result = summaryToToolResult(value);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      `placement.markers pattern "${SHAPES[2]}"`,
+    );
+  });
+
+  it("is an error result for a path scan when the content, not the config, pushes a pattern over the bound", () => {
+    const root = scratchDir();
+    write(root, "a/AGENTS.md", `${"a".repeat(300_000)}\n`);
+    write(root, "b/AGENTS.md", "contact bob@corp.com\n");
+    write(
+      root,
+      "slop.config.yml",
+      `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList(["\\w+@corp\\.com"])}\n`,
+    );
+    const { value } = timed(() =>
+      runSlopCheck(
+        { path: ".", configPath: "slop.config.yml", packs: ["placement-slop"] },
+        { root },
+      ),
+    );
+    expect(boundReports(value.warnings)).toHaveLength(1);
+    expect(summaryToToolResult(value).isError).toBe(true);
+  });
+
+  it("is not an error result when every pattern finishes", () => {
+    const root = scratchDir();
+    write(root, "AGENTS.md", "plain text\n");
+    write(root, "slop.config.yml", configYaml);
+    const value = runSlopCheck(
+      { path: ".", configPath: "slop.config.yml", packs: ["placement-slop"] },
+      { root },
+    );
+    expect(value.overBound).toBeUndefined();
+    const result = summaryToToolResult(value);
+    expect(result).not.toHaveProperty("isError");
+    expect(result.content[0].text).toContain("clean");
   });
 
   it("fails a text scan with the same message", () => {
@@ -495,65 +558,170 @@ describe("the slop_check tool", () => {
 });
 
 describe("the built CLI", () => {
-  function runCli(args: string[], cwd: string) {
+  // The scan runs in its own process group, killed as a whole when the
+  // timeout passes, so a run that stalls cannot outlive the test.
+  function runCli(
+    args: string[],
+    cwd: string,
+    input?: string,
+  ): Promise<{ status: number | null; stdout: string; stderr: string }> {
     ensureBuilt();
     const cli = path.resolve(here, "..", "dist", "cli.js");
-    return spawnSync(process.execPath, [cli, ...args], {
-      cwd,
-      encoding: "utf8",
-      timeout: RUN_BOUND_MS * 4,
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [cli, ...args], {
+        cwd,
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (d: string) => (stdout += d));
+      child.stderr.on("data", (d: string) => (stderr += d));
+      const timer = setTimeout(() => {
+        try {
+          process.kill(-child.pid!, "SIGKILL");
+        } catch {
+          // already gone
+        }
+        reject(new Error(`slop-detector did not finish: ${args.join(" ")}`));
+      }, RUN_BOUND_MS * 4);
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (status) => {
+        clearTimeout(timer);
+        resolve({ status, stdout, stderr });
+      });
+      child.stdin.end(input ?? "");
     });
   }
 
-  it("prints the report once for a run over several paths, and exits 0", () => {
+  const marker = (shape: string) =>
+    `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList([shape])}\n`;
+
+  it("prints the report once for a run over several paths, and exits 2", async () => {
     const root = scratchDir();
     write(root, "one/AGENTS.md", `${HEAVY}\n`);
     write(root, "two/AGENTS.md", `${HEAVY}\n`);
-    write(
-      root,
-      "slop.config.yml",
-      `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList([SHAPES[2]])}\n`,
-    );
+    write(root, "slop.config.yml", marker(SHAPES[2]));
     const t0 = performance.now();
-    const res = runCli(
+    const res = await runCli(
       ["check", "one", "two", "--config", "slop.config.yml"],
       root,
     );
     const ms = performance.now() - t0;
-    expect(res.status).toBe(0);
+    expect(res.status).toBe(2);
     expect(ms).toBeLessThan(RUN_BOUND_MS * 2);
     const lines = res.stdout
       .split("\n")
       .filter((l) => l.includes("match bound"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("slop-detector: warning: placement.markers");
+    // One stderr line names the pattern, for a caller that reads only stderr.
+    const errLines = res.stderr.split("\n").filter((l) => l.length > 0);
+    expect(errLines).toHaveLength(1);
+    expect(errLines[0]).toContain(`placement.markers pattern "${SHAPES[2]}"`);
   });
 
-  it("fails a single document read from stdin with exit 2", () => {
+  it("exits 2 in JSON mode too, with the full report on stdout", async () => {
     const root = scratchDir();
+    write(root, "AGENTS.md", `${HEAVY}\n`);
+    write(root, "slop.config.yml", marker(SHAPES[2]));
+    const res = await runCli(
+      ["check", ".", "--config", "slop.config.yml", "-f", "json"],
+      root,
+    );
+    expect(res.status).toBe(2);
+    const summary = JSON.parse(res.stdout) as {
+      overBound?: string[];
+      warnings?: string[];
+    };
+    expect(summary.overBound).toHaveLength(1);
+    expect(summary.warnings).toEqual(summary.overBound);
+  });
+
+  describe("a legitimate marker pushed over the bound by scanned content", () => {
+    const content = (root: string) => {
+      write(root, "a/AGENTS.md", `${"a".repeat(300_000)}\n`);
+      write(root, "b/AGENTS.md", "contact bob@corp.com\n");
+      write(root, "slop.config.yml", marker("\\w+@corp\\.com"));
+    };
+
+    it("exits 2 with the warning when the long file is scanned first", async () => {
+      const root = scratchDir();
+      content(root);
+      const res = await runCli(
+        ["check", "a", "b", "--config", "slop.config.yml"],
+        root,
+      );
+      expect(res.status).toBe(2);
+      expect(res.stdout).toContain("placement.markers pattern");
+      expect(res.stderr).toContain("placement.markers pattern");
+    });
+
+    it("exits 2 and still reports the finding of a file scanned before the long one", async () => {
+      const root = scratchDir();
+      content(root);
+      const res = await runCli(
+        ["check", "b", "a", "--config", "slop.config.yml"],
+        root,
+      );
+      expect(res.status).toBe(2);
+      expect(res.stdout).toContain("placement-slop/org-marker");
+      expect(res.stdout).toContain("placement.markers pattern");
+    });
+
+    it("is an ordinary exit 1 for the short file alone", async () => {
+      const root = scratchDir();
+      content(root);
+      const res = await runCli(
+        ["check", "b", "--config", "slop.config.yml"],
+        root,
+      );
+      expect(res.status).toBe(1);
+      expect(res.stdout).not.toContain("match bound");
+    });
+  });
+
+  it("exits 2 for review.allow over the bound, with the finding it would have excused still reported", async () => {
+    const root = scratchDir();
+    write(root, "NOTES.md", `F1 was fixed\n${HEAVY}\n`);
     write(
       root,
       "slop.config.yml",
-      `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList([SHAPES[2]])}\n`,
+      `packs:\n  review-slop: true\nreview:\n  allow:\n${yamlList([SHAPES[2]])}\n`,
     );
-    ensureBuilt();
-    const cli = path.resolve(here, "..", "dist", "cli.js");
-    const res = spawnSync(
-      process.execPath,
-      [
-        cli,
-        "check",
-        "--stdin-path",
-        "AGENTS.md",
-        "--config",
-        "slop.config.yml",
-      ],
-      {
-        cwd: root,
-        input: `${HEAVY}\n`,
-        encoding: "utf8",
-        timeout: RUN_BOUND_MS * 4,
-      },
+    const res = await runCli(
+      ["check", ".", "--config", "slop.config.yml"],
+      root,
+    );
+    expect(res.status).toBe(2);
+    expect(res.stdout).toContain("review-slop/finding-id");
+    expect(res.stdout).toContain(`review.allow pattern "${SHAPES[2]}"`);
+  });
+
+  it("exits 0 when every pattern finishes", async () => {
+    const root = scratchDir();
+    write(root, "AGENTS.md", "plain text\n");
+    write(root, "slop.config.yml", marker(SHAPES[2]));
+    const res = await runCli(
+      ["check", ".", "--config", "slop.config.yml"],
+      root,
+    );
+    expect(res.status).toBe(0);
+    expect(res.stderr).toBe("");
+  });
+
+  it("fails a single document read from stdin with exit 2", async () => {
+    const root = scratchDir();
+    write(root, "slop.config.yml", marker(SHAPES[2]));
+    const res = await runCli(
+      ["check", "--stdin-path", "AGENTS.md", "--config", "slop.config.yml"],
+      root,
+      `${HEAVY}\n`,
     );
     expect(res.status).toBe(2);
     expect(res.stderr).toContain("placement.markers pattern");

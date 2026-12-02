@@ -277,4 +277,12 @@ export interface CheckSummary {
    * that don't check for it are unaffected.
    */
   warnings?: string[];
+  /**
+   * The over-bound entries of `warnings` (also listed there): a run in which
+   * any config regex or glob did not finish within the match time bound
+   * failed, even though it scanned to the end and reports everything, and the
+   * CLI exits 2 and the `slop_check` tool returns an error for it. Absent
+   * when no pattern went over the bound.
+   */
+  overBound?: string[];
 }

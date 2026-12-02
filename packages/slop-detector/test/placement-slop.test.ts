@@ -616,6 +616,27 @@ describe("placement-slop", () => {
         v.filter((x) => x.ruleId === "placement-slop/org-marker"),
       ).toHaveLength(50);
     });
+
+    it("still reports the first 50 unexcused matches after many excused ones", () => {
+      // More excused matches than the violation cap come first: collecting
+      // only the first 50 matches of the marker would find nothing to report.
+      const excused = Array.from({ length: 120 }, () => "example-org ok");
+      const reported = Array.from(
+        { length: 80 },
+        (_, i) => `bad ${i} example-org`,
+      );
+      const cfg = mergeConfig({
+        placement: { markers: ["example-org"], allow: ["example-org ok"] },
+      });
+      const v = checkText([...excused, ...reported].join("\n"), "x/SKILL.md", {
+        packs: allPacks,
+        config: cfg,
+        packFilter: ["placement-slop"],
+      });
+      const hits = v.filter((x) => x.ruleId === "placement-slop/org-marker");
+      expect(hits).toHaveLength(50);
+      expect(hits[0].line).toBe(121);
+    });
   });
 
   describe("disable comments scoped to placement-slop", () => {
