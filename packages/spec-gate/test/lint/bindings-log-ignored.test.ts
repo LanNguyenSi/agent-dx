@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Repo } from "./git-helpers.js";
+import { lintSpecDir } from "../../src/lint/index.js";
+import { REMOTE_MAIN, type Repo } from "./git-helpers.js";
 import {
   codesOf,
   draftRepo,
@@ -93,6 +94,33 @@ describe(
       expect(codesOf(lintGit(repo, { final: true }))).toEqual([]);
       fs.writeFileSync(globalIgnore(), "*.log\n");
       expect(codesOf(lintGit(repo, { final: true }))).toEqual(["log-ignored"]);
+    });
+
+    it("an off-layout spec with an untracked, ignored log is spec-off-layout alone: the layout decides first", async () => {
+      const repo = await untrackedLog();
+      // The `*.log` rule keeps the log out of the commit that moves the spec.
+      fs.writeFileSync(path.join(repo.dir, ".gitignore"), "*.log\n");
+      fs.mkdirSync(path.join(repo.dir, "other"));
+      fs.renameSync(
+        path.join(repo.dir, "specs", "s1"),
+        path.join(repo.dir, "other", "s1"),
+      );
+      await repo.sh("add", "-A");
+      await repo.sh("commit", "-q", "-m", "move the spec off the layout");
+      expect(
+        fs.existsSync(path.join(repo.dir, "other", "s1", "bindings.log")),
+      ).toBe(true);
+      expect(await repo.sh("ls-files", "other/s1/bindings.log")).toBe("");
+      for (const final of [false, true]) {
+        const result = lintSpecDir(path.join(repo.dir, "other", "s1"), {
+          final,
+          git: { repo: repo.dir, defaultRef: REMOTE_MAIN },
+        });
+        if (!result.ok) throw new Error(result.message);
+        expect(codesOf(result.report), String(final)).toEqual([
+          "spec-off-layout",
+        ]);
+      }
     });
 
     it("a draft with no log is not asked about the log, whatever the rules say", async () => {

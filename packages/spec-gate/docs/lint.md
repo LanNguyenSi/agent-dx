@@ -291,9 +291,9 @@ A protected spec that turns up at `HEAD` under another path is still
 superseded spec is protected as well; there is no deletion path for a spec
 that left `draft`, it keeps its directory with `status: superseded`. A draft
 without a log can be deleted, renamed or changed freely, as long as `HEAD`
-does not hold it as `proposed` without a log (`log-missing`, below). A spec merged on the
-default branch after the pull request branched off is not checked, because
-the diff base does not hold it.
+does not hold it as `proposed` without a log (`log-missing`, above). A spec
+merged on the default branch after the pull request branched off is not
+checked, because the diff base does not hold it.
 
 Caps: the tree listing of the diff base and of `HEAD` may hold at most 50000
 entries and 4 MiB of output (the output cap of every git call), and the diff

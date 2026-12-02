@@ -150,11 +150,17 @@ describe("spec-gate repo-check log-missing", { timeout: 60_000 }, () => {
 
   it(`more than ${MAX_SPEC_FILES} changed specs under specs/ at HEAD is tree-too-large, exactly ${MAX_SPEC_FILES} is read`, async () => {
     const repo = await merged({ "README.md": "x\n" });
+    const plumbEnv: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (!key.startsWith("GIT_")) plumbEnv[key] = value;
+    }
     const plumb = (args: string[], input?: string): string =>
       execFileSync("git", args, {
         cwd: repo.dir,
         env: {
-          ...process.env,
+          ...plumbEnv,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.com",
           GIT_COMMITTER_NAME: "t",
@@ -162,6 +168,7 @@ describe("spec-gate repo-check log-missing", { timeout: 60_000 }, () => {
         },
         input,
         maxBuffer: 1 << 28,
+        timeout: 20_000,
       })
         .toString()
         .trim();
