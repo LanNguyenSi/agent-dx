@@ -234,3 +234,49 @@ describe("the route and the definition site", () => {
     );
   });
 });
+
+/**
+ * The section below Closure states how red-first evidence is produced and what
+ * the merge method must keep, so a builder writing the work produces evidence
+ * the spec tool's closing check counts. Each fact is pinned as a whole clause;
+ * the section ends by naming the spec tool's closure docs as the site of the
+ * counting, and by leaving who writes the commit undecided.
+ */
+describe("the red-first evidence and merge facts below the closure section", () => {
+  const specHandover = readAsset("skill/references/spec-handover.md");
+  const HEADING = "### Red-first evidence across the merge";
+  const closureSection = unwrap(
+    specHandover.slice(specHandover.indexOf(HEADING)),
+  );
+
+  it("the subsection exists, below the closure section it belongs to", () => {
+    expect(specHandover).toContain(HEADING);
+    expect(specHandover.indexOf(HEADING)).toBeGreaterThan(
+      specHandover.indexOf("### Closure"),
+    );
+  });
+
+  it("states that a red-first row's tests arrive in a test-only commit first", () => {
+    expect(closureSection).toContain(
+      "the tests a `red-first` test-plan row needs are committed on their own, in a commit that changes no production file, before the commit that turns them green, and the red run is recorded at that commit",
+    );
+  });
+
+  it("requires the merge to keep those commits reachable and names the squash symptom", () => {
+    expect(closureSection).toContain(
+      "the merge of the work must keep those commits reachable from the default branch: a merge commit and a rebase do, a squash does not",
+    );
+    expect(closureSection).toContain(
+      "the closing check lists the red envelope as ignored `not-on-head`, which leaves the row unproven",
+    );
+  });
+
+  it("points the counting at the spec tool's closure docs and names no commit author", () => {
+    expect(closureSection).toContain(
+      "is the spec tool's and is stated once in its closure docs",
+    );
+    expect(closureSection).toContain(
+      "which role writes that test-only commit is not decided here",
+    );
+  });
+});

@@ -93,3 +93,18 @@ tool's final approval check at the head and records its output in
 beside the three this file defines: the marker binds the spec, the
 interrupt reports a wrong spec, and the reviewer's spec duty proves the
 head; closure travels as evidence beside the rest.
+
+### Red-first evidence across the merge
+
+Red-first evidence is made before the implementation, not with it: the tests
+a `red-first` test-plan row needs are committed on their own, in a commit
+that changes no production file, before the commit that turns them green, and
+the red run is recorded at that commit. The head of the delta decides what the
+closing check may count, so the merge of the work must keep those commits
+reachable from the default branch: a merge commit and a rebase do, a squash
+does not, and the closing check lists the red envelope as ignored
+`not-on-head`, which leaves the row unproven. How the counting works,
+including the reason codes behind that symptom, is the spec tool's and is
+stated once in its closure docs (with the spec-gate tool, the `docs/closure.md`
+beside it); nothing here repeats them, and which role writes that test-only
+commit is not decided here.

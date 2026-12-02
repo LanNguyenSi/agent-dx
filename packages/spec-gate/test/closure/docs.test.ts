@@ -8,6 +8,7 @@ const read = (rel: string): string =>
 
 describe("docs/closure.md", () => {
   const doc = read("../../docs/closure.md");
+  const flatDoc = doc.replace(/\s+/g, " ");
 
   it("names every ignore reason and every row state", () => {
     for (const reason of IGNORE_REASONS) expect(doc).toContain(`\`${reason}\``);
@@ -31,5 +32,23 @@ describe("docs/closure.md", () => {
   it("is linked from the README and the changelog names the verb", () => {
     expect(read("../../README.md")).toContain("docs/closure.md");
     expect(read("../../CHANGELOG.md")).toContain("spec-gate closure");
+  });
+
+  it("states how a red-first row's evidence is produced, as a test-only commit", () => {
+    expect(flatDoc).toContain(
+      "the tests of the row (or of the rows that share its selector, one row group) are committed in a commit that changes no production file, before the commit that turns them green, and the red run is recorded at that test-only commit",
+    );
+    expect(flatDoc).toContain(
+      "Its last counted `fail` then names the test-only commit and the counted `pass` names the implementation commit or a descendant of it",
+    );
+  });
+
+  it("makes the merge method keep those commits and names not-on-head as the squash symptom", () => {
+    expect(flatDoc).toContain(
+      "The merge method is therefore part of the evidence and not of the report: the work must reach the default branch by a merge commit or a rebase, which keep the test-only commit of a `red-first` row, and every commit its envelopes name, reachable from the head, while a squash drops them out of that history",
+    );
+    expect(flatDoc).toContain(
+      "The symptom of a squash is `not-on-head`: the red envelope of the dropped commit is listed as ignored with that reason and the row falls to `unproven` with reason `no-red`, because the squashed commit holds the `pass` and nothing red",
+    );
   });
 });

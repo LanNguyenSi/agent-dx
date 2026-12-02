@@ -140,6 +140,18 @@ A row of the first three kinds without an evidence file is `unproven`
 `no-counted-evidence`, `no-evidence-file`, `unordered-evidence`,
 `kind-needs-review` and `post-deploy`.
 
+A `red-first` row is proven from evidence made before the implementation, not
+beside it: the tests of the row (or of the rows that share its selector, one
+row group) are committed in a commit that changes no production file, before
+the commit that turns them green, and the red run is recorded at that
+test-only commit. Its last counted `fail` then names the test-only commit and
+the counted `pass` names the implementation commit or a descendant of it. Red
+that was only ever re-run at the commit that also turned the test green proves
+nothing (`red-and-green-at-one-commit`), and red recorded at a commit the head
+does not hold is not counted at all: the row is `unproven` with reason `no-red`
+and the envelope is listed under it as ignored, which is what a squash merge of
+the work leaves behind (see the bullet on it under "What is not checked").
+
 ## Report
 
 One JSON line, `spec-gate-closure/1`, fields in this order:
@@ -234,7 +246,14 @@ host is asked.
 - The squash rule (`evidenceSurvivesSquash`): it needs facts about the merge
   and the pull request's CI run that no host adapter reports yet. Until it
   does, an envelope at a commit the head does not hold, such as a commit of a
-  pull request branch before a squash merge, never counts.
+  pull request branch before a squash merge, never counts. The merge method is
+  therefore part of the evidence and not of the report: the work must reach the
+  default branch by a merge commit or a rebase, which keep the test-only commit
+  of a `red-first` row, and every commit its envelopes name, reachable from the
+  head, while a squash drops them out of that history. The symptom of a squash
+  is `not-on-head`: the red envelope of the dropped commit is listed as ignored
+  with that reason and the row falls to `unproven` with reason `no-red`,
+  because the squashed commit holds the `pass` and nothing red.
 - What a CI run did: with `--github-repo` the run of a `producer: ci`
   envelope is checked (see "CI runs checked with the host") only as to
   whether the host vouches that it ran at the envelope's commit; without
