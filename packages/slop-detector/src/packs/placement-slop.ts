@@ -422,26 +422,36 @@ const orgMarker: Rule = {
     // Only the first MAX_MARKER_VIOLATIONS_PER_FILE matches that no allow
     // span excuses can be reported, so collecting every match would let
     // memory grow with the match count of a large file. A first pass keeps
-    // that many per marker; only when a marker reached it, and allow spans
-    // exist, are more needed (every excused match sits at its own offset
-    // inside a span, so the span lengths bound how many there can be).
-    let found = execAllBounded(
+    // that many per marker; only the markers that reached it, and only when
+    // allow spans exist, are scanned again with more room (every excused
+    // match sits at its own offset inside a span, so the span lengths bound
+    // how many there can be). The other markers keep their first-pass
+    // matches, and so does a marker whose second scan came back shorter
+    // (it went over the time bound on the way).
+    const found = execAllBounded(
       config,
       patterns,
       lines,
       MAX_MARKER_VIOLATIONS_PER_FILE,
     );
-    if (found.some((f) => f.length >= MAX_MARKER_VIOLATIONS_PER_FILE)) {
+    const capped: number[] = [];
+    for (let p = 0; p < found.length; p++) {
+      if (found[p].length >= MAX_MARKER_VIOLATIONS_PER_FILE) capped.push(p);
+    }
+    if (capped.length > 0) {
       const spans = allowedSpansFor(file, config);
       if (spans.length > 0) {
         let headroom = 0;
         for (const span of spans) headroom += span.end - span.start + 1;
-        found = execAllBounded(
+        const wider = execAllBounded(
           config,
-          patterns,
+          capped.map((p) => patterns[p]),
           lines,
           MAX_MARKER_VIOLATIONS_PER_FILE + headroom,
         );
+        capped.forEach((p, k) => {
+          if (wider[k].length >= found[p].length) found[p] = wider[k];
+        });
       }
     }
     markerLoop: for (let p = 0; p < markers.length; p++) {

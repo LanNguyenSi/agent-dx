@@ -226,6 +226,22 @@ describe("execAllBounded", () => {
     ).toHaveLength(5);
   });
 
+  it("never returns more than maxPerPattern when the inputs span several chunks", () => {
+    // Each input is a chunk of its own (200,000 characters, two do not fit in
+    // one chunk of 262,144) with five matches: a cap of seven is reached in
+    // the second chunk, which alone could contribute five more.
+    const config = defaultConfig();
+    const input = `${"ab ".repeat(5)}${"q".repeat(200_000)}`;
+    const got = execAllBounded(
+      config,
+      [regexPattern("placement.markers", "ab", "g")],
+      [input, input, input],
+      7,
+    )[0];
+    expect(got).toHaveLength(7);
+    expect(got.map((m) => m.input)).toEqual([0, 0, 0, 0, 0, 1, 1]);
+  });
+
   it("stops scanning once the cap is reached, so the rest of the input costs nothing", () => {
     // The first match comes before a run that this pattern backtracks on for
     // far longer than the bound: with the cap the scan never gets there.

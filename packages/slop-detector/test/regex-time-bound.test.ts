@@ -479,6 +479,51 @@ describe("checkText over the time bound", () => {
   });
 });
 
+describe("placement.markers: a marker that goes over the bound after an early match", () => {
+  // Marker "zz" reaches the per-file cap with every match excused, so its
+  // matches are scanned again with more room. Marker 2 has an early match and
+  // then meets a line that pushes it over the bound: the early match is still
+  // reported, whether or not the other marker reached the cap.
+  const config = (root: string) =>
+    loadFrom(
+      root,
+      `placement:\n  markers:\n${yamlList(["zz", "\\w+@corp\\.com"])}\n  allow:\n${yamlList(["zz ok"])}\n`,
+    );
+  const fixture = (root: string, excusedLines: number) =>
+    write(
+      root,
+      "AGENTS.md",
+      [
+        ...Array.from({ length: excusedLines }, () => "zz ok"),
+        "contact bob@corp.com",
+        "a".repeat(300_000),
+      ].join("\n"),
+    );
+  const orgMarkers = (root: string) => {
+    const value = checkPath(
+      root,
+      options(root, config(root), ["placement-slop"]),
+    );
+    expect(boundReports(value.warnings)).toHaveLength(1);
+    expect(value.overBound).toHaveLength(1);
+    return value.violations
+      .filter((v) => v.ruleId === "placement-slop/org-marker")
+      .map((v) => `${v.line}:${v.column} ${v.matched}`);
+  };
+
+  it("reports the early match when the other marker reached the cap", () => {
+    const root = scratchDir();
+    fixture(root, 60);
+    expect(orgMarkers(root)).toEqual(["61:9 bob@corp.com"]);
+  });
+
+  it("reports the early match when the other marker did not reach the cap", () => {
+    const root = scratchDir();
+    fixture(root, 40);
+    expect(orgMarkers(root)).toEqual(["41:9 bob@corp.com"]);
+  });
+});
+
 describe("the slop_check tool", () => {
   const configYaml = `packs:\n  placement-slop: true\nplacement:\n  markers:\n${yamlList([SHAPES[2]])}\n`;
 
@@ -505,6 +550,10 @@ describe("the slop_check tool", () => {
     expect(result.content[0].text).toContain(
       `placement.markers pattern "${SHAPES[2]}"`,
     );
+    // No violations, but not "clean" either.
+    expect(value.violations).toEqual([]);
+    expect(result.content[0].text).not.toContain("slop-detector: clean");
+    expect(result.content[0].text).toContain("failed, not clean");
   });
 
   it("is an error result for a path scan when the content, not the config, pushes a pattern over the bound", () => {
@@ -557,9 +606,24 @@ describe("the slop_check tool", () => {
   });
 });
 
-describe("the built CLI", () => {
+// The kill timer of a spawned run is RUN_BOUND_MS * 4; the test timeout sits
+// above it, so a stalled run is killed by its timer before the test fails.
+describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
   // The scan runs in its own process group, killed as a whole when the
-  // timeout passes, so a run that stalls cannot outlive the test.
+  // timer passes or when a test ends with the run still going, so a run that
+  // stalls cannot outlive the test.
+  const live = new Set<number>();
+  afterEach(() => {
+    for (const pid of live) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    live.clear();
+  });
+
   function runCli(
     args: string[],
     cwd: string,
@@ -573,6 +637,7 @@ describe("the built CLI", () => {
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
+      if (child.pid !== undefined) live.add(child.pid);
       let stdout = "";
       let stderr = "";
       child.stdout.setEncoding("utf8");
@@ -593,6 +658,7 @@ describe("the built CLI", () => {
       });
       child.on("close", (status) => {
         clearTimeout(timer);
+        if (child.pid !== undefined) live.delete(child.pid);
         resolve({ status, stdout, stderr });
       });
       child.stdin.end(input ?? "");
@@ -624,6 +690,9 @@ describe("the built CLI", () => {
     const errLines = res.stderr.split("\n").filter((l) => l.length > 0);
     expect(errLines).toHaveLength(1);
     expect(errLines[0]).toContain(`placement.markers pattern "${SHAPES[2]}"`);
+    // No violations, but the run is not reported as clean.
+    expect(res.stdout).not.toContain("slop-detector: clean");
+    expect(res.stdout).toContain("failed, not clean");
   });
 
   it("exits 2 in JSON mode too, with the full report on stdout", async () => {

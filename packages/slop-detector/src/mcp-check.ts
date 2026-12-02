@@ -149,7 +149,11 @@ export function renderSummary(summary: CheckSummary): string {
     (w) => `slop-detector: warning: ${sanitizeForTerminal(w)}`,
   );
   if (summary.violations.length === 0) {
-    lead.push(`slop-detector: clean (${summary.filesScanned} file(s) scanned)`);
+    lead.push(
+      (summary.overBound?.length ?? 0) > 0
+        ? `slop-detector: failed, not clean (${summary.filesScanned} file(s) scanned, ${summary.overBound?.length} config pattern(s) did not finish)`
+        : `slop-detector: clean (${summary.filesScanned} file(s) scanned)`,
+    );
     return lead.join("\n");
   }
   const byFile = new Map<string, Violation[]>();

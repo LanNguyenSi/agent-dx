@@ -11,7 +11,8 @@ import { sanitizeForTerminal as san } from "./util/terminal.js";
 /**
  * Render a CheckSummary as the CLI's plain-text output: any engine-level
  * warnings first (e.g. an `entrypointGlobs` pattern that matched no
- * scanned files), then either the "clean" line or the violation list
+ * scanned files), then either the "clean" line (a "failed" line instead
+ * when a config pattern went over the match bound) or the violation list
  * grouped by file, then a tally. Returns the full text (including trailing
  * newlines) for the caller to write to stdout.
  */
@@ -21,7 +22,10 @@ export function renderText(summary: CheckSummary, explain: boolean): string {
     text += `slop-detector: warning: ${san(warning)}\n`;
   }
   if (summary.violations.length === 0) {
-    text += `slop-detector: clean (${summary.filesScanned} files scanned)\n`;
+    text +=
+      (summary.overBound?.length ?? 0) > 0
+        ? `slop-detector: failed, not clean (${summary.filesScanned} files scanned, ${summary.overBound?.length} config pattern(s) did not finish)\n`
+        : `slop-detector: clean (${summary.filesScanned} files scanned)\n`;
     return text;
   }
   const byFile = groupBy(summary.violations, (v) => v.path);
