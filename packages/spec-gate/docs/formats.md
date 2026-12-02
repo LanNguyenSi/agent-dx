@@ -46,7 +46,7 @@ directory is not compared with the `id`. Repo-wide settings live in
 | `specs/<id>/discovery.md` | the discoverer's record of the repository facts the translation relies on; read by no check and not part of the digest |
 | `specs/<id>/drafts/commands.yaml` | the translator's draft of a command set, a proposal for a pull request of its own; never run, read by no check and not part of the digest |
 | `specs/<id>/bindings.yaml` | the binding of each check to a concrete test |
-| `specs/<id>/bindings.log` | the record of every binding change after `proposed`, written by `propose` and `bind` |
+| `specs/<id>/bindings.log` | the record of every binding change after `proposed`, written by `propose` and `bind`; committed with the spec, never ignored by git |
 | `specs/<id>/questions.json` | questions and their answers |
 | `specs/<id>/evidence/` | evidence envelopes written by a runner, one `TP-<n>.jsonl` per test-plan row |
 | `specs/<id>/review/coldread.md` | the cold reader's record: the digest it read and whether it worked independently, then its findings as free text |
@@ -578,6 +578,17 @@ Written by `propose` (its first line) and `bind` (every later line), never by
 hand. It records every binding change after the spec became `proposed`, and the
 `bindings-log` lint rule (see [lint.md](lint.md)) checks that `bindings.yaml`
 at the head is what the log says it is. It lies outside the digest.
+
+The log must be committed with the spec, so no ignore rule may match it: a
+`.gitignore` line such as `*.log`, a `specs/.gitignore`, `.git/info/exclude` or
+a global ignore file would make `git add` leave it out, and the spec would be
+proposed with no log in any commit. `propose` asks git before it writes
+anything and refuses when git would ignore the path, naming the ignore file,
+the line and the pattern; the fix is an exception after the rule, for example
+`!specs/*/bindings.log`. A log that exists, is not tracked and is ignored is
+the lint finding `log-ignored` (a tracked log is never ignored, whatever the
+rules say), and `repo-check` reports a proposed spec that a pull request adds
+or changes without a log beside it as `log-missing`.
 
 The file is JSON lines: one JSON object per line, every line ending in a line
 feed (a carriage return anywhere, a blank line or a missing final line feed is

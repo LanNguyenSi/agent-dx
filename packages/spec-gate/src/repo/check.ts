@@ -20,13 +20,20 @@
  *   up at HEAD under another path is still `spec-removed` for its old one:
  *   a proposed spec keeps its directory.
  *
+ * One finding starts at HEAD alone (`log-missing`): a spec of the layout
+ * `specs/<name>/` that HEAD adds or changes, with status `proposed`, and no
+ * regular `bindings.log` beside it in the HEAD tree. Propose writes the log
+ * with the status, so the log was left out of the commit, as an ignore rule
+ * that matches it does without any error.
+ *
  * Caps: a tree of more than `MAX_TREE_ENTRIES` entries or more than
  * `MAX_LISTING_BYTES` of listing, or more than `MAX_SPEC_FILES` files named
- * `spec.md`, is the finding `tree-too-large` and the check stops there; it
- * never passes a tree it did not read in full.
+ * `spec.md` (at the diff base, or changed under `specs/` at HEAD), is the
+ * finding `tree-too-large` and the check stops there; it never passes a tree
+ * it did not read in full.
  */
 import { parseSpec } from "../formats/index.js";
-import { decodeUtf8 } from "../state/git.js";
+import { SPECS_DIR, decodeUtf8 } from "../state/git.js";
 import { LintGitError } from "../lint/git/exec.js";
 import {
   hasGitInputs,
@@ -61,6 +68,7 @@ export const REPO_CHECK_CODES = [
   "spec-id-changed",
   "spec-status-reverted",
   "log-removed",
+  "log-missing",
   "tree-too-large",
 ] as const;
 export type RepoCheckCode = (typeof REPO_CHECK_CODES)[number];
@@ -237,6 +245,84 @@ function checkCandidate(
   return findings;
 }
 
+/** The files named `spec.md` of the layout `specs/<name>/` that HEAD changed against the diff base. */
+interface ChangedSpec {
+  key: string;
+  entry: TreeEntry;
+  dir: string;
+}
+
+/**
+ * The regular `spec.md` files directly inside `specs/<name>/` at HEAD whose
+ * entry is not the diff base's, and the directories of HEAD that hold a
+ * regular `bindings.log` (ASCII case ignored).
+ */
+function headLayoutSpecs(
+  base: TreeListing,
+  head: TreeListing,
+): { specs: ChangedSpec[]; withLog: Set<string> } {
+  const specs: ChangedSpec[] = [];
+  const withLog = new Set<string>();
+  for (const [key, entry] of head.entries) {
+    if (!isRegular(entry)) continue;
+    const parts = key.split("/");
+    if (parts.length !== 3 || parts[0] !== SPECS_DIR || parts[1] === "") {
+      continue;
+    }
+    const { dir, name } = splitKey(key);
+    const lower = asciiLower(name);
+    if (lower === LOG_NAME) withLog.add(dir);
+    else if (lower === SPEC_NAME && !sameEntry(base.entries.get(key), entry)) {
+      specs.push({ key, entry, dir });
+    }
+  }
+  if (specs.length > MAX_SPEC_FILES) {
+    throw new TreeTooLargeError(
+      `HEAD changes more than ${MAX_SPEC_FILES} files named ${SPEC_NAME} under ${SPECS_DIR}/`,
+    );
+  }
+  return { specs, withLog };
+}
+
+/**
+ * The findings of HEAD alone: a spec of the layout that HEAD adds or changes
+ * and holds as `proposed` needs a regular `bindings.log` beside it in the
+ * same tree. Propose writes the log with the status, so a proposed spec
+ * without one was committed without it, which an ignore rule that matches
+ * the log does without any error; the lint of that spec reports it too, but
+ * only where the lint is run. The diff base is not asked: a spec that is
+ * unchanged is not judged again, and the work tree never is.
+ */
+function checkHeadLogs(
+  repo: string,
+  base: TreeListing,
+  head: TreeListing,
+  candidates: readonly Candidate[],
+): RepoCheckFinding[] {
+  const { specs, withLog } = headLayoutSpecs(base, head);
+  // A log the diff base held and HEAD lost is `log-removed`, once.
+  const heldAtBase = new Set(
+    candidates.flatMap((c) => c.logs.map((log) => splitKey(log).dir)),
+  );
+  const findings: RepoCheckFinding[] = [];
+  // Many copies of one blob are read once.
+  const read = new Map<string, ReturnType<typeof specOf>>();
+  for (const { key, entry, dir } of specs) {
+    if (withLog.has(dir) || heldAtBase.has(dir)) continue;
+    if (!read.has(entry.oid)) {
+      read.set(entry.oid, specOf(readBlobById(repo, entry.oid)));
+    }
+    const now = read.get(entry.oid)!;
+    if (now === null || now.status !== "proposed") continue;
+    findings.push({
+      path: displayPath(key),
+      code: "log-missing",
+      message: `the spec ${now.id} is proposed at HEAD and no regular ${LOG_NAME} lies beside it in the tree; propose writes the log with the status, so it was not committed, for example because an ignore rule matches it (git check-ignore -v shows which rule)`,
+    });
+  }
+  return findings;
+}
+
 /** Runs the check over resolved git inputs. */
 export function checkRepository(git: GitInputs): RepoCheckReport {
   const findings: RepoCheckFinding[] = [];
@@ -249,6 +335,7 @@ export function checkRepository(git: GitInputs): RepoCheckReport {
     for (const candidate of candidates) {
       findings.push(...checkCandidate(git.repo, candidate, base, head));
     }
+    findings.push(...checkHeadLogs(git.repo, base, head, candidates));
   } catch (err) {
     if (!(err instanceof TreeTooLargeError)) throw err;
     // Only listing and collecting throw this, before a spec is counted or

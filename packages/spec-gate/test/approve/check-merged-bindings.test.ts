@@ -1409,7 +1409,13 @@ describe(
           message:
             "the head commit of the pull request holds no bindings.log for this spec that parses; the bindings at the tip of the default branch have no approved log to be measured from",
         });
-        expect(failing(report)).toEqual([4]);
+        // A proposed spec the head adds with no log beside it is also what
+        // the repository check reports (`log-missing`); an empty or a cut
+        // log is a regular file, which that check does not read.
+        expect(failing(report)).toEqual(headLog === "absent" ? [4, 8] : [4]);
+        if (headLog === "absent") {
+          expect(cond(report, 8).message).toContain("log-missing");
+        }
         expect(seam.runs).toEqual([]);
       },
     );

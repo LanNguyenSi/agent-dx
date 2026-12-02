@@ -160,7 +160,10 @@ describe("condition 8: the repository check", { timeout: 60_000 }, () => {
   it("a spec id changed and a status put back to draft are named with their codes, sorted by path", async () => {
     const second = "specs/another/spec.md";
     const s = await after(
-      await withOther({ [second]: otherSpec("another-spec") }),
+      await withOther({
+        [second]: otherSpec("another-spec"),
+        "specs/other/bindings.log": "a merged log line\n",
+      }),
       {
         [OTHER]: otherSpec("renamed-spec"),
         [second]: otherSpec("another-spec", "draft"),

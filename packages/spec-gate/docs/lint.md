@@ -160,7 +160,7 @@ writing nothing, when they are missing (`--repo` alone is not enough), when
 the spec directory is not `specs/<name>`, exactly one level below the
 top-level `specs/` of the repository, when
 the frontmatter `status` is not `draft`, when `bindings.log` already exists,
-or when a file the final lint reads from the work tree is not, there, byte
+when git would ignore `bindings.log` (see below), or when a file the final lint reads from the work tree is not, there, byte
 for byte the file at `HEAD` at its exact path. The compared inputs are the
 ones the lint loads (`loadInputs`, `loadAcks` and `loadEvidence` in
 `src/lint/load.ts`), and no others. `spec.md`, `bindings.yaml` and
@@ -194,7 +194,20 @@ nothing is written. On a clean final lint it changes the frontmatter line
 the digest stays the same) and creates `bindings.log` with the propose entry
 for the commit at `HEAD`; it prints `proposed <id> at <commit>`. The cold
 read must therefore be committed before propose runs, with the test plan,
-the triage and every other compared file. Commit `spec.md` and `bindings.log` next. `spec.md` is written first and `bindings.log` second: a
+the triage and every other compared file. Commit `spec.md` and `bindings.log` next.
+
+The log must reach the repository, so `propose` asks git whether the path it
+would write is ignored, before it writes anything and after the existing-log
+check: a plain `git check-ignore` on `specs/<name>/bindings.log`, decided by its
+exit status (never `--no-index`, so the answer is the one `git add` acts on).
+An ignored path is a refusal that names the ignore file, the line and the
+pattern (`.gitignore:3 (pattern *.log)`, `specs/.gitignore`,
+`.git/info/exclude`, or the user's global ignore file), and nothing is written.
+The fix is an exception after the rule, for example `!specs/*/bindings.log`
+(the last matching line of a file decides); the file name and the pattern are
+printed with control characters replaced and cut at 200 characters. A git that
+cannot answer is a refusal with its code. The lint sees the other side of the
+same fault: see `log-ignored` under "Bindings log". `spec.md` is written first and `bindings.log` second: a
 run stopped between the two leaves a proposed spec without a log, which
 `bindings-log` reports. To recover, restore `spec.md` from `HEAD` (for example
 `git checkout -- <spec-dir>/spec.md`) and run `propose` again.
@@ -255,11 +268,30 @@ diff base. For each protected spec, the tree of `HEAD` must hold:
 | `spec-status-reverted` | a status other than `draft`, when the status at the diff base was not `draft` |
 | `log-removed` | a regular file at the path of every sibling `bindings.log` of the diff base |
 
+One more finding starts at `HEAD` alone, not at the diff base:
+
+| Code | Condition at `HEAD` |
+|---|---|
+| `log-missing` | a spec the pull request adds or changes at `specs/<name>/spec.md` (its entry differs from the diff base's) with status `proposed` has a regular `bindings.log` (ASCII case ignored) beside it in the `HEAD` tree |
+
+`log-missing` is the pull-request-wide side of the ignored-log fault: `propose`
+writes the log with the status, so a proposed spec with no log in the tree was
+committed without it, for example because a `.gitignore` rule matches it, and
+the lint of that spec reports it only where the lint is run. The path of the
+finding is the `spec.md`; the message says to look at the ignore rules
+(`git check-ignore -v <spec-dir>/bindings.log`). It is not reported for a
+`draft` or a `superseded` spec, for a spec outside `specs/<name>/`, for one
+the pull request leaves unchanged, nor for a spec whose log the diff base held
+and `HEAD` lost (that is `log-removed`, once). It counts toward the cap on
+files named `spec.md`: more than 1000 such changed specs at `HEAD` is
+`tree-too-large`. Only the tree of `HEAD` is read; the work tree is not asked.
+
 A protected spec that turns up at `HEAD` under another path is still
 `spec-removed` for its old path: a proposed spec keeps its directory. A
 superseded spec is protected as well; there is no deletion path for a spec
 that left `draft`, it keeps its directory with `status: superseded`. A draft
-without a log can be deleted, renamed or changed freely. A spec merged on the
+without a log can be deleted, renamed or changed freely, as long as `HEAD`
+does not hold it as `proposed` without a log (`log-missing`, below). A spec merged on the
 default branch after the pull request branched off is not checked, because
 the diff base does not hold it.
 
@@ -542,7 +574,7 @@ that they exist; the rules that need git are covered as described under
 | `spec-changes-config` | error | light, full | no | no | No path under .spec-gate/ (the first path component compared without regard to case, after Unicode normalisation) differs between the measuring base (the one merge base of HEAD and the --default-ref commit) and HEAD, renames not detected; changes made only on the default branch do not count. |
 | `static-command-unknown` | error | light, full | no | no | Every static test-plan row's check_command_ref names a command of .spec-gate/commands.yaml at commands_ref; a missing or invalid command set there is an error, and the set is not read at a commands_ref that failed its ancestry check. |
 | `selector-command-trap` | error | light, full | no | no | A command of .spec-gate/commands.yaml at commands_ref passes {selector} as the value of a test-name option (-t, --testNamePattern) while the discovery command is a list form whose lines are not name patterns: vitest list (any flags), jest --listTests. A selector taken from such a line matches no test and the runner records a pass with every test skipped. A known-trap list, not a proof: a pair not in the list gets no finding. |
-| `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; and a proposed spec has not left its directory. |
+| `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git. |
 | `stale-evidence` | warning | full | no | yes | A baseline envelope is stale: its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale. Acknowledge with the row ID; an unreadable command set is acknowledged with ID commands. |
 | `unproven` | warning | full | no | yes | A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID. |
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run (closure --github-repo). Acknowledge with the row ID. |
@@ -770,7 +802,14 @@ at `draft` (so the final lint `propose` runs can pass) and one error with code
   that parses counts, so a link or a submodule entry never fails the run;
 - a directory that held this spec at the diff base with a `bindings.log` or a
   status other than `draft`, and that no longer holds a `spec.md` at `HEAD`
-  (`spec-moved`): a proposed spec keeps its directory.
+  (`spec-moved`): a proposed spec keeps its directory;
+- a log that exists in the work tree, is not tracked and is ignored by git
+  (`log-ignored`), at `proposed` and under `--final` alike: a commit made with
+  `git add` leaves it out, so the spec is proposed with no log in any commit.
+  The verdict is the exit status of `git check-ignore` without `--no-index`,
+  so a log that is tracked is never reported, whatever the rules say; the
+  message names the ignore file, the line and the pattern, and the fix (an
+  exception such as `!specs/*/bindings.log`, or `git add -f` on the log).
 
 A git read that cannot run is an error with its code, as for the
 reference-state rules.
