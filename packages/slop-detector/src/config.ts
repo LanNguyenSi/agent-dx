@@ -8,6 +8,11 @@ import {
   countWildcards,
   findRegexSafetyProblem,
 } from "./util/regex-safety.js";
+import {
+  MATCH_TIMEOUT_MS,
+  describePattern,
+  testStandalone,
+} from "./util/bounded-match.js";
 import type {
   PackId,
   ResolvedConfig,
@@ -96,8 +101,18 @@ function regexPatternSchema(field: string) {
       return;
     }
     // Only a pattern that compiled and passed the safety check is run here,
-    // so a refused pattern never gets a second message.
-    if (new RegExp(pattern).test("")) {
+    // so a refused pattern never gets a second message. The run is under the
+    // match time bound (util/bounded-match.ts), like every other run of a
+    // config pattern.
+    const onEmpty = testStandalone(new RegExp(pattern), "");
+    if (onEmpty === "timeout") {
+      ctx.addIssue({
+        code: "custom",
+        message: `Regular expression in ${field} did not finish within the ${MATCH_TIMEOUT_MS} ms match bound on an empty string: "${describePattern(pattern)}"`,
+      });
+      return;
+    }
+    if (onEmpty) {
       ctx.addIssue({
         code: "custom",
         message: `Regular expression in placement config matches the empty string, which would match every position in every scanned line: "${pattern}"`,

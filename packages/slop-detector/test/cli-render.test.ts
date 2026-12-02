@@ -70,6 +70,20 @@ describe("cli-render/renderText", () => {
     expect(text).toMatch(/clean \(1 files scanned\)/);
   });
 
+  it("renders a run with a pattern over the bound and no violations as failed, not clean", () => {
+    const text = renderText(
+      summary({
+        warnings: ['placement.markers pattern "x" did not finish'],
+        overBound: ['placement.markers pattern "x" did not finish'],
+      }),
+      false,
+    );
+    expect(text).not.toContain("slop-detector: clean");
+    expect(text).toContain(
+      "slop-detector: failed, not clean (1 files scanned, 1 config pattern(s) did not finish)\n",
+    );
+  });
+
   it("still renders the clean line and the violation tally as before (no format change beyond the warning prefix)", () => {
     expect(renderText(summary(), false)).toBe(
       "slop-detector: clean (1 files scanned)\n",

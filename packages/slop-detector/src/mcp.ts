@@ -13,7 +13,7 @@ import {
   SLOP_CHECK_PACKS_DESCRIPTION,
   SLOP_CHECK_TOOL_DESCRIPTION,
 } from "./mcp-descriptions.js";
-import { renderSummary, runSlopCheck } from "./mcp-check.js";
+import { runSlopCheck, summaryToToolResult } from "./mcp-check.js";
 import { classifyStdoutError } from "./stdout-error.js";
 import { sanitizeForTerminal } from "./util/terminal.js";
 
@@ -79,9 +79,7 @@ server.registerTool(
   async ({ text, path, filename, packs, configPath }) => {
     try {
       const summary = runSlopCheck({ text, path, filename, packs, configPath });
-      return {
-        content: [{ type: "text" as const, text: renderSummary(summary) }],
-      };
+      return summaryToToolResult(summary);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {

@@ -972,6 +972,41 @@ describe("review-slop", () => {
       const vBlocked = checkText(text, "src/fix.test.ts", baseOpts());
       expect(vBlocked.find((x) => x.matched === "F1")).toBeDefined();
     });
+
+    // The verdict of one text must not stand in for another text of the same
+    // file: both orders are covered, so neither "first verdict wins" nor
+    // "last verdict wins" passes.
+    const allowOnlyMarked = () =>
+      mergeConfig({ review: { allow: ["excused here"] } });
+
+    it("two comments of one file: only the excused one is skipped", () => {
+      for (const [first, second] of [
+        ["// excused here (F1)", "// not excused (F2)"],
+        ["// not excused (F2)", "// excused here (F1)"],
+      ]) {
+        const text = [first, "const a = 1;", second, "const b = 2;"].join("\n");
+        const v = checkText(text, "src/fix.ts", {
+          packs: allPacks,
+          config: allowOnlyMarked(),
+          packFilter: ["review-slop"],
+        });
+        expect(v.map((x) => x.matched)).toEqual(["F2"]);
+      }
+    });
+
+    it("two test titles of one file: only the excused one is skipped", () => {
+      for (const [first, second] of [
+        ['it("F1 excused here", () => {});', 'it("F2 not excused", () => {});'],
+        ['it("F2 not excused", () => {});', 'it("F1 excused here", () => {});'],
+      ]) {
+        const v = checkText([first, second].join("\n"), "src/fix.test.ts", {
+          packs: allPacks,
+          config: allowOnlyMarked(),
+          packFilter: ["review-slop"],
+        });
+        expect(v.map((x) => x.matched)).toEqual(["F2"]);
+      }
+    });
   });
 
   describe("review.allowPaths (CHANGELOG default)", () => {

@@ -532,6 +532,86 @@ describe("runAction exit codes", () => {
     expect(h.out.join("")).toMatch(/^::error title=slop-detector::.*exit 2/);
   });
 
+  describe("CLI exit 2 for a run with a pattern over the match bound", () => {
+    const overBound = [
+      'placement.markers pattern "a+a+x" did not finish within the 250 ms match bound',
+    ];
+    const summaryWith = (extra: object) =>
+      JSON.stringify({
+        filesScanned: 2,
+        blockCount: 1,
+        warnCount: 0,
+        infoCount: 0,
+        violations: [violation("block")],
+        ...extra,
+      });
+
+    it("emits the warnings and violation annotations, then fails with an ::error naming the patterns", () => {
+      const h = harness({
+        cli: {
+          status: 2,
+          stdout: summaryWith({ warnings: overBound, overBound }),
+          stderr: "slop-detector: error: see stdout",
+        },
+      });
+      expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(2);
+      const lines = h.out.join("").split("\n");
+      const warning = lines.findIndex((l) =>
+        l.startsWith("::warning title=slop-detector::placement.markers"),
+      );
+      const annotation = lines.findIndex((l) =>
+        l.startsWith("::error file=docs/a.md"),
+      );
+      const tally = lines.findIndex((l) => l.includes("file(s) scanned"));
+      const failure = lines.findIndex((l) =>
+        l.startsWith("::error title=slop-detector::"),
+      );
+      expect(warning).toBeGreaterThanOrEqual(0);
+      expect(annotation).toBeGreaterThan(warning);
+      expect(tally).toBeGreaterThan(annotation);
+      expect(failure).toBeGreaterThan(tally);
+      expect(lines[failure]).toContain('placement.markers pattern "a+a+x"');
+    });
+
+    it("fails a run with no violations the same way", () => {
+      const h = harness({
+        cli: {
+          status: 2,
+          stdout: summaryWith({
+            violations: [],
+            blockCount: 0,
+            warnings: overBound,
+            overBound,
+          }),
+        },
+      });
+      expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(2);
+      const text = h.out.join("");
+      expect(text).toContain("::warning title=slop-detector::");
+      expect(text).toMatch(
+        /^::error title=slop-detector::slop-detector run failed: .*a\+a\+x/m,
+      );
+    });
+
+    it.each([
+      ["no stdout", ""],
+      ["stdout that is not JSON", "boom"],
+      ["a summary without overBound", summaryWith({})],
+      ["a summary with an empty overBound", summaryWith({ overBound: [] })],
+      ["a summary with a malformed overBound", summaryWith({ overBound: [1] })],
+      ["a malformed violation", '{"violations":[{}],"overBound":["x"]}'],
+    ])("keeps the plain failure path for exit 2 with %s", (_name, stdout) => {
+      const h = harness({
+        cli: { status: 2, stdout, stderr: "no such config" },
+      });
+      expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(2);
+      const text = h.out.join("");
+      expect(text).toMatch(
+        /^::error title=slop-detector::slop-detector CLI failed \(exit 2\): no such config\n$/,
+      );
+    });
+  });
+
   it("unparseable CLI stdout gives 2", () => {
     const h = harness({ cli: { stdout: "boom" } });
     expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(2);

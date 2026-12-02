@@ -219,7 +219,7 @@ Text output (and the `slop_check` MCP tool result) escapes control characters in
 }
 ```
 
-`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file) and skipped targets (see Input rules) is present only when it is non-empty.
+`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file) and skipped targets (see Input rules) is present only when it is non-empty. An `overBound` array, present only when non-empty, lists the warnings for config patterns that went over the match time bound; such a run exits `2` (see Exit codes), and the `slop_check` tool returns an error result with the same text.
 
 ## Exit codes
 
@@ -227,7 +227,7 @@ Text output (and the `slop_check` MCP tool result) escapes control characters in
 | ---- | --------------------------------------------------------------------------------------- |
 | 0    | No `block`-severity violations. `warn` and `info` are reported but do not fail the run. |
 | 1    | At least one `block`-severity violation.                                                |
-| 2    | CLI usage or input error: a missing or invalid config, a path that does not exist, an unknown pack id, `--stdin-path` given together with a path, or stdin with nothing to read; or the report could not be written to stdout for a reason other than a closed reader (a full disk, a bad descriptor). |
+| 2    | CLI usage or input error: a missing or invalid config, a path that does not exist, an unknown pack id, `--stdin-path` given together with a path, or stdin with nothing to read; or the report could not be written to stdout for a reason other than a closed reader (a full disk, a bad descriptor); or a config regex or glob did not finish within the match time bound (`docs/configuration.md`, "Regex and glob bounds"), in which case the scan still ran to the end and the report is complete, with the over-bound patterns listed in `warnings` and `overBound` and named on one stderr line. The composite action treats this exit code as a failure of the CLI; when stdout carries a well-formed summary with a non-empty `overBound`, it first prints the warnings and the violation annotations, then fails with an `::error` that names the patterns. |
 
 A reader that closes early (`slop-detector check . -f json | head -c 10`) does not change the exit code: the run still ends with 0 or 1 by its verdict.
 

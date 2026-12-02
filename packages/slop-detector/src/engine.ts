@@ -14,7 +14,8 @@ import type {
   Violation,
 } from "./types.js";
 import { effectiveSeverity, isRuleEnabled } from "./config.js";
-import { detectFileKind, globToRegex } from "./util/file-kind.js";
+import { detectFileKind, globsMatchBounded } from "./util/file-kind.js";
+import { runWithBoundReports } from "./util/bounded-match.js";
 import {
   findUnmatchedAllowExpressions,
   isRunScannedFile,
@@ -58,13 +59,42 @@ export interface CheckOptions {
   configAnchor?: string;
 }
 
+/**
+ * Checks one document. A config regex or glob that does not finish within the
+ * match time bound (`util/bounded-match.ts`) is treated as not matching, and
+ * a single document has no warnings channel to say so in, so the run fails
+ * with an error naming the config field and the pattern instead. Directory
+ * and file scans (`checkFiles`, `checkPath`) scan to the end and report it in
+ * `CheckSummary.warnings` and `CheckSummary.overBound`; the caller fails the
+ * run for it (the CLI exits 2, the `slop_check` tool returns an error).
+ */
 export function checkText(
   text: string,
   filePath: string,
   options: CheckOptions,
 ): Violation[] {
-  const scanRoot = resolveScanRootForFile(filePath, options.scanRoot);
-  return _checkTextWithCorpus(text, filePath, options, undefined, scanRoot);
+  const { value, reports } = runWithBoundReports(options.config, () => {
+    const scanRoot = resolveScanRootForFile(filePath, options.scanRoot);
+    return _checkTextWithCorpus(text, filePath, options, undefined, scanRoot);
+  });
+  if (reports.length > 0) throw new Error(reports.join("; "));
+  return value;
+}
+
+/**
+ * Adds the over-bound reports of a run (see `runWithBoundReports`) to the
+ * summary's warnings and lists them in `overBound`, which marks the run as
+ * failed for the CLI and the MCP tool.
+ */
+function withBoundReports(
+  summary: CheckSummary,
+  reports: string[],
+): CheckSummary {
+  if (reports.length > 0) {
+    summary.warnings = [...(summary.warnings ?? []), ...reports];
+    summary.overBound = [...reports];
+  }
+  return summary;
 }
 
 function _checkTextWithCorpus(
@@ -161,6 +191,13 @@ export function checkFiles(
   files: string[],
   options: CheckOptions,
 ): CheckSummary {
+  const { value, reports } = runWithBoundReports(options.config, () =>
+    _checkFiles(files, options),
+  );
+  return withBoundReports(value, reports);
+}
+
+function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   // Route through `resolveScanRoot` so a `scanRoot` that happens to point
   // at a file (not just a directory) still resolves to the file's parent
   // directory, same contract every other caller of `resolveScanRoot` gets.
@@ -225,6 +262,8 @@ export function checkFiles(
   const instructionGlobs = options.config.placement?.instructionGlobs ?? [];
   if (instructionGlobs.length > 0) {
     const unmatched = _unmatchedGlobs(
+      options.config,
+      "placement.instructionGlobs",
       resolvedScanRoot,
       files,
       instructionGlobs,
@@ -257,18 +296,21 @@ export function checkPath(
   rootPath: string,
   options: CheckOptions,
 ): CheckSummary {
-  const files = walkDir(rootPath, options.config, options.configAnchor);
-  return checkFiles(files, {
-    ...options,
-    // `resolveScanRoot` collapses `rootPath` (or an explicit
-    // `options.scanRoot`) down to an absolute DIRECTORY: when the target
-    // is a single file, that's the file's parent directory, not the file
-    // itself. Passing the file itself through unresolved was the bug:
-    // `path.relative(file, file)` is `""`, so a single-file `checkPath`
-    // call could never match any `placement.instructionGlobs` pattern
-    // even though scanning the same file's parent directory did.
-    scanRoot: resolveScanRoot(options.scanRoot ?? rootPath),
+  const { value, reports } = runWithBoundReports(options.config, () => {
+    const files = walkDir(rootPath, options.config, options.configAnchor);
+    return checkFiles(files, {
+      ...options,
+      // `resolveScanRoot` collapses `rootPath` (or an explicit
+      // `options.scanRoot`) down to an absolute DIRECTORY: when the target
+      // is a single file, that's the file's parent directory, not the file
+      // itself. Passing the file itself through unresolved was the bug:
+      // `path.relative(file, file)` is `""`, so a single-file `checkPath`
+      // call could never match any `placement.instructionGlobs` pattern
+      // even though scanning the same file's parent directory did.
+      scanRoot: resolveScanRoot(options.scanRoot ?? rootPath),
+    });
   });
+  return withBoundReports(value, reports);
 }
 
 /**
@@ -328,19 +370,24 @@ function resolveScanRootForFile(filePath: string, scanRoot?: string): string {
  * patterns matched nothing, to turn into a `CheckSummary.warnings` entry.
  */
 function _unmatchedGlobs(
+  config: ResolvedConfig,
+  field: string,
   root: string,
   files: string[],
   globs: string[],
 ): string[] {
-  const regexes = globs.map((g) => globToRegex(g));
   const matched = new Array<boolean>(globs.length).fill(false);
   for (const filePath of files) {
     const rel = path
       .relative(root, path.resolve(filePath))
       .split(path.sep)
       .join("/");
-    for (let i = 0; i < regexes.length; i++) {
-      if (!matched[i] && regexes[i].test(rel)) matched[i] = true;
+    const open = globs.filter((_, i) => !matched[i]);
+    if (open.length === 0) break;
+    const hits = globsMatchBounded(config, field, open, [rel]);
+    let k = 0;
+    for (let i = 0; i < globs.length; i++) {
+      if (!matched[i] && hits[k++]) matched[i] = true;
     }
   }
   return globs.filter((_, i) => !matched[i]);
@@ -526,6 +573,7 @@ export function buildCorpus(
   if (entrypointGlobs.length > 0) {
     const globRoot = scanRoot ?? pkgRoot ?? process.cwd();
     unmatchedEntrypointGlobs = _resolveEntrypointGlobs(
+      config,
       globRoot,
       files,
       entrypointGlobs,
@@ -687,18 +735,19 @@ function _resolveEntrypoints(root: string, into: Set<string>): void {
  * `entrypointGlobs` had never been set.
  */
 function _resolveEntrypointGlobs(
+  config: ResolvedConfig,
   root: string,
   files: string[],
   globs: string[],
   into: Set<string>,
 ): string[] {
-  const regexes = globs.map((g) => globToRegex(g));
   const matchCounts = new Array<number>(globs.length).fill(0);
   for (const filePath of files) {
     const abs = path.resolve(filePath);
     const rel = path.relative(root, abs).split(path.sep).join("/");
-    for (let i = 0; i < regexes.length; i++) {
-      if (regexes[i].test(rel)) {
+    const hits = globsMatchBounded(config, "entrypointGlobs", globs, [rel]);
+    for (let i = 0; i < hits.length; i++) {
+      if (hits[i]) {
         into.add(abs);
         matchCounts[i]++;
       }
@@ -774,13 +823,26 @@ function shouldIgnore(
   const candidates = isDirectory
     ? [normalized, normalized + "/"]
     : [normalized];
-  return config.ignorePaths.some((glob) => {
-    const re = globToRegex(glob);
-    if (candidates.some((c) => re.test(c))) return true;
-    if (isDirectory && glob.endsWith("/**")) {
-      const dirGlob = glob.slice(0, -3);
-      if (globToRegex(dirGlob).test(normalized)) return true;
-    }
-    return false;
-  });
+  if (
+    globsMatchBounded(
+      config,
+      "ignorePaths",
+      config.ignorePaths,
+      candidates,
+    ).some(Boolean)
+  ) {
+    return true;
+  }
+  // `dir/**` also ignores the directory `dir` itself. The directory form is
+  // matched under the configured glob's own text, so it is reported once,
+  // under what the config says.
+  if (!isDirectory) return false;
+  const sources = config.ignorePaths.filter((g) => g.endsWith("/**"));
+  return globsMatchBounded(
+    config,
+    "ignorePaths",
+    sources.map((g) => g.slice(0, -3)),
+    [normalized],
+    sources,
+  ).some(Boolean);
 }

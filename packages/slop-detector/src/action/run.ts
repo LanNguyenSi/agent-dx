@@ -396,16 +396,28 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
   args.push("--", ...targets);
 
   const res = deps.spawn(process.execPath, args, { cwd: root });
-  if (res.error || res.status === null || res.status === 2 || res.status > 2) {
+  // Exit 2 with a well-formed summary that names patterns over the match
+  // bound is a scan that ran to the end: it is reported like any other run,
+  // then fails. Every other cause of exit 2 has no usable summary.
+  const overBoundSummary =
+    !res.error && res.status === 2 ? parseOverBoundSummary(res.stdout) : null;
+  if (
+    overBoundSummary === null &&
+    (res.error || res.status === null || res.status === 2 || res.status > 2)
+  ) {
     const why = res.error ? res.error.message : (res.stderr || "").trim();
     return fail(`slop-detector CLI failed (exit ${res.status}): ${why}`, 2);
   }
 
   let summary: CheckSummary;
-  try {
-    summary = parseSummary(res.stdout ?? "");
-  } catch (err) {
-    return fail((err as Error).message, 2);
+  if (overBoundSummary !== null) {
+    summary = overBoundSummary;
+  } else {
+    try {
+      summary = parseSummary(res.stdout ?? "");
+    } catch (err) {
+      return fail((err as Error).message, 2);
+    }
   }
 
   for (const w of new Set(summary.warnings ?? [])) {
@@ -417,7 +429,38 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
   deps.write(
     `slop-detector: ${summary.filesScanned} file(s) scanned, ${summary.blockCount} block, ${summary.warnCount} warn, ${summary.infoCount} info (threshold: ${threshold})\n`,
   );
+  if (overBoundSummary !== null) {
+    return fail(
+      `slop-detector run failed: ${(overBoundSummary.overBound ?? []).join("; ")}`,
+      2,
+    );
+  }
   return exceedsThreshold(summary, threshold) ? 1 : 0;
+}
+
+/**
+ * The summary on the stdout of a CLI run that exited 2, when it is well
+ * formed and names at least one pattern that went over the match bound;
+ * otherwise null.
+ */
+function parseOverBoundSummary(
+  stdout: string | null | undefined,
+): CheckSummary | null {
+  let summary: CheckSummary;
+  try {
+    summary = parseSummary(stdout ?? "");
+  } catch {
+    return null;
+  }
+  const over: unknown = summary.overBound;
+  if (
+    !Array.isArray(over) ||
+    over.length === 0 ||
+    !over.every((o: unknown) => typeof o === "string")
+  ) {
+    return null;
+  }
+  return summary;
 }
 
 const entry = process.argv[1];

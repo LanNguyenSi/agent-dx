@@ -48,10 +48,10 @@ vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
 // ── mock mcp-check so we can control its return values ───────────────────────
 vi.mock("../src/mcp-check.js", () => ({
   runSlopCheck: vi.fn(),
-  renderSummary: vi.fn(),
+  summaryToToolResult: vi.fn(),
 }));
 
-import { runSlopCheck, renderSummary } from "../src/mcp-check.js";
+import { runSlopCheck, summaryToToolResult } from "../src/mcp-check.js";
 
 describe("slop-detector MCP wiring — tool handler", () => {
   let stdoutErrorListenersBefore: number;
@@ -79,7 +79,7 @@ describe("slop-detector MCP wiring — tool handler", () => {
     expect(box.handler).not.toBeNull();
   });
 
-  it("unwraps args and forwards them to runSlopCheck then renderSummary", async () => {
+  it("unwraps args and forwards them to runSlopCheck then summaryToToolResult", async () => {
     const summary = {
       violations: [],
       filesScanned: 1,
@@ -88,9 +88,11 @@ describe("slop-detector MCP wiring — tool handler", () => {
       infoCount: 0,
     };
     vi.mocked(runSlopCheck).mockReturnValue(summary as never);
-    vi.mocked(renderSummary).mockReturnValue(
-      "slop-detector: clean (1 file(s) scanned)",
-    );
+    vi.mocked(summaryToToolResult).mockReturnValue({
+      content: [
+        { type: "text", text: "slop-detector: clean (1 file(s) scanned)" },
+      ],
+    });
 
     const result = (await box.handler!({
       text: "Hello world",
@@ -109,7 +111,7 @@ describe("slop-detector MCP wiring — tool handler", () => {
         configPath: "/tmp/slop.config.yml",
       }),
     );
-    expect(renderSummary).toHaveBeenCalledWith(summary);
+    expect(summaryToToolResult).toHaveBeenCalledWith(summary);
     expect(result.content[0]?.text).toBe(
       "slop-detector: clean (1 file(s) scanned)",
     );

@@ -260,6 +260,8 @@ async function runCheck(
       ...perPath.flatMap((s) => s.warnings ?? []),
     ];
     if (warnings.length > 0) summary.warnings = warnings;
+    const overBound = perPath.flatMap((s) => s.overBound ?? []);
+    if (overBound.length > 0) summary.overBound = overBound;
   }
 
   if (opts.format === "json") {
@@ -270,6 +272,18 @@ async function runCheck(
   // Set the exit code and return instead of calling `process.exit`: a
   // large payload written to a pipe is flushed asynchronously, and an
   // immediate exit cuts it at the pipe buffer.
+  //
+  // A run in which a config pattern did not finish within the match time
+  // bound has scanned to the end and printed everything above, but it fails:
+  // a marker that was treated as not matching may have hidden a finding in
+  // any file after the one that hit the bound, so the verdict cannot be
+  // trusted as clean. The one stderr line carries the reports so a caller
+  // that reads only stderr (the GitHub action) sees why.
+  if (summary.overBound && summary.overBound.length > 0) {
+    writeStderrError("slop-detector", summary.overBound.join("; "));
+    process.exitCode = 2;
+    return;
+  }
   process.exitCode = summary.blockCount > 0 ? 1 : 0;
 }
 

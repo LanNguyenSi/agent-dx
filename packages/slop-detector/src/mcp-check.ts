@@ -149,7 +149,11 @@ export function renderSummary(summary: CheckSummary): string {
     (w) => `slop-detector: warning: ${sanitizeForTerminal(w)}`,
   );
   if (summary.violations.length === 0) {
-    lead.push(`slop-detector: clean (${summary.filesScanned} file(s) scanned)`);
+    lead.push(
+      (summary.overBound?.length ?? 0) > 0
+        ? `slop-detector: failed, not clean (${summary.filesScanned} file(s) scanned, ${summary.overBound?.length} config pattern(s) did not finish)`
+        : `slop-detector: clean (${summary.filesScanned} file(s) scanned)`,
+    );
     return lead.join("\n");
   }
   const byFile = new Map<string, Violation[]>();
@@ -172,4 +176,20 @@ export function renderSummary(summary: CheckSummary): string {
       `(block ${summary.blockCount}, warn ${summary.warnCount}, info ${summary.infoCount})`,
   );
   return lines.join("\n");
+}
+
+/**
+ * The `slop_check` tool result for a finished scan: the rendered text, plus
+ * `isError` when a config pattern went over the match time bound. The scan
+ * ran to the end and the text carries every finding, but such a run failed,
+ * the same outcome as the CLI's exit 2, so it is not reported as clean.
+ */
+export function summaryToToolResult(summary: CheckSummary): {
+  content: Array<{ type: "text"; text: string }>;
+  isError?: true;
+} {
+  const content = [{ type: "text" as const, text: renderSummary(summary) }];
+  return (summary.overBound?.length ?? 0) > 0
+    ? { content, isError: true }
+    : { content };
 }

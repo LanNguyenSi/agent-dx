@@ -9,7 +9,12 @@ import type {
   Violation,
 } from "../types.js";
 import { DEFAULT_REVIEW_ALLOW_PATHS } from "../config.js";
-import { globToRegex } from "../util/file-kind.js";
+import {
+  execAllBounded,
+  regexPattern,
+  testEachBounded,
+} from "../util/bounded-match.js";
+import { globsMatchBounded } from "../util/file-kind.js";
 import {
   findAllRegex,
   offsetToLineCol,
@@ -67,15 +72,32 @@ function relativizeToScanRoot(filePath: string, scanRoot: string): string {
   return rel.split(path.sep).join("/");
 }
 
+// Every rule of the pack asks `isAllowedPath` for the same file, so the answer
+// is kept per file (and checked against the config and scan root it was
+// computed for).
+const allowedPathMemo = new WeakMap<
+  FileTarget,
+  { config: ResolvedConfig; scanRoot: string; value: boolean }
+>();
+
 function isAllowedPath(ctx: RuleContext): boolean {
-  const { file, config, scanRoot } = ctx;
+  const { file, config } = ctx;
+  const scanRoot = ctx.scanRoot ?? process.cwd();
   // Fallback mirrors `defaultConfig()`'s own default (imported from
   // config.ts, not a second hand-typed literal) for a hand-built
   // `ResolvedConfig` that omits `review` entirely.
   const allowPaths = config.review?.allowPaths ?? DEFAULT_REVIEW_ALLOW_PATHS;
   if (allowPaths.length === 0) return false;
-  const rel = relativizeToScanRoot(file.path, scanRoot ?? process.cwd());
-  return allowPaths.some((g) => globToRegex(g).test(rel));
+  const memo = allowedPathMemo.get(file);
+  if (memo && memo.config === config && memo.scanRoot === scanRoot) {
+    return memo.value;
+  }
+  const rel = relativizeToScanRoot(file.path, scanRoot);
+  const value = globsMatchBounded(config, "review.allowPaths", allowPaths, [
+    rel,
+  ]).some(Boolean);
+  allowedPathMemo.set(file, { config, scanRoot, value });
+  return value;
 }
 
 // ─────────────────────────── shared match plumbing ───────────────────
@@ -125,14 +147,49 @@ function computeReviewAllowedSpans(
   const patterns = config.review?.allow ?? [];
   if (patterns.length === 0) return [];
   const spans: Array<{ start: number; end: number }> = [];
-  for (const pattern of patterns) {
-    const re = new RegExp(pattern, "g");
-    for (const m of findAllRegex(text, re)) {
+  const found = execAllBounded(
+    config,
+    patterns.map((p) => regexPattern("review.allow", p, "g")),
+    [text],
+  );
+  for (const matches of found) {
+    for (const m of matches) {
       spans.push({ start: m.index, end: m.index + m.match.length });
     }
   }
   return spans;
 }
+
+// The rules of the pack scan the same file several times (three rules, one or
+// two patterns each), and the allow patterns run against the same text each
+// time, so the spans (for the prose surface) and the per-text verdict (for a
+// comment or a test title) are kept per file, and only computed once a
+// scan found a candidate that needs them.
+const allowedSpansMemo = new WeakMap<
+  FileTarget,
+  {
+    config: ResolvedConfig;
+    text: string;
+    spans: Array<{ start: number; end: number }>;
+  }
+>();
+
+function reviewAllowedSpansFor(
+  file: FileTarget,
+  config: ResolvedConfig,
+  text: string,
+): Array<{ start: number; end: number }> {
+  const memo = allowedSpansMemo.get(file);
+  if (memo && memo.config === config && memo.text === text) return memo.spans;
+  const spans = computeReviewAllowedSpans(text, config);
+  allowedSpansMemo.set(file, { config, text, spans });
+  return spans;
+}
+
+const allowedTextMemo = new WeakMap<
+  FileTarget,
+  { config: ResolvedConfig; verdicts: Map<string, boolean> }
+>();
 
 function insideAnySpan(
   offset: number,
@@ -144,9 +201,28 @@ function insideAnySpan(
   );
 }
 
-function isAllowedByReviewAllow(text: string, config: ResolvedConfig): boolean {
+function isAllowedByReviewAllow(
+  file: FileTarget,
+  config: ResolvedConfig,
+  text: string,
+): boolean {
   const patterns = config.review?.allow ?? [];
-  return patterns.some((p) => new RegExp(p).test(text));
+  if (patterns.length === 0) return false;
+  let memo = allowedTextMemo.get(file);
+  if (!memo || memo.config !== config) {
+    memo = { config, verdicts: new Map() };
+    allowedTextMemo.set(file, memo);
+  }
+  let verdict = memo.verdicts.get(text);
+  if (verdict === undefined) {
+    verdict = testEachBounded(
+      config,
+      patterns.map((p) => regexPattern("review.allow", p, "")),
+      [text],
+    ).some(Boolean);
+    memo.verdicts.set(text, verdict);
+  }
+  return verdict;
 }
 
 /**
@@ -170,9 +246,11 @@ function scanProseSurface(
   filter?: MatchFilter,
 ): Match[] {
   const text = stripInlineCode(stripFencedCode(file.text));
-  const allowedSpans = computeReviewAllowedSpans(text, config);
+  const found = findAllRegex(text, re);
+  if (found.length === 0) return [];
+  const allowedSpans = reviewAllowedSpansFor(file, config, text);
   const matches: Match[] = [];
-  for (const m of findAllRegex(text, re)) {
+  for (const m of found) {
     if (insideAnySpan(m.index, m.match.length, allowedSpans)) continue;
     if (filter && !filter(text, m.index, m.index + m.match.length)) continue;
     matches.push({ index: m.index, match: m.match });
@@ -191,9 +269,11 @@ function scanComments(
   if (!result.ok) return [];
   const matches: Match[] = [];
   for (const comment of result.ast.comments ?? []) {
-    if (isAllowedByReviewAllow(comment.value, config)) continue;
+    const found = findAllRegex(comment.value, re);
+    if (found.length === 0) continue;
+    if (isAllowedByReviewAllow(file, config, comment.value)) continue;
     const base = comment.range ? comment.range[0] + 2 : 0; // skip "//" or "/*"
-    for (const m of findAllRegex(comment.value, re)) {
+    for (const m of found) {
       if (filter && !filter(comment.value, m.index, m.index + m.match.length))
         continue;
       matches.push({ index: base + m.index, match: m.match });
@@ -281,10 +361,12 @@ function scanTestTitles(
     if (!arg || arg.type !== "Literal" || typeof arg.value !== "string") {
       return;
     }
-    if (isAllowedByReviewAllow(arg.value, config)) return;
+    const found = findAllRegex(arg.value, re);
+    if (found.length === 0) return;
+    if (isAllowedByReviewAllow(file, config, arg.value)) return;
     if (!arg.range) return;
     const base = arg.range[0] + 1; // skip the opening quote
-    for (const m of findAllRegex(arg.value, re)) {
+    for (const m of found) {
       if (filter && !filter(arg.value, m.index, m.index + m.match.length))
         continue;
       matches.push({ index: base + m.index, match: m.match });
