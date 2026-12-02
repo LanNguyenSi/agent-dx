@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Fixed
 
 - The composite action's `changed-files-only` input description in `action/action.yml` named only `pull_request` events; it now names `pull_request` and `pull_request_target`, matching what `src/action/run.ts` and the README already handle.

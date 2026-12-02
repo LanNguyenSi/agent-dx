@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Changed
 
 - `questions.json` now lets a question of any class carry a `recommended` option and a one-line `recommended_reason`. The parser accepts a recommendation on `blind-spot` and `untestable` questions as it always did on `divergence`, and `spec-gate answer --accept-recommended` answers a question of any class that carries one. A new lint warning `question-recommendation` fires when a question has no recommendation or its recommendation has no reason; it is a warning, not an error, so an existing spec still passes at `--final`. The translator role now gives every question a reasoned recommendation and adds a behaviour default only from an answer (citing the question id) or a cited repository fact that settles the choice, and the cold-reader gained a duty to check that every default with `affects_behavior: true` rests on such a source.
