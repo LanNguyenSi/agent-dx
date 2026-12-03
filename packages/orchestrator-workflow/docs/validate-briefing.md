@@ -38,12 +38,9 @@ and a passing check authorizes no spawn.
   `digest`, `repository_identity` and `snapshot` must be non-empty too. On any
   other role either field is reported.
 - **A narrow round's constraint lines.** A briefing whose `constraints` carry
-  an entry starting with `round: narrow` is checked for all five line forms of
+  a line starting with `round: narrow` is checked for all five line forms of
   the Narrow rounds section of `assets/skill/references/review-and-recovery.md`,
-  each a `constraints` entry that starts with the prefix. The match is
-  case-insensitive, ignores list markers (`-`, `*`, `+`, `1.`) and wrapping
-  backticks or quotes, and accepts `round kind: narrow` and a quoted `"narrow"`
-  for the round line:
+  each a line that starts with the prefix:
 
   | Prefix | Content after it |
   |---|---|
@@ -53,29 +50,67 @@ and a passing check authorizes no spawn.
   | `replay scope:` | the replay scope |
   | `may leave out:` | the checks the round may leave out |
 
-  A missing or empty line is a finding, and so is an empty `replay scope:`
-  line. A missing `replay scope:` line is a warning that says so: without it
-  the implementer replays every earlier probe, which is the section's own
-  default and not an error. If a line form occurs twice, the first one with
-  content counts.
-  An entry that starts with `round` and mentions `narrow` but is not in the
-  round form (a fullwidth colon, `round = narrow`, a stray word before the
-  colon) is a finding, since the author meant a narrow round and no line check
-  would otherwise run. The prefix is matched as ASCII text: a lookalike
-  letter (a Cyrillic `o` in `round`, say) makes an entry a plain constraint,
-  and the check can only warn that it mentions `narrow`.
-- **The leave-out line, in every briefing.** Every `may leave out:` entry is
+  A missing line is a finding, and so is a line that states no content. A
+  missing `replay scope:` line is a warning that says so: without it the
+  implementer replays every earlier probe, which is the section's own default
+  and not an error; an empty `replay scope:` line is a finding. If a line form
+  occurs twice, the first one with content counts.
+- **How a constraint line is read.** Every `constraints` entry is normalised
+  once, and every check reads only the normalised lines:
+  - An entry of several physical lines is read line by line. A line that
+    follows a line form in the same entry, and starts no form itself,
+    continues that form's content.
+  - List markers at the start (`-`, `*`, `+`, `1.`, `1)`, also nested) are
+    dropped, and so are wrapper characters at both ends of the line, matched
+    or not: backticks, single and double quotes, `*` and `_` (so `**bold**`,
+    `__bold__` and `*italic*` too).
+  - The label is matched in any case. Its words may be joined by spaces, `_`
+    or `-`; wrapper characters may stand around the label, the colon and the
+    round value (`` `time budget:` 20 minutes``, `**round:** narrow F1`,
+    `round: "narrow" F1`). The round label may be written `round kind`,
+    `round_kind`, `round-kind` or `roundkind`. The colon is the ASCII colon.
+  - A line states content when a letter or a digit follows the prefix.
+    Wrapper characters, punctuation and whitespace alone are not content, so
+    `` `replay scope:` ``, `"time budget:"` and `may leave out: ""` are empty
+    lines.
+- **Look-alike labels are findings, in every briefing.** A line that starts
+  like one of the labels (`round`, `time budget`, `mandatory probes`,
+  `replay scope`, `may leave out`, and `may skip` as another wording of the
+  last) but is not in the form above is a finding, whether the briefing is a
+  narrow round or not: read as a plain constraint, it would switch a check off
+  without a trace. That covers a colon that is not the ASCII colon (a
+  fullwidth colon, say), `=` or nothing in its place, a word between the label
+  and the colon, label words joined without a separator, a plural or singular
+  of the label, a marker the list above does not name, and a label that
+  carries an invisible character, an accent, a fullwidth letter or a letter of
+  another script. A label later in a line counts too when a colon or `=`
+  follows it (`note: may leave out: ...`). Start the line with the form, or
+  word it so that it does not start like a label.
+  The word `round` is also an ordinary word, so it counts as a look-alike
+  only when the line says `narrow` somewhere, or when the line starts with it
+  and no word or number follows the label (`round = redesign`);
+  `round trips stay green` is a plain constraint. A line in the round form with another kind
+  (`round: redesign`) is no finding and gets a warning that the narrow-round
+  lines were not checked. A constraint that mentions `narrow` without a round
+  line gets the same kind of warning.
+  The detection has limits: a letter of another script counts only as long as
+  most of the label's letters are plain or well-known homoglyphs, and a label
+  inside a sentence without a colon or `=` after it is not recognised.
+- **The leave-out line, in every briefing.** Every `may leave out:` line is
   scanned, whether the briefing is a narrow round or not. In a briefing that
   is not a narrow round, a `may leave out:` line with content is a finding. A
   line is reported when it names a duty the section lists as never droppable
   (the mutation probe per fixed finding, `class_closure`, the tests the round
   touched, the bundle check, the hygiene checks, the reviewer's `review_method`
-  duties, the reviewer's probe replay in run mode `single`), with words joined
-  by spaces, `_` or `-`, and when it uses blanket wording (`all checks`,
-  `every check`, `everything`) instead of naming what is left out. The
-  patterns are a denylist of names: they say nothing about a line they do not
-  flag, and a line that says a duty is kept is flagged too. Word the line
-  without the duty names.
+  duties, the reviewer's probe replay in run mode `single`) under one of the
+  names the check knows for it (`mandatory probes`, `per-finding probes`,
+  `changed tests`, `bundle validation` and `pre-commit checks` among them,
+  singular or plural, with words joined by spaces, `_` or `-`), and when it
+  uses blanket wording (`all checks`, `all remaining checks`, `all tests`,
+  `everything`, `the rest`) instead of naming what is left out.
+  This duty check is a denylist of names. It proves nothing about a line it
+  does not flag: a duty described in other words passes it. It also flags a
+  line that says a duty is kept, so word the line without the duty names.
 - **Constraint lines are YAML strings, so quote them.** A bare
   `- round: narrow F1` is a one-key mapping, not a line. When a `constraints`
   element is a one-key mapping whose key is a line-form label, the finding says
@@ -136,13 +171,21 @@ The kit ships no rules file and installs none.
 ## Output and exit codes
 
 Text output prints one line per finding (`path: expected ..., got ...`),
-warnings on stderr, and the structural-only note. Control characters, line
-breaks and escape sequences in a field name, a rule message or a value are
-printed as escapes (`\n`, `\u001b`), so no input can forge a verdict line;
-`--format json` escapes them as JSON does. `--format json` prints one
-object: `valid`, `role` (left out when the briefing names no known role),
-`narrow`, `diagnostics` (each `path`, `expected`, `got`), `warnings` and
-`note`.
+warnings on stderr, and the structural-only note. Every string that comes
+from the briefing, the rules file or the command line (a field name, a rule
+message, a value, a quoted constraint line, the text of a read error) is
+printed with these characters as escapes (`\n`, `\u001b`, `\u202e`): the C0
+and C1 control characters, DEL, the line and paragraph separators U+2028 and
+U+2029, the zero-width and other invisible format characters, and the
+bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+U+2069). No input can then forge a verdict line, send a terminal escape, or
+show a line in another order than it is stored.
+
+`--format json` prints one object on one line: `valid`, `role` (left out
+when the briefing names no known role), `narrow`, `diagnostics` (each `path`,
+`expected`, `got`), `warnings` and `note`. The same characters are written
+as `\uXXXX` inside its strings (JSON itself escapes only the C0 controls), so
+the line holds none of them raw and still parses to the original values.
 
 It exits `0` when the briefing has no finding (warnings do not count), `1`
 when it has at least one, and `2` for an input or usage problem: an

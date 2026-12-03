@@ -26,12 +26,21 @@ import {
   STRUCTURAL_ONLY_NOTE,
   declaresNarrowRound,
   escapeControlChars,
-  stripLineWrappers,
+  escapeJsonOutput,
+  foldText,
   loadBriefingRules,
+  normaliseConstraints,
+  normaliseLine,
   parseBriefingRules,
+  renderBriefingResult,
+  renderInputProblem,
   validateBriefing,
 } from "../src/briefing.js";
-import type { BriefingRole, BriefingRule } from "../src/briefing.js";
+import type {
+  BriefingResult,
+  BriefingRole,
+  BriefingRule,
+} from "../src/briefing.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -82,6 +91,14 @@ function narrowBriefing(
 function withoutLine(prefix: string): string[] {
   return NARROW_CONSTRAINTS.filter((line) => !line.startsWith(prefix));
 }
+
+/** Characters no output may carry raw. */
+const UNSAFE_ANYWHERE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+
+/** The same for output of several lines: a line feed ends a line. */
+const UNSAFE_IN_OUTPUT =
+  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
 
 const paths = (result: { diagnostics: { path: string }[] }) =>
   result.diagnostics.map((diagnostic) => diagnostic.path);
@@ -411,13 +428,26 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     for (const constraints of [
       [],
       ["stay in scope"],
+      ["time budget: 20 minutes", "replay scope: all"],
+      ["mandatory probes: one per changed branch", "may leave out:"],
+    ]) {
+      const result = check(briefing("implementer", { constraints }));
+      expect(result.valid).toBe(true);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(result.narrow).toBe(false);
+    }
+    // Another round kind is no finding either; it gets a warning, so a
+    // mistyped kind is not silent.
+    for (const constraints of [
       ["round: redesign"],
       ["round: full", "replay scope: all"],
     ]) {
       const result = check(briefing("implementer", { constraints }));
       expect(result.valid).toBe(true);
-      expect(result.warnings).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
       expect(result.narrow).toBe(false);
+      expect(result.warnings).toHaveLength(1);
     }
   });
 
@@ -436,6 +466,11 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     expect(declaresNarrowRound(["round: narrow findings F1"])).toBe(true);
     expect(declaresNarrowRound(["the round: narrow"])).toBe(false);
     expect(declaresNarrowRound(["round: narrowly scoped"])).toBe(false);
+    expect(declaresNarrowRound(["round\uff1a narrow F1"])).toBe(false);
+    expect(declaresNarrowRound([{ round: "narrow" }, 7, null])).toBe(false);
+    expect(declaresNarrowRound(["stay in scope\n- `round: narrow` F1"])).toBe(
+      true,
+    );
   });
 
   describe("a leave-out line that names a never-droppable duty", () => {
@@ -1057,6 +1092,162 @@ describe(
       expect(result.stdout).not.toContain("\u001b");
       expect(result.stdout).toContain("bad\\nStructurally valid briefing.");
     });
+
+    it.each([
+      [
+        "a backticked replay scope line",
+        "replay scope:",
+        "`replay scope:`",
+        'constraints[3]: expected a line starting with "replay scope:" that states its content, got empty',
+      ],
+      [
+        "a double-quoted time budget line",
+        "time budget:",
+        '"time budget:"',
+        'constraints[1]: expected a line starting with "time budget:" that states its content, got empty',
+      ],
+      [
+        "a bold leave-out line",
+        "may leave out:",
+        "**may leave out:**",
+        'constraints[4]: expected a line starting with "may leave out:" that states its content, got empty',
+      ],
+      [
+        "a backticked round line without findings",
+        "round:",
+        "`round: narrow`",
+        'constraints[0]: expected a line starting with "round: narrow" that names the findings the round is limited to, got no findings named',
+      ],
+    ])(
+      "exits 1 for %s that states no content",
+      (_name, prefix, entry, finding) => {
+        const lines = NARROW_CONSTRAINTS.map((line) =>
+          line.startsWith(prefix) ? entry : line,
+        );
+        const input = stringifyYaml(narrowBriefing(lines));
+        const text = run(["-"], { input });
+        expect(text.status).toBe(1);
+        expect(text.stdout).toContain(
+          "Structurally invalid briefing (1 issue):",
+        );
+        expect(text.stdout).toContain(finding);
+        expect(text.stderr).toBe("");
+        const json = run(["-", "--format", "json"], { input });
+        expect(json.status).toBe(1);
+        expect(JSON.parse(json.stdout)).toMatchObject({
+          valid: false,
+          narrow: true,
+          warnings: [],
+        });
+        expect(JSON.parse(json.stdout).diagnostics).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ["the round line", "round\uff1a narrow F1", "round: narrow"],
+      ["a wrapped round line", "`round\uff1a narrow F1`", "round: narrow"],
+      ["the leave-out line", "may leave out\uff1a hygiene", "may leave out:"],
+      ["the time budget line", "time budget\uff1a 20 min", "time budget:"],
+    ])(
+      "exits 1 for a fullwidth colon in %s, narrow round or not",
+      (_name, entry, prefix) => {
+        const input = stringifyYaml(
+          briefing("implementer", { constraints: ["stay in scope", entry] }),
+        );
+        const text = run(["-"], { input });
+        expect(text.status).toBe(1);
+        expect(text.stdout).toContain(
+          `reads like a "${prefix}" line but is not in that form`,
+        );
+        expect(text.stdout).toContain("constraints[1]: expected a line");
+        expect(text.stderr).toBe("");
+        const json = run(["-", "--format", "json"], { input });
+        expect(json.status).toBe(1);
+        const parsed = JSON.parse(json.stdout);
+        expect(parsed.narrow).toBe(false);
+        expect(parsed.diagnostics).toMatchObject([{ path: "constraints[1]" }]);
+      },
+    );
+
+    it("escapes invisible and reordering characters of a constraint line in the finding", () => {
+      const entry = "round\u202e = narrow\u200b F1\u2066";
+      const result = run(["-"], {
+        input: stringifyYaml(briefing("implementer", { constraints: [entry] })),
+      });
+      expect(result.status).toBe(1);
+      expect(result.stdout).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(result.stdout).toContain(
+        'got "round\\u202e = narrow\\u200b F1\\u2066" reads like',
+      );
+    });
+
+    it("escapes a wrong value in text output and as \\uXXXX in JSON output", () => {
+      const value = "pro\u202ese\u2028\u009b";
+      const input = stringifyYaml(
+        briefing("implementer", { expected_output: { format: value } }),
+      );
+      const text = run(["-"], { input });
+      expect(text.status).toBe(1);
+      expect(text.stdout).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(text.stdout).toContain('got "pro\\u202ese\\u2028\\u009b"');
+      const json = run(["-", "--format", "json"], { input });
+      expect(json.status).toBe(1);
+      expect(json.stdout.trimEnd()).not.toMatch(UNSAFE_ANYWHERE);
+      expect(json.stdout).toContain("pro\\u202ese\\u2028\\u009b");
+      expect(JSON.parse(json.stdout).diagnostics).toEqual([
+        {
+          path: "expected_output.format",
+          expected: "structured",
+          got: JSON.stringify(value),
+        },
+      ]);
+    });
+
+    it("escapes a key in JSON output, and the parsed value is the key", () => {
+      const key = "x\u202e\u2029\u200f\u007f";
+      const result = run(["-", "--format", "json"], {
+        input: stringifyYaml({ ...briefing("explorer"), [key]: 1 }),
+      });
+      expect(result.status).toBe(1);
+      expect(result.stdout.trimEnd()).not.toMatch(UNSAFE_ANYWHERE);
+      expect(result.stdout).toContain("x\\u202e\\u2029\\u200f\\u007f");
+      expect(JSON.parse(result.stdout).diagnostics[0].path).toBe(key);
+    });
+
+    it("escapes the plain error text of an unreadable briefing or rules file", () => {
+      const name = "gone\u001b[31m\u202e.yaml";
+      const briefingFile = run([join(dir, name)]);
+      expect(briefingFile.status).toBe(2);
+      expect(briefingFile.stderr).toContain("Could not read");
+      expect(briefingFile.stderr.trimEnd()).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(briefingFile.stderr).toContain("gone\\u001b[31m\\u202e.yaml");
+      const rulesFile = run(["-", "--rules", join(dir, name)], {
+        input: valid,
+      });
+      expect(rulesFile.status).toBe(2);
+      expect(rulesFile.stderr).toContain("could not read rules file");
+      expect(rulesFile.stderr.trimEnd()).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(rulesFile.stderr).toContain("gone\\u001b[31m\\u202e.yaml");
+      const json = run(["-", "--rules", join(dir, name), "--format", "json"], {
+        input: valid,
+      });
+      expect(json.status).toBe(2);
+      expect(json.stdout.trimEnd()).not.toMatch(UNSAFE_ANYWHERE);
+      expect(JSON.parse(json.stdout).diagnostics[0].got).toContain(name);
+    });
+
+    it("escapes an unknown --format value", () => {
+      const result = run([
+        write("valid.yaml", valid),
+        "--format",
+        "x\u001b[31m\u202e",
+      ]);
+      expect(result.status).toBe(2);
+      expect(result.stderr.trimEnd()).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(result.stderr).toContain(
+        'Unknown --format value: x\\u001b[31m\\u202e (expected "text" or "json")',
+      );
+    });
   },
 );
 
@@ -1100,71 +1291,672 @@ describe("docs/validate-briefing.md examples", () => {
   });
 });
 
-describe("validateBriefing: line forms that wrap or vary", () => {
-  const rest = NARROW_CONSTRAINTS.slice(1);
+/**
+ * The table of line-form spellings: every row is one way to write a line,
+ * with the verdict the check must reach for it. `valid` rows are read as
+ * the line form; `empty` rows are read as the line form with no content;
+ * `lookalike` rows start like the line form without being in it. Both of
+ * the latter are findings.
+ */
+type Verdict = "valid" | "empty" | "lookalike";
 
-  it.each([
-    ["backticks", "`round: narrow` F1"],
-    ["backticks around the whole line", "`round: narrow F1`"],
-    ["a star marker", "* round: narrow F1"],
-    ["a plus marker", "+ round: narrow F1"],
-    ["a dash marker", "- round: narrow F1"],
-    ["a number marker", "1. round: narrow F1"],
-    ["a parenthesis marker", "12) round: narrow F1"],
-    ["nested markers", "- * round: narrow F1"],
-    ["double quotes", '"round: narrow F1"'],
-    ["single quotes", "'round: narrow F1'"],
-    ["the round kind label", "round kind: narrow F1"],
-    ["a mixed-case round kind label", "Round  Kind : NARROW F1"],
-    ["a quoted value", 'round: "narrow" F1'],
-    ["a backticked value", "round: `narrow` F1"],
-  ])("recognises the round line with %s", (_name, line) => {
-    const result = check(narrowBriefing([line, ...rest]));
-    expect(result.narrow).toBe(true);
-    expect(result.diagnostics).toEqual([]);
-    expect(result.warnings).toEqual([]);
+interface FormSample {
+  id: (typeof NARROW_LINE_FORMS)[number]["id"];
+  /** The label as the Narrow rounds section writes it. */
+  label: string;
+  /** What follows the colon in a filled-in line. */
+  body: string;
+  /** What follows the colon in a line without content. */
+  bare: string;
+  /** A near miss of the label: a plural, a singular, or `may skip`. */
+  near: string;
+}
+
+const FORM_SAMPLES: FormSample[] = [
+  {
+    id: "round",
+    label: "round",
+    body: "narrow; findings: F1, F2",
+    bare: "narrow",
+    near: "rounds",
+  },
+  {
+    id: "time-budget",
+    label: "time budget",
+    body: "25 minutes",
+    bare: "",
+    near: "time budgets",
+  },
+  {
+    id: "mandatory-probes",
+    label: "mandatory probes",
+    body: "one per fixed finding",
+    bare: "",
+    near: "mandatory probe",
+  },
+  {
+    id: "replay-scope",
+    label: "replay scope",
+    body: "replay a probe only when the delta touches its files",
+    bare: "",
+    near: "replay scopes",
+  },
+  {
+    id: "leave-out",
+    label: "may leave out",
+    body: "full test suite (run by: CI)",
+    bare: "",
+    near: "may skip",
+  },
+];
+
+const HOMOGLYPH_OF: Record<string, string> = {
+  a: "\u0430",
+  e: "\u0435",
+  o: "\u043e",
+};
+
+/** Replaces the first letter of `label` that `swap` knows. */
+function swapFirst(
+  label: string,
+  swap: (letter: string) => string | undefined,
+) {
+  for (let i = 0; i < label.length; i += 1) {
+    const replacement = swap(label[i]);
+    if (replacement !== undefined) {
+      return label.slice(0, i) + replacement + label.slice(i + 1);
+    }
+  }
+  throw new Error(`no letter to swap in ${label}`);
+}
+
+const fullwidth = (text: string) =>
+  text.replace(/[a-z]/g, (letter) =>
+    String.fromCodePoint(letter.charCodeAt(0) + 0xfee0),
+  );
+
+const insertAt = (label: string, char: string) =>
+  `${label.slice(0, 2)}${char}${label.slice(2)}`;
+
+interface Spelling {
+  name: string;
+  verdict: Verdict;
+  /** Writes the line for a form; `undefined` when the row has no such line. */
+  write: (form: FormSample) => string | undefined;
+}
+
+const line = (form: FormSample, label = form.label) => `${label}: ${form.body}`;
+const emptyLine = (form: FormSample) =>
+  form.bare === "" ? `${form.label}:` : `${form.label}: ${form.bare}`;
+const withSeparator = (form: FormSample, separator: string) =>
+  form.id === "round"
+    ? `round${separator}kind: ${form.body}`
+    : line(form, form.label.split(" ").join(separator));
+const multiWord = (form: FormSample) => form.label.includes(" ");
+
+const valid = (name: string, write: Spelling["write"]): Spelling => ({
+  name,
+  verdict: "valid",
+  write,
+});
+const empty = (name: string, write: Spelling["write"]): Spelling => ({
+  name,
+  verdict: "empty",
+  write,
+});
+const lookalike = (name: string, write: Spelling["write"]): Spelling => ({
+  name,
+  verdict: "lookalike",
+  write,
+});
+
+const SPELLINGS: Spelling[] = [
+  // The form as the section writes it, and case and spacing around it.
+  valid("plain", (f) => line(f)),
+  valid("upper case", (f) => line(f, f.label.toUpperCase())),
+  valid("title case", (f) =>
+    line(
+      f,
+      f.label.replace(/\b[a-z]/g, (c) => c.toUpperCase()),
+    ),
+  ),
+  valid("a space before the colon", (f) => `${f.label} : ${f.body}`),
+  valid("no space after the colon", (f) => `${f.label}:${f.body}`),
+  valid("leading and trailing whitespace", (f) => `   ${line(f)}  `),
+  // List markers.
+  valid("a dash marker", (f) => `- ${line(f)}`),
+  valid("a star marker", (f) => `* ${line(f)}`),
+  valid("a plus marker", (f) => `+ ${line(f)}`),
+  valid("a number marker", (f) => `1. ${line(f)}`),
+  valid("a parenthesis marker", (f) => `12) ${line(f)}`),
+  valid("nested markers", (f) => `- * ${line(f)}`),
+  valid("an indented marker", (f) => `  - ${line(f)}`),
+  // Wrapper pairs and emphasis around the whole line.
+  valid("backticks around the line", (f) => `\`${line(f)}\``),
+  valid("double quotes around the line", (f) => `"${line(f)}"`),
+  valid("single quotes around the line", (f) => `'${line(f)}'`),
+  valid("bold stars around the line", (f) => `**${line(f)}**`),
+  valid("bold underscores around the line", (f) => `__${line(f)}__`),
+  valid("an italic star around the line", (f) => `*${line(f)}*`),
+  valid("an italic underscore around the line", (f) => `_${line(f)}_`),
+  valid("a marker and backticks", (f) => `- \`${line(f)}\``),
+  valid("backticks and a marker inside", (f) => `\`- ${line(f)}\``),
+  valid("an unmatched leading backtick", (f) => `\`${line(f)}`),
+  valid("an unmatched trailing quote", (f) => `${line(f)}"`),
+  // Wrappers and emphasis around the label only.
+  valid("a backticked label and colon", (f) => `\`${f.label}:\` ${f.body}`),
+  valid("a bold label and colon", (f) => `**${f.label}:** ${f.body}`),
+  valid("a bold label before the colon", (f) => `**${f.label}**: ${f.body}`),
+  valid("an underscore-bold label", (f) => `__${f.label}__: ${f.body}`),
+  valid("an italic label", (f) => `*${f.label}*: ${f.body}`),
+  valid("a double-quoted label", (f) => `"${f.label}": ${f.body}`),
+  valid("a single-quoted label and colon", (f) => `'${f.label}:' ${f.body}`),
+  valid("a marker and a bold label", (f) => `- **${f.label}:** ${f.body}`),
+  // Separators between the label's words (for the round label: before `kind`).
+  valid("a space separator", (f) => withSeparator(f, " ")),
+  valid("an underscore separator", (f) => withSeparator(f, "_")),
+  valid("a dash separator", (f) => withSeparator(f, "-")),
+  valid("a double space separator", (f) => withSeparator(f, "  ")),
+  valid("a tab separator", (f) => withSeparator(f, "\t")),
+  valid("mixed separators", (f) => withSeparator(f, "_-")),
+  valid("round and kind joined", (f) =>
+    f.id === "round" ? `roundkind: ${f.body}` : undefined,
+  ),
+  valid("Round Kind in mixed case", (f) =>
+    f.id === "round" ? `Round  Kind : NARROW F1` : undefined,
+  ),
+  // The round value, wrapped.
+  valid("a double-quoted value", (f) =>
+    f.id === "round" ? 'round: "narrow" F1' : undefined,
+  ),
+  valid("a backticked value", (f) =>
+    f.id === "round" ? "round: `narrow` F1" : undefined,
+  ),
+  valid("a bold value", (f) =>
+    f.id === "round" ? "round: **narrow** F1" : undefined,
+  ),
+  valid("an upper-case value", (f) =>
+    f.id === "round" ? "round: NARROW F1" : undefined,
+  ),
+  // Content on the following line of the same entry.
+  valid("content on the next line", (f) => `${emptyLine(f)}\n  ${f.body}`),
+  valid("digits only as content", (f) => `${emptyLine(f)} 25`),
+
+  // No content after the label.
+  empty("nothing after the label", (f) => emptyLine(f)),
+  empty("whitespace after the label", (f) => `${emptyLine(f)}   `),
+  empty("backticks around an empty line", (f) => `\`${emptyLine(f)}\``),
+  empty("double quotes around an empty line", (f) => `"${emptyLine(f)}"`),
+  empty("single quotes around an empty line", (f) => `'${emptyLine(f)}'`),
+  empty("bold around an empty line", (f) => `**${emptyLine(f)}**`),
+  empty("underscore-bold around an empty line", (f) => `__${emptyLine(f)}__`),
+  empty("italics around an empty line", (f) => `*${emptyLine(f)}*`),
+  empty(
+    "a marker and backticks around an empty line",
+    (f) => `- \`${emptyLine(f)}\``,
+  ),
+  empty("a bold label with nothing after it", (f) =>
+    f.bare === "" ? `**${f.label}:**` : `**${f.label}:** ${f.bare}`,
+  ),
+  empty("a backticked label with nothing after it", (f) =>
+    f.bare === "" ? `\`${f.label}:\`` : `\`${f.label}:\` ${f.bare}`,
+  ),
+  empty("empty backticks as content", (f) => `${emptyLine(f)} \`\``),
+  empty("empty double quotes as content", (f) => `${emptyLine(f)} ""`),
+  empty("empty single quotes as content", (f) => `${emptyLine(f)} ''`),
+  empty("a dash as content", (f) => `${emptyLine(f)} -`),
+  empty("dots as content", (f) => `${emptyLine(f)} ...`),
+  empty("a semicolon as content", (f) => `${emptyLine(f)};`),
+  empty("a zero-width space as content", (f) => `${emptyLine(f)} \u200b`),
+  empty("a quoted value with nothing after it", (f) =>
+    f.id === "round" ? 'round: "narrow"' : undefined,
+  ),
+
+  // A colon that is not the ASCII colon, or none.
+  lookalike("a fullwidth colon", (f) => `${f.label}\uff1a ${f.body}`),
+  lookalike(
+    "backticks and a fullwidth colon",
+    (f) => `\`${f.label}\uff1a ${f.body}\``,
+  ),
+  lookalike(
+    "a bold label and a fullwidth colon",
+    (f) => `**${f.label}**\uff1a ${f.body}`,
+  ),
+  lookalike("a small colon", (f) => `${f.label}\ufe55 ${f.body}`),
+  lookalike("a ratio sign", (f) => `${f.label}\u2236 ${f.body}`),
+  lookalike("a modifier letter colon", (f) => `${f.label}\ua789 ${f.body}`),
+  lookalike("a triangular colon", (f) => `${f.label}\u02d0 ${f.body}`),
+  lookalike("an equals sign", (f) => `${f.label} = ${f.body}`),
+  lookalike("a dash for the colon", (f) => `${f.label} - ${f.body}`),
+  lookalike("no colon", (f) => `${f.label} ${f.body}`),
+  // A word between the label and the colon.
+  lookalike("a word before the colon", (f) => `${f.label} line: ${f.body}`),
+  lookalike(
+    "a parenthesis before the colon",
+    (f) => `${f.label} (soft): ${f.body}`,
+  ),
+  // Characters in the label that are not its ASCII letters.
+  lookalike("a zero-width space in the label", (f) =>
+    line(f, insertAt(f.label, "\u200b")),
+  ),
+  lookalike("a zero-width joiner in the label", (f) =>
+    line(f, insertAt(f.label, "\u200d")),
+  ),
+  lookalike("a word joiner in the label", (f) =>
+    line(f, insertAt(f.label, "\u2060")),
+  ),
+  lookalike("a soft hyphen in the label", (f) =>
+    line(f, insertAt(f.label, "\u00ad")),
+  ),
+  lookalike("a byte order mark in the label", (f) =>
+    line(f, insertAt(f.label, "\ufeff")),
+  ),
+  lookalike("a right-to-left override in the label", (f) =>
+    line(f, insertAt(f.label, "\u202e")),
+  ),
+  lookalike("a control character in the label", (f) =>
+    line(f, insertAt(f.label, "\u0007")),
+  ),
+  lookalike("a zero-width space before the label", (f) => `\u200b${line(f)}`),
+  lookalike("a Cyrillic letter in the label", (f) =>
+    line(
+      f,
+      swapFirst(f.label, (c) => HOMOGLYPH_OF[c]),
+    ),
+  ),
+  lookalike("a label of homoglyphs only where it has them", (f) =>
+    line(
+      f,
+      f.label.replace(/[aeo]/g, (c) => HOMOGLYPH_OF[c]),
+    ),
+  ),
+  lookalike("an accented letter in the label", (f) =>
+    line(
+      f,
+      swapFirst(f.label, (c) => (/[aeou]/.test(c) ? `${c}\u0301` : undefined)),
+    ),
+  ),
+  lookalike("a letter of another script in the label", (f) =>
+    line(
+      f,
+      swapFirst(f.label, (c) =>
+        c === "u" || c === "e" ? "\u0434" : undefined,
+      ),
+    ),
+  ),
+  lookalike("fullwidth letters", (f) => line(f, fullwidth(f.label))),
+  lookalike(
+    "fullwidth letters and a fullwidth colon",
+    (f) => `${fullwidth(f.label)}\uff1a ${f.body}`,
+  ),
+  // Label words that are joined, split or decorated.
+  lookalike("label words joined", (f) =>
+    multiWord(f) ? line(f, f.label.replace(/ /g, "")) : undefined,
+  ),
+  lookalike("a camel-case label", (f) =>
+    multiWord(f)
+      ? line(
+          f,
+          f.label.replace(/ ([a-z])/g, (_m, c: string) => c.toUpperCase()),
+        )
+      : undefined,
+  ),
+  lookalike("emphasis inside the label", (f) =>
+    multiWord(f)
+      ? line(f, f.label.replace(/^(\w+) /, "**$1** "))
+      : line(f, "ro**u**nd"),
+  ),
+  lookalike("a dash after the label word", (f) =>
+    f.id === "round" ? `round-kind-: ${f.body}` : undefined,
+  ),
+  lookalike("a near miss of the label", (f) => line(f, f.near)),
+  // Markers the normaliser does not know, and a label that is not first.
+  lookalike("a quote marker", (f) => `> ${line(f)}`),
+  lookalike("a bullet character", (f) => `\u2022 ${line(f)}`),
+  lookalike("a dash without a space", (f) => `-${line(f)}`),
+  lookalike("a number without a space", (f) => `1.${line(f)}`),
+  lookalike("a letter enumerator", (f) => `a) ${line(f)}`),
+  lookalike(
+    "a letter enumerator and no colon",
+    (f) => `a) ${f.label} ${f.body}`,
+  ),
+  lookalike(
+    "a roman enumerator and no colon",
+    (f) => `iii. ${f.label} ${f.body}`,
+  ),
+  lookalike(
+    "a number without a space and no colon",
+    (f) => `1.${f.label} ${f.body}`,
+  ),
+  lookalike(
+    "the label later, with an equals sign",
+    (f) => `for this task ${f.label} = ${f.body}`,
+  ),
+  lookalike(
+    "the label later, with a space before the colon",
+    (f) => `for this task ${f.label} : ${f.body}`,
+  ),
+  lookalike("a parenthesised enumerator", (f) => `(b) ${line(f)}`),
+  lookalike("curly quotes around the line", (f) => `\u201c${line(f)}\u201d`),
+  lookalike("a word and a colon before the label", (f) => `note: ${line(f)}`),
+  lookalike(
+    "the label later in a sentence",
+    (f) => `for this task the ${line(f)}`,
+  ),
+  // The round label with a value that only looks like narrow.
+  lookalike("a Cyrillic letter in the value", (f) =>
+    f.id === "round" ? "round: n\u0430rrow F1" : undefined,
+  ),
+  lookalike("a zero-width space in the value", (f) =>
+    f.id === "round" ? "round: nar\u200brow F1" : undefined,
+  ),
+  lookalike("fullwidth letters in the value", (f) =>
+    f.id === "round" ? `round: ${fullwidth("narrow")} F1` : undefined,
+  ),
+  lookalike("a negated value", (f) =>
+    f.id === "round" ? "round: not narrow" : undefined,
+  ),
+  lookalike("a numbered round", (f) =>
+    f.id === "round" ? "Round 2: narrow F1" : undefined,
+  ),
+  lookalike("a round label of homoglyphs only", (f) =>
+    f.id === "round" ? "\u0433\u043e\u057d\u0578\u0501: narrow F1" : undefined,
+  ),
+];
+
+interface Row {
+  form: FormSample;
+  spelling: Spelling;
+  text: string;
+}
+
+const ROWS: Row[] = FORM_SAMPLES.flatMap((form) =>
+  SPELLINGS.flatMap((spelling) => {
+    const text = spelling.write(form);
+    return text === undefined ? [] : [{ form, spelling, text }];
+  }),
+);
+
+const rowsWith = (verdict: Verdict) =>
+  ROWS.filter((row) => row.spelling.verdict === verdict).map(
+    (row) => [row.form.label, row.spelling.name, row] as const,
+  );
+
+/** The narrow briefing's lines with the row's line in its form's place. */
+function linesWith(row: Row): { lines: string[]; index: number } {
+  const index = FORM_SAMPLES.indexOf(row.form);
+  const lines = NARROW_CONSTRAINTS.map((entry, i) =>
+    i === index ? row.text : entry,
+  );
+  return { lines, index };
+}
+
+const prefixOf = (form: FormSample) =>
+  NARROW_LINE_FORMS.find((entry) => entry.id === form.id)?.prefix ?? "";
+
+const lookalikeFinding = (form: FormSample, index: number) => ({
+  path: `constraints[${index}]`,
+  expected: `a line starting with "${prefixOf(form)}" (${
+    form.id === "round"
+      ? "the label, an ASCII colon, then the word narrow"
+      : "the label, then an ASCII colon"
+  }), or wording that does not start like that label`,
+  got: expect.stringMatching(
+    new RegExp(
+      `^".*" reads like a "${prefixOf(form)}" line but is not in that form$`,
+      "s",
+    ),
+  ),
+});
+
+describe("validateBriefing: the table of line-form spellings", () => {
+  it("has a sample for every line form, in the section's order", () => {
+    expect(FORM_SAMPLES.map((form) => form.id)).toEqual(
+      NARROW_LINE_FORMS.map((form) => form.id),
+    );
+    expect(FORM_SAMPLES.map((form) => `${form.label}:`)).toEqual(
+      NARROW_LINE_FORMS.map((form) => form.prefix.replace(/: narrow$/, ":")),
+    );
+    // The filled-in sample lines are the narrow briefing every row varies.
+    expect(FORM_SAMPLES.map((form) => line(form))).toEqual(NARROW_CONSTRAINTS);
   });
 
-  it("recognises the other four lines with wrappers", () => {
+  it("covers every verdict for every line form", () => {
+    for (const form of FORM_SAMPLES) {
+      for (const verdict of ["valid", "empty", "lookalike"] as const) {
+        const count = ROWS.filter(
+          (row) => row.form === form && row.spelling.verdict === verdict,
+        ).length;
+        expect(count, `${form.label} ${verdict}`).toBeGreaterThan(15);
+      }
+    }
+  });
+
+  it.each(rowsWith("valid"))(
+    "%s, %s: read as the line form",
+    (_label, _name, row) => {
+      const { lines } = linesWith(row);
+      const result = check(narrowBriefing(lines));
+      expect(result.diagnostics, row.text).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(result.narrow).toBe(true);
+      expect(result.valid).toBe(true);
+    },
+  );
+
+  it.each(rowsWith("empty"))(
+    "%s, %s: a finding, the line states no content",
+    (_label, _name, row) => {
+      const { lines, index } = linesWith(row);
+      const result = check(narrowBriefing(lines));
+      expect(result.valid).toBe(false);
+      expect(result.narrow).toBe(true);
+      expect(result.warnings).toEqual([]);
+      expect(result.diagnostics, row.text).toEqual([
+        row.form.id === "round"
+          ? {
+              path: `constraints[${index}]`,
+              expected:
+                'a line starting with "round: narrow" that names the findings the round is limited to',
+              got: "no findings named",
+            }
+          : {
+              path: `constraints[${index}]`,
+              expected: `a line starting with "${prefixOf(row.form)}" that states its content`,
+              got: "empty",
+            },
+      ]);
+    },
+  );
+
+  it.each(rowsWith("lookalike"))(
+    "%s, %s: a finding, the line only looks like the form",
+    (_label, _name, row) => {
+      const { lines, index } = linesWith(row);
+      const result = check(narrowBriefing(lines));
+      expect(result.valid).toBe(false);
+      // A round look-alike declares no narrow round; any other look-alike
+      // leaves the round line in place.
+      expect(result.narrow).toBe(row.form.id !== "round");
+      expect(result.diagnostics, row.text).toContainEqual(
+        lookalikeFinding(row.form, index),
+      );
+      // The look-alike does not count as the line it resembles.
+      expect(
+        normaliseConstraints(lines).filter(
+          (entry) => entry.kind === "form" && entry.form?.id === row.form.id,
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it.each(rowsWith("lookalike"))(
+    "%s, %s: a finding in a briefing that is not a narrow round, too",
+    (_label, _name, row) => {
+      const result = check(
+        briefing("implementer", { constraints: ["stay in scope", row.text] }),
+      );
+      expect(result.narrow).toBe(false);
+      expect(result.valid).toBe(false);
+      expect(result.diagnostics, row.text).toEqual([
+        lookalikeFinding(row.form, 1),
+      ]);
+      // The finding stands for the line: no warning repeats it.
+      expect(result.warnings).toEqual([]);
+    },
+  );
+
+  it.each(
+    rowsWith("valid").filter(
+      ([, , row]) =>
+        row.form.id === "leave-out" && row.text.includes(row.form.body),
+    ),
+  )("%s, %s: scanned for a never-droppable duty", (_label, _name, row) => {
+    const { lines, index } = linesWith({
+      ...row,
+      text: row.text.replace(row.form.body, "the hygiene checks"),
+    });
+    expect(check(narrowBriefing(lines)).diagnostics).toEqual([
+      {
+        path: `constraints[${index}]`,
+        expected:
+          "a leave-out list that does not name the hygiene checks this kit requires before a commit and before handback, which is never droppable",
+        got: "names it",
+      },
+    ]);
+  });
+
+  it.each(rowsWith("valid").filter(([, , row]) => row.form.id !== "round"))(
+    "%s, %s: not a finding in a briefing that is not a narrow round, unless it leaves something out",
+    (_label, _name, row) => {
+      const result = check(
+        briefing("implementer", { constraints: [row.text] }),
+      );
+      expect(result.narrow).toBe(false);
+      expect(result.warnings).toEqual([]);
+      expect(result.diagnostics).toEqual(
+        row.form.id === "leave-out"
+          ? [
+              {
+                path: "constraints[0]",
+                expected:
+                  'no "may leave out:" line unless a "round: narrow" line is present',
+                got: "present on a briefing that is not a narrow round",
+              },
+            ]
+          : [],
+      );
+    },
+  );
+
+  it.each(rowsWith("empty").filter(([, , row]) => row.form.id !== "round"))(
+    "%s, %s: an empty line is not a finding in a briefing that is not a narrow round",
+    (_label, _name, row) => {
+      const result = check(
+        briefing("implementer", { constraints: [row.text] }),
+      );
+      expect(result.diagnostics, row.text).toEqual([]);
+      expect(result.narrow).toBe(false);
+    },
+  );
+});
+
+describe("validateBriefing: the round label outside the narrow form", () => {
+  it.each([
+    ["another round kind", "round: redesign F1"],
+    ["a round kind label with another kind", "round kind: full"],
+    ["a word that starts with narrow", "round: narrowly scoped"],
+    ["no kind at all", "round:"],
+  ])("warns about %s and reports no finding", (_name, entry) => {
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.narrow).toBe(false);
+    expect(result.warnings).toEqual([
+      'constraints[0] carries the round label with a kind other than "narrow": the narrow-round lines were not checked',
+    ]);
+  });
+
+  it("does not warn about another round kind once a round line declares narrow", () => {
     const result = check(
-      narrowBriefing([
-        NARROW_CONSTRAINTS[0],
-        "`time budget: 20 min`",
-        '"mandatory probes: one per finding"',
-        "* replay scope: all",
-        "1. may leave out: the full suite",
-      ]),
+      narrowBriefing([...NARROW_CONSTRAINTS, "round: second fix round"]),
     );
     expect(result.diagnostics).toEqual([]);
     expect(result.warnings).toEqual([]);
   });
 
   it.each([
-    ["a fullwidth colon", "round\uff1a narrow F1"],
-    ["an equals sign", "Round = narrow F1"],
-    ["a stray word before the colon", "round type: narrow F1"],
-    ["no colon", "round narrow F1"],
-    ["a wrapped fullwidth colon", "`round\uff1a narrow F1`"],
-  ])(
-    "reports an entry that starts with round and mentions narrow, %s",
-    (_name, line) => {
-      const result = check(briefing("implementer", { constraints: [line] }));
-      expect(result.narrow).toBe(false);
-      expect(result.valid).toBe(false);
-      expect(result.diagnostics).toEqual([
-        {
-          path: "constraints[0]",
-          expected:
-            'a line starting with "round: narrow" (ASCII colon, then the word narrow)',
-          got: "starts with round and mentions narrow but is not in that form",
-        },
-      ]);
-      // The finding replaces the generic warning for this entry.
-      expect(result.warnings).toEqual([]);
-    },
-  );
+    ["prose that goes on with a word", "round trips to the API stay green"],
+    [
+      "prose that goes on with a number",
+      "round 2 fixes only what round 1 left",
+    ],
+    ["a longer word", "roundtrip tests stay green"],
+    ["a compound", "round-trip tests stay green"],
+    ["the word later in the entry", "this is the second round of fixes"],
+    ["the word before a colon later in the entry", "second round: redesign"],
+    [
+      "a word of another script",
+      "\u0441\u043b\u043e\u0432\u043e: \u0442\u0435\u0441\u0442",
+    ],
+    [
+      "five letters of a script without look-alikes",
+      "\u8bf7\u8fd0\u884c\u6d4b\u8bd5\uff1a\u5168\u90e8",
+    ],
+    [
+      "prose that goes on with a word of another script",
+      "round \u0434\u043b\u044f tests",
+    ],
+    [
+      "words of another script in the shape of a label",
+      "\u0434\u043b\u044f \u0448\u044e\u0436\u0444\u044b \u0434\u043b\u044f: x",
+    ],
+    [
+      "such words later in the entry",
+      "see \u0434\u043b\u044f \u0448\u044e\u0436\u0444\u044b \u0434\u043b\u044f: x",
+    ],
+  ])("reads %s as a plain constraint", (_name, entry) => {
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics, entry).toEqual([]);
+    expect(result.warnings, entry).toEqual([]);
+    expect(normaliseConstraints([entry]).map((l) => l.kind)).toEqual(["plain"]);
+  });
 
-  it("still warns for a mention in an entry that does not start with round, and reports the malformed one", () => {
+  it.each([
+    ["an equals sign and another kind", "round = redesign"],
+    ["a fullwidth colon and another kind", "round\uff1a redesign"],
+    ["nothing after the label", "round"],
+    ["the label later, then narrow", "this round: narrow, F1"],
+    ["narrow before the label", "narrow round: F1, F2"],
+  ])("reports %s as a look-alike of the round line", (_name, entry) => {
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics).toEqual([lookalikeFinding(FORM_SAMPLES[0], 0)]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("warns, in any case, when a plain constraint mentions narrow", () => {
+    for (const entry of [
+      "This is a NARROW fix",
+      "a narrow_fix only",
+      "keep the diff n\u0430rrow",
+      "roundtrip narrow",
+      "background: narrow the diff",
+    ]) {
+      const result = check(briefing("implementer", { constraints: [entry] }));
+      expect(result.valid, entry).toBe(true);
+      expect(result.warnings, entry).toEqual([
+        'a constraint mentions "narrow" but none starts with "round: narrow": the narrow-round lines were not checked',
+      ]);
+    }
+  });
+
+  it("does not take a longer word for a mention of narrow", () => {
+    for (const entry of ["narrowly scoped", "narrows the diff", "unnarrow"]) {
+      const result = check(briefing("implementer", { constraints: [entry] }));
+      expect(result.warnings, entry).toEqual([]);
+    }
+  });
+
+  it("reports the look-alike and still warns about a mention in another entry", () => {
     const result = check(
       briefing("implementer", {
         constraints: ["round = narrow F1", "this is a narrow fix"],
@@ -1174,39 +1966,237 @@ describe("validateBriefing: line forms that wrap or vary", () => {
     expect(result.warnings).toHaveLength(1);
   });
 
-  it("warns, case-insensitively, when a constraint mentions narrow outside the round line", () => {
-    const result = check(
-      briefing("implementer", { constraints: ["This is a NARROW round"] }),
+  it("quotes the start of the line in the finding, cut after sixty characters", () => {
+    const long = `round = narrow ${"x".repeat(100)}`;
+    const [finding] = check(
+      briefing("implementer", { constraints: [long] }),
+    ).diagnostics;
+    expect(finding.got).toBe(
+      `${JSON.stringify(`${long.slice(0, 60)}...`)} reads like a "round: narrow" line but is not in that form`,
     );
-    expect(result.valid).toBe(true);
-    expect(result.warnings).toHaveLength(1);
+    const [short] = check(
+      briefing("implementer", { constraints: ["`may skip: x`"] }),
+    ).diagnostics;
+    expect(short.got).toBe(
+      '"may skip: x" reads like a "may leave out:" line but is not in that form',
+    );
+  });
+});
+
+describe("normaliseConstraints: one reading of every constraint entry", () => {
+  it("drops list markers and wrapper characters at both ends of a line", () => {
+    expect(normaliseLine('  - 3. `"  round: narrow')).toBe("round: narrow");
+    expect(normaliseLine("**round: narrow F1**")).toBe("round: narrow F1");
+    expect(normaliseLine("__round: narrow F1__")).toBe("round: narrow F1");
+    expect(normaliseLine("'round: narrow `x`'")).toBe("round: narrow `x");
+    expect(normaliseLine("+ 1) * _x_ ")).toBe("x");
+    expect(normaliseLine("-round: narrow")).toBe("-round: narrow");
+    expect(normaliseLine("1.round")).toBe("1.round");
+    expect(normaliseLine("1234567890. x")).toBe("1234567890. x");
+    expect(normaliseLine(" `\"'*_ ")).toBe("");
   });
 
-  it("does not flag an entry that starts with round without mentioning narrow, or only as part of a word", () => {
-    for (const constraints of [
-      ["round: redesign F1"],
-      ["rounds: narrow F1"],
-      ["round: narrowly scoped"],
-      ["roundtrip narrow"],
-    ]) {
-      const result = check(briefing("implementer", { constraints }));
-      expect(result.diagnostics, constraints[0]).toEqual([]);
+  it("folds text for detection", () => {
+    expect(foldText("Time_Budget")).toBe("time budget");
+    expect(foldText("per-finding  probes")).toBe("per finding probes");
+    expect(foldText("a\u2013b\u2014c\u2011d")).toBe("a b c d");
+    expect(foldText("a\tb\u00a0c\u2003d")).toBe("a b c d");
+    expect(foldText("`class_closure`, \"x\", 'y', **z**")).toBe(
+      "class closure, x, y, z",
+    );
+    expect(foldText("h\u200byg\u00adie\u2060ne\ufeff")).toBe("hygiene");
+    expect(foldText("a\u202eb\u0007c")).toBe("abc");
+    expect(foldText(fullwidth("round") + "\uff1a")).toBe("round:");
+    expect(foldText("r\u00f3und, ro\u0301und, \u00c5")).toBe("round, round, a");
+    expect(foldText("r\u043eund \u03bf \u0585")).toBe("round o o");
+    expect(foldText("a\u02d0b\u0589c\u05c3d\u2236e\ua789")).toBe("a:b:c:d:e:");
+    expect(foldText("\u0434 \u4e2d 5 \u2022")).toBe("\u0001 \u0001 5 \u2022");
+    expect(foldText("a \u200b b")).toBe("a b");
+    expect(foldText("\u212aelvin \u017f")).toBe("kelvin s");
+    // Styled capitals decompose to ASCII capitals, which are then lowered.
+    expect(
+      foldText(`${String.fromCodePoint(0x1d411, 0x1d40e)}UND \u24c7`),
+    ).toBe("round r");
+    expect(foldText("a\u0001b\u001fc\u007fd\u009be")).toBe("abcde");
+    expect(foldText("a\u1680b\u3000c\u2028d")).toBe("a b c d");
+  });
+
+  it("reads each physical line of an entry as a line of its own", () => {
+    const block = NARROW_CONSTRAINTS.join("\n");
+    const result = check(narrowBriefing([block]));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.narrow).toBe(true);
+    expect(normaliseConstraints([block]).map((l) => l.form?.id)).toEqual(
+      NARROW_LINE_FORMS.map((form) => form.id),
+    );
+  });
+
+  it.each([
+    ["a line feed", "\n"],
+    ["a carriage return and line feed", "\r\n"],
+    ["a carriage return", "\r"],
+    ["a vertical tab", "\v"],
+    ["a form feed", "\f"],
+    ["a next line", "\u0085"],
+    ["a line separator", "\u2028"],
+    ["a paragraph separator", "\u2029"],
+  ])("finds a leave-out line after %s inside an entry", (_name, br) => {
+    const result = check(
+      narrowBriefing([
+        ...NARROW_CONSTRAINTS.slice(0, 4),
+        `may leave out: the full suite${br}stay in scope${br}may leave out: hygiene`,
+      ]),
+    );
+    expect(result.diagnostics).toMatchObject([
+      { path: "constraints[4]", got: "names it" },
+    ]);
+  });
+
+  it("lets the plain lines after a line form continue its content", () => {
+    const lines = normaliseConstraints([
+      "may leave out:\n  - the full suite\n  - `hygiene`\ntime budget: 20m\nand not more",
+    ]);
+    expect(lines.map((l) => [l.kind, l.form?.id, l.content])).toEqual([
+      ["form", "leave-out", "\nthe full suite\nhygiene"],
+      ["plain", undefined, ""],
+      ["plain", undefined, ""],
+      ["form", "time-budget", " 20m\nand not more"],
+      ["plain", undefined, ""],
+    ]);
+    const result = check(
+      narrowBriefing([
+        ...NARROW_CONSTRAINTS.slice(0, 4),
+        "may leave out: the full suite,\n  the hygiene checks",
+      ]),
+    );
+    expect(result.diagnostics).toMatchObject([
+      { path: "constraints[4]", got: "names it" },
+    ]);
+  });
+
+  it("does not continue a line form across a look-alike or another round kind", () => {
+    for (const between of ["may skip: x", "round: redesign"]) {
+      const lines = normaliseConstraints([
+        `time budget:\n${between}\ntwenty minutes`,
+      ]);
+      expect(lines[0].content, between).toBe("");
     }
   });
 
-  it("leaves a lookalike letter as a plain constraint, with the mention warning only", () => {
+  it("does not continue a line form into the next entry", () => {
+    const lines = normaliseConstraints(["time budget:", "twenty minutes"]);
+    expect(lines[0].content).toBe("");
     const result = check(
-      briefing("implementer", { constraints: ["r\u043eund: narrow F1"] }),
+      narrowBriefing([
+        ...NARROW_CONSTRAINTS.filter((l) => !l.startsWith("time budget")),
+        "time budget:",
+        "twenty minutes",
+      ]),
     );
-    expect(result.narrow).toBe(false);
-    expect(result.diagnostics).toEqual([]);
-    expect(result.warnings).toHaveLength(1);
+    expect(result.diagnostics).toMatchObject([
+      { path: "constraints[4]", got: "empty" },
+    ]);
   });
 
-  it("strips wrappers only at the start of a line", () => {
-    expect(stripLineWrappers('  - 3. `"  round: narrow')).toBe("round: narrow");
-    expect(stripLineWrappers("round: narrow `x`")).toBe("round: narrow `x`");
-    expect(stripLineWrappers("-round: narrow")).toBe("-round: narrow");
+  it("keeps the position of an entry when another entry is not a string", () => {
+    const lines = normaliseConstraints([
+      { note: "x" },
+      "",
+      "may leave out: hygiene",
+    ]);
+    expect(lines.map((l) => l.index)).toEqual([2]);
+    const result = check(
+      briefing("implementer", {
+        constraints: [{ note: "x" }, "may leave out: hygiene"],
+      }),
+    );
+    expect(paths(result)).toEqual([
+      "constraints[0]",
+      "constraints[1]",
+      "constraints[1]",
+    ]);
+  });
+
+  it("reads a label that has too many letters of another script as that script's word", () => {
+    // Two of five letters may be wildcards, three may not.
+    expect(
+      normaliseConstraints(["r\u0434\u0434nd: narrow"]).map((l) => l.kind),
+    ).toEqual(["lookalike"]);
+    expect(
+      normaliseConstraints(["r\u0434\u0434\u0434d: narrow"]).map((l) => l.kind),
+    ).toEqual(["plain"]);
+    // The same budget holds for a mention of narrow: three of six.
+    expect(
+      normaliseConstraints(["n\u0434\u0434\u0434ow"])[0].mentionsNarrow,
+    ).toBe(true);
+    expect(
+      normaliseConstraints(["n\u0434\u0434\u0434\u0434w"])[0].mentionsNarrow,
+    ).toBe(false);
+    expect(
+      normaliseConstraints(["\u0434\u0434\u0434\u0434\u0434w narrow"])[0]
+        .mentionsNarrow,
+    ).toBe(true);
+  });
+
+  describe("a 300 KB leave-out line", () => {
+    const fill = (unit: string) =>
+      unit.repeat(Math.ceil(300_000 / unit.length));
+    const withLeaveOut = (content: string) => [
+      ...NARROW_CONSTRAINTS.slice(0, 4),
+      `may leave out: ${content}`,
+      content,
+    ];
+
+    it.each([
+      ["a word before a bounded gap, with spaces", fill("replay ")],
+      ["a word before a bounded gap, without spaces", fill("replay")],
+      ["a duty word and a run of spaces", `mutation${" ".repeat(300_000)}`],
+      ["a duty phrase that never completes", fill("tests the round ")],
+      ["blanket wording that never completes", fill("all of the other ")],
+      ["a probe phrase that never completes", fill("probes per fixed ")],
+      ["invisible characters", fill("\u200b")],
+      ["a look-alike of narrow", fill("narro\u0434 ")],
+      ["a label repeated", fill("may leave out ")],
+      ["enumerators", fill("a) ")],
+      ["accented letters", fill("\u00e4")],
+      ["list markers", fill("- ")],
+      ["plain words", fill("x ")],
+    ])("is checked in under a second: %s", (_name, content) => {
+      const raw = stringifyYaml(narrowBriefing(withLeaveOut(content)));
+      const started = performance.now();
+      const result = validateBriefing(raw);
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(result.narrow).toBe(true);
+    });
+
+    // A long run of backticks is slow in the fence detection that this
+    // command shares with `validate-review-report`, before any line is
+    // read; the line checks themselves are timed here.
+    it.each([
+      ["a run of backticks", `${"`".repeat(300_000)}x`],
+      ["a run of wrapper characters", `${fill("`\"'*_ ")}x`],
+      ["a run of trailing wrapper characters", `x${fill("*_")}`],
+    ])("is normalised in under a second: %s", (_name, content) => {
+      const started = performance.now();
+      const lines = normaliseConstraints(withLeaveOut(content));
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(lines.map((entry) => entry.form?.id)).toEqual([
+        "round",
+        "time-budget",
+        "mandatory-probes",
+        "replay-scope",
+        "leave-out",
+        undefined,
+      ]);
+      expect(lines[5].text).toBe("x");
+    });
+
+    it("still finds a duty named at the end of it", () => {
+      const result = check(
+        narrowBriefing(withLeaveOut(`${fill("x ")}hygiene`).slice(0, 5)),
+      );
+      expect(result.diagnostics).toMatchObject([{ got: "names it" }]);
+    });
   });
 });
 
@@ -1251,6 +2241,34 @@ describe("validateBriefing: every leave-out line is scanned", () => {
       "may leave out:",
     );
     expect(check(narrowBriefing(reversed)).diagnostics).toEqual([]);
+  });
+
+  it("lets a round line with findings stand when another round line names none", () => {
+    for (const lines of [
+      ["round: narrow", ...NARROW_CONSTRAINTS],
+      [...NARROW_CONSTRAINTS, "`round: narrow`"],
+    ]) {
+      expect(check(narrowBriefing(lines)).diagnostics).toEqual([]);
+    }
+    const none = check(
+      narrowBriefing([
+        "round: narrow",
+        ...NARROW_CONSTRAINTS.slice(1),
+        "round: narrow;",
+      ]),
+    );
+    expect(none.diagnostics).toMatchObject([
+      { path: "constraints[0]", got: "no findings named" },
+    ]);
+  });
+
+  it("reports a replay named with run mode up to two hundred characters apart", () => {
+    const lines = withLeaveOut(
+      `may leave out: the replay of ${"x ".repeat(90)}in run mode single`,
+    );
+    expect(check(narrowBriefing(lines)).diagnostics).toMatchObject([
+      { path: "constraints[4]", got: "names it" },
+    ]);
   });
 
   it("reports an empty leave-out entry when every one of the form is empty", () => {
@@ -1306,6 +2324,15 @@ describe("validateBriefing: the never-droppable duty names", () => {
       "probe per finding",
       "probe-per-fixed-finding",
       "PROBE_PER_FINDING",
+      "probes per finding",
+      "probes per fixed findings",
+      "a probe for each finding",
+      "probes for every fixed finding",
+      "mandatory probes",
+      "the mandatory probe",
+      "per-finding probes",
+      "per finding probe",
+      "mutation\u200b probe",
     ],
     "`class_closure`": [
       "class_closure",
@@ -1313,6 +2340,8 @@ describe("validateBriefing: the never-droppable duty names", () => {
       "class-closure",
       "class  closure",
       "CLASS_CLOSURE",
+      "classClosure",
+      "`class_closure`",
     ],
     "the tests the round touched": [
       "tests the round touched",
@@ -1330,6 +2359,10 @@ describe("validateBriefing: the never-droppable duty names", () => {
       "touched test",
       "touched-tests",
       "TESTS THE ROUND TOUCHED",
+      "changed tests",
+      "changed test",
+      "tests the round changed",
+      "tests changed by the round",
     ],
     "the bundle check": [
       "bundle check",
@@ -1338,15 +2371,28 @@ describe("validateBriefing: the never-droppable duty names", () => {
       "bundle   check",
       "okf",
       "OKF check",
+      "bundle validation",
+      "bundle-validation",
     ],
     "the hygiene checks this kit requires before a commit and before handback":
-      ["hygiene", "Hygiene checks"],
+      [
+        "hygiene",
+        "Hygiene checks",
+        "pre-commit checks",
+        "pre-commit check",
+        "precommit checks",
+        "pre commit checks",
+        "\uff48\uff59\uff47\uff49\uff45\uff4e\uff45",
+        "hy\u200bgiene",
+      ],
     "the reviewer's `review_method` duties": [
       "review_method",
       "review method",
       "review-method",
       "review   method",
       "REVIEW_METHOD duties",
+      "reviewMethod",
+      "`review_method`",
     ],
     "the reviewer's probe replay in run mode `single`": [
       "probe replay",
@@ -1394,6 +2440,18 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "all the checks",
     "everything",
     "EVERYTHING",
+    "all remaining checks",
+    "every remaining check",
+    "any other check",
+    "all tests",
+    "all of the tests",
+    "every test",
+    "all other tests",
+    "the rest",
+    "The Rest",
+    "anything else",
+    "all_checks",
+    "all-checks",
   ])("reports the blanket wording %j", (wording) => {
     const lines = NARROW_CONSTRAINTS.map((line) =>
       line.startsWith("may leave out:") ? `may leave out: ${wording}` : line,
@@ -1413,6 +2471,17 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "checks that need a real environment",
     "the UI check in a real browser",
     "a probe that the delta does not reach",
+    "the suite for unchanged tests",
+    "untouched tests",
+    "the contests changed nothing",
+    "the restart check",
+    "overall checks of the build",
+    "the full suite; a replay is not among them. The run mode is batch",
+    "the preview method",
+    "a replay in the rerun mode",
+    "any testbed check in a real environment",
+    "every checksum comparison",
+    `the replay of ${"x ".repeat(110)}in run mode single`,
   ])("does not report the permitted leave-out %j", (wording) => {
     const lines = NARROW_CONSTRAINTS.map((line) =>
       line.startsWith("may leave out:") ? `may leave out: ${wording}` : line,
@@ -1523,6 +2592,13 @@ describe("validateBriefing: a quoted line versus a mapping", () => {
   it.each([
     ["round", { round: "narrow F1" }],
     ["round kind", { "round kind": "narrow F1" }],
+    ["round_kind", { round_kind: "narrow F1" }],
+    ["roundKind", { roundKind: "narrow F1" }],
+    ["Round", { Round: "redesign" }],
+    ["`round`", { "`round`": "narrow F1" }],
+    ["may_leave_out", { may_leave_out: "the full suite" }],
+    ["may skip", { "may skip": "the full suite" }],
+    ["timeBudget", { timeBudget: "20 min" }],
     ["time budget", { "time budget": "20 min" }],
     ["Mandatory  Probes", { "Mandatory  Probes": "one per finding" }],
     ["replay scope", { "replay scope": "all" }],
@@ -1588,4 +2664,260 @@ describe("escapeControlChars", () => {
   ])("escapes %s", (_name, input, expected) => {
     expect(escapeControlChars(input)).toBe(expected);
   });
+});
+
+/** Every code point the output escape covers, each as its own case. */
+const ESCAPED_CODE_POINTS: number[] = [
+  ...Array.from({ length: 0x20 }, (_unused, i) => i),
+  ...Array.from({ length: 0x21 }, (_unused, i) => 0x7f + i),
+  0x061c,
+  ...Array.from({ length: 5 }, (_unused, i) => 0x200b + i),
+  ...Array.from({ length: 7 }, (_unused, i) => 0x2028 + i),
+  ...Array.from({ length: 16 }, (_unused, i) => 0x2060 + i),
+  0xfeff,
+];
+
+/** The neighbours of each escaped range, which stay as they are. */
+const UNESCAPED_NEIGHBOURS: number[] = [
+  0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f,
+  0x2070, 0xfefe, 0xfffd,
+];
+
+const hex4 = (codePoint: number) => codePoint.toString(16).padStart(4, "0");
+
+describe("escapeControlChars: every code point of the set", () => {
+  it.each(ESCAPED_CODE_POINTS.map((cp) => [`U+${hex4(cp).toUpperCase()}`, cp]))(
+    "escapes %s",
+    (_name, codePoint) => {
+      const char = String.fromCodePoint(codePoint as number);
+      const short: Record<string, string> = {
+        "\n": "\\n",
+        "\r": "\\r",
+        "\t": "\\t",
+      };
+      expect(escapeControlChars(`a${char}b`)).toBe(
+        `a${short[char] ?? `\\u${hex4(codePoint as number)}`}b`,
+      );
+    },
+  );
+
+  it.each(
+    UNESCAPED_NEIGHBOURS.map((cp) => [`U+${hex4(cp).toUpperCase()}`, cp]),
+  )("leaves %s alone", (_name, codePoint) => {
+    const text = `a${String.fromCodePoint(codePoint as number)}b`;
+    expect(escapeControlChars(text)).toBe(text);
+    expect(escapeJsonOutput(text)).toBe(text);
+  });
+
+  it("names the bidirectional controls the escape exists for", () => {
+    const bidi = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    expect(escapeControlChars(bidi)).toBe(
+      "\\u202a\\u202b\\u202c\\u202d\\u202e\\u2066\\u2067\\u2068\\u2069",
+    );
+    expect(escapeControlChars("\u200e\u200f\u061c")).toBe(
+      "\\u200e\\u200f\\u061c",
+    );
+  });
+
+  it("escapes every occurrence, not the first only", () => {
+    expect(escapeControlChars("\u202ea\u202eb\n\n")).toBe(
+      "\\u202ea\\u202eb\\n\\n",
+    );
+    expect(escapeJsonOutput("\u202ea\u202e")).toBe("\\u202ea\\u202e");
+  });
+});
+
+describe("escapeJsonOutput", () => {
+  it.each(
+    ESCAPED_CODE_POINTS.filter((cp) => cp >= 0x7f).map((cp) => [
+      `U+${hex4(cp).toUpperCase()}`,
+      cp,
+    ]),
+  )("writes %s as \\uXXXX and the JSON still parses to it", (_name, cp) => {
+    const value = `a${String.fromCodePoint(cp as number)}b`;
+    const json = escapeJsonOutput(JSON.stringify({ value }));
+    expect(json).toBe(`{"value":"a\\u${hex4(cp as number)}b"}`);
+    expect(JSON.parse(json)).toEqual({ value });
+  });
+
+  it("leaves what JSON.stringify already escaped as it is", () => {
+    const json = JSON.stringify({ value: 'a\nb\u001b\u0000"\\' });
+    expect(escapeJsonOutput(json)).toBe(json);
+  });
+});
+
+describe("the output renderers escape every string the input supplied", () => {
+  const crafted =
+    "x\u001b[31m\nStructurally valid briefing.\u202e\u2066\u2028\u009b\u200b\u007f\ufeff\u061c";
+  const escaped =
+    "x\\u001b[31m\\nStructurally valid briefing.\\u202e\\u2066\\u2028\\u009b\\u200b\\u007f\\ufeff\\u061c";
+
+  const result = (overrides: Partial<BriefingResult>): BriefingResult => ({
+    valid: false,
+    diagnostics: [{ path: "p", expected: "e", got: "g" }],
+    warnings: [],
+    role: "implementer",
+    narrow: false,
+    unreadable: false,
+    ...overrides,
+  });
+
+  const expectSafe = (lines: string[]) => {
+    for (const line of lines) expect(line).not.toMatch(UNSAFE_ANYWHERE);
+  };
+
+  it("has a crafted string that carries every class the escape covers", () => {
+    expect(escapeControlChars(crafted)).toBe(escaped);
+    expect(crafted).toMatch(UNSAFE_ANYWHERE);
+  });
+
+  it("text: the path of a finding", () => {
+    const output = renderBriefingResult(
+      result({ diagnostics: [{ path: crafted, expected: "e", got: "g" }] }),
+      "text",
+    );
+    expect(output.stdout).toEqual([
+      "Structurally invalid briefing (1 issue):",
+      `  ${escaped}: expected e, got g`,
+      STRUCTURAL_ONLY_NOTE,
+    ]);
+    expect(output.stderr).toEqual([]);
+  });
+
+  it("text: what a finding expected", () => {
+    const output = renderBriefingResult(
+      result({ diagnostics: [{ path: "p", expected: crafted, got: "g" }] }),
+      "text",
+    );
+    expect(output.stdout[1]).toBe(`  p: expected ${escaped}, got g`);
+    expectSafe(output.stdout);
+  });
+
+  it("text: what a finding got", () => {
+    const output = renderBriefingResult(
+      result({ diagnostics: [{ path: "p", expected: "e", got: crafted }] }),
+      "text",
+    );
+    expect(output.stdout[1]).toBe(`  p: expected e, got ${escaped}`);
+    expectSafe(output.stdout);
+  });
+
+  it("text: a warning, on stderr", () => {
+    const output = renderBriefingResult(
+      result({ valid: true, diagnostics: [], warnings: ["plain", crafted] }),
+      "text",
+    );
+    expect(output.stderr).toEqual(["warning: plain", `warning: ${escaped}`]);
+    expect(output.stdout).toEqual([
+      "Structurally valid briefing.",
+      STRUCTURAL_ONLY_NOTE,
+    ]);
+  });
+
+  it("text: counts the findings and prints each on its own line", () => {
+    const output = renderBriefingResult(
+      result({
+        diagnostics: [
+          { path: "a", expected: "b", got: "c" },
+          { path: "d", expected: "e", got: "f" },
+        ],
+      }),
+      "text",
+    );
+    expect(output.stdout).toEqual([
+      "Structurally invalid briefing (2 issues):",
+      "  a: expected b, got c",
+      "  d: expected e, got f",
+      STRUCTURAL_ONLY_NOTE,
+    ]);
+  });
+
+  it("text: the plain message of an input problem, on stderr", () => {
+    const output = renderInputProblem(
+      { path: "<file>", expected: "a readable file", got: "g", plain: crafted },
+      "text",
+    );
+    expect(output).toEqual({
+      stdout: [],
+      stderr: [escaped, STRUCTURAL_ONLY_NOTE],
+    });
+  });
+
+  it.each(["path", "expected", "got"] as const)(
+    "json: the %s of a finding",
+    (field) => {
+      const diagnostic = {
+        path: "p",
+        expected: "e",
+        got: "g",
+        [field]: crafted,
+      };
+      const output = renderBriefingResult(
+        result({ diagnostics: [diagnostic] }),
+        "json",
+      );
+      expect(output.stderr).toEqual([]);
+      expect(output.stdout).toHaveLength(1);
+      expectSafe(output.stdout);
+      expect(output.stdout[0]).toContain(`"${field}":"${escaped}"`);
+      expect(JSON.parse(output.stdout[0])).toEqual({
+        valid: false,
+        role: "implementer",
+        narrow: false,
+        diagnostics: [diagnostic],
+        warnings: [],
+        note: STRUCTURAL_ONLY_NOTE,
+      });
+    },
+  );
+
+  it("json: a warning", () => {
+    const output = renderBriefingResult(
+      result({
+        valid: true,
+        diagnostics: [],
+        warnings: [crafted],
+        narrow: true,
+      }),
+      "json",
+    );
+    expectSafe(output.stdout);
+    expect(output.stdout[0]).toContain(`"warnings":["${escaped}"]`);
+    expect(JSON.parse(output.stdout[0])).toMatchObject({
+      valid: true,
+      narrow: true,
+      warnings: [crafted],
+    });
+  });
+
+  it("json: leaves the role out when the briefing names no known one", () => {
+    const output = renderBriefingResult(result({ role: undefined }), "json");
+    expect(JSON.parse(output.stdout[0])).not.toHaveProperty("role");
+  });
+
+  it.each(["path", "expected", "got"] as const)(
+    "json: the %s of an input problem",
+    (field) => {
+      const problem = {
+        path: "p",
+        expected: "e",
+        got: "g",
+        plain: "plain",
+        [field]: crafted,
+      };
+      const output = renderInputProblem(problem, "json");
+      expect(output.stderr).toEqual([]);
+      expect(output.stdout).toHaveLength(1);
+      expectSafe(output.stdout);
+      expect(output.stdout[0]).toContain(`"${field}":"${escaped}"`);
+      expect(JSON.parse(output.stdout[0])).toEqual({
+        valid: false,
+        diagnostics: [
+          { path: problem.path, expected: problem.expected, got: problem.got },
+        ],
+        warnings: [],
+        note: STRUCTURAL_ONLY_NOTE,
+      });
+    },
+  );
 });

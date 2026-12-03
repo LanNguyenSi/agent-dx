@@ -83,11 +83,11 @@ const ROLES_NEEDING_ACCEPTANCE_CRITERIA: readonly BriefingRole[] = [
 ];
 
 /**
- * One line form of a narrow round's `constraints`: a constraint entry that
- * starts with the label (case-insensitive, any run of whitespace between the
- * label's words, optional leading `- `), a colon and, for the round line, the
- * fixed value. `prefix` is the literal text the Narrow rounds section shows
- * at the start of the matching list item.
+ * One line form of a narrow round's `constraints`: a line that starts with
+ * the label, an ASCII colon and, for the round line, the fixed value.
+ * `prefix` is the literal text the Narrow rounds section shows at the start
+ * of the matching list item. How a line is read is defined in one place,
+ * {@link normaliseConstraints}.
  */
 export interface NarrowLineForm {
   id:
@@ -123,37 +123,46 @@ export interface NeverDroppableDuty {
 }
 
 /**
- * The patterns are a denylist of names: they join words with any run of
- * whitespace, `_` or `-`, and cover the word orders the section's own
- * wording and common rephrasings use. A line they do not flag is not thereby
- * known to leave out nothing that is never droppable.
+ * The patterns are a denylist of names. They run on the folded content of a
+ * leave-out line ({@link foldText}: lower case, one space for any run of
+ * whitespace, `_` or `-`, no wrapper characters), so each is written with
+ * single spaces, and every gap in a pattern is bounded. A line they do not
+ * flag is not thereby known to leave out nothing that is never droppable.
  */
 export const NEVER_DROPPABLE_DUTIES: readonly NeverDroppableDuty[] = [
   {
     duty: "the mutation probe per fixed finding",
     pattern:
-      /mutation[\s_-]+probe|probe[\s_-]+per[\s_-]+(?:fixed[\s_-]+)?finding/i,
+      /mutation probe|mandatory probe|per finding probe|probes? (?:per|for each|for every) (?:fixed )?finding/,
   },
-  { duty: "`class_closure`", pattern: /class[\s_-]+closure/i },
+  { duty: "`class_closure`", pattern: /class ?closure/ },
   {
     duty: "the tests the round touched",
     pattern:
-      /touched[\s_-]+tests?|tests?[\s_-]+(?:(?:that|which)[\s_-]+)?(?:(?:the|this)[\s_-]+round[\s_-]+|it[\s_-]+|they[\s_-]+|we[\s_-]+)?touched/i,
+      /\b(?:touched|changed) tests?|\btests? (?:(?:that|which) )?(?:(?:the|this) round |it |they |we )?(?:touched|changed)/,
   },
-  { duty: "the bundle check", pattern: /bundle[\s_-]+check|okf/i },
+  { duty: "the bundle check", pattern: /bundle (?:check|validation)|okf/ },
   {
     duty: "the hygiene checks this kit requires before a commit and before handback",
-    pattern: /hygiene/i,
+    pattern: /hygiene|pre ?commit check/,
   },
   {
     duty: "the reviewer's `review_method` duties",
-    pattern: /review[\s_-]+method/i,
+    pattern: /\breview ?method/,
   },
   {
     duty: "the reviewer's probe replay in run mode `single`",
-    pattern: /probe[\s_-]+replay|replay[^.;]*\brun[\s_-]+mode/i,
+    pattern: /probe replay|replay[^.;]{0,200}\brun mode/,
   },
 ];
+
+/**
+ * Blanket wording in a leave-out line: it leaves out checks without naming
+ * them, so it can leave out a never-droppable duty. Runs on folded content,
+ * like the duty patterns.
+ */
+export const BLANKET_LEAVE_OUT =
+  /\b(?:all|every|any) (?:of )?(?:the )?(?:other |remaining )?(?:checks?|tests?)\b|everything|anything else|the rest\b/;
 
 /**
  * Structural-only note, printed with every verdict.
@@ -192,18 +201,41 @@ export interface BriefingRule {
 /** A rules file that is missing, unreadable, or malformed. */
 export class BriefingRulesError extends Error {}
 
+function unicodeEscape(char: string): string {
+  return `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+}
+
 /**
- * Makes text safe to print on one line: every control character, line or
- * paragraph separator and DEL becomes a visible escape, so a briefing key or
- * a rule message cannot start a line of its own or send a terminal escape.
+ * Makes text safe to print on one line: C0 and C1 controls, DEL, the line
+ * and paragraph separators, and the characters that are invisible or reorder
+ * the text around them (zero-width characters, the bidirectional marks,
+ * embeddings, overrides and isolates) become visible escapes. A briefing key
+ * or a rule message can then neither start a line of its own, nor send a
+ * terminal escape, nor show a line in another order than it is stored.
  */
 export function escapeControlChars(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) => {
-    if (char === "\n") return "\\n";
-    if (char === "\r") return "\\r";
-    if (char === "\t") return "\\t";
-    return `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
-  });
+  return text.replace(
+    /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+    (char) => {
+      if (char === "\n") return "\\n";
+      if (char === "\r") return "\\r";
+      if (char === "\t") return "\\t";
+      return unicodeEscape(char);
+    },
+  );
+}
+
+/**
+ * The same escape for serialised JSON: `JSON.stringify` already escapes the
+ * C0 controls, and this turns the rest of the set into `\uXXXX`. Those
+ * characters occur only inside JSON strings, so the result parses to the
+ * same value.
+ */
+export function escapeJsonOutput(json: string): string {
+  return json.replace(
+    /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+    unicodeEscape,
+  );
 }
 
 function describeValue(value: unknown): string {
@@ -287,16 +319,15 @@ function checkStringList(
   });
 }
 
-/** A one-key mapping whose key is the label of a narrow line form. */
+/**
+ * A one-key mapping whose key reads as the label of a narrow line form: what
+ * an unquoted `label: text` list item parses to.
+ */
 function isLineFormMapping(element: unknown): boolean {
   if (!isPlainRecord(element)) return false;
   const keys = Object.keys(element);
   if (keys.length !== 1) return false;
-  const key = keys[0].trim().toLowerCase().replace(/\s+/g, " ");
-  return NARROW_LINE_FORMS.some(
-    (form) =>
-      form.label === key || (form.id === "round" && key === "round kind"),
-  );
+  return classifyLine(normaliseLine(`${keys[0]}:`), 0).kind !== "plain";
 }
 
 function checkMapping(
@@ -395,83 +426,325 @@ function checkVerificationSet(
   }
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * Stands for one non-ASCII letter in folded text. Folding deletes every
+ * control character first, so this one cannot come from the input.
+ */
+const WILDCARD = "\u0001";
+
+/**
+ * Letters of other scripts that read as an ASCII letter. A label written
+ * with them is still recognised as a look-alike; any other non-ASCII letter
+ * folds to {@link WILDCARD}.
+ */
+const HOMOGLYPHS: ReadonlyMap<string, string> = new Map([
+  // Cyrillic
+  ["\u0430", "a"],
+  ["\u0432", "b"],
+  ["\u0441", "c"],
+  ["\u0501", "d"],
+  ["\u0435", "e"],
+  ["\u04bb", "h"],
+  ["\u0456", "i"],
+  ["\u0458", "j"],
+  ["\u043a", "k"],
+  ["\u04cf", "l"],
+  ["\u043c", "m"],
+  ["\u043f", "n"],
+  ["\u043e", "o"],
+  ["\u0440", "p"],
+  ["\u051b", "q"],
+  ["\u0433", "r"],
+  ["\u0455", "s"],
+  ["\u0442", "t"],
+  ["\u0438", "u"],
+  ["\u0475", "v"],
+  ["\u051d", "w"],
+  ["\u0445", "x"],
+  ["\u0443", "y"],
+  // Greek
+  ["\u03b1", "a"],
+  ["\u03b2", "b"],
+  ["\u03b5", "e"],
+  ["\u03b9", "i"],
+  ["\u03ba", "k"],
+  ["\u03b7", "n"],
+  ["\u03bf", "o"],
+  ["\u03c1", "p"],
+  ["\u03c4", "t"],
+  ["\u03c5", "u"],
+  ["\u03bd", "v"],
+  ["\u03c9", "w"],
+  ["\u03c7", "x"],
+  // Armenian
+  ["\u0581", "g"],
+  ["\u0570", "h"],
+  ["\u0578", "n"],
+  ["\u0585", "o"],
+  ["\u0566", "q"],
+  ["\u057d", "u"],
+  // Latin letters that no decomposition maps to ASCII
+  ["\u0251", "a"],
+  ["\u0111", "d"],
+  ["\u0261", "g"],
+  ["\u0131", "i"],
+  ["\u0142", "l"],
+  ["\u00f8", "o"],
+  // Colons that no decomposition maps to the ASCII colon
+  ["\u02d0", ":"],
+  ["\u0589", ":"],
+  ["\u05c3", ":"],
+  ["\u2236", ":"],
+  ["\ua789", ":"],
+]);
+
+/**
+ * What folding drops: accents, format characters (zero-width characters,
+ * bidirectional controls, the soft hyphen, the byte order mark), control
+ * characters other than whitespace, and the wrapper characters.
+ */
+const FOLD_DROPPED =
+  /[\p{M}\p{Cf}\u0000-\u0008\u000e-\u001f\u007f-\u009f`"'*]/gu;
+
+/** What folding turns into one space: whitespace, `_` and dashes. */
+const FOLD_SEPARATORS = /[\s_\p{Pd}]+/gu;
+
+/**
+ * Folds text for detection, never for output: compatibility forms (fullwidth
+ * and styled letters, the fullwidth colon) become their plain form, the text
+ * is lower-cased, accents, invisible and control characters and the wrapper
+ * characters are dropped, every run of whitespace, `_` and dashes becomes
+ * one space, and a non-ASCII letter becomes the ASCII letter it reads as or
+ * {@link WILDCARD}. The look-alike detection, the `narrow` mention and the
+ * leave-out scan read folded text, so none of them depends on how a line is
+ * decorated.
+ */
+export function foldText(text: string): string {
+  return text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(FOLD_DROPPED, "")
+    .replace(FOLD_SEPARATORS, " ")
+    .replace(
+      /[^\u0000-\u007f]/gu,
+      (char) => HOMOGLYPHS.get(char) ?? (/\p{L}/u.test(char) ? WILDCARD : char),
+    );
+}
+
+/** A word that also matches with {@link WILDCARD} in place of a letter. */
+function lenientWord(word: string): string {
+  return [...word].map((letter) => `[${letter}${WILDCARD}]`).join("");
 }
 
 /**
- * Strips what can wrap a constraint line without changing its meaning: list
- * markers (`-`, `*`, `+`, `1.`, `1)`) and leading backticks or quotes. The
- * remainder keeps any closing quote, which then belongs to the line's content.
+ * A lenient match stands only when at most half of it is wildcards: a word
+ * written wholly in another script is that script's word, not a look-alike
+ * of a label.
  */
-export function stripLineWrappers(entry: string): string {
-  let text = entry;
-  for (;;) {
-    const trimmed = text.trimStart();
-    const marker = /^(?:[-*+]|\d+[.)])\s+/.exec(trimmed);
-    if (marker !== null) {
-      text = trimmed.slice(marker[0].length);
-    } else if (/^[`"']/.test(trimmed)) {
-      text = trimmed.slice(1);
-    } else {
-      return trimmed;
-    }
-  }
+function withinWildcardBudget(matched: string): boolean {
+  const wildcards = matched.split(WILDCARD).length - 1;
+  return wildcards * 2 <= matched.length;
 }
 
-/** The regex that recognises one line form at the start of a stripped entry. */
-function lineFormPattern(form: NarrowLineForm): RegExp {
-  const words = form.label.split(" ").map(escapeRegExp);
-  // The round line may also be written `round kind: narrow`, and its value
-  // may be quoted.
+const NOT_ALPHANUMERIC = `(?![a-z0-9${WILDCARD}])`;
+
+const NARROW_MENTION = new RegExp(
+  `(?<![a-z0-9${WILDCARD}])${lenientWord("narrow")}${NOT_ALPHANUMERIC}`,
+  "g",
+);
+
+/** True when folded text carries the word `narrow` or a look-alike of it. */
+function mentionsNarrow(folded: string): boolean {
+  for (const match of folded.matchAll(NARROW_MENTION)) {
+    if (withinWildcardBudget(match[0])) return true;
+  }
+  return false;
+}
+
+/** What may wrap or emphasise a label, a colon or a value: `` ` " ' * _ ``. */
+const WRAPPERS = "[\\s`\"'*_]*";
+
+/**
+ * The exact start of a line form, read on the normalised line: the label
+ * (any case, its words joined by whitespace, `_` or `-`), optional wrapper
+ * characters, an ASCII colon. The round label may carry `kind`, joined or
+ * not. No `u` flag: with it, `/i` would let non-ASCII letters match.
+ */
+function strictLabel(form: NarrowLineForm): RegExp {
+  const words = form.label.split(" ");
   const label =
     form.id === "round"
-      ? `${words.join("\\s+")}(?:\\s+kind)?`
-      : words.join("\\s+");
-  const value =
-    form.value === undefined ? "" : `\\s*[\`"']?${escapeRegExp(form.value)}\\b`;
-  return new RegExp(`^${label}\\s*:${value}`, "i");
+      ? `${words[0]}(?:[\\s_-]*kind)?`
+      : words.join("[\\s_-]+");
+  return new RegExp(`^${label}${WRAPPERS}:`, "i");
 }
 
-interface FoundLine {
-  index: number;
-  /** The entry's text after the form's prefix. */
-  rest: string;
+const STRICT_LABELS: readonly { form: NarrowLineForm; pattern: RegExp }[] =
+  NARROW_LINE_FORMS.map((form) => ({ form, pattern: strictLabel(form) }));
+
+/** The round line's value: the word `narrow`, wrapped or not. */
+const ROUND_VALUE = new RegExp(`^${WRAPPERS}narrow(?![a-z0-9])`, "i");
+
+/**
+ * How a label looks in folded text when a line form was meant: the label's
+ * words with or without a space between them, each letter also as a
+ * wildcard, singular or plural. `start` finds it at the start of a line,
+ * `later` anywhere in a line when a colon or an equals sign follows it.
+ * `may skip` is a look-alike of the leave-out label.
+ */
+interface LabelShape {
+  form: NarrowLineForm;
+  start: RegExp;
+  later: RegExp;
 }
 
-function findLines(
-  constraints: readonly string[],
-  form: NarrowLineForm,
-): FoundLine[] {
-  const pattern = lineFormPattern(form);
-  const found: FoundLine[] = [];
-  constraints.forEach((entry, index) => {
-    const stripped = stripLineWrappers(entry);
-    const match = pattern.exec(stripped);
-    if (match !== null) {
-      found.push({ index, rest: stripped.slice(match[0].length) });
-    }
-  });
-  return found;
-}
-
-function findLine(
-  constraints: readonly string[],
-  form: NarrowLineForm,
-): FoundLine | undefined {
-  return findLines(constraints, form)[0];
+function labelShape(
+  id: NarrowLineForm["id"],
+  words: readonly string[],
+  tail = "",
+): LabelShape {
+  const label = `${words.map(lenientWord).join(" ?")}s?${tail}`;
+  return {
+    form: formById(id),
+    start: new RegExp(`^${label}${NOT_ALPHANUMERIC}`),
+    later: new RegExp(`(?<![a-z0-9${WILDCARD}])(${label}) ?[:=]`, "g"),
+  };
 }
 
 /**
- * The line that counts for a form: the first with content, else the first.
- * A second entry of the same form therefore never hides a filled-in one.
+ * What may precede a label at the start of a folded line: anything that is
+ * not a letter (digits, punctuation, markers) and a short enumerator such
+ * as `a)` or `ii.`.
  */
-function findStatedLine(
-  constraints: readonly string[],
-  form: NarrowLineForm,
-): FoundLine | undefined {
-  const lines = findLines(constraints, form);
-  return lines.find((line) => line.rest.trim().length > 0) ?? lines[0];
+const LEADING_NOISE = /^(?:[^a-z\u0001]+|[a-z]{1,3}[.)] )+/;
+
+const LABEL_SHAPES: readonly LabelShape[] = [
+  labelShape("round", ["round"], `(?: ?${lenientWord("kind")})?`),
+  labelShape("time-budget", ["time", "budget"]),
+  labelShape("mandatory-probes", ["mandatory", "probe"]),
+  labelShape("replay-scope", ["replay", "scope"]),
+  labelShape("leave-out", ["may", "leave", "out"]),
+  labelShape("leave-out", ["may", "skip"]),
+];
+
+/**
+ * One line of a `constraints` entry after normalisation. Every check on
+ * constraint lines reads these and nothing else.
+ */
+export interface ConstraintLine {
+  /** Index of the `constraints` entry the line comes from. */
+  index: number;
+  /** The line without list markers and without wrappers at either end. */
+  text: string;
+  /**
+   * `form`: the line is in a line form. `lookalike`: it starts like a line
+   * form but is not in it, which is a finding. `other-round`: it carries the
+   * round label with a kind other than `narrow`. `plain`: anything else.
+   */
+  kind: "form" | "lookalike" | "other-round" | "plain";
+  /** The line form the line is in, or reads like. */
+  form?: NarrowLineForm;
+  /**
+   * The text after the form's prefix (empty unless the line is in a form),
+   * followed by the plain lines of the same entry that continue the line.
+   * Only a `form` line's content is read.
+   */
+  content: string;
+  /** Whether the line carries the word `narrow` or a look-alike of it. */
+  mentionsNarrow: boolean;
+}
+
+const LINE_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/;
+
+/**
+ * What precedes a line without belonging to it: whitespace, wrapper
+ * characters, and list markers (`-`, `+`, `1.`, `1)` followed by whitespace;
+ * `*` is a wrapper character already).
+ */
+const LEADING_DECORATION = /^(?:[\s`"'*_]|[-+]\s|\d{1,9}[.)]\s)+/;
+
+const TRAILING_DECORATION = /[\s`"'*_]/;
+
+/**
+ * Normalises one physical line: drops list markers and wrapper characters
+ * at the start and wrapper characters at the end, so a wrapper pair around
+ * the whole line and an unmatched wrapper are read the same way.
+ */
+export function normaliseLine(line: string): string {
+  const text = line.replace(LEADING_DECORATION, "");
+  let end = text.length;
+  while (end > 0 && TRAILING_DECORATION.test(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
+function classifyLine(text: string, index: number): ConstraintLine {
+  const folded = foldText(text);
+  const narrowMention = mentionsNarrow(folded);
+  const base = { index, text, content: "", mentionsNarrow: narrowMention };
+  for (const { form, pattern } of STRICT_LABELS) {
+    const label = pattern.exec(text);
+    if (label === null) continue;
+    const after = text.slice(label[0].length);
+    if (form.value === undefined) {
+      return { ...base, kind: "form", form, content: after };
+    }
+    const value = ROUND_VALUE.exec(after);
+    if (value !== null) {
+      const content = after.slice(value[0].length);
+      return { ...base, kind: "form", form, content };
+    }
+    // The round label with another value: a look-alike when the line still
+    // says narrow somewhere, else a round kind this check does not know.
+    return { ...base, kind: narrowMention ? "lookalike" : "other-round", form };
+  }
+  const head = folded.replace(LEADING_NOISE, "");
+  for (const shape of LABEL_SHAPES) {
+    const lookalike = { ...base, kind: "lookalike" as const, form: shape.form };
+    // `round` is also an ordinary word: without the word narrow in the
+    // line, it reads as the label only at the start and only when no word
+    // or number goes on after it ("round trips stay green" is prose).
+    const isRound = shape.form.id === "round";
+    const start = shape.start.exec(head);
+    if (start !== null && withinWildcardBudget(start[0])) {
+      const prose = /^ ?[a-z0-9\u0001]/.test(head.slice(start[0].length));
+      if (!isRound || narrowMention || !prose) return lookalike;
+    }
+    if (isRound && !narrowMention) continue;
+    for (const later of folded.matchAll(shape.later)) {
+      if (withinWildcardBudget(later[1])) return lookalike;
+    }
+  }
+  return { ...base, kind: "plain" };
+}
+
+/**
+ * The one normaliser for `constraints`: every string entry is split into
+ * its physical lines, each line is normalised ({@link normaliseLine}) and
+ * classified once, and a plain line that follows a line form in the same
+ * entry continues that form's content. Entries that are not strings are
+ * skipped (they are reported as wrong elements); `index` is the entry's
+ * position in the list as written.
+ */
+export function normaliseConstraints(
+  constraints: readonly unknown[],
+): ConstraintLine[] {
+  const lines: ConstraintLine[] = [];
+  constraints.forEach((entry, index) => {
+    if (typeof entry !== "string") return;
+    let open: ConstraintLine | undefined;
+    for (const raw of entry.split(LINE_BREAK)) {
+      const text = normaliseLine(raw);
+      if (text.length === 0) continue;
+      const line = classifyLine(text, index);
+      if (line.kind !== "plain") {
+        open = line;
+      } else if (open !== undefined) {
+        open.content += `\n${line.text}`;
+      }
+      lines.push(line);
+    }
+  });
+  return lines;
 }
 
 function formById(id: NarrowLineForm["id"]): NarrowLineForm {
@@ -480,64 +753,99 @@ function formById(id: NarrowLineForm["id"]): NarrowLineForm {
   return form;
 }
 
+function constraintList(doc: Record<string, unknown>): unknown[] {
+  return Array.isArray(doc.constraints) ? doc.constraints : [];
+}
+
 function constraintStrings(doc: Record<string, unknown>): string[] {
-  const value = doc.constraints;
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string");
+  return constraintList(doc).filter(
+    (entry): entry is string => typeof entry === "string",
+  );
 }
 
-/** True when a constraint entry declares the round kind `narrow`. */
-export function declaresNarrowRound(constraints: readonly string[]): boolean {
-  return findLine(constraints, formById("round")) !== undefined;
-}
-
-const NARROW_WORD = /\bnarrow\b/i;
-
-/**
- * Entries that start with `round` and mention `narrow` but are not in the
- * round line form (a fullwidth colon, `round = narrow`, a stray word). Each
- * is a finding: the author meant a narrow round and no check would run.
- */
-function malformedRoundEntries(constraints: readonly string[]): number[] {
-  const pattern = lineFormPattern(formById("round"));
-  const indexes: number[] = [];
-  constraints.forEach((entry, index) => {
-    const stripped = stripLineWrappers(entry);
-    if (
-      /^round\b/i.test(stripped) &&
-      NARROW_WORD.test(stripped) &&
-      !pattern.test(stripped)
-    ) {
-      indexes.push(index);
-    }
-  });
-  return indexes;
+function linesInForm(
+  lines: readonly ConstraintLine[],
+  id: NarrowLineForm["id"],
+): ConstraintLine[] {
+  return lines.filter((line) => line.kind === "form" && line.form?.id === id);
 }
 
 /**
- * Blanket wording in a leave-out line: it leaves out checks without naming
- * them, so it can leave out a never-droppable duty.
+ * A line states content when what follows its prefix has a letter or a
+ * digit: wrapper characters, punctuation and whitespace alone are not
+ * content.
  */
-export const BLANKET_LEAVE_OUT =
-  /\b(?:all|every|any)[\s_-]+(?:of[\s_-]+)?(?:the[\s_-]+)?(?:other[\s_-]+)?checks?\b|\beverything\b/i;
+function statesContent(line: ConstraintLine): boolean {
+  return /[\p{L}\p{N}]/u.test(line.content);
+}
+
+/**
+ * The line that counts for a form: the first with content, else the first.
+ * A second line of the same form therefore never hides a filled-in one.
+ */
+function statedLine(
+  lines: readonly ConstraintLine[],
+  id: NarrowLineForm["id"],
+): ConstraintLine | undefined {
+  const found = linesInForm(lines, id);
+  return found.find(statesContent) ?? found[0];
+}
+
+/** True when a constraint line declares the round kind `narrow`. */
+export function declaresNarrowRound(constraints: readonly unknown[]): boolean {
+  return linesInForm(normaliseConstraints(constraints), "round").length > 0;
+}
+
+/** The start of a line, quoted for a finding. */
+function excerpt(text: string): string {
+  const shown = text.slice(0, 60);
+  return JSON.stringify(shown.length < text.length ? `${shown}...` : shown);
+}
+
+/**
+ * A line that starts like a line form but is not in it (a fullwidth colon,
+ * `=` for the colon, a word between label and colon, a letter of another
+ * script or an invisible character in the label, `may skip`). It is a
+ * finding in every briefing: the author meant the line form, and read as a
+ * plain constraint the line would switch a check off without a trace.
+ */
+function checkLookalikeLines(
+  lines: readonly ConstraintLine[],
+  diagnostics: Diagnostic[],
+): void {
+  for (const line of lines) {
+    if (line.kind !== "lookalike" || line.form === undefined) continue;
+    const form = line.form;
+    const shape =
+      form.value === undefined
+        ? "the label, then an ASCII colon"
+        : `the label, an ASCII colon, then the word ${form.value}`;
+    diagnostics.push({
+      path: `constraints[${line.index}]`,
+      expected: `a line starting with "${form.prefix}" (${shape}), or wording that does not start like that label`,
+      got: `${excerpt(line.text)} reads like a "${form.prefix}" line but is not in that form`,
+    });
+  }
+}
 
 function checkLeaveOutLines(
-  constraints: readonly string[],
+  lines: readonly ConstraintLine[],
   narrow: boolean,
   diagnostics: Diagnostic[],
 ): void {
   const form = formById("leave-out");
-  for (const line of findLines(constraints, form)) {
+  for (const line of linesInForm(lines, "leave-out")) {
     const path = `constraints[${line.index}]`;
-    if (!narrow && line.rest.trim().length > 0) {
+    if (!narrow && statesContent(line)) {
       diagnostics.push({
         path,
         expected: `no "${form.prefix}" line unless a "${formById("round").prefix}" line is present`,
         got: "present on a briefing that is not a narrow round",
       });
     }
+    const content = foldText(line.content);
     for (const entry of NEVER_DROPPABLE_DUTIES) {
-      if (entry.pattern.test(line.rest)) {
+      if (entry.pattern.test(content)) {
         diagnostics.push({
           path,
           expected: `a leave-out list that does not name ${entry.duty}, which is never droppable`,
@@ -545,7 +853,7 @@ function checkLeaveOutLines(
         });
       }
     }
-    if (BLANKET_LEAVE_OUT.test(line.rest)) {
+    if (BLANKET_LEAVE_OUT.test(content)) {
       diagnostics.push({
         path,
         expected:
@@ -557,12 +865,12 @@ function checkLeaveOutLines(
 }
 
 function checkNarrowLines(
-  constraints: readonly string[],
+  lines: readonly ConstraintLine[],
   diagnostics: Diagnostic[],
   warnings: string[],
 ): void {
-  const round = findLine(constraints, formById("round"));
-  if (round !== undefined && /^[\s,;:.\-]*$/.test(round.rest)) {
+  const round = statedLine(lines, "round");
+  if (round !== undefined && !statesContent(round)) {
     diagnostics.push({
       path: `constraints[${round.index}]`,
       expected: `a line starting with "${formById("round").prefix}" that names the findings the round is limited to`,
@@ -571,9 +879,8 @@ function checkNarrowLines(
   }
   for (const form of NARROW_LINE_FORMS) {
     if (form.id === "round") continue;
-    const line = findStatedLine(constraints, form);
-    const empty = line !== undefined && line.rest.trim().length === 0;
-    if (line !== undefined && !empty) continue;
+    const line = statedLine(lines, form.id);
+    if (line !== undefined && statesContent(line)) continue;
     if (form.id === "replay-scope" && line === undefined) {
       warnings.push(
         `narrow briefing has no "${form.prefix}" line: the implementer replays every earlier probe`,
@@ -585,6 +892,28 @@ function checkNarrowLines(
       expected: `a line starting with "${form.prefix}" that states its content`,
       got: line === undefined ? "missing" : "empty",
     });
+  }
+}
+
+/**
+ * A briefing that is not a narrow round says so when a line suggests one was
+ * meant, so the skipped line checks are never silent.
+ */
+function warnUncheckedNarrow(
+  lines: readonly ConstraintLine[],
+  warnings: string[],
+): void {
+  const prefix = formById("round").prefix;
+  for (const line of lines) {
+    if (line.kind !== "other-round") continue;
+    warnings.push(
+      `constraints[${line.index}] carries the round label with a kind other than "narrow": the narrow-round lines were not checked`,
+    );
+  }
+  if (lines.some((line) => line.kind !== "lookalike" && line.mentionsNarrow)) {
+    warnings.push(
+      `a constraint mentions "narrow" but none starts with "${prefix}": the narrow-round lines were not checked`,
+    );
   }
 }
 
@@ -741,28 +1070,16 @@ export function validateBriefing(
     }
   }
 
-  const constraints = constraintStrings(parsed);
-  const narrow = declaresNarrowRound(constraints);
-  const malformed = malformedRoundEntries(constraints);
-  for (const index of malformed) {
-    diagnostics.push({
-      path: `constraints[${index}]`,
-      expected: `a line starting with "${formById("round").prefix}" (ASCII colon, then the word narrow)`,
-      got: "starts with round and mentions narrow but is not in that form",
-    });
-  }
+  // Normalised once; every check on constraint lines reads `lines` only.
+  const lines = normaliseConstraints(constraintList(parsed));
+  const narrow = linesInForm(lines, "round").length > 0;
+  checkLookalikeLines(lines, diagnostics);
   if (narrow) {
-    checkNarrowLines(constraints, diagnostics, warnings);
-  } else if (
-    constraints.some(
-      (entry, index) => !malformed.includes(index) && NARROW_WORD.test(entry),
-    )
-  ) {
-    warnings.push(
-      `a constraint mentions "narrow" but none starts with "${formById("round").prefix}": the narrow-round lines were not checked`,
-    );
+    checkNarrowLines(lines, diagnostics, warnings);
+  } else {
+    warnUncheckedNarrow(lines, warnings);
   }
-  checkLeaveOutLines(constraints, narrow, diagnostics);
+  checkLeaveOutLines(lines, narrow, diagnostics);
 
   if (role !== undefined) {
     applyRules(parsed, role, narrow, rules, diagnostics);
@@ -920,4 +1237,93 @@ export function loadBriefingRules(
     );
   }
   return parseBriefingRules(text, path);
+}
+
+/** The lines a caller prints for one run, per stream. */
+export interface BriefingOutput {
+  stdout: string[];
+  stderr: string[];
+}
+
+export type BriefingOutputFormat = "text" | "json";
+
+function jsonLine(value: unknown): string {
+  return escapeJsonOutput(JSON.stringify(value));
+}
+
+/**
+ * Renders a verdict. Text output escapes every string that comes from the
+ * briefing or the rules file (`path`, `expected`, `got`, warnings) with
+ * {@link escapeControlChars}; JSON output is one line that passes through
+ * {@link escapeJsonOutput}.
+ */
+export function renderBriefingResult(
+  result: BriefingResult,
+  format: BriefingOutputFormat,
+): BriefingOutput {
+  if (format === "json") {
+    return {
+      stdout: [
+        jsonLine({
+          valid: result.valid,
+          // JSON.stringify leaves the key out when the role is unknown.
+          role: result.role,
+          narrow: result.narrow,
+          diagnostics: result.diagnostics,
+          warnings: result.warnings,
+          note: STRUCTURAL_ONLY_NOTE,
+        }),
+      ],
+      stderr: [],
+    };
+  }
+  const stderr = result.warnings.map(
+    (warning) => `warning: ${escapeControlChars(warning)}`,
+  );
+  const stdout: string[] = [];
+  if (result.valid) {
+    stdout.push("Structurally valid briefing.");
+  } else {
+    const count = result.diagnostics.length;
+    stdout.push(
+      `Structurally invalid briefing (${count} issue${count === 1 ? "" : "s"}):`,
+    );
+    for (const diagnostic of result.diagnostics) {
+      const path = escapeControlChars(diagnostic.path);
+      const expected = escapeControlChars(diagnostic.expected);
+      const got = escapeControlChars(diagnostic.got);
+      stdout.push(`  ${path}: expected ${expected}, got ${got}`);
+    }
+  }
+  stdout.push(STRUCTURAL_ONLY_NOTE);
+  return { stdout, stderr };
+}
+
+/**
+ * Renders an input problem (an unreadable briefing or rules file): the JSON
+ * envelope on stdout under `json`, else the plain message on stderr, both
+ * escaped like a verdict.
+ */
+export function renderInputProblem(
+  problem: { path: string; expected: string; got: string; plain: string },
+  format: BriefingOutputFormat,
+): BriefingOutput {
+  if (format === "json") {
+    const { path, expected, got } = problem;
+    return {
+      stdout: [
+        jsonLine({
+          valid: false,
+          diagnostics: [{ path, expected, got }],
+          warnings: [],
+          note: STRUCTURAL_ONLY_NOTE,
+        }),
+      ],
+      stderr: [],
+    };
+  }
+  return {
+    stdout: [],
+    stderr: [escapeControlChars(problem.plain), STRUCTURAL_ONLY_NOTE],
+  };
 }

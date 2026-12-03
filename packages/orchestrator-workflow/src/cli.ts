@@ -1817,17 +1817,25 @@ const validateBriefingCommand = program
       STRUCTURAL_ONLY_NOTE,
       escapeControlChars,
       loadBriefingRules,
+      renderBriefingResult,
+      renderInputProblem,
       validateBriefing,
     } = await import("./briefing.js");
     const format = opts.format ?? "text";
     if (format !== "text" && format !== "json") {
       console.error(
-        `Unknown --format value: ${format} (expected "text" or "json")`,
+        `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
       );
       console.error(STRUCTURAL_ONLY_NOTE);
       process.exitCode = 2;
       return;
     }
+    // Every line this command prints about its input comes out of the
+    // renderers in `briefing.ts`, which escape what the input supplied.
+    const print = (output: { stdout: string[]; stderr: string[] }): void => {
+      for (const line of output.stderr) console.error(line);
+      for (const line of output.stdout) console.log(line);
+    };
     // An input problem (unreadable briefing or rules file): exit 2, with
     // the JSON envelope on stdout under `--format json`.
     const inputProblem = (
@@ -1836,19 +1844,7 @@ const validateBriefingCommand = program
       got: string,
       plain: string,
     ): void => {
-      if (format === "json") {
-        console.log(
-          JSON.stringify({
-            valid: false,
-            diagnostics: [{ path, expected, got }],
-            warnings: [],
-            note: STRUCTURAL_ONLY_NOTE,
-          }),
-        );
-      } else {
-        console.error(escapeControlChars(plain));
-        console.error(STRUCTURAL_ONLY_NOTE);
-      }
+      print(renderInputProblem({ path, expected, got, plain }, format));
       process.exitCode = 2;
     };
 
@@ -1882,47 +1878,10 @@ const validateBriefingCommand = program
     }
 
     const result = validateBriefing(raw, rules);
+    print(renderBriefingResult(result, format));
     // A briefing with no mapping to check is an input problem, not a
     // finding about a briefing: exit 2 like the other unreadable inputs.
-    const exitCode = result.unreadable ? 2 : result.valid ? 0 : 1;
-
-    if (format === "json") {
-      console.log(
-        JSON.stringify({
-          valid: result.valid,
-          // JSON.stringify leaves the key out when the role is unknown.
-          role: result.role,
-          narrow: result.narrow,
-          diagnostics: result.diagnostics,
-          warnings: result.warnings,
-          note: STRUCTURAL_ONLY_NOTE,
-        }),
-      );
-      process.exitCode = exitCode;
-      return;
-    }
-
-    for (const warning of result.warnings) {
-      console.error(`warning: ${escapeControlChars(warning)}`);
-    }
-    if (result.valid) {
-      console.log("Structurally valid briefing.");
-    } else {
-      console.log(
-        `Structurally invalid briefing (${result.diagnostics.length} issue${
-          result.diagnostics.length === 1 ? "" : "s"
-        }):`,
-      );
-      for (const diagnostic of result.diagnostics) {
-        // Every part is escaped: a key or a rule message could otherwise carry
-        // a newline and forge a verdict line.
-        console.log(
-          `  ${escapeControlChars(diagnostic.path)}: expected ${escapeControlChars(diagnostic.expected)}, got ${escapeControlChars(diagnostic.got)}`,
-        );
-      }
-    }
-    console.log(STRUCTURAL_ONLY_NOTE);
-    process.exitCode = exitCode;
+    process.exitCode = result.unreadable ? 2 : result.valid ? 0 : 1;
   });
 
 // A commander parsing failure (a missing `<file>`, an unknown option, excess
