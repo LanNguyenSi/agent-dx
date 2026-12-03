@@ -52,6 +52,14 @@ expected_output:
   format: structured
 ```
 
+A structural check for a briefing ships as a CLI subcommand:
+`orchestrator-workflow validate-briefing <file>` (pass `-` to read the
+briefing from stdin) checks the briefing's YAML against this contract and,
+when its `constraints` declare a narrow round, against the line forms of the
+Narrow rounds section of [review and recovery](review-and-recovery.md), then
+applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
+file exists; it is structural only, and a passing check authorizes no spawn.
+
 `verification_set` is optional: name it in an implementer or reviewer briefing
 only when the repository has a resolved verification set. A briefing that names
 a `verification_set` (a non-empty `verification_set.reference`, as

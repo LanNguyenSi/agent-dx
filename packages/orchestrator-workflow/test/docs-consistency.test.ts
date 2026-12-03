@@ -10279,20 +10279,20 @@ const NARROW_ROUNDS_SECTION = [
     "A round that is not narrow keeps every duty of the detailed workflow, the replay of every earlier probe included.",
   ].join(" "),
   "The briefing of a narrow round carries these lines in its `constraints` field; the input contract gains no field for them:",
-  "- The round kind, `narrow`, and the findings the round is limited to.",
+  "- `round: narrow` The round kind, `narrow`, and the findings the round is limited to.",
   [
-    "- A time budget.",
+    "- `time budget:` A time budget.",
     "It is a soft checkpoint, and the orchestrator chooses its value for the round.",
   ].join(" "),
-  "- The mandatory probes: one mutation probe per fixed finding and one per behaviour branch the round adds or changes.",
+  "- `mandatory probes:` The mandatory probes: one mutation probe per fixed finding and one per behaviour branch the round adds or changes.",
   [
-    "- The replay scope: the implementer replays an earlier round's probe only when the round's delta touches the probe's mutant file, the test file that killed it, a file that imports or is imported by either, a file either one reads at run time, or a fixture, configuration, or build step they share.",
+    "- `replay scope:` The replay scope: the implementer replays an earlier round's probe only when the round's delta touches the probe's mutant file, the test file that killed it, a file that imports or is imported by either, a file either one reads at run time, or a fixture, configuration, or build step they share.",
     "When in doubt, the probe is replayed.",
     "A probe whose killing test file is not recorded is replayed.",
     "A narrow briefing without this line means: the implementer replays every earlier probe.",
   ].join(" "),
   [
-    "- The checks the round may leave out, and for each one who runs it before acceptance: the full test suite where targeted tests cover the delta, and checks that need a real environment.",
+    "- `may leave out:` The checks the round may leave out, and for each one who runs it before acceptance: the full test suite where targeted tests cover the delta, and checks that need a real environment.",
     "No other non-replay check may be left out; replays follow the replay scope.",
   ].join(" "),
   [
@@ -10427,5 +10427,95 @@ describe("the detailed workflow's single-mode sentence names the reviewer's skip
     const sentence =
       "In run mode `single` the reviewer's permission to skip re-running does not apply: nobody but the orchestrator has seen its probe evidence.";
     expect(evidence.split(sentence).length - 1).toBe(1);
+  });
+});
+
+/**
+ * `src/briefing.ts` is the one hand-maintained copy in code of the Subagent
+ * input contract's field list and of the narrow-round constraint line forms,
+ * backing the `validate-briefing` CLI subcommand. This block parses the
+ * contract's own yaml block in `contracts.md` and the Narrow rounds section of
+ * `review-and-recovery.md` and asserts both match the constants, so an edit to
+ * a doc without the matching edit in code (or the reverse) fails this suite.
+ * Imports sit inside the block so that this addition shifts no line above it.
+ */
+describe("briefing validator constants match the input contract and the Narrow rounds section", async () => {
+  const {
+    BRIEFING_ROLES: BRIEFING_VALIDATOR_ROLES,
+    CONTEXT_FIELDS: BRIEFING_CONTEXT_FIELDS,
+    EXPECTED_OUTPUT_FIELDS: BRIEFING_EXPECTED_OUTPUT_FIELDS,
+    EXPECTED_OUTPUT_FORMAT: BRIEFING_EXPECTED_OUTPUT_FORMAT,
+    INPUT_CONTRACT_FIELDS: BRIEFING_INPUT_FIELDS,
+    NARROW_LINE_FORMS: BRIEFING_NARROW_FORMS,
+    NEVER_DROPPABLE_DUTIES: BRIEFING_NEVER_DROPPABLE,
+    VERIFICATION_SET_FIELDS: BRIEFING_VERIFICATION_SET_FIELDS,
+  } = await import("../src/briefing.js");
+  const { parse: parseBriefingContractYaml } = await import("yaml");
+
+  const contracts = readRawAsset("skill/references/contracts.md");
+  const recovery = readRawAsset("skill/references/review-and-recovery.md");
+
+  /** The yaml fence right after the "Subagent input contract" heading. */
+  function inputContract(): Record<string, unknown> {
+    const heading = contracts.indexOf("## Subagent input contract");
+    expect(heading, "input contract heading not found").toBeGreaterThanOrEqual(
+      0,
+    );
+    const fence = contracts.slice(heading).match(/```yaml\n([\s\S]*?)```/);
+    expect(
+      fence,
+      "no yaml fence after the input contract heading",
+    ).toBeTruthy();
+    return parseBriefingContractYaml((fence as RegExpMatchArray)[1]);
+  }
+
+  const keysOf = (value: unknown): string[] =>
+    Object.keys((value ?? {}) as Record<string, unknown>);
+
+  it("pins the top-level field list, in the contract's order", () => {
+    expect(keysOf(inputContract())).toEqual([...BRIEFING_INPUT_FIELDS]);
+  });
+
+  it("pins the role spellings", () => {
+    const role = inputContract().role as string;
+    expect(role.split("|").map((entry) => entry.trim())).toEqual([
+      ...BRIEFING_VALIDATOR_ROLES,
+    ]);
+  });
+
+  it("pins the members of context, verification_set and expected_output", () => {
+    const contract = inputContract();
+    expect(keysOf(contract.context)).toEqual([...BRIEFING_CONTEXT_FIELDS]);
+    expect(keysOf(contract.verification_set)).toEqual([
+      ...BRIEFING_VERIFICATION_SET_FIELDS,
+    ]);
+    expect(keysOf(contract.expected_output)).toEqual([
+      ...BRIEFING_EXPECTED_OUTPUT_FIELDS,
+    ]);
+    expect((contract.expected_output as Record<string, unknown>).format).toBe(
+      BRIEFING_EXPECTED_OUTPUT_FORMAT,
+    );
+  });
+
+  it("pins the five line forms to the prefixes of the Narrow rounds list items, in order", () => {
+    const items = narrowRoundsSectionEntries(recovery).filter((entry) =>
+      entry.startsWith("- "),
+    );
+    const prefixes = items.map(
+      (item) => item.match(/^- `([^`]+)`/)?.[1] ?? "<no prefix>",
+    );
+    expect(prefixes).toEqual(BRIEFING_NARROW_FORMS.map((form) => form.prefix));
+  });
+
+  it("pins the never-droppable duty list to the sentence that names it", () => {
+    const sentence = narrowRoundsSectionEntries(recovery)
+      .join(" ")
+      .match(
+        /Never droppable under a time budget, in a narrow round or any other: (.+?)\. A time budget neither/,
+      );
+    expect(sentence, "never-droppable sentence not found").toBeTruthy();
+    const duties = BRIEFING_NEVER_DROPPABLE.map((entry) => entry.duty);
+    const expected = `${duties.slice(0, -1).join(", ")}, and ${duties[duties.length - 1]}`;
+    expect((sentence as RegExpMatchArray)[1]).toBe(expected);
   });
 });

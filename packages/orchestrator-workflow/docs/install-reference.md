@@ -132,6 +132,7 @@ a missing or unreadable operator manifest for `apply`, a symbolic link on a
 path the installer would touch (see "Ownership and re-runs"), or `uninstall`
 without `--yes` in a non-interactive session. Every other run exits `0`, including an
 `apply` skipped by a pin and an install that reported conflicts. `doctor`,
-`adopt`, and `validate-review-report` have their own exit codes, listed in
-[Operator-level install](operator-install.md) and the
-[`validate-review-report` CLI reference](validate-review-report.md).
+`adopt`, `validate-review-report`, and `validate-briefing` have their own exit
+codes, listed in [Operator-level install](operator-install.md), the
+[`validate-review-report` CLI reference](validate-review-report.md), and the
+[`validate-briefing` CLI reference](validate-briefing.md).
