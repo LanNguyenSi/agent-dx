@@ -5,6 +5,7 @@
  */
 import {
   DEFAULT_APPROVAL,
+  DEFAULT_SPECS_ROOT,
   parseConfig,
   type ApprovalLevel,
   type SpecGateConfig,
@@ -80,4 +81,21 @@ export function approvalSettingAt(
   );
   if (loaded.state === "failed") return "unreadable";
   return loaded.state === "ok" ? loaded.value.approval : DEFAULT_APPROVAL;
+}
+
+/**
+ * The spec root `.spec-gate/config.yaml` at `commit` names: its
+ * `specs_root`, or the default `specs` for a repository without a config
+ * and for a file that cannot be read or does not parse (the verbs that judge
+ * a spec report such a file themselves, and a root is never taken from
+ * anywhere else). The commit is the reference of the verb: the tip of the
+ * default branch or the pull request base, never the head of the spec pull
+ * request.
+ */
+export function specsRootAt(repo: string, commit: string): string {
+  const loaded = loadConfigAtReference(
+    { repo, reference: commit },
+    { add: () => {} },
+  );
+  return loaded.state === "ok" ? loaded.value.specs_root : DEFAULT_SPECS_ROOT;
 }

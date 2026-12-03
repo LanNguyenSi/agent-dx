@@ -25,7 +25,7 @@ export type {
 export { assertScannableText, findSecret, SECRET_PATTERNS } from "./secrets.js";
 export type { SecretHit, SecretPattern } from "./secrets.js";
 export { writeSource } from "./write.js";
-export type { SourceFiles, WriteHooks } from "./write.js";
+export type { SourceFiles, WriteHooks, WriteOptions } from "./write.js";
 export {
   assertSameSource,
   CARRY_FILES,

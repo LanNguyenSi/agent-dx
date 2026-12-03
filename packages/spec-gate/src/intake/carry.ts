@@ -6,7 +6,7 @@
  * gained the command its `static` row names. `intake file --carry-from
  * <old-id>` writes a fresh `source/` for the new ID exactly as a plain intake
  * does (the refs are the remote default head, nothing carried sets them) and
- * copies the translation files of `specs/<old-id>/` beside it. `spec.md`
+ * copies the translation files of `<root>/<old-id>/` beside it. `spec.md`
  * changes in three frontmatter values only, `id`, `base_commit` and
  * `commands_ref`, each on one line; every other byte stays as it was.
  *
@@ -17,6 +17,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  DEFAULT_SPECS_ROOT,
   isSpecId,
   parseBindings,
   parseJsonText,
@@ -41,7 +42,7 @@ export const CARRY_REQUIRED_FILES = [
 /** The files copied from the old spec directory when it holds them. */
 export const CARRY_OPTIONAL_FILES = ["questions.json", "triage.json"] as const;
 
-/** Every file a carry-over writes into `specs/<new-id>/` besides `source/`. */
+/** Every file a carry-over writes into `<root>/<new-id>/` besides `source/`. */
 export const CARRY_FILES: readonly string[] = [
   ...CARRY_REQUIRED_FILES,
   ...CARRY_OPTIONAL_FILES,
@@ -82,6 +83,8 @@ export interface NewSource {
 /** The old spec directory, read and checked. */
 export interface CarrySource {
   oldId: string;
+  /** The old spec directory as a repository path, `<root>/<old-id>`. */
+  dir: string;
   /** The raw bytes of each carried file, by file name. */
   files: Map<string, Buffer>;
   /** The text of the old `spec.md`. */
@@ -176,15 +179,21 @@ export function isGreenfieldSpec(spec: Spec, plan: TestPlan): boolean {
 }
 
 /**
- * Reads and checks `specs/<oldId>/` of `repoDir`. The directory is found by
- * the spec ID under the target repository only, never from a path: an ID
- * that is not a spec ID (`..`, a slash) is refused. Each path read on the
- * way must stay inside the repository and be no symlink.
+ * Reads and checks `<root>/<oldId>/` of `repoDir`, where `root` is the valid
+ * spec root of the repository (`specs` unless its settings say otherwise).
+ * The directory is found by the spec ID under the target repository only,
+ * never from a path: an ID that is not a spec ID (`..`, a slash) is
+ * refused. Each path read on the way must stay inside the repository and be
+ * no symlink.
  */
-export function readCarrySource(repoDir: string, oldId: string): CarrySource {
+export function readCarrySource(
+  repoDir: string,
+  oldId: string,
+  root: string = DEFAULT_SPECS_ROOT,
+): CarrySource {
   if (!isSpecId(oldId)) {
     throw invalid(
-      `--carry-from ${JSON.stringify(oldId)} is not a spec ID; the old spec is named by its ID under specs/ of the target repository`,
+      `--carry-from ${JSON.stringify(oldId)} is not a spec ID; the old spec is named by its ID under ${root}/ of the target repository`,
     );
   }
   let realRepo: string;
@@ -193,13 +202,20 @@ export function readCarrySource(repoDir: string, oldId: string): CarrySource {
   } catch (err) {
     throw invalid(`the repository cannot be resolved (${errnoCode(err)})`);
   }
-  const specsDir = path.join(repoDir, "specs");
+  const rootParts = root.split("/");
+  const specsDir = path.join(repoDir, ...rootParts);
   const oldDir = path.join(specsDir, oldId);
-  const shownDir = path.posix.join("specs", oldId);
-  for (const [abs, shown] of [
-    [specsDir, "specs"],
+  const shownDir = path.posix.join(root, oldId);
+  // Every directory of the root from the top (`docs`, `docs/specs`), then
+  // the old spec directory.
+  const components: [string, string][] = [
+    ...rootParts.map((_, i): [string, string] => {
+      const shown = rootParts.slice(0, i + 1).join("/");
+      return [path.join(repoDir, shown), shown];
+    }),
     [oldDir, shownDir],
-  ] as const) {
+  ];
+  for (const [abs, shown] of components) {
     if (!checkComponent(realRepo, abs, shown, "directory")) {
       throw invalid(`${shown} does not exist`);
     }
@@ -313,6 +329,7 @@ export function readCarrySource(repoDir: string, oldId: string): CarrySource {
   }
   return {
     oldId,
+    dir: shownDir,
     files,
     specText,
     meta: meta as Record<string, unknown>,
@@ -332,7 +349,7 @@ function sameJson(a: unknown, b: unknown): boolean {
  * exactly the new bytes.
  */
 export function assertSameSource(source: CarrySource, next: NewSource): void {
-  const shown = `specs/${source.oldId}/source`;
+  const shown = `${source.dir}/source`;
   const differs = (what: string): IntakeError =>
     new IntakeError(
       "carry-source-differs",
@@ -477,7 +494,7 @@ export function rewriteSpecFrontmatter(
 }
 
 /**
- * The files written into `specs/<new-id>/`: the carried files byte for byte,
+ * The files written into `<root>/<new-id>/`: the carried files byte for byte,
  * `spec.md` with the three frontmatter values rewritten.
  */
 export function carriedFiles(

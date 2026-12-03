@@ -10,11 +10,12 @@
  * signing_keys: []
  * review_enforcement: require   # or report; default require
  * approval: required            # or none; default required
+ * specs_root: specs             # a repository path; default specs
  * ```
  *
  * Every key is optional. An absent key takes its default: `warn_above`
  * 7, the three lists empty, `review_enforcement` `require`, `approval`
- * `required`. An empty file is an error; write `{}` to accept every default. An approver that is
+ * `required`, `specs_root` `specs`. An empty file is an error; write `{}` to accept every default. An approver that is
  * also an agent identity is not a parse error; the approval check reports
  * it. A level key with a value outside its list is an error and never a
  * default: a file with such a key does not parse.
@@ -22,6 +23,7 @@
 import type { ParseResult } from "./errors.js";
 import { ErrorSink, failResult } from "./errors.js";
 import { parseYamlText } from "./input.js";
+import { DEFAULT_SPECS_ROOT, specsRootProblem } from "./specs-root.js";
 import type { Rec } from "./validate.js";
 import {
   describeType,
@@ -66,6 +68,11 @@ export interface SpecGateConfig {
   review_enforcement: ReviewEnforcementLevel;
   /** Whether a spec of this repository needs an approval; `none` means the approval check never reports one. */
   approval: ApprovalLevel;
+  /**
+   * The one directory of the repository that holds its spec directories,
+   * `<specs_root>/<name>/`; a valid repository path (see `specs-root.ts`).
+   */
+  specs_root: string;
 }
 
 const TOP_KEYS = [
@@ -75,6 +82,7 @@ const TOP_KEYS = [
   "signing_keys",
   "review_enforcement",
   "approval",
+  "specs_root",
 ] as const;
 
 function identityList(
@@ -169,6 +177,21 @@ export function validateConfig(doc: unknown): ParseResult<SpecGateConfig> {
     );
     if (v !== undefined) approval = v;
   }
+  let specsRoot = DEFAULT_SPECS_ROOT;
+  if (hasOwn(rec, "specs_root")) {
+    const v = rec["specs_root"];
+    if (typeof v !== "string") {
+      sink.add(
+        "wrong-type",
+        "specs_root",
+        `specs_root must be a string, got ${describeType(v)}`,
+      );
+    } else {
+      const problem = specsRootProblem(v);
+      if (problem === null) specsRoot = v;
+      else sink.add("invalid-value", "specs_root", problem);
+    }
+  }
   return sink.finish({
     questions: { warn_above: warnAbove },
     approvers: lists["approvers"]!,
@@ -176,6 +199,7 @@ export function validateConfig(doc: unknown): ParseResult<SpecGateConfig> {
     signing_keys: lists["signing_keys"]!,
     review_enforcement: reviewEnforcement,
     approval,
+    specs_root: specsRoot,
   });
 }
 

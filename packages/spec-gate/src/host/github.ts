@@ -20,8 +20,8 @@ import { isLogin } from "../approve/logins.js";
 import { standingApprovals } from "../approve/reviews.js";
 import {
   REF_UPDATE_KINDS,
-  REVIEW_PATHS,
   REVIEW_STATES,
+  reviewPathsOfOption,
   type CiRunStatus,
   type Enforcement,
   type HostAdapter,
@@ -60,6 +60,14 @@ export interface GitHubHostOptions {
    * `http:` is accepted for a loopback host only.
    */
   apiUrl?: string;
+  /**
+   * The spec root of the repository (`specs_root` in the settings of the
+   * default branch) whose review enforcement `reviewEnforcement` may be asked
+   * about, besides `.spec-gate/`. Default `specs`. The adapter reads no
+   * settings itself: whoever builds it says which root the check will ask
+   * about, and a path outside that pair is refused.
+   */
+  specsRoot?: string;
   /** A replacement for the global `fetch`. A seam for tests only. */
   fetch?: typeof globalThis.fetch;
 }
@@ -321,6 +329,7 @@ function connect(options: GitHubHostOptions): Connection {
     throw new Error("github: apiUrl must be a URL");
   }
   const api = apiRootOf(apiUrl ?? GITHUB_API_URL);
+  const reviewPaths = reviewPathsOfOption(options.specsRoot);
   const send = options.fetch ?? globalThis.fetch;
   if (typeof send !== "function") {
     throw new Error("github: no fetch is available");
@@ -827,7 +836,7 @@ function connect(options: GitHubHostOptions): Connection {
     },
 
     async reviewEnforcement(path: ReviewPath): Promise<Enforcement> {
-      if (!(REVIEW_PATHS as readonly unknown[]).includes(path)) {
+      if (!reviewPaths.includes(path)) {
         throw new Error("github: reviewEnforcement was asked for another path");
       }
       // Rulesets and branch protection hold for the whole branch, so the

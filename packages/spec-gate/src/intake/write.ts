@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { DEFAULT_SPECS_ROOT } from "../formats/specs-root.js";
 import { errnoCode, IntakeError } from "./errors.js";
 
 export interface SourceFiles {
@@ -9,7 +10,7 @@ export interface SourceFiles {
   /** The serialised `meta.json`. */
   meta: string;
   /**
-   * Files written into `specs/<id>/` beside `source/` (a carry-over); none
+   * Files written into `<root>/<id>/` beside `source/` (a carry-over); none
    * may exist yet.
    */
   carried?: readonly { name: string; data: Buffer }[];
@@ -19,6 +20,12 @@ export interface SourceFiles {
 export interface WriteHooks {
   // eslint-disable-next-line no-unused-vars
   beforeWrite?: (file: string) => void;
+}
+
+/** What `writeSource` takes beside the files: the test seam and the spec root. */
+export interface WriteOptions extends WriteHooks {
+  /** The valid spec root the spec directory is created under. Default `specs`. */
+  root?: string;
 }
 
 function writeFailed(what: string, err: unknown): IntakeError {
@@ -76,34 +83,43 @@ function isSymlink(dir: string): boolean {
 }
 
 /**
- * Creates `<repoDir>/specs/<id>/source/` and writes its files. A `specs` or
- * `specs/<id>` that already exists as a symlink (to anywhere) is refused as
- * `source-not-in-repo` before anything is created, so nothing can be written
- * outside the repository through it. The parent directories are created
- * first; `source/` itself is created without `recursive`, so an existing one
- * (also one that appeared since an earlier check, or a dangling symlink) is
- * `source-exists` and never touched. `ticket.md` is written first and
- * `meta.json` last, each through a temporary name and a rename. Carried
- * files go into `specs/<id>/` after `source/` is created and before
- * `ticket.md`, each through a temporary name and a link, so an existing file
- * is never replaced. If anything fails, everything this call created is
- * removed again.
+ * Creates `<repoDir>/<root>/<id>/source/` and writes its files. `root` is a
+ * valid spec root (`specs`, or a path of several segments such as
+ * `docs/specs`). A directory of the root or `<root>/<id>` that already
+ * exists as a symlink (to anywhere) is refused as `source-not-in-repo`
+ * before anything is created, so nothing can be written outside the
+ * repository through it. The parent directories are created first; `source/`
+ * itself is created without `recursive`, so an existing one (also one that
+ * appeared since an earlier check, or a dangling symlink) is `source-exists`
+ * and never touched. `ticket.md` is written first and `meta.json` last, each
+ * through a temporary name and a rename. Carried files go into
+ * `<root>/<id>/` after `source/` is created and before `ticket.md`, each
+ * through a temporary name and a link, so an existing file is never
+ * replaced. If anything fails, everything this call created is removed
+ * again.
  */
 export function writeSource(
   repoDir: string,
   id: string,
   shown: string,
   files: SourceFiles,
-  hooks: WriteHooks = {},
+  options: WriteOptions = {},
 ): void {
-  const specsDir = path.join(repoDir, "specs");
+  const root = options.root ?? DEFAULT_SPECS_ROOT;
+  const hooks: WriteHooks = options;
+  // Every directory of the root, from the top: `docs`, `docs/specs`.
+  const rootParts = root.split("/");
+  const rootDirs = rootParts.map((_, i) => rootParts.slice(0, i + 1).join("/"));
+  const specsDir = path.join(repoDir, root);
   const idDir = path.join(specsDir, id);
   const sourceDir = path.join(idDir, "source");
-  const symlinked = isSymlink(specsDir)
-    ? "specs"
-    : isSymlink(idDir)
-      ? path.posix.join("specs", id)
-      : null;
+  const linked = rootDirs.find((dir) => isSymlink(path.join(repoDir, dir)));
+  const symlinked =
+    linked !== undefined
+      ? linked
+      : isSymlink(idDir)
+        ? path.posix.join(root, id)
+        : null;
   if (symlinked !== null) {
     throw new IntakeError(
       "source-not-in-repo",
@@ -126,11 +142,11 @@ export function writeSource(
     }
   };
   try {
-    makeParent(specsDir);
+    for (const dir of rootDirs) makeParent(path.join(repoDir, dir));
     makeParent(idDir);
   } catch (err) {
     cleanup();
-    throw writeFailed(path.posix.join("specs", id), err);
+    throw writeFailed(path.posix.join(root, id), err);
   }
   try {
     fs.mkdirSync(sourceDir);
@@ -148,7 +164,7 @@ export function writeSource(
   const before = (file: string): void => hooks.beforeWrite?.(file);
   try {
     for (const file of files.carried ?? []) {
-      before(path.posix.join("specs", id, file.name));
+      before(path.posix.join(root, id, file.name));
       writeExclusive(idDir, file.name, file.data);
       carriedWritten.push(path.join(idDir, file.name));
     }
@@ -163,7 +179,7 @@ export function writeSource(
     fs.rmSync(sourceDir, { recursive: true, force: true });
     cleanup();
     throw writeFailed(
-      files.carried === undefined ? shown : path.posix.join("specs", id),
+      files.carried === undefined ? shown : path.posix.join(root, id),
       err,
     );
   }

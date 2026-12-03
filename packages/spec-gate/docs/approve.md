@@ -53,7 +53,7 @@ tree.
 | Field | Meaning |
 |---|---|
 | `repo` | the trusted checkout root, as `--repo` of the lint: never discovered from the spec directory |
-| `specDir` | the spec directory, `specs/<name>` inside `repo` |
+| `specDir` | the spec directory, `<root>/<name>` inside `repo`, with `<root>` the spec root of the settings at the tip of the default branch (`specs` unless `specs_root` says otherwise; see [formats.md](formats.md), "config.yaml") |
 | `defaultRef` | the full name of the ref that holds the default branch in `repo` (for example `refs/remotes/origin/main`), as `--default-ref` of the lint; required |
 | `base` | the full id of the pull request base commit; optional. It is only compared with the base the host reports, and no condition measures from it |
 | `merged` | `true` for the check after the merge (see "After the merge"); optional. Left out or `false`, an open pull request is judged. Any other value is refused |
@@ -86,7 +86,9 @@ type ApproveResult =
 A refusal means the check could not start: `specDir` is not a directory or is
 a link, a git input does not resolve (the lint's own messages), `defaultRef`
 is missing, `merged` is neither `true` nor `false`, or the spec directory is
-not `specs/<name>`. The host is not asked
+not `<root>/<name>`, one level below the spec root. The root is read at the
+tip of the default branch (`defaultRef`), never at the head, so a pull request
+that changes `specs_root` cannot move where its own spec is judged. The host is not asked
 anything then. A refusal is never an approval.
 
 A report is not an approval either: it says `approved: true` or
@@ -138,7 +140,7 @@ request, and each list of codes names the codes of both modes.
 | 3 | `digest-unchanged` | the digest of the spec at the head equals the digest at the commit of every approving review considered |
 | 4 | `proposed-and-clean` | the spec is `proposed` at the head, the spec directory of the work tree is the one the head holds, and the final lint has no error |
 | 5 | `agent-identities-separate` | `agent_identities` is not empty and shares no account with `approvers` |
-| 6 | `review-enforced` | the host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/` |
+| 6 | `review-enforced` | the host enforces a review for the spec root (default `specs/`) and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/` |
 | 7 | `config-untouched` | no file under `.spec-gate/` differs between the merge base of the head with the default branch and the head |
 | 8 | `repo-check-clean` | the repository check has no finding between the merge base of the head with the default branch and the head: no protected spec disappears, changes its id, goes back to `draft` or loses its log |
 
@@ -366,7 +368,7 @@ Codes: `config-invalid`, `approval-not-verifiable`.
 
 ### 6. The host enforces the review
 
-The adapter reports, for `specs/` and for `.spec-gate/`, one of `enforced`,
+The adapter reports, for the spec root (`specs/`, or `<root>/` when `specs_root` is set; the root is read at the tip of the default branch) and for `.spec-gate/`, one of `enforced`,
 `not-enforced` and `unknown`. What the condition makes of the answers depends
 on `review_enforcement` in `.spec-gate/config.yaml` at the tip of the default
 branch (see [formats.md](formats.md), "config.yaml"):
@@ -459,10 +461,11 @@ removes its `bindings.log` is not approved.
 - The work tree is not asked. A spec the head deletes stays deleted when the
   file is restored in the work tree without a commit, and a spec the head
   holds is not a finding when the work tree lacks it.
-- The whole tree is walked, not only `specs/`: a protected `spec.md` anywhere
-  counts, as for `repo-check`. The one finding that looks at `specs/` alone is
-  `log-missing`: a proposed spec the head adds or changes under
-  `specs/<name>/` without a regular `bindings.log` beside it (see lint.md).
+- The whole tree is walked, not only the spec root: a protected `spec.md`
+  anywhere counts, as for `repo-check`. The findings that look at the spec root
+  (default `specs/`) alone are `log-missing`: a proposed spec the head adds or
+  changes under
+  `<root>/<name>/` without a regular `bindings.log` beside it (see lint.md).
 - The walk starts at the measuring base, not at the tip of the default
   branch: a spec merged there after the pull request forked, which the head
   has not merged, is not counted as removed.
@@ -514,7 +517,7 @@ all of them:
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
 | 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
 | 5 | `agent_identities` is not empty and shares no account with `approvers`. |
-| 6 | The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`. |
+| 6 | The host enforces a review for the spec root (default `specs/`) and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`. |
 | 7 | No path under `.spec-gate/` differs over a range of the merge. |
 | 8 | The repository check has no finding over a range of the merge. |
 
@@ -1095,7 +1098,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `format` | `spec-gate-approve/1` |
 | `mode` | `open`, or `merged` for the check after the merge |
 | `spec` | the frontmatter `id` at the commit that was judged (the head; after the merge the tip of the default branch), or `null` |
-| `path` | the spec directory in the repository, `specs/<name>` |
+| `path` | the spec directory in the repository, `<root>/<name>` (`specs/<name>` by default) |
 | `approved` | true only when every condition holds and the settings of the default branch do not say `approval: none`; with `none` always `false` (see "Approval switched off") |
 | `approve_reported` | true when an approving review stands on the head (condition 1 holds) and condition 5 is `approval-not-verifiable` or condition 6 is `approval-not-enforced`: an approve was seen, an approval is not claimed. Never true together with `approved` |
 | `head` | `HEAD` of the checkout: in the open mode the commit that was judged. After the merge that commit is `default_commit`, and condition 4 holds only when `head` equals it |
@@ -1274,7 +1277,7 @@ would have found.
 It cannot say that a person approved. The host condition for a real approval
 is outside this package: the agent works under an identity of its own that
 has no right to approve (a bot account), and the host enforces the review for
-`specs/` and `.spec-gate/`. An agent that holds the token of an identity on
+the spec root (default `specs/`) and `.spec-gate/`. An agent that holds the token of an identity on
 the approver list is not detected.
 
 ## What a host adapter must guarantee
@@ -1366,6 +1369,7 @@ const host = createGitHubHost({
 | `pullRequest` | the number of the pull request, a positive integer |
 | `token` | a token that may read the repository: printable ASCII without a space |
 | `apiUrl` | the API root, `https://api.github.com` when left out. It must be `https:`; `http:` is accepted only for the loopback hosts `127.0.0.1`, `[::1]` and `localhost`. It carries no credentials, query or fragment. A value that is not a text, `null` included, is refused and not read as left out |
+| `specsRoot` | the spec root the review is asked about, `specs` when left out: a valid `specs_root` (see [formats.md](formats.md), "config.yaml"). `reviewEnforcement(path)` answers for `<specsRoot>/` and `.spec-gate/` only; `approve-check` sets it from the settings at the tip of the default branch |
 | `fetch` | a replacement for the global `fetch`: a seam for tests |
 
 An option that does not fit is refused when the adapter is made, before
@@ -1554,7 +1558,8 @@ a list (a role, a team, an app, not only an administrator) can merge without
 the review while the adapter reports `enforced`.
 
 Rulesets and branch protections hold for a branch, not for a path, so the
-answer is the same for `specs/` and `.spec-gate/`.
+answer is the same for `specs/` and `.spec-gate/` (for `<root>/` and
+`.spec-gate/` when the adapter is made with `specsRoot`).
 
 `readBranchReviewEnforcement` in `src/host/github.ts` reads the same two
 sources by the same table for a branch the caller names, without a pull

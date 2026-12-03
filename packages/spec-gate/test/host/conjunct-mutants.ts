@@ -1457,12 +1457,12 @@ const enforcement: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-ENF-11",
-    match: "!(REVIEW_PATHS as readonly unknown[]).includes(path)",
-    with: "(!(REVIEW_PATHS as readonly unknown[]).includes(path) && false)",
+    match: "!reviewPaths.includes(path)",
+    with: "(!reviewPaths.includes(path) && false)",
   },
   {
     id: "C-ENF-12",
-    match: "!(REVIEW_PATHS as readonly unknown[]).includes(path)",
+    match: "!reviewPaths.includes(path)",
     with: 'path !== "specs/"',
     untyped: true,
   },
