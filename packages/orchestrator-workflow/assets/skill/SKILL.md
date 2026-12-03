@@ -80,8 +80,9 @@ role definitions where available rather than improvising prompts.
    set before authorizing commands,
    preserving independent task dependencies; collect
    required result artifacts. Before each spawn, check the briefing with
-   `orchestrator-workflow validate-briefing <file>` (a structural check
-   only). Read
+   `orchestrator-workflow validate-briefing <file>`: fix every finding
+   before the spawn, and a passing check authorizes nothing (it is
+   structural only). Read
    [evidence and probes](references/evidence-and-probes.md).
 5. **Review and decide.** Read the detailed workflow and review/recovery
    references. Review every change with delegation scaled to risk

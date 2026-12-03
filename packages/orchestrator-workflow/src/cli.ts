@@ -1815,6 +1815,7 @@ const validateBriefingCommand = program
     const {
       BriefingRulesError,
       STRUCTURAL_ONLY_NOTE,
+      escapeControlChars,
       loadBriefingRules,
       validateBriefing,
     } = await import("./briefing.js");
@@ -1845,7 +1846,7 @@ const validateBriefingCommand = program
           }),
         );
       } else {
-        console.error(plain);
+        console.error(escapeControlChars(plain));
         console.error(STRUCTURAL_ONLY_NOTE);
       }
       process.exitCode = 2;
@@ -1902,7 +1903,7 @@ const validateBriefingCommand = program
     }
 
     for (const warning of result.warnings) {
-      console.error(`warning: ${warning}`);
+      console.error(`warning: ${escapeControlChars(warning)}`);
     }
     if (result.valid) {
       console.log("Structurally valid briefing.");
@@ -1913,8 +1914,10 @@ const validateBriefingCommand = program
         }):`,
       );
       for (const diagnostic of result.diagnostics) {
+        // Every part is escaped: a key or a rule message could otherwise carry
+        // a newline and forge a verdict line.
         console.log(
-          `  ${diagnostic.path}: expected ${diagnostic.expected}, got ${diagnostic.got}`,
+          `  ${escapeControlChars(diagnostic.path)}: expected ${escapeControlChars(diagnostic.expected)}, got ${escapeControlChars(diagnostic.got)}`,
         );
       }
     }

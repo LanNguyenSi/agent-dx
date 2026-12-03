@@ -40,8 +40,10 @@ and a passing check authorizes no spawn.
 - **A narrow round's constraint lines.** A briefing whose `constraints` carry
   an entry starting with `round: narrow` is checked for all five line forms of
   the Narrow rounds section of `assets/skill/references/review-and-recovery.md`,
-  each a `constraints` entry that starts with the prefix (case-insensitive;
-  an optional leading `- ` is ignored):
+  each a `constraints` entry that starts with the prefix. The match is
+  case-insensitive, ignores list markers (`-`, `*`, `+`, `1.`) and wrapping
+  backticks or quotes, and accepts `round kind: narrow` and a quoted `"narrow"`
+  for the round line:
 
   | Prefix | Content after it |
   |---|---|
@@ -51,17 +53,42 @@ and a passing check authorizes no spawn.
   | `replay scope:` | the replay scope |
   | `may leave out:` | the checks the round may leave out |
 
-  A missing or empty line is a finding, except `replay scope:`: without it the
-  implementer replays every earlier probe, which is the section's own default
-  and not an error, so it is a warning that says so. A `may leave out:` line
-  that names a duty the section lists as never droppable (the mutation probe
-  per fixed finding, `class_closure`, the tests the round touched, the bundle
-  check, the hygiene checks, the reviewer's `review_method` duties, the
-  reviewer's probe replay in run mode `single`) is reported; the match is on
-  the duty's name, so word that line without the duty names. A briefing
-  without a `round: narrow` entry is never asked for these lines; if one of its
-  constraints mentions `narrow` anyway, a warning says the lines were not
-  checked.
+  A missing or empty line is a finding, and so is an empty `replay scope:`
+  line. A missing `replay scope:` line is a warning that says so: without it
+  the implementer replays every earlier probe, which is the section's own
+  default and not an error. If a line form occurs twice, the first one with
+  content counts.
+  An entry that starts with `round` and mentions `narrow` but is not in the
+  round form (a fullwidth colon, `round = narrow`, a stray word before the
+  colon) is a finding, since the author meant a narrow round and no line check
+  would otherwise run. The prefix is matched as ASCII text: a lookalike
+  letter (a Cyrillic `o` in `round`, say) makes an entry a plain constraint,
+  and the check can only warn that it mentions `narrow`.
+- **The leave-out line, in every briefing.** Every `may leave out:` entry is
+  scanned, whether the briefing is a narrow round or not. In a briefing that
+  is not a narrow round, a `may leave out:` line with content is a finding. A
+  line is reported when it names a duty the section lists as never droppable
+  (the mutation probe per fixed finding, `class_closure`, the tests the round
+  touched, the bundle check, the hygiene checks, the reviewer's `review_method`
+  duties, the reviewer's probe replay in run mode `single`), with words joined
+  by spaces, `_` or `-`, and when it uses blanket wording (`all checks`,
+  `every check`, `everything`) instead of naming what is left out. The
+  patterns are a denylist of names: they say nothing about a line they do not
+  flag, and a line that says a duty is kept is flagged too. Word the line
+  without the duty names.
+- **Constraint lines are YAML strings, so quote them.** A bare
+  `- round: narrow F1` is a one-key mapping, not a line. When a `constraints`
+  element is a one-key mapping whose key is a line-form label, the finding says
+  to quote the line. A narrow briefing, with each line quoted:
+
+  ```yaml
+  constraints:
+    - "round: narrow; findings: F1, F2"
+    - "time budget: 25 minutes"
+    - "mandatory probes: one per fixed finding and one per changed branch"
+    - "replay scope: replay a probe only when the delta touches its files"
+    - "may leave out: the full test suite (run by: CI)"
+  ```
 
 ## Local rules
 
@@ -109,7 +136,10 @@ The kit ships no rules file and installs none.
 ## Output and exit codes
 
 Text output prints one line per finding (`path: expected ..., got ...`),
-warnings on stderr, and the structural-only note. `--format json` prints one
+warnings on stderr, and the structural-only note. Control characters, line
+breaks and escape sequences in a field name, a rule message or a value are
+printed as escapes (`\n`, `\u001b`), so no input can forge a verdict line;
+`--format json` escapes them as JSON does. `--format json` prints one
 object: `valid`, `role` (left out when the briefing names no known role),
 `narrow`, `diagnostics` (each `path`, `expected`, `got`), `warnings` and
 `note`.

@@ -122,28 +122,36 @@ export interface NeverDroppableDuty {
   pattern: RegExp;
 }
 
+/**
+ * The patterns are a denylist of names: they join words with any run of
+ * whitespace, `_` or `-`, and cover the word orders the section's own
+ * wording and common rephrasings use. A line they do not flag is not thereby
+ * known to leave out nothing that is never droppable.
+ */
 export const NEVER_DROPPABLE_DUTIES: readonly NeverDroppableDuty[] = [
   {
     duty: "the mutation probe per fixed finding",
-    pattern: /mutation probe|probe per fixed finding/i,
+    pattern:
+      /mutation[\s_-]+probe|probe[\s_-]+per[\s_-]+(?:fixed[\s_-]+)?finding/i,
   },
-  { duty: "`class_closure`", pattern: /class[_ ]closure/i },
+  { duty: "`class_closure`", pattern: /class[\s_-]+closure/i },
   {
     duty: "the tests the round touched",
-    pattern: /tests? (?:the round|it|they|we) touched|touched tests?/i,
+    pattern:
+      /touched[\s_-]+tests?|tests?[\s_-]+(?:(?:that|which)[\s_-]+)?(?:(?:the|this)[\s_-]+round[\s_-]+|it[\s_-]+|they[\s_-]+|we[\s_-]+)?touched/i,
   },
-  { duty: "the bundle check", pattern: /bundle check|okf/i },
+  { duty: "the bundle check", pattern: /bundle[\s_-]+check|okf/i },
   {
     duty: "the hygiene checks this kit requires before a commit and before handback",
     pattern: /hygiene/i,
   },
   {
     duty: "the reviewer's `review_method` duties",
-    pattern: /review[_ ]method/i,
+    pattern: /review[\s_-]+method/i,
   },
   {
     duty: "the reviewer's probe replay in run mode `single`",
-    pattern: /probe replay|replay in run mode/i,
+    pattern: /probe[\s_-]+replay|replay[^.;]*\brun[\s_-]+mode/i,
   },
 ];
 
@@ -183,6 +191,20 @@ export interface BriefingRule {
 
 /** A rules file that is missing, unreadable, or malformed. */
 export class BriefingRulesError extends Error {}
+
+/**
+ * Makes text safe to print on one line: every control character, line or
+ * paragraph separator and DEL becomes a visible escape, so a briefing key or
+ * a rule message cannot start a line of its own or send a terminal escape.
+ */
+export function escapeControlChars(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) => {
+    if (char === "\n") return "\\n";
+    if (char === "\r") return "\\r";
+    if (char === "\t") return "\\t";
+    return `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  });
+}
 
 function describeValue(value: unknown): string {
   if (value === undefined) return "missing";
@@ -233,7 +255,7 @@ function checkStringList(
   key: string,
   path: string,
   diagnostics: Diagnostic[],
-  options: { nonEmpty?: boolean } = {},
+  options: { nonEmpty?: boolean; lineForms?: boolean } = {},
 ): void {
   const value = record[key];
   const expected = options.nonEmpty
@@ -254,11 +276,27 @@ function checkStringList(
     if (typeof element !== "string" || element.trim().length === 0) {
       diagnostics.push({
         path: `${path}[${index}]`,
-        expected: "non-empty string",
+        expected: options.lineForms
+          ? isLineFormMapping(element)
+            ? 'non-empty string (quote the whole line: an unquoted `label: text` is read as a mapping, so write "label: text")'
+            : "non-empty string"
+          : "non-empty string",
         got: describeValue(element),
       });
     }
   });
+}
+
+/** A one-key mapping whose key is the label of a narrow line form. */
+function isLineFormMapping(element: unknown): boolean {
+  if (!isPlainRecord(element)) return false;
+  const keys = Object.keys(element);
+  if (keys.length !== 1) return false;
+  const key = keys[0].trim().toLowerCase().replace(/\s+/g, " ");
+  return NARROW_LINE_FORMS.some(
+    (form) =>
+      form.label === key || (form.id === "round" && key === "round kind"),
+  );
 }
 
 function checkMapping(
@@ -361,12 +399,38 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The regex that recognises one line form at the start of a constraint entry. */
+/**
+ * Strips what can wrap a constraint line without changing its meaning: list
+ * markers (`-`, `*`, `+`, `1.`, `1)`) and leading backticks or quotes. The
+ * remainder keeps any closing quote, which then belongs to the line's content.
+ */
+export function stripLineWrappers(entry: string): string {
+  let text = entry;
+  for (;;) {
+    const trimmed = text.trimStart();
+    const marker = /^(?:[-*+]|\d+[.)])\s+/.exec(trimmed);
+    if (marker !== null) {
+      text = trimmed.slice(marker[0].length);
+    } else if (/^[`"']/.test(trimmed)) {
+      text = trimmed.slice(1);
+    } else {
+      return trimmed;
+    }
+  }
+}
+
+/** The regex that recognises one line form at the start of a stripped entry. */
 function lineFormPattern(form: NarrowLineForm): RegExp {
-  const label = form.label.split(" ").map(escapeRegExp).join("\\s+");
+  const words = form.label.split(" ").map(escapeRegExp);
+  // The round line may also be written `round kind: narrow`, and its value
+  // may be quoted.
+  const label =
+    form.id === "round"
+      ? `${words.join("\\s+")}(?:\\s+kind)?`
+      : words.join("\\s+");
   const value =
-    form.value === undefined ? "" : `\\s*${escapeRegExp(form.value)}\\b`;
-  return new RegExp(`^\\s*(?:-\\s+)?${label}\\s*:${value}`, "i");
+    form.value === undefined ? "" : `\\s*[\`"']?${escapeRegExp(form.value)}\\b`;
+  return new RegExp(`^${label}\\s*:${value}`, "i");
 }
 
 interface FoundLine {
@@ -375,18 +439,39 @@ interface FoundLine {
   rest: string;
 }
 
+function findLines(
+  constraints: readonly string[],
+  form: NarrowLineForm,
+): FoundLine[] {
+  const pattern = lineFormPattern(form);
+  const found: FoundLine[] = [];
+  constraints.forEach((entry, index) => {
+    const stripped = stripLineWrappers(entry);
+    const match = pattern.exec(stripped);
+    if (match !== null) {
+      found.push({ index, rest: stripped.slice(match[0].length) });
+    }
+  });
+  return found;
+}
+
 function findLine(
   constraints: readonly string[],
   form: NarrowLineForm,
 ): FoundLine | undefined {
-  const pattern = lineFormPattern(form);
-  for (let index = 0; index < constraints.length; index += 1) {
-    const match = pattern.exec(constraints[index]);
-    if (match !== null) {
-      return { index, rest: constraints[index].slice(match[0].length) };
-    }
-  }
-  return undefined;
+  return findLines(constraints, form)[0];
+}
+
+/**
+ * The line that counts for a form: the first with content, else the first.
+ * A second entry of the same form therefore never hides a filled-in one.
+ */
+function findStatedLine(
+  constraints: readonly string[],
+  form: NarrowLineForm,
+): FoundLine | undefined {
+  const lines = findLines(constraints, form);
+  return lines.find((line) => line.rest.trim().length > 0) ?? lines[0];
 }
 
 function formById(id: NarrowLineForm["id"]): NarrowLineForm {
@@ -406,6 +491,71 @@ export function declaresNarrowRound(constraints: readonly string[]): boolean {
   return findLine(constraints, formById("round")) !== undefined;
 }
 
+const NARROW_WORD = /\bnarrow\b/i;
+
+/**
+ * Entries that start with `round` and mention `narrow` but are not in the
+ * round line form (a fullwidth colon, `round = narrow`, a stray word). Each
+ * is a finding: the author meant a narrow round and no check would run.
+ */
+function malformedRoundEntries(constraints: readonly string[]): number[] {
+  const pattern = lineFormPattern(formById("round"));
+  const indexes: number[] = [];
+  constraints.forEach((entry, index) => {
+    const stripped = stripLineWrappers(entry);
+    if (
+      /^round\b/i.test(stripped) &&
+      NARROW_WORD.test(stripped) &&
+      !pattern.test(stripped)
+    ) {
+      indexes.push(index);
+    }
+  });
+  return indexes;
+}
+
+/**
+ * Blanket wording in a leave-out line: it leaves out checks without naming
+ * them, so it can leave out a never-droppable duty.
+ */
+export const BLANKET_LEAVE_OUT =
+  /\b(?:all|every|any)[\s_-]+(?:of[\s_-]+)?(?:the[\s_-]+)?(?:other[\s_-]+)?checks?\b|\beverything\b/i;
+
+function checkLeaveOutLines(
+  constraints: readonly string[],
+  narrow: boolean,
+  diagnostics: Diagnostic[],
+): void {
+  const form = formById("leave-out");
+  for (const line of findLines(constraints, form)) {
+    const path = `constraints[${line.index}]`;
+    if (!narrow && line.rest.trim().length > 0) {
+      diagnostics.push({
+        path,
+        expected: `no "${form.prefix}" line unless a "${formById("round").prefix}" line is present`,
+        got: "present on a briefing that is not a narrow round",
+      });
+    }
+    for (const entry of NEVER_DROPPABLE_DUTIES) {
+      if (entry.pattern.test(line.rest)) {
+        diagnostics.push({
+          path,
+          expected: `a leave-out list that does not name ${entry.duty}, which is never droppable`,
+          got: "names it",
+        });
+      }
+    }
+    if (BLANKET_LEAVE_OUT.test(line.rest)) {
+      diagnostics.push({
+        path,
+        expected:
+          "a leave-out list that names each check it leaves out, not a blanket",
+        got: "blanket wording",
+      });
+    }
+  }
+}
+
 function checkNarrowLines(
   constraints: readonly string[],
   diagnostics: Diagnostic[],
@@ -421,12 +571,12 @@ function checkNarrowLines(
   }
   for (const form of NARROW_LINE_FORMS) {
     if (form.id === "round") continue;
-    const line = findLine(constraints, form);
+    const line = findStatedLine(constraints, form);
     const empty = line !== undefined && line.rest.trim().length === 0;
     if (line !== undefined && !empty) continue;
-    if (form.id === "replay-scope") {
+    if (form.id === "replay-scope" && line === undefined) {
       warnings.push(
-        `narrow briefing has ${empty ? "an empty" : "no"} "${form.prefix}" line: the implementer replays every earlier probe`,
+        `narrow briefing has no "${form.prefix}" line: the implementer replays every earlier probe`,
       );
       continue;
     }
@@ -435,18 +585,6 @@ function checkNarrowLines(
       expected: `a line starting with "${form.prefix}" that states its content`,
       got: line === undefined ? "missing" : "empty",
     });
-  }
-  const leaveOut = findLine(constraints, formById("leave-out"));
-  if (leaveOut !== undefined) {
-    for (const entry of NEVER_DROPPABLE_DUTIES) {
-      if (entry.pattern.test(leaveOut.rest)) {
-        diagnostics.push({
-          path: `constraints[${leaveOut.index}]`,
-          expected: `a leave-out list that does not name ${entry.duty}, which is never droppable`,
-          got: "names it",
-        });
-      }
-    }
   }
 }
 
@@ -465,7 +603,7 @@ function resolveField(
 }
 
 function isNonEmptyValue(value: unknown): boolean {
-  if (value === undefined || value === null) return false;
+  if (value == null) return false;
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) return value.length > 0;
   if (isPlainRecord(value)) return Object.keys(value).length > 0;
@@ -565,7 +703,9 @@ export function validateBriefing(
     },
   );
   checkContext(parsed, diagnostics);
-  checkStringList(parsed, "constraints", "constraints", diagnostics);
+  checkStringList(parsed, "constraints", "constraints", diagnostics, {
+    lineForms: true,
+  });
   checkStringList(parsed, "allowed_changes", "allowed_changes", diagnostics);
   checkStringList(
     parsed,
@@ -603,13 +743,26 @@ export function validateBriefing(
 
   const constraints = constraintStrings(parsed);
   const narrow = declaresNarrowRound(constraints);
+  const malformed = malformedRoundEntries(constraints);
+  for (const index of malformed) {
+    diagnostics.push({
+      path: `constraints[${index}]`,
+      expected: `a line starting with "${formById("round").prefix}" (ASCII colon, then the word narrow)`,
+      got: "starts with round and mentions narrow but is not in that form",
+    });
+  }
   if (narrow) {
     checkNarrowLines(constraints, diagnostics, warnings);
-  } else if (constraints.some((entry) => /\bnarrow\b/i.test(entry))) {
+  } else if (
+    constraints.some(
+      (entry, index) => !malformed.includes(index) && NARROW_WORD.test(entry),
+    )
+  ) {
     warnings.push(
       `a constraint mentions "narrow" but none starts with "${formById("round").prefix}": the narrow-round lines were not checked`,
     );
   }
+  checkLeaveOutLines(constraints, narrow, diagnostics);
 
   if (role !== undefined) {
     applyRules(parsed, role, narrow, rules, diagnostics);
