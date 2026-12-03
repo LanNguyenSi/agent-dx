@@ -8,7 +8,8 @@
  * `bindings.yaml` of the spec directory, compared as parsed bindings; at
  * the propose commit the spec was a draft without a log, and every bind
  * entry keeps to the rule of its row's kind. The spec directory must be
- * `specs/<name>`, one level below the top-level `specs/`: with that, the
+ * `<root>/<name>`, one level below the spec root (`specs`, or the
+ * `specs_root` of the config at the reference commit): with that, the
  * diff base is searched there by the spec's id, not only its path. Every log
  * merged there for this spec must be extended by the log at HEAD (an entry
  * that was merged is never rewritten, even with a recomputed chain, nor
@@ -40,12 +41,11 @@ import {
   type Bindings,
   type BindingsLog,
   type TestPlanKind,
+  isSpecLayoutPath,
 } from "../../formats/index.js";
 import { bindStatusProblem } from "../../state/bind.js";
 import {
-  SPECS_DIR,
   decodeUtf8,
-  isSpecLayoutPath,
   readBlobBytes,
   regularBlobBytes,
   repoPathOf,
@@ -55,6 +55,7 @@ import {
 import { readSpecFile } from "../files.js";
 import { LintGitError, isAncestor, isCommit } from "../git/index.js";
 import { checkIgnore, describeIgnore } from "../git/exec.js";
+import { specsRootAt } from "../git/config.js";
 import { valueOf } from "../inputs.js";
 import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
 
@@ -74,7 +75,7 @@ function at(code: string, message: string, line?: number): RuleFinding {
 
 /** A spec directory at the diff base that carries the same spec id. */
 export interface Kin {
-  /** Its repository path, `specs/<name>`. */
+  /** Its repository path, `<root>/<name>`. */
   path: string;
   /** Its frontmatter status at the diff base. */
   status: string;
@@ -107,7 +108,7 @@ function statusAt(
  * the current path included when it holds one: the log of a spec is found by
  * the spec's identity, so a directory that was renamed (or copied) after its
  * log was merged does not start a fresh history. The search is the layout,
- * the directories directly inside `specs/`: the rule passes no spec directory
+ * the directories directly inside the spec root `root`: the rule passes no spec directory
  * anywhere else, so no merged log can live anywhere else. Only a regular
  * `spec.md` that parses counts.
  */
@@ -115,9 +116,10 @@ export function kinAtDiffBase(
   repo: string,
   diffBase: string,
   id: string,
+  root: string,
 ): Kin[] {
   const kin: Kin[] = [];
-  for (const dir of specDirsAt(repo, diffBase)) {
+  for (const dir of specDirsAt(repo, diffBase, root)) {
     const at = statusOf(
       regularBlobBytes(repo, diffBase, repoPathOf(dir, SPEC)),
     );
@@ -141,13 +143,14 @@ interface History {
 /** What the diff base says about this spec: moved directories and merged logs. */
 function checkHistory(
   git: GitInputs,
+  root: string,
   specPath: string,
   id: string,
   headLog: string | null,
 ): History {
   const found: RuleFinding[] = [];
   let merged: Buffer | null = null;
-  for (const kin of kinAtDiffBase(git.repo, git.diffBase, id)) {
+  for (const kin of kinAtDiffBase(git.repo, git.diffBase, id, root)) {
     if (kin.path === specPath) merged = kin.log;
     if (
       kin.path !== specPath &&
@@ -197,14 +200,15 @@ export function checkLog(ctx: RuleContext): RuleFinding[] {
   const specDir = ctx.specDir;
   if (git === undefined || specDir === undefined) return found;
   const specPath = specPathIn(git.repo, specDir);
+  const root = specsRootAt(git.repo, git.reference);
   if (
     specPath === null ||
-    !isSpecLayoutPath(specPath) ||
+    !isSpecLayoutPath(specPath, root) ||
     !readSpecFile(specDir, LOG).ok
   ) {
     return found;
   }
-  return [...found, ...logIgnoredFindings(git, specPath)];
+  return [...found, ...logIgnoredFindings(git, root, specPath)];
 }
 
 /**
@@ -213,14 +217,18 @@ export function checkLog(ctx: RuleContext): RuleFinding[] {
  * commit made with `git add` leaves it out and a clone has none. A path the
  * git reads do not accept is refused by `checkIgnore` (`path-invalid`).
  */
-function logIgnoredFindings(git: GitInputs, specPath: string): RuleFinding[] {
+function logIgnoredFindings(
+  git: GitInputs,
+  root: string,
+  specPath: string,
+): RuleFinding[] {
   const logPath = repoPathOf(specPath, LOG);
   const verdict = checkIgnore(git.repo, logPath);
   if (!verdict.ignored) return [];
   return [
     at(
       "log-ignored",
-      `${logPath} is not tracked and git ignores it (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception for it (for example !${SPECS_DIR}/*/${LOG}) or track it with git add -f`,
+      `${logPath} is not tracked and git ignores it (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception for it (for example !${root}/*/${LOG}) or track it with git add -f`,
     ),
   ];
 }
@@ -239,11 +247,12 @@ function checkLogContent(ctx: RuleContext): RuleFinding[] {
       at("spec-not-in-repo", "the spec directory is not inside the repository"),
     ];
   }
-  if (!isSpecLayoutPath(specPath)) {
+  const root = specsRootAt(git.repo, git.reference);
+  if (!isSpecLayoutPath(specPath, root)) {
     return [
       at(
         "spec-off-layout",
-        `the spec directory is not ${SPECS_DIR}/<name>, one level below ${SPECS_DIR}/ at the top level of the repository; a spec is proposed and checked there only`,
+        `the spec directory is not ${root}/<name>, one level below the spec root ${root}/ of the repository; a spec is proposed and checked there only`,
       ),
     ];
   }
@@ -254,6 +263,7 @@ function checkLogContent(ctx: RuleContext): RuleFinding[] {
   }
   const { found: history, merged } = checkHistory(
     git,
+    root,
     specPath,
     id,
     read.ok ? read.text : null,
@@ -598,7 +608,7 @@ export const BINDINGS_LOG_RULES: readonly RuleDef[] = [
     ackable: false,
     needsGit: true,
     summary:
-      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is specs/<name>, one level below the top-level specs/; every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git.",
+      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git.",
     needs: ["spec"],
     uses: ["bindings", "testplan"],
     check: checkBindingsLog,

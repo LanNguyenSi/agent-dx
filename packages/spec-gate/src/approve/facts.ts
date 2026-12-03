@@ -9,7 +9,6 @@ import { COMMIT_RE } from "../formats/validate.js";
 import {
   ENFORCEMENT_STATES,
   REF_UPDATE_KINDS,
-  REVIEW_PATHS,
   REVIEW_STATES,
   type Enforcement,
   type HostAdapter,
@@ -276,7 +275,9 @@ async function ask<T>(
 
 /**
  * Reads every fact the approval check uses, one call after the other in a
- * fixed order. `ciRunStatus` is not called: no condition reads it. The
+ * fixed order: the pull request, the reviews, the enforcement of each of
+ * `reviewPaths` (the spec root and `.spec-gate/`, in that order), the last
+ * settings change. `ciRunStatus` is not called: no condition reads it. The
  * updates of the target branch and the changes of the target of the pull
  * request are asked for once each, last and in that order, and in the merged
  * mode only.
@@ -284,11 +285,12 @@ async function ask<T>(
 export async function readHostFacts(
   host: HostAdapter,
   mode: ApproveMode,
+  reviewPaths: readonly ReviewPath[],
 ): Promise<HostFacts> {
   const pullRequest = await ask(() => host.pullRequest(), pullRequestOf);
   const reviews = await ask(() => host.reviews(), reviewsOf);
   const enforcement = {} as Record<ReviewPath, Fact<Enforcement>>;
-  for (const path of REVIEW_PATHS) {
+  for (const path of reviewPaths) {
     enforcement[path] = await ask(
       () => host.reviewEnforcement(path),
       enforcementOf,

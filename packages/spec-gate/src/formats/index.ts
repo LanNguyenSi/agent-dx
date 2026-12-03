@@ -10,6 +10,7 @@ export * from "./spec.js";
 export * from "./triage.js";
 export * from "./questions.js";
 export * from "./config.js";
+export * from "./specs-root.js";
 export * from "./commands.js";
 export * from "./evidence.js";
 export * from "./refstates.js";

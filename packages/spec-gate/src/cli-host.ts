@@ -45,6 +45,8 @@ export interface HostFlags {
   apiUrl?: string;
   /** `--pr` as a number; absent for a verb that has no pull request. */
   pullRequest?: number;
+  /** The spec root the adapter may be asked about; absent for the default root. */
+  specsRoot?: string;
 }
 
 /** The adapter, or the one line that says why it could not be made. */
@@ -72,6 +74,9 @@ export function buildHost(
         pullRequest: flags.pullRequest ?? NO_PULL_REQUEST,
         token,
         ...(flags.apiUrl !== undefined ? { apiUrl: flags.apiUrl } : {}),
+        ...(flags.specsRoot !== undefined
+          ? { specsRoot: flags.specsRoot }
+          : {}),
       }),
     };
   } catch (err) {

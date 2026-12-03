@@ -56,8 +56,10 @@ to a commit exits 2.
 
 ## intake file
 
-`spec-gate intake file <path> --id <spec-id>` creates `specs/<id>/source/`
-in the target repository from a local file, with `base_commit` and
+`spec-gate intake file <path> --id <spec-id>` creates `<root>/<id>/source/`
+(the spec root: `specs` unless `specs_root` in `.spec-gate/config.yaml` says
+otherwise, read at the fetched commit; see [formats.md](formats.md)) in the
+target repository from a local file, with `base_commit` and
 `commands_ref` set to the head of the remote default branch, or of the branch
 `--branch <name>` names. Its other options
 are `--repo <dir>` (the target repository, default the git toplevel of the
@@ -72,15 +74,24 @@ author recorded on the body section), `--attach <path>` (record a local
 attachment by name, hash, size and type, repeatable; the file is never copied),
 `--no-raw` (do not write `ticket.md` and record `raw: false`) and `--check`
 (compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2
-on an error; it writes nothing and does not fetch). The file
+on an error; it writes nothing and does not fetch, so it has no commit to read
+`specs_root` at: it looks under the default root `specs/` only, and a
+repository with `specs_root` set is not supported by `--check` yet, it fails
+with `meta-missing`). The file
 format is described in [formats.md](formats.md). Each git call
 times out after 15 seconds; `--git-timeout <seconds>` or
 `SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also
-carries the greenfield draft spec `specs/<old-id>/` of the same repository
+carries the greenfield draft spec `<root>/<old-id>/` of the same repository
 over to the new spec ID once the command set it needs has merged: a fresh
 `source/` with the new refs, the translation files copied, and in `spec.md`
 only the `id`, `base_commit` and `commands_ref` lines changed (see
 [formats.md](formats.md#carrying-a-greenfield-spec-over)).
+
+The root is read from the commit the intake fetches, so the intake contacts the
+remote before a refusal that depends on the spec directory (`source-exists`,
+and the checks of a carry-over that read the old spec directory). A refusal
+that does not depend on the root, an attachment that cannot be used or a
+`--carry-from` value that is no spec ID, is made before anything is fetched.
 
 ## source-lines
 
@@ -149,9 +160,12 @@ Only then does it run the final lint with those git inputs (resolved as for
 create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
 lint has findings and 2 on any refusal. The log must be committed with the
 spec: before it writes anything `propose` asks git whether `bindings.log`
-would be ignored (a `.gitignore` or `specs/.gitignore` rule, `.git/info/exclude`
+would be ignored (a `.gitignore` or `<root>/.gitignore` rule, `.git/info/exclude`
 or a global ignore file) and refuses when it would, naming the file, the line
-and the pattern; add an exception such as `!specs/*/bindings.log`.
+and the pattern; add an exception such as `!<root>/*/bindings.log`. The spec
+directory must be `<root>/<name>`, one level below the spec root of the
+settings at the `--default-ref` commit (`specs` unless `specs_root` says
+otherwise).
 
 `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
@@ -168,9 +182,12 @@ checks the whole repository rather than one spec directory: every `spec.md`
 at the diff base (the one merge base of `HEAD` and the `--default-ref`
 commit, resolved as for `lint`) that is not a draft or has a `bindings.log` must still be
 at its path at `HEAD`, parse, keep its id, not go back to `draft` and keep
-its log, and a proposed spec that `HEAD` adds or changes under `specs/<name>/`
+its log, and a proposed spec that `HEAD` adds or changes under `<root>/<name>/`
 has its log beside it in the tree (`log-missing`, the sign of a log an ignore
-rule kept out of the commit). It prints one JSON report line (`spec-gate-repo-check/1`) and exits
+rule kept out of the commit); a `specs_root` that differs between the diff base
+and `HEAD` while a protected spec lies under the old root (in the tree of the
+diff base, of the default-branch tip or of `HEAD`) is `specs-root-moved`
+(the root is set once; moving specs to a new root is not supported). It prints one JSON report line (`spec-gate-repo-check/1`) and exits
 0 without findings, 1 with findings and 2 on a usage error. CI runs it on
 every pull request, not only on spec pull requests; it is described in
 [lint.md](lint.md) ("Repository check"), the code lives in

@@ -9,6 +9,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { specsRootProblem } from "../formats/specs-root.js";
+
+export { isSpecLayoutPath } from "../formats/specs-root.js";
 import { COMMIT_RE } from "../formats/validate.js";
 import { LintGitError, runGit } from "../lint/git/exec.js";
 
@@ -24,20 +27,6 @@ export function isRepoPath(p: string): boolean {
     !p.startsWith("-") &&
     !p.split("/").some((part) => part === "." || part === "..")
   );
-}
-
-/** Where specs live: `specs/<name>/` (see the layout in docs/formats.md). */
-export const SPECS_DIR = "specs";
-
-/**
- * Whether `specPath`, a path as `specPathIn` gives it, is a spec directory of
- * the layout: exactly one level below the top-level `specs/`. The top level,
- * `specs` itself, a directory elsewhere and one deeper inside `specs/` are
- * not.
- */
-export function isSpecLayoutPath(specPath: string): boolean {
-  const parts = specPath.split("/");
-  return parts.length === 2 && parts[0] === SPECS_DIR && parts[1] !== "";
 }
 
 /**
@@ -238,19 +227,27 @@ export function dirEntriesAt(
 }
 
 /**
- * The directories directly inside the top-level `specs/` in the tree of
+ * The directories directly inside the spec root `root` in the tree of
  * `commit`, as repository paths, read from the object database. One level is
  * listed and nothing below it, so the output grows with the number of spec
  * directories, never with what they hold (evidence files, for one). An entry
  * that is not a directory, or whose path the git reads would not accept, is
- * left out; a commit without `specs/` gives none.
+ * left out; a commit without the root gives none. `root` is a valid spec
+ * root (see `specsRootProblem`); anything else is refused.
  */
-export function specDirsAt(repo: string, commit: string): string[] {
+export function specDirsAt(
+  repo: string,
+  commit: string,
+  root: string,
+): string[] {
   if (!COMMIT_RE.test(commit)) {
     throw new LintGitError(
       "not-a-commit",
       "a value is not a full commit id (40 or 64 lower-case hex digits)",
     );
+  }
+  if (specsRootProblem(root) !== null) {
+    throw new LintGitError("path-invalid", "the spec root is not a valid path");
   }
   const run = runGit(repo, [
     "ls-tree",
@@ -259,7 +256,7 @@ export function specDirsAt(repo: string, commit: string): string[] {
     "--end-of-options",
     commit,
     "--",
-    `${SPECS_DIR}/`,
+    `${root}/`,
   ]);
   if (run.status !== 0) {
     throw new LintGitError(

@@ -58,7 +58,9 @@ function collectPath(value: string, previous: string[]): string[] {
 
 const intake = program
   .command("intake")
-  .description("create specs/<id>/source/ from a source");
+  .description(
+    "create <root>/<id>/source/ from a source, <root> being the spec root (default specs/)",
+  );
 
 // Usage errors of this command (a missing --id or <path>, an unknown option)
 // and an unexpected exception in the action exit 2, like every other error:
@@ -69,7 +71,7 @@ const intake = program
 intake
   .command("file <path>")
   .description(
-    "create specs/<id>/source/ in the target repository from a local file",
+    "create <root>/<id>/source/ in the target repository from a local file, <root> being the spec root: specs_root in .spec-gate/config.yaml at the fetched base commit, default specs/",
   )
   .requiredOption("--id <spec-id>", "the spec ID to create")
   .option(
@@ -104,7 +106,7 @@ intake
   .addOption(
     new Option(
       "--carry-from <spec-id>",
-      "carry the greenfield draft spec specs/<spec-id>/ of the same repository over: copies spec.md (new id, base_commit and commands_ref only), testplan.yaml, bindings.yaml, and questions.json and triage.json when present; the file must be the old source",
+      "carry the greenfield draft spec <root>/<spec-id>/ of the same repository over: copies spec.md (new id, base_commit and commands_ref only), testplan.yaml, bindings.yaml, and questions.json and triage.json when present; the file must be the old source",
     ).conflicts("check"),
   )
   .exitOverride((err: CommanderError) => {
@@ -584,7 +586,7 @@ program
   )
   .argument(
     "<spec-dir>",
-    "directory that is specs/<name> with a draft spec.md and a questions.json",
+    "directory whose parent is named specs (the default spec root; a repository with specs_root set is not supported by answer yet), with a draft spec.md and a questions.json",
   )
   .argument("<question-id>", "the QN-<n> question to answer")
   .option("--answer <text>", "the answer text")
@@ -952,7 +954,10 @@ program
       "the tip of the default branch is the one that was approved; the checkout must then be at that tip. " +
       "The token is read from the environment variable GITHUB_TOKEN only",
   )
-  .argument("<spec-dir>", "the spec directory, specs/<name> inside --repo")
+  .argument(
+    "<spec-dir>",
+    "the spec directory, <root>/<name> inside --repo, under the spec root (default specs/)",
+  )
   .requiredOption(
     "--repo <dir>",
     "the trusted checkout root, as for lint; never discovered",

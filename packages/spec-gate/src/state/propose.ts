@@ -3,8 +3,9 @@
  *
  * It refuses, writing nothing, unless all of this holds: git inputs are
  * given (`--repo` and `--default-ref`, `--base` optional, resolved as for
- * the lint), the spec directory is `specs/<name>`, one level below the top-level
- * `specs/` of the repository, the frontmatter status is `draft`, no
+ * the lint), the spec directory is `<root>/<name>`, one level below the spec
+ * root of the repository (`specs`, or the `specs_root` of the config at the
+ * reference commit), the frontmatter status is `draft`, no
  * `bindings.log` exists, and every file the final lint reads from the work
  * tree is, at its exact path, byte for byte the file at `HEAD` (the propose
  * entry hashes the committed `bindings.yaml`, so the work tree must not hold
@@ -34,6 +35,7 @@ import {
   COLDREAD_FILE,
   EVIDENCE_DIR,
   EVIDENCE_FILE_RE,
+  isSpecLayoutPath,
   parseSpec,
   serializeProposeEntry,
   sha256Tag,
@@ -55,14 +57,13 @@ import {
   TESTPLAN_FILE,
 } from "../lint/load.js";
 import { TRIAGE_FILE } from "../lint/profile.js";
+import { specsRootAt } from "../lint/git/config.js";
 import { lintSpecDir } from "../lint/run.js";
 import { RULES } from "../lint/registry.js";
 import type { LintReport, RuleDef } from "../lint/types.js";
 import {
-  SPECS_DIR,
   dirEntriesAt,
   isRepoPath,
-  isSpecLayoutPath,
   readBlobBytes,
   repoPathOf,
   specPathIn,
@@ -350,9 +351,11 @@ export function proposeSpecDir(
   if (specPath === null) {
     return refuse("the spec directory is not inside the repository");
   }
-  if (!isSpecLayoutPath(specPath)) {
+  // The spec root is a setting of the reference commit, never of the head.
+  const root = specsRootAt(git.repo, git.reference);
+  if (!isSpecLayoutPath(specPath, root)) {
     return refuse(
-      `the spec directory must be ${SPECS_DIR}/<name>, one level below ${SPECS_DIR}/ at the top level of the repository`,
+      `the spec directory must be ${root}/<name>, one level below the spec root ${root}/ of the repository`,
     );
   }
   if (
@@ -386,7 +389,7 @@ export function proposeSpecDir(
     );
     if (verdict.ignored) {
       return refuse(
-        `${repoPathOf(specPath, BINDINGS_LOG_FILE)} would be ignored by git: ${describeIgnore(verdict)}; the log must be committed with the spec, so add an exception for it (for example !${SPECS_DIR}/*/${BINDINGS_LOG_FILE}) or remove the rule; nothing was written`,
+        `${repoPathOf(specPath, BINDINGS_LOG_FILE)} would be ignored by git: ${describeIgnore(verdict)}; the log must be committed with the spec, so add an exception for it (for example !${root}/*/${BINDINGS_LOG_FILE}) or remove the rule; nothing was written`,
       );
     }
   } catch (err) {

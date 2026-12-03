@@ -20,6 +20,7 @@ describe("config.yaml defaults", () => {
         signing_keys: [],
         review_enforcement: "require",
         approval: "required",
+        specs_root: "specs",
       },
     });
   });
@@ -88,6 +89,7 @@ describe("config.yaml defaults", () => {
         signing_keys: ["k1", "k2"],
         review_enforcement: "require",
         approval: "required",
+        specs_root: "specs",
       },
     });
   });
