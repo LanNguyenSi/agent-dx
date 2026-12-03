@@ -168,6 +168,8 @@ const NO_STEP =
 const NOT_REVIEWED =
   "the reviewed commits did not bring this spec to the state judged at the tip: at the approved head it is not proposed with the digest at the tip, or at the merge base of that head with the default branch it already was. The approval is not an approval of this spec";
 const ONLY_BOB = CONFIG_ONLY_BOB;
+/** The default ref of a repository that integrates on `develop`. */
+const REMOTE_DEVELOP = "refs/remotes/origin/develop";
 const WITH_MALLORY =
   "approvers: [Alice, bob, dev, mallory]\nagent_identities: [Spec-Bot]\n";
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
@@ -686,6 +688,26 @@ describe(
       const report = await checkLanded(SQUASH, {
         pullRequest: landedPull(SQUASH, { targetRef: "refs/heads/release" }),
       });
+      expect(failing(report)).toEqual([2]);
+      expect(cond(report, 2).code).toBe("target-not-default");
+    });
+
+    it("a pull request into develop with the develop default ref: approved", async () => {
+      const m = await land(await build(), "squash");
+      await m.repo.setRef(REMOTE_DEVELOP, m.landed);
+      const report = await checkLanded(
+        m,
+        { pullRequest: landedPull(m, { targetRef: "refs/heads/develop" }) },
+        { defaultRef: REMOTE_DEVELOP },
+      );
+      expect(codes(report)).toEqual(ALL_OK);
+      expect(report.approved).toBe(true);
+    });
+
+    it("a pull request into main with the develop default ref: target-not-default", async () => {
+      const m = await land(await build(), "squash");
+      await m.repo.setRef(REMOTE_DEVELOP, m.landed);
+      const report = await checkLanded(m, {}, { defaultRef: REMOTE_DEVELOP });
       expect(failing(report)).toEqual([2]);
       expect(cond(report, 2).code).toBe("target-not-default");
     });

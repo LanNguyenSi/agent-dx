@@ -82,6 +82,10 @@ intake
     "origin",
   )
   .option(
+    "--branch <name>",
+    "the branch of that remote whose head sets base_commit and commands_ref (default: the remote's default branch)",
+  )
+  .option(
     "--git-timeout <seconds>",
     "the timeout of every git call, a whole number from 1 to 3600 (default: SPEC_GATE_GIT_TIMEOUT, else 15)",
   )
@@ -113,6 +117,7 @@ intake
         id: string;
         repo?: string;
         remote: string;
+        branch?: string;
         author?: string;
         attach: string[];
         raw: boolean;
@@ -129,6 +134,7 @@ intake
           id: opts.id,
           repo: opts.repo,
           remote: opts.remote,
+          ...(opts.branch === undefined ? {} : { branch: opts.branch }),
           author: opts.author,
           attach: opts.attach,
           raw: opts.raw,

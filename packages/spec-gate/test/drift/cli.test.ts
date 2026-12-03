@@ -9,8 +9,8 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { GATE_VERSION } from "../gate-version.js";
-import { runBounded } from "../canonical/helpers.js";
-import { runCli } from "../lint/helpers.js";
+import { git, runBounded } from "../canonical/helpers.js";
+import { runCli, type CliRun } from "../lint/helpers.js";
 import { makeDriftRepo, REMOTE_MAIN, type DriftRepo } from "./helpers.js";
 
 const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -98,6 +98,60 @@ describe("spec-gate drift exit codes", () => {
     const help = run.stdout + run.stderr;
     expect(help).toContain("--to");
     expect(help).toContain("base_commit");
+  });
+});
+
+describe("spec-gate drift with a develop integration branch", () => {
+  /** The default ref of a repository that integrates on `develop`. */
+  const REMOTE_DEVELOP = "refs/remotes/origin/develop";
+
+  /**
+   * The model of a gitflow clone: `origin/HEAD` names `main` and `main`
+   * stayed behind, while `develop` holds every commit the run measures.
+   */
+  async function onDevelop(r: DriftRepo): Promise<void> {
+    await git(r.dir, ["update-ref", REMOTE_DEVELOP, r.default]);
+    await git(r.dir, ["update-ref", REMOTE_MAIN, r.base]);
+    await git(r.dir, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+  }
+
+  function runDrift(r: DriftRepo, defaultRef: string): Promise<CliRun> {
+    return runCli([
+      "drift",
+      r.spec,
+      "--repo",
+      r.dir,
+      "--default-ref",
+      defaultRef,
+      "--to",
+      r.default,
+    ]);
+  }
+
+  it("measures the range of the branch --default-ref names", async () => {
+    const r = await repo({ steps: [{ "src/legacy.ts": "y\n" }] });
+    await onDevelop(r);
+    const run = await runDrift(r, REMOTE_DEVELOP);
+    expect(run.stderr).toBe("");
+    expect(run.code).toBe(1);
+    const report = JSON.parse(run.stdout) as { hits: { path: string }[] };
+    expect(report.hits.map((h) => h.path)).toEqual(["src/legacy.ts"]);
+  });
+
+  it("the short form of the value is refused with the lint message", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    await onDevelop(r);
+    const run = await runDrift(r, "origin/develop");
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("drift: git-input-invalid:");
+    expect(run.stderr).toContain(
+      "--default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+    );
   });
 });
 

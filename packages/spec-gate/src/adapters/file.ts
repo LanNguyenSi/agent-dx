@@ -16,8 +16,9 @@
  *   files that hold credentials; the scan names the pattern and the line and
  *   never prints the value.
  * - `base_commit` and `commands_ref` are set by code only: they are the head
- *   of the remote default branch after a fetch. No option and no input file
- *   sets or overrides them.
+ *   of the remote default branch after a fetch, or, with `--branch <name>`,
+ *   the head of that branch. No option and no input file sets a commit:
+ *   `--branch` only names which branch of the remote is fetched.
  *
  * With `--carry-from <old-id>` the command also copies the translation files
  * of the greenfield draft spec `specs/<old-id>/` of the same repository into
@@ -201,6 +202,11 @@ export interface FileIntakeOptions {
   id: string;
   repo?: string | undefined;
   remote: string;
+  /**
+   * The remote branch whose head sets `base_commit` and `commands_ref`
+   * (`--branch`); undefined reads the remote's default branch, as before.
+   */
+  branch?: string | undefined;
   author?: string | undefined;
   attach: readonly string[];
   raw: boolean;
@@ -316,7 +322,12 @@ export async function intakeFile(
       lines,
     });
   }
-  const commit = await remoteBaseCommit(repoDir, options.remote, timeoutMs);
+  const commit = await remoteBaseCommit(
+    repoDir,
+    options.remote,
+    timeoutMs,
+    options.branch,
+  );
   const carried =
     carry === null ? undefined : carriedFiles(carry, options.id, commit);
 

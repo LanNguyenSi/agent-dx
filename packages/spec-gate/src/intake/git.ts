@@ -259,6 +259,35 @@ const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const HEADS = "refs/heads/";
 
 /**
+ * A branch named on the command line must be a valid branch name that does
+ * not start with `-`: `git check-ref-format --branch` decides, as for the
+ * default branch read from the remote. A name that starts with `-` is refused
+ * without calling git, so it cannot reach git as an option. Nothing is
+ * fetched here: the name is settled before the first remote access.
+ */
+async function requireBranchName(
+  repoDir: string,
+  branch: string,
+  timeoutMs: number,
+): Promise<void> {
+  const named =
+    branch !== "" && !branch.startsWith("-")
+      ? await gitOrNull(
+          repoDir,
+          ["check-ref-format", "--branch", branch],
+          timeoutMs,
+        )
+      : null;
+  if (named === null || named.trim() !== branch) {
+    throw new IntakeError(
+      "bad-branch",
+      "--branch does not name a branch under " +
+        `${HEADS} that git accepts and that does not start with '-'; refused`,
+    );
+  }
+}
+
+/**
  * The remote's default branch, read from the remote's own HEAD symref and
  * validated: it must sit under `refs/heads/`, must not start with `-` and
  * must be a valid branch name.
@@ -410,13 +439,21 @@ export async function remoteHeadCommit(
   return commit;
 }
 
-/** The commit `base_commit` and `commands_ref` are set to. */
+/**
+ * The commit `base_commit` and `commands_ref` are set to: the head of the
+ * integration branch. Without `branch` that is the remote's default branch,
+ * read from its own HEAD symref; with it, the named branch, validated before
+ * anything is fetched. No commit is ever taken from an option.
+ */
 export async function remoteBaseCommit(
   repoDir: string,
   remote: string,
   timeoutMs: number,
+  branch?: string,
 ): Promise<string> {
   await requireConfiguredRemote(repoDir, remote, timeoutMs);
-  const branch = await remoteDefaultBranch(repoDir, remote, timeoutMs);
-  return remoteHeadCommit(repoDir, remote, branch, timeoutMs);
+  if (branch !== undefined) await requireBranchName(repoDir, branch, timeoutMs);
+  const name =
+    branch ?? (await remoteDefaultBranch(repoDir, remote, timeoutMs));
+  return remoteHeadCommit(repoDir, remote, name, timeoutMs);
 }

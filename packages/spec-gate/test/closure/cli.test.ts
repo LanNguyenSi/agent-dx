@@ -611,3 +611,63 @@ describe(
     });
   },
 );
+
+describe(
+  "spec-gate closure with a develop integration branch",
+  { timeout: 60_000 },
+  () => {
+    /** The default ref of a repository that integrates on `develop`. */
+    const REMOTE_DEVELOP = "refs/remotes/origin/develop";
+
+    /**
+     * The model of a gitflow clone: `develop` holds the merged spec, `main`
+     * stayed behind at the command set, and `origin/HEAD` names `main`.
+     */
+    async function onDevelop(s: Scenario): Promise<void> {
+      await s.repo.setRef(REMOTE_DEVELOP, s.spec);
+      await s.repo.setRef(REMOTE_MAIN, s.c1);
+      await s.repo.sh(
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+      );
+    }
+
+    it("measures the range of the branch --default-ref names", async () => {
+      const s = await scenario();
+      await onDevelop(s);
+      writeEvidence(s.repo, "TP-1", [
+        { commit: s.a, result: "fail" },
+        { commit: s.b },
+      ]);
+      writeEvidence(s.repo, "TP-2", [{ commit: s.spec }]);
+      writeEvidence(s.repo, "TP-3", [{ commit: s.b }]);
+      const run = await cli(argsOf(s, { defaultRef: REMOTE_DEVELOP }));
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      const report = JSON.parse(run.stdout) as { ok: boolean; start: string };
+      expect(report.ok).toBe(true);
+      expect(report.start).toBe(s.spec);
+    });
+
+    it("the host default branch it stayed behind on is not used", async () => {
+      const s = await scenario();
+      await onDevelop(s);
+      const run = await cli(argsOf(s, { defaultRef: REMOTE_MAIN }));
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("spec-gate: closure:");
+    });
+
+    it("the short form of the value is refused with the lint message", async () => {
+      const s = await scenario();
+      await onDevelop(s);
+      const run = await cli(argsOf(s, { defaultRef: "origin/develop" }));
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(
+        "--default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+      );
+    });
+  },
+);
