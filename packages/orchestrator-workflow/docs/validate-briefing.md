@@ -88,11 +88,17 @@ and a passing check authorizes no spawn.
   a letter of another script, inside it or directly before or after it; a
   digit directly after the label counts as well. One word between `may` and
   the rest of the leave-out label counts too (`may also leave out`,
-  `may also skip`). A label later in a line
+  `may also skip`); a negated `may` (`may not skip ...`, `may never skip ...`,
+  `may no longer leave out ...`) is not a leave-out line and stays a plain
+  constraint. A label later in a line
   counts too when a colon or `=` follows it (`note: may leave out: ...`),
   also in a line that starts with a line form
   (`time budget: 20 min; may leave out: ...`): one line holds one line form,
-  and a second one goes on a line of its own.
+  and a second one goes on a line of its own. A line break or tab written out
+  as text (`\n`, `\r`, `\t`, `%0A`, `%0D`) is read as a space, so a label
+  behind it counts. A round line may name a round again
+  (`round: narrow; findings of review round: 3`); only another label makes it
+  a second form.
   Start the line with the form, or word it so that it does not start like a
   label.
   The word `round` is also an ordinary word, so it counts as a look-alike
@@ -103,7 +109,8 @@ and a passing check authorizes no spawn.
   lines were not checked. A constraint that mentions `narrow` without a round
   line gets the same kind of warning.
   The detection has limits: a letter of another script counts only as long as
-  most of the label's letters are plain or well-known homoglyphs, and a label
+  most of the label's letters (an inserted word included) are plain or
+  well-known homoglyphs, and a label
   inside a sentence without a colon or `=` after it is not recognised.
 - **The leave-out line, in every briefing.** Every `may leave out:` line is
   scanned, whether the briefing is a narrow round or not. In a briefing that

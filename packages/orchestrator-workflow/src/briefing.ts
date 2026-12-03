@@ -515,16 +515,28 @@ const FOLD_DROPPED =
 const FOLD_SEPARATORS = /[\s_\p{Pd}]+/gu;
 
 /**
+ * A line break or a tab written out as text (`\n`, `\r`, `\t`, `%0A`,
+ * `%0D`), with the space around it.
+ */
+const WRITTEN_BREAKS = / ?(?:(?:\\[nrt]|%0[ad]) ?)+/g;
+
+/**
  * Folds text for detection, never for output: compatibility forms (fullwidth
  * and styled letters, the fullwidth colon) become their plain form, the text
  * is lower-cased, accents, invisible and control characters and the wrapper
  * characters are dropped, every run of whitespace, `_` and dashes becomes
  * one space, and a non-ASCII letter becomes the ASCII letter it reads as or
- * {@link WILDCARD}. The look-alike detection, the `narrow` mention and the
- * leave-out scan read folded text, so none of them depends on how a line is
- * decorated.
+ * {@link WILDCARD}. A written-out line break or tab becomes one space as
+ * well, so the word after it starts a word. The look-alike detection, the
+ * `narrow` mention and the leave-out scan read folded text, so none of them
+ * depends on how a line is decorated.
  */
 export function foldText(text: string): string {
+  return foldAsWritten(text).replace(WRITTEN_BREAKS, " ");
+}
+
+/** {@link foldText} that keeps a written-out line break as its characters. */
+function foldAsWritten(text: string): string {
   return text
     .normalize("NFKD")
     .toLowerCase()
@@ -609,8 +621,12 @@ interface LabelShape {
   later: RegExp;
 }
 
-/** One word between a label's first word and the rest: `may also skip`. */
-const INSERTED_WORD = `(?: [a-z${WILDCARD}]{1,40})?`;
+/**
+ * One word between a label's first word and the rest: `may also skip`. A
+ * negation is no such word: `may not skip` says the opposite of the label.
+ */
+const NEGATION = `(?:not|never|no)(?![a-z${WILDCARD}])`;
+const INSERTED_WORD = `(?: (?!${NEGATION})[a-z${WILDCARD}]{1,40})?`;
 
 function labelShape(
   id: NarrowLineForm["id"],
@@ -724,8 +740,12 @@ function classifyLine(text: string, index: number): ConstraintLine {
     if (label === null) continue;
     const after = text.slice(label[0].length);
     const rest = foldText(after);
-    const second = LABEL_SHAPES.find((shape) =>
-      carriesLabel(shape, rest, narrowMention),
+    // A round line may name a round again ("of review round: 3"): only
+    // another label makes it a second form.
+    const second = LABEL_SHAPES.find(
+      (shape) =>
+        !(form.id === "round" && shape.form.id === "round") &&
+        carriesLabel(shape, rest, narrowMention),
     );
     if (second !== undefined) {
       return { ...base, kind: "lookalike", form: second.form, first: form };
@@ -896,9 +916,11 @@ function checkLeaveOutLines(
         got: "present on a briefing that is not a narrow round",
       });
     }
-    const content = foldText(line.content);
+    // Two readings: a written-out line break as a space, and the characters
+    // as written, so neither `class\nclosure` nor `\touched tests` hides a duty.
+    const readings = [foldText(line.content), foldAsWritten(line.content)];
     for (const entry of NEVER_DROPPABLE_DUTIES) {
-      if (entry.pattern.test(content)) {
+      if (readings.some((content) => entry.pattern.test(content))) {
         diagnostics.push({
           path,
           expected: `a leave-out list that does not name ${entry.duty}, which is never droppable`,
@@ -906,7 +928,7 @@ function checkLeaveOutLines(
         });
       }
     }
-    if (BLANKET_LEAVE_OUT.test(content)) {
+    if (readings.some((content) => BLANKET_LEAVE_OUT.test(content))) {
       diagnostics.push({
         path,
         expected:

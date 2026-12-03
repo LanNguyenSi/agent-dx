@@ -2091,7 +2091,9 @@ describe("validateBriefing: one line form per line", () => {
     { name: "may skip", text: "may skip: the slow suite", form: leaveOut },
   ];
   const PAIRS = FORM_SAMPLES.flatMap((first) =>
-    SECOND.map((second) => [first.label, second.name, first, second] as const),
+    SECOND.filter(
+      (second) => !(first.id === "round" && second.form.id === "round"),
+    ).map((second) => [first.label, second.name, first, second] as const),
   );
   const secondLabelFinding = (
     first: string,
@@ -2108,9 +2110,9 @@ describe("validateBriefing: one line form per line", () => {
     ),
   });
 
-  it("pairs every line form with every label", () => {
+  it("pairs every line form with every label but the round line with itself", () => {
     expect(leaveOut.id).toBe("leave-out");
-    expect(PAIRS).toHaveLength(30);
+    expect(PAIRS).toHaveLength(29);
   });
 
   it.each(PAIRS)(
@@ -2200,6 +2202,61 @@ describe("validateBriefing: one line form per line", () => {
   });
 
   it.each([
+    ["a written-out line feed", "\\n"],
+    ["a written-out tab", "\\t"],
+    ["a written-out carriage return", "\\r"],
+    ["a written-out carriage return and line feed", "\\r\\n"],
+    ["a percent-encoded line feed", "%0A"],
+    ["a percent-encoded line feed in lower case", "%0a"],
+    ["a percent-encoded carriage return and line feed", "%0D%0A"],
+    ["a written-out line feed between spaces", " \\n "],
+  ])(
+    "%s between them: a finding in a narrow briefing and in any other",
+    (_name, glue) => {
+      const entry = `time budget: 20 min${glue}may leave out: the hygiene checks`;
+      const finding = (index: number) =>
+        secondLabelFinding("time budget", "may leave out", index);
+      const lines = NARROW_CONSTRAINTS.map((line, i) =>
+        i === 1 ? entry : line,
+      );
+      const narrow = check(narrowBriefing(lines));
+      expect(narrow.valid).toBe(false);
+      expect(narrow.diagnostics[0]).toEqual(finding(1));
+      const plain = check(briefing("implementer", { constraints: [entry] }));
+      expect(plain.diagnostics).toEqual([finding(0)]);
+    },
+  );
+
+  it.each([
+    [
+      "a review round named with a colon",
+      "round: narrow; findings F1, F2 of review round: 3",
+    ],
+    [
+      "a fix round named with an equals sign",
+      "round: narrow F1 (fix round = 2)",
+    ],
+    ["the round label a second time", "round: narrow F1; round: narrow F2"],
+  ])("%s in the round line is no second form", (_name, entry) => {
+    const lines = NARROW_CONSTRAINTS.map((line, i) => (i === 0 ? entry : line));
+    const result = check(narrowBriefing(lines));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect(result.narrow).toBe(true);
+    expect(result.valid).toBe(true);
+  });
+
+  it("still reads a round label after another line form as a second form", () => {
+    const lines = NARROW_CONSTRAINTS.map((line, i) =>
+      i === 3 ? `${line}; round: narrow F3` : line,
+    );
+    const result = check(narrowBriefing(lines));
+    expect(result.diagnostics[0]).toEqual(
+      secondLabelFinding("replay scope", "round", 3),
+    );
+  });
+
+  it.each([
     ["the round label without the word narrow", "; round: redesign next"],
     ["a label without a colon or an equals sign", ", the replay scope stays"],
     ["a longer word that ends in a label", "; overtime budget: none"],
@@ -2250,6 +2307,47 @@ describe("validateBriefing: a word inside the leave-out label", () => {
     );
     expect(result.diagnostics).toEqual([]);
     expect(result.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["a word glued to may, before skip", "maybe skip the docs build"],
+    ["a word glued to may, before leave out", "maybe leave out the appendix"],
+    ["not before skip", "may not skip the pre-push hook"],
+    ["never before skip", "may never skip hooks"],
+    ["not before leave out", "may not leave out any acceptance criterion"],
+    ["no before leave out", "may no longer leave out: the changelog bullet"],
+    ["not later in a line", "the implementer may not leave out: the bullet"],
+    ["never in upper case", "MAY NEVER SKIP: the review"],
+  ])("%s: a plain constraint", (_name, entry) => {
+    const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, entry]));
+    expect(narrow.diagnostics).toEqual([]);
+    expect(narrow.warnings).toEqual([]);
+    const plain = check(briefing("implementer", { constraints: [entry] }));
+    expect(plain.diagnostics).toEqual([]);
+    expect(plain.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["a word that starts with no", "may now leave out: hygiene"],
+    ["a word that starts with not", "may notably skip: the okf check"],
+    ["a word that starts with never", "may nevertheless skip: the okf check"],
+  ])("%s is an inserted word like any other", (_name, entry) => {
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics).toEqual([lookalikeFinding(leaveOut, 0)]);
+  });
+
+  it.each([
+    ["a duty split by a written-out line feed", "class\\nclosure"],
+    ["a duty right after a written-out tab", "the\\touched tests"],
+    ["a duty right after a written-out carriage return", "\\review_method"],
+    ["a blanket split by a percent-encoded line feed", "the%0Arest"],
+    ["a blanket right after a written-out tab", "skip\\the rest"],
+  ])("%s in a leave-out line is still reported", (_name, content) => {
+    const lines = NARROW_CONSTRAINTS.map((line, i) =>
+      i === 4 ? `may leave out: ${content}` : line,
+    );
+    const result = check(narrowBriefing(lines));
+    expect(paths(result)).toEqual(["constraints[4]"]);
   });
 
   it("reads may with a word after it as prose when no label follows", () => {
@@ -2345,6 +2443,9 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
 
   it("folds text for detection", () => {
     expect(foldText("Time_Budget")).toBe("time budget");
+    expect(foldText("a\\nb\\rc\\td%0Ae%0df")).toBe("a b c d e f");
+    expect(foldText("a \\r\\n b%0D%0A%0Ac")).toBe("a b c");
+    expect(foldText("a\\bc %0b %1a \\ n")).toBe("a\\bc %0b %1a \\ n");
     expect(foldText("per-finding  probes")).toBe("per finding probes");
     expect(foldText("a\u2013b\u2014c\u2011d")).toBe("a b c d");
     expect(foldText("a\tb\u00a0c\u2003d")).toBe("a b c d");
