@@ -279,6 +279,116 @@ different hash can come with three empty lists: a change that the line
 normalisation does not see (extra blank lines, for example) still exits 1,
 because the bytes changed.
 
+### The github adapter
+
+`intake github` records one GitHub issue with the same keys in the same order:
+
+```json
+{
+  "adapter": "github",
+  "origin": "https://github.com/acme/widgets/issues/5",
+  "fetched_at": "2000-01-31T12:00:00.000Z",
+  "sha256": "<sha256 of ticket.md>",
+  "trust": "untrusted",
+  "sections": [
+    { "name": "title", "author": "dana", "sha256": "<hash>" },
+    { "name": "body", "author": "dana", "sha256": "<hash>" },
+    { "name": "comment-1", "author": "dana", "sha256": "<hash>" },
+    {
+      "name": "comment-2",
+      "author": "otto",
+      "sha256": "<hash>",
+      "divergence": "no-living-owner"
+    }
+  ],
+  "attachments": [],
+  "raw": true,
+  "lines": [{ "id": "L1-64ec88ca00b2", "kind": "text" }],
+  "base_commit": "<40 or 64 hex>",
+  "commands_ref": "<40 or 64 hex>"
+}
+```
+
+`ticket.md` is composed by code: one block per section (`# <name>`, a blank
+line, the section text with CRLF and CR line endings turned into LF and its
+trailing white space removed, then the newline that ends the block), and a
+blank line between the blocks. The title is `title`, the body is `body`, the
+comments are `comment-1`, `comment-2` in the order the host returns them, and
+an issue with no body is one empty `body` section. The host's text is data,
+but it stands under headings the code wrote. The guarantee is a check on the
+result: before anything is written, the composed ticket is read by the line
+model of the source ledger (`splitSourceLines`, which the `lines` of
+`meta.json` come from), and its text units that carry a section name (`title`,
+`body`, `comment-<digits>`) must be exactly the headings the code wrote, each
+on its own line, in order. A ticket whose sections the line model would read
+differently than written (a section name on any other line, or a heading that
+is not read as one where it stands) is refused as `section-forged`; the
+message names the section whose text did it and the line of the composed
+ticket, never the text, and nothing is written.
+
+The escape is the normal path, so that an ordinary issue is written and not
+refused. Each section is read where the reader of the ticket meets it, under
+its heading (a byte order mark at the start of a host text stays in the text
+and is read as the white space it is there, not skipped as at the start of a
+file). A host line the line model reads as text is written with a leading
+backslash when it is an ATX heading, whatever its text (any spaces or tabs
+before one to six hashes, then a space, a tab or the end of the line), or when
+the line model reads it as a unit that is one of the names `title`, `body` or
+`comment-<digits>`, which also catches a bare name, a name in emphasis, in a
+quote, in a list item or behind a no-break space; a name in another letter
+case is not a section name and stays as it is. A line inside a code fence is
+code and stays as it is. A section whose text ends inside an open fence (three
+or more backticks or tildes opening it, closed only by the same character at
+least as long and nothing but white space after it, as the line model reads
+it) is closed by a fence of the same character and length, so a fence does
+not swallow the next heading. A section changed by one of these rules carries
+`"escaped": true` in `meta.json`, the key before `divergence`; a section
+without the key holds its text as the host gave it, but for the line endings
+and the trailing white space. What neither the check nor the escape covers is
+a rendered view, which the line model does not see: a heading line the line
+model reads no text in (an image alone, as in `# ![alt](target)`, or markers
+alone, as in `# ---`) is left as it is and a Markdown renderer may show it as
+a heading; a setext heading (a line over `=` signs or dashes) is no heading
+for the line model and is left as it is; and a raw HTML block that a renderer
+leaves open (an unclosed `<!--` or `<pre>`) can hide the text after it when
+`ticket.md` is shown on a page. `ticket.md` is meant to be read as text.
+`sha256` is the hash of the whole `ticket.md`,
+so with `--no-raw` it is the hash of what the file would have held; the
+`sha256` of a section is the hash of that section's text as the file holds
+it, newline included. `author` is the login of whoever wrote the section,
+spelled as the host spells it; an answer whose author holds no login (none,
+an empty text, or white space only) is refused as `github-shape`.
+`divergence` is present only on a section whose author is not the author of
+the issue, and its only value is `no-living-owner`: a comment by someone else
+is a voice the source itself does not own; it is the last key of the section,
+and logins are compared ignoring ASCII case. The limit: an issue whose author
+is `ghost` (whatever the case) has no living owner to speak for the
+repository, so every comment of it is a divergence, even a comment of `ghost`
+itself. `attachments` is always empty: intake never copies a file, and an
+image in a body stays the text it is. `origin` is built by code from the
+repository and the number; for the GitHub API it is the
+`https://github.com/...` page of the issue, and for a root given with
+`--api-url` that root's own address.
+
+The same writing rules hold: `ticket.md` first and `meta.json` last, each
+through a temporary name and a rename, with the `source-exists` and the symlink
+refusals of the file adapter. What is scanned is the composed ticket, so a
+secret in a comment is refused as `secret-scan` with the pattern and the line of
+`ticket.md`, and a NUL byte in a body as `source-encoding`. A text that is
+not well-formed UTF-16 (a lone surrogate) is refused first, also as
+`source-encoding` and naming the section: written as UTF-8 it would become
+U+FFFD, and the line IDs of `meta.json` would not be those of the file. The
+size and the boundaries come next: a section over the size the line model
+reads is refused as `input-too-large` with its name before the ticket is composed, then a
+composed ticket over that size, then `section-forged`, and only then the
+scans, so a section over the size that also holds a secret or a NUL byte is
+`input-too-large`. Neither the
+composed text nor `meta.json` may carry the value of `GITHUB_TOKEN`; a run that
+would write it stops with `token-in-output` and writes nothing. The same guard
+covers what the command prints: it prints nothing on stdout, every text on its
+way to stderr is checked, and one that would hold the token (a path an argument named, for
+example) is replaced by the one line naming `token-in-output` and exits 2.
+
 ### Carrying a greenfield spec over
 
 A greenfield spec (see the greenfield rule in [roles.md](roles.md)) cannot pass

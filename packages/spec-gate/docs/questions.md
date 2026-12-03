@@ -37,6 +37,37 @@ A `questions.json` that is absent is no questions. Exits 0 with no unanswered
 question, 1 with at least one listed, and 2 on a usage error or a file that
 does not load.
 
+### A comment draft: `--comment-draft <file>`
+
+The open questions have to be asked where the people are, and the usual place
+is one comment on the issue the source came from. `--comment-draft <file>`
+writes those same questions, in the same numeric ID order, to `<file>` as
+Markdown, and posts nothing: a person reads the file, pastes it as a comment,
+and the answers come back one at a time through
+`answer --channel comment --comment-url <url>`.
+
+The draft holds one section per question: its ID as a heading, the target, the
+class and whether it blocks, the question, its options with their consequences,
+and its recommendation with its reason when it has one. An option label goes
+into a code span whose backtick run is longer than any backtick run inside the
+label (with one padding space when the label itself begins or ends with a
+backtick, or begins and ends with a space), so a label with backticks stands as it is. It opens
+with the spec ID and one line saying to answer one question per comment and to
+name the question's ID in the answer, which is what makes a comment answerable
+by `answer`. An answered question is not in it, and with no unanswered question
+nothing is written at all.
+
+A person must read the draft before posting it: the question text comes from an
+untrusted `questions.json`, and `@mentions`, `#123`-style issue references and
+images in it are live on GitHub the moment the comment is posted, so the poster
+decides what the draft sends (the verb itself never posts).
+
+The file must not exist: a comment draft is only ever written to a new file, so
+a run never overwrites a draft someone has already started to answer, and a
+link there is refused the same way. The refusal exits 2 and leaves the file as
+it was. Writing a draft changes no file of the spec directory, and the exit code
+is still what the report alone gives.
+
 ## `spec-gate answer <spec-dir> <question-id> ...`
 
 Appends one answer to `<spec-dir>/questions.json`. It refuses, writing
@@ -102,7 +133,7 @@ usage error or a directory that is not one.
 
 | verb | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| `questions` | no unanswered question | at least one listed | usage error or a file that does not load |
+| `questions` | no unanswered question | at least one listed | usage error, a file that does not load, or `--comment-draft` on a file that exists |
 | `answer` | the answer was written | (none) | any refusal |
 | `status` | a report | (none) | usage error or a directory that is not one |
 

@@ -103,6 +103,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | Verb | What it does | Details |
 |---|---|---|
 | `intake file` | creates `specs/<id>/source/` from a ticket file, with the base and command-set commits (`--check`: did the file change; `--carry-from`: carry a greenfield draft over) | [formats.md](docs/formats.md) |
+| `intake github` | creates `specs/<id>/source/` from one GitHub issue, read-only: the body and the comments become the sections of the source | [formats.md](docs/formats.md) |
 | `source-lines` | lists the source line IDs of a spec with their position, file line, kind and text, offline | [commands.md](docs/commands.md) |
 | `triage` | derives the triage class from `triage.json` and writes it back | [triage.md](docs/triage.md) |
 | `digest` | prints the digest of the normative layer of a spec | [digest.md](docs/digest.md) |
@@ -111,7 +112,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `propose` | refuses unless the judged files are committed, runs the final lint, sets `status: proposed`, creates `bindings.log` | [lint.md](docs/lint.md) |
 | `bind` | changes one binding of a proposed spec, logged | [lint.md](docs/lint.md) |
 | `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |
-| `questions` | lists the unanswered questions | [questions.md](docs/questions.md) |
+| `questions` | lists the unanswered questions (`--comment-draft`: the same list as a comment draft in a new file) | [questions.md](docs/questions.md) |
 | `answer` | records one answer with its channel and author | [questions.md](docs/questions.md) |
 | `status` | prints status, class, question counts, residuals, bindings and acks, offline | [questions.md](docs/questions.md) |
 | `approve-check` | says whether the proposed spec of a GitHub pull request is approved; `--merged` checks after the merge | [approve.md](docs/approve.md) |

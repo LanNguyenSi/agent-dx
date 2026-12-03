@@ -7,7 +7,26 @@ export interface SourceSection {
   name: string;
   author: string | null;
   sha256: string;
+  /**
+   * A section whose text the github adapter changed on the way into
+   * `ticket.md`: a line that read as a section heading was written with a
+   * leading backslash, or a text that ended inside an open code fence was
+   * closed (documented in `docs/formats.md`). Absent otherwise; the file
+   * adapter never writes it.
+   */
+  escaped?: true;
+  /**
+   * A section that stands beside the one the source is about, with no one
+   * who owns the difference: the github adapter sets it on a comment whose
+   * author is not the author of the issue (documented in
+   * `docs/formats.md`). The file adapter never writes it, and a section
+   * without it holds no such mark.
+   */
+  divergence?: typeof DIVERGENCE_NO_LIVING_OWNER;
 }
+
+/** The only value `divergence` holds today. */
+export const DIVERGENCE_NO_LIVING_OWNER = "no-living-owner";
 
 export interface SourceAttachment {
   name: string;
@@ -22,7 +41,8 @@ export interface SourceLineRef {
 }
 
 export interface SourceMeta {
-  adapter: "file";
+  /** The adapter that read the source: a local file, or one GitHub issue. */
+  adapter: "file" | "github";
   origin: string;
   fetched_at: string;
   sha256: string;

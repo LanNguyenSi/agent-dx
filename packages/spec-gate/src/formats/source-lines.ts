@@ -78,6 +78,28 @@ export interface SourceLine {
 export const SOURCE_LINE_HASH_LENGTH = 12;
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * The fence run a line opens (its three or more backticks or tildes), or
+ * `null` when the line opens no fence. For a reader that must hold the same
+ * fence state as `splitSourceLines`.
+ */
+export function fenceOpener(line: string): string | null {
+  const open = FENCE_OPEN_RE.exec(line);
+  // A backtick fence opener has no backtick after its opening run.
+  if (open && !(open[1]![0] === "`" && line.includes("`", open[0].length))) {
+    return open[1]!;
+  }
+  return null;
+}
+
+/** The pattern of a line that closes the fence the run `fence` opened. */
+export function fenceCloser(fence: string): RegExp {
+  return new RegExp(
+    `^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`,
+  );
+}
+
 const BLOCK_MARKERS_RE =
   /^(?:\s*(?:>|#{1,6}\s+|[-*+]\s+|[0-9]+[.)]\s+|\[[ xX]\]\s+))*/;
 const SOURCE_LINE_ID_RE = /^L([1-9][0-9]{0,8})-([0-9a-f]{12})$/;
@@ -262,13 +284,9 @@ export function splitSourceLines(
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
-    const open = FENCE_OPEN_RE.exec(line);
-    // A backtick fence opener has no backtick after its opening run.
-    if (open && !(open[1]![0] === "`" && line.includes("`", open[0].length))) {
-      const fence = open[1]!;
-      const closeRe = new RegExp(
-        `^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`,
-      );
+    const fence = fenceOpener(line);
+    if (fence !== null) {
+      const closeRe = fenceCloser(fence);
       const inner: string[] = [];
       const fenceLine = i + 1;
       i += 1;

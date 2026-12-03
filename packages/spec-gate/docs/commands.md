@@ -25,8 +25,8 @@ A repository that integrates on another branch than its host default branch
 (a gitflow repository whose host default is `main` and whose integration
 branch is `develop`) needs no configuration and no new verb: it names that
 branch on the command line of every verb that reads git. No verb consults
-`origin/HEAD`. Only `intake file` reads the remote's HEAD symref, and only
-when `--branch` is absent.
+`origin/HEAD`. Only `intake file` and `intake github` read the remote's HEAD
+symref, and only when `--branch` is absent.
 
 The verbs that take the reference branch take it as a full ref name under
 `refs/`, exactly as `lint` documents it; the short form `origin/develop` is
@@ -38,6 +38,8 @@ refused. For a checkout that fetched `develop` from `origin` that is
   remote (`--remote <name>` picks the remote, `--branch <name>` the branch;
   without `--branch` the remote's own default branch is read, as before).
   `--check` neither writes nor fetches, so it uses neither of the two.
+- `spec-gate intake github <issue> --id <spec-id> --branch develop` records
+  them the same way, from the same code path as `intake file`.
 - `spec-gate lint <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate propose <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate repo-check --repo <dir> --default-ref refs/remotes/origin/develop`
@@ -92,6 +94,64 @@ remote before a refusal that depends on the spec directory (`source-exists`,
 and the checks of a carry-over that read the old spec directory). A refusal
 that does not depend on the root, an attachment that cannot be used or a
 `--carry-from` value that is no spec ID, is made before anything is fetched.
+
+## intake github
+
+`spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
+in the target repository from one GitHub issue and nothing else: the issue
+title, body and comments become the sections of `ticket.md` (`title`, `body`,
+`comment-1`, ...), in the order the host returns them, and `base_commit` and
+`commands_ref` are set the same way `intake file` sets them. `<issue>` is
+`<owner>/<name>#<number>`, or the issue number alone with `--github-repo
+<owner/name>`; the two ways of naming the repository together are refused. A
+number that is a pull request is refused. It writes under the default spec root
+`specs/` only and does not read `specs_root` yet; in a repository that sets
+`specs_root`, use `intake file`. Its other options are `--repo
+<dir>`, `--remote <name>`, `--branch <name>` (as for `intake file`, the branch
+of the remote whose head sets `base_commit` and `commands_ref`), `--git-timeout
+<seconds>` and `--no-raw` as for `intake file`, and `--api-url <url>` (an
+`https:` root, or `http:` for a loopback host, for a test or another host).
+
+The command reads and never writes: every request it makes is a `GET`, and one
+that is not is refused before it leaves. It follows no redirect, reads at most
+4 MiB per response and 100 comments per page up to 30 pages, and stops at its
+own request timeout. The token is read from the environment variable
+`GITHUB_TOKEN` only: no option takes it, an empty value reads unauthenticated
+with no `Authorization` header at all, and the value is never printed, never
+written and never sent to any host but the API root. The source of an issue is
+as untrusted as the source of a file: the composed ticket goes through the same
+secret scan before anything is written, so a secret in a body or a comment
+refuses the run and names the pattern and the line of `ticket.md` without
+printing the value. A ticket whose sections the line model of the source
+ledger would read differently than written is refused as `section-forged`: the
+composed ticket is read by that model before anything is written, and a section
+name on any line but the headings the command wrote, or a heading that is not
+read as one, stops the run and names the section. An ordinary issue does not
+get there: a host line that reads as a heading is written with a leading
+backslash and an open code fence is closed at the end of its section;
+[formats.md](formats.md) has the rule.
+
+Exit codes: 0 on success with nothing on stdout, 1 is not used, 2 on any
+refusal with the code on stderr and nothing written. The codes of this adapter
+are `bad-issue` and `bad-github-input` (the argument, the repository or the API
+root), the shared intake codes (`invalid-spec-id`, `source-exists`,
+`source-not-in-repo`, `secret-scan`, `source-encoding`, `token-in-output`,
+`input-too-large` (a section, named in the message, or the composed ticket over
+the size the line model reads), `bad-git-timeout`, the git codes),
+`section-forged` (above), and the host codes `github-unauthorized`,
+`github-forbidden`, `github-not-found`, `github-rate-limited`,
+`github-redirect`, `github-body-too-large`, `github-timeout`,
+`github-too-many-pages`, `github-shape` and `github-request-failed`. The
+refusals of the text come in this order: `source-encoding` for a host text
+that is not well-formed UTF-16 (a lone surrogate, named by section), then
+`input-too-large` for a section, then
+for the composed ticket, then `section-forged`, and only then
+`source-encoding` (a NUL byte), `secret-scan` and `token-in-output`; a
+section over the size that also holds a secret is refused as
+`input-too-large`. A comment
+whose author is not the author of the issue is recorded as a divergence, as is
+every comment of an issue whose author is `ghost`; the format is in
+[formats.md](formats.md).
 
 ## source-lines
 
@@ -218,7 +278,10 @@ conventions and the token rule are described in
 `spec-gate questions <spec-dir>` prints one JSON line
 (`spec-gate-questions/1`) with a spec's unanswered questions in numeric ID
 order and their counts, exiting 0 with none unanswered and 1 with at least one
-listed.
+listed. With `--comment-draft <file>` it also writes those same questions to
+that file as Markdown, ready to paste as one comment, still exiting 0 or 1 by
+what it printed; the file must not exist yet, and writing it is refused with
+exit 2 when it does. It never posts anything anywhere.
 
 `spec-gate answer <spec-dir> <question-id> (--answer <text> [--option
 <label>] | --accept-recommended) --channel <file|chat|comment> --author <login>
