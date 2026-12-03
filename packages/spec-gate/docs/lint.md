@@ -557,6 +557,7 @@ that they exist; the rules that need git are covered as described under
 | `tp-covers-unknown` | error | full | no | no | Every ID in a test-plan row's covers is an AC, DF or NG ID of spec.md. |
 | `binding-unknown` | error | full | no | no | Every key of bindings.yaml is a test-plan row ID; the file may be absent. |
 | `binding-status` | error | full | yes | no | At proposed every binding has the status its row's kind requires, a kind needing one has one, and kind manual has none; a red-first row may be existing once bindings.log holds a bind entry for it. |
+| `red-first-shared-selector` | warning | full | no | yes | A red-first row's selector is not also the selector of another non-static row: shared, closure reads one run for it and cannot tell the rows' results apart. Acknowledge with the red-first row ID. |
 | `ledger-complete` | error | full | no | no | The ledger's source line IDs are exactly the IDs in the lines of source/meta.json; a missing source/meta.json is one error, not a skip. |
 | `ledger-target-unknown` | error | full | no | no | Every target ID of a source-ledger entry is a live ID of spec.md. |
 | `ac-source-unknown` | error | full | no | no | Every SL ID in an AC's source is the ID of a source-ledger entry. |
@@ -611,7 +612,16 @@ allows no entry at all, and `any` is unchecked. One exception: a row whose
 kind needs `new` (red-first) may have status `existing` once
 `spec-gate bind` moved it there, that is when `bindings.log` in the spec
 directory parses and holds a bind entry for that TP ID. Whether the log is
-authentic is checked by `bindings-log`.
+authentic is checked by `bindings-log`. `red-first-shared-selector`
+(warning, ackable): a red-first row shares its `bindings.yaml` selector with
+no other non-static row. A selector shared with another non-static row (a
+row of any kind but static) makes closure read one run for that selector
+and so it cannot tell the rows' results apart: the red-first row is not
+proven row by row. A selector is counted the way closure counts it: a
+non-static row contributes its binding's selector, a static row and a row
+without a selector contribute nothing, and the compare is exact string
+equality. One finding per red-first row, naming every other row that shares
+the selector by ID; acknowledge with the red-first row ID.
 
 Ledger. `ledger-complete`: the `sourceLine` IDs of the ledger equal the IDs
 of `lines[]` in `source/meta.json`, one error per meta line that no ledger

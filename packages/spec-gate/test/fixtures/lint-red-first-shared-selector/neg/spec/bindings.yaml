@@ -1,0 +1,6 @@
+TP-1:
+  status: new
+  selector: auth.test.ts > token
+TP-2:
+  status: new
+  selector: auth.test.ts > token

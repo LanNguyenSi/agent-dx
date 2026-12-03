@@ -151,7 +151,8 @@ nothing (`red-and-green-at-one-commit`), and an envelope recorded at a commit
 the head does not hold is not counted at all, which is what a squash merge of the work leaves behind (see the bullet on
 it under "What is not checked"). The row needs a selector of its own: a
 `red-first` row whose selector another non-static row shares is `unproven` with
-reason `shared-selector`.
+reason `shared-selector`. The `red-first-shared-selector` lint rule flags the
+same overlap before closure runs.
 
 ## Report
 
@@ -243,7 +244,9 @@ host is asked.
   other tests are not detected and still prove `red-then-green`. Per-test
   selectors are not supported: closure cannot tell the tests behind one
   selector apart, so to prove such a row, bind it to a selector of its own that
-  no other row uses.
+  no other row uses. The `red-first-shared-selector` lint rule flags the same
+  overlap at lint time, naming the other row IDs, so the plan can be fixed
+  before closure reaches `shared-selector`.
 - The squash rule (`evidenceSurvivesSquash`): it needs facts about the merge
   and the pull request's CI run that no host adapter reports yet. Until it
   does, an envelope at a commit the head does not hold, such as a commit of a
