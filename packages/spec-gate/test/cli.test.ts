@@ -295,6 +295,68 @@ describe("spec-gate questions, answer and status", () => {
       const run = await runCli(["questions", path.join(scratch(), "nope")]);
       expect(run.code).toBe(2);
     });
+
+    it("--comment-draft writes the open questions into a new file, ID order first", async () => {
+      const dir = specHome(
+        [
+          qn("QN-2", {
+            blocking: true,
+            options: [{ label: "revoke", consequence: "logs the user out" }],
+            recommended: "revoke",
+            recommended_reason: "the request says so",
+          }),
+          qn("QN-10"),
+        ],
+        [],
+      );
+      const file = path.join(scratch(), "draft.md");
+      const run = await runCli(["questions", dir, "--comment-draft", file]);
+      expect(run.code).toBe(1);
+      const report = JSON.parse(run.stdout) as {
+        format: string;
+        counts: { unanswered: number };
+      };
+      expect(report.format).toBe("spec-gate-questions/1");
+      expect(report.counts.unanswered).toBe(2);
+      const draft = fs.readFileSync(file, "utf8");
+      expect(draft).toContain("## QN-2");
+      expect(draft).toContain("## QN-10");
+      expect(draft.indexOf("## QN-2")).toBeLessThan(draft.indexOf("## QN-10"));
+      expect(draft).toContain("- `revoke`: logs the user out");
+      expect(draft).toContain("Recommended: `revoke` (the request says so)");
+      expect(draft.endsWith("\n")).toBe(true);
+    });
+
+    it("--comment-draft refuses a file that exists and writes nothing at all", async () => {
+      const dir = specHome([qn("QN-1")], []);
+      const file = path.join(scratch(), "draft.md");
+      fs.writeFileSync(file, "mine\n");
+      const run = await runCli(["questions", dir, "--comment-draft", file]);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(
+        "already exists; a comment draft is only ever written to a new file",
+      );
+      expect(fs.readFileSync(file, "utf8")).toBe("mine\n");
+    });
+
+    it("--comment-draft writes no file when no question is unanswered", async () => {
+      const dir = specHome([], []);
+      const file = path.join(scratch(), "draft.md");
+      const run = await runCli(["questions", dir, "--comment-draft", file]);
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout).counts.unanswered).toBe(0);
+      expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("--comment-draft needs a path and names it in the help", async () => {
+      const dir = specHome([qn("QN-1")], []);
+      const missing = await runCli(["questions", dir, "--comment-draft"]);
+      expect(missing.code).toBe(2);
+      const help = await runCli(["questions", "--help"]);
+      expect(help.code).toBe(0);
+      expect(help.stdout).toContain("--comment-draft <file>");
+    });
   });
 
   describe("answer", () => {

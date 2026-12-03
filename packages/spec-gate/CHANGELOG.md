@@ -48,6 +48,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request is sent. It never writes `.spec-gate/config.yaml` and never proposes a
   value for `approval`; without the flags no host is asked and the report is
   as before.
+- `spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
+  from one GitHub issue, read-only: the issue body and its comments become the
+  sections of `ticket.md` (`body`, `comment-1`, …, one block per section), and
+  `base_commit` and `commands_ref` are set as `intake file` sets them. `<issue>`
+  is `<owner>/<name>#<number>`, or the number alone with `--github-repo
+  <owner/name>`; a number that is a pull request is refused. Every request it
+  makes is a `GET` and one that is not is refused before it leaves; it follows no
+  redirect, caps a response at 4 MiB and the comment list at 100 per page for at
+  most 30 pages, and the token comes from `GITHUB_TOKEN` only: no option takes
+  it, an empty value reads unauthenticated with no `Authorization` header, and
+  the value is never printed, never sent to another host and never written
+  (`token-in-output` stops a run whose output would carry it). A comment by
+  someone other than the author of the issue is recorded as
+  `"divergence": "no-living-owner"` on that section of `meta.json`; logins are
+  compared ignoring ASCII case. The composed ticket goes through the same secret
+  scan as a ticket file, so a secret in a comment is `secret-scan` naming the
+  pattern and the line of `ticket.md`, and nothing is written. Host failures are
+  named codes: `github-unauthorized`, `github-forbidden`, `github-not-found`,
+  `github-rate-limited`, `github-redirect`, `github-body-too-large`,
+  `github-timeout`, `github-too-many-pages`, `github-shape` and
+  `github-request-failed`; exit 0 with nothing on stdout, 2 on any refusal. A
+  `meta.json` may now carry `adapter: "github"` and a `divergence` key on a
+  section. `docs/commands.md` and `docs/formats.md` describe it.
+- `spec-gate questions <spec-dir> --comment-draft <file>` also writes the
+  unanswered questions it just reported, in the same numeric ID order, to `<file>`
+  as Markdown ready to paste as one comment (per question: its ID as a heading,
+  target, class, blocking, the question, its options with consequences, and its
+  recommendation with reason), opening with the spec ID and the line that says to
+  answer one question per comment and name its ID. It posts nothing, changes no
+  file of the spec directory, and writes nothing when no question is unanswered;
+  the file must not exist (a link is refused the same way), so a draft someone is
+  already answering is never overwritten; that refusal exits 2, and the exit
+  code stays 0 or 1 by what the report alone says. `docs/questions.md` describes
+  it.
 
 ### Changed
 

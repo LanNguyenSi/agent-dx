@@ -15,7 +15,12 @@ export {
   GIT_TIMEOUT_ENV,
   resolveGitTimeoutMs,
 } from "./timeout.js";
-export { parseRecordedMeta, serializeMeta, sha256Hex } from "./meta.js";
+export {
+  DIVERGENCE_NO_LIVING_OWNER,
+  parseRecordedMeta,
+  serializeMeta,
+  sha256Hex,
+} from "./meta.js";
 export type {
   SourceAttachment,
   SourceLineRef,

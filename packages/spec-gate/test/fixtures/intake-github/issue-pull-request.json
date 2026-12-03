@@ -1,0 +1,67 @@
+{
+  "url": "https://api.github.com/repos/acme/widgets/issues/5",
+  "repository_url": "https://api.github.com/repos/acme/widgets",
+  "labels_url": "https://api.github.com/repos/acme/widgets/issues/5/labels{/name}",
+  "comments_url": "https://api.github.com/repos/acme/widgets/issues/5/comments",
+  "events_url": "https://api.github.com/repos/acme/widgets/issues/5/events",
+  "html_url": "https://github.com/acme/widgets/issues/5",
+  "id": 2100000005,
+  "node_id": "I_kwDOACME000005",
+  "number": 5,
+  "title": "Make the login page faster",
+  "user": {
+    "login": "dana",
+    "id": 101,
+    "node_id": "MDQ6VXNlcjEwMQ==",
+    "avatar_url": "https://avatars.githubusercontent.com/u/101?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/dana",
+    "html_url": "https://github.com/dana",
+    "type": "User",
+    "site_admin": false
+  },
+  "labels": [
+    {
+      "id": 2001,
+      "node_id": "LA_kwDOACME0001",
+      "url": "https://api.github.com/repos/acme/widgets/labels/performance",
+      "name": "performance",
+      "color": "ededed",
+      "default": false
+    }
+  ],
+  "state": "open",
+  "locked": false,
+  "assignee": null,
+  "assignees": [],
+  "milestone": null,
+  "comments": 0,
+  "created_at": "2024-05-01T09:00:00Z",
+  "updated_at": "2024-05-01T11:30:00Z",
+  "closed_at": null,
+  "author_association": "MEMBER",
+  "issue_template": null,
+  "body": "Fix the login page.\n",
+  "reactions": {
+    "url": "https://api.github.com/repos/acme/widgets/issues/5/reactions",
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+  },
+  "timeline_url": "https://api.github.com/repos/acme/widgets/issues/5/timeline",
+  "performed_via_github_app": null,
+  "state_reason": null,
+  "pull_request": {
+    "url": "https://api.github.com/repos/acme/widgets/pulls/5",
+    "html_url": "https://github.com/acme/widgets/pull/5",
+    "diff_url": "https://github.com/acme/widgets/pull/5.diff",
+    "patch_url": "https://github.com/acme/widgets/pull/5.patch",
+    "merged_at": null
+  }
+}

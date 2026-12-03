@@ -271,6 +271,62 @@ different hash can come with three empty lists: a change that the line
 normalisation does not see (extra blank lines, for example) still exits 1,
 because the bytes changed.
 
+### The github adapter
+
+`intake github` records one GitHub issue with the same keys in the same order:
+
+```json
+{
+  "adapter": "github",
+  "origin": "https://github.com/acme/widgets/issues/5",
+  "fetched_at": "2000-01-31T12:00:00.000Z",
+  "sha256": "<sha256 of ticket.md>",
+  "trust": "untrusted",
+  "sections": [
+    { "name": "body", "author": "dana", "sha256": "<hash>" },
+    { "name": "comment-1", "author": "dana", "sha256": "<hash>" },
+    {
+      "name": "comment-2",
+      "author": "otto",
+      "sha256": "<hash>",
+      "divergence": "no-living-owner"
+    }
+  ],
+  "attachments": [],
+  "raw": true,
+  "lines": [{ "id": "L1-64ec88ca00b2", "kind": "text" }],
+  "base_commit": "<40 or 64 hex>",
+  "commands_ref": "<40 or 64 hex>"
+}
+```
+
+`ticket.md` is composed by code, never by passing the host's text through: one
+block per section (`# <name>`, a blank line, the section text with its trailing
+white space removed, then the newline that ends the block), and a blank line
+between the blocks. The body is `body`, the comments are `comment-1`,
+`comment-2` in the order the host returns them, and an issue with no body is
+one empty `body` section. `sha256` is the hash of the whole `ticket.md`, so with
+`--no-raw` it is the hash of what the file would have held; the `sha256` of a
+section is the hash of that section's text as the file holds it, newline
+included. `author` is the login of whoever wrote the section, spelled as the
+host spells it, and is never null: the host always names an author.
+`divergence` is present only on a section whose author is not the author of the
+issue, and its only value is `no-living-owner`: a comment by someone else is a
+voice the source itself does not own; it is the last key of the section, and
+logins are compared ignoring ASCII case. `attachments` is always empty: intake
+never copies a file, and an image in a body stays the text it is. `origin` is
+built by code from the repository and the number; for the GitHub API it is the
+`https://github.com/…` page of the issue, and for a root given with `--api-url`
+that root's own address.
+
+The same writing rules hold: `ticket.md` first and `meta.json` last, each
+through a temporary name and a rename, with the `source-exists` and the symlink
+refusals of the file adapter. What is scanned is the composed ticket, so a
+secret in a comment is refused as `secret-scan` with the pattern and the line of
+`ticket.md`, and a NUL byte in a body as `source-encoding`. Neither the
+composed text nor `meta.json` may carry the value of `GITHUB_TOKEN`; a run that
+would write it stops with `token-in-output` and writes nothing.
+
 ### Carrying a greenfield spec over
 
 A greenfield spec (see the greenfield rule in [roles.md](roles.md)) cannot pass

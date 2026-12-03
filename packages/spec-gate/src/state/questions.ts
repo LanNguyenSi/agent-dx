@@ -1,6 +1,8 @@
 /**
  * `spec-gate questions`: a read-only view of the questions still open in a
- * spec directory. It never writes.
+ * spec directory. With `--comment-draft <file>` it also writes that one new
+ * file, the Markdown a person can post as a comment; the spec directory and
+ * every file in it stay untouched, and nothing is ever posted.
  *
  * The files are read through the lint's hardened reader and parsers, so a
  * link, a non-regular file, a file over the size cap or non-UTF-8 text is
@@ -147,4 +149,97 @@ export function questionsSpecDir(specDir: string): QuestionsResult {
       counts,
     },
   };
+}
+
+/** The option of `questions` that also writes a comment draft. */
+export const COMMENT_DRAFT_OPTION = "--comment-draft";
+
+/**
+ * The Markdown a comment draft carries: every open question in numeric ID
+ * order, with its options and its recommendation as `questions.json` holds
+ * them. The verb never posts it: a person reads the file and posts it (or
+ * not), and `answer` records what comes back.
+ *
+ * The text of a question, an option label or a consequence holds no control
+ * or format character (the format refuses them), so it is written as it is;
+ * the heading lines, the labels of the fields and the note are the only
+ * lines the code writes.
+ */
+export function commentDraft(
+  spec: string,
+  unanswered: readonly Question[],
+): string {
+  const head = [
+    `# Open questions for ${spec}`,
+    "",
+    "Each question below is still open. Answer one question per comment and",
+    "name its ID in the answer (for example `QN-2`), so that it can be",
+    "recorded with `spec-gate answer <spec-dir> <question-id>`.",
+    "",
+  ];
+  const blocks = unanswered.map((q) => {
+    const lines = [
+      `## ${q.id}`,
+      "",
+      `Target: \`${q.target}\`. Class: \`${q.class}\`. Blocking: ${q.blocking ? "yes" : "no"}.`,
+      "",
+      q.question,
+      "",
+    ];
+    if (q.options.length > 0) {
+      for (const option of q.options) {
+        lines.push(`- \`${option.label}\`: ${option.consequence}`);
+      }
+      lines.push("");
+    }
+    if (q.recommended !== undefined) {
+      const reason =
+        q.recommended_reason === undefined ? "" : ` (${q.recommended_reason})`;
+      lines.push(`Recommended: \`${q.recommended}\`${reason}`, "");
+    }
+    return lines.join("\n");
+  });
+  return [...head, ...blocks].join("\n").replace(/\n+$/, "");
+}
+
+/** The writing of a comment draft: written, or refused with a code. */
+export type DraftResult =
+  { ok: true } | { ok: false; code: string; message: string };
+
+/**
+ * Writes `text` into `target`, which must not exist yet (also not as a
+ * link, and not dangling): the file is created through `wx`, so an existing
+ * file is never replaced, not even one that appeared between the check and
+ * the write. A refusal writes nothing.
+ */
+export function writeCommentDraft(target: string, text: string): DraftResult {
+  const refused = (code: string, message: string): DraftResult => ({
+    ok: false,
+    code,
+    message: `questions: ${message}`,
+  });
+  try {
+    fs.lstatSync(target);
+    return refused(
+      "draft-exists",
+      `${target} already exists; a comment draft is only ever written to a new file`,
+    );
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      return refused(
+        "draft-unusable",
+        `${target} cannot be checked (${(err as NodeJS.ErrnoException).code ?? "unknown error"})`,
+      );
+    }
+  }
+  try {
+    fs.writeFileSync(target, `${text}\n`, { flag: "wx" });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return refused(
+      "draft-write-failed",
+      `cannot write ${target} (${code ?? "unknown error"})`,
+    );
+  }
+  return { ok: true };
 }

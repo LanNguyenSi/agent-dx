@@ -1,0 +1,33 @@
+{
+  "url": "https://api.github.com/repos/acme/widgets/issues/comments/30009",
+  "html_url": "https://github.com/acme/widgets/issues/5#issuecomment-30009",
+  "issue_url": "https://api.github.com/repos/acme/widgets/issues/5",
+  "id": 30009,
+  "node_id": "IC_exAMPLE0009",
+  "user": {
+    "login": "dana",
+    "id": 101,
+    "node_id": "MDQ6VXNlcjEwMQ==",
+    "url": "https://api.github.com/users/dana",
+    "html_url": "https://github.com/dana",
+    "type": "User",
+    "site_admin": false
+  },
+  "created_at": "2024-05-01T12:00:00Z",
+  "updated_at": "2024-05-01T12:00:00Z",
+  "author_association": "MEMBER",
+  "body": "A page of comments.\n",
+  "reactions": {
+    "url": "https://api.github.com/repos/acme/widgets/issues/comments/30009/reactions",
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+  },
+  "performed_via_github_app": null
+}

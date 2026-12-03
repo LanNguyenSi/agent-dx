@@ -82,6 +82,43 @@ over to the new spec ID once the command set it needs has merged: a fresh
 only the `id`, `base_commit` and `commands_ref` lines changed (see
 [formats.md](formats.md#carrying-a-greenfield-spec-over)).
 
+## intake github
+
+`spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
+in the target repository from one GitHub issue and nothing else: the issue body
+and its comments become the sections of `ticket.md`, in the order the host
+returns them, and `base_commit` and `commands_ref` are set the same way
+`intake file` sets them. `<issue>` is `<owner>/<name>#<number>`, or the issue
+number alone with `--github-repo <owner/name>`; the two ways of naming the
+repository together are refused. A number that is a pull request is refused.
+Its other options are `--repo <dir>`, `--remote <name>`, `--git-timeout
+<seconds>` and `--no-raw` as for `intake file`, and `--api-url <url>` (an
+`https:` root, or `http:` for a loopback host, for a test or another host).
+
+The command reads and never writes: every request it makes is a `GET`, and one
+that is not is refused before it leaves. It follows no redirect, reads at most
+4 MiB per response and 100 comments per page up to 30 pages, and stops at its
+own request timeout. The token is read from the environment variable
+`GITHUB_TOKEN` only: no option takes it, an empty value reads unauthenticated
+with no `Authorization` header at all, and the value is never printed, never
+written and never sent to any host but the API root. The source of an issue is
+as untrusted as the source of a file: the composed ticket goes through the same
+secret scan before anything is written, so a secret in a body or a comment
+refuses the run and names the pattern and the line of `ticket.md` without
+printing the value.
+
+Exit codes: 0 on success with nothing on stdout, 1 is not used, 2 on any
+refusal with the code on stderr and nothing written. The codes of this adapter
+are `bad-issue` and `bad-github-input` (the argument, the repository or the API
+root), the shared intake codes (`invalid-spec-id`, `source-exists`,
+`source-not-in-repo`, `secret-scan`, `source-encoding`, `token-in-output`,
+`bad-git-timeout`, the git codes), and the host codes `github-unauthorized`,
+`github-forbidden`, `github-not-found`, `github-rate-limited`,
+`github-redirect`, `github-body-too-large`, `github-timeout`,
+`github-too-many-pages`, `github-shape` and `github-request-failed`. A comment
+whose author is not the author of the issue is recorded as a divergence;
+the format is in [formats.md](formats.md).
+
 ## source-lines
 
 `spec-gate source-lines <spec-dir> [--json]` lists the units of
@@ -201,7 +238,10 @@ conventions and the token rule are described in
 `spec-gate questions <spec-dir>` prints one JSON line
 (`spec-gate-questions/1`) with a spec's unanswered questions in numeric ID
 order and their counts, exiting 0 with none unanswered and 1 with at least one
-listed.
+listed. With `--comment-draft <file>` it also writes those same questions to
+that file as Markdown, ready to paste as one comment, still exiting 0 or 1 by
+what it printed; the file must not exist yet, and writing it is refused with
+exit 2 when it does. It never posts anything anywhere.
 
 `spec-gate answer <spec-dir> <question-id> (--answer <text> [--option
 <label>] | --accept-recommended) --channel <file|chat|comment> --author <login>

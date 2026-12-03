@@ -2,6 +2,7 @@
 import process from "node:process";
 import { Command, CommanderError, Option } from "commander";
 import { intakeFile } from "./adapters/file.js";
+import { intakeGithub } from "./adapters/github.js";
 import { runApproveCheck } from "./approve/index.js";
 import { maskOptionValues } from "./cli-output.js";
 import { closureNotice, runClosure } from "./closure/index.js";
@@ -18,12 +19,14 @@ import { repoCheck } from "./repo/index.js";
 import {
   answerSpecDir,
   bindSpecDir,
+  commentDraft,
   proposeSpecDir,
   questionsSpecDir,
   sourceLinesSpecDir,
   sourceLinesJson,
   sourceLinesText,
   statusSpecDir,
+  writeCommentDraft,
   type AnswerRequest,
 } from "./state/index.js";
 import { readGateVersion, reportLine } from "./gate-version.js";
@@ -139,6 +142,85 @@ intake
           attach: opts.attach,
           raw: opts.raw,
           check: opts.check,
+        });
+        if (run.stdout !== "") process.stdout.write(`${run.stdout}\n`);
+        process.exitCode = run.exitCode;
+      } catch (err) {
+        if (!(err instanceof IntakeError)) throw err;
+        process.stderr.write(`spec-gate: ${err.message}\n`);
+        process.exitCode = 2;
+      }
+    },
+  );
+
+// `intake github` reads one GitHub issue and its comments and creates the
+// same `specs/<id>/source/` from them: `GET` only, no option that could send
+// anything else, and no link in the issue is followed. Its usage errors and
+// every refusal exit 2 like `intake file` does, and the token is read from
+// the environment variable `GITHUB_TOKEN` and from nowhere else (there is no
+// option for it, so a `--token` given by mistake is an unknown option and is
+// not echoed).
+intake
+  .command("github <issue>")
+  .description(
+    "create specs/<id>/source/ in the target repository from one GitHub issue, read-only: " +
+      "the body and the comments become the sections of ticket.md; <issue> is <owner>/<name>#<number> " +
+      "or, with --github-repo, the issue number alone; the token is read from GITHUB_TOKEN only " +
+      "and an empty value reads unauthenticated",
+  )
+  .requiredOption("--id <spec-id>", "the spec ID to create")
+  .option(
+    "--repo <dir>",
+    "the target repository (default: the git toplevel of the current directory)",
+  )
+  .option(
+    "--remote <name>",
+    "the remote whose default branch sets base_commit and commands_ref",
+    "origin",
+  )
+  .option(
+    "--git-timeout <seconds>",
+    "the timeout of every git call, a whole number from 1 to 3600 (default: SPEC_GATE_GIT_TIMEOUT, else 15)",
+  )
+  .option(
+    "--github-repo <owner/name>",
+    "the repository the issue number in <issue> belongs to",
+  )
+  .option(
+    "--api-url <url>",
+    "the API root of the host (default: https://api.github.com); https, or http for a loopback host",
+  )
+  .option("--no-raw", "do not write ticket.md and record raw: false")
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action(
+    async (
+      issue: string,
+      opts: {
+        id: string;
+        repo?: string;
+        remote: string;
+        gitTimeout?: string;
+        githubRepo?: string;
+        apiUrl?: string;
+        raw: boolean;
+      },
+    ) => {
+      try {
+        const run = await intakeGithub({
+          issue,
+          id: opts.id,
+          repo: opts.repo,
+          remote: opts.remote,
+          raw: opts.raw,
+          ...(opts.gitTimeout !== undefined
+            ? { gitTimeout: opts.gitTimeout }
+            : {}),
+          ...(opts.githubRepo !== undefined
+            ? { githubRepo: opts.githubRepo }
+            : {}),
+          ...(opts.apiUrl !== undefined ? { apiUrl: opts.apiUrl } : {}),
         });
         if (run.stdout !== "") process.stdout.write(`${run.stdout}\n`);
         process.exitCode = run.exitCode;
@@ -551,7 +633,8 @@ program
 // `questions`, `answer` and `status` follow the exit codes of `lint` and
 // `lint-ack`: `questions` exits 0 with no unanswered question and 1 with
 // one listed; `answer` exits 0 when the answer was written; `status` exits
-// 0 for a report; every one exits 2 for a usage error and every refusal.
+// 0 for a report; every one exits 2 for a usage error and every refusal,
+// including `questions --comment-draft` on a path that already exists.
 program
   .command("questions")
   .description(
@@ -562,18 +645,35 @@ program
     "<spec-dir>",
     "directory with spec.md and an optional questions.json",
   )
+  .option(
+    "--comment-draft <file>",
+    "additionally write the unanswered questions as a Markdown comment draft into <file>, which must not exist yet; " +
+      "nothing is posted and nothing is written when no question is unanswered",
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
-  .action((specDir: string) => {
+  .action((specDir: string, opts: { commentDraft?: string }) => {
     const result = questionsSpecDir(specDir);
     if (!result.ok) {
       process.stderr.write(`${result.message}\n`);
       process.exitCode = 2;
       return;
     }
+    const open = result.report.counts.unanswered > 0;
+    if (opts.commentDraft !== undefined && open) {
+      const draft = writeCommentDraft(
+        opts.commentDraft,
+        commentDraft(result.report.spec, result.report.questions),
+      );
+      if (!draft.ok) {
+        process.stderr.write(`${draft.message}\n`);
+        process.exitCode = 2;
+        return;
+      }
+    }
     process.stdout.write(reportLine(result.report));
-    process.exitCode = result.report.counts.unanswered > 0 ? 1 : 0;
+    process.exitCode = open ? 1 : 0;
   });
 
 program
@@ -1023,7 +1123,7 @@ program
 try {
   await program.parseAsync();
 } catch (err) {
-  // Only `intake file`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`,
+  // Only `intake file`, `intake github`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`,
   // `export`, `questions`, `answer`, `status`, `approve-check`, `closure` and
   // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
