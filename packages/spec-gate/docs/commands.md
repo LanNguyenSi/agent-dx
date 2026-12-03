@@ -256,7 +256,8 @@ matched. It is described in [drift.md](drift.md); the code lives in
 
 ## init
 
-`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]`
+`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]
+[--github-repo <owner/name> --branch <name> [--api-url <url>]]`
 installs the skill and the three role files of the package for Claude Code,
 Codex and opencode (`all`, or a comma list of `claude`, `codex` and `opencode`;
 default `claude`) below the target directory, which is the working directory
@@ -275,7 +276,15 @@ of the file and reads it back, and reports `write_failed` for that file when it
 lies outside, cannot be read back, is not the file whose identity was taken or
 holds other bytes than planned; the checks are by path and do not cover every
 swap (see [init.md](init.md), which states what stays unnoticed). It prints one JSON report line
-(`spec-gate-init/1`) with the status of each file. Re-run it after an update of
+(`spec-gate-init/1`) with the status of each file. With `--github-repo` and
+`--branch` (both, with the token in `GITHUB_TOKEN` as for `approve-check`) it
+first asks the host whether a review is enforced on that branch and adds a
+`proposal` to the report: `review_enforcement: require` when the host enforces
+the review or reads as not enforcing it (the reason then says a review rule is
+needed), `report` when the host cannot be read. It never writes
+`.spec-gate/config.yaml` and never proposes a value for `approval`; a host
+that cannot be asked ends the run with exit 2 before anything is written, and
+without the flags no host is asked. Re-run it after an update of
 the package. It is described in [init.md](init.md); the code lives in
 `src/init/`.
 

@@ -1541,6 +1541,12 @@ the review while the adapter reports `enforced`.
 Rulesets and branch protections hold for a branch, not for a path, so the
 answer is the same for `specs/` and `.spec-gate/`.
 
+`readBranchReviewEnforcement` in `src/host/github.ts` reads the same two
+sources by the same table for a branch the caller names, without a pull
+request. It is not a method of the adapter and no condition calls it;
+`spec-gate init` uses it for its proposal (see [init.md](init.md)). It sends
+no request the adapter does not send.
+
 ### Last change under `.spec-gate/`
 
 `commit` is the first entry of the commits of the target branch that touch
@@ -1654,7 +1660,9 @@ path that reads as `unknown` and names the gap
 `review-enforcement-unverified` in the report (see condition 6). It is a
 statement of the repository that the enforcement cannot be read, made by a
 person in a pull request of its own; it gives the token no permission and
-proves nothing about the branch.
+proves nothing about the branch. `spec-gate init --github-repo <owner>/<name>
+--branch <name>` asks the host the same question for a branch and proposes a
+level in its report, without writing the settings (see [init.md](init.md)).
 
 The list of activities stands under the same permission as the commits in
 "Permissions required for fine-grained personal access tokens". A token that

@@ -10,6 +10,7 @@ working directory unless `--target-dir` names another.
 spec-gate init
 spec-gate init --harness claude,codex --target-dir /path/to/some/repo
 spec-gate init -H all --force
+spec-gate init --github-repo acme/widgets --branch main
 ```
 
 | Option | Meaning |
@@ -17,6 +18,9 @@ spec-gate init -H all --force
 | `-H, --harness <list>` | `all`, or a comma separated list of `claude`, `codex` and `opencode`; default `claude`. Any other value is a usage error. |
 | `-t, --target-dir <dir>` | the directory the paths below are resolved under; it must exist. Default: the working directory. |
 | `--force` | replace a file whose content differs (`conflicted` or `outdated`). |
+| `--github-repo <owner/name>` | with `--branch`: ask this GitHub repository whether a review is enforced on the branch, and add a `proposal` for `review_enforcement` to the report (see [Proposing `review_enforcement`](#proposing-review_enforcement)). |
+| `--branch <name>` | with `--github-repo`: the branch that is asked about, usually the default branch. |
+| `--api-url <url>` | with `--github-repo`: the API root of the host; default `https://api.github.com`. `https`, or `http` for a loopback host. |
 
 ## What is written
 
@@ -143,7 +147,9 @@ then `written`, then `unchanged`); `ok` is false exactly when it is `conflicted`
 or `outdated`. A target with the status `outdated` also carries `from_version`,
 the first release in the ledger that rendered exactly its bytes for its path. When the
 ledger cannot be used (see [Updating](#updating)) and a file is `conflicted`, the
-report carries `warnings`, a list of one text, before `gate_version`. The paths
+report carries `warnings`, a list of one text, before `gate_version`. With
+`--github-repo` and `--branch` it carries `proposal` there as well (see
+[Proposing `review_enforcement`](#proposing-review_enforcement)). The paths
 are relative to the target directory. Exit 0 when every file is `written` or
 `unchanged`, 1 when one is `conflicted` or `outdated`, 2 on a usage error or
 refusal, and nothing on stdout. A refusal of `init` itself (an unknown harness, a link, a path
@@ -155,6 +161,66 @@ there, never echoed. `init` refuses with `platform_unsupported` on a platform
 without `O_NOFOLLOW` (Windows, for one), because it could not refuse a link when
 it opens a file. When the working directory no longer exists and no
 `--target-dir` is given, the refusal is `target_not_found`.
+
+## Proposing `review_enforcement`
+
+Condition 6 of `approve-check` asks the host whether a review is enforced on
+the target branch, and `review_enforcement` in `.spec-gate/config.yaml` says
+what the check does when the host cannot tell (see condition 6 in
+[approve.md](approve.md) and `config.yaml` in [formats.md](formats.md)). With
+`--github-repo <owner>/<name>` and `--branch <name>`, `init` asks the same
+question for that branch, without a pull request, and adds a `proposal` to
+its report:
+
+| What the host says | `enforcement` | `review_enforcement` proposed |
+|---|---|---|
+| a ruleset or the classic branch protection requires an approving review | `enforced` | `require` |
+| rulesets and protection can be read and neither requires an approving review | `not-enforced` | `require`; the reason says that a review rule is needed, because `report` would change nothing: a host that reads as not enforcing fails condition 6 under both levels |
+| anything else: a source that cannot be read and no source that proves the review | `unknown` | `report`; the reason says what an approval no longer says then |
+
+```json
+{"schema":"spec-gate-init/1","ok":true,"status":"unchanged","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"unchanged"}],"proposal":{"branch":"main","enforcement":"unknown","review_enforcement":"report","reason":"<text>"},"gate_version":"<version>"}
+```
+
+`proposal` holds `branch` (the name that was asked about), `enforcement` (the
+adapter's answer), `review_enforcement` (the value proposed) and `reason`. It
+stands after `targets` and `warnings`, before `gate_version`. It changes
+neither `ok`, `status` nor the exit code.
+
+It is a proposal and nothing more:
+
+- `init` never writes `.spec-gate/config.yaml`, with the flags or without. A
+  person puts the value into the settings, in a pull request of its own.
+- `init` never proposes a value for `approval`. Switching the approval off
+  is a decision no answer of a host stands for.
+- `report` is proposed only for a host that cannot be read. It lowers what an
+  approval says, so read condition 6 in [approve.md](approve.md) before
+  taking it over; enforcing the review through a ruleset the token can read
+  keeps `require`.
+
+The token is read from the environment variable `GITHUB_TOKEN` only, as for
+`approve-check`: no option takes it, and a run whose output would hold it
+prints nothing of that output (`output_withheld`). The read needs what
+condition 6 needs (see "Token and permissions" in [approve.md](approve.md)),
+is read-only and asks for two things at most: the rules of the branch and,
+when they do not prove the review, its classic protection. It does not check
+that the branch exists: a
+mistyped name is asked about as it was typed, and `proposal.branch` shows it.
+
+The host is asked before anything is written. These end with exit 2, one
+line `spec-gate: init: <code>: <message>` on stderr, and no file written:
+
+| Code | When |
+|---|---|
+| `host_flags_incomplete` | `--github-repo` without `--branch`, `--branch` without `--github-repo`, or `--api-url` without both |
+| `token_missing` | `GITHUB_TOKEN` is not set or empty |
+| `host_failed` | the adapter refuses the repository, the branch or the API root, or a request fails; the line carries the adapter's message, which names the request and so the repository and branch that were asked about |
+
+One more code exists for a run that already wrote: `output_withheld` (exit
+2, nothing on stdout) when an output would have held the token.
+
+Without `--github-repo`, `--branch` and `--api-url` no host is asked, no token
+is read and the report has no `proposal`.
 
 ## Updating
 

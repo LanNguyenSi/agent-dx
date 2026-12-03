@@ -34,7 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither key behaves as before; the `spec-gate-approve/1` report can carry
   two new gap codes, the `spec-gate-closure/1` report an optional `approval`
   field, and a reader of the `ow` briefing must accept a leading YAML comment
-  line.
+  line. `spec-gate init --github-repo <owner/name> --branch <name> [--api-url
+  <url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
+  is enforced on that branch (a branch-level read of the two sources condition
+  6 reads, without a pull request) and adds a `proposal` to its
+  `spec-gate-init/1` report: `require` when the host enforces the review or
+  reads as not enforcing it, `report` when the host cannot be read, each with
+  a reason. It never writes `.spec-gate/config.yaml` and never proposes a
+  value for `approval`; without the flags no host is asked and the report is
+  as before.
 
 ### Changed
 

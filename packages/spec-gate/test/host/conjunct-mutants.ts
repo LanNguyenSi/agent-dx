@@ -1494,6 +1494,22 @@ const enforcement: Omit<ConjunctMutant, "table">[] = [
     with: "        [],",
     untyped: true,
   },
+  {
+    id: "C-ENF-16",
+    match: "return enforcementOf(branch);",
+    with: 'return enforcementOf("main");',
+  },
+  // readBranchReviewEnforcement: the read without a pull request.
+  {
+    id: "C-BRE-01",
+    match: "if (!isBranch(asked)) {",
+    with: "if (!isBranch(asked) && false) {",
+  },
+  {
+    id: "C-BRE-02",
+    match: "return enforcementOf(asked);",
+    with: 'return enforcementOf("main");',
+  },
 ];
 
 const configCommit: Omit<ConjunctMutant, "table">[] = [
