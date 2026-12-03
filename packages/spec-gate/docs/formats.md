@@ -753,16 +753,16 @@ fetched head of the remote branch for `intake file` (which falls back to
 `specs` when the file there is absent or does not parse, so the check that
 reads the file reports it). Condition 6 of the approval check asks the host
 about `<specs_root>/` and `.spec-gate/`. Changing the key in a pull request
-changes `.spec-gate/`, which fails condition 7, and `repo-check` reports a root
-that moves away from a protected spec as `specs-root-moved` (see
-[lint.md](lint.md)). The supported move of a root in a repository that holds
-protected specs is one change that sets `specs_root` and moves every protected
-spec directory (a status other than `draft`, or a sibling `bindings.log`) with
-its `bindings.log` unchanged (the same bytes, or the old bytes followed by more
-entries) to `<new root>/<name>/`: `repo-check` reports nothing for a spec that
-moved this way, neither `spec-removed` nor `log-removed`, and reports
-`specs-root-moved` for every protected spec whose directory at the new root
-does not hold the same id, a status other than `draft` and such a log. `answer`
+changes `.spec-gate/`, which fails condition 7. The root is set once: a
+repository that already holds a protected spec (a status other than `draft`, or
+a sibling `bindings.log`) at `<specs_root>/<name>/` keeps its root, and
+`repo-check` reports `specs-root-moved` for each such spec when `specs_root`
+differs between the diff base and `HEAD`, whatever `HEAD` holds under the new
+root (see [lint.md](lint.md)). Moving specs to a new root is not supported,
+because the propose and bind records of a protected spec point at its old path
+and no later check can follow them to a new one. A change of the root is
+allowed while the old root holds drafts without a log only, or no spec at all.
+`answer`
 and `intake file --check` do not read the file; they accept a spec directory
 whose parent is named `specs`, and the default root, respectively (`--check`
 fails with `meta-missing` in a repository whose `specs_root` is set).

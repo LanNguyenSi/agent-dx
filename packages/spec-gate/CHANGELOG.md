@@ -69,24 +69,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `repo-check`, the fetched head of the remote branch for `intake file`. A new
   `repo-check` finding, `specs-root-moved`, reports a `specs_root` that
   differs between the diff base and `HEAD` while a protected spec (a status
-  other than `draft`, or a sibling `bindings.log`) stays under the old root or
-  has no kin under the new one: the same id, a status other than `draft` and a
-  log that starts with the old log, at `<new root>/<name>/`. Upgrade note: a
-  repository that does not set the key behaves as before, with these changed
-  texts: the `approve-check` and `propose` refusals and the `bindings-log`
+  other than `draft`, or a sibling `bindings.log`) lies under the old root.
+  Upgrade note: a repository that does not set the key behaves as before,
+  with these changed texts: the `approve-check` and `propose` refusals and the `bindings-log`
   finding `spec-off-layout` now read "one level below the spec root specs/ of
   the repository" where they read "one level below specs/ at the top level of
   the repository", the `--carry-from` refusal for a value that is no spec ID
   no longer names `specs/`, and the description of the `bindings-log` rule
   names the spec root; the `spec-gate-repo-check/1` report can carry the new
   code `specs-root-moved`, and a reader of the `spec-gate-approve/1` report
-  sees `<root>/` in the condition 6 message and detail. A repository that
-  sets the key moves its specs in the same change: it sets `specs_root` and
-  moves every protected spec directory with its `bindings.log` unchanged (the
-  same bytes, or more entries after them) to `<new root>/<name>/`; `repo-check`
-  reports nothing for a spec that moved this way (no `spec-removed`, no
-  `log-removed`), and the old paths are `spec-off-layout` afterwards. `intake
-  file` now reads the root from the fetched default-branch commit, so it
+  sees `<root>/` in the condition 6 message and detail. The root is set once:
+  a repository that already holds proposed or otherwise protected specs keeps
+  its root, and moving specs to a new root is not supported, because the
+  propose and bind records of a protected spec point at its old path. The key
+  can be set while the repository holds no protected spec. `intake file`
+  now reads the root from the fetched default-branch commit, so it
   contacts the remote before the refusals that depend on the spec directory
   (`source-exists` and the carry-over checks that read the old spec); an
   attachment that cannot be used and a `--carry-from` value that is no spec ID

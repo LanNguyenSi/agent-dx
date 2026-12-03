@@ -234,7 +234,6 @@ interface Prepared {
   root: string;
   /** `<root>/<id>/source`, as shown in a message. */
   shown: string;
-  attachments: SourceAttachment[];
   carry: CarrySource | null;
 }
 
@@ -345,7 +344,7 @@ export async function intakeFile(
         lines,
       });
     }
-    return { root, shown: shownSource, attachments, carry: carried };
+    return { root, shown: shownSource, carry: carried };
   };
   // The spec root is a setting of the commit the intake fetches, which is
   // known only after the fetch. The refusals that depend on the root are

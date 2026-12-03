@@ -1,7 +1,8 @@
 /**
  * `repo-check` under `specs_root`: the `log-missing` finding looks at the
  * spec root of the settings at the reference commit (never HEAD's), and a
- * root that moves away from a proposed spec is `specs-root-moved`.
+ * change of the root while a protected spec lies under the old one is
+ * `specs-root-moved`.
  */
 import { describe, expect, it } from "vitest";
 import { repoCheck, type RepoCheckReport } from "../../src/repo/index.js";
@@ -129,8 +130,12 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
       "specs/a/spec.md": spec("a", "proposed"),
       "specs/a/bindings.log": LOG,
     };
+    const supersededText = spec("b", "superseded").replace(
+      /^status: superseded$/m,
+      "status: superseded\nsuperseded_by: a",
+    );
 
-    it("the head moves the root away from a proposed spec that stays: a finding at the spec", async () => {
+    it("the head changes the root and a proposed spec stays under the old root: a finding at the spec", async () => {
       const repo = await merged(proposed);
       await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
       const report = check(repo);
@@ -139,17 +144,150 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
       ]);
       expect(report.findings[0]!.message).toContain("specs/");
       expect(report.findings[0]!.message).toContain("docs/specs");
+      expect(report.findings[0]!.message).toContain("set once");
       expect(report.ok).toBe(false);
     });
 
-    it("the head moves the root and no spec of the diff base is under the old root: no finding", async () => {
-      const repo = await merged({ "README.md": "x\n" });
+    it("a superseded spec left under the old root: a finding", async () => {
+      const repo = await merged({ "specs/b/spec.md": supersededText });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      expect(found(repo)).toEqual(["specs/b/spec.md specs-root-moved"]);
+    });
+
+    it("a draft with a merged log left under the old root: a finding", async () => {
+      const repo = await merged({
+        "specs/a/spec.md": spec("a", "draft"),
+        "specs/a/bindings.log": LOG,
+      });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      expect(found(repo)).toEqual(["specs/a/spec.md specs-root-moved"]);
+    });
+
+    it("every protected spec left under the old root is its own finding, a draft without a log is none", async () => {
+      const repo = await merged({
+        ...proposed,
+        "specs/b/spec.md": supersededText,
+        "specs/c/spec.md": spec("c", "draft"),
+      });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      expect(found(repo)).toEqual([
+        "specs/a/spec.md specs-root-moved",
+        "specs/b/spec.md specs-root-moved",
+      ]);
+    });
+
+    it("the root moves from docs/specs to specs and the spec stays under docs/specs: a finding", async () => {
+      const repo = await merged({
+        [CONFIG]: rootIs("docs/specs"),
+        "docs/specs/a/spec.md": spec("a", "proposed"),
+        "docs/specs/a/bindings.log": LOG,
+      });
+      await repo.commit({ [CONFIG]: rootIs("specs") }, "move the root back");
+      expect(found(repo)).toEqual(["docs/specs/a/spec.md specs-root-moved"]);
+    });
+
+    it("the spec and its log copied to the new root, the old ones kept: a finding for the old spec", async () => {
+      const repo = await merged(proposed);
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "docs/specs/a/spec.md": spec("a", "proposed"),
+          "docs/specs/a/bindings.log": LOG,
+        },
+        "copy the spec to the new root",
+      );
+      expect(found(repo)).toEqual(["specs/a/spec.md specs-root-moved"]);
+    });
+
+    it("the spec and its log moved to the new root: the move is reported with its removals", async () => {
+      const repo = await merged(proposed);
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "docs/specs/a/spec.md": spec("a", "proposed"),
+          "docs/specs/a/bindings.log": LOG,
+          "specs/a/spec.md": null,
+          "specs/a/bindings.log": null,
+        },
+        "move the root and the spec",
+      );
+      expect(found(repo)).toEqual([
+        "specs/a/bindings.log log-removed",
+        "specs/a/spec.md spec-removed",
+        "specs/a/spec.md specs-root-moved",
+      ]);
+    });
+
+    it("one spec moved and a second deleted under the old root: both are reported in full", async () => {
+      const repo = await merged({
+        ...proposed,
+        "specs/b/spec.md": supersededText,
+        "specs/b/bindings.log": LOG,
+      });
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "docs/specs/a/spec.md": spec("a", "proposed"),
+          "docs/specs/a/bindings.log": LOG,
+          "specs/a/spec.md": null,
+          "specs/a/bindings.log": null,
+          "specs/b/spec.md": null,
+          "specs/b/bindings.log": null,
+        },
+        "move one, delete the other",
+      );
+      expect(found(repo)).toEqual([
+        "specs/a/bindings.log log-removed",
+        "specs/a/spec.md spec-removed",
+        "specs/a/spec.md specs-root-moved",
+        "specs/b/bindings.log log-removed",
+        "specs/b/spec.md spec-removed",
+        "specs/b/spec.md specs-root-moved",
+      ]);
+    });
+
+    it("a protected spec outside the layout is judged by its path, whatever the root", async () => {
+      const repo = await merged({
+        "elsewhere/a/spec.md": spec("a", "proposed"),
+        "elsewhere/a/bindings.log": LOG,
+      });
       await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
       expect(found(repo)).toEqual([]);
     });
 
-    it("the head moves the root and the old root holds only a draft: no finding", async () => {
+    it("a protected spec deeper below the old root is not the layout: no finding", async () => {
+      const repo = await merged({
+        "specs/team/a/spec.md": spec("a", "proposed"),
+        "specs/team/a/bindings.log": LOG,
+      });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      expect(found(repo)).toEqual([]);
+    });
+
+    it("the root changes and the old root holds only drafts without a log: no finding", async () => {
+      const repo = await merged({
+        "specs/a/spec.md": spec("a", "draft"),
+        "specs/b/spec.md": spec("b", "draft"),
+      });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      expect(found(repo)).toEqual([]);
+    });
+
+    it("the root changes and the drafts move along with it: no finding", async () => {
       const repo = await merged({ "specs/a/spec.md": spec("a", "draft") });
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "docs/specs/a/spec.md": spec("a", "draft"),
+          "specs/a/spec.md": null,
+        },
+        "move the root and the draft",
+      );
+      expect(found(repo)).toEqual([]);
+    });
+
+    it("the root changes in a repository without any spec: no finding", async () => {
+      const repo = await merged({ "README.md": "x\n" });
       await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
       expect(found(repo)).toEqual([]);
     });
@@ -163,179 +301,6 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
     it("the head names the default root explicitly where there was none: no finding", async () => {
       const repo = await merged(proposed);
       await repo.commit({ [CONFIG]: rootIs("specs") }, "spell the default");
-      expect(found(repo)).toEqual([]);
-    });
-
-    it("the root moves from docs/specs to specs and the spec stays under docs/specs: a finding", async () => {
-      const repo = await merged({
-        [CONFIG]: rootIs("docs/specs"),
-        "docs/specs/a/spec.md": spec("a", "proposed"),
-        "docs/specs/a/bindings.log": LOG,
-      });
-      await repo.commit({ [CONFIG]: rootIs("specs") }, "move the root back");
-      expect(found(repo)).toEqual(["docs/specs/a/spec.md specs-root-moved"]);
-    });
-
-    const moveTo = (extra: Record<string, string | null>) => ({
-      [CONFIG]: rootIs("docs/specs"),
-      "specs/a/spec.md": null,
-      "specs/a/bindings.log": null,
-      ...extra,
-    });
-
-    it("the head moves the root and the spec with its log unchanged: no finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": spec("a", "proposed"),
-          "docs/specs/a/bindings.log": LOG,
-        }),
-        "move the root and the spec",
-      );
-      expect(found(repo)).toEqual([]);
-    });
-
-    it("the head moves the root and the spec, and the log grows at the new place: no finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": spec("a", "proposed"),
-          "docs/specs/a/bindings.log": `${LOG}one more line\n`,
-        }),
-        "move the root and the spec",
-      );
-      expect(found(repo)).toEqual([]);
-    });
-
-    it("the head moves the root and the spec but not the log: every removal is reported", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        {
-          [CONFIG]: rootIs("docs/specs"),
-          "docs/specs/a/spec.md": spec("a", "proposed"),
-          "specs/a/spec.md": null,
-          "specs/a/bindings.log": null,
-        },
-        "move the root and the spec",
-      );
-      expect(found(repo)).toEqual([
-        "specs/a/bindings.log log-removed",
-        "specs/a/spec.md spec-removed",
-        "specs/a/spec.md specs-root-moved",
-      ]);
-    });
-
-    it("the head moves the root and the spec with a rewritten log: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": spec("a", "proposed"),
-          "docs/specs/a/bindings.log": "a fresh log line\n",
-        }),
-        "move the root, restart the log",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a same-id draft at the new root, the proposed spec removed: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({ "docs/specs/a/spec.md": spec("a", "draft") }),
-        "move the root, a draft with the same id",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a same-id draft at the new root that carries the old log unchanged: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": spec("a", "draft"),
-          "docs/specs/a/bindings.log": LOG,
-        }),
-        "move the root, back to draft",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a same-id proposed spec with a fresh log at the new root: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": spec("a", "proposed"),
-          "docs/specs/a/bindings.log": "a fresh log line\n",
-        }),
-        "move the root, a fresh log",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a proposed spec at the new root without any log: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        moveTo({ "docs/specs/a/spec.md": spec("a", "proposed") }),
-        "move the root, no log",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a superseded spec left under the old root: a finding", async () => {
-      const superseded = spec("a", "superseded").replace(
-        /^status: superseded$/m,
-        "status: superseded\nsuperseded_by: b",
-      );
-      const repo = await merged({ "specs/a/spec.md": superseded });
-      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
-      expect(found(repo)).toEqual(["specs/a/spec.md specs-root-moved"]);
-    });
-
-    it("a draft with a merged log left under the old root: a finding", async () => {
-      const repo = await merged({
-        "specs/a/spec.md": spec("a", "draft"),
-        "specs/a/bindings.log": LOG,
-      });
-      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
-      expect(found(repo)).toEqual(["specs/a/spec.md specs-root-moved"]);
-    });
-
-    it("a superseded spec moved with its log: no finding", async () => {
-      const superseded = spec("a", "superseded").replace(
-        /^status: superseded$/m,
-        "status: superseded\nsuperseded_by: b",
-      );
-      const repo = await merged({
-        "specs/a/spec.md": superseded,
-        "specs/a/bindings.log": LOG,
-      });
-      await repo.commit(
-        moveTo({
-          "docs/specs/a/spec.md": superseded,
-          "docs/specs/a/bindings.log": LOG,
-        }),
-        "move the root and the spec",
-      );
-      expect(found(repo)).toEqual([]);
-    });
-
-    it("the spec of the new root has another id: a finding", async () => {
-      const repo = await merged(proposed);
-      await repo.commit(
-        {
-          [CONFIG]: rootIs("docs/specs"),
-          "docs/specs/a/spec.md": spec("other", "proposed"),
-          "docs/specs/a/bindings.log": LOG,
-        },
-        "move the root, another spec at the name",
-      );
-      expect(found(repo)).toContain("specs/a/spec.md specs-root-moved");
-    });
-
-    it("a proposed spec outside the layout is judged by its path, not by the root", async () => {
-      const repo = await merged({
-        "elsewhere/a/spec.md": spec("a", "proposed"),
-        "elsewhere/a/bindings.log": LOG,
-      });
-      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
       expect(found(repo)).toEqual([]);
     });
   });

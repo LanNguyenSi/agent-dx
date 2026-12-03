@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { intakeFile } from "../../src/adapters/file.js";
 import type { FileIntakeOptions } from "../../src/adapters/file.js";
-import { IntakeError } from "../../src/intake/index.js";
+import { IntakeError, readCarrySource } from "../../src/intake/index.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -305,5 +305,26 @@ describe("intake file --carry-from under specs_root docs/specs", () => {
     expect(error).toBeInstanceOf(IntakeError);
     expect((error as IntakeError).code).toBe("carry-source-invalid");
     expect(fs.existsSync(path.join(outside, NEW))).toBe(false);
+  });
+
+  it("readCarrySource called directly refuses an id that is no spec id, even where the path would lead to a valid source", async () => {
+    const c = await greenfield();
+    // The same files one level above the spec root: without the id check,
+    // `../copy` would resolve to a directory that holds a complete source.
+    fs.cpSync(c.oldDir, path.join(c.repo, "docs", "copy"), {
+      recursive: true,
+    });
+    expect(() => readCarrySource(c.repo, OLD, ROOT)).not.toThrow();
+    for (const id of ["../copy", "a/b", ".."]) {
+      let error: unknown;
+      try {
+        readCarrySource(c.repo, id, ROOT);
+      } catch (err) {
+        error = err;
+      }
+      expect(error, id).toBeInstanceOf(IntakeError);
+      expect((error as IntakeError).code, id).toBe("carry-source-invalid");
+      expect((error as IntakeError).message, id).toContain("spec ID");
+    }
   });
 });

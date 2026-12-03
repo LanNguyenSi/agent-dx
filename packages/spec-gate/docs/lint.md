@@ -274,7 +274,7 @@ One more finding starts at `HEAD` alone, not at the diff base:
 | Code | Condition at `HEAD` |
 |---|---|
 | `log-missing` | a spec the pull request adds or changes at `<root>/<name>/spec.md` (its entry differs from the diff base's) with status `proposed` has a regular `bindings.log` (ASCII case ignored) beside it in the `HEAD` tree; `<root>` is `specs` unless `specs_root` says otherwise at the `--default-ref` commit |
-| `specs-root-moved` | when `specs_root` at `HEAD` differs from the one at the diff base, every protected spec (a status other than `draft`, or a sibling `bindings.log`) at `<old root>/<name>/` at the diff base has, at `<new root>/<name>/` at `HEAD`, a regular `spec.md` with the same id and a status other than `draft`, and a regular file of the same name for each of its logs whose bytes start with the old log. The supported move sets `specs_root` and moves every such directory with its log unchanged in one change; a spec that moved this way is not reported as `spec-removed` or `log-removed`, and a spec left behind, a draft or another id at the new place, or a log that does not extend the old one is `specs-root-moved` |
+| `specs-root-moved` | when `specs_root` at `HEAD` differs from the one at the diff base, no protected spec (a status other than `draft`, or a sibling `bindings.log`) lies at `<old root>/<name>/` at the diff base; one finding for each that does, whatever `HEAD` holds under the old or the new root. The root is set once: a repository that holds protected specs keeps its root, and moving specs to a new root is not supported, because their propose and bind records point at the old paths. Drafts without a log under the old root, and specs outside `<old root>/<name>/`, are not affected |
 
 `log-missing` is the pull-request-wide side of the ignored-log fault: `propose`
 writes the log with the status, so a proposed spec with no log in the tree was
@@ -287,6 +287,15 @@ the pull request leaves unchanged, nor for a spec whose log the diff base held
 and `HEAD` lost (that is `log-removed`, once). It counts toward the cap on
 files named `spec.md`: more than 1000 such changed specs at `HEAD` is
 `tree-too-large`. Only the tree of `HEAD` is read; the work tree is not asked.
+
+`log-missing` uses the root of the `--default-ref` commit. A proposed spec that
+the pull request adds under a new root in the same change that sets
+`specs_root` is therefore not judged by `log-missing` (and a later pull request
+does not judge it either, as the reference then holds the new root only after
+the merge and the spec is unchanged); the lint and `approve-check` of that
+spec report the missing log where they run. This is a known gap. Such a change
+cannot hold protected specs under the old root (`specs-root-moved`), but it can
+add new ones under the new root.
 
 A protected spec that turns up at `HEAD` under another path is still
 `spec-removed` for its old path: a proposed spec keeps its directory. A

@@ -462,10 +462,12 @@ removes its `bindings.log` is not approved.
   file is restored in the work tree without a commit, and a spec the head
   holds is not a finding when the work tree lacks it.
 - The whole tree is walked, not only the spec root: a protected `spec.md`
-  anywhere counts, as for `repo-check`. The findings that look at the spec root
-  (default `specs/`) alone are `log-missing`: a proposed spec the head adds or
-  changes under
-  `<root>/<name>/` without a regular `bindings.log` beside it (see lint.md).
+  anywhere counts, as for `repo-check`. The finding that looks at the spec root
+  (default `specs/`) alone is `log-missing`: a proposed spec the head adds or
+  changes under `<root>/<name>/` without a regular `bindings.log` beside it
+  (see lint.md). `specs-root-moved` compares the root at the measuring base
+  with the one at the head: a changed root with a protected spec under the old
+  one (the root is set once, see lint.md).
 - The walk starts at the measuring base, not at the tip of the default
   branch: a spec merged there after the pull request forked, which the head
   has not merged, is not counted as removed.

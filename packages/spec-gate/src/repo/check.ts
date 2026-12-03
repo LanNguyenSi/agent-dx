@@ -18,8 +18,7 @@
  *   (`spec-status-reverted`), and a regular file at the
  *   path of every sibling log (`log-removed`). A protected spec that turns
  *   up at HEAD under another path is still `spec-removed` for its old one:
- *   a proposed spec keeps its directory (the one exception is the move of
- *   the whole spec root, below).
+ *   a proposed spec keeps its directory.
  *
  * One finding starts at HEAD alone (`log-missing`): a spec of the layout
  * `<root>/<name>/` that HEAD adds or changes, with status `proposed`, and no
@@ -30,16 +29,14 @@
  * otherwise), never the one of HEAD.
  *
  * One finding compares two roots (`specs-root-moved`): the `specs_root` at
- * the diff base differs from the one at HEAD, and a protected spec of the
- * layout under the old root at the diff base (a status other than `draft`,
- * or a sibling log) has no kin under the new root at HEAD. Kin is the
- * directory `<newRoot>/<name>/` with a regular `spec.md` of the same id and
- * a status other than `draft`, and, for each log of the old directory, a
- * regular log of the same name whose bytes start with the old log. A root
- * moves with every protected spec under it, each with its log unchanged, or
- * not at all; a spec that moved this way is not reported as removed. HEAD's
- * config is read here only to see that move, and nothing else takes a root
- * from it.
+ * the diff base differs from the one at HEAD, and the diff base holds a
+ * protected spec of the layout under the old root (a status other than
+ * `draft`, or a sibling log). The root is set once: a repository with such a
+ * spec keeps its root, whatever HEAD holds under the new one, because the
+ * propose and bind records of the spec point at its old path. A spec that
+ * leaves its old directory is also reported as removed, as it always was.
+ * HEAD's config is read here only to see the change of the root, and nothing
+ * else takes a root from it.
  *
  * Caps: a tree of more than `MAX_TREE_ENTRIES` entries or more than
  * `MAX_LISTING_BYTES` of listing, or more than `MAX_SPEC_FILES` files named
@@ -203,7 +200,6 @@ function checkCandidate(
   candidate: Candidate,
   base: TreeListing,
   head: TreeListing,
-  movedAway: boolean,
 ): RepoCheckFinding[] {
   const headSpec = head.entries.get(candidate.key);
   if (
@@ -225,13 +221,10 @@ function checkCandidate(
     findings.push({ path: where, code, message });
   };
   if (!isRegular(headSpec)) {
-    // A spec that moved with the root to its kin is not a removal.
-    if (!movedAway) {
-      add(
-        "spec-removed",
-        `the spec ${at.id} (${why} at the diff base) has no regular ${SPEC_NAME} at this path at HEAD; a spec that is protected keeps its directory`,
-      );
-    }
+    add(
+      "spec-removed",
+      `the spec ${at.id} (${why} at the diff base) has no regular ${SPEC_NAME} at this path at HEAD; a spec that is protected keeps its directory`,
+    );
   } else {
     const now = specOf(readBlobById(repo, headSpec.oid));
     if (now === null) {
@@ -255,7 +248,7 @@ function checkCandidate(
     }
   }
   for (const log of candidate.logs) {
-    if (!movedAway && !isRegular(head.entries.get(log))) {
+    if (!isRegular(head.entries.get(log))) {
       add(
         "log-removed",
         `the ${LOG_NAME} of the spec ${at.id} exists at the diff base and is not a regular file at this path at HEAD; a merged log is never removed`,
@@ -344,57 +337,6 @@ function checkHeadLogs(
   return findings;
 }
 
-/** Where a candidate of the layout under `oldRoot` lies under `newRoot`, or `null` when it is not of that layout. */
-function movedKeyOf(
-  candidate: Candidate,
-  oldRoot: string,
-  newRoot: string,
-): { dir: string; name: string } | null {
-  const { dir, name } = splitKey(candidate.key);
-  const layout = dir.slice(0, -1);
-  if (!isSpecLayoutPath(layout, oldRoot)) return null;
-  return { dir: `${newRoot}/${layout.slice(oldRoot.length + 1)}/`, name };
-}
-
-/** Whether `head` starts with the bytes of `old`. */
-function startsWithBytes(head: Buffer, old: Buffer): boolean {
-  return head.length >= old.length && head.subarray(0, old.length).equals(old);
-}
-
-/**
- * Whether the protected spec `candidate` (id and status as of the diff base
- * in `at`) has kin at HEAD under `newRoot`: a regular `spec.md` of the same
- * name and id with a status other than `draft`, and for every log of the old
- * directory a regular log of the same name at the new directory that starts
- * with the old bytes.
- */
-function hasKinAtNewRoot(
-  repo: string,
-  base: TreeListing,
-  head: TreeListing,
-  candidate: Candidate,
-  at: { id: string },
-  oldRoot: string,
-  newRoot: string,
-): boolean {
-  const target = movedKeyOf(candidate, oldRoot, newRoot);
-  if (target === null) return false;
-  const there = head.entries.get(`${target.dir}${target.name}`);
-  if (!isRegular(there)) return false;
-  const now = specOf(readBlobById(repo, there.oid));
-  if (now === null || now.id !== at.id || now.status === "draft") return false;
-  for (const log of candidate.logs) {
-    const oldLog = base.entries.get(log);
-    const newLog = head.entries.get(`${target.dir}${splitKey(log).name}`);
-    if (oldLog === undefined || !isRegular(newLog)) return false;
-    const oldBytes = readBlobById(repo, oldLog.oid);
-    const newBytes = readBlobById(repo, newLog.oid);
-    if (oldBytes === null || newBytes === null) return false;
-    if (!startsWithBytes(newBytes, oldBytes)) return false;
-  }
-  return true;
-}
-
 /** The protected spec `candidate` at the diff base: a status other than `draft`, or a sibling log. */
 function protectedAt(
   repo: string,
@@ -408,55 +350,31 @@ function protectedAt(
 }
 
 /**
- * The candidates of the layout under the old root that moved with a changed
- * root to their kin under the new root (keys of the candidates).
- */
-function movedCandidates(
-  repo: string,
-  base: TreeListing,
-  head: TreeListing,
-  candidates: readonly Candidate[],
-  oldRoot: string,
-  newRoot: string,
-): Set<string> {
-  const moved = new Set<string>();
-  if (oldRoot === newRoot) return moved;
-  for (const candidate of candidates) {
-    const at = protectedAt(repo, candidate);
-    if (at === null) continue;
-    if (hasKinAtNewRoot(repo, base, head, candidate, at, oldRoot, newRoot)) {
-      moved.add(candidate.key);
-    }
-  }
-  return moved;
-}
-
-/**
- * The findings of a moved spec root: `oldRoot` (at the diff base) and
+ * The findings of a changed spec root: `oldRoot` (at the diff base) and
  * `newRoot` (at HEAD) differ, and a protected spec of the layout under the
- * old root at the diff base has no kin at `<newRoot>/<name>/` at HEAD (see
- * the header). Only specs at the layout are looked at: a protected spec
- * elsewhere is judged by its path as before.
+ * old root at the diff base exists (see the header), one finding for each.
+ * What HEAD holds under either root does not matter. Only specs at the
+ * layout are looked at: a protected spec elsewhere is judged by its path as
+ * before.
  */
-function checkRootMoved(
+function checkRootChanged(
   repo: string,
   candidates: readonly Candidate[],
-  moved: ReadonlySet<string>,
   oldRoot: string,
   newRoot: string,
 ): RepoCheckFinding[] {
   if (oldRoot === newRoot) return [];
   const findings: RepoCheckFinding[] = [];
   for (const candidate of candidates) {
-    const target = movedKeyOf(candidate, oldRoot, newRoot);
-    if (target === null || moved.has(candidate.key)) continue;
+    const { dir } = splitKey(candidate.key);
+    if (!isSpecLayoutPath(dir.slice(0, -1), oldRoot)) continue;
     const at = protectedAt(repo, candidate);
     if (at === null) continue;
     const why = at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
     findings.push({
       path: displayPath(candidate.key),
       code: "specs-root-moved",
-      message: `the spec ${at.id} (${why} at the diff base) lies under the spec root ${oldRoot}/ at the diff base, and specs_root is ${newRoot} at HEAD with no spec ${at.id} with a status other than draft and its ${LOG_NAME} extending the old one at ${target.dir}; a protected spec keeps its directory and log, so the root moves only together with every protected spec under it`,
+      message: `the spec ${at.id} (${why} at the diff base) lies under the spec root ${oldRoot}/ at the diff base, and specs_root is ${newRoot} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
     });
   }
   return findings;
@@ -473,24 +391,8 @@ export function checkRepository(git: GitInputs): RepoCheckReport {
     specFiles = candidates.length;
     const oldRoot = specsRootAt(git.repo, git.diffBase);
     const newRoot = specsRootAt(git.repo, git.head);
-    const moved = movedCandidates(
-      git.repo,
-      base,
-      head,
-      candidates,
-      oldRoot,
-      newRoot,
-    );
     for (const candidate of candidates) {
-      findings.push(
-        ...checkCandidate(
-          git.repo,
-          candidate,
-          base,
-          head,
-          moved.has(candidate.key),
-        ),
-      );
+      findings.push(...checkCandidate(git.repo, candidate, base, head));
     }
     findings.push(
       ...checkHeadLogs(
@@ -500,7 +402,7 @@ export function checkRepository(git: GitInputs): RepoCheckReport {
         candidates,
         specsRootAt(git.repo, git.reference),
       ),
-      ...checkRootMoved(git.repo, candidates, moved, oldRoot, newRoot),
+      ...checkRootChanged(git.repo, candidates, oldRoot, newRoot),
     );
   } catch (err) {
     if (!(err instanceof TreeTooLargeError)) throw err;
