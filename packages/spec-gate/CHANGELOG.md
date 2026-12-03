@@ -20,8 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not be verified and that a merge without a review may be possible, and
   the report carries the gap `review-enforcement-unverified`. A path the host
   reads as `not-enforced` and a host that does not answer fail under both
-  levels. The key is read at the tip of the default branch only; a value
-  outside the list makes the file invalid and is never read as a default.
+  levels. `approval: required | none` (default `required`, today's check)
+  switches the approval off for a repository: with `none`, `approve-check`
+  evaluates its eight conditions as always, never reports `approved: true`,
+  names the gap `approval-disabled` and exits 1; `export --format ow` starts
+  its briefing with the comment line `# not approved (approval: none): ...`,
+  and `closure` adds `approval: "none"` to its report and prints `spec-gate:
+  closure: not approved (approval: none)` on stderr, without changing a row,
+  `ok` or its exit code. Neither verb is gated on an approval. Both keys are
+  read at the tip of the default branch only (`export` and `closure`: at the
+  `--default-ref` commit); a value outside the list makes the file invalid
+  and is never read as a default. Upgrade note: a repository that sets
+  neither key behaves as before; the `spec-gate-approve/1` report can carry
+  two new gap codes, the `spec-gate-closure/1` report an optional `approval`
+  field, and a reader of the `ow` briefing must accept a leading YAML comment
+  line.
 
 ### Changed
 

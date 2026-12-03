@@ -52,6 +52,7 @@ import {
   isCommit,
   readBlobAtCommit,
 } from "../lint/git/index.js";
+import { approvalSettingAt } from "../lint/git/config.js";
 import { resolveGitInputs } from "../lint/git/resolve.js";
 import { specDirState } from "../lint/files.js";
 import {
@@ -468,6 +469,8 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   const unknown = Object.keys(evidence)
     .filter((id) => !planIds.has(id))
     .sort((a, b) => tpNumber(a) - tpNumber(b));
+  // Not a gate: the level is shown, and no row depends on it.
+  const approval = approvalSettingAt(repo, defaultCommit);
   const report: ClosureReport = {
     format: CLOSURE_FORMAT,
     spec: spec.frontmatter.id,
@@ -482,6 +485,7 @@ function judge(specDir: string, request: ClosureRequest): Judged {
             api_url: request.apiUrl ?? null,
           },
         }),
+    ...(approval === "required" ? {} : { approval }),
     ok: counts.failed === 0 && counts.unproven === 0,
     rows,
     counts,

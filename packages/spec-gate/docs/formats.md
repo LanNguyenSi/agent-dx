@@ -690,11 +690,12 @@ approvers: [alice, bob]
 agent_identities: [spec-bot]
 signing_keys: []
 review_enforcement: require
+approval: required
 ```
 
 Every key is optional. Defaults: `questions.warn_above` is 7, the three lists
-are empty, `review_enforcement` is `require`. An empty file is an error; write
-`{}` to accept every default.
+are empty, `review_enforcement` is `require`, `approval` is `required`. An
+empty file is an error; write `{}` to accept every default.
 A person who is both an approver and an agent identity is not a parse error;
 the approval check reports it.
 
@@ -708,6 +709,16 @@ value and a value that is no string are errors (`invalid-value` for a string
 outside the list, `wrong-type` otherwise): the file then does not parse, and
 no default stands in for the value. The key is read where the file is read,
 at the tip of the default branch, never at the head of a spec pull request.
+
+`approval` is `required` or `none`. `required` is the approval check as it
+is. `none` switches the approval off for the repository: the approval check
+still evaluates its conditions, never reports `approved: true`, names the gap
+`approval-disabled` and exits 1 (see [approve.md](approve.md), "Approval
+switched off"), and `export --format ow` and `closure` say `not approved
+(approval: none)` in their output. The key is validated and read like
+`review_enforcement`: a value outside the list is an error and never a
+default, and only the default branch decides. The two keys are independent:
+each keeps its own value and its own default whatever the other says.
 
 ## commands.yaml
 

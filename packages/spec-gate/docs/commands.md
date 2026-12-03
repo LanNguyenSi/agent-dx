@@ -142,7 +142,12 @@ prints the deterministic `ow` slicer briefing of a proposed spec whose
 `spec.md`, `testplan.yaml` and `bindings.yaml` are merged unchanged on the
 default branch (the work-tree copies must be byte-equal to the copies at
 the `--default-ref` commit, read offline through the same hardened git
-layer as `lint`; otherwise a named error exits 2), and
+layer as `lint`; otherwise a named error exits 2). The export is not gated on
+an approval: when `.spec-gate/config.yaml` at the `--default-ref` commit says
+`approval: none`, the briefing starts with one comment line, `# not approved
+(approval: none): ...`, and is otherwise unchanged; with `required` or
+without the key there is no such line, and settings that do not parse there
+give the line `# approval level not readable (...)` instead. And
 `spec-gate export <spec-dir> --check <slicer-return.yaml>` exits 0 when
 every qualified AC and TP id of the spec appears as a whole token in a
 string field of at least one task of the slicer return, 1 with the missing
@@ -182,7 +187,10 @@ exits 0 when approved, 1 when not and 2 on a usage error or refusal; only 0
 means approved. With `review_enforcement: report` in `.spec-gate/config.yaml`
 on the default branch a review enforcement the host cannot read does not fail
 condition 6; the report then names the gap `review-enforcement-unverified`
-(with the default, `require`, it fails). The token is read from the environment variable
+(with the default, `require`, it fails). With `approval: none` there the
+check never reports an approval: the conditions are evaluated as always,
+`approved` is `false`, the report names the gap `approval-disabled`, and the
+exit code is 1. The token is read from the environment variable
 `GITHUB_TOKEN` only: no command line option takes it, and spec-gate never
 prints the value of an option in its error output (the option's name stays).
 A bare argument before the verb name is printed as an unknown command, so the
@@ -218,7 +226,14 @@ with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
 `approve-check`) and the row is marked verified only when the host vouches
 for the run; no host answer changes a row's state. The squash rule is not
-applied. It is described in
+applied. The closing check is not gated on an approval: when
+`.spec-gate/config.yaml` at the `--default-ref` commit says `approval: none`,
+the report carries `approval: "none"` before `ok` and stderr holds the one
+line `spec-gate: closure: not approved (approval: none)`; settings that do
+not parse there give `approval: "unreadable"` and the line `spec-gate:
+closure: approval level not readable (...)`. Neither changes a row, `ok` or
+the exit code, and with `required` or without the key there is no field and
+no line. It is described in
 [closure.md](closure.md); the code lives in `src/closure/`.
 
 ## drift

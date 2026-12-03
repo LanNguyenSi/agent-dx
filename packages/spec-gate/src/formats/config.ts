@@ -9,11 +9,12 @@
  * agent_identities: [spec-bot]
  * signing_keys: []
  * review_enforcement: require   # or report; default require
+ * approval: required            # or none; default required
  * ```
  *
  * Every key is optional. An absent key takes its default: `warn_above`
- * 7, the three lists empty, `review_enforcement` `require`. An empty file
- * is an error; write `{}` to accept every default. An approver that is
+ * 7, the three lists empty, `review_enforcement` `require`, `approval`
+ * `required`. An empty file is an error; write `{}` to accept every default. An approver that is
  * also an agent identity is not a parse error; the approval check reports
  * it. A level key with a value outside its list is an error and never a
  * default: a file with such a key does not parse.
@@ -44,6 +45,15 @@ export const REVIEW_ENFORCEMENT_LEVELS = ["require", "report"] as const;
 export type ReviewEnforcementLevel = (typeof REVIEW_ENFORCEMENT_LEVELS)[number];
 export const DEFAULT_REVIEW_ENFORCEMENT: ReviewEnforcementLevel = "require";
 
+/**
+ * Whether the approval check can report an approval at all: `required` is
+ * the check as it is, `none` switches the approval off for the repository.
+ * The check then still evaluates its conditions and never says `approved`.
+ */
+export const APPROVAL_LEVELS = ["required", "none"] as const;
+export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
+export const DEFAULT_APPROVAL: ApprovalLevel = "required";
+
 export interface SpecGateConfig {
   questions: { warn_above: number };
   /** People whose approval counts. */
@@ -54,6 +64,8 @@ export interface SpecGateConfig {
   signing_keys: string[];
   /** Whether an enforcement the host cannot read fails the approval check or is reported. */
   review_enforcement: ReviewEnforcementLevel;
+  /** Whether a spec of this repository needs an approval; `none` means the approval check never reports one. */
+  approval: ApprovalLevel;
 }
 
 const TOP_KEYS = [
@@ -62,6 +74,7 @@ const TOP_KEYS = [
   "agent_identities",
   "signing_keys",
   "review_enforcement",
+  "approval",
 ] as const;
 
 function identityList(
@@ -145,12 +158,24 @@ export function validateConfig(doc: unknown): ParseResult<SpecGateConfig> {
     );
     if (v !== undefined) reviewEnforcement = v;
   }
+  let approval = DEFAULT_APPROVAL;
+  if (hasOwn(rec, "approval")) {
+    const v = enumValue(
+      sink,
+      rec["approval"],
+      APPROVAL_LEVELS,
+      "approval",
+      "approval",
+    );
+    if (v !== undefined) approval = v;
+  }
   return sink.finish({
     questions: { warn_above: warnAbove },
     approvers: lists["approvers"]!,
     agent_identities: lists["agent_identities"]!,
     signing_keys: lists["signing_keys"]!,
     review_enforcement: reviewEnforcement,
+    approval,
   });
 }
 

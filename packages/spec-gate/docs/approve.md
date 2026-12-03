@@ -9,7 +9,9 @@ the approver is allowed and is not the author or an agent, the digest of the spe
 did not change after the review, the spec is `proposed` with a clean final lint,
 the host enforces a review, and nothing under `.spec-gate/` changed. It exits 0
 only when all eight hold; exit 1 means "not approved", exit 2 means it could not
-run. `--merged` asks the same question after the merge, from the tip of the
+run. A repository whose settings say `approval: none` is never reported as
+approved: the conditions are evaluated all the same, and the exit code is 1.
+`--merged` asks the same question after the merge, from the tip of the
 default branch. The decision flow is drawn in [diagrams.md](diagrams.md), and
 [example.md](example.md) shows where the check sits in the chain (the check
 itself needs a pull request on GitHub, so the example does not run it).
@@ -65,7 +67,7 @@ compares it with the base commit the host reports. The final lint is given
 `repo` and `defaultRef` only, never `base`. What the pull request changes is
 measured from one commit, the measuring base (see "The measuring base"),
 whether `base` is given or not. The settings
-(`approvers`, `agent_identities`, `review_enforcement`) are always read at
+(`approvers`, `agent_identities`, `review_enforcement`, `approval`) are always read at
 the commit `defaultRef` names, the tip of the default branch, whether `base`
 is given or not. The head
 is `HEAD` of `repo`: the checkout must be at the head commit of the pull
@@ -91,9 +93,36 @@ A report is not an approval either: it says `approved: true` or
 `approved: false`. The CLI verb keeps the three apart by its exit code (see
 "CLI").
 
+### Approval switched off
+
+`.spec-gate/config.yaml` on the default branch takes `approval: required |
+none`. `required` is the default, also when the key is absent, and the check
+this page describes.
+
+With `approval: none` the repository says that its specs need no approval,
+and the check reports none. The eight conditions are evaluated and listed
+exactly as with `required`, `approved` is `false` whatever they say, `gaps`
+ends with `approval-disabled`, and the CLI verb exits 1. `approve_reported`
+keeps its meaning. The key can only take an approval away: no value of it
+makes the check say `approved: true` for a pull request it would not approve
+under `required`.
+
+The key is read at the tip of the default branch only, in both modes, like
+the other settings. A spec pull request that writes it, in either direction,
+fails condition 7 (`spec-changes-config`) and is judged by the level of the
+default branch. A value outside the list makes the settings invalid:
+conditions 2 and 5 are `config-invalid`, nothing is approved, and the report
+carries no `approval-disabled`, because a value that does not parse is not
+read as a level.
+
+`spec-gate export --format ow` and `spec-gate closure` are not gated on this
+check. They read the same key at their `--default-ref` commit and say `not
+approved (approval: none)` in their output (see [commands.md](commands.md)).
+
 ## Conditions
 
-`approved` is true only when all eight conditions hold. The report has one
+`approved` is true only when all eight conditions hold and the approval is not
+switched off (see "Approval switched off"). The report has one
 entry per condition, in this order, each with `ok`, a `code` (`ok` when it
 holds) and a `message`. The table and the sections below describe the open
 mode; "After the merge" says what each condition asks for a merged pull
@@ -1052,7 +1081,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `mode` | `open`, or `merged` for the check after the merge |
 | `spec` | the frontmatter `id` at the commit that was judged (the head; after the merge the tip of the default branch), or `null` |
 | `path` | the spec directory in the repository, `specs/<name>` |
-| `approved` | true only when every condition holds |
+| `approved` | true only when every condition holds and the settings of the default branch do not say `approval: none`; with `none` always `false` (see "Approval switched off") |
 | `approve_reported` | true when an approving review stands on the head (condition 1 holds) and condition 5 is `approval-not-verifiable` or condition 6 is `approval-not-enforced`: an approve was seen, an approval is not claimed. Never true together with `approved` |
 | `head` | `HEAD` of the checkout: in the open mode the commit that was judged. After the merge that commit is `default_commit`, and condition 4 holds only when `head` equals it |
 | `reference` | the base commit that is compared with the base the host reports: `base` when given, else `default_commit`. No condition measures from it; conditions 4, 7 and 8 measure from the one merge base of `head` and `default_commit` |
@@ -1064,7 +1093,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approvals` | every approval that stands, on the head or not: `login`, `commit`, `at_head`, `problem` (`null` for an approver that counts). After the merge the head is the head commit the host reports for the pull request. `problem` is about the account: an approval that does not count for the time it was given (see "When the approval was given") is listed with the `problem` of its account, and conditions 1, 2 and 3 say that it does not count |
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
 | `commands` | the commands the spec at the commit that was judged refers to, each with `name` and `argv`, sorted by name; `null` when they cannot be read (see "Commands") |
-| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`, `review-enforcement-unverified`), in that order |
+| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`, `review-enforcement-unverified`), in that order; after them `approval-disabled` when the settings of the default branch say `approval: none`: there the level makes `approved` false, and the entry says so |
 | `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 ### Commands
@@ -1129,7 +1158,7 @@ merge").
 | Code | Meaning |
 |---|---|
 | 0 | a report whose `approved` is `true` |
-| 1 | a report whose `approved` is not `true`; the conditions in the JSON line say why |
+| 1 | a report whose `approved` is not `true`; the conditions in the JSON line say why, and `gaps` does (`approval-disabled`) when the approval is switched off |
 | 2 | no report: a usage error, a refusal of the check, an option the adapter refuses, a missing token or an exception. stderr says which, stdout is empty |
 
 Only exit 0 means approved. A job that reads "the command ran" as a pass is
@@ -1223,7 +1252,9 @@ commit, on a host that enforces that review, for a spec whose normative layer
 is the one at that commit, with settings the pull request did not write.
 With `review_enforcement: report` and the gap `review-enforcement-unverified`
 in the report, the part about the host is not said: the check could not read
-whether the host enforces the review.
+whether the host enforces the review. With `approval: none` it says none of
+this: `approved` is `false`, and the conditions only show what the check
+would have found.
 
 It cannot say that a person approved. The host condition for a real approval
 is outside this package: the agent works under an identity of its own that
@@ -1676,6 +1707,12 @@ Named here instead of closed:
   allowed approver approved the commit, not that the host would have refused
   a merge without that review. Whoever reads `approved: true` reads `gaps`
   beside it.
+- `approval-disabled` (in `gaps` when the settings of the default branch say
+  `approval: none`): the repository switched the approval off, so no report
+  says `approved: true` there, whatever the conditions say. Nothing else
+  stops a step that does not ask this check: `export` and `closure` run
+  without an approval and only say `not approved (approval: none)` in their
+  output.
 - Squash merges: what lands on the default branch can differ from the head
   that was approved. The open mode judges the head of the pull request and
   says nothing about what was merged; the check after the merge compares the

@@ -262,3 +262,64 @@ describe(
     });
   },
 );
+
+describe("spec-gate approve-check and approval", { timeout: 120_000 }, () => {
+  /** The settings of the default branch say nothing, `required` and `none`. */
+  const OPEN = {} as Record<"absent" | "required" | "none", Scenario>;
+  /** `none`, merged by a squash. */
+  let MERGED: Landed;
+
+  beforeAll(async () => {
+    OPEN.absent = keep(await build());
+    OPEN.required = keep(
+      await build({ config: `${CONFIG}approval: required\n` }),
+    );
+    const none = `${CONFIG}approval: none\n`;
+    OPEN.none = keep(await build({ config: none }));
+    MERGED = keepLanded(await land(await build({ config: none }), "squash"));
+  }, 240_000);
+
+  it.each(["absent", "required"] as const)(
+    "%s, every condition holds: exit 0, approved, no gap",
+    async (level) => {
+      hostOf(OPEN[level], "enforced");
+      const run = await approveCheck(OPEN[level]);
+      expect(run.code).toBe(0);
+      const report = reportOf(run);
+      expect(report.approved).toBe(true);
+      expect(gapCodes(report)).toEqual([]);
+    },
+  );
+
+  it("none, every condition holds: exit 1, not approved, and the report names the gap", async () => {
+    hostOf(OPEN.none, "enforced");
+    const run = await approveCheck(OPEN.none);
+    expect(run.code).toBe(1);
+    const report = reportOf(run);
+    expect(codes(report)).toEqual(Array(8).fill("ok"));
+    expect(report.approved).toBe(false);
+    expect(report.approve_reported).toBe(false);
+    expect(gapCodes(report)).toEqual(["approval-disabled"]);
+    expect(report.gaps[0]!.message).toContain("approval is none");
+  });
+
+  it("none, a condition fails: exit 1, the condition and the gap both say so", async () => {
+    hostOf(OPEN.none, "not-enforced");
+    const run = await approveCheck(OPEN.none);
+    expect(run.code).toBe(1);
+    const report = reportOf(run);
+    expect(cond(report, 6).code).toBe("approval-not-enforced");
+    expect(gapCodes(report)).toEqual(["approval-disabled"]);
+  });
+
+  it("none after the merge, every condition holds: exit 1 with the gap", async () => {
+    hostOf(MERGED, "enforced", MERGED.merge);
+    const run = await approveCheck(MERGED, ["--merged"]);
+    expect(run.code).toBe(1);
+    const report = reportOf(run);
+    expect(report.mode).toBe("merged");
+    expect(codes(report)).toEqual(Array(8).fill("ok"));
+    expect(report.approved).toBe(false);
+    expect(gapCodes(report)).toEqual(["approval-disabled"]);
+  });
+});

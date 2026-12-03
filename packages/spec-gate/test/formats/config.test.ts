@@ -19,6 +19,7 @@ describe("config.yaml defaults", () => {
         agent_identities: [],
         signing_keys: [],
         review_enforcement: "require",
+        approval: "required",
       },
     });
   });
@@ -86,6 +87,7 @@ describe("config.yaml defaults", () => {
         agent_identities: ["bot"],
         signing_keys: ["k1", "k2"],
         review_enforcement: "require",
+        approval: "required",
       },
     });
   });

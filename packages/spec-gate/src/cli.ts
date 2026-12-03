@@ -4,7 +4,7 @@ import { Command, CommanderError, Option } from "commander";
 import { intakeFile } from "./adapters/file.js";
 import { runApproveCheck } from "./approve/index.js";
 import { maskOptionValues } from "./cli-output.js";
-import { runClosure } from "./closure/index.js";
+import { closureNotice, runClosure } from "./closure/index.js";
 import { runDrift } from "./drift/index.js";
 import {
   DigestError,
@@ -785,6 +785,12 @@ program
         return;
       }
       process.stdout.write(reportLine(result.report));
+      // The closing check is not gated on an approval; a repository that
+      // switched the approval off is told so beside the report.
+      const notice = closureNotice(result.report);
+      if (notice !== null) {
+        process.stderr.write(`spec-gate: closure: ${notice}\n`);
+      }
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );

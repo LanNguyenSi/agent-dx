@@ -3,7 +3,12 @@
  * the default branch or the pull request base, never from the working tree
  * and never from the head of the spec pull request.
  */
-import { parseConfig, type SpecGateConfig } from "../../formats/index.js";
+import {
+  DEFAULT_APPROVAL,
+  parseConfig,
+  type ApprovalLevel,
+  type SpecGateConfig,
+} from "../../formats/index.js";
 import type { FindingSink } from "../load.js";
 import { formatFindings } from "../load.js";
 import type { GitInputs, Loaded } from "../types.js";
@@ -27,7 +32,7 @@ const FILE_CODE = {
  * a `file` or `format` finding and the rules still run on their defaults.
  */
 export function loadConfigAtReference(
-  git: GitInputs,
+  git: Pick<GitInputs, "repo" | "reference">,
   sink: FindingSink,
 ): Loaded<SpecGateConfig> {
   let text: string;
@@ -54,4 +59,25 @@ export function loadConfigAtReference(
     return { state: "failed" };
   }
   return { state: "ok", value: parsed.value };
+}
+
+/**
+ * What `.spec-gate/config.yaml` at `commit` says about `approval`, for the
+ * verbs that are not gated on an approval and say so in their output
+ * (`export`, `closure`): the level of the file, the default for a
+ * repository without one, and `unreadable` for a file that cannot be read
+ * or does not parse. `unreadable` is never read as a level.
+ */
+export type ApprovalSetting = ApprovalLevel | "unreadable";
+
+export function approvalSettingAt(
+  repo: string,
+  commit: string,
+): ApprovalSetting {
+  const loaded = loadConfigAtReference(
+    { repo, reference: commit },
+    { add: () => {} },
+  );
+  if (loaded.state === "failed") return "unreadable";
+  return loaded.state === "ok" ? loaded.value.approval : DEFAULT_APPROVAL;
 }

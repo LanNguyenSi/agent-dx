@@ -6,7 +6,8 @@
  * What a pull request changes is measured from one base, the one merge base
  * of the head and the tip of the default branch (`measureOf`); a base commit
  * the caller gives is only compared with the base the host reports.
- * It holds only when all eight conditions hold (see `CONDITIONS` and
+ * It holds only when all eight conditions hold and the settings of the
+ * default branch do not switch the approval off (see `CONDITIONS` and
  * `docs/approve.md`). The check never fetches, never writes and never reads
  * text a pull request author controls: the settings come from git at the
  * commit the default ref names (the tip of the default branch, with or
@@ -116,6 +117,7 @@ import {
 import { accountKey, allowlisted, sameAccount } from "./logins.js";
 import { standingApprovals, type StandingApproval } from "./reviews.js";
 import {
+  APPROVAL_DISABLED_GAP,
   APPROVE_FORMAT,
   COLDREAD_NOT_INDEPENDENT_GAP,
   COLDREAD_NOT_RESOLVED_GAP,
@@ -1854,6 +1856,20 @@ export async function checkApproval(
     });
   }
 
+  // `approval: none` in the settings of the default branch switches the
+  // approval off: the conditions above were evaluated and are listed as
+  // always, and no report of this repository says `approved`. Settings
+  // that do not parse switch nothing off; conditions 2 and 5 fail on them.
+  const approvalLevel: string = config === null ? "required" : config.approval;
+  const approvalDisabled = approvalLevel === "none";
+  if (approvalDisabled) {
+    gaps.push({
+      code: APPROVAL_DISABLED_GAP,
+      message:
+        "approval is none in the settings of the default branch: this check never reports an approval for this repository, whatever the conditions say",
+    });
+  }
+
   const code = (n: ConditionNumber) => conditions[n - 1]!.code;
   const pullRequest = pull;
   const landing = landed?.landing ?? null;
@@ -1865,7 +1881,7 @@ export async function checkApproval(
     mode,
     spec: state?.id ?? null,
     path: specPath,
-    approved: conditions.every((c) => c.ok),
+    approved: !approvalDisabled && conditions.every((c) => c.ok),
     approve_reported:
       conditions[0]!.ok &&
       (code(5) === "approval-not-verifiable" ||

@@ -212,6 +212,13 @@ export const COMMANDS_GAP = "commands-not-resolved";
 export const REVIEW_ENFORCEMENT_UNVERIFIED_GAP =
   "review-enforcement-unverified";
 
+/**
+ * The code of the gap a report carries when the settings of the default
+ * branch say `approval: none`: the conditions are evaluated and listed as
+ * always, and `approved` is false whatever they say.
+ */
+export const APPROVAL_DISABLED_GAP = "approval-disabled";
+
 /** One command a runner may start for the spec, as the set at `commands_ref` has it. */
 export interface ReportedCommand {
   name: string;
@@ -270,7 +277,11 @@ export interface ApproveReport {
   spec: string | null;
   /** The spec directory in the repository, `specs/<name>`. */
   path: string;
-  /** True only when every condition holds. */
+  /**
+   * True only when every condition holds and the settings of the default
+   * branch do not say `approval: none`. With `none` it is always false, and
+   * `gaps` holds `approval-disabled`.
+   */
   approved: boolean;
   /**
    * True when an approving review stands on the head but the approval is

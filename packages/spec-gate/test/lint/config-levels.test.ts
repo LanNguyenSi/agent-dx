@@ -59,6 +59,18 @@ describe("spec-changes-config and the level keys", () => {
       `${BASE}review_enforcement: report\n`,
       `${BASE}review_enforcement: require\n`,
     ],
+    ["adds approval: none", BASE, `${BASE}approval: none\n`],
+    [
+      "switches approval from required to none",
+      `${BASE}approval: required\n`,
+      `${BASE}approval: none\n`,
+    ],
+    [
+      "switches approval from none to required",
+      `${BASE}approval: none\n`,
+      `${BASE}approval: required\n`,
+    ],
+    ["drops approval: none", `${BASE}approval: none\n`, BASE],
   ])(
     "a spec pull request that %s is an error",
     async (_what, before, after) => {
@@ -75,7 +87,7 @@ describe("spec-changes-config and the level keys", () => {
   );
 
   it("a pull request that leaves the levels as they are is clean", async () => {
-    const config = `${BASE}review_enforcement: report\n`;
+    const config = `${BASE}review_enforcement: report\napproval: none\n`;
     const repo = await Repo.create();
     await repo.commit({ "README.md": "one\n" }, "init");
     const c1 = await repo.commit(
