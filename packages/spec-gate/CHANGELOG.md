@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row is reported, naming the other row IDs, because closure cannot tell their
   results apart and leaves the row `unproven` with reason `shared-selector`.
 
+### Changed
+
+- **`spec-gate init` reports a file of an earlier release as `outdated`, not `conflicted`.** A ledger shipped with the package, `assets/init-ledger.json`, holds the SHA-256 of every file `init` rendered for each harness in each release in which a rendered file changed (0.1.0, 0.1.2 and 0.2.0 so far). A file that differs from the text of this version is hashed (regular file, no link followed, at most 1 MiB) and looked up: when an earlier release rendered exactly those bytes for that path, the target is `outdated` and carries `from_version`, the first such release in the ledger; otherwise it is `conflicted` as before. `outdated` is only reported, nothing is written without `--force` (which replaces it like a `conflicted` file), the run exits 1 and `ok` is false. The overall `status` ranks `conflicted`, then `outdated`, then `written`, then `unchanged`. A missing, oversized or invalid ledger never stops a run: every differing file is `conflicted` and the report carries one `warnings` entry. `npm run init-ledger` (`--check`, `--check --release` once the version is bumped, `--version <next release>`) keeps the ledger in step with the assets, a test fails when the last entry is stale, and `CONTRIBUTING.md` names the step in the release checklist. Upgrade note: the `spec-gate-init/1` report has a new `status` value, `outdated`, an optional `from_version` on a target and an optional top-level `warnings`; the schema name is unchanged. A reader that treats every status other than `conflicted` as success, or that only knows the four old values, must be updated, and a script that reacted to exit 1 as "a file was edited" now also sees it for an unedited file of an earlier release. `docs/init.md` and `docs/commands.md` describe it.
+
 ## [0.2.0] - 2026-12-02
 
 ### Changed

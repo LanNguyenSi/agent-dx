@@ -8,6 +8,10 @@
  * - A file is never opened through a link (`O_NOFOLLOW`), never read when it
  *   is not a regular file (a FIFO would block), and never replaced when its
  *   bytes differ unless `force` says so.
+ * - A file whose bytes differ is hashed (a regular file reached without
+ *   following a link, at most `MAX_HASHED_BYTES`) and looked up in the ledger
+ *   (`ledger.ts`): the bytes of an earlier release make it `outdated`, anything
+ *   else `conflicted`. Neither is written without `force`.
  * - Every file is inspected before the first one is written, so a refusal
  *   leaves the tree as it was. Each file is inspected again right before its
  *   own write; a path that turns into a link between the two is still
@@ -40,18 +44,37 @@ import fs from "node:fs";
 import path from "node:path";
 import { createFile, replaceFile } from "../state/write.js";
 import { InitError } from "./errors.js";
+import { releaseOfDigest, sha256Hex, type Ledger } from "./ledger.js";
 import type { Harness, PlannedFile } from "./plan.js";
 
-export type TargetStatus = "written" | "unchanged" | "conflicted";
+export type TargetStatus = "written" | "unchanged" | "outdated" | "conflicted";
 
 export interface TargetResult {
   /** Relative to the target directory, with `/` as the separator. */
   path: string;
   harness: Harness;
   status: TargetStatus;
+  /**
+   * Only on `outdated`: the first release in the ledger that rendered exactly
+   * these bytes for this path.
+   */
+  from_version?: string;
 }
 
-type Action = "create" | "replace" | "unchanged" | "conflicted";
+/**
+ * A file that differs from the planned text is hashed only up to this size:
+ * the files `init` plants are a few kilobytes, and a larger one is not one of
+ * them.
+ */
+export const MAX_HASHED_BYTES = 1024 * 1024;
+
+type Action = "create" | "replace" | "unchanged" | "conflicted" | "outdated";
+
+interface Inspection {
+  action: Action;
+  /** With `outdated`: the release the ledger names. */
+  from?: string;
+}
 
 function display(file: PlannedFile): string {
   return file.segments.join("/");
@@ -230,7 +253,8 @@ function inspect(
   file: PlannedFile,
   force: boolean,
   noFollow: number,
-): Action {
+  ledger: Ledger | undefined,
+): Inspection {
   const shown = display(file);
   const dirSegments = file.segments.slice(0, -1);
   const name = file.segments[file.segments.length - 1] ?? "";
@@ -242,7 +266,7 @@ function inspect(
     const stat = lstatOrUndefined(next, nextShown);
     if (stat === undefined) {
       writable(dir, shownDir === "" ? "the target directory" : shownDir);
-      return "create";
+      return { action: "create" };
     }
     checkEntry(root, next, stat, nextShown);
     if (!stat.isDirectory()) {
@@ -258,7 +282,7 @@ function inspect(
   const stat = lstatOrUndefined(target, shown);
   if (stat === undefined) {
     writable(dir, shownDir);
-    return "create";
+    return { action: "create" };
   }
   checkEntry(root, target, stat, shown);
   if (!stat.isFile()) {
@@ -268,12 +292,15 @@ function inspect(
     );
   }
   const want = Buffer.from(file.content, "utf8");
-  // A file of another size cannot be identical: it is not read at all.
+  // A file of another size cannot be identical: it is not read to find that out.
+  let have: Buffer | undefined;
   if (stat.size === want.length) {
-    const have = readRegular(target, shown, noFollow);
-    if (have !== undefined && have.equals(want)) return "unchanged";
+    have = readRegular(target, shown, noFollow);
+    if (have !== undefined && have.equals(want)) return { action: "unchanged" };
   }
-  if (!force) return "conflicted";
+  if (!force) {
+    return classify(file, shown, target, have, noFollow, ledger);
+  }
   try {
     fs.accessSync(target, fs.constants.W_OK);
   } catch (err) {
@@ -283,7 +310,46 @@ function inspect(
     );
   }
   writable(dir, shownDir);
-  return "replace";
+  return { action: "replace" };
+}
+
+/**
+ * A file that is not the planned text and is not to be replaced: `outdated`
+ * when the ledger knows its bytes as the output of an earlier release,
+ * `conflicted` otherwise. Anything that keeps the bytes from being hashed (no
+ * ledger, a file above the bound, a read that fails) is `conflicted`: the
+ * answer before the ledger existed, and the one that never writes.
+ */
+function classify(
+  file: PlannedFile,
+  shown: string,
+  target: string,
+  already: Buffer | undefined,
+  noFollow: number,
+  ledger: Ledger | undefined,
+): Inspection {
+  if (ledger === undefined) return { action: "conflicted" };
+  let have = already;
+  if (have === undefined) {
+    try {
+      have = readRegular(target, shown, noFollow, (status) => {
+        if (status.size > MAX_HASHED_BYTES) {
+          throw new InitError(
+            "path_not_readable",
+            `${shown} is larger than init hashes`,
+          );
+        }
+      });
+    } catch (err) {
+      if (err instanceof InitError) return { action: "conflicted" };
+      throw err;
+    }
+  }
+  if (have === undefined) return { action: "conflicted" };
+  const from = releaseOfDigest(ledger, file.harness, shown, sha256Hex(have));
+  return from === undefined
+    ? { action: "conflicted" }
+    : { action: "outdated", from };
 }
 
 /**
@@ -445,22 +511,32 @@ export function installFiles(
   files: readonly PlannedFile[],
   force: boolean,
   hooks: InstallHooks = {},
+  ledger?: Ledger,
 ): TargetResult[] {
   const noFollow = assertNoFollowSupported();
   const root = resolveRoot(targetDir);
-  for (const file of files) inspect(root, file, force, noFollow);
+  for (const file of files) inspect(root, file, force, noFollow, ledger);
 
   const results: TargetResult[] = [];
   for (const file of files) {
     const shown = display(file);
-    const done = (status: TargetStatus): void => {
-      results.push({ path: shown, harness: file.harness, status });
+    const done = (status: TargetStatus, from?: string): void => {
+      results.push({
+        path: shown,
+        harness: file.harness,
+        status,
+        ...(from !== undefined ? { from_version: from } : {}),
+      });
     };
     try {
       hooks.beforeReinspect?.(file);
-      const action = inspect(root, file, force, noFollow);
-      if (action === "unchanged" || action === "conflicted") {
-        done(action);
+      const { action, from } = inspect(root, file, force, noFollow, ledger);
+      if (
+        action === "unchanged" ||
+        action === "conflicted" ||
+        action === "outdated"
+      ) {
+        done(action, from);
         continue;
       }
       hooks.afterInspect?.(file);

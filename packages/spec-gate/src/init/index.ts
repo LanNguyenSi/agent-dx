@@ -12,11 +12,34 @@ import {
   type TargetResult,
   type TargetStatus,
 } from "./install.js";
+import { loadLedger } from "./ledger.js";
 import { ALL_HARNESSES, planFiles, type Harness } from "./plan.js";
 
 export { InitError, type InitCode } from "./errors.js";
-export { composeRole, planFiles, ROLE_ACCESS, ROLE_PREFIX } from "./plan.js";
+export {
+  ALL_HARNESSES,
+  composeRole,
+  planFiles,
+  ROLE_ACCESS,
+  ROLE_PREFIX,
+} from "./plan.js";
 export { loadAssets, packagedAssetsDir } from "./assets.js";
+export {
+  compareVersions,
+  ledgerFilesOf,
+  ledgerInvariantProblems,
+  LEDGER_SCHEMA,
+  loadLedger,
+  packagedLedgerFile,
+  parseLedger,
+  recordOutput,
+  releaseOfDigest,
+  releaseProblems,
+  sha256Hex,
+  type Ledger,
+  type LedgerEntry,
+  type LedgerFiles,
+} from "./ledger.js";
 export { tomlString } from "./toml.js";
 export type { Harness, PlannedFile } from "./plan.js";
 export type { TargetResult, TargetStatus } from "./install.js";
@@ -32,17 +55,24 @@ export interface InitOptions {
   force?: boolean;
   /** Test seam: an `assets/` directory in place of the packaged one. */
   assetsDir?: string;
+  /** Test seam: a ledger file in place of the packaged `assets/init-ledger.json`. */
+  ledgerFile?: string;
   /** Test seam: callbacks in the gaps between the inspection of a file and its write. */
   hooks?: InstallHooks;
 }
 
 export interface InitReport {
   schema: typeof INIT_SCHEMA;
-  /** False exactly when a target is `conflicted`. */
+  /** False exactly when the status is `conflicted` or `outdated`. */
   ok: boolean;
-  /** The worst of the targets: `conflicted`, else `written`, else `unchanged`. */
+  /**
+   * The worst of the targets: `conflicted`, else `outdated`, else `written`,
+   * else `unchanged`.
+   */
   status: TargetStatus;
   targets: TargetResult[];
+  /** Present only when the ledger could not be used and a file differed. */
+  warnings?: string[];
 }
 
 export type InitOutcome =
@@ -68,6 +98,7 @@ export function parseHarnesses(value: string): Harness[] {
 
 function worst(targets: readonly TargetResult[]): TargetStatus {
   if (targets.some((t) => t.status === "conflicted")) return "conflicted";
+  if (targets.some((t) => t.status === "outdated")) return "outdated";
   if (targets.some((t) => t.status === "written")) return "written";
   return "unchanged";
 }
@@ -98,20 +129,30 @@ export function runInit(options: InitOptions = {}): InitOutcome {
         ? loadAssets()
         : loadAssets(options.assetsDir);
     const files = planFiles(assets, harnesses);
+    const { ledger, warning } =
+      options.ledgerFile === undefined
+        ? loadLedger()
+        : loadLedger(options.ledgerFile);
     const targets = installFiles(
       options.targetDir ?? workingDirectory(),
       files,
       options.force === true,
       options.hooks,
+      ledger,
     );
     const status = worst(targets);
+    // The ledger only matters for a file that differs and is left alone; a
+    // run that found none has nothing to warn about.
+    const degraded =
+      warning !== undefined && targets.some((t) => t.status === "conflicted");
     return {
       ok: true,
       report: {
         schema: INIT_SCHEMA,
-        ok: status !== "conflicted",
+        ok: status !== "conflicted" && status !== "outdated",
         status,
         targets,
+        ...(degraded ? { warnings: [warning] } : {}),
       },
     };
   } catch (err) {

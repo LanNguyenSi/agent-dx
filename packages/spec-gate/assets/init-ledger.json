@@ -1,0 +1,74 @@
+{
+  "schema": "spec-gate-init-ledger/1",
+  "entries": [
+    {
+      "version": "0.1.0",
+      "files": {
+        "claude": {
+          ".claude/skills/spec-gate/SKILL.md": "e82435226035204cf32f671f264c215fe7281c689399481f3d797d3f48f43088",
+          ".claude/agents/spec-gate-cold-reader.md": "c38609548c7e2412a78f25fb6fa21f8c1adb9bde874f6c0dcc905133696bb200",
+          ".claude/agents/spec-gate-discoverer.md": "17779c94348cb12bedf5663c8336cf9a0af53946bea4a35b71c398875be7ca5e",
+          ".claude/agents/spec-gate-translator.md": "888bf3644eabe63f8c108cce135d5eab4ab7d2939b428ddba5dafbf923584f1d"
+        },
+        "codex": {
+          ".agents/skills/spec-gate/SKILL.md": "e82435226035204cf32f671f264c215fe7281c689399481f3d797d3f48f43088",
+          ".codex/agents/spec-gate-cold-reader.toml": "84a955d9dc58e22e238105d30ec0fa8fc0638c05f488a66b8c4a9d10a5221708",
+          ".codex/agents/spec-gate-discoverer.toml": "854a1e391fe35afbd7f56b48551540b9121b859a53db8bc4264de376335ef8f9",
+          ".codex/agents/spec-gate-translator.toml": "76e892ef9be946507f05196a22bbb4c83df7c4357438f30a8a38596bf056b8b0"
+        },
+        "opencode": {
+          ".opencode/skills/spec-gate/SKILL.md": "e82435226035204cf32f671f264c215fe7281c689399481f3d797d3f48f43088",
+          ".opencode/agents/spec-gate-cold-reader.md": "9917d7dd748f83838dc1e4d6f2aae576b7e973feeb6f5cb3a2a27b96c85f4ac8",
+          ".opencode/agents/spec-gate-discoverer.md": "8e2c25a0eb611614946ebfe07b39632f93b1af40305b76bab1dd73f4ea2355b5",
+          ".opencode/agents/spec-gate-translator.md": "4fc6a70173db861d88f4562bde3fa140be733d0c3fc23cda94ccf69487178f79"
+        }
+      }
+    },
+    {
+      "version": "0.1.2",
+      "files": {
+        "claude": {
+          ".claude/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".claude/agents/spec-gate-cold-reader.md": "53771adae2f4387e89c1032dcccc822ec76dc89c0e8a0b6d9bbbdfc2b2d1fa14",
+          ".claude/agents/spec-gate-discoverer.md": "dc1d278eca7aebdbe1b7c9533a1e625258d9d66de6b0abf59c222add35c2029a",
+          ".claude/agents/spec-gate-translator.md": "e843f92f7b8a979e0a146bda8c6cd42e07732c34e65b3e74cd63e369f161c5f8"
+        },
+        "codex": {
+          ".agents/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".codex/agents/spec-gate-cold-reader.toml": "ee93bfaf58f55773409536e8df3d9d53f47414fdb089b1157f35f41d9c48852a",
+          ".codex/agents/spec-gate-discoverer.toml": "117b5c4a580166ef337e795d719e9461d24fd3f2523098ae3bafb7350ee30f4c",
+          ".codex/agents/spec-gate-translator.toml": "8d30473e1a1afbc728e11de15e9cc7bc1de637d37c8116e968805d76274d1ab9"
+        },
+        "opencode": {
+          ".opencode/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".opencode/agents/spec-gate-cold-reader.md": "a344aa88e72e2e80d181ac61e114eb92edee800a56b7aae24ce34594ff7d0fd6",
+          ".opencode/agents/spec-gate-discoverer.md": "38464bf9c8071926f5aa7c41b49276967429726fdbb0b1c73e8dda0058af99d3",
+          ".opencode/agents/spec-gate-translator.md": "2a392ed6e922f14b4801aa9d2f6d603545c1c2b418882ac56df624db05a74994"
+        }
+      }
+    },
+    {
+      "version": "0.2.0",
+      "files": {
+        "claude": {
+          ".claude/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".claude/agents/spec-gate-cold-reader.md": "4f64c822b4c081796c8d14c2c17c372a9fe28a1b2dc0d96059107351d61406cd",
+          ".claude/agents/spec-gate-discoverer.md": "dc1d278eca7aebdbe1b7c9533a1e625258d9d66de6b0abf59c222add35c2029a",
+          ".claude/agents/spec-gate-translator.md": "127f7a13aa2c1fd224e6c7175780b2773840ba3c46186c6e6f4e0bfe6e54d28c"
+        },
+        "codex": {
+          ".agents/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".codex/agents/spec-gate-cold-reader.toml": "cd77161d94cd942d9acf1b030b8e7ed15380c61d548ee7a22363d4a29f092544",
+          ".codex/agents/spec-gate-discoverer.toml": "117b5c4a580166ef337e795d719e9461d24fd3f2523098ae3bafb7350ee30f4c",
+          ".codex/agents/spec-gate-translator.toml": "314c9c082723022bd4bb2ea6122ce6b356054cc644dd1a99062e9e2f4e45049a"
+        },
+        "opencode": {
+          ".opencode/skills/spec-gate/SKILL.md": "5a4811d38e2d1a19130b749e6a30e227a74d826607cf678c1c752f489f236b99",
+          ".opencode/agents/spec-gate-cold-reader.md": "45f5cdef0395bacc501355fcb870c3374090fc32f41420aad8dc3d09cf47da93",
+          ".opencode/agents/spec-gate-discoverer.md": "38464bf9c8071926f5aa7c41b49276967429726fdbb0b1c73e8dda0058af99d3",
+          ".opencode/agents/spec-gate-translator.md": "d5bdde4f6d3ac6e7c087073a58c83f9fc7e95b3c7ee6e2012e011d37009bb108"
+        }
+      }
+    }
+  ]
+}
