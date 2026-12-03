@@ -304,11 +304,13 @@ that left `draft`, it keeps its directory with `status: superseded`. A draft
 without a log can be deleted, renamed or changed freely, as long as `HEAD`
 does not hold it as `proposed` without a log (`log-missing`, above). A spec
 merged on the default branch after the pull request branched off is not
-checked, because the diff base does not hold it.
+checked for removal, because the diff base does not hold it; `specs-root-moved`
+does read the default-branch tip.
 
-Caps: the tree listing of the diff base and of `HEAD` may hold at most 50000
-entries and 4 MiB of output (the output cap of every git call), and the diff
-base at most 1000 files named `spec.md`. Past any cap the report holds the
+Caps: the tree listing of the diff base and of `HEAD` (and, when `specs_root`
+changes, of the default-branch tip) may hold at most 50000 entries and 4 MiB
+of output (the output cap of every git call), and each tree whose specs are
+read at most 1000 files named `spec.md`. Past any cap the report holds the
 single finding `tree-too-large` with path `.` and the check stops: it never
 passes a tree it did not read in full. A tree that names the same path twice
 (a tree object with duplicate entries, which `git fsck` reports and some
