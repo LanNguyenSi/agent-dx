@@ -206,15 +206,38 @@ export function releaseOfDigest(
 }
 
 /**
+ * What keeps a ledger from being released with `packageVersion`: its last
+ * entry names a release above the one being cut, a label no release carries.
+ * Between releases such an entry is the pending one and fine, so this is only
+ * asked at release time (`init-ledger.mjs --check --release`).
+ */
+export function releaseProblems(
+  ledger: Ledger,
+  packageVersion: string,
+): string[] {
+  const last = ledger.entries[ledger.entries.length - 1];
+  if (
+    last === undefined ||
+    compareVersions(last.version, packageVersion) <= 0
+  ) {
+    return [];
+  }
+  return [
+    `the last entry is ${last.version}, above the package version ${packageVersion}; give it the release's version (edit the label by hand, or run \`npm run init-ledger -- --version <release>\` before the version bump)`,
+  ];
+}
+
+/**
  * The ledger with the output `files` recorded for `version`. `released` is the
  * version in `package.json`: an entry at or below it has shipped and is never
  * rewritten, an entry above it is the pending one.
  *
- * - the last entry already holds that output: nothing changes;
- * - the last entry is pending: it is replaced, and `version` may name another
- *   release than it did, as long as it is above `released` and above the entry
- *   before; when the output then equals that entry's, the pending one is
- *   dropped;
+ * - the last entry holds that output and is released, or is pending under
+ *   that very version: nothing changes;
+ * - the last entry is pending: it is replaced, whether or not the output
+ *   changed, and `version` may name another release than it did, as long as it
+ *   is above `released` and above the entry before; when the output then
+ *   equals that entry's, the pending one is dropped;
  * - the last entry has shipped: an entry is appended, `version` above it;
  * - anything else is refused. Throws an `Error` for a refusal.
  */
@@ -229,8 +252,16 @@ export function recordOutput(
     JSON.stringify(a) === JSON.stringify(b);
   const entries = [...ledger.entries];
   const last = entries[entries.length - 1];
-  if (last !== undefined && same(last.files, files)) return ledger;
-  if (last !== undefined && compareVersions(last.version, released) > 0) {
+  const pending =
+    last !== undefined && compareVersions(last.version, released) > 0;
+  if (
+    last !== undefined &&
+    same(last.files, files) &&
+    (!pending || last.version === version)
+  ) {
+    return ledger;
+  }
+  if (pending) {
     entries.pop();
     if (compareVersions(version, released) <= 0) {
       throw new Error(

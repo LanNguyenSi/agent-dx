@@ -149,10 +149,14 @@ the last entry is not the output of the assets): run
 `npm run init-ledger -- --version <the release it will ship in>` in
 `packages/spec-gate`. At release
 time, before step 1, make sure the last entry carries the version you are about
-to release (run the same command with that version; it takes the released
-version from `package.json`, so it replaces an entry that is still pending and
-refuses to rewrite one that has shipped), commit the ledger with the release
-commit and confirm `npm run init-ledger -- --check`. A release that changes no
+to release: run the same command with that version (it takes the released
+version from `package.json`, so it relabels an entry that is still pending even
+when the output is unchanged, and refuses to rewrite one that has shipped).
+After step 1, run `npm run init-ledger -- --check --release` in
+`packages/spec-gate`: it fails when the last entry names a version above the
+bumped `package.json`, a label no release carries. It is a step here and not
+part of `scripts/check-release-changelogs.mjs`, which only reads changelogs.
+Commit the ledger with the release commit. A release that changes no
 rendered file adds nothing. orchestrator-workflow adds one:
 in the release commit, move every `npx orchestrator-workflow@<version>` pin in
 the files listed in `PIN_FILES` in

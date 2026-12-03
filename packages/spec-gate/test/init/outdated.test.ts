@@ -193,13 +193,17 @@ describe("when the ledger cannot be used", () => {
     ["a directory", () => scratch()],
   ];
 
-  it.each(cases)(
-    "%s: a file that differs is conflicted, with one warning",
-    (_n, make) => {
+  const matrix = HARNESSES.flatMap((harness) =>
+    cases.map(([name, make]) => [harness, name, make] as const),
+  );
+
+  it.each(matrix)(
+    "%s, ledger %s: a file that differs is conflicted, with one warning",
+    (harness, _n, make) => {
       const dir = scratch();
-      installOld(dir, "0.1.0", "claude");
+      installOld(dir, "0.1.0", harness);
       const report = ok(
-        runInit({ harness: "claude", targetDir: dir, ledgerFile: make()! }),
+        runInit({ harness, targetDir: dir, ledgerFile: make()! }),
       );
       expect(report.status).toBe("conflicted");
       expect(report.ok).toBe(false);

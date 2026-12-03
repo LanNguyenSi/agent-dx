@@ -34,6 +34,7 @@ export {
   parseLedger,
   recordOutput,
   releaseOfDigest,
+  releaseProblems,
   sha256Hex,
   type Ledger,
   type LedgerEntry,

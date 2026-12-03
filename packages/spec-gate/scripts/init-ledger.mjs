@@ -7,6 +7,9 @@
  *   npm run init-ledger -- --check
  *       exits 1 when the last entry is not the output of the assets in the
  *       tree, or the ledger breaks one of its rules; writes nothing.
+ *   npm run init-ledger -- --check --release
+ *       the same, and also exits 1 when the last entry names a version above
+ *       the one in package.json; run it once the version is bumped.
  *   npm run init-ledger -- --version <x.y.z>
  *       records the output of the assets in the tree for the release that is
  *       being prepared: it replaces the last entry while that entry is still
@@ -29,6 +32,7 @@ import {
   parseLedger,
   planFiles,
   recordOutput,
+  releaseProblems,
 } from "../dist/init/index.js";
 
 function fail(message) {
@@ -49,12 +53,14 @@ function option(name) {
 for (const arg of args) {
   if (
     arg.startsWith("--") &&
-    !["--check", "--version", "--assets", "--file"].includes(arg)
+    !["--check", "--release", "--version", "--assets", "--file"].includes(arg)
   ) {
     fail(`unknown option ${arg}`);
   }
 }
 const check = args.includes("--check");
+const release = args.includes("--release");
+if (release && !check) fail("--release goes with --check");
 const version = option("--version");
 const assetsDir = option("--assets");
 const ledgerFile = option("--file") ?? packagedLedgerFile();
@@ -87,6 +93,7 @@ if (check) {
       "the last entry is not the output of the assets; run `npm run init-ledger -- --version <the release being prepared>`",
     );
   }
+  if (release) problems.push(...releaseProblems(ledger, pkg.version));
   if (problems.length > 0) fail(problems.join("; "));
   console.log("init-ledger: up to date");
 } else {

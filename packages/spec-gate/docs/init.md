@@ -123,7 +123,8 @@ For each file, below the target directory:
   stays. The content and the file names are fixed
   by the package.
 - A hard link at a target path is not detected. Without `--force` the file is
-  `conflicted` when its bytes differ. With `--force` the name is replaced by a
+  `conflicted` when its bytes differ (`outdated` when they are an earlier
+  release's). With `--force` the name is replaced by a
   rename, and the other name of the file keeps the old content.
 - Option values are never echoed: an error names a path below the target
   directory, never the directory itself or a value that was typed.

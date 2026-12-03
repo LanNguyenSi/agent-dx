@@ -14,6 +14,7 @@ import {
   planFiles,
   recordOutput,
   releaseOfDigest,
+  releaseProblems,
   type Ledger,
   type LedgerFiles,
 } from "../../src/init/index.js";
@@ -138,6 +139,91 @@ describe("the generator script", { timeout: 120_000 }, () => {
     );
   });
 
+  it("--check fails on a broken rule in an earlier entry even when the last entry is current", async () => {
+    const file = path.join(scratch(), "ledger.json");
+    const ledger = shipped();
+    ledger.entries[1]!.version = ledger.entries[0]!.version;
+    fs.writeFileSync(file, JSON.stringify(ledger));
+    const r = await run(["--check", "--file", file]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("0.1.0 does not come after 0.1.0");
+    expect(r.stderr).not.toContain("not the output of the assets");
+  });
+
+  describe("--check --release", () => {
+    const relabelled = (version: string): string => {
+      const file = path.join(scratch(), "ledger.json");
+      const ledger = shipped();
+      ledger.entries.at(-1)!.version = version;
+      fs.writeFileSync(file, JSON.stringify(ledger));
+      return file;
+    };
+    const pkgVersion = (
+      JSON.parse(
+        fs.readFileSync(path.join(PKG_DIR, "package.json"), "utf8"),
+      ) as { version: string }
+    ).version;
+
+    it("fails when the last entry is above the package version, and --check alone passes", async () => {
+      const file = relabelled("99.0.0");
+      expect((await run(["--check", "--file", file])).code).toBe(0);
+      const r = await run(["--check", "--release", "--file", file]);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(
+        `the last entry is 99.0.0, above the package version ${pkgVersion}`,
+      );
+    });
+    it("passes when the last entry equals the package version", async () => {
+      const r = await run([
+        "--check",
+        "--release",
+        "--file",
+        relabelled(pkgVersion),
+      ]);
+      expect(r.code).toBe(0);
+    });
+    it("passes when the last entry is below the package version", async () => {
+      // a version above the entry before the last, so the order still holds
+      const [major, minor, patch] = shipped()
+        .entries.at(-2)!
+        .version.split(".")
+        .map(Number);
+      const between = `${major}.${minor}.${patch! + 1}`;
+      expect(compareVersions(between, pkgVersion)).toBeLessThan(0);
+      const r = await run([
+        "--check",
+        "--release",
+        "--file",
+        relabelled(between),
+      ]);
+      expect(r.code).toBe(0);
+    });
+    it("passes on the shipped ledger", async () => {
+      expect((await run(["--check", "--release"])).code).toBe(0);
+    });
+    it("is refused without --check", async () => {
+      const r = await run(["--release"]);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("--release goes with --check");
+    });
+  });
+
+  it("relabels a pending entry through --version when the output is unchanged", async () => {
+    const file = path.join(scratch(), "ledger.json");
+    const ledger = shipped();
+    ledger.entries.at(-1)!.version = "0.9.0";
+    fs.writeFileSync(file, JSON.stringify(ledger));
+    const r = await run(["--version", "0.2.1", "--file", file]);
+    expect(r.code).toBe(0);
+    expect(shipped().entries.at(-1)!.version).toBe("0.2.0");
+    const written = parseLedger(fs.readFileSync(file, "utf8"));
+    expect(written.entries.map((e) => e.version)).toEqual([
+      "0.1.0",
+      "0.1.2",
+      "0.2.1",
+    ]);
+  });
+
   it("refuses to rewrite the entry of the released version, and says so", async () => {
     const file = path.join(scratch(), "ledger.json");
     fs.writeFileSync(file, fs.readFileSync(packagedLedgerFile(), "utf8"));
@@ -224,6 +310,11 @@ describe("ledgerInvariantProblems", () => {
       ledgerInvariantProblems(ledgerOf(["0.2.0", 1], ["0.1.2", 2])),
     ).toEqual(["0.1.2 does not come after 0.2.0"]);
   });
+  it("names an entry with the same version as its predecessor", () => {
+    expect(
+      ledgerInvariantProblems(ledgerOf(["0.2.0", 1], ["0.2.0", 2])),
+    ).toEqual(["0.2.0 does not come after 0.2.0"]);
+  });
   it("names an entry equal to its predecessor", () => {
     expect(
       ledgerInvariantProblems(ledgerOf(["0.1.0", 1], ["0.1.2", 1])),
@@ -299,6 +390,40 @@ describe("recordOutput", () => {
       ),
     ).toEqual(ledgerOf(["0.2.0", 2], ["0.2.1", 4]));
   });
+  it("relabels a pending entry whose output did not change", () => {
+    expect(
+      recordOutput(
+        ledgerOf(["0.2.0", 2], ["0.3.0", 3]),
+        "0.2.1",
+        files(3),
+        "0.2.0",
+      ),
+    ).toEqual(ledgerOf(["0.2.0", 2], ["0.2.1", 3]));
+  });
+  it("leaves a pending entry alone when the output and the version are the same", () => {
+    const ledger = ledgerOf(["0.2.0", 2], ["0.3.0", 3]);
+    expect(recordOutput(ledger, "0.3.0", files(3), "0.2.0")).toBe(ledger);
+  });
+  it("refuses to relabel a pending entry with unchanged output to a shipped version", () => {
+    expect(() =>
+      recordOutput(
+        ledgerOf(["0.2.0", 2], ["0.3.0", 3]),
+        "0.2.0",
+        files(3),
+        "0.2.0",
+      ),
+    ).toThrow(/has shipped/);
+  });
+  it("refuses to relabel a pending entry with unchanged output at or below the entry before it", () => {
+    expect(() =>
+      recordOutput(
+        ledgerOf(["0.2.0", 2], ["0.4.0", 3]),
+        "0.2.0",
+        files(3),
+        "0.1.0",
+      ),
+    ).toThrow(/does not come after 0.2.0/);
+  });
   it("drops the pending entry when the output goes back to the one before it", () => {
     expect(
       recordOutput(
@@ -343,6 +468,24 @@ describe("recordOutput", () => {
     expect(() =>
       recordOutput(ledgerOf(["0.2.0", 2]), "next", files(3), "0.2.0"),
     ).toThrow();
+  });
+});
+
+describe("releaseProblems", () => {
+  const ledger = ledgerOf(["0.1.0", 1], ["0.3.0", 2]);
+  it("names a last entry above the package version", () => {
+    const problems = releaseProblems(ledger, "0.2.1");
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(
+      "the last entry is 0.3.0, above the package version 0.2.1",
+    );
+  });
+  it("passes when the last entry equals the package version", () => {
+    expect(releaseProblems(ledger, "0.3.0")).toEqual([]);
+  });
+  it("passes when the last entry is below the package version", () => {
+    expect(releaseProblems(ledger, "0.3.1")).toEqual([]);
+    expect(releaseProblems(ledger, "1.0.0")).toEqual([]);
   });
 });
 
