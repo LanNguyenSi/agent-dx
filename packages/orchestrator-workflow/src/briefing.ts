@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 
-import { parse as parseYaml } from "yaml";
+import { parseDocument } from "yaml";
 
 import { extractYamlSource } from "./review-report.js";
 import type { Diagnostic } from "./review-report.js";
@@ -201,21 +201,26 @@ export interface BriefingRule {
 /** A rules file that is missing, unreadable, or malformed. */
 export class BriefingRulesError extends Error {}
 
+/** `\uXXXX` per UTF-16 code unit: a surrogate pair outside the BMP. */
 function unicodeEscape(char: string): string {
-  return `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  return Array.from(
+    { length: char.length },
+    (_unused, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`,
+  ).join("");
 }
 
 /**
  * Makes text safe to print on one line: C0 and C1 controls, DEL, the line
- * and paragraph separators, and the characters that are invisible or reorder
- * the text around them (zero-width characters, the bidirectional marks,
- * embeddings, overrides and isolates) become visible escapes. A briefing key
- * or a rule message can then neither start a line of its own, nor send a
- * terminal escape, nor show a line in another order than it is stored.
+ * and paragraph separators, and every format character (Unicode category
+ * Cf: the soft hyphen, zero-width characters, the bidirectional marks,
+ * embeddings, overrides and isolates, interlinear annotation marks, tag
+ * characters) become visible escapes. A briefing key or a rule message can
+ * then neither start a line of its own, nor send a terminal escape, nor
+ * show a line in another order than it is stored.
  */
 export function escapeControlChars(text: string): string {
   return text.replace(
-    /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2065\p{Cf}]/gu,
     (char) => {
       if (char === "\n") return "\\n";
       if (char === "\r") return "\\r";
@@ -233,7 +238,7 @@ export function escapeControlChars(text: string): string {
  */
 export function escapeJsonOutput(json: string): string {
   return json.replace(
-    /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+    /[\u007f-\u009f\u2028\u2029\u2065\p{Cf}]/gu,
     unicodeEscape,
   );
 }
@@ -604,12 +609,17 @@ interface LabelShape {
   later: RegExp;
 }
 
+/** One word between a label's first word and the rest: `may also skip`. */
+const INSERTED_WORD = `(?: [a-z${WILDCARD}]{1,40})?`;
+
 function labelShape(
   id: NarrowLineForm["id"],
   words: readonly string[],
-  tail = "",
+  { tail = "", insertedWord = false } = {},
 ): LabelShape {
-  const label = `${words.map(lenientWord).join(" ?")}s?${tail}`;
+  const [first, ...others] = words.map(lenientWord);
+  const head = `${first}${insertedWord ? INSERTED_WORD : ""}`;
+  const label = `${[head, ...others].join(" ?")}s?${tail}`;
   return {
     form: formById(id),
     start: new RegExp(`^${label}${WORD_END}`),
@@ -625,13 +635,30 @@ function labelShape(
 const LEADING_NOISE = /^(?:[^a-z\u0001]+|[a-z]{1,3}[.)])+/;
 
 const LABEL_SHAPES: readonly LabelShape[] = [
-  labelShape("round", ["round"], `(?: ?${lenientWord("kind")})?`),
+  labelShape("round", ["round"], { tail: `(?: ?${lenientWord("kind")})?` }),
   labelShape("time-budget", ["time", "budget"]),
   labelShape("mandatory-probes", ["mandatory", "probe"]),
   labelShape("replay-scope", ["replay", "scope"]),
-  labelShape("leave-out", ["may", "leave", "out"]),
-  labelShape("leave-out", ["may", "skip"]),
+  labelShape("leave-out", ["may", "leave", "out"], { insertedWord: true }),
+  labelShape("leave-out", ["may", "skip"], { insertedWord: true }),
 ];
+
+/**
+ * True when folded text carries the shape's label with a colon or an equals
+ * sign after it. `round` is also an ordinary word: it reads as a label here
+ * only when the line says narrow somewhere.
+ */
+function carriesLabel(
+  shape: LabelShape,
+  folded: string,
+  narrowMention: boolean,
+): boolean {
+  if (shape.form.id === "round" && !narrowMention) return false;
+  for (const later of folded.matchAll(shape.later)) {
+    if (withinWildcardBudget(later[1])) return true;
+  }
+  return false;
+}
 
 /**
  * One line of a `constraints` entry after normalisation. Every check on
@@ -650,6 +677,11 @@ export interface ConstraintLine {
   kind: "form" | "lookalike" | "other-round" | "plain";
   /** The line form the line is in, or reads like. */
   form?: NarrowLineForm;
+  /**
+   * Set on a look-alike that starts in a line form and carries the label of
+   * `form` later on: the form the line starts in. One line holds one form.
+   */
+  first?: NarrowLineForm;
   /**
    * The text after the form's prefix (empty unless the line is in a form),
    * followed by the plain lines of the same entry that continue the line.
@@ -691,6 +723,13 @@ function classifyLine(text: string, index: number): ConstraintLine {
     const label = pattern.exec(text);
     if (label === null) continue;
     const after = text.slice(label[0].length);
+    const rest = foldText(after);
+    const second = LABEL_SHAPES.find((shape) =>
+      carriesLabel(shape, rest, narrowMention),
+    );
+    if (second !== undefined) {
+      return { ...base, kind: "lookalike", form: second.form, first: form };
+    }
     if (form.value === undefined) {
       return { ...base, kind: "form", form, content: after };
     }
@@ -715,10 +754,7 @@ function classifyLine(text: string, index: number): ConstraintLine {
       const prose = /^ ?[a-z0-9\u0001]/.test(head.slice(start[0].length));
       if (!isRound || narrowMention || !prose) return lookalike;
     }
-    if (isRound && !narrowMention) continue;
-    for (const later of folded.matchAll(shape.later)) {
-      if (withinWildcardBudget(later[1])) return lookalike;
-    }
+    if (carriesLabel(shape, folded, narrowMention)) return lookalike;
   }
   return { ...base, kind: "plain" };
 }
@@ -776,13 +812,16 @@ function linesInForm(
   return lines.filter((line) => line.kind === "form" && line.form?.id === id);
 }
 
+/** Letters that show nothing: the Hangul fillers and the tatweel. */
+const INVISIBLE_LETTERS = /[\u0640\u115f\u1160\u3164\uffa0]/g;
+
 /**
  * A line states content when what follows its prefix has a letter or a
- * digit: wrapper characters, punctuation and whitespace alone are not
- * content.
+ * digit: wrapper characters, punctuation, whitespace and letters that show
+ * nothing are not content.
  */
 function statesContent(line: ConstraintLine): boolean {
-  return /[\p{L}\p{N}]/u.test(line.content);
+  return /[\p{L}\p{N}]/u.test(line.content.replace(INVISIBLE_LETTERS, ""));
 }
 
 /**
@@ -822,6 +861,14 @@ function checkLookalikeLines(
   for (const line of lines) {
     if (line.kind !== "lookalike" || line.form === undefined) continue;
     const form = line.form;
+    if (line.first !== undefined) {
+      diagnostics.push({
+        path: `constraints[${line.index}]`,
+        expected: `one line form per line: the "${form.label}" label starts a line of its own`,
+        got: `${excerpt(line.text)} starts with the "${line.first.label}" label and carries the "${form.label}" label later on`,
+      });
+      continue;
+    }
     const shape =
       form.value === undefined
         ? "the label, then an ASCII colon"
@@ -1000,7 +1047,14 @@ export function validateBriefing(
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(yamlText);
+    // The library must not print: its warnings quote the source line, and
+    // briefing text reaches the terminal through the renderers only.
+    const doc = parseDocument(yamlText, { logLevel: "error" });
+    for (const warning of doc.warnings) {
+      warnings.push(`YAML: ${warning.message}`);
+    }
+    if (doc.errors.length > 0) throw doc.errors[0];
+    parsed = doc.toJS();
   } catch (error) {
     return unreadable({
       path: "<root>",

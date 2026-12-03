@@ -70,7 +70,9 @@ and a passing check authorizes no spawn.
     `round: "narrow" F1`). The round label may be written `round kind`,
     `round_kind`, `round-kind` or `roundkind`. The colon is the ASCII colon.
   - A line states content when a letter or a digit follows the prefix.
-    Wrapper characters, punctuation and whitespace alone are not content, so
+    Wrapper characters, punctuation, whitespace and letters that show nothing
+    (the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, the tatweel U+0640)
+    are not content; a placeholder word such as `TBD` is. So
     `` `replay scope:` ``, `"time budget:"` and `may leave out: ""` are empty
     lines.
 - **Look-alike labels are findings, in every briefing.** A line that starts
@@ -84,8 +86,13 @@ and a passing check authorizes no spawn.
   of the label, a marker the list above does not name (`a)`, `ii.`), and a
   label that carries an invisible character, an accent, a fullwidth letter or
   a letter of another script, inside it or directly before or after it; a
-  digit directly after the label counts as well. A label later in a line
-  counts too when a colon or `=` follows it (`note: may leave out: ...`).
+  digit directly after the label counts as well. One word between `may` and
+  the rest of the leave-out label counts too (`may also leave out`,
+  `may also skip`). A label later in a line
+  counts too when a colon or `=` follows it (`note: may leave out: ...`),
+  also in a line that starts with a line form
+  (`time budget: 20 min; may leave out: ...`): one line holds one line form,
+  and a second one goes on a line of its own.
   Start the line with the form, or word it so that it does not start like a
   label.
   The word `round` is also an ordinary word, so it counts as a look-alike
@@ -178,10 +185,19 @@ from the briefing, the rules file, a file name or the `--format` value (a
 field name, a rule message, a value, a quoted constraint line, the text of a
 read error) is printed with these characters as escapes (`\n`, `\u001b`, `\u202e`): the C0
 and C1 control characters, DEL, the line and paragraph separators U+2028 and
-U+2029, the zero-width and other invisible format characters, and the
-bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
-U+2069). No input can then forge a verdict line, send a terminal escape, or
+U+2029, and every format character (Unicode category Cf, plus the unassigned
+U+2065): the soft hyphen, the zero-width characters, the bidirectional
+controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the
+interlinear annotation marks and the tag characters. A character outside the
+Basic Multilingual Plane is written as its surrogate pair (`\udb40\udc41`).
+No input can then forge a verdict line, send a terminal escape, or
 show a line in another order than it is stored.
+
+A warning of the YAML parser (an unresolved tag, say) is reported like any
+other warning, with the prefix `YAML:` and through the same escape; the
+parser itself prints nothing. Its notice about a mapping key that is a
+collection is not reported: such a key is read as a string, and at the top
+level it is an unknown field.
 
 `--format json` prints one object on one line: `valid`, `role` (left out
 when the briefing names no known role), `narrow`, `diagnostics` (each `path`,

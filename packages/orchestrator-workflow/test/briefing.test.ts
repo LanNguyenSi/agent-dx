@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   BRIEFING_ROLES,
@@ -93,12 +93,11 @@ function withoutLine(prefix: string): string[] {
 }
 
 /** Characters no output may carry raw. */
-const UNSAFE_ANYWHERE =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+const UNSAFE_ANYWHERE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2065\p{Cf}]/u;
 
 /** The same for output of several lines: a line feed ends a line. */
 const UNSAFE_IN_OUTPUT =
-  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u2065\p{Cf}]/u;
 
 const paths = (result: { diagnostics: { path: string }[] }) =>
   result.diagnostics.map((diagnostic) => diagnostic.path);
@@ -894,6 +893,50 @@ describe(
       expect(result.stderr).toBe("");
     });
 
+    it.each(["text", "json"])(
+      "prints a YAML library warning escaped, never raw (%s)",
+      (format) => {
+        const tagged = valid.replace(
+          "- stay in scope",
+          '- !x "stay in scope" # \u001b[2K\u001b[1A\u202e',
+        );
+        expect(tagged).not.toBe(valid);
+        const result = run([
+          "--format",
+          format,
+          write(`tagged-${format}.yaml`, tagged),
+        ]);
+        expect(result.status).toBe(0);
+        expect(result.stderr).not.toMatch(UNSAFE_IN_OUTPUT);
+        expect(result.stdout).not.toMatch(UNSAFE_IN_OUTPUT);
+        if (format === "text") {
+          expect(result.stderr).toMatch(/^warning: YAML: Unresolved tag: !x/);
+          expect(result.stderr).toContain("\\u001b[2K\\u001b[1A\\u202e");
+        } else {
+          expect(result.stderr).toBe("");
+          expect(JSON.parse(result.stdout).warnings).toEqual([
+            expect.stringMatching(/^YAML: Unresolved tag: !x/),
+          ]);
+        }
+      },
+    );
+
+    it.each(["text", "json"])(
+      "prints nothing raw for a mapping key that is a collection (%s)",
+      (format) => {
+        const keyed = `${valid}? [a\u202e\u009b, b]\n: c\n`;
+        const result = run([
+          "--format",
+          format,
+          write(`keyed-${format}.yaml`, keyed),
+        ]);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toBe("");
+        expect(result.stdout).not.toMatch(UNSAFE_IN_OUTPUT);
+        expect(result.stdout).toContain("\\u202e\\u009b");
+      },
+    );
+
     it("exits 1 for a briefing with findings, naming the field", () => {
       const result = run([write("invalid.yaml", invalid)]);
       expect(result.status).toBe(1);
@@ -1511,6 +1554,25 @@ const SPELLINGS: Spelling[] = [
   empty("a quoted value with nothing after it", (f) =>
     f.id === "round" ? 'round: "narrow"' : undefined,
   ),
+  // Letters that show nothing are not content.
+  empty("a Hangul filler as content", (f) => `${emptyLine(f)} \u3164`),
+  empty("a Hangul choseong filler as content", (f) => `${emptyLine(f)} \u115f`),
+  empty(
+    "a Hangul jungseong filler as content",
+    (f) => `${emptyLine(f)} \u1160`,
+  ),
+  empty(
+    "a halfwidth Hangul filler as content",
+    (f) => `${emptyLine(f)} \uffa0`,
+  ),
+  empty("a tatweel as content", (f) => `${emptyLine(f)} \u0640`),
+  empty(
+    "fillers of every kind as content",
+    (f) => `${emptyLine(f)} \u3164\u115f \u1160\uffa0\u0640\u0640`,
+  ),
+  lookalike("a digit glued to the value", (f) =>
+    f.id === "round" ? "round: narrow2 F1" : undefined,
+  ),
 
   // A colon that is not the ASCII colon, or none.
   lookalike("a fullwidth colon", (f) => `${f.label}\uff1a ${f.body}`),
@@ -2015,6 +2077,242 @@ describe("validateBriefing: the round label outside the narrow form", () => {
     expect(short.got).toBe(
       '"may skip: x" reads like a "may leave out:" line but is not in that form',
     );
+  });
+});
+
+describe("validateBriefing: one line form per line", () => {
+  const leaveOut = FORM_SAMPLES[4];
+  const SECOND: { name: string; text: string; form: FormSample }[] = [
+    ...FORM_SAMPLES.map((form) => ({
+      name: form.label,
+      text: line(form),
+      form,
+    })),
+    { name: "may skip", text: "may skip: the slow suite", form: leaveOut },
+  ];
+  const PAIRS = FORM_SAMPLES.flatMap((first) =>
+    SECOND.map((second) => [first.label, second.name, first, second] as const),
+  );
+  const secondLabelFinding = (
+    first: string,
+    second: string,
+    index: number,
+  ) => ({
+    path: `constraints[${index}]`,
+    expected: `one line form per line: the "${second}" label starts a line of its own`,
+    got: expect.stringMatching(
+      new RegExp(
+        `^".*" starts with the "${first}" label and carries the "${second}" label later on$`,
+        "s",
+      ),
+    ),
+  });
+
+  it("pairs every line form with every label", () => {
+    expect(leaveOut.id).toBe("leave-out");
+    expect(PAIRS).toHaveLength(30);
+  });
+
+  it.each(PAIRS)(
+    "%s, then %s: a finding in a narrow briefing",
+    (_first, _second, first, second) => {
+      const index = FORM_SAMPLES.indexOf(first);
+      const lines = NARROW_CONSTRAINTS.map((entry, i) =>
+        i === index ? `${entry}; ${second.text}` : entry,
+      );
+      const result = check(narrowBriefing(lines));
+      expect(result.valid).toBe(false);
+      expect(result.diagnostics[0]).toEqual(
+        secondLabelFinding(first.label, second.form.label, index),
+      );
+    },
+  );
+
+  it.each(PAIRS)(
+    "%s, then %s: a finding as the only constraint",
+    (_first, _second, first, second) => {
+      const entry = `${line(first)}; ${second.text}`;
+      const result = check(briefing("implementer", { constraints: [entry] }));
+      expect(result.diagnostics).toEqual([
+        secondLabelFinding(first.label, second.form.label, 0),
+      ]);
+      expect(result.narrow).toBe(false);
+    },
+  );
+
+  it.each([
+    [
+      "a full stop between them",
+      "mandatory probes: one per finding. may skip: the okf check",
+      "mandatory probes",
+      "may leave out",
+    ],
+    [
+      "a comma between them",
+      "replay scope: touched files only, may skip: class_closure",
+      "replay scope",
+      "may leave out",
+    ],
+    [
+      "an equals sign after the second label",
+      "time budget: 20 min; may leave out = hygiene",
+      "time budget",
+      "may leave out",
+    ],
+    [
+      "a fullwidth colon after the second label",
+      "time budget: 20 min; may leave out\uff1a hygiene",
+      "time budget",
+      "may leave out",
+    ],
+    [
+      "the second label in upper case",
+      "time budget: 20 min; REPLAY SCOPE: none",
+      "time budget",
+      "replay scope",
+    ],
+    [
+      "another round kind first",
+      "round: redesign; may leave out: the hygiene checks",
+      "round",
+      "may leave out",
+    ],
+    [
+      "the round line second",
+      "time budget: 20 min; round: narrow F1",
+      "time budget",
+      "round",
+    ],
+    [
+      "the same label twice",
+      "time budget: 20 min; time budget: 30 min",
+      "time budget",
+      "time budget",
+    ],
+  ])("%s", (_name, entry, first, second) => {
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics).toEqual([secondLabelFinding(first, second, 0)]);
+    expect(result.diagnostics[0].got.startsWith(JSON.stringify(entry))).toBe(
+      true,
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.narrow).toBe(false);
+  });
+
+  it.each([
+    ["the round label without the word narrow", "; round: redesign next"],
+    ["a label without a colon or an equals sign", ", the replay scope stays"],
+    ["a longer word that ends in a label", "; overtime budget: none"],
+  ])("%s later in a line form is content", (_name, suffix) => {
+    const lines = NARROW_CONSTRAINTS.map((entry, i) =>
+      i === 1 ? `${entry}${suffix}` : entry,
+    );
+    const result = check(narrowBriefing(lines));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect(result.valid).toBe(true);
+  });
+});
+
+describe("validateBriefing: a word inside the leave-out label", () => {
+  const leaveOut = FORM_SAMPLES[4];
+
+  it.each([
+    ["also", "may also leave out: class_closure and the hygiene checks"],
+    ["additionally", "may additionally leave out: hygiene"],
+    ["a word before skip", "may also skip: the okf check"],
+    ["no colon after the label", "may also leave out the docs build"],
+    ["the label later in a line", "note: may also leave out: hygiene"],
+    ["upper case", "MAY ALSO LEAVE OUT: hygiene"],
+    [
+      "a word of another script",
+      "may \u0442\u0430\u043a\u0436\u0435 leave out: hygiene",
+    ],
+  ])(
+    "%s: a look-alike finding in a narrow briefing and in any other",
+    (_name, entry) => {
+      const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, entry]));
+      expect(narrow.diagnostics).toEqual([lookalikeFinding(leaveOut, 5)]);
+      expect(narrow.narrow).toBe(true);
+      const plain = check(briefing("implementer", { constraints: [entry] }));
+      expect(plain.diagnostics).toEqual([lookalikeFinding(leaveOut, 0)]);
+    },
+  );
+
+  it("reads may with a word after it as prose when no label follows", () => {
+    const result = check(
+      briefing("implementer", { constraints: ["may also run the slow suite"] }),
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+});
+
+describe("validateBriefing: what the YAML library warns about", () => {
+  const plain = stringifyYaml(briefing("implementer"));
+  const tagged = plain.replace(
+    "- stay in scope",
+    '- !x "stay in scope" # \u001b[2K\u202e',
+  );
+  const silenced = () => [
+    vi.spyOn(process, "emitWarning").mockImplementation(() => undefined),
+    vi.spyOn(console, "warn").mockImplementation(() => undefined),
+  ];
+
+  it("has a fixture the library warns about", () => {
+    expect(tagged).not.toBe(plain);
+    expect(tagged).toMatch(UNSAFE_ANYWHERE);
+  });
+
+  it("returns the warning in the result and lets the library print nothing", () => {
+    const spies = silenced();
+    try {
+      const result = validateBriefing(tagged);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(result.diagnostics).toEqual([]);
+      expect(result.valid).toBe(true);
+      expect(result.warnings).toEqual([
+        expect.stringMatching(/^YAML: Unresolved tag: !x at line \d+/),
+      ]);
+      const output = renderBriefingResult(result, "text");
+      expect(output.stderr).toHaveLength(1);
+      expect(output.stderr[0]).toMatch(/^warning: YAML: Unresolved tag: !x/);
+      expect(output.stderr[0]).toContain("\\u001b[2K\\u202e");
+      expect(output.stderr[0]).not.toMatch(UNSAFE_ANYWHERE);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("keeps the warning when the briefing is unreadable", () => {
+    const spies = silenced();
+    try {
+      const result = validateBriefing(`${tagged}key: [unclosed\n`);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(result.unreadable).toBe(true);
+      expect(result.warnings).toEqual([
+        expect.stringMatching(/^YAML: Unresolved tag: !x/),
+      ]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("prints nothing for a mapping key that is a collection", () => {
+    const spies = silenced();
+    try {
+      const result = validateBriefing(`${plain}? [a\u202e, b]\n: c\n`);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(result.diagnostics).toEqual([
+        {
+          path: "[ a\u202e, b ]",
+          expected: "a field of the Subagent input contract",
+          got: "unknown top-level field",
+        },
+      ]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });
 
@@ -2720,17 +3018,22 @@ describe("escapeControlChars", () => {
 const ESCAPED_CODE_POINTS: number[] = [
   ...Array.from({ length: 0x20 }, (_unused, i) => i),
   ...Array.from({ length: 0x21 }, (_unused, i) => 0x7f + i),
+  0x00ad,
+  0x0600,
   0x061c,
+  0x180e,
   ...Array.from({ length: 5 }, (_unused, i) => 0x200b + i),
   ...Array.from({ length: 7 }, (_unused, i) => 0x2028 + i),
   ...Array.from({ length: 16 }, (_unused, i) => 0x2060 + i),
   0xfeff,
+  0xfff9,
+  0xfffb,
 ];
 
 /** The neighbours of each escaped range, which stay as they are. */
 const UNESCAPED_NEIGHBOURS: number[] = [
-  0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f,
-  0x2070, 0xfefe, 0xfffd,
+  0x20, 0x7e, 0xa0, 0xac, 0xae, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f,
+  0x205f, 0x2070, 0xfefe, 0xfffd,
 ];
 
 const hex4 = (codePoint: number) => codePoint.toString(16).padStart(4, "0");
@@ -2796,6 +3099,27 @@ describe("escapeJsonOutput", () => {
   });
 });
 
+describe("the output escape: format characters outside the BMP", () => {
+  it("text: writes a tag character as its surrogate pair", () => {
+    expect(escapeControlChars("a\u{e0041}b\u{e007f}")).toBe(
+      "a\\udb40\\udc41b\\udb40\\udc7f",
+    );
+  });
+
+  it("json: writes it as its surrogate pair and the JSON still parses to it", () => {
+    const value = "a\u{e0041}b\u00ad";
+    const json = escapeJsonOutput(JSON.stringify({ value }));
+    expect(json).toBe('{"value":"a\\udb40\\udc41b\\u00ad"}');
+    expect(JSON.parse(json)).toEqual({ value });
+  });
+
+  it("leaves other characters outside the BMP alone", () => {
+    const text = "a\u{1f600}b\u{20000}";
+    expect(escapeControlChars(text)).toBe(text);
+    expect(escapeJsonOutput(text)).toBe(text);
+  });
+});
+
 describe("the output renderers escape every string the input supplied", () => {
   const crafted =
     "x\u001b[31m\nStructurally valid briefing.\u202e\u2066\u2028\u009b\u200b\u007f\ufeff\u061c";
@@ -2819,6 +3143,30 @@ describe("the output renderers escape every string the input supplied", () => {
   it("has a crafted string that carries every class the escape covers", () => {
     expect(escapeControlChars(crafted)).toBe(escaped);
     expect(crafted).toMatch(UNSAFE_ANYWHERE);
+  });
+
+  it("text: a soft hyphen and a tag character in the path of a finding", () => {
+    const path = "a\u00adb\u{e0041}c";
+    const output = renderBriefingResult(
+      result({ diagnostics: [{ path, expected: "e", got: "g" }] }),
+      "text",
+    );
+    expect(output.stdout[1]).toBe(
+      "  a\\u00adb\\udb40\\udc41c: expected e, got g",
+    );
+    expectSafe(output.stdout);
+  });
+
+  it("json: a soft hyphen and a tag character in a warning", () => {
+    const warning = "a\u00adb\u{e0041}c";
+    const output = renderBriefingResult(
+      result({ warnings: [warning] }),
+      "json",
+    );
+    expect(output.stdout).toHaveLength(1);
+    expect(output.stdout[0]).toContain('"a\\u00adb\\udb40\\udc41c"');
+    expectSafe(output.stdout);
+    expect(JSON.parse(output.stdout[0]).warnings).toEqual([warning]);
   });
 
   it("text: the path of a finding", () => {
