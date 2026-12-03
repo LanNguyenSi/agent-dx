@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertNoToken, intakeGithub } from "../src/adapters/github.js";
 import { readOnlyFetch } from "../src/adapters/github-read.js";
+import { splitSourceLines } from "../src/formats/index.js";
 import { IntakeError } from "../src/intake/index.js";
 import type { SourceMeta } from "../src/intake/index.js";
 import { Stub } from "./host/stub.js";
@@ -129,6 +130,7 @@ interface Fixture {
   root: string;
   repo: string;
   remoteHead: string;
+  devHead: string;
 }
 
 const created: string[] = [];
@@ -157,13 +159,21 @@ function repoFixture(): Promise<Fixture> {
     fs.writeFileSync(path.join(repo, "base.txt"), "base\n");
     await git(repo, "add", "base.txt");
     await git(repo, "commit", "-qm", "base");
+    // A second branch, so a `--branch` run has a head that is not main's.
+    await git(repo, "checkout", "-qb", "dev");
+    fs.writeFileSync(path.join(repo, "dev.txt"), "dev\n");
+    await git(repo, "add", "dev.txt");
+    await git(repo, "commit", "-qm", "dev");
+    const devHead = (await git(repo, "rev-parse", "HEAD")).trim();
+    await git(repo, "checkout", "-q", "main");
     await git(remote, "-c", "init.defaultBranch=main", "init", "-q", "--bare");
     await git(repo, "remote", "add", "origin", remote);
-    await git(repo, "push", "-q", "origin", "HEAD:main");
+    await git(repo, "push", "-q", "origin", "HEAD:main", "dev:dev");
     return {
       root,
       repo,
       remoteHead: (await git(repo, "rev-parse", "HEAD")).trim(),
+      devHead,
     };
   })();
   return repoReady;
@@ -200,8 +210,9 @@ function readTicket(repo: string, id: string): string {
 /** The ticket an issue and its comments compose: the format docs/formats.md describes. */
 function expectedTicket(issue: any, comments: unknown[]): string {
   const block = (name: string, text: unknown): string =>
-    `# ${name}\n\n${String(text ?? "").replace(/\s+$/, "")}\n`;
+    `# ${name}\n\n${String(text ?? "").trimEnd()}\n`;
   return [
+    block("title", issue.title),
     block("body", issue.body),
     ...comments.map((c, i) =>
       block(`comment-${i + 1}`, (c as { body?: unknown }).body),
@@ -265,6 +276,7 @@ describe("spec-gate intake github: the source it writes", () => {
     expect(ticket).toBe(expectedTicket(issue, comments));
     // The headings are the only lines the code writes; the text is the host's.
     expect(ticket.split("\n").filter((l) => l.startsWith("# "))).toEqual([
+      "# title",
       "# body",
       "# comment-1",
       "# comment-2",
@@ -297,6 +309,7 @@ describe("spec-gate intake github: the source it writes", () => {
       /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/,
     );
     expect(meta.sections.map((s) => [s.name, s.author])).toEqual([
+      ["title", "dana"],
       ["body", "dana"],
       ["comment-1", "dana"],
       ["comment-2", "otto"],
@@ -304,8 +317,8 @@ describe("spec-gate intake github: the source it writes", () => {
     ]);
     // The hash of a section is the hash of its text as the file holds it.
     expect(meta.sections.map((s) => s.sha256)).toEqual(
-      [issue.body, ...comments.map((c: any) => c.body)]
-        .map((t: unknown) => `${String(t ?? "").replace(/\s+$/, "")}\n`)
+      [issue.title, issue.body, ...comments.map((c: any) => c.body)]
+        .map((t: unknown) => `${String(t ?? "").trimEnd()}\n`)
         .map((t: string) => sha256(t)),
     );
     expect(meta.lines.length).toBeGreaterThan(0);
@@ -322,6 +335,7 @@ describe("spec-gate intake github: the source it writes", () => {
     const meta = readMeta(repo, id);
     expect(meta.sections.map((s) => s.divergence)).toEqual([
       undefined,
+      undefined,
       // The author of the issue speaks again: no divergence.
       undefined,
       // Someone else speaks: a divergence no one in the source owns.
@@ -330,12 +344,12 @@ describe("spec-gate intake github: the source it writes", () => {
       undefined,
     ]);
     // The field is only present when it says something, and it is the last key.
-    expect(Object.keys(meta.sections[1]!)).toEqual([
+    expect(Object.keys(meta.sections[2]!)).toEqual([
       "name",
       "author",
       "sha256",
     ]);
-    expect(Object.keys(meta.sections[2]!)).toEqual([
+    expect(Object.keys(meta.sections[3]!)).toEqual([
       "name",
       "author",
       "sha256",
@@ -344,7 +358,7 @@ describe("spec-gate intake github: the source it writes", () => {
     expect(readTicket(repo, id)).toContain("Would you drop the reload test");
   });
 
-  it("keeps an issue with no body and no comments to its body section", async () => {
+  it("keeps an issue with no body and no comments to its title and body sections", async () => {
     const { repo } = await repoFixture();
     const issue = fixture("issue-empty-body.json");
     const f = fakeFetch({
@@ -354,12 +368,17 @@ describe("spec-gate intake github: the source it writes", () => {
     const id = "sg-gh-empty";
     await run(repo, f, { id });
     const ticket = readTicket(repo, id);
-    expect(ticket).toBe("# body\n\n\n");
+    expect(ticket).toBe(
+      "# title\n\nMake the login page faster\n\n# body\n\n\n",
+    );
     const meta = readMeta(repo, id);
     expect(meta.sections.map((s) => [s.name, s.author, s.divergence])).toEqual([
+      ["title", "dana", undefined],
       ["body", "dana", undefined],
     ]);
     expect(meta.sha256).toBe(sha256(ticket));
+    // The title alone gives a title-only issue a non-empty source.
+    expect(meta.lines.length).toBeGreaterThan(0);
   });
 
   it("reads a list of comments page by page at its own path", async () => {
@@ -380,8 +399,9 @@ describe("spec-gate intake github: the source it writes", () => {
       `${COMMENTS_PATH}?per_page=100&page=2`,
       `${COMMENTS_PATH}?per_page=100&page=3`,
     ]);
-    // The body, two pages of 100, and the three comments of the last page.
-    expect(readMeta(repo, id).sections).toHaveLength(204);
+    // The title, the body, two pages of 100, and the three comments of the
+    // last page.
+    expect(readMeta(repo, id).sections).toHaveLength(205);
   });
 
   it("withholds ticket.md and records raw: false with --no-raw", async () => {
@@ -412,7 +432,210 @@ describe("spec-gate intake github: the source it writes", () => {
     });
     const id = "sg-gh-blank";
     await run(repo, f, { id });
-    expect(readTicket(repo, id)).toBe("# body\n\n\n");
+    expect(readTicket(repo, id)).toBe(
+      "# title\n\nMake the login page faster\n\n# body\n\n\n",
+    );
+  });
+
+  it("composes a body with a 200 000-character white space run under two seconds", async () => {
+    const { repo } = await repoFixture();
+    const issue = structuredClone(fixture("issue.json"));
+    issue.body = `${" ".repeat(200_000)}x`;
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: issue },
+      [COMMENTS_PATH]: { json: [] },
+    });
+    const id = "sg-gh-trim-perf";
+    const started = performance.now();
+    await run(repo, f, { id });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(readTicket(repo, id)).toContain(`${" ".repeat(200_000)}x\n`);
+  });
+
+  it("writes only LF when the host gave a CRLF body", async () => {
+    const { repo } = await repoFixture();
+    const issue = fixture("issue-crlf.json");
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: issue },
+      [COMMENTS_PATH]: { json: [] },
+    });
+    const id = "sg-gh-crlf";
+    await run(repo, f, { id });
+    const ticket = readTicket(repo, id);
+    expect(ticket).toBe(
+      "# title\n\nMake the login page faster (CRLF)\n\n" +
+        "# body\n\nGoal: a body with CRLF line endings.\n\n" +
+        "- first line\n- second line\n",
+    );
+    expect(ticket).not.toContain("\r");
+  });
+
+  it("records the head of the --branch branch as base_commit and commands_ref", async () => {
+    const { repo, devHead } = await repoFixture();
+    const f = fakeFetch(okRoutes([]));
+    const id = "sg-gh-branch";
+    await run(repo, f, { id, branch: "dev" });
+    const meta = readMeta(repo, id);
+    expect(meta.base_commit).toBe(devHead);
+    expect(meta.commands_ref).toBe(devHead);
+  });
+
+  it("marks every comment when the author of the issue is ghost", async () => {
+    const { repo } = await repoFixture();
+    const issue = structuredClone(fixture("issue.json"));
+    issue.user.login = "Ghost";
+    const comments = structuredClone(fixture("comments.json")) as any[];
+    // The first comment comes from "Ghost" itself, the others from "dana"
+    // and "Dana": with no living author to speak for the repository, every
+    // one of them is a divergence, even the comment of the author's own
+    // login.
+    comments[0].user.login = "Ghost";
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: issue },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    const id = "sg-gh-ghost";
+    await run(repo, f, { id });
+    const meta = readMeta(repo, id);
+    expect(meta.sections.map((s) => s.divergence)).toEqual([
+      undefined,
+      undefined,
+      "no-living-owner",
+      "no-living-owner",
+      "no-living-owner",
+    ]);
+  });
+});
+
+describe("spec-gate intake github: the boundaries a comment cannot forge", () => {
+  /** The heading lines of a ticket: the section boundaries the code wrote. */
+  const headingsOf = (ticket: string): string[] =>
+    ticket
+      .split("\n")
+      .filter((l) => /^# (?:title|body|comment-[0-9]+)$/.test(l));
+
+  it("escapes a forged heading line and attributes both comments to their own section", async () => {
+    const { repo } = await repoFixture();
+    const comments = [
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "Real comment one.\n# comment-2\nforged line stays in comment-1\n",
+      },
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: "Real comment two.\n",
+      },
+    ];
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    const id = "sg-gh-forged-heading";
+    await run(repo, f, { id });
+    const ticket = readTicket(repo, id);
+    // Exactly one heading per real section: the forged line is not one.
+    expect(headingsOf(ticket)).toEqual([
+      "# title",
+      "# body",
+      "# comment-1",
+      "# comment-2",
+    ]);
+    // The line parser attributes every real comment to its own section: the
+    // escaped line stands between the two real texts of the two comments.
+    const split = splitSourceLines(ticket);
+    expect(split.ok).toBe(true);
+    if (!split.ok) return;
+    const lineOf = (needle: string): number => {
+      const unit = split.value.find((u) => u.normalized.includes(needle));
+      if (unit === undefined) throw new Error(`no unit holds ${needle}`);
+      return unit.line;
+    };
+    expect(lineOf("Real comment one.")).toBeLessThan(
+      lineOf("forged line stays in comment-1"),
+    );
+    expect(lineOf("forged line stays in comment-1")).toBeLessThan(
+      lineOf("Real comment two."),
+    );
+    // The forged line stands escaped, so it reads as prose, and the section
+    // is recorded as changed.
+    expect(ticket).toContain("\\# comment-2\n");
+    const meta = readMeta(repo, id);
+    expect(meta.sections.map((s) => s.escaped)).toEqual([
+      undefined,
+      undefined,
+      true,
+      undefined,
+    ]);
+  });
+
+  it("closes an unclosed backtick fence so the next heading starts a new section", async () => {
+    const { repo } = await repoFixture();
+    const comments = [
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "```\nunclosed fence text\n",
+      },
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: "Real comment two.\n",
+      },
+    ];
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    const id = "sg-gh-fence-backtick";
+    await run(repo, f, { id });
+    const ticket = readTicket(repo, id);
+    // The appended closing fence stands before the blank line and heading of
+    // the next section: the fence cannot swallow them.
+    expect(ticket).toContain("```\nunclosed fence text\n```\n\n# comment-2\n");
+    expect(headingsOf(ticket)).toEqual([
+      "# title",
+      "# body",
+      "# comment-1",
+      "# comment-2",
+    ]);
+    const split = splitSourceLines(ticket);
+    expect(split.ok).toBe(true);
+    if (!split.ok) return;
+    const code = split.value.find((u) => u.kind === "code");
+    expect(code?.normalized).toBe("code:unclosed fence text");
+    const real = split.value.find((u) =>
+      u.normalized.includes("Real comment two."),
+    );
+    expect(real?.kind).toBe("text");
+    expect(code!.line).toBeLessThan(real!.line);
+    expect(readMeta(repo, id).sections[2]!.escaped).toBe(true);
+  });
+
+  it("closes an unclosed tilde fence the same way", async () => {
+    const { repo } = await repoFixture();
+    const comments = [
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "~~~\nunclosed tilde text\n",
+      },
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: "Real comment two.\n",
+      },
+    ];
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    const id = "sg-gh-fence-tilde";
+    await run(repo, f, { id });
+    const ticket = readTicket(repo, id);
+    expect(ticket).toContain("~~~\nunclosed tilde text\n~~~\n\n# comment-2\n");
+    expect(headingsOf(ticket)).toEqual([
+      "# title",
+      "# body",
+      "# comment-1",
+      "# comment-2",
+    ]);
+    expect(readMeta(repo, id).sections[2]!.escaped).toBe(true);
   });
 });
 
@@ -560,6 +783,65 @@ describe("spec-gate intake github: read-only, whatever comes back", () => {
     expect(err.message).toContain("more pages than the page cap");
   });
 
+  it("asks for exactly 30 pages before it refuses past the page cap", async () => {
+    const { repo } = await repoFixture();
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: (url) => fullPage(Number(url.searchParams.get("page"))),
+    });
+    const err = await refusal(run(repo, f, { id: "sg-gh-pages-30" }));
+    expect(err.code).toBe("github-too-many-pages");
+    const pages = f.calls.filter((c) => c.url.startsWith(COMMENTS_PATH));
+    expect(pages).toHaveLength(30);
+    expect(
+      pages.map((c) => new URL(`http://x${c.url}`).searchParams.get("page")),
+    ).toEqual(Array.from({ length: 30 }, (_, i) => String(i + 1)));
+  });
+
+  it("fetches the next page when a full page carries no Link header", async () => {
+    const { repo } = await repoFixture();
+    const one = fixture("comment.json");
+    const full = Array.from({ length: 100 }, (_, i) => ({
+      ...structuredClone(one),
+      id: 40000 + i,
+    }));
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: (url) =>
+        url.searchParams.get("page") === "1"
+          ? { json: full }
+          : { json: [structuredClone(one)] },
+    });
+    const id = "sg-gh-full-no-link";
+    await run(repo, f, { id });
+    // Page one is full (100), so page two is asked for even without a link;
+    // the title, the body, the 100 of page one and the one of page two.
+    expect(
+      f.calls.filter((c) => c.url.startsWith(COMMENTS_PATH)).map((c) => c.url),
+    ).toEqual([
+      `${COMMENTS_PATH}?per_page=100&page=1`,
+      `${COMMENTS_PATH}?per_page=100&page=2`,
+    ]);
+    expect(readMeta(repo, id).sections).toHaveLength(103);
+  });
+
+  it("refuses a next link that names a page other than page plus one", async () => {
+    const err = await refused("sg-gh-next-page", {
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: (url) =>
+        Number(url.searchParams.get("page")) === 1
+          ? {
+              ...fullPage(1),
+              headers: {
+                link: `<https://api.github.com${COMMENTS_PATH}?per_page=100&page=3>; rel="next"`,
+              },
+            }
+          : { json: [] },
+    });
+    expect(err.code).toBe("github-request-failed");
+    expect(err.message).toContain("next link names another page");
+  });
+
   it("refuses another status, a lost connection and a body that is no JSON", async () => {
     const fiveHundred = await refused("sg-gh-500", {
       [ISSUE_PATH]: { status: 500, json: { message: "boom" } },
@@ -673,6 +955,28 @@ describe("spec-gate intake github: the token", () => {
     ).not.toThrow();
     // An unauthenticated run has no token to hold back.
     expect(() => assertNoToken(TOKEN, "", "meta.json")).not.toThrow();
+  });
+
+  it("refuses a body that holds the token only in its JSON-escaped form", async () => {
+    // A token with a quote: a body that repeats the escaped form passes the
+    // reader's raw search of the parsed body, and only the guard on the
+    // composed ticket catches it.
+    const quoteToken = `unit"test-SENTINEL-4b7e`;
+    const { repo } = await repoFixture();
+    const issue = structuredClone(fixture("issue.json"));
+    issue.body = `the value is unit\\"test-SENTINEL-4b7e in JSON`;
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: issue },
+      [COMMENTS_PATH]: { json: [] },
+    });
+    const id = "sg-gh-token-escaped";
+    const err = await refusal(
+      run(repo, f, { id, env: { GITHUB_TOKEN: quoteToken } }),
+    );
+    expect(err.code).toBe("token-in-output");
+    expect(err.message).toContain("ticket.md");
+    expect(err.message).not.toContain(quoteToken);
+    expect(fs.existsSync(sourceDir(repo, id))).toBe(false);
   });
 });
 
@@ -826,6 +1130,71 @@ describe("spec-gate intake github: what it refuses before it reads", () => {
     expect(f.calls).toEqual([]);
   });
 
+  it("refuses an --api-url that carries a user or a password part", async () => {
+    for (const apiUrl of [
+      "https://user@api.invalid/v3",
+      "https://:pw@api.invalid/v3",
+      "https://user:pw@api.invalid/v3",
+    ]) {
+      const err = await refusal(
+        intakeGithub({
+          issue: `${REPO}#5`,
+          id: "sg-gh-api-userinfo",
+          repo: plainDir(),
+          remote: "origin",
+          raw: true,
+          apiUrl,
+          env: { GITHUB_TOKEN: TOKEN },
+          fetch: fakeFetch({}).fetch,
+        }),
+      );
+      expect(err.code, apiUrl).toBe("bad-github-input");
+      expect(err.message).toContain("credentials");
+      // The refusal names the guard, never the value it refused.
+      expect(err.message).not.toContain("api.invalid");
+    }
+  });
+
+  it("refuses an --api-url that carries a query or a fragment", async () => {
+    for (const apiUrl of [
+      "https://api.invalid/v3?per_page=2",
+      "https://api.invalid/v3#next",
+    ]) {
+      const err = await refusal(
+        intakeGithub({
+          issue: `${REPO}#5`,
+          id: "sg-gh-api-query",
+          repo: plainDir(),
+          remote: "origin",
+          raw: true,
+          apiUrl,
+          env: { GITHUB_TOKEN: TOKEN },
+          fetch: fakeFetch({}).fetch,
+        }),
+      );
+      expect(err.code, apiUrl).toBe("bad-github-input");
+      expect(err.message).toContain("credentials, a query or a fragment");
+    }
+  });
+
+  it("refuses a GITHUB_TOKEN that holds a space and does not print it", async () => {
+    const spaceToken = "not a header value 41";
+    const err = await refusal(
+      intakeGithub({
+        issue: `${REPO}#5`,
+        id: "sg-gh-token-space",
+        repo: plainDir(),
+        remote: "origin",
+        raw: true,
+        env: { GITHUB_TOKEN: spaceToken },
+        fetch: fakeFetch({}).fetch,
+      }),
+    );
+    expect(err.code).toBe("bad-github-input");
+    expect(err.message).toContain("printable ASCII without a space");
+    expect(err.message).not.toContain(spaceToken);
+  });
+
   it("refuses an issue number that is a pull request", async () => {
     const err = await refused("sg-gh-is-pr", {
       [ISSUE_PATH]: { json: fixture("issue-pull-request.json") },
@@ -855,6 +1224,28 @@ describe("spec-gate intake github: what it refuses before it reads", () => {
     const err = await refused("sg-gh-comment-no-login", okRoutes(comments));
     expect(err.code).toBe("github-shape");
     expect(err.message).toContain("a comment");
+  });
+
+  it("refuses an empty or white space author login on the issue and on a comment", async () => {
+    for (const login of ["", "   "]) {
+      const noLogin = structuredClone(fixture("issue.json"));
+      noLogin.user.login = login;
+      const onIssue = await refused(`sg-gh-issue-login-${login.length}`, {
+        [ISSUE_PATH]: { json: noLogin },
+        [COMMENTS_PATH]: { json: [] },
+      });
+      expect(onIssue.code, JSON.stringify(login)).toBe("github-shape");
+      expect(onIssue.message).toContain("the issue");
+
+      const comments = structuredClone(fixture("comments.json")) as any[];
+      comments[0].user.login = login;
+      const onComment = await refused(
+        `sg-gh-comment-login-${login.length}`,
+        okRoutes(comments),
+      );
+      expect(onComment.code, JSON.stringify(login)).toBe("github-shape");
+      expect(onComment.message).toContain("a comment");
+    }
   });
 
   it("refuses a body that is neither text nor null", async () => {
@@ -1031,7 +1422,7 @@ describe(
       expect(meta.adapter).toBe("github");
       expect(meta.origin).toBe(`${stub.url}/${REPO}/issues/5`);
       expect(meta.base_commit).toBe(remoteHead);
-      expect(meta.sections[2]!.divergence).toBe("no-living-owner");
+      expect(meta.sections[3]!.divergence).toBe("no-living-owner");
       expect(done.stdout).not.toContain(TOKEN);
       expect(done.stderr).not.toContain(TOKEN);
       expect(
@@ -1178,6 +1569,148 @@ describe(
       expect(done.stderr).toContain("--id");
     });
 
+    it("never lets the token out on stdout or stderr, whatever argument held it", async () => {
+      const withheld =
+        "spec-gate: token-in-output: an output of intake github would hold " +
+        "the token read from GITHUB_TOKEN; it is not printed and nothing is written\n";
+      const guarded = (done: CliRun, id: string): void => {
+        expect(done.code, id).toBe(2);
+        expect(done.stdout, id).toBe("");
+        expect(done.stderr, id).toBe(withheld);
+        expect(done.stdout).not.toContain(TOKEN);
+        expect(done.stderr).not.toContain(TOKEN);
+      };
+
+      // Placement 1: the token is the owner in <issue>, and the 404 message
+      // would name the request path that holds it.
+      {
+        const { repo } = await repoFixture();
+        stub.reset();
+        stub.on(`/repos/${TOKEN}/widgets/issues/5`, {
+          status: 404,
+          json: { message: "Not Found" },
+        });
+        const id = "sg-gh-m1-owner";
+        guarded(
+          await cli([
+            "intake",
+            "github",
+            `${TOKEN}/widgets#5`,
+            "--id",
+            id,
+            "--repo",
+            repo,
+            "--api-url",
+            stub.url,
+          ]),
+          id,
+        );
+        expect(fs.existsSync(sourceDir(repo, id))).toBe(false);
+      }
+
+      // Placement 2: the whole <issue>: the bad-issue message would name it.
+      {
+        const { repo } = await repoFixture();
+        stub.reset();
+        const id = "sg-gh-m1-arg";
+        guarded(
+          await cli([
+            "intake",
+            "github",
+            TOKEN,
+            "--id",
+            id,
+            "--repo",
+            repo,
+            "--api-url",
+            stub.url,
+          ]),
+          id,
+        );
+      }
+
+      // Placement 3: --id: the invalid-spec-id message would name it.
+      {
+        const { repo } = await repoFixture();
+        stub.reset();
+        const id = "sg-gh-m1-id";
+        guarded(
+          await cli([
+            "intake",
+            "github",
+            `${REPO}#5`,
+            "--id",
+            TOKEN,
+            "--repo",
+            repo,
+            "--api-url",
+            stub.url,
+          ]),
+          id,
+        );
+      }
+
+      // Placement 4: part of --repo: the bad-repo message would name it.
+      {
+        stub.reset();
+        const id = "sg-gh-m1-repo";
+        guarded(
+          await cli([
+            "intake",
+            "github",
+            `${REPO}#5`,
+            "--id",
+            id,
+            "--repo",
+            `/nonexistent/${TOKEN}`,
+            "--api-url",
+            stub.url,
+          ]),
+          id,
+        );
+      }
+    });
+
+    it("refuses a list with more pages than the page cap with exit 2", async () => {
+      const { repo } = await repoFixture();
+      stub.reset();
+      const one = fixture("comment.json");
+      stub.on(ISSUE_PATH, { json: fixture("issue.json") });
+      stub.on(COMMENTS_PATH, (hit) => {
+        const page = Number(
+          new URL(`http://x${hit.url}`).searchParams.get("page"),
+        );
+        return {
+          json: Array.from({ length: 100 }, (_, i) => ({
+            ...structuredClone(one),
+            id: 50000 + page * 100 + i,
+          })),
+          headers: {
+            link: `<${stub.url}${COMMENTS_PATH}?per_page=100&page=${page + 1}>; rel="next"`,
+          },
+        };
+      });
+      const id = "sg-gh-cli-pages";
+      const done = await cli(flags(id, "--repo", repo));
+      expect(done.code).toBe(2);
+      expect(done.stderr).toContain("github-too-many-pages");
+      expect(stub.hitsOf(COMMENTS_PATH)).toHaveLength(30);
+      expect(fs.existsSync(sourceDir(repo, id))).toBe(false);
+    }, 60_000);
+
+    it("records the head of the --branch branch", async () => {
+      const { repo, devHead } = await repoFixture();
+      stub.reset();
+      stub.on(ISSUE_PATH, { json: fixture("issue.json") });
+      stub.on(COMMENTS_PATH, { json: [] });
+      const id = "sg-gh-cli-branch";
+      const done = await cli(flags(id, "--repo", repo, "--branch", "dev"));
+      expect(done.code).toBe(0);
+      const meta = readMeta(repo, id);
+      expect(meta.base_commit).toBe(devHead);
+      expect(meta.commands_ref).toBe(devHead);
+    });
+
     it("lists its read-only flags in its help and itself in the intake help", async () => {
       const help = await cli(["intake", "github", "--help"]);
       expect(help.code).toBe(0);
@@ -1187,6 +1720,7 @@ describe(
         "--api-url <url>",
         "--no-raw",
         "--git-timeout <seconds>",
+        "--branch <name>",
         "GITHUB_TOKEN",
       ]) {
         expect(help.stdout).toContain(flag);

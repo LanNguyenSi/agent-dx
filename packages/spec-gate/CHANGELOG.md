@@ -49,9 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value for `approval`; without the flags no host is asked and the report is
   as before.
 - `spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
-  from one GitHub issue, read-only: the issue body and its comments become the
-  sections of `ticket.md` (`body`, `comment-1`, …, one block per section), and
-  `base_commit` and `commands_ref` are set as `intake file` sets them. `<issue>`
+  from one GitHub issue, read-only: the issue title, body and comments become
+  the sections of `ticket.md` (`title`, `body`, `comment-1`, ..., one block
+  per section), and `base_commit` and `commands_ref` are set as `intake file`
+  sets them, `--branch <name>` included. `<issue>`
   is `<owner>/<name>#<number>`, or the number alone with `--github-repo
   <owner/name>`; a number that is a pull request is refused. Every request it
   makes is a `GET` and one that is not is refused before it leaves; it follows no
@@ -59,18 +60,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most 30 pages, and the token comes from `GITHUB_TOKEN` only: no option takes
   it, an empty value reads unauthenticated with no `Authorization` header, and
   the value is never printed, never sent to another host and never written
-  (`token-in-output` stops a run whose output would carry it). A comment by
-  someone other than the author of the issue is recorded as
-  `"divergence": "no-living-owner"` on that section of `meta.json`; logins are
-  compared ignoring ASCII case. The composed ticket goes through the same secret
-  scan as a ticket file, so a secret in a comment is `secret-scan` naming the
-  pattern and the line of `ticket.md`, and nothing is written. Host failures are
-  named codes: `github-unauthorized`, `github-forbidden`, `github-not-found`,
+  (`token-in-output` stops a run whose written or printed output would carry
+  it). A section of the composed ticket that would forge a section boundary (a
+  line reading as a section heading, or a text ending inside an open code
+  fence) is written escaped, with a closing fence, and recorded `"escaped":
+  true` on that section of `meta.json`; CRLF and CR line endings in a body
+  become LF. A comment by someone other than the author of the issue is
+  recorded as `"divergence": "no-living-owner"` on that section of `meta.json`,
+  as is every comment of an issue whose author is `ghost`; logins are compared
+  ignoring ASCII case. The composed ticket goes through the same secret scan
+  as a ticket file, so a secret in a comment is `secret-scan` naming the
+  pattern and the line of `ticket.md`, and nothing is written. Host failures
+  are named codes: `github-unauthorized`, `github-forbidden`, `github-not-found`,
   `github-rate-limited`, `github-redirect`, `github-body-too-large`,
   `github-timeout`, `github-too-many-pages`, `github-shape` and
   `github-request-failed`; exit 0 with nothing on stdout, 2 on any refusal. A
-  `meta.json` may now carry `adapter: "github"` and a `divergence` key on a
-  section. `docs/commands.md` and `docs/formats.md` describe it.
+  `meta.json` may now carry `adapter: "github"` and `escaped` and `divergence`
+  keys on a section. `docs/commands.md` and `docs/formats.md` describe it.
 - `spec-gate questions <spec-dir> --comment-draft <file>` also writes the
   unanswered questions it just reported, in the same numeric ID order, to `<file>`
   as Markdown ready to paste as one comment (per question: its ID as a heading,

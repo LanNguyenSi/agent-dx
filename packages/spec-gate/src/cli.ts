@@ -4,6 +4,7 @@ import { Command, CommanderError, Option } from "commander";
 import { intakeFile } from "./adapters/file.js";
 import { intakeGithub } from "./adapters/github.js";
 import { runApproveCheck } from "./approve/index.js";
+import { holdsToken, readToken, TOKEN_VARIABLE } from "./cli-host.js";
 import { maskOptionValues } from "./cli-output.js";
 import { closureNotice, runClosure } from "./closure/index.js";
 import { runDrift } from "./drift/index.js";
@@ -160,6 +161,9 @@ intake
 // the environment variable `GITHUB_TOKEN` and from nowhere else (there is no
 // option for it, so a `--token` given by mistake is an unknown option and is
 // not echoed).
+const TOKEN_IN_OUTPUT_LINE =
+  `spec-gate: token-in-output: an output of intake github would hold the ` +
+  `token read from ${TOKEN_VARIABLE}; it is not printed and nothing is written`;
 intake
   .command("github <issue>")
   .description(
@@ -177,6 +181,10 @@ intake
     "--remote <name>",
     "the remote whose default branch sets base_commit and commands_ref",
     "origin",
+  )
+  .option(
+    "--branch <name>",
+    "the branch of that remote whose head sets base_commit and commands_ref (default: the remote's default branch)",
   )
   .option(
     "--git-timeout <seconds>",
@@ -201,12 +209,19 @@ intake
         id: string;
         repo?: string;
         remote: string;
+        branch?: string;
         gitTimeout?: string;
         githubRepo?: string;
         apiUrl?: string;
         raw: boolean;
       },
     ) => {
+      // No output of this command may hold the token, whatever path named
+      // it: every stdout and stderr text goes past `holdsToken` before it is
+      // written, and a hit is replaced by the one fixed line below (the same
+      // guard `withoutToken` of `src/approve/verb.ts` gives the approval
+      // check).
+      const token = readToken(process.env);
       try {
         const run = await intakeGithub({
           issue,
@@ -214,6 +229,7 @@ intake
           repo: opts.repo,
           remote: opts.remote,
           raw: opts.raw,
+          ...(opts.branch === undefined ? {} : { branch: opts.branch }),
           ...(opts.gitTimeout !== undefined
             ? { gitTimeout: opts.gitTimeout }
             : {}),
@@ -222,11 +238,21 @@ intake
             : {}),
           ...(opts.apiUrl !== undefined ? { apiUrl: opts.apiUrl } : {}),
         });
-        if (run.stdout !== "") process.stdout.write(`${run.stdout}\n`);
+        if (run.stdout !== "") {
+          if (holdsToken(run.stdout, token)) {
+            process.stderr.write(`${TOKEN_IN_OUTPUT_LINE}\n`);
+            process.exitCode = 2;
+            return;
+          }
+          process.stdout.write(`${run.stdout}\n`);
+        }
         process.exitCode = run.exitCode;
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;
-        process.stderr.write(`spec-gate: ${err.message}\n`);
+        const line = `spec-gate: ${err.message}`;
+        process.stderr.write(
+          `${holdsToken(line, token) ? TOKEN_IN_OUTPUT_LINE : line}\n`,
+        );
         process.exitCode = 2;
       }
     },

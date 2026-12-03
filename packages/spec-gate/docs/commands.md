@@ -25,8 +25,8 @@ A repository that integrates on another branch than its host default branch
 (a gitflow repository whose host default is `main` and whose integration
 branch is `develop`) needs no configuration and no new verb: it names that
 branch on the command line of every verb that reads git. No verb consults
-`origin/HEAD`. Only `intake file` reads the remote's HEAD symref, and only
-when `--branch` is absent.
+`origin/HEAD`. Only `intake file` and `intake github` read the remote's HEAD
+symref, and only when `--branch` is absent.
 
 The verbs that take the reference branch take it as a full ref name under
 `refs/`, exactly as `lint` documents it; the short form `origin/develop` is
@@ -38,6 +38,8 @@ refused. For a checkout that fetched `develop` from `origin` that is
   remote (`--remote <name>` picks the remote, `--branch <name>` the branch;
   without `--branch` the remote's own default branch is read, as before).
   `--check` neither writes nor fetches, so it uses neither of the two.
+- `spec-gate intake github <issue> --id <spec-id> --branch develop` records
+  them the same way, from the same code path as `intake file`.
 - `spec-gate lint <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate propose <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate repo-check --repo <dir> --default-ref refs/remotes/origin/develop`
@@ -85,13 +87,15 @@ only the `id`, `base_commit` and `commands_ref` lines changed (see
 ## intake github
 
 `spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
-in the target repository from one GitHub issue and nothing else: the issue body
-and its comments become the sections of `ticket.md`, in the order the host
-returns them, and `base_commit` and `commands_ref` are set the same way
-`intake file` sets them. `<issue>` is `<owner>/<name>#<number>`, or the issue
-number alone with `--github-repo <owner/name>`; the two ways of naming the
-repository together are refused. A number that is a pull request is refused.
-Its other options are `--repo <dir>`, `--remote <name>`, `--git-timeout
+in the target repository from one GitHub issue and nothing else: the issue
+title, body and comments become the sections of `ticket.md` (`title`, `body`,
+`comment-1`, ...), in the order the host returns them, and `base_commit` and
+`commands_ref` are set the same way `intake file` sets them. `<issue>` is
+`<owner>/<name>#<number>`, or the issue number alone with `--github-repo
+<owner/name>`; the two ways of naming the repository together are refused. A
+number that is a pull request is refused. Its other options are `--repo
+<dir>`, `--remote <name>`, `--branch <name>` (as for `intake file`, the branch
+of the remote whose head sets `base_commit` and `commands_ref`), `--git-timeout
 <seconds>` and `--no-raw` as for `intake file`, and `--api-url <url>` (an
 `https:` root, or `http:` for a loopback host, for a test or another host).
 
@@ -116,8 +120,9 @@ root), the shared intake codes (`invalid-spec-id`, `source-exists`,
 `github-forbidden`, `github-not-found`, `github-rate-limited`,
 `github-redirect`, `github-body-too-large`, `github-timeout`,
 `github-too-many-pages`, `github-shape` and `github-request-failed`. A comment
-whose author is not the author of the issue is recorded as a divergence;
-the format is in [formats.md](formats.md).
+whose author is not the author of the issue is recorded as a divergence, as is
+every comment of an issue whose author is `ghost`; the format is in
+[formats.md](formats.md).
 
 ## source-lines
 

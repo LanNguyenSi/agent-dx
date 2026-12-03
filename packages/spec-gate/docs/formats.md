@@ -283,6 +283,7 @@ because the bytes changed.
   "sha256": "<sha256 of ticket.md>",
   "trust": "untrusted",
   "sections": [
+    { "name": "title", "author": "dana", "sha256": "<hash>" },
     { "name": "body", "author": "dana", "sha256": "<hash>" },
     { "name": "comment-1", "author": "dana", "sha256": "<hash>" },
     {
@@ -300,24 +301,38 @@ because the bytes changed.
 }
 ```
 
-`ticket.md` is composed by code, never by passing the host's text through: one
-block per section (`# <name>`, a blank line, the section text with its trailing
-white space removed, then the newline that ends the block), and a blank line
-between the blocks. The body is `body`, the comments are `comment-1`,
-`comment-2` in the order the host returns them, and an issue with no body is
-one empty `body` section. `sha256` is the hash of the whole `ticket.md`, so with
-`--no-raw` it is the hash of what the file would have held; the `sha256` of a
-section is the hash of that section's text as the file holds it, newline
-included. `author` is the login of whoever wrote the section, spelled as the
-host spells it, and is never null: the host always names an author.
-`divergence` is present only on a section whose author is not the author of the
-issue, and its only value is `no-living-owner`: a comment by someone else is a
-voice the source itself does not own; it is the last key of the section, and
-logins are compared ignoring ASCII case. `attachments` is always empty: intake
-never copies a file, and an image in a body stays the text it is. `origin` is
-built by code from the repository and the number; for the GitHub API it is the
-`https://github.com/…` page of the issue, and for a root given with `--api-url`
-that root's own address.
+`ticket.md` is composed by code: one block per section (`# <name>`, a blank
+line, the section text with CRLF and CR line endings turned into LF and its
+trailing white space removed, then the newline that ends the block), and a
+blank line between the blocks. The title is `title`, the body is `body`, the
+comments are `comment-1`, `comment-2` in the order the host returns them, and
+an issue with no body is one empty `body` section. The host's text is data,
+but it stands under headings the code wrote, so two changes keep the
+boundaries the host cannot move: inside a section, a line that reads as a
+section heading (`#`, optional spaces, then `body`, `title` or
+`comment-<digits>`, whatever the case, trailing spaces allowed) is written
+with a leading backslash, and a section whose text ends inside an open code
+fence (``` or `~~~` of three or more, as CommonMark counts it) is closed by a
+fence of the same character and length. A section changed this way carries
+`"escaped": true` in `meta.json`, the key before `divergence`; a section
+without the key holds its text as the host gave it, but for the line endings
+and the trailing white space. `sha256` is the hash of the whole `ticket.md`,
+so with `--no-raw` it is the hash of what the file would have held; the
+`sha256` of a section is the hash of that section's text as the file holds
+it, newline included. `author` is the login of whoever wrote the section,
+spelled as the host spells it; an answer whose author holds no login (none,
+an empty text, or white space only) is refused as `github-shape`.
+`divergence` is present only on a section whose author is not the author of
+the issue, and its only value is `no-living-owner`: a comment by someone else
+is a voice the source itself does not own; it is the last key of the section,
+and logins are compared ignoring ASCII case. The limit: an issue whose author
+is `ghost` (whatever the case) has no living owner to speak for the
+repository, so every comment of it is a divergence, even a comment of `ghost`
+itself. `attachments` is always empty: intake never copies a file, and an
+image in a body stays the text it is. `origin` is built by code from the
+repository and the number; for the GitHub API it is the
+`https://github.com/...` page of the issue, and for a root given with
+`--api-url` that root's own address.
 
 The same writing rules hold: `ticket.md` first and `meta.json` last, each
 through a temporary name and a rename, with the `source-exists` and the symlink
@@ -325,7 +340,10 @@ refusals of the file adapter. What is scanned is the composed ticket, so a
 secret in a comment is refused as `secret-scan` with the pattern and the line of
 `ticket.md`, and a NUL byte in a body as `source-encoding`. Neither the
 composed text nor `meta.json` may carry the value of `GITHUB_TOKEN`; a run that
-would write it stops with `token-in-output` and writes nothing.
+would write it stops with `token-in-output` and writes nothing. The same guard
+covers what the command prints: every text on its way to stdout or stderr is
+checked, and one that would hold the token (a path an argument named, for
+example) is replaced by the one line naming `token-in-output` and exits 2.
 
 ### Carrying a greenfield spec over
 

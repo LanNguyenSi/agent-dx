@@ -15,8 +15,10 @@
  * `GITHUB_TIMEOUT_MS`; a body over `GITHUB_MAX_BODY_BYTES` is refused; a
  * list is read page by page at the caller's own path, at most
  * `GITHUB_MAX_PAGES` pages, and a body that repeats the token is never
- * handed on. The limits are imported from `github.ts`, so the two cannot
- * drift apart.
+ * handed on. Only the constants are shared: they are imported from
+ * `github.ts`, so the limits of the two readers are one number; the request
+ * machinery itself is not shared, and the two can drift in how they apply
+ * it (recorded as debt).
  *
  * The request machinery is not shared with `github.ts` by import: that file
  * is pinned line by line by `test/host/github-source.test.ts`, so its

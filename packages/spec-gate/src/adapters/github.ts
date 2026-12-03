@@ -4,11 +4,12 @@
  * `spec-gate intake github <owner>/<name>#<number> --id <spec-id>` (or
  * `--github-repo <owner>/<name>` with the number alone) creates
  * `specs/<id>/source/` in the target repository from one GitHub issue: its
- * body and its comments become the sections of `ticket.md`, and `meta.json`
- * records the issue URL, one section per body and comment with its author,
- * and the base and command-set commits of the target repository. Everything
- * that does not depend on the adapter (the secret scan, the meta model, the
- * remote head, the writing) is the shared code of `src/intake/`.
+ * title, its body and its comments become the sections of `ticket.md`, and
+ * `meta.json` records the issue URL, one section per title, body and comment
+ * with its author, and the base and command-set commits of the target
+ * repository. Everything that does not depend on the adapter (the secret
+ * scan, the meta model, the remote head, the writing) is the shared code of
+ * `src/intake/`.
  *
  * Four rules govern the whole command:
  * - The adapter reads and never writes to the host: `GET` only, with no
@@ -21,12 +22,21 @@
  *   downloaded, its attachments are not even listed, and the secret scan
  *   refuses credentials before anything is written.
  * - `base_commit` and `commands_ref` are set by code only: they are the head
- *   of the remote default branch after a fetch, as with the file adapter.
+ *   of the remote default branch (or of the branch `--branch` names) after a
+ *   fetch, as with the file adapter.
  *
  * A comment whose author is not the author of the issue is a divergence
  * candidate with no living owner: its section in `meta.json` carries
  * `divergence: "no-living-owner"`, because nothing in the source says who
- * speaks for the repository there.
+ * speaks for the repository there. The same holds for every comment when the
+ * author of the issue is `ghost`: that login names no living account, so
+ * even a comment of the author itself has no owner.
+ *
+ * Host text is data, but it is written under `# <name>` headings: a line of
+ * it that reads as a section heading is written with a leading backslash,
+ * and a section whose text ends inside an open code fence gets a closing
+ * fence, so that no host text can forge a section boundary. A section that
+ * was changed this way is recorded with `escaped: true`.
  *
  * Every failure path writes nothing: the issue and its comments are read,
  * scanned and composed in memory before the first byte is written, and a
@@ -210,33 +220,89 @@ function issueUrl(
   return `${web}/${repository}/issues/${number}`;
 }
 
-/** One section of `ticket.md`: a body or a comment, with what is recorded of it. */
+/** One section of `ticket.md`: a title, a body or a comment, with what is recorded of it. */
 export interface TicketSection {
   name: string;
   author: string;
-  /** The text as the host gave it; `blockOf` decides what stands in the file. */
+  /** The text as the host gave it; `renderSection` decides what stands in the file. */
   text: string;
   divergence: boolean;
 }
 
 /**
- * The bytes one section adds to `ticket.md`: its heading, a blank line, and
- * its text as the host gave it with the trailing white space removed and one
- * newline. The hash of a section is the hash of that text plus the newline.
+ * A line that reads as one of the section headings the code writes: written
+ * with a leading backslash, so host text cannot forge a section boundary.
  */
-function blockOf(section: TicketSection): string {
-  return `# ${section.name}\n\n${section.text.replace(/\s+$/, "")}\n`;
+const SECTION_HEADING_RE = /^# *(?:body|title|comment-[0-9]+) *$/i;
+/** A fence opener: up to three spaces, then three or more of one character. */
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * The opener of the fence that is still open at the end of `lines`, or `null`
+ * when no fence stands open: the opener line and its matching closer cancel,
+ * anything else in between holds the fence open (as CommonMark counts it).
+ */
+function openFence(lines: readonly string[]): string | null {
+  let open: string | null = null;
+  for (const line of lines) {
+    if (open === null) {
+      const m = FENCE_OPEN_RE.exec(line);
+      // A backtick fence holds no backtick in its info string.
+      if (
+        m !== null &&
+        !(m[1]![0] === "`" && line.includes("`", m[0].length))
+      ) {
+        open = m[1]!;
+      }
+    } else {
+      const closer = new RegExp(
+        `^ {0,3}${open[0] === "`" ? "`" : "~"}{${open.length},}\\s*$`,
+      );
+      if (closer.test(line)) open = null;
+    }
+  }
+  return open;
 }
 
-/** The section text as it stands in `ticket.md`, the part after the heading. */
-function sectionBytes(section: TicketSection): string {
-  return `${section.text.replace(/\s+$/, "")}\n`;
+/**
+ * The section text as it stands in `ticket.md`: CRLF and CR line endings
+ * become LF, the trailing white space is removed, a line that reads as a
+ * section heading stands with a leading backslash, and a text that ends
+ * inside an open fence is closed by a fence of the same character and
+ * length. `escaped` says whether one of the last two changed the text.
+ */
+function renderSection(text: string): { bytes: string; escaped: boolean } {
+  let escaped = false;
+  const lines: string[] = [];
+  for (const line of text.replace(/\r\n?/g, "\n").trimEnd().split("\n")) {
+    if (SECTION_HEADING_RE.test(line)) {
+      lines.push(`\\${line}`);
+      escaped = true;
+    } else {
+      lines.push(line);
+    }
+  }
+  const open = openFence(lines);
+  if (open !== null) {
+    lines.push(open);
+    escaped = true;
+  }
+  return { bytes: `${lines.join("\n")}\n`, escaped };
+}
+
+/**
+ * The bytes one section adds to `ticket.md`: its heading, a blank line, and
+ * its rendered text. The hash of a section is the hash of the rendered text.
+ */
+function blockOf(section: TicketSection): string {
+  return `# ${section.name}\n\n${renderSection(section.text).bytes}`;
 }
 
 /**
  * `ticket.md` of an issue intake: one block per section, in the order they
- * are given, a blank line between two blocks. Nothing in a section text is
- * interpreted: the headings are the only lines the code writes.
+ * are given, a blank line between two blocks. Headings and closing fences
+ * are the only lines the code writes: the rest of a section is the host's
+ * text with only `renderSection`'s escapes applied to it.
  */
 export function composeTicket(sections: readonly TicketSection[]): string {
   return sections.map((s) => blockOf(s)).join("\n");
@@ -256,11 +322,11 @@ export function assertNoToken(
   }
 }
 
-/** The author and body of the issue, or the refusal that says what the answer is not. */
+/** The title, author and body of the issue, or the refusal that says what the answer is not. */
 function readIssue(
   json: unknown,
   number: number,
-): { author: string; body: string } {
+): { title: string; author: string; body: string } {
   const refused = (what: string): IntakeError =>
     new IntakeError("github-shape", `the issue answer holds ${what}`);
   if (!isRecord(json)) throw refused("no object");
@@ -270,6 +336,8 @@ function readIssue(
   if (json.pull_request !== undefined && json.pull_request !== null) {
     throw refused("a pull_request key: the number is a pull request");
   }
+  const title = json.title;
+  if (typeof title !== "string") throw refused("no title text");
   const user = json.user;
   const author = isRecord(user) ? user.login : undefined;
   if (!isLogin(author)) throw refused("no author login");
@@ -277,7 +345,7 @@ function readIssue(
   if (body !== null && typeof body !== "string") {
     throw refused("a body that is neither text nor null");
   }
-  return { author, body: body ?? "" };
+  return { title, author, body: body ?? "" };
 }
 
 /** The author and body of one comment of the list, or the refusal that says what it is not. */
@@ -303,6 +371,11 @@ export interface GitHubIntakeOptions {
   id: string;
   repo?: string | undefined;
   remote: string;
+  /**
+   * The remote branch whose head sets `base_commit` and `commands_ref`
+   * (`--branch`); undefined reads the remote's default branch, as before.
+   */
+  branch?: string | undefined;
   raw: boolean;
   /** The raw `--git-timeout` value, in seconds; undefined when not given. */
   gitTimeout?: string | undefined;
@@ -373,7 +446,17 @@ export async function intakeGithub(
     throw githubError(err);
   }
   const issue = readIssue(issueJson, number);
+  // The login `ghost` is the identity a deleted account leaves behind: it
+  // names no living owner, so every comment of such an issue is a divergence
+  // whatever its author spells itself.
+  const ghostAuthor = asciiLower(issue.author) === "ghost";
   const sections: TicketSection[] = [
+    {
+      name: "title",
+      author: issue.author,
+      text: issue.title,
+      divergence: false,
+    },
     { name: "body", author: issue.author, text: issue.body, divergence: false },
   ];
   commentJson.forEach((entry, i) => {
@@ -385,7 +468,8 @@ export async function intakeGithub(
       // Someone who is not the author of the issue speaks here: a divergence
       // no one in the source owns. The comparison ignores ASCII case, because
       // a login is not case sensitive.
-      divergence: asciiLower(comment.author) !== asciiLower(issue.author),
+      divergence:
+        ghostAuthor || asciiLower(comment.author) !== asciiLower(issue.author),
     });
   });
 
@@ -414,14 +498,23 @@ export async function intakeGithub(
     id: l.id,
     kind: l.kind,
   }));
-  const metaSections: SourceSection[] = sections.map((s) => ({
-    name: s.name,
-    author: s.author,
-    sha256: sha256Hex(Buffer.from(sectionBytes(s), "utf8")),
-    ...(s.divergence ? { divergence: DIVERGENCE_NO_LIVING_OWNER } : {}),
-  }));
+  const metaSections: SourceSection[] = sections.map((s) => {
+    const rendered = renderSection(s.text);
+    return {
+      name: s.name,
+      author: s.author,
+      sha256: sha256Hex(Buffer.from(rendered.bytes, "utf8")),
+      ...(rendered.escaped ? { escaped: true } : {}),
+      ...(s.divergence ? { divergence: DIVERGENCE_NO_LIVING_OWNER } : {}),
+    };
+  });
 
-  const commit = await remoteBaseCommit(repoDir, options.remote, timeoutMs);
+  const commit = await remoteBaseCommit(
+    repoDir,
+    options.remote,
+    timeoutMs,
+    options.branch,
+  );
   const meta: SourceMeta = {
     adapter: "github",
     origin: issueUrl(reader.api.origin, repository, number),

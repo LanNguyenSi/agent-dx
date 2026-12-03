@@ -8,6 +8,14 @@ export interface SourceSection {
   author: string | null;
   sha256: string;
   /**
+   * A section whose text the github adapter changed on the way into
+   * `ticket.md`: a line that read as a section heading was written with a
+   * leading backslash, or a text that ended inside an open code fence was
+   * closed (documented in `docs/formats.md`). Absent otherwise; the file
+   * adapter never writes it.
+   */
+  escaped?: true;
+  /**
    * A section that stands beside the one the source is about, with no one
    * who owns the difference: the github adapter sets it on a comment whose
    * author is not the author of the issue (documented in

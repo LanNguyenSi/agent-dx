@@ -190,6 +190,24 @@ describe("questions comment draft", () => {
     expect(draft).not.toContain("## QN-1\n");
   });
 
+  it("wraps an option label in a backtick run longer than any run inside it", () => {
+    const report = open([
+      question("QN-1", {
+        options: [
+          { label: "plain", consequence: "holds no backtick" },
+          { label: "use `--strict`", consequence: "warnings fail" },
+          { label: "keep `` as a pair", consequence: "the run stands" },
+        ],
+      }),
+    ]);
+    const text = commentDraft(report.report.spec, report.report.questions);
+    // One backtick delimits a label without any; a label holding a single
+    // backtick needs a run of two; a label holding a run of two needs three.
+    expect(text).toContain("- `plain`: holds no backtick");
+    expect(text).toContain("- `` use `--strict` ``: warnings fail");
+    expect(text).toContain("- ```keep `` as a pair```: the run stands");
+  });
+
   it("writes the draft into a new file and into no other", () => {
     const dir = draftSpecDir();
     const target = path.join(dir, "draft.md");

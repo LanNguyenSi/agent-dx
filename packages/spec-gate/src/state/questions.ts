@@ -155,10 +155,36 @@ export function questionsSpecDir(specDir: string): QuestionsResult {
 export const COMMENT_DRAFT_OPTION = "--comment-draft";
 
 /**
+ * `text` as a Markdown code span: the opening and closing backtick run is
+ * one longer than the longest run inside `text` (the CommonMark rule), so
+ * backticks in a label cannot end the span. One padding space stands inside
+ * the delimiters when `text` begins or ends with a backtick (an un-padded
+ * run would merge with a delimiter and leave no closer) or both begins and
+ * ends with a space (CommonMark would else strip both).
+ */
+function codeSpan(text: string): string {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) {
+    longest = Math.max(longest, run.length);
+  }
+  const fence = "`".repeat(longest + 1);
+  const pad =
+    text === "" ||
+    text.startsWith("`") ||
+    text.endsWith("`") ||
+    (text.startsWith(" ") && text.endsWith(" ") && /\S/.test(text))
+      ? " "
+      : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/**
  * The Markdown a comment draft carries: every open question in numeric ID
  * order, with its options and its recommendation as `questions.json` holds
  * them. The verb never posts it: a person reads the file and posts it (or
- * not), and `answer` records what comes back.
+ * not), and `answer` records what comes back. Because an option label goes
+ * into a code span of its own backtick run, a label with backticks stands
+ * as it is.
  *
  * The text of a question, an option label or a consequence holds no control
  * or format character (the format refuses them), so it is written as it is;
@@ -188,7 +214,7 @@ export function commentDraft(
     ];
     if (q.options.length > 0) {
       for (const option of q.options) {
-        lines.push(`- \`${option.label}\`: ${option.consequence}`);
+        lines.push(`- ${codeSpan(option.label)}: ${option.consequence}`);
       }
       lines.push("");
     }

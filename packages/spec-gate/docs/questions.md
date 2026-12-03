@@ -48,11 +48,19 @@ and the answers come back one at a time through
 
 The draft holds one section per question: its ID as a heading, the target, the
 class and whether it blocks, the question, its options with their consequences,
-and its recommendation with its reason when it has one. It opens with the spec
-ID and one line saying to answer one question per comment and to name the
-question's ID in the answer, which is what makes a comment answerable by
-`answer`. An answered question is not in it, and with no unanswered question
+and its recommendation with its reason when it has one. An option label goes
+into a code span whose backtick run is longer than any backtick run inside the
+label (with one padding space when the label itself begins or ends with a
+backtick or with spaces), so a label with backticks stands as it is. It opens
+with the spec ID and one line saying to answer one question per comment and to
+name the question's ID in the answer, which is what makes a comment answerable
+by `answer`. An answered question is not in it, and with no unanswered question
 nothing is written at all.
+
+A person must read the draft before posting it: the question text comes from an
+untrusted `questions.json`, and `@mentions`, `#123`-style issue references and
+images in it are live on GitHub the moment the comment is posted, so the poster
+decides what the draft sends (the verb itself never posts).
 
 The file must not exist: a comment draft is only ever written to a new file, so
 a run never overwrites a draft someone has already started to answer, and a
