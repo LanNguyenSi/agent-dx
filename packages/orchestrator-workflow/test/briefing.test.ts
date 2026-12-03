@@ -2352,6 +2352,17 @@ describe("validateBriefing: a word inside the leave-out label", () => {
     expect(paths(result)).toEqual(["constraints[4]"]);
   });
 
+  it("takes an inserted word of up to forty letters", () => {
+    const entry = (letters: number) =>
+      `may ${"a".repeat(letters)} leave out: hygiene`;
+    const longest = check(
+      briefing("implementer", { constraints: [entry(40)] }),
+    );
+    expect(longest.diagnostics).toEqual([lookalikeFinding(leaveOut, 0)]);
+    const longer = check(briefing("implementer", { constraints: [entry(41)] }));
+    expect(longer.diagnostics).toEqual([]);
+  });
+
   it("reads may with a word after it as prose when no label follows", () => {
     const result = check(
       briefing("implementer", { constraints: ["may also run the slow suite"] }),
