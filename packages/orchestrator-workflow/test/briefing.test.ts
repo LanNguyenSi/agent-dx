@@ -2239,6 +2239,19 @@ describe("validateBriefing: a word inside the leave-out label", () => {
     },
   );
 
+  it("takes a word inside no other label", () => {
+    const result = check(
+      briefing("implementer", {
+        constraints: [
+          "mandatory extra probes stay as they are",
+          "replay the scope: nothing new",
+        ],
+      }),
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
   it("reads may with a word after it as prose when no label follows", () => {
     const result = check(
       briefing("implementer", { constraints: ["may also run the slow suite"] }),
