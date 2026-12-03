@@ -2318,6 +2318,8 @@ describe("validateBriefing: a word inside the leave-out label", () => {
     ["no before leave out", "may no longer leave out: the changelog bullet"],
     ["not later in a line", "the implementer may not leave out: the bullet"],
     ["never in upper case", "MAY NEVER SKIP: the review"],
+    ["no before skip", "may no skip: the review"],
+    ["no before leave out, directly", "may no leave out the bullet"],
   ])("%s: a plain constraint", (_name, entry) => {
     const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, entry]));
     expect(narrow.diagnostics).toEqual([]);
