@@ -2285,6 +2285,10 @@ describe("validateBriefing: a word inside the leave-out label", () => {
       "a word of another script",
       "may \u0442\u0430\u043a\u0436\u0435 leave out: hygiene",
     ],
+    [
+      "a negation with a letter of another script glued on",
+      "may not\u0436 skip: the hygiene check",
+    ],
   ])(
     "%s: a look-alike finding in a narrow briefing and in any other",
     (_name, entry) => {
