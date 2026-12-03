@@ -6,6 +6,8 @@
  * absent, `specs` and `docs/specs`, a spec under another root, a head that
  * changes the key, and a key that does not parse.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
@@ -25,6 +27,8 @@ import {
   type Landed,
   type Scenario,
 } from "../approve/helpers.js";
+import { REMOTE_MAIN, refreshColdreadIn } from "../lint/git-helpers.js";
+import { proposeSpecDir } from "../../src/state/index.js";
 import { ID, configWith, keepRooted, rooted, type Rooted } from "./helpers.js";
 
 const ALL_OK = Array(8).fill("ok") as string[];
@@ -290,6 +294,59 @@ describe("approve-check under the spec root", { timeout: 180_000 }, () => {
         await land(await rooted("docs/specs"), "rebase"),
       );
       expect(report.approved).toBe(true);
+    });
+
+    it("a log merged under docs/specs that the tip's log does not extend: bindings-after-merge from the first parent", async () => {
+      // A spec merged with its log, then a second pull request that puts it
+      // back to draft without the log, edits it and proposes it again from
+      // the base commit, where no log exists to compare with.
+      const start = await rooted("docs/specs");
+      const first = await land(start, "merge-commit");
+      const merged = await first.repo.head();
+      await first.repo.checkout("pr2", merged);
+      const file = path.join(first.spec, "spec.md");
+      fs.writeFileSync(
+        file,
+        fs
+          .readFileSync(file, "utf8")
+          .replace(/^status: proposed$/m, "status: draft")
+          .replace("HTTP 401", "HTTP 403"),
+      );
+      refreshColdreadIn(first.dir, first.spec);
+      await first.repo.commit(
+        { [`${start.specPath}/bindings.log`]: null },
+        "back to draft, without the log",
+      );
+      await first.repo.setRef(REMOTE_MAIN, first.c1);
+      const result = proposeSpecDir(first.spec, {
+        repo: first.dir,
+        defaultRef: REMOTE_MAIN,
+        base: first.c1,
+      });
+      await first.repo.setRef(REMOTE_MAIN, merged);
+      if (result.kind !== "written") {
+        throw new Error(`propose did not write: ${JSON.stringify(result)}`);
+      }
+      await first.repo.sh("add", "-A");
+      const head = await first.repo.commit({}, "propose again");
+      await first.repo.checkout("main");
+      await first.repo.commit({ "second-filler.txt": "1\n" }, "second filler");
+      await first.repo.sh("merge", "-q", "--no-ff", "-m", "merge pr2", head);
+      const merge = await first.repo.head();
+      await first.repo.setRef(REMOTE_MAIN, merge);
+      const { report } = await runLanded({
+        ...first,
+        head,
+        merge,
+        landed: merge,
+      });
+      expect(cond(report, 4)).toMatchObject({
+        ok: false,
+        code: "bindings-after-merge",
+      });
+      expect(cond(report, 4).message).toContain(
+        "from the first parent of the merge commit: log-rewritten",
+      );
     });
 
     it("a merge under the default root is approved as before", async () => {

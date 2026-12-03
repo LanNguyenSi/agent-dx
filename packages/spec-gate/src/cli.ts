@@ -586,7 +586,7 @@ program
   )
   .argument(
     "<spec-dir>",
-    "directory that is <root>/<name>, one level below the spec root (default specs/), with a draft spec.md and a questions.json",
+    "directory whose parent is named specs (the default spec root; a repository with specs_root set is not supported by answer yet), with a draft spec.md and a questions.json",
   )
   .argument("<question-id>", "the QN-<n> question to answer")
   .option("--answer <text>", "the answer text")

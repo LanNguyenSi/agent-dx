@@ -92,6 +92,7 @@ describe("the specsRoot option of the GitHub adapter", () => {
     ["a parent segment", "../specs"],
     ["the empty string", ""],
     ["a trailing slash", "docs/specs/"],
+    ["a leading hyphen in a later segment", "docs/-x"],
     [".spec-gate", ".spec-gate"],
     ["a number", 3],
     ["null", null],

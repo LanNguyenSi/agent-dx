@@ -41,7 +41,6 @@ import {
   type Bindings,
   type BindingsLog,
   type TestPlanKind,
-  DEFAULT_SPECS_ROOT,
   isSpecLayoutPath,
 } from "../../formats/index.js";
 import { bindStatusProblem } from "../../state/bind.js";
@@ -117,7 +116,7 @@ export function kinAtDiffBase(
   repo: string,
   diffBase: string,
   id: string,
-  root: string = DEFAULT_SPECS_ROOT,
+  root: string,
 ): Kin[] {
   const kin: Kin[] = [];
   for (const dir of specDirsAt(repo, diffBase, root)) {

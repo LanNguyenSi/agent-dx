@@ -24,7 +24,7 @@ const RESERVED_TOP = [".spec-gate", ".git"] as const;
  * Why `value` is not a valid spec root, or `null` when it is one. A root is
  * a string, a repository-relative path with `/` separators in its normal
  * form: no leading or trailing `/`, no empty, `.` or `..` segment, and only
- * the characters the git reads accept. It is not the repository root
+ * the characters the git reads accept, none starting with `-`. It is not the repository root
  * itself, not `.spec-gate` or `.git` and not below either (compared without
  * regard to case, since a volume may fold it).
  */
@@ -48,9 +48,9 @@ export function specsRootProblem(value: unknown): string | null {
     if (!SEGMENT_RE.test(segment)) {
       return "specs_root may only use the characters A-Z a-z 0-9 . _ - in its segments";
     }
-  }
-  if (value.startsWith("-")) {
-    return "specs_root must not start with -";
+    if (segment.startsWith("-")) {
+      return "specs_root must not have a segment that starts with -";
+    }
   }
   const top = segments[0]!.toLowerCase();
   if ((RESERVED_TOP as readonly string[]).includes(top)) {
@@ -59,22 +59,13 @@ export function specsRootProblem(value: unknown): string | null {
   return null;
 }
 
-/** The root `value` names, or `null` when it is not a valid one. */
-export function specsRootOf(value: unknown): string | null {
-  return specsRootProblem(value) === null ? (value as string) : null;
-}
-
 /**
  * Whether `specPath`, a repository path as `specPathIn` gives it, is a spec
  * directory of the layout under `root`: exactly one level below the root's
  * segments. The root itself, a directory elsewhere and one deeper below the
- * root are not. A caller that judges a repository passes the root of its
- * settings; the default is for a caller that has no settings (a test).
+ * root are not. A caller passes the root of the settings it judges under.
  */
-export function isSpecLayoutPath(
-  specPath: string,
-  root: string = DEFAULT_SPECS_ROOT,
-): boolean {
+export function isSpecLayoutPath(specPath: string, root: string): boolean {
   const want = root.split("/");
   const parts = specPath.split("/");
   return (
@@ -87,9 +78,4 @@ export function isSpecLayoutPath(
 /** The path the host is asked about for the review of the root: `<root>/`. */
 export function reviewPathOfRoot(root: string): string {
   return `${root}/`;
-}
-
-/** `<root>/<name>` for a spec directory of `root`. */
-export function specDirPathOf(root: string, name: string): string {
-  return `${root}/${name}`;
 }

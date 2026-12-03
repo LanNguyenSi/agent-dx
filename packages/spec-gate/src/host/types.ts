@@ -75,10 +75,10 @@ export const SETTINGS_REVIEW_PATH: ReviewPath = ".spec-gate/";
  * names no `specs_root`: the default spec root and `.spec-gate/`, in that
  * order.
  */
-export const REVIEW_PATHS = [
-  reviewPathOfRoot(DEFAULT_SPECS_ROOT),
+export const REVIEW_PATHS: readonly ReviewPath[] = [
+  reviewPathOfRoot(DEFAULT_SPECS_ROOT) as ReviewPath,
   SETTINGS_REVIEW_PATH,
-] as ReviewPath[];
+];
 
 /**
  * The paths condition 6 asks the host about: the spec root of the
@@ -95,7 +95,7 @@ export function reviewPathsOf(root: string): ReviewPath[] {
  * spec root. Anything else is a configuration that went wrong and is
  * refused, as the other options of the adapter are.
  */
-export function reviewPathsOfOption(specsRoot: unknown): ReviewPath[] {
+export function reviewPathsOfOption(specsRoot: unknown): readonly ReviewPath[] {
   if (specsRoot === undefined) return REVIEW_PATHS;
   if (specsRootProblem(specsRoot) !== null) {
     throw new Error("github: specsRoot must be a valid spec root path");

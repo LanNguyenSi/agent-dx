@@ -9,7 +9,6 @@ import { COMMIT_RE } from "../formats/validate.js";
 import {
   ENFORCEMENT_STATES,
   REF_UPDATE_KINDS,
-  REVIEW_PATHS,
   REVIEW_STATES,
   type Enforcement,
   type HostAdapter,
@@ -286,7 +285,7 @@ async function ask<T>(
 export async function readHostFacts(
   host: HostAdapter,
   mode: ApproveMode,
-  reviewPaths: readonly ReviewPath[] = REVIEW_PATHS,
+  reviewPaths: readonly ReviewPath[],
 ): Promise<HostFacts> {
   const pullRequest = await ask(() => host.pullRequest(), pullRequestOf);
   const reviews = await ask(() => host.reviews(), reviewsOf);

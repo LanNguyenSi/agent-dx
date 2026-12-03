@@ -9,7 +9,6 @@ import {
   isSpecLayoutPath,
   parseConfig,
   reviewPathOfRoot,
-  specsRootOf,
   specsRootProblem,
   validateConfig,
 } from "../../src/formats/index.js";
@@ -100,6 +99,7 @@ describe("config.yaml specs_root", () => {
     ["a space", "my specs"],
     ["a glob character", "specs/*"],
     ["a leading hyphen", "-specs"],
+    ["a leading hyphen in a later segment", "docs/-x"],
     ["a control character", "specs\u0007"],
   ])("%s is invalid-value, not a default", (_what, value) => {
     expect(errorsOf({ specs_root: value })).toEqual([
@@ -140,7 +140,12 @@ describe("the spec root resolver", () => {
     ["a . segment", "docs/./specs", /\. or \.\. segment/],
     ["a .. segment", "docs/../specs", /\. or \.\. segment/],
     ["a character outside the set", "my specs", /may only use the characters/],
-    ["a leading hyphen", "-specs", /must not start with -/],
+    ["a leading hyphen", "-specs", /segment that starts with -/],
+    [
+      "a leading hyphen in a later segment",
+      "docs/-x",
+      /segment that starts with -/,
+    ],
     [".spec-gate", ".spec-gate", /must not be \.spec-gate or below it/],
     ["below .Spec-Gate", ".Spec-Gate/x", /must not be \.Spec-Gate or below it/],
     [".git", ".git", /must not be \.git or below it/],
@@ -152,12 +157,6 @@ describe("the spec root resolver", () => {
     expect(specsRootProblem("docs/specs")).toBeNull();
     expect(specsRootProblem("docs/../specs")).toMatch(/\.\./);
     expect(specsRootProblem(3)).toMatch(/string/);
-  });
-
-  it("gives the root only for a valid one", () => {
-    expect(specsRootOf("docs/specs")).toBe("docs/specs");
-    expect(specsRootOf("/x")).toBeNull();
-    expect(specsRootOf(undefined)).toBeNull();
   });
 
   it("the review path of a root is the root and a slash", () => {

@@ -51,7 +51,7 @@ describe("specPathIn", () => {
 describe("isSpecLayoutPath", () => {
   it("takes specs/<name> and nothing else", () => {
     for (const p of ["specs/s1", "specs/a.b_c-d", "specs/s 1"]) {
-      expect(isSpecLayoutPath(p), p).toBe(true);
+      expect(isSpecLayoutPath(p, "specs"), p).toBe(true);
     }
     for (const p of [
       "",
@@ -63,7 +63,7 @@ describe("isSpecLayoutPath", () => {
       "specs/group/s1",
       "other/specs/s1",
     ]) {
-      expect(isSpecLayoutPath(p), JSON.stringify(p)).toBe(false);
+      expect(isSpecLayoutPath(p, "specs"), JSON.stringify(p)).toBe(false);
     }
   });
 });
@@ -83,7 +83,7 @@ describe("specDirsAt and regularBlobBytes", { timeout: 60_000 }, () => {
   it("lists the directories directly inside specs/, not a file, a link, a submodule, an odd name or anything deeper", async () => {
     const repo = await Repo.create();
     const none = await repo.commit({ "README.md": "one\n" }, "init");
-    expect(specDirsAt(repo.dir, none)).toEqual([]);
+    expect(specDirsAt(repo.dir, none, "specs")).toEqual([]);
     await repo.commit(
       {
         "specs/b/spec.md": "b\n",
@@ -103,11 +103,16 @@ describe("specDirsAt and regularBlobBytes", { timeout: 60_000 }, () => {
     );
     await repo.sh("commit", "-q", "-m", "a submodule entry");
     const commit = await repo.head();
-    expect(specDirsAt(repo.dir, commit)).toEqual(["specs/a", "specs/b"]);
-    expect(gitErrorOf(() => specDirsAt(repo.dir, "HEAD"))).toBe("not-a-commit");
-    expect(gitErrorOf(() => specDirsAt(repo.dir, "f".repeat(40)))).toBe(
-      "object-unreadable",
+    expect(specDirsAt(repo.dir, commit, "specs")).toEqual([
+      "specs/a",
+      "specs/b",
+    ]);
+    expect(gitErrorOf(() => specDirsAt(repo.dir, "HEAD", "specs"))).toBe(
+      "not-a-commit",
     );
+    expect(
+      gitErrorOf(() => specDirsAt(repo.dir, "f".repeat(40), "specs")),
+    ).toBe("object-unreadable");
   });
 
   it("regularBlobBytes reads a regular file and gives null for a link, a submodule entry and a missing path", async () => {

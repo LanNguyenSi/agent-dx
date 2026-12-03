@@ -271,6 +271,26 @@ describe("intake file --carry-from under specs_root docs/specs", () => {
     expect(fs.existsSync(path.join(outside, "specs", NEW))).toBe(false);
   });
 
+  it("a docs directory that links to a directory inside the repository is refused and named", async () => {
+    const c = await greenfield();
+    fs.renameSync(path.join(c.repo, "docs"), path.join(c.repo, "real-docs"));
+    fs.symlinkSync("real-docs", path.join(c.repo, "docs"));
+    let error: unknown;
+    try {
+      await intakeFile(carryOptions(c));
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(IntakeError);
+    expect((error as IntakeError).code).toBe("carry-source-invalid");
+    expect((error as IntakeError).message).toContain(
+      "docs is a symlink; a regular directory is required",
+    );
+    expect(fs.existsSync(path.join(c.repo, "real-docs", "specs", NEW))).toBe(
+      false,
+    );
+  });
+
   it("a symlinked docs/specs directory is refused", async () => {
     const c = await greenfield();
     const outside = path.join(c.root, "outside-specs");

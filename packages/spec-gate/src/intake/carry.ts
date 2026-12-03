@@ -17,7 +17,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_SPECS_ROOT,
   isSpecId,
   parseBindings,
   parseJsonText,
@@ -179,23 +178,31 @@ export function isGreenfieldSpec(spec: Spec, plan: TestPlan): boolean {
 }
 
 /**
+ * Refuses an old spec ID that is not a spec ID (`..`, a slash): the old
+ * directory is found by the ID under the spec root only, never from a path.
+ * The refusal does not depend on the root, so it can be made before the
+ * settings of the repository are known.
+ */
+export function assertCarryId(oldId: string): void {
+  if (!isSpecId(oldId)) {
+    throw invalid(
+      `--carry-from ${JSON.stringify(oldId)} is not a spec ID; the old spec is named by its ID under the spec root of the target repository`,
+    );
+  }
+}
+
+/**
  * Reads and checks `<root>/<oldId>/` of `repoDir`, where `root` is the valid
  * spec root of the repository (`specs` unless its settings say otherwise).
- * The directory is found by the spec ID under the target repository only,
- * never from a path: an ID that is not a spec ID (`..`, a slash) is
- * refused. Each path read on the way must stay inside the repository and be
- * no symlink.
+ * The ID is checked as `assertCarryId` does. Each path read on the way must
+ * stay inside the repository and be no symlink.
  */
 export function readCarrySource(
   repoDir: string,
   oldId: string,
-  root: string = DEFAULT_SPECS_ROOT,
+  root: string,
 ): CarrySource {
-  if (!isSpecId(oldId)) {
-    throw invalid(
-      `--carry-from ${JSON.stringify(oldId)} is not a spec ID; the old spec is named by its ID under ${root}/ of the target repository`,
-    );
-  }
+  assertCarryId(oldId);
   let realRepo: string;
   try {
     realRepo = fs.realpathSync(repoDir);

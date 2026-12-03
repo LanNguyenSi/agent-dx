@@ -84,8 +84,10 @@ vi.mock("../../src/lint/rules/bindings-log.js", async (original) => {
     await original<typeof import("../../src/lint/rules/bindings-log.js")>();
   return {
     ...actual,
-    kinAtDiffBase: (repo: string, commit: string, id: string) =>
-      commit === seam.noKinAt ? [] : actual.kinAtDiffBase(repo, commit, id),
+    kinAtDiffBase: (repo: string, commit: string, id: string, root: string) =>
+      commit === seam.noKinAt
+        ? []
+        : actual.kinAtDiffBase(repo, commit, id, root),
   };
 });
 
@@ -99,11 +101,11 @@ vi.mock("../../src/state/git.js", async (original) => {
       }
       return actual.regularBlobBytes(repo, commit, repoPath);
     },
-    specDirsAt: (repo: string, commit: string) => {
+    specDirsAt: (repo: string, commit: string, root: string) => {
       if (commit === seam.failAt) {
         throw new LintGitError("git-failed", "git could not be run");
       }
-      return actual.specDirsAt(repo, commit);
+      return actual.specDirsAt(repo, commit, root);
     },
   };
 });

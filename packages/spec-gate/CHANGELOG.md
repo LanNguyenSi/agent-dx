@@ -51,8 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`specs_root` in `.spec-gate/config.yaml`: the directory the specs live under.**
   The key names the spec root of the repository (default `specs`, today's
   layout): a repository path in POSIX form, not empty, not absolute, with no
-  `\`, no empty, `.` or `..` segment, not the repository root and neither
-  `.spec-gate` nor `.git` nor anything below them; `docs/specs` is valid, a
+  `\`, no empty, `.` or `..` segment, no segment that starts with `-`, not the
+  repository root and neither `.spec-gate` nor `.git` nor anything below them; `docs/specs` is valid, a
   trailing slash or a `./` prefix is not. A value that is no string is
   `wrong-type`, any other invalid value `invalid-value`, and the file does not
   parse. One resolver serves every verb that names the layout: `intake file`
@@ -68,15 +68,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for `approve-check`, the `--default-ref` commit for `lint`, `propose` and
   `repo-check`, the fetched head of the remote branch for `intake file`. A new
   `repo-check` finding, `specs-root-moved`, reports a `specs_root` that
-  differs between the diff base and `HEAD` while a proposed spec stays under
-  the old root, because a proposed spec keeps its directory. Upgrade note: a
-  repository that does not set the key behaves as before; the
-  `spec-gate-repo-check/1` report can carry the new code `specs-root-moved`, a
-  reader of the `spec-gate-approve/1` report sees `<root>/` in the condition 6
-  message and detail, and a repository that sets the key must move its specs
-  together with it (the old paths are `spec-off-layout`). `answer` accepts a
-  spec directory whose parent is named `specs`, and `intake file --check` reads
-  the default root: neither has a trusted commit to read the key at.
+  differs between the diff base and `HEAD` while a protected spec (a status
+  other than `draft`, or a sibling `bindings.log`) stays under the old root or
+  has no kin under the new one: the same id, a status other than `draft` and a
+  log that starts with the old log, at `<new root>/<name>/`. Upgrade note: a
+  repository that does not set the key behaves as before, with these changed
+  texts: the `approve-check` and `propose` refusals and the `bindings-log`
+  finding `spec-off-layout` now read "one level below the spec root specs/ of
+  the repository" where they read "one level below specs/ at the top level of
+  the repository", the `--carry-from` refusal for a value that is no spec ID
+  no longer names `specs/`, and the description of the `bindings-log` rule
+  names the spec root; the `spec-gate-repo-check/1` report can carry the new
+  code `specs-root-moved`, and a reader of the `spec-gate-approve/1` report
+  sees `<root>/` in the condition 6 message and detail. A repository that
+  sets the key moves its specs in the same change: it sets `specs_root` and
+  moves every protected spec directory with its `bindings.log` unchanged (the
+  same bytes, or more entries after them) to `<new root>/<name>/`; `repo-check`
+  reports nothing for a spec that moved this way (no `spec-removed`, no
+  `log-removed`), and the old paths are `spec-off-layout` afterwards. `intake
+  file` now reads the root from the fetched default-branch commit, so it
+  contacts the remote before the refusals that depend on the spec directory
+  (`source-exists` and the carry-over checks that read the old spec); an
+  attachment that cannot be used and a `--carry-from` value that is no spec ID
+  are refused before the fetch and, when both they and `source-exists` hold,
+  come first. `answer` accepts a spec directory whose parent is named `specs`,
+  and `intake file --check` reads the default root only (in a repository with
+  `specs_root` set it fails with `meta-missing`, and says so): neither has a
+  trusted commit to read the key at.
   `docs/formats.md`, `docs/approve.md`, `docs/commands.md` and `docs/lint.md`
   describe it.
 

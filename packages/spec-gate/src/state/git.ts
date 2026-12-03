@@ -9,7 +9,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_SPECS_ROOT, specsRootProblem } from "../formats/specs-root.js";
+import { specsRootProblem } from "../formats/specs-root.js";
 
 export { isSpecLayoutPath } from "../formats/specs-root.js";
 import { COMMIT_RE } from "../formats/validate.js";
@@ -238,7 +238,7 @@ export function dirEntriesAt(
 export function specDirsAt(
   repo: string,
   commit: string,
-  root: string = DEFAULT_SPECS_ROOT,
+  root: string,
 ): string[] {
   if (!COMMIT_RE.test(commit)) {
     throw new LintGitError(

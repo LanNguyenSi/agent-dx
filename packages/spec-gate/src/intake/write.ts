@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { DEFAULT_SPECS_ROOT } from "../formats/specs-root.js";
 import { errnoCode, IntakeError } from "./errors.js";
 
 export interface SourceFiles {
@@ -24,8 +23,8 @@ export interface WriteHooks {
 
 /** What `writeSource` takes beside the files: the test seam and the spec root. */
 export interface WriteOptions extends WriteHooks {
-  /** The valid spec root the spec directory is created under. Default `specs`. */
-  root?: string;
+  /** The valid spec root the spec directory is created under. */
+  root: string;
 }
 
 function writeFailed(what: string, err: unknown): IntakeError {
@@ -103,9 +102,9 @@ export function writeSource(
   id: string,
   shown: string,
   files: SourceFiles,
-  options: WriteOptions = {},
+  options: WriteOptions,
 ): void {
-  const root = options.root ?? DEFAULT_SPECS_ROOT;
+  const { root } = options;
   const hooks: WriteHooks = options;
   // Every directory of the root, from the top: `docs`, `docs/specs`.
   const rootParts = root.split("/");

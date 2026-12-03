@@ -61,6 +61,7 @@ import {
   CARRY_FILES,
   carriedFiles,
   readCarrySource,
+  assertCarryId,
 } from "../intake/index.js";
 import type {
   CarrySource,
@@ -195,7 +196,7 @@ function readRecordedMetaFile(
   } catch {
     throw new IntakeError(
       "meta-missing",
-      `${shown} cannot be read; run intake file first`,
+      `${shown} cannot be read; run intake file first (--check looks under the default spec root ${DEFAULT_SPECS_ROOT}/ only; a repository with specs_root set is not supported by --check yet)`,
     );
   }
   return parseRecordedMeta(raw, shown);
@@ -308,9 +309,13 @@ export async function intakeFile(
 
   const sha256 = sha256Hex(bytes);
   const sections = [{ name: "body", author: options.author ?? null, sha256 }];
-  // Everything that can be refused before the first byte is written and
-  // needs no remote, for the spec root `root`: the existing directory, the
-  // attachments and the carry-over.
+  // The refusals that do not depend on the spec root are made first, before
+  // the remote is contacted: an attachment that cannot be used and an old
+  // spec ID that is no spec ID.
+  const attachments = collectAttachments(options.attach);
+  if (carryFrom !== undefined) assertCarryId(carryFrom);
+  // The refusals that depend on the spec root and need no remote, for the
+  // spec root `root`: the existing directory and the carry-over.
   const prepare = (root: string): Prepared => {
     const rootParts = root.split("/");
     const shownSource = path.posix.join(root, options.id, "source");
@@ -320,7 +325,6 @@ export async function intakeFile(
         `${shownSource} already exists; nothing was overwritten`,
       );
     }
-    const attached = collectAttachments(options.attach);
     let carried: CarrySource | null = null;
     if (carryFrom !== undefined) {
       for (const name of CARRY_FILES) {
@@ -337,17 +341,18 @@ export async function intakeFile(
         sha256,
         raw: options.raw,
         sections,
-        attachments: attached,
+        attachments,
         lines,
       });
     }
-    return { root, shown: shownSource, attachments: attached, carry: carried };
+    return { root, shown: shownSource, attachments, carry: carried };
   };
   // The spec root is a setting of the commit the intake fetches, which is
-  // known only after the fetch. The refusals that hold without a remote are
-  // made first under the default root, so a repository without `specs_root`
-  // gets them before any remote access, and a broken remote changes nothing.
-  // When the fetched settings name another root, they are made again under it.
+  // known only after the fetch. The refusals that depend on the root are
+  // made first under the default root and held: a broken remote shows them
+  // instead of its own error. The fetch still happens, because the fetched
+  // settings may name another root under which the directory is free; when
+  // they do, the checks are made again under that root.
   let early: IntakeError | null = null;
   let prepared: Prepared | null = null;
   try {
@@ -370,7 +375,7 @@ export async function intakeFile(
   const root = specsRootAt(repoDir, commit);
   if (root !== DEFAULT_SPECS_ROOT) prepared = prepare(root);
   else if (early !== null) throw early;
-  const { shown, attachments, carry } = prepared!;
+  const { shown, carry } = prepared!;
   const carried =
     carry === null ? undefined : carriedFiles(carry, options.id, commit);
 

@@ -37,9 +37,10 @@ inside the root), and the `bindings-log` lint rule reports one as
 `spec-off-layout` at `proposed` and under `--final` (see [lint.md](lint.md));
 the name of the directory is not compared with the `id`. Repo-wide settings
 live in `.spec-gate/`. Every verb that names the layout (`intake`, `propose`,
-`lint`, `repo-check`, `approve-check`, `closure`) reads the root through one
+`lint`, `repo-check`, `approve-check`) reads the root through one
 resolver, from the settings at the commit it measures against, never from the
-head of a pull request.
+head of a pull request; `closure` reads no root and takes the spec directory
+it is given.
 
 | File | Content |
 |---|---|
@@ -747,16 +748,24 @@ start with `-`, and it is neither the repository root, nor `.spec-gate` or
 invalid value is `invalid-value`; the file then does not parse and no default
 stands in. The key is read at a reference commit, never at the head of a spec
 pull request: the tip of the default branch for `approve-check`, the
-`--default-ref` commit for `lint`, `propose`, `repo-check`, `closure`, and the
+`--default-ref` commit for `lint`, `propose` and `repo-check`, and the
 fetched head of the remote branch for `intake file` (which falls back to
 `specs` when the file there is absent or does not parse, so the check that
 reads the file reports it). Condition 6 of the approval check asks the host
 about `<specs_root>/` and `.spec-gate/`. Changing the key in a pull request
 changes `.spec-gate/`, which fails condition 7, and `repo-check` reports a root
-that moves away from a proposed spec as `specs-root-moved` (see
-[lint.md](lint.md)): a root moves together with its specs or not at all.
-`answer` and `intake file --check` do not read the file; they accept a spec
-directory whose parent is named `specs`, and the default root, respectively.
+that moves away from a protected spec as `specs-root-moved` (see
+[lint.md](lint.md)). The supported move of a root in a repository that holds
+protected specs is one change that sets `specs_root` and moves every protected
+spec directory (a status other than `draft`, or a sibling `bindings.log`) with
+its `bindings.log` unchanged (the same bytes, or the old bytes followed by more
+entries) to `<new root>/<name>/`: `repo-check` reports nothing for a spec that
+moved this way, neither `spec-removed` nor `log-removed`, and reports
+`specs-root-moved` for every protected spec whose directory at the new root
+does not hold the same id, a status other than `draft` and such a log. `answer`
+and `intake file --check` do not read the file; they accept a spec directory
+whose parent is named `specs`, and the default root, respectively (`--check`
+fails with `meta-missing` in a repository whose `specs_root` is set).
 
 ## commands.yaml
 

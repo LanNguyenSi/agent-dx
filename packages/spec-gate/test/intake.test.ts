@@ -1704,10 +1704,16 @@ it("ticket.md is written before meta.json and a failed write removes everything"
   try {
     let failure: unknown;
     try {
-      writeSource(root, "sg-half", "specs/sg-half/source", {
-        ticket: Buffer.from("raw\n"),
-        meta: "{}\n",
-      });
+      writeSource(
+        root,
+        "sg-half",
+        "specs/sg-half/source",
+        {
+          ticket: Buffer.from("raw\n"),
+          meta: "{}\n",
+        },
+        { root: "specs" },
+      );
     } catch (err) {
       failure = err;
     }
@@ -1730,10 +1736,16 @@ it("a failed write keeps a specs directory that already existed", () => {
   });
   try {
     expect(() =>
-      writeSource(root, "sg-keep", "specs/sg-keep/source", {
-        ticket: null,
-        meta: "{}\n",
-      }),
+      writeSource(
+        root,
+        "sg-keep",
+        "specs/sg-keep/source",
+        {
+          ticket: null,
+          meta: "{}\n",
+        },
+        { root: "specs" },
+      ),
     ).toThrow(/write-failed.*EIO/);
   } finally {
     spy.mockRestore();

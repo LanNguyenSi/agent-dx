@@ -193,7 +193,7 @@ describe("intake file under the spec root", () => {
       expect(fs.readdirSync(old)).toEqual([]);
     });
 
-    it("under specs/ is refused before any remote access when the root is the default", async () => {
+    it("under specs/ is refused with the refusal, not the remote's error, when the remote is unreachable", async () => {
       const fx = await fixture();
       fs.mkdirSync(path.join(fx.repo, "specs", "sg-j", "source"), {
         recursive: true,
@@ -201,6 +201,63 @@ describe("intake file under the spec root", () => {
       fs.rmSync(fx.remote, { recursive: true, force: true });
       const err = await refusedWith(intakeFile(options(fx, "sg-j")));
       expect(err.code).toBe("source-exists");
+    });
+  });
+
+  describe("which refusals contact the remote", () => {
+    /** Pushes one more commit to the remote's `main` from a second clone; returns its id. */
+    async function pushNewCommit(fx: Fixture): Promise<string> {
+      const other = path.join(fx.root, "other");
+      await git(fx.root, "clone", "-q", fx.remote, other);
+      await git(other, "config", "user.email", "t@example.com");
+      await git(other, "config", "user.name", "t");
+      await commit(other, { "more.txt": "more\n" }, "more");
+      await git(other, "push", "-q", "origin", "HEAD:main");
+      return git(other, "rev-parse", "HEAD");
+    }
+
+    /** Whether the object `sha` is in the local object store of the fixture's repository. */
+    async function hasObject(fx: Fixture, sha: string): Promise<boolean> {
+      try {
+        await git(fx.repo, "cat-file", "-e", `${sha}^{commit}`);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    it("a --carry-from value that is no spec ID is refused before the fetch", async () => {
+      const fx = await fixture();
+      const sha = await pushNewCommit(fx);
+      const err = await refusedWith(
+        intakeFile(options(fx, "sg-o", { carryFrom: "../x" })),
+      );
+      expect(err.code).toBe("carry-source-invalid");
+      expect(await hasObject(fx, sha)).toBe(false);
+    });
+
+    it("an attachment that cannot be used is refused before the fetch", async () => {
+      const fx = await fixture();
+      const sha = await pushNewCommit(fx);
+      await expect(
+        intakeFile(
+          options(fx, "sg-p", {
+            attach: [path.join(fx.root, "no-such-attachment.txt")],
+          }),
+        ),
+      ).rejects.toBeInstanceOf(IntakeError);
+      expect(await hasObject(fx, sha)).toBe(false);
+    });
+
+    it("an existing source directory is root-dependent: the remote is fetched before the refusal", async () => {
+      const fx = await fixture();
+      fs.mkdirSync(path.join(fx.repo, "specs", "sg-q", "source"), {
+        recursive: true,
+      });
+      const sha = await pushNewCommit(fx);
+      const err = await refusedWith(intakeFile(options(fx, "sg-q")));
+      expect(err.code).toBe("source-exists");
+      expect(await hasObject(fx, sha)).toBe(true);
     });
   });
 
@@ -284,5 +341,19 @@ describe("intake file under the spec root", () => {
     );
     expect(err.code).toBe("meta-missing");
     expect(err.message).toContain("specs/sg-p/source/meta.json");
+  });
+
+  it("--check under a root of several segments says it supports the default root only", async () => {
+    const fx = await fixture({ [CONFIG]: rootIs("a/b/c") });
+    await intakeFile(options(fx, "sg-q"));
+    expect(fs.existsSync(meta(fx.repo, "a/b/c", "sg-q"))).toBe(true);
+    const err = await refusedWith(
+      intakeFile(options(fx, "sg-q", { check: true })),
+    );
+    expect(err.code).toBe("meta-missing");
+    expect(err.message).toContain("specs/sg-q/source/meta.json");
+    expect(err.message).toContain(
+      "--check looks under the default spec root specs/ only; a repository with specs_root set is not supported by --check yet",
+    );
   });
 });

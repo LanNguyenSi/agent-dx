@@ -36,6 +36,7 @@ export {
   GREENFIELD_REASON,
   isGreenfieldSpec,
   readCarrySource,
+  assertCarryId,
   rewriteSpecFrontmatter,
 } from "./carry.js";
 export type { CarrySource, NewSource } from "./carry.js";
