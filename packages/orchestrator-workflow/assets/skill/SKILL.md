@@ -79,7 +79,10 @@ role definitions where available rather than improvising prompts.
    implementer one narrow task and resolve its repository-bound verification
    set before authorizing commands,
    preserving independent task dependencies; collect
-   required result artifacts. Read
+   required result artifacts. Before each spawn, check the briefing with
+   `orchestrator-workflow validate-briefing <file>`: fix every finding
+   before the spawn, and a passing check authorizes nothing (it is
+   structural only). Read
    [evidence and probes](references/evidence-and-probes.md).
 5. **Review and decide.** Read the detailed workflow and review/recovery
    references. Review every change with delegation scaled to risk

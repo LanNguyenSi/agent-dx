@@ -33,7 +33,7 @@ keeps.
 - An auditable `.ai/runs/` directory per unit of work.
 - Agent-led or manual CLI install, both idempotent and conflict-safe on re-run.
 - Operator-level install for projecting routing and profile defaults onto many repositories.
-- A `validate-review-report` CLI to structurally check reviewer YAML returns.
+- `validate-review-report` and `validate-briefing` CLIs to structurally check reviewer YAML returns and subagent briefings.
 
 ## Install
 
@@ -296,6 +296,19 @@ adequacy or waives a finding). See
 [`validate-review-report` CLI reference](docs/validate-review-report.md) for
 every flag, exit code, and fence-detection edge case.
 
+## Briefing validation
+
+```bash
+orchestrator-workflow validate-briefing path/to/briefing.yaml
+```
+
+Checks a subagent briefing's YAML against the Subagent input contract, the
+line forms of a narrow round's `constraints`, and the org-local rules of an
+optional rules file, structurally only (it never judges whether the briefing
+is adequate for its task or authorizes a spawn). See
+[`validate-briefing` CLI reference](docs/validate-briefing.md) for the checks,
+the rules file, and the exit codes.
+
 ## Documentation
 
 - [Architecture: why this shape](docs/architecture.md): the orchestrator/subagent loop diagram and rationale.
@@ -307,6 +320,7 @@ every flag, exit code, and fence-detection edge case.
 - [Model routing reference](docs/model-routing-reference.md): the default-model table, the `--routing` JSON shape, the Codex default routing table, opencode model resolution, and the effort-tiers mechanics.
 - [Operator-level install](docs/operator-install.md): the full `setup`/`apply`/`doctor`/`adopt` command reference.
 - [`validate-review-report` CLI reference](docs/validate-review-report.md): every flag, exit code, and fence-detection edge case.
+- [`validate-briefing` CLI reference](docs/validate-briefing.md): the contract and narrow-round checks, the rules file, and the exit codes.
 - [Curated knowledge bundle](https://github.com/LanNguyenSi/agent-dx/tree/master/packages/orchestrator-workflow/docs/okf): the OKF-format reference docs for this package's own contracts and mechanics, at `docs/okf/`, the default location a repository falls back to when `knowledge` in `.ai/workflow/manifest.json` is unset.
 - [agentic-coding-playbook](../agentic-coding-playbook): the extended role prompts and organizational guidance this kit's skill references.
 
