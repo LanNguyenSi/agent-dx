@@ -242,11 +242,11 @@ host is asked.
   are judged as before. The check compares strings only: two spellings of one
   file, a directory and a file inside it, and a single row on a file that holds
   other tests are not detected and still prove `red-then-green`. Per-test
-   selectors are not supported: closure cannot tell the tests behind one
-   selector apart, so to prove such a row, bind it to a selector of its own that
-   no other row uses. The `red-first-shared-selector` lint rule flags the same
-   overlap at lint time, naming both row IDs, so the plan can be fixed before
-   closure reaches `shared-selector`.
+  selectors are not supported: closure cannot tell the tests behind one
+  selector apart, so to prove such a row, bind it to a selector of its own that
+  no other row uses. The `red-first-shared-selector` lint rule flags the same
+  overlap at lint time, naming the other row IDs, so the plan can be fixed
+  before closure reaches `shared-selector`.
 - The squash rule (`evidenceSurvivesSquash`): it needs facts about the merge
   and the pull request's CI run that no host adapter reports yet. Until it
   does, an envelope at a commit the head does not hold, such as a commit of a

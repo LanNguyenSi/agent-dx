@@ -615,7 +615,7 @@ directory parses and holds a bind entry for that TP ID. Whether the log is
 authentic is checked by `bindings-log`. `red-first-shared-selector`
 (warning, ackable): a red-first row shares its `bindings.yaml` selector with
 no other non-static row. A selector shared with another non-static row (a
-red-first or a measurement row) makes closure read one run for that selector
+row of any kind but static) makes closure read one run for that selector
 and so it cannot tell the rows' results apart: the red-first row is not
 proven row by row. A selector is counted the way closure counts it: a
 non-static row contributes its binding's selector, a static row and a row

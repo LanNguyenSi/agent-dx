@@ -306,10 +306,16 @@ describe("red-first-shared-selector: a red-first row owns its selector", () => {
     `- id: ${id}\n  covers: [AC-1]\n  kind: measurement\n  claim: "${claim}"\n  baseline: 100\n  threshold: 250\n  runs: 20\n`;
   const stat = (id: string, claim: string) =>
     `- id: ${id}\n  covers: [AC-1]\n  kind: static\n  claim: "${claim}"\n  check_command_ref: lint-cmd\n`;
+  const staysGreen = (id: string, claim: string) =>
+    `- id: ${id}\n  covers: [AC-1]\n  kind: stays-green\n  claim: "${claim}"\n  probe_hint: "the login smoke test"\n`;
+  const runtime = (id: string, claim: string) =>
+    `- id: ${id}\n  covers: [AC-1]\n  kind: runtime\n  claim: "${claim}"\n  environment: "staging"\n  steps:\n    - "log in"\n  expected: "asked to log in"\n  evidence_location: "review/runtime.md"\n`;
   const bind = (id: string, sel?: string) =>
     sel === undefined
       ? `${id}:\n  status: new\n`
       : `${id}:\n  status: new\n  selector: ${sel}\n`;
+  const bindExisting = (id: string, sel: string) =>
+    `${id}:\n  status: existing\n  selector: ${sel}\n`;
   const SH = "auth.test.ts > token";
 
   it("two red-first rows on one selector both fire, naming the other row", () => {
@@ -340,6 +346,31 @@ describe("red-first-shared-selector: a red-first row owns its selector", () => {
     expect(
       findingsOf(report, "red-first-shared-selector").map((f) => f.id),
     ).toEqual(["TP-1"]);
+  });
+
+  it("a stays-green row counts as a sharer: closure counts every non-static row", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        staysGreen("TP-2", "the login flow keeps working"),
+      "bindings.yaml": bind("TP-1", SH) + bindExisting("TP-2", SH),
+    });
+    const found = findingsOf(report, "red-first-shared-selector");
+    expect(found.map((f) => f.id)).toEqual(["TP-1"]);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.message).toContain("row TP-2");
+  });
+
+  it("a runtime row counts as a sharer too", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        runtime("TP-2", "a user can log in again"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    });
+    const found = findingsOf(report, "red-first-shared-selector");
+    expect(found.map((f) => f.id)).toEqual(["TP-1"]);
+    expect(found[0]!.message).toContain("row TP-2");
   });
 
   it("three rows sharing give one finding per red-first row listing the others", () => {

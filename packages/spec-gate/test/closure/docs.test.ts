@@ -31,6 +31,11 @@ describe("docs/closure.md", () => {
     expect(flatDoc).toContain(
       "The `red-first-shared-selector` lint rule flags the same overlap",
     );
+    // the prose that makes the reason apply to a red-first row is pinned itself
+    expect(flatDoc).toContain("The row needs a selector of its own");
+    expect(flatDoc).toContain(
+      "whose selector another non-static row shares is `unproven` with reason `shared-selector`",
+    );
   });
 
   it("is linked from the README and the changelog names the verb", () => {
