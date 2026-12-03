@@ -61,15 +61,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it, an empty value reads unauthenticated with no `Authorization` header, and
   the value is never printed, never sent to another host and never written
   (`token-in-output` stops a run whose written or printed output would carry
-  it). The boundaries of the composed ticket are read the way the source
-  ledger reads them: a host line that is an ATX heading (whatever its text),
-  is followed by a setext underline, or reads as one of the section names
-  (`title`, `body`, `comment-<n>`) is written with a leading backslash, a line
-  inside a code fence stays as it is, and a text that ends inside an open code
-  fence is closed by a fence of the same character and length; a section so
-  changed is recorded `"escaped": true` in `meta.json`. Hiding text from a
-  rendered view with a raw HTML block (`<!--`, `<pre>`) is outside the line
-  model and not covered. CRLF and CR line endings in a body
+  it). A ticket whose sections the line model of the source ledger would read
+  differently than written is refused as `section-forged` and nothing is
+  written: the composed ticket is read by that model first, and its section
+  names must stand on exactly the heading lines the command wrote. So that an
+  ordinary issue is written and not refused, a host line the line model reads
+  as text that is an ATX heading (whatever its text) or reads as one of the
+  section names (`title`, `body`, `comment-<n>`) is written with a leading
+  backslash, a line inside a code fence stays as it is, and a text that ends
+  inside an open code fence is closed by a fence of the same character and
+  length; a section so changed is recorded `"escaped": true` in `meta.json`.
+  What a Markdown renderer shows is outside the line model and not covered: a
+  setext heading, a heading line that holds only an image or markers, and text
+  hidden by a raw HTML block (`<!--`, `<pre>`). A section over the size the
+  line model reads is `input-too-large` with its name, before the secret scan
+  reads it. CRLF and CR line endings in a body
   become LF. A comment by someone other than the author of the issue is
   recorded as `"divergence": "no-living-owner"` on that section of `meta.json`,
   as is every comment of an issue whose author is `ghost`; logins are compared

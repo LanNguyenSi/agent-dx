@@ -109,19 +109,30 @@ written and never sent to any host but the API root. The source of an issue is
 as untrusted as the source of a file: the composed ticket goes through the same
 secret scan before anything is written, so a secret in a body or a comment
 refuses the run and names the pattern and the line of `ticket.md` without
-printing the value. The host's text cannot forge a section boundary: a line
-that reads as a heading is written with a leading backslash and an open code
-fence is closed at the end of its section; [formats.md](formats.md) has the rule.
+printing the value. A ticket whose sections the line model of the source
+ledger would read differently than written is refused as `section-forged`: the
+composed ticket is read by that model before anything is written, and a section
+name on any line but the headings the command wrote, or a heading that is not
+read as one, stops the run and names the section. An ordinary issue does not
+get there: a host line that reads as a heading is written with a leading
+backslash and an open code fence is closed at the end of its section;
+[formats.md](formats.md) has the rule.
 
 Exit codes: 0 on success with nothing on stdout, 1 is not used, 2 on any
 refusal with the code on stderr and nothing written. The codes of this adapter
 are `bad-issue` and `bad-github-input` (the argument, the repository or the API
 root), the shared intake codes (`invalid-spec-id`, `source-exists`,
 `source-not-in-repo`, `secret-scan`, `source-encoding`, `token-in-output`,
-`input-too-large` (a section over the size the line model reads), `bad-git-timeout`, the git codes), and the host codes `github-unauthorized`,
+`input-too-large` (a section, named in the message, or the composed ticket over
+the size the line model reads), `bad-git-timeout`, the git codes),
+`section-forged` (above), and the host codes `github-unauthorized`,
 `github-forbidden`, `github-not-found`, `github-rate-limited`,
 `github-redirect`, `github-body-too-large`, `github-timeout`,
-`github-too-many-pages`, `github-shape` and `github-request-failed`. A comment
+`github-too-many-pages`, `github-shape` and `github-request-failed`. The
+refusals of the text come in this order: `input-too-large` for a section, then
+for the composed ticket, then `section-forged`, and only then
+`source-encoding`, `secret-scan` and `token-in-output`; a section over the size
+that also holds a secret is refused as `input-too-large`. A comment
 whose author is not the author of the issue is recorded as a divergence, as is
 every comment of an issue whose author is `ghost`; the format is in
 [formats.md](formats.md).

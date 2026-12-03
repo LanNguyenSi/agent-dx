@@ -32,11 +32,18 @@
  * author of the issue is `ghost`: that login names no living account, so
  * even a comment of the author itself has no owner.
  *
- * Host text is data, but it is written under `# <name>` headings: a line of
- * it that reads as a section heading is written with a leading backslash,
- * and a section whose text ends inside an open code fence gets a closing
- * fence, so that no host text can forge a section boundary. A section that
- * was changed this way is recorded with `escaped: true`.
+ * Host text is data, but it is written under `# <name>` headings. Two things
+ * keep the boundaries where the code wrote them:
+ * - The escape, the normal path: a host line that reads as a section heading
+ *   is written with a leading backslash, and a section whose text ends inside
+ *   an open code fence gets a closing fence. A section that was changed this
+ *   way is recorded with `escaped: true`.
+ * - The check, the guarantee: the composed ticket is read by the line model
+ *   of the source ledger (`splitSourceLines`) before anything is written, and
+ *   a ticket whose sections that model would read differently than written
+ *   (a section name anywhere but on the heading lines the code wrote, or a
+ *   heading that is not read as one) is refused as `section-forged`. The
+ *   escape predicts the reader; the check asks it.
  *
  * Every failure path writes nothing: the issue and its comments are read,
  * scanned and composed in memory before the first byte is written, and a
@@ -48,10 +55,14 @@ import process from "node:process";
 import { isLogin } from "../approve/logins.js";
 import { holdsToken, readToken, TOKEN_VARIABLE } from "../cli-host.js";
 import {
+  fenceCloser,
+  fenceOpener,
   isSpecId,
+  MAX_INPUT_LENGTH,
   MAX_SPEC_ID_LENGTH,
   splitSourceLines,
 } from "../formats/index.js";
+import type { SourceLine } from "../formats/index.js";
 import { createGitHubReader, readFailureInfo } from "./github-read.js";
 import {
   assertScannableText,
@@ -235,86 +246,103 @@ export interface TicketSection {
  * would put a second boundary of the same name into the source ledger.
  */
 const SECTION_UNIT_RE = /^(?:title|body|comment-[0-9]+)$/;
-/** An ATX heading in CommonMark terms: `#` to `######`, then a space, a tab or the line end. */
+/** An ATX heading: any spaces or tabs, `#` to `######`, then a space, a tab or the line end. */
 const ATX_HEADING_RE = /^[ \t]*#{1,6}(?:[ \t]|$)/;
-/** The underline of a setext heading: `=` or `-` only, up to three spaces before it. */
-const SETEXT_UNDERLINE_RE = /^ {0,3}(?:=+|-+)[ \t]*$/;
-/** A fence opener: up to three spaces, then three or more of one character. */
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** What the code writes above the text of a section: its heading and a blank line. */
+function headingOf(name: string): string {
+  return `# ${name}\n\n`;
+}
+/** The lines `headingOf` takes: the text of a section starts on the line after them. */
+const HEADING_LINES = 2;
 
 /**
- * The opener of the fence that is still open at the end of `lines`, or `null`
- * when no fence stands open: the opener line and its matching closer cancel,
- * anything else in between holds the fence open (as CommonMark counts it, and
- * as `splitSourceLines` reads it).
+ * The fence run that is still open at the end of `lines`, or `null` when no
+ * fence stands open. The opener and the closer are those of
+ * `splitSourceLines` itself (`fenceOpener`, `fenceCloser`), not a second
+ * pattern.
  */
 function openFence(lines: readonly string[]): string | null {
   let open: string | null = null;
+  let closer: RegExp | null = null;
   for (const line of lines) {
-    if (open === null) {
-      const m = FENCE_OPEN_RE.exec(line);
-      // A backtick fence holds no backtick in its info string.
-      if (
-        m !== null &&
-        !(m[1]![0] === "`" && line.includes("`", m[0].length))
-      ) {
-        open = m[1]!;
-      }
-    } else {
-      const closer = new RegExp(
-        `^ {0,3}${open[0] === "`" ? "`" : "~"}{${open.length},}\\s*$`,
-      );
-      if (closer.test(line)) open = null;
+    if (closer === null) {
+      open = fenceOpener(line);
+      if (open !== null) closer = fenceCloser(open);
+    } else if (closer.test(line)) {
+      open = null;
+      closer = null;
     }
   }
   return open;
 }
 
-/**
- * The section text as it stands in `ticket.md`. CRLF and CR line endings
- * become LF and the trailing white space is removed. A host line is written
- * with a leading backslash when it reads as a heading or starts one:
- * - the project's own line model reads it as a unit that is one of the
- *   heading names (`# comment-2`, but also `   # comment-2`, `> # comment-2`,
- *   `**comment-2**` or a bare `comment-2`: `splitSourceLines` is asked, not a
- *   second pattern);
- * - it is an ATX heading, whatever its text;
- * - it is followed by a setext underline.
- * A line inside a code fence is code, not a heading, and stays as it is. A
- * text that ends inside an open fence is closed by a fence of the same
- * character and length. `escaped` says whether one of these changed the text.
- */
-export function renderSection(text: string): {
+/** A section text as it stands in `ticket.md`, and whether an escape changed it. */
+export interface RenderedSection {
   bytes: string;
   escaped: boolean;
-} {
+}
+
+/** What turns the host text of the section `name` into its text in `ticket.md`. */
+export type SectionRenderer = typeof renderSection;
+
+/**
+ * The section text as it stands in `ticket.md`. CRLF and CR line endings
+ * become LF and the trailing white space is removed. A host line the line
+ * model reads as text is written with a leading backslash when
+ * - the line model reads it as a unit that is one of the heading names
+ *   (`# comment-2`, but also `   # comment-2`, `> # comment-2`,
+ *   `**comment-2**` or a bare `comment-2`: `splitSourceLines` is asked, not a
+ *   second pattern), or
+ * - it is an ATX heading, whatever its text.
+ * A line inside a code fence is code, not a heading, and stays as it is; so
+ * does a line the line model reads no text in (an image alone, markers
+ * alone). A text that ends inside an open fence is closed by a fence of the
+ * same character and length. `escaped` says whether one of these changed the
+ * text.
+ *
+ * The text is read where the reader of the ticket meets it: under the
+ * heading of its section `name`, never at the start of a text. A byte order
+ * mark at the start of a host text is skipped by `splitSourceLines` when it
+ * is the first character it reads and kept when it is not, so a section read
+ * on its own would read differently than the same section in the ticket. The
+ * mark itself stays in the text, as the host gave it.
+ *
+ * A text over the size the line model reads is refused as `input-too-large`,
+ * naming the section.
+ */
+export function renderSection(text: string, name = "body"): RenderedSection {
   const normal = text.replace(/\r\n?/g, "\n").trimEnd();
-  const split = splitSourceLines(normal);
+  const heading = headingOf(name);
+  const limit = MAX_INPUT_LENGTH - heading.length;
+  if (normal.length > limit) {
+    throw new IntakeError(
+      "input-too-large",
+      `the text of section ${name} is ${normal.length} characters, the limit is ${limit}; nothing is written`,
+    );
+  }
+  const split = splitSourceLines(`${heading}${normal}`);
   if (!split.ok) {
     throw new IntakeError(
       split.errors[0]?.code ?? "invalid-source",
       split.errors[0]?.message ?? "the issue text cannot be split into lines",
     );
   }
-  // The lines the line model reads as text (a fenced line is never one), and
-  // those among them that it reads as a heading name.
+  // The lines of the host text the line model reads as text (a fenced line is
+  // never one), and those among them that it reads as a heading name. The
+  // heading the text is read under lands before line 1 and matches no line.
   const textLines = new Set<number>();
   const namedLines = new Set<number>();
   for (const unit of split.value) {
     if (unit.kind !== "text") continue;
-    textLines.add(unit.line);
-    if (SECTION_UNIT_RE.test(unit.normalized)) namedLines.add(unit.line);
+    const line = unit.line - HEADING_LINES;
+    textLines.add(line);
+    if (SECTION_UNIT_RE.test(unit.normalized)) namedLines.add(line);
   }
-  const source = normal.split("\n");
   let escaped = false;
-  const lines = source.map((line, i) => {
+  const lines = normal.split("\n").map((line, i) => {
     if (!textLines.has(i + 1)) return line;
-    const next = source[i + 1];
-    if (
-      namedLines.has(i + 1) ||
-      ATX_HEADING_RE.test(line) ||
-      (next !== undefined && SETEXT_UNDERLINE_RE.test(next))
-    ) {
+    if (namedLines.has(i + 1) || ATX_HEADING_RE.test(line)) {
       escaped = true;
       return `\\${line}`;
     }
@@ -328,22 +356,110 @@ export function renderSection(text: string): {
   return { bytes: `${lines.join("\n")}\n`, escaped };
 }
 
-/**
- * The bytes one section adds to `ticket.md`: its heading, a blank line, and
- * its rendered text. The hash of a section is the hash of the rendered text.
- */
-function blockOf(section: TicketSection): string {
-  return `# ${section.name}\n\n${renderSection(section.text).bytes}`;
+/** A heading the code wrote: the section it names and its line in the ticket. */
+export interface SectionHeading {
+  name: string;
+  /** 1-based line of `# <name>` in the composed ticket. */
+  line: number;
 }
 
 /**
- * `ticket.md` of an issue intake: one block per section, in the order they
- * are given, a blank line between two blocks. Headings and closing fences
- * are the only lines the code writes: the rest of a section is the host's
- * text with only `renderSection`'s escapes applied to it.
+ * The check on the composed ticket, before anything is written: read by
+ * `splitSourceLines`, the text units that carry a section name must be
+ * exactly the headings the code wrote, each on its own line, in order. A
+ * name on any other line is host text that reads as a boundary; a heading
+ * that is missing or stands elsewhere was swallowed or moved by host text.
+ * Either way the ticket is refused as `section-forged`, naming the section
+ * whose text did it, never the text itself. Returns the units of the ticket.
  */
+export function assertSectionBoundaries(
+  ticket: string,
+  headings: readonly SectionHeading[],
+): SourceLine[] {
+  const split = splitSourceLines(ticket);
+  if (!split.ok) {
+    throw new IntakeError(
+      split.errors[0]?.code ?? "invalid-source",
+      split.errors[0]?.message ?? "the issue text cannot be split into lines",
+    );
+  }
+  const named = split.value.filter(
+    (unit) => unit.kind === "text" && SECTION_UNIT_RE.test(unit.normalized),
+  );
+  const count = Math.max(named.length, headings.length);
+  for (let i = 0; i < count; i++) {
+    const read = named[i];
+    const written = headings[i];
+    if (
+      read !== undefined &&
+      written !== undefined &&
+      read.line === written.line &&
+      read.normalized === written.name
+    ) {
+      continue;
+    }
+    // The headings before this one were read as written, so the text that
+    // broke the reading here is that of the section the last of them opens.
+    const owner = headings[i - 1] ?? written;
+    const where = owner === undefined ? "the ticket" : `section ${owner.name}`;
+    if (
+      read !== undefined &&
+      (written === undefined || read.line < written.line)
+    ) {
+      throw new IntakeError(
+        "section-forged",
+        `the text of ${where} holds a line the line model reads as a section heading (line ${read.line} of the composed ticket); nothing is written`,
+      );
+    }
+    throw new IntakeError(
+      "section-forged",
+      `the text of ${where} keeps the line model from reading the heading of section ${written!.name} where it was written (line ${written!.line} of the composed ticket); nothing is written`,
+    );
+  }
+  return split.value;
+}
+
+/** The composed `ticket.md`, with what was made of each section and how the line model reads it. */
+export interface ComposedTicket {
+  ticket: string;
+  /** The rendered text of each section, in the order of the sections. */
+  rendered: RenderedSection[];
+  /** The units of the ticket, as `splitSourceLines` reads them. */
+  lines: SourceLine[];
+}
+
+/**
+ * `ticket.md` of an issue intake: one block per section (its heading, a
+ * blank line, its rendered text), in the order they are given, a blank line
+ * between two blocks. Headings and closing fences are the only lines the
+ * code writes: the rest of a section is the host's text with only the
+ * escapes of `render` applied to it. The composed text is returned only when
+ * `assertSectionBoundaries` holds on it, whatever `render` returned.
+ */
+export function composeSections(
+  sections: readonly TicketSection[],
+  render: SectionRenderer = renderSection,
+): ComposedTicket {
+  const blocks: string[] = [];
+  const rendered: RenderedSection[] = [];
+  const headings: SectionHeading[] = [];
+  let line = 1;
+  for (const section of sections) {
+    const made = render(section.text, section.name);
+    const block = `${headingOf(section.name)}${made.bytes}`;
+    headings.push({ name: section.name, line });
+    // The lines of the block, then the blank line that joins two blocks.
+    line += block.split("\n").length;
+    blocks.push(block);
+    rendered.push(made);
+  }
+  const ticket = blocks.join("\n");
+  return { ticket, rendered, lines: assertSectionBoundaries(ticket, headings) };
+}
+
+/** The text of `composeSections`: `ticket.md` as it is written. */
 export function composeTicket(sections: readonly TicketSection[]): string {
-  return sections.map((s) => blockOf(s)).join("\n");
+  return composeSections(sections).ticket;
 }
 
 /** The last check before a file or an output: nothing that holds the token is written. */
@@ -425,6 +541,11 @@ export interface GitHubIntakeOptions {
   fetch?: typeof globalThis.fetch | undefined;
   /** A test seam passed to the writer; never set by the CLI. */
   writeHooks?: WriteHooks | undefined;
+  /**
+   * A replacement for `renderSection`. A seam for tests only, never set by
+   * the CLI: the boundary check runs on whatever it returns.
+   */
+  render?: SectionRenderer | undefined;
 }
 
 export async function intakeGithub(
@@ -511,7 +632,11 @@ export async function intakeGithub(
     });
   });
 
-  const ticket = composeTicket(sections);
+  // Composed and checked in memory: a section over the size limit, a ticket
+  // over it and a ticket whose boundaries the line model would read
+  // differently are refused here, before the scans below read the text.
+  const composed = composeSections(sections, options.render);
+  const ticket = composed.ticket;
   const bytes = Buffer.from(ticket, "utf8");
   assertScannableText(bytes, `${shown}/ticket.md`);
   const secret = findSecret(ticket);
@@ -525,19 +650,12 @@ export async function intakeGithub(
   // check on what is written, where two sections can spell a token neither
   // holds alone.
   assertNoToken(ticket, token, `${shown}/ticket.md`);
-  const split = splitSourceLines(ticket);
-  if (!split.ok) {
-    throw new IntakeError(
-      split.errors[0]?.code ?? "invalid-source",
-      split.errors[0]?.message ?? "the issue text cannot be split into lines",
-    );
-  }
-  const lines: SourceLineRef[] = split.value.map((l) => ({
+  const lines: SourceLineRef[] = composed.lines.map((l) => ({
     id: l.id,
     kind: l.kind,
   }));
-  const metaSections: SourceSection[] = sections.map((s) => {
-    const rendered = renderSection(s.text);
+  const metaSections: SourceSection[] = sections.map((s, i) => {
+    const rendered = composed.rendered[i]!;
     return {
       name: s.name,
       author: s.author,

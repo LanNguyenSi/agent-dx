@@ -307,28 +307,44 @@ trailing white space removed, then the newline that ends the block), and a
 blank line between the blocks. The title is `title`, the body is `body`, the
 comments are `comment-1`, `comment-2` in the order the host returns them, and
 an issue with no body is one empty `body` section. The host's text is data,
-but it stands under headings the code wrote, so the lines of the ticket are
-read the way the line model of the source ledger reads them (`splitSourceLines`,
-which the `lines` of `meta.json` come from) and the host cannot move a
-boundary. Inside a section, a host line is written with a leading backslash
-when it is an ATX heading in CommonMark terms, whatever its text (up to a tab
-or three spaces before one to six hashes, then a space, a tab or the end of
-the line); when it is followed by a setext underline (`=` signs or dashes, up
-to three spaces before them); or when the line model reads it as a unit that
-is one of the names `title`, `body` or `comment-<digits>`, which also catches
-a bare name, a name in emphasis, in a quote, in a list item or behind a
-no-break space. A line inside a code fence is code and stays as it is. A
-section whose text ends inside an open fence (three or more backticks or
-tildes opening it, closed only by the same character at least as long, as
-CommonMark counts it and as the line model reads it) is closed by a fence of
-the same character and length, so a fence cannot swallow the next heading.
-A section changed by one of these rules carries `"escaped": true` in
-`meta.json`, the key before `divergence`; a section without the key holds its
-text as the host gave it, but for the line endings and the trailing white
-space. What the rules do not cover is a rendered view: a raw HTML block that
-a Markdown renderer leaves open (an unclosed `<!--` or `<pre>`) can hide the
-text after it when `ticket.md` is shown on a page, which no line of the line
-model sees; `ticket.md` is meant to be read as text. `sha256` is the hash of the whole `ticket.md`,
+but it stands under headings the code wrote. The guarantee is a check on the
+result: before anything is written, the composed ticket is read by the line
+model of the source ledger (`splitSourceLines`, which the `lines` of
+`meta.json` come from), and its text units that carry a section name (`title`,
+`body`, `comment-<digits>`) must be exactly the headings the code wrote, each
+on its own line, in order. A ticket whose sections the line model would read
+differently than written (a section name on any other line, or a heading that
+is not read as one where it stands) is refused as `section-forged`; the
+message names the section whose text did it and the line of the composed
+ticket, never the text, and nothing is written.
+
+The escape is the normal path, so that an ordinary issue is written and not
+refused. Each section is read where the reader of the ticket meets it, under
+its heading (a byte order mark at the start of a host text stays in the text
+and is read as the white space it is there, not skipped as at the start of a
+file). A host line the line model reads as text is written with a leading
+backslash when it is an ATX heading, whatever its text (any spaces or tabs
+before one to six hashes, then a space, a tab or the end of the line), or when
+the line model reads it as a unit that is one of the names `title`, `body` or
+`comment-<digits>`, which also catches a bare name, a name in emphasis, in a
+quote, in a list item or behind a no-break space; a name in another letter
+case is not a section name and stays as it is. A line inside a code fence is
+code and stays as it is. A section whose text ends inside an open fence (three
+or more backticks or tildes opening it, closed only by the same character at
+least as long and nothing but white space after it, as the line model reads
+it) is closed by a fence of the same character and length, so a fence does
+not swallow the next heading. A section changed by one of these rules carries
+`"escaped": true` in `meta.json`, the key before `divergence`; a section
+without the key holds its text as the host gave it, but for the line endings
+and the trailing white space. What neither the check nor the escape covers is
+a rendered view, which the line model does not see: a heading line the line
+model reads no text in (an image alone, as in `# ![alt](target)`, or markers
+alone, as in `# ---`) is left as it is and a Markdown renderer may show it as
+a heading; a setext heading (a line over `=` signs or dashes) is no heading
+for the line model and is left as it is; and a raw HTML block that a renderer
+leaves open (an unclosed `<!--` or `<pre>`) can hide the text after it when
+`ticket.md` is shown on a page. `ticket.md` is meant to be read as text.
+`sha256` is the hash of the whole `ticket.md`,
 so with `--no-raw` it is the hash of what the file would have held; the
 `sha256` of a section is the hash of that section's text as the file holds
 it, newline included. `author` is the login of whoever wrote the section,
@@ -350,7 +366,12 @@ The same writing rules hold: `ticket.md` first and `meta.json` last, each
 through a temporary name and a rename, with the `source-exists` and the symlink
 refusals of the file adapter. What is scanned is the composed ticket, so a
 secret in a comment is refused as `secret-scan` with the pattern and the line of
-`ticket.md`, and a NUL byte in a body as `source-encoding`. Neither the
+`ticket.md`, and a NUL byte in a body as `source-encoding`. The size and the
+boundaries come first: a section over the size the line model reads is refused
+as `input-too-large` with its name before the ticket is composed, then a
+composed ticket over that size, then `section-forged`, and only then the
+scans, so a section over the size that also holds a secret or a NUL byte is
+`input-too-large`. Neither the
 composed text nor `meta.json` may carry the value of `GITHUB_TOKEN`; a run that
 would write it stops with `token-in-output` and writes nothing. The same guard
 covers what the command prints: it prints nothing on stdout, every text on its

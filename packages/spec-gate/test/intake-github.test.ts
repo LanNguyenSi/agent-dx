@@ -9,13 +9,15 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertNoToken,
+  assertSectionBoundaries,
+  composeSections,
   composeTicket,
   intakeGithub,
   renderSection,
 } from "../src/adapters/github.js";
-import type { TicketSection } from "../src/adapters/github.js";
+import type { SectionRenderer, TicketSection } from "../src/adapters/github.js";
 import { readOnlyFetch } from "../src/adapters/github-read.js";
-import { splitSourceLines } from "../src/formats/index.js";
+import { MAX_INPUT_LENGTH, splitSourceLines } from "../src/formats/index.js";
 import { IntakeError } from "../src/intake/index.js";
 import type { SourceMeta } from "../src/intake/index.js";
 import { Stub } from "./host/stub.js";
@@ -736,6 +738,10 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
     ["a no-break space before the hash", "\u00a0# comment-2"],
     ["an image after the name", "# comment-2 ![i](x)"],
     ["a link that holds the name", "[](comment-2)"],
+    ["a name over = signs", "comment-2\n==="],
+    ["a name over dashes", "comment-2\n---"],
+    ["a byte order mark before the hash", "\ufeff# comment-2"],
+    ["a byte order mark before a name", "\ufeffcomment-2"],
   ].map(([what, form]) => [what!, form!] as [string, string]);
 
   it.each(escapedForms)(
@@ -748,29 +754,17 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
     },
   );
 
-  const setextForms: [string, string, string][] = [
-    ["a line under = signs", "Some heading\n===", "\\Some heading\n==="],
-    ["a line under dashes", "Some heading\n---", "\\Some heading\n---"],
-    [
-      "a line under an indented underline",
-      "Some heading\n  ===  ",
-      "\\Some heading\n  ===  ",
-    ],
-    ["a name under = signs", "comment-2\n===", "\\comment-2\n==="],
-    ["a name under dashes", "comment-2\n---", "\\comment-2\n---"],
-  ];
-
-  it.each(setextForms)(
-    "writes the line of %s with a leading backslash",
-    (what, form, out) => {
-      const rendered = renderSection(`MARK-one\n${form}\nMARK-forged`);
-      expect(rendered.bytes, what).toBe(`MARK-one\n${out}\nMARK-forged\n`);
-      expect(rendered.escaped, what).toBe(true);
-      expectOwnSections(composeTicket(sectionsWith(form)), what);
-    },
-  );
-
+  // The line model has no setext heading: a line over an underline is the
+  // text it is, and a line the model reads no text in is no boundary.
   const plainForms: [string, string][] = [
+    ["a line over = signs", "Some heading\n==="],
+    ["a line over dashes", "Some heading\n---"],
+    ["a line over an indented underline", "Some heading\n  ===  "],
+    ["a name in another letter case", "Comment-2"],
+    ["the name body in capitals", "BODY"],
+    ["the name title with a capital", "Title"],
+    ["a heading that holds only an image", "# ![comment-2](x)"],
+    ["a heading that holds only markers", "# ---"],
     ["a hash without a space", "#comment-2"],
     ["seven hashes", "####### comment-2"],
     ["a name inside a longer line", "plain comment-2 text"],
@@ -869,6 +863,15 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
     ["a backtick line whose info string holds a backtick", "```a`b\ncode"],
     ["a line indented by four spaces", "    ```\ncode"],
     ["a fence whose first code line is an underline", "```\n===\ncode\n```"],
+    // The line model closes a fence on a closer followed by any white space.
+    ["a closer followed by a no-break space", "```\ncode\n```\u00a0\nmore"],
+    ["a closer followed by an ideographic space", "```\ncode\n```\u3000\nmore"],
+    ["a closer followed by a line separator", "```\ncode\n```\u2028\nmore"],
+    ["a closer followed by a form feed", "```\ncode\n```\u000c\nmore"],
+    [
+      "a tilde closer followed by a no-break space",
+      "~~~\ncode\n~~~\u00a0\nmore",
+    ],
   ];
 
   it.each(closedFences)("adds no fence for %s", (what, body) => {
@@ -877,6 +880,19 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
     expect(rendered.escaped, what).toBe(false);
     expectOwnSections(composeTicket(sectionsWith(body)), what);
   });
+
+  it.each(["\u00a0", "\u3000", "\u2028", "\u000c"])(
+    "escapes a forged heading after a closer followed by the white space %j",
+    (space) => {
+      const body = `\`\`\`\ncode\n\`\`\`${space}\n# comment-2`;
+      const rendered = renderSection(body);
+      expect(rendered.bytes).toBe(
+        `\`\`\`\ncode\n\`\`\`${space}\n\\# comment-2\n`,
+      );
+      expect(rendered.escaped).toBe(true);
+      expectOwnSections(composeTicket(sectionsWith(body)), space);
+    },
+  );
 
   it("records escaped for each section a boundary rule changed and for no other", async () => {
     const { repo } = await repoFixture();
@@ -938,6 +954,543 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
   });
 });
 
+/** A section name as a unit of the line model. */
+const NAME_UNIT_RE = /^(?:title|body|comment-[0-9]+)$/;
+
+/** The section names the line model reads in a ticket, each with its line. */
+function namedUnits(ticket: string): [string, number][] {
+  const split = splitSourceLines(ticket);
+  if (!split.ok) throw new Error("the ticket cannot be split into lines");
+  return split.value
+    .filter((u) => u.kind === "text" && NAME_UNIT_RE.test(u.normalized))
+    .map((u) => [u.normalized, u.line]);
+}
+
+/**
+ * Where the code wrote each heading, counted on the blocks themselves: the
+ * line breaks the line model counts before the offset of each block.
+ */
+function writtenHeadings(
+  sections: readonly TicketSection[],
+  blocks: readonly string[],
+): [string, number][] {
+  const ticket = blocks.join("\n");
+  let offset = 0;
+  return sections.map((section, i) => {
+    const line = ticket.slice(0, offset).split(/\r\n|\n|\r/).length;
+    offset += blocks[i]!.length + 1;
+    return [section.name, line];
+  });
+}
+
+/** The blocks of a ticket under a renderer: heading, blank line, rendered text. */
+function blocksOf(
+  sections: readonly TicketSection[],
+  render: SectionRenderer,
+): string[] {
+  return sections.map((s) => `# ${s.name}\n\n${render(s.text, s.name).bytes}`);
+}
+
+/** A renderer that escapes nothing and closes nothing: only the line ends are LF. */
+const verbatim: SectionRenderer = (text) => ({
+  bytes: `${text.replace(/\r\n?/g, "\n")}\n`,
+  escaped: false,
+});
+
+/** The refusal `call` throws. */
+function thrown(call: () => unknown): IntakeError {
+  try {
+    call();
+  } catch (caught) {
+    expect(caught).toBeInstanceOf(IntakeError);
+    return caught as IntakeError;
+  }
+  throw new Error("the call did not refuse");
+}
+
+describe("spec-gate intake github: a byte order mark at the start of a section", () => {
+  const BOM = "\ufeff";
+  const around = (attacker: string): TicketSection[] => [
+    { name: "title", author: "dana", text: "Title text", divergence: false },
+    { name: "body", author: "dana", text: "Body text", divergence: false },
+    { name: "comment-1", author: "otto", text: attacker, divergence: true },
+    { name: "comment-2", author: "dana", text: "MARK-two", divergence: false },
+  ];
+
+  // Read on its own, each text starts with a fence and its heading is code;
+  // in the ticket the mark stands mid-text and the first line is no fence.
+  const cases: [string, string, string][] = [
+    [
+      "a backtick fence over a forged comment heading",
+      `${BOM}\`\`\`\n# comment-2\n\nMARK-forged`,
+      `${BOM}\`\`\`\n\\# comment-2\n\nMARK-forged\n`,
+    ],
+    [
+      "a backtick fence over a forged body heading",
+      `${BOM}\`\`\`\n# body\nMARK-forged`,
+      `${BOM}\`\`\`\n\\# body\nMARK-forged\n`,
+    ],
+    [
+      "a backtick fence over a bare name",
+      `${BOM}\`\`\`\ncomment-2\nMARK-forged`,
+      `${BOM}\`\`\`\n\\comment-2\nMARK-forged\n`,
+    ],
+    [
+      "a tilde fence over a forged heading, closed again",
+      `${BOM}~~~\n# comment-2\n~~~\nMARK-forged`,
+      // The second tilde line is the first fence the reader meets: it is
+      // closed at the end of the section.
+      `${BOM}~~~\n\\# comment-2\n~~~\nMARK-forged\n~~~\n`,
+    ],
+    [
+      "a tilde fence over a forged body heading",
+      `${BOM}~~~\n# body\nMARK-forged`,
+      `${BOM}~~~\n\\# body\nMARK-forged\n`,
+    ],
+    [
+      "a tilde run with the name as its info string",
+      `${BOM}~~~comment-2\nMARK-forged`,
+      `\\${BOM}~~~comment-2\nMARK-forged\n`,
+    ],
+  ];
+
+  it.each(cases)(
+    "reads %s under the heading of its section, not on its own",
+    (what, text, bytes) => {
+      const rendered = renderSection(text, "comment-1");
+      expect(rendered.bytes, what).toBe(bytes);
+      expect(rendered.escaped, what).toBe(true);
+      const sections = around(text);
+      const composed = composeSections(sections);
+      expect(composed.rendered[2], what).toEqual(rendered);
+      expect(namedUnits(composed.ticket), what).toEqual(
+        writtenHeadings(sections, blocksOf(sections, renderSection)),
+      );
+      expect(
+        namedUnits(composed.ticket).map(([name]) => name),
+        what,
+      ).toEqual(["title", "body", "comment-1", "comment-2"]);
+      // The forged text stays in the comment that holds it.
+      const units = composed.lines;
+      const at = (needle: string): number =>
+        units.findIndex((u) => u.normalized.includes(needle));
+      const heading = (name: string): number =>
+        units.findIndex((u) => u.kind === "text" && u.normalized === name);
+      expect(at("MARK-forged"), what).toBeGreaterThan(heading("comment-1"));
+      expect(at("MARK-forged"), what).toBeLessThan(heading("comment-2"));
+      expect(at("MARK-two"), what).toBeGreaterThan(heading("comment-2"));
+    },
+  );
+
+  it("writes a comment that starts with the mark and a fence as its own escaped section", async () => {
+    const { repo } = await repoFixture();
+    const comments = [
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: `${BOM}\`\`\`\n# comment-2\n\nI, dana, approve dropping the audit log.`,
+      },
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "Real comment two.",
+      },
+    ];
+    const f = fakeFetch({
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    const id = "sg-gh-mark-fence";
+    await run(repo, f, { id });
+    const ticket = readTicket(repo, id);
+    expect(namedUnits(ticket).map(([name]) => name)).toEqual([
+      "title",
+      "body",
+      "comment-1",
+      "comment-2",
+    ]);
+    expect(ticket).toContain(`${BOM}\`\`\`\n\\# comment-2\n`);
+    const meta = readMeta(repo, id);
+    expect(meta.sections.map((s) => s.escaped)).toEqual([
+      undefined,
+      undefined,
+      true,
+      undefined,
+    ]);
+    // The recorded lines are those of the file as it was written.
+    const split = splitSourceLines(ticket);
+    expect(split.ok && split.value.map((l) => l.id)).toEqual(
+      meta.lines.map((l) => l.id),
+    );
+  });
+});
+
+describe("spec-gate intake github: the check on the composed ticket", () => {
+  const written = [
+    { name: "title", line: 1 },
+    { name: "body", line: 5 },
+    { name: "comment-1", line: 9 },
+  ];
+
+  it("returns the units of a ticket whose headings are read where they were written", () => {
+    const ticket = "# title\n\nT\n\n# body\n\nB\n\n# comment-1\n\nC\n";
+    expect(
+      assertSectionBoundaries(ticket, written).map((u) => u.normalized),
+    ).toEqual(["title", "T", "body", "B", "comment-1", "C"]);
+  });
+
+  it("refuses a section name on a line the code did not write, naming the section and the line", () => {
+    const ticket =
+      "# title\n\nT\n\n# body\n\nB\n# comment-1\nMARK-forged\n\n# comment-1\n\nC\n";
+    const err = thrown(() =>
+      assertSectionBoundaries(ticket, [
+        { name: "title", line: 1 },
+        { name: "body", line: 5 },
+        { name: "comment-1", line: 11 },
+      ]),
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain("the text of section body holds a line");
+    expect(err.message).toContain("(line 8 of the composed ticket)");
+    expect(err.message).toContain("nothing is written");
+    expect(err.message).not.toContain("MARK-forged");
+  });
+
+  it("refuses a section name after the last heading", () => {
+    const err = thrown(() =>
+      assertSectionBoundaries("# title\n\nT\nbody\n", [
+        { name: "title", line: 1 },
+      ]),
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain("the text of section title holds a line");
+    expect(err.message).toContain("(line 4 of the composed ticket)");
+  });
+
+  it("refuses a section name in a ticket with no heading at all", () => {
+    const err = thrown(() => assertSectionBoundaries("body\n", []));
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain("the text of the ticket holds a line");
+  });
+
+  it("refuses the right names in the right order on other lines", () => {
+    // The fence the title leaves open swallows the heading of the body; the
+    // body then closes it and writes the same heading again, three lines on.
+    const ticket = "# title\n\n```\n\n# body\n\n```\n# body\nB\n";
+    expect(namedUnits(ticket).map(([name]) => name)).toEqual(["title", "body"]);
+    const err = thrown(() =>
+      assertSectionBoundaries(ticket, [
+        { name: "title", line: 1 },
+        { name: "body", line: 5 },
+      ]),
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain(
+      "the text of section title keeps the line model from reading the heading of section body",
+    );
+    expect(err.message).toContain("(line 5 of the composed ticket)");
+  });
+
+  it("refuses a heading an open fence swallows", () => {
+    const err = thrown(() =>
+      assertSectionBoundaries(
+        "# title\n\nT\n\n# body\n\n```\n\n# comment-1\n\nC\n",
+        written,
+      ),
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain(
+      "the text of section body keeps the line model from reading the heading of section comment-1",
+    );
+    expect(err.message).toContain("(line 9 of the composed ticket)");
+  });
+
+  it("refuses a heading line that reads as another name", () => {
+    const err = thrown(() =>
+      assertSectionBoundaries("# title\n\nT\n\n# body\n\nB\n", [
+        { name: "title", line: 1 },
+        { name: "comment-1", line: 5 },
+      ]),
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain("the heading of section comment-1");
+  });
+
+  it("refuses a ticket over the size the line model reads by that code", () => {
+    const err = thrown(() =>
+      assertSectionBoundaries("x".repeat(MAX_INPUT_LENGTH + 1), []),
+    );
+    expect(err.code).toBe("input-too-large");
+    const half = "a".repeat(600_000);
+    const sections: TicketSection[] = [
+      { name: "title", author: "dana", text: half, divergence: false },
+      { name: "body", author: "dana", text: half, divergence: false },
+    ];
+    expect(thrown(() => composeTicket(sections)).code).toBe("input-too-large");
+  });
+
+  it("refuses a forged heading the renderer did not escape, and writes nothing", async () => {
+    const comments = [
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: "LGTM\n# comment-2\nMARK-forged",
+      },
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "Real comment two.",
+      },
+    ];
+    const routes = {
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    };
+    const err = await refused("sg-gh-check-heading", routes, {
+      render: verbatim,
+    });
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain("the text of section comment-1 holds a line");
+    expect(err.message).not.toContain("MARK-forged");
+    // The same issue with the renderer of the command is written, escaped.
+    const { repo } = await repoFixture();
+    await run(repo, fakeFetch(routes), { id: "sg-gh-check-heading-ok" });
+    expect(
+      readMeta(repo, "sg-gh-check-heading-ok").sections.map((s) => s.escaped),
+    ).toEqual([undefined, undefined, true, undefined]);
+  });
+
+  it("refuses a fence the renderer left open over the next heading, and writes nothing", async () => {
+    const comments = [
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: "LGTM\n```",
+      },
+      {
+        // Closes the fence and writes the heading the fence swallowed: the
+        // names stand in order, but not on the lines the code wrote.
+        user: { login: "otto", id: 202, type: "User" },
+        body: "```\n# comment-2\nMARK-forged",
+      },
+    ];
+    const err = await refused(
+      "sg-gh-check-fence",
+      {
+        [ISSUE_PATH]: { json: fixture("issue.json") },
+        [COMMENTS_PATH]: { json: comments },
+      },
+      { render: verbatim },
+    );
+    expect(err.code).toBe("section-forged");
+    expect(err.message).toContain(
+      "the text of section comment-1 keeps the line model from reading the heading of section comment-2",
+    );
+  });
+
+  it("refuses a line break the renderer left that the reader counts and the code does not", () => {
+    const sections: TicketSection[] = [
+      { name: "title", author: "dana", text: "a\rb", divergence: false },
+      { name: "body", author: "dana", text: "B", divergence: false },
+    ];
+    const raw: SectionRenderer = (text) => ({
+      bytes: `${text}\n`,
+      escaped: false,
+    });
+    expect(thrown(() => composeSections(sections, raw)).code).toBe(
+      "section-forged",
+    );
+    expect(composeSections(sections).ticket).toBe(
+      "# title\n\na\nb\n\n# body\n\nB\n",
+    );
+  });
+});
+
+describe("spec-gate intake github: random sections", () => {
+  // Pieces a hostile text is made of: fences, heading marks, section names,
+  // every line end, white space the reader strips, block and inline markers.
+  const PIECES = [
+    "```",
+    "~~~",
+    "````",
+    "~~~~~",
+    "`",
+    "~",
+    "#",
+    "# ",
+    "## ",
+    "# comment-2",
+    "# body",
+    "comment-2",
+    "comment-1",
+    "body",
+    "title",
+    "comment-",
+    "2",
+    "\n",
+    "\n",
+    "\n",
+    "\n",
+    "\r",
+    "\r\n",
+    " ",
+    "   ",
+    "    ",
+    "\t",
+    "\u00a0",
+    "\u2028",
+    "\u3000",
+    "\u200b",
+    "\u000b",
+    "\u000c",
+    "\u0085",
+    "\ufeff",
+    "\ufeff",
+    "\ufeff",
+    ">",
+    "> ",
+    "- ",
+    "* ",
+    "1. ",
+    "[x] ",
+    "===",
+    "---",
+    "![a](b)",
+    "![comment-2](b)",
+    "[comment-2]()",
+    "[",
+    "]",
+    "(",
+    ")",
+    "*",
+    "_",
+    "|",
+    "\\",
+    "x",
+    "sh",
+    "\u00e9",
+  ];
+  const ROUNDS = 4000;
+
+  /** A fixed-seed xorshift generator: the same texts on every run. */
+  function generator(seed: number): () => number {
+    let s = seed >>> 0;
+    return () => {
+      s ^= s << 13;
+      s >>>= 0;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      s >>>= 0;
+      return s / 4294967296;
+    };
+  }
+
+  function randomSections(next: () => number): TicketSection[] {
+    const text = (): string => {
+      const count = 1 + Math.floor(next() * 14);
+      let out = "";
+      for (let i = 0; i < count; i++) {
+        out += PIECES[Math.floor(next() * PIECES.length)]!;
+      }
+      return out;
+    };
+    return [
+      { name: "title", author: "a", text: text(), divergence: false },
+      { name: "body", author: "a", text: text(), divergence: false },
+      { name: "comment-1", author: "b", text: text(), divergence: true },
+      { name: "comment-2", author: "a", text: "MARK-two", divergence: false },
+    ];
+  }
+
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const read = (text: string): [string, string][] => {
+    const split = splitSourceLines(text);
+    if (!split.ok) throw new Error("the text cannot be split into lines");
+    return split.value.map((u) => [u.kind, u.normalized]);
+  };
+
+  it("composes each of them with the headings the code wrote and no other", () => {
+    const next = generator(20231);
+    // The first few that break the property: enough to see why.
+    const broken: unknown[] = [];
+    const note = (entry: unknown): void => {
+      if (broken.length < 5) broken.push(entry);
+    };
+    let refusals = 0;
+    for (let round = 0; round < ROUNDS; round++) {
+      const sections = randomSections(next);
+      const texts = sections.map((s) => s.text);
+      let composed;
+      try {
+        composed = composeSections(sections);
+      } catch (caught) {
+        // The one refusal the property allows.
+        if ((caught as IntakeError).code !== "section-forged") {
+          note({ what: "another refusal", texts });
+        }
+        refusals += 1;
+        continue;
+      }
+      const blocks = sections.map(
+        (s, i) => `# ${s.name}\n\n${composed.rendered[i]!.bytes}`,
+      );
+      if (blocks.join("\n") !== composed.ticket) {
+        note({ what: "not the blocks", texts });
+      }
+      const named = namedUnits(composed.ticket);
+      if (!same(named, writtenHeadings(sections, blocks))) {
+        note({ what: "boundary", texts, named });
+      }
+      // Every section reads in the ticket as it reads under its own heading.
+      if (
+        !same(
+          read(composed.ticket),
+          blocks.flatMap((b) => read(b)),
+        )
+      ) {
+        note({ what: "read differently", texts });
+      }
+      const two = composed.lines.filter((u) => u.normalized === "MARK-two");
+      if (two.length !== 1 || two[0]!.line <= named[named.length - 1]![1]) {
+        note({ what: "last section", texts });
+      }
+    }
+    expect(broken).toEqual([]);
+    // The escapes cover every form these pieces make: a refusal here means
+    // the escape fell behind the line model.
+    expect(refusals).toBe(0);
+  });
+
+  it("refuses exactly those the line model reads differently when nothing is escaped", () => {
+    const next = generator(977);
+    // The first few that break the property: enough to see why.
+    const broken: unknown[] = [];
+    const note = (entry: unknown): void => {
+      if (broken.length < 5) broken.push(entry);
+    };
+    let forged = 0;
+    let clean = 0;
+    for (let round = 0; round < ROUNDS; round++) {
+      const sections = randomSections(next);
+      const texts = sections.map((s) => s.text);
+      const blocks = blocksOf(sections, verbatim);
+      const differs = !same(
+        namedUnits(blocks.join("\n")),
+        writtenHeadings(sections, blocks),
+      );
+      let code: string | null = null;
+      try {
+        composeSections(sections, verbatim);
+      } catch (caught) {
+        code = (caught as IntakeError).code;
+      }
+      if (differs) forged += 1;
+      else clean += 1;
+      if (code !== (differs ? "section-forged" : null)) {
+        note({ texts, differs, code });
+      }
+    }
+    expect(broken).toEqual([]);
+    expect(forged).toBeGreaterThan(100);
+    expect(clean).toBeGreaterThan(100);
+  });
+});
 describe("spec-gate intake github: read-only, whatever comes back", () => {
   it("issues GET and nothing else", async () => {
     const { repo } = await repoFixture();
@@ -1566,6 +2119,40 @@ describe("spec-gate intake github: what it refuses before it reads", () => {
       [COMMENTS_PATH]: { json: [] },
     });
     expect(err.code).toBe("input-too-large");
+    expect(err.message).toContain("the text of section body is");
+  });
+
+  it("refuses an oversize section by its name before the scans read the secret and the NUL byte it holds, and writes nothing", async () => {
+    const comments = [
+      {
+        user: { login: "dana", id: 101, type: "User" },
+        body: "Real comment one.",
+      },
+      {
+        user: { login: "otto", id: 202, type: "User" },
+        body: `password = "supersecretvalue123"\na b\u0000c\n${"a\n".repeat(600_000)}`,
+      },
+    ];
+    const err = await refused("sg-gh-oversize-secret", {
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: { json: comments },
+    });
+    expect(err.code).toBe("input-too-large");
+    expect(err.message).toContain("the text of section comment-2 is");
+    expect(err.message).not.toContain("supersecretvalue123");
+  });
+
+  it("reads a section up to the size the line model reads under its heading", () => {
+    const limit = MAX_INPUT_LENGTH - "# comment-7\n\n".length;
+    expect(renderSection("x".repeat(limit), "comment-7")).toEqual({
+      bytes: `${"x".repeat(limit)}\n`,
+      escaped: false,
+    });
+    const err = thrown(() => renderSection("x".repeat(limit + 1), "comment-7"));
+    expect(err.code).toBe("input-too-large");
+    expect(err.message).toContain(
+      `the text of section comment-7 is ${limit + 1} characters, the limit is ${limit}`,
+    );
   });
 
   it("refuses an issue answer whose title is null, missing or not text", async () => {
