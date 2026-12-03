@@ -105,7 +105,7 @@ function isInside(root: string, candidate: string): boolean {
 }
 
 /** The real location of the target directory, which must exist and be a directory. */
-function resolveRoot(targetDir: string): string {
+export function resolveRoot(targetDir: string): string {
   let real: string;
   try {
     real = fs.realpathSync.native(targetDir);

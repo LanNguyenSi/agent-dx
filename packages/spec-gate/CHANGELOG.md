@@ -13,6 +13,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   red-first row that shares its `bindings.yaml` selector with another non-static
   row is reported, naming the other row IDs, because closure cannot tell their
   results apart and leaves the row `unproven` with reason `shared-selector`.
+- **Approval levels in `.spec-gate/config.yaml`.** `review_enforcement: require | report`
+  (default `require`, today's check) says what condition 6 of `approve-check`
+  does with a review enforcement the host cannot read: under `report` such a
+  path no longer fails the condition, its message says that the enforcement
+  could not be verified and that a merge without a review may be possible, and
+  the report carries the gap `review-enforcement-unverified`. A path the host
+  reads as `not-enforced` and a host that does not answer fail under both
+  levels. `approval: required | none` (default `required`, today's check)
+  switches the approval off for a repository: with `none`, `approve-check`
+  evaluates its eight conditions as always, never reports `approved: true`,
+  names the gap `approval-disabled` and exits 1; `export --format ow` starts
+  its briefing with the comment line `# not approved (approval: none): ...`,
+  and `closure` adds `approval: "none"` to its report and prints `spec-gate:
+  closure: not approved (approval: none)` on stderr, without changing a row,
+  `ok` or its exit code. Neither verb is gated on an approval. Both keys are
+  read at the tip of the default branch only (`export` and `closure`: at the
+  `--default-ref` commit); a value outside the list makes the file invalid
+  and is never read as a default. Upgrade note: a repository that sets
+  neither key behaves as before; the `spec-gate-approve/1` report can carry
+  two new gap codes, the `spec-gate-closure/1` report an optional `approval`
+  field, and a reader of the `ow` briefing must accept a leading YAML comment
+  line. `spec-gate init --github-repo <owner/name> --branch <name> [--api-url
+  <url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
+  is enforced on that branch (a branch-level read of the two sources condition
+  6 reads, without a pull request) and adds a `proposal` to its
+  `spec-gate-init/1` report: `require` when the host enforces the review or
+  reads as not enforcing it, `report` when the host cannot be read, each with
+  a reason. A branch with no ruleset and no classic protection at all also
+  reads as `unknown`: it holds condition 6 under `report` and gets a `report`
+  proposal, while a ruleset that requires a review (readable with any token
+  that can read the repository) keeps `require` working. What the install
+  refuses about the harness and the target directory is refused before any
+  request is sent. It never writes `.spec-gate/config.yaml` and never proposes a
+  value for `approval`; without the flags no host is asked and the report is
+  as before.
 
 ### Changed
 

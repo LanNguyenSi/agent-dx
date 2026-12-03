@@ -273,15 +273,20 @@ function apiRootOf(apiUrl: string): URL {
   return url;
 }
 
+/** What `connect` makes: the adapter, and the read of a branch's review enforcement it rests on. */
+interface Connection {
+  host: HostAdapter;
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  enforcementOf(branch: string): Promise<Enforcement>;
+}
+
 /**
- * A `HostAdapter` for one pull request of one GitHub repository.
- *
- * One adapter is one view: it asks for the pull request and for the review
- * enforcement of its target branch once and keeps the answer (a failure
- * too), so the branch whose enforcement it reports is the branch it reports
- * as the target. Make a new adapter for a new check.
+ * Checks the options and makes the adapter of `createGitHubHost` together
+ * with the read `readBranchReviewEnforcement` hands out. Nothing is sent
+ * here: every read waits for its first call.
  */
-export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
+function connect(options: GitHubHostOptions): Connection {
   if (!isRecord(options)) {
     throw new Error("github: options must be an object");
   }
@@ -706,8 +711,8 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
     return count >= 1 ? "requires" : "none";
   }
 
-  async function readEnforcement(): Promise<Enforcement> {
-    const { branch } = await pullRequestOnce();
+  /** Whether a review is enforced on `branch`: the rulesets first, then the classic protection. */
+  async function enforcementOf(branch: string): Promise<Enforcement> {
     const rulesets = await rulesetEvidence(branch);
     if (rulesets === "requires") return "enforced";
     const protection = await protectionEvidence(branch);
@@ -715,6 +720,11 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
     return rulesets === "none" && protection === "none"
       ? "not-enforced"
       : "unknown";
+  }
+
+  async function readEnforcement(): Promise<Enforcement> {
+    const { branch } = await pullRequestOnce();
+    return enforcementOf(branch);
   }
 
   let enforcementOnce: Promise<Enforcement> | undefined;
@@ -803,7 +813,7 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
     return merged.length === 1 ? merged[0]! : null;
   }
 
-  return {
+  const host: HostAdapter = {
     async pullRequest(): Promise<HostPullRequest> {
       return { ...(await pullRequestOnce()).pull };
     },
@@ -957,6 +967,56 @@ export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
       return changes;
     },
   };
+  return { host, enforcementOf };
+}
+
+/**
+ * A `HostAdapter` for one pull request of one GitHub repository.
+ *
+ * One adapter is one view: it asks for the pull request and for the review
+ * enforcement of its target branch once and keeps the answer (a failure
+ * too), so the branch whose enforcement it reports is the branch it reports
+ * as the target. Make a new adapter for a new check.
+ */
+export function createGitHubHost(options: GitHubHostOptions): HostAdapter {
+  return connect(options).host;
+}
+
+/** The options of `readBranchReviewEnforcement`: those of the adapter, with a branch in place of the pull request. */
+export type GitHubBranchOptions = Omit<GitHubHostOptions, "pullRequest"> & {
+  /** The branch whose review enforcement is read. */
+  branch: string;
+};
+
+/**
+ * The pull request number of a connection that is never asked about a pull
+ * request (the branch-level read below, and an adapter that is only asked
+ * about CI runs): the largest number that stays exact, so a wrong call reads
+ * a pull request that does not exist instead of a real one.
+ */
+export const NO_PULL_REQUEST = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Whether the host enforces a review on one branch of a repository, read
+ * without a pull request: the two sources `reviewEnforcement` reads, for the
+ * branch the caller names, and nothing else: the rules of the branch (a
+ * list, read page by page) and, when they do not prove the review, its
+ * classic protection. Options that do not fit are refused before anything
+ * is sent, as by `createGitHubHost`. The read does not check that the
+ * branch exists.
+ */
+export function readBranchReviewEnforcement(
+  options: GitHubBranchOptions,
+): Promise<Enforcement> {
+  const { enforcementOf } = connect({
+    ...options,
+    pullRequest: NO_PULL_REQUEST,
+  });
+  const { branch: asked } = options;
+  if (!isBranch(asked)) {
+    throw new Error("github: branch must be the name of a branch");
+  }
+  return enforcementOf(asked);
 }
 
 function isTimeout(error: unknown): boolean {

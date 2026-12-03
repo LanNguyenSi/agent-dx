@@ -51,7 +51,7 @@ export const CONDITIONS = [
     condition: 6,
     name: "review-enforced",
     summary:
-      "The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`.",
+      "The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
   },
   {
     condition: 7,
@@ -77,7 +77,7 @@ export const MERGED_SUMMARIES: Record<ConditionNumber, string> = {
   3: "The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch.",
   4: "The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error.",
   5: "`agent_identities` is not empty and shares no account with `approvers`.",
-  6: "The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`.",
+  6: "The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
   7: "No path under `.spec-gate/` differs over a range of the merge.",
   8: "The repository check has no finding over a range of the merge.",
 };
@@ -203,6 +203,22 @@ export const COLDREAD_NOT_RESOLVED_GAP = "cold-read-not-resolved";
 /** The code of the gap a report carries when `commands` is `null`. */
 export const COMMANDS_GAP = "commands-not-resolved";
 
+/**
+ * The code of the gap a report carries when condition 6 holds although the
+ * host could not read whether a review is enforced: the settings of the
+ * default branch say `review_enforcement: report`. A merge without a review
+ * may be possible; the check did not verify that it is not.
+ */
+export const REVIEW_ENFORCEMENT_UNVERIFIED_GAP =
+  "review-enforcement-unverified";
+
+/**
+ * The code of the gap a report carries when the settings of the default
+ * branch say `approval: none`: the conditions are evaluated and listed as
+ * always, and `approved` is false whatever they say.
+ */
+export const APPROVAL_DISABLED_GAP = "approval-disabled";
+
 /** One command a runner may start for the spec, as the set at `commands_ref` has it. */
 export interface ReportedCommand {
   name: string;
@@ -261,7 +277,11 @@ export interface ApproveReport {
   spec: string | null;
   /** The spec directory in the repository, `specs/<name>`. */
   path: string;
-  /** True only when every condition holds. */
+  /**
+   * True only when every condition holds and the settings of the default
+   * branch do not say `approval: none`. With `none` it is always false, and
+   * `gaps` holds `approval-disabled`.
+   */
   approved: boolean;
   /**
    * True when an approving review stands on the head but the approval is

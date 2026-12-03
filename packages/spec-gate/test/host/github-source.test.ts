@@ -520,6 +520,7 @@ describe("the conjunct list (conjunct-mutants.ts)", () => {
     "apiRootOf",
     "holdsText",
     "standingApprovals",
+    "enforcementOf",
   ];
   /** `<function>(<argument>)` and its line: the conjunct that pins it, and why it has no change of its own. */
   const SELECTING_ARGUMENTS: Record<string, { id: string; why: string }> = {

@@ -6,7 +6,8 @@
  * What a pull request changes is measured from one base, the one merge base
  * of the head and the tip of the default branch (`measureOf`); a base commit
  * the caller gives is only compared with the base the host reports.
- * It holds only when all eight conditions hold (see `CONDITIONS` and
+ * It holds only when all eight conditions hold and the settings of the
+ * default branch do not switch the approval off (see `CONDITIONS` and
  * `docs/approve.md`). The check never fetches, never writes and never reads
  * text a pull request author controls: the settings come from git at the
  * commit the default ref names (the tip of the default branch, with or
@@ -50,7 +51,11 @@ import {
   type ColdRead,
   type SpecGateConfig,
 } from "../formats/index.js";
-import { REVIEW_PATHS, type HostPullRequest } from "../host/index.js";
+import {
+  REVIEW_PATHS,
+  type HostPullRequest,
+  type ReviewPath,
+} from "../host/index.js";
 import { loadConfigAtReference } from "../lint/git/config.js";
 import {
   LintGitError,
@@ -112,12 +117,14 @@ import {
 import { accountKey, allowlisted, sameAccount } from "./logins.js";
 import { standingApprovals, type StandingApproval } from "./reviews.js";
 import {
+  APPROVAL_DISABLED_GAP,
   APPROVE_FORMAT,
   COLDREAD_NOT_INDEPENDENT_GAP,
   COLDREAD_NOT_RESOLVED_GAP,
   COMMANDS_GAP,
   CONDITIONS,
   OK_CODE,
+  REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
   type ApproveMode,
   type ApproveReport,
   type ApproveRequest,
@@ -218,6 +225,12 @@ interface Subject {
    * 4 sets it when the lint has run, `not-judged` otherwise.
    */
   coldreadJudged: { value: ColdreadJudgment };
+  /**
+   * The review paths condition 6 let through although the host could not
+   * read their enforcement (`review_enforcement: report`). Condition 6 sets
+   * it; empty when the condition fails or every path is enforced.
+   */
+  reviewUnverified: { paths: ReviewPath[] };
 }
 
 /**
@@ -1224,7 +1237,14 @@ function agentIdentitiesSeparate(s: Subject): Outcome {
   );
 }
 
-/** 6: the host enforces the review for both paths. */
+/**
+ * 6: the host enforces the review for both paths. With `review_enforcement:
+ * report` in the settings of the default branch, a path whose enforcement
+ * the host could not read (`unknown`) does not fail the condition: it holds,
+ * says so, and the report carries a gap. A path the host read as
+ * `not-enforced` fails under both levels, and so does a host that did not
+ * answer. Settings that do not parse are judged as `require`.
+ */
 function reviewEnforced(s: Subject): Outcome {
   for (const reviewPath of REVIEW_PATHS) {
     if (!s.facts.enforcement[reviewPath].ok) {
@@ -1238,7 +1258,21 @@ function reviewEnforced(s: Subject): Outcome {
     const fact = s.facts.enforcement[reviewPath];
     return { path: reviewPath, state: fact.ok ? fact.value : "unknown" };
   });
-  if (states.some((entry) => entry.state !== "enforced")) {
+  const open = states.filter((entry) => entry.state !== "enforced");
+  // Compared as plain text: only the one word lets an unknown through.
+  const level: string =
+    s.config === null ? "require" : s.config.review_enforcement;
+  if (
+    open.length > 0 &&
+    level === "report" &&
+    open.every((entry) => entry.state === "unknown")
+  ) {
+    s.reviewUnverified.paths = open.map((entry) => entry.path);
+    return holds(
+      `the review enforcement could not be verified for ${open.map((entry) => entry.path).join(" and ")}: the host could not read whether a review is enforced there, and review_enforcement is report, so this is reported and does not fail; a merge without a review may be possible (see "Token and permissions" in docs/approve.md)`,
+    );
+  }
+  if (open.length > 0) {
     return fails(
       "approval-not-enforced",
       `a review is not enforced for every path (${states.map((entry) => `${entry.path}: ${entry.state}`).join(", ")}); ${states
@@ -1248,7 +1282,11 @@ function reviewEnforced(s: Subject): Outcome {
             ? `${entry.path} the host could not read whether a review is enforced (a workflow token cannot read classic branch protection, and a branch without classic protection answers the same way; a ruleset that requires a review is readable with a token that can read the repository; see "Token and permissions" in docs/approve.md)`
             : `${entry.path} the host reports no required review`,
         )
-        .join("; ")}; unknown counts as not enforced`,
+        .join("; ")}; ${
+        level === "report"
+          ? "review_enforcement is report, so a path the host could not read does not fail the condition by itself: the path with no required review does"
+          : "unknown counts as not enforced"
+      }`,
     );
   }
   return holds(`the host enforces a review for ${REVIEW_PATHS.join(" and ")}`);
@@ -1760,6 +1798,7 @@ export async function checkApproval(
     order,
     counted,
     coldreadJudged: { value: "not-judged" },
+    reviewUnverified: { paths: [] },
   };
 
   const conditions: ConditionResult[] = [
@@ -1814,6 +1853,26 @@ export async function checkApproval(
       message: `the commands of the spec could not be read from git at its commands_ref (${commands.problem}); the report lists none`,
     });
   }
+  if (subject.reviewUnverified.paths.length > 0) {
+    gaps.push({
+      code: REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
+      message: `condition 6 holds although the host could not read whether a review is enforced for ${subject.reviewUnverified.paths.join(" and ")}: review_enforcement is report in the settings of the default branch; a merge without a review may be possible, and this check did not verify that it is not`,
+    });
+  }
+
+  // `approval: none` in the settings of the default branch switches the
+  // approval off: the conditions above were evaluated and are listed as
+  // always, and no report of this repository says `approved`. Settings
+  // that do not parse switch nothing off; conditions 2 and 5 fail on them.
+  const approvalLevel: string = config === null ? "required" : config.approval;
+  const approvalDisabled = approvalLevel === "none";
+  if (approvalDisabled) {
+    gaps.push({
+      code: APPROVAL_DISABLED_GAP,
+      message:
+        "approval is none in the settings of the default branch: this check never reports an approval for this repository, whatever the conditions say",
+    });
+  }
 
   const code = (n: ConditionNumber) => conditions[n - 1]!.code;
   const pullRequest = pull;
@@ -1826,7 +1885,7 @@ export async function checkApproval(
     mode,
     spec: state?.id ?? null,
     path: specPath,
-    approved: conditions.every((c) => c.ok),
+    approved: !approvalDisabled && conditions.every((c) => c.ok),
     approve_reported:
       conditions[0]!.ok &&
       (code(5) === "approval-not-verifiable" ||

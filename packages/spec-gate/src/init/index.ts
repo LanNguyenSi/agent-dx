@@ -3,17 +3,21 @@
  * ships into the directories a coding agent reads, for Claude Code, Codex
  * and opencode. The write rules are in `install.ts`, the file plan in
  * `plan.ts`; the paths and the update path are described in `docs/init.md`.
+ * The command around it, with the optional read of the host that proposes a
+ * level for `review_enforcement`, is `verb.ts`.
  */
 import { loadAssets } from "./assets.js";
 import { InitError, type InitCode } from "./errors.js";
 import {
   installFiles,
+  resolveRoot,
   type InstallHooks,
   type TargetResult,
   type TargetStatus,
 } from "./install.js";
 import { loadLedger } from "./ledger.js";
 import { ALL_HARNESSES, planFiles, type Harness } from "./plan.js";
+import type { InitProposal } from "./proposal.js";
 
 export { InitError, type InitCode } from "./errors.js";
 export {
@@ -41,6 +45,7 @@ export {
   type LedgerFiles,
 } from "./ledger.js";
 export { tomlString } from "./toml.js";
+export { proposalFor, type InitProposal } from "./proposal.js";
 export type { Harness, PlannedFile } from "./plan.js";
 export type { TargetResult, TargetStatus } from "./install.js";
 
@@ -73,6 +78,12 @@ export interface InitReport {
   targets: TargetResult[];
   /** Present only when the ledger could not be used and a file differed. */
   warnings?: string[];
+  /**
+   * Present only when the command was given `--github-repo` and `--branch`:
+   * the level proposed for `review_enforcement`, from what the host says
+   * about that branch. `runInit` itself never sets it; the verb adds it.
+   */
+  proposal?: InitProposal;
 }
 
 export type InitOutcome =
@@ -112,6 +123,32 @@ function workingDirectory(): string {
       "target_not_found",
       "the working directory does not exist",
     );
+  }
+}
+
+/**
+ * What `runInit` refuses about the harness list and the target directory,
+ * found without reading an asset or writing a file: for a caller that must
+ * not act (ask a host, say) before these two hold.
+ */
+export function checkInitInputs(
+  options: Pick<InitOptions, "harness" | "targetDir"> = {},
+): { ok: true } | { ok: false; code: InitCode; message: string } {
+  try {
+    parseHarnesses(options.harness ?? "claude");
+    if (options.targetDir === "") {
+      throw new InitError(
+        "empty_target_dir",
+        "--target-dir needs a directory name",
+      );
+    }
+    resolveRoot(options.targetDir ?? workingDirectory());
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof InitError) {
+      return { ok: false, code: err.code, message: err.message };
+    }
+    throw err;
   }
 }
 

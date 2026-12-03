@@ -86,6 +86,15 @@ export interface ClosureReport {
   spec_commit: string;
   /** Only with `--github-repo`, after `spec_commit`: the host the CI runs were checked with; `api_url` is the `--api-url` value, `null` when the adapter's default root was used. */
   host?: { repo: string; api_url: string | null };
+  /**
+   * Only when `.spec-gate/config.yaml` at the `--default-ref` commit does not
+   * leave the approval at `required`, before `ok`: `none` when it switches
+   * the approval off (the spec this check closes is not approved),
+   * `unreadable` when the file cannot be read or does not parse. It never
+   * changes a row, `ok` or the exit code: the closing check is not gated on
+   * an approval.
+   */
+  approval?: "none" | "unreadable";
   /** No row is `failed` or `unproven`. */
   ok: boolean;
   rows: ClosureRow[];
@@ -114,3 +123,21 @@ export interface ClosureRequest {
 export type ClosureResult =
   | { ok: true; report: ClosureReport }
   | { ok: false; code: string; message: string };
+
+/** What `closure` writes to stderr, after its prefix, when the report says `approval: "none"`. */
+export const CLOSURE_NOT_APPROVED_LINE = "not approved (approval: none)";
+
+/** What `closure` writes to stderr, after its prefix, when the report says `approval: "unreadable"`. */
+export const CLOSURE_APPROVAL_UNREADABLE_LINE =
+  "approval level not readable (.spec-gate/config.yaml at the default ref cannot be read or does not parse)";
+
+/**
+ * The one line a report's `approval` field puts on stderr beside the report
+ * line, or `null` for a report without the field. The text is fixed: it
+ * holds nothing of the repository.
+ */
+export function closureNotice(report: ClosureReport): string | null {
+  if (report.approval === "none") return CLOSURE_NOT_APPROVED_LINE;
+  if (report.approval === "unreadable") return CLOSURE_APPROVAL_UNREADABLE_LINE;
+  return null;
+}

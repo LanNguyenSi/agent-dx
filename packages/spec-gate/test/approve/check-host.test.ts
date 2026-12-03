@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  CONFIG,
   build,
   check,
   cond,
@@ -251,6 +252,69 @@ describe(
         target_ref: "refs/heads/main",
       });
       expect(report.approved).toBe(true);
+    });
+  },
+);
+
+describe(
+  "condition 6 under review_enforcement: report",
+  { timeout: 60_000 },
+  () => {
+    /** As `S`, with `review_enforcement: report` in the settings of the default branch. */
+    let R: Scenario;
+
+    beforeAll(async () => {
+      R = keep(
+        await build({ config: `${CONFIG}review_enforcement: report\n` }),
+      );
+    }, 60_000);
+
+    it("unknown for both paths: the condition holds, the spec is approved and the gap names condition 6", async () => {
+      const report = await check(R, { enforcement: "unknown" });
+      expect(cond(report, 6)).toMatchObject({ ok: true, code: "ok" });
+      expect(cond(report, 6).message).toContain("could not be verified");
+      expect(cond(report, 6).message).toContain(
+        "a merge without a review may be possible",
+      );
+      expect(report.approved).toBe(true);
+      expect(report.approve_reported).toBe(false);
+      expect(report.gaps.map((gap) => gap.code)).toEqual([
+        "review-enforcement-unverified",
+      ]);
+      expect(report.gaps[0]!.message).toContain("condition 6");
+    });
+
+    it("not-enforced for both paths: approval-not-enforced, as under require", async () => {
+      const report = await check(R, { enforcement: "not-enforced" });
+      expect(cond(report, 6)).toMatchObject({
+        ok: false,
+        code: "approval-not-enforced",
+      });
+      expect(report.approved).toBe(false);
+      expect(report.gaps).toEqual([]);
+    });
+
+    it("one path unknown and one not-enforced: approval-not-enforced", async () => {
+      const report = await check(R, {
+        enforcement: { "specs/": "unknown", ".spec-gate/": "not-enforced" },
+      });
+      expect(cond(report, 6).code).toBe("approval-not-enforced");
+      expect(report.approved).toBe(false);
+      expect(report.gaps).toEqual([]);
+    });
+
+    it("the host throws: host-failed, as under require", async () => {
+      const report = await check(R, { enforcement: boom });
+      expect(cond(report, 6)).toMatchObject({ ok: false, code: "host-failed" });
+      expect(report.approved).toBe(false);
+      expect(report.gaps).toEqual([]);
+    });
+
+    it("the same host answers under the default level: unknown fails", async () => {
+      const report = await check(S, { enforcement: "unknown" });
+      expect(cond(report, 6).code).toBe("approval-not-enforced");
+      expect(report.approved).toBe(false);
+      expect(report.gaps).toEqual([]);
     });
   },
 );

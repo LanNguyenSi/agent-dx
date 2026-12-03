@@ -4,7 +4,7 @@ import { Command, CommanderError, Option } from "commander";
 import { intakeFile } from "./adapters/file.js";
 import { runApproveCheck } from "./approve/index.js";
 import { maskOptionValues } from "./cli-output.js";
-import { runClosure } from "./closure/index.js";
+import { closureNotice, runClosure } from "./closure/index.js";
 import { runDrift } from "./drift/index.js";
 import {
   DigestError,
@@ -12,7 +12,7 @@ import {
   describeDigestError,
 } from "./canonical/index.js";
 import { IntakeError } from "./intake/index.js";
-import { runInit } from "./init/index.js";
+import { runInitCommand } from "./init/verb.js";
 import { ACKS_FILE, lintSpecDir, writeAck } from "./lint/index.js";
 import { repoCheck } from "./repo/index.js";
 import {
@@ -791,6 +791,12 @@ program
         return;
       }
       process.stdout.write(reportLine(result.report));
+      // The closing check is not gated on an approval; a repository that
+      // switched the approval off is told so beside the report.
+      const notice = closureNotice(result.report);
+      if (notice !== null) {
+        process.stderr.write(`spec-gate: closure: ${notice}\n`);
+      }
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );
@@ -858,7 +864,9 @@ program
 // `init` exits 0 when every file is written or already as it should be, 1 when
 // a file differs and --force was not given, and 2 for a usage error or a
 // refusal (a link, a path outside the target, an unknown harness), with
-// nothing written in the cases that are known before the first write.
+// nothing written in the cases that are known before the first write. With
+// --github-repo and --branch it asks the host first and adds a proposal to
+// the report; a host that cannot be asked is such a refusal too.
 program
   .command("init")
   .description(
@@ -879,27 +887,50 @@ program
     "the existing directory the files are installed under (default: the working directory)",
   )
   .option("--force", "replace a file whose content differs")
+  .option(
+    "--github-repo <owner/name>",
+    "with --branch: ask this GitHub repository whether a review is enforced on the branch and add a proposal for " +
+      "review_enforcement to the report; the token is read from the environment variable GITHUB_TOKEN only. " +
+      "Nothing is written to .spec-gate/config.yaml",
+  )
+  .option(
+    "--branch <name>",
+    "with --github-repo: the branch whose review enforcement is asked for, usually the default branch",
+  )
+  .option(
+    "--api-url <url>",
+    "with --github-repo: the API root of the host (default: https://api.github.com); https, or http for a loopback host",
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
   .action(
-    (options: { harness: string; targetDir?: string; force?: boolean }) => {
-      const result = runInit({
-        harness: options.harness,
-        ...(options.targetDir !== undefined
-          ? { targetDir: options.targetDir }
-          : {}),
-        ...(options.force === true ? { force: true } : {}),
-      });
-      if (!result.ok) {
-        process.stderr.write(
-          `spec-gate: init: ${result.code}: ${result.message}\n`,
-        );
-        process.exitCode = 2;
-        return;
-      }
-      process.stdout.write(reportLine(result.report));
-      process.exitCode = result.report.ok ? 0 : 1;
+    async (options: {
+      harness: string;
+      targetDir?: string;
+      force?: boolean;
+      githubRepo?: string;
+      branch?: string;
+      apiUrl?: string;
+    }) => {
+      const run = await runInitCommand(
+        {
+          harness: options.harness,
+          ...(options.targetDir !== undefined
+            ? { targetDir: options.targetDir }
+            : {}),
+          ...(options.force === true ? { force: true } : {}),
+          ...(options.githubRepo !== undefined
+            ? { githubRepo: options.githubRepo }
+            : {}),
+          ...(options.branch !== undefined ? { branch: options.branch } : {}),
+          ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
+        },
+        process.env,
+      );
+      if (run.stdout !== "") process.stdout.write(run.stdout);
+      if (run.stderr !== "") process.stderr.write(run.stderr);
+      process.exitCode = run.exitCode;
     },
   );
 

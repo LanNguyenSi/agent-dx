@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { REVIEW_PATHS, type ReviewPath } from "../../src/host/index.js";
+import {
+  readBranchReviewEnforcement,
+  REVIEW_PATHS,
+  type GitHubBranchOptions,
+  type ReviewPath,
+} from "../../src/host/index.js";
 import { conjunctIds } from "./conjunct-mutants.js";
 import {
   BASE,
@@ -13,8 +18,10 @@ import {
   pullJson,
   pullRequestRule,
   type Reply,
+  REPOSITORY,
   RULES_PATH,
   Stub,
+  TOKEN,
 } from "./stub.js";
 
 let stub: Stub;
@@ -85,6 +92,22 @@ const PROTECTION: Record<string, Reply> = {
   "404": { status: 404, json: { message: "Branch not protected" } },
   "404 not found": { status: 404, json: MISSING },
 };
+
+/**
+ * The branch-level read for `main` of the stub's repository, with `over`
+ * in place of single options; a refusal at once is a rejection here.
+ */
+function readBranch(over: Partial<GitHubBranchOptions> = {}) {
+  return Promise.resolve().then(() =>
+    readBranchReviewEnforcement({
+      repository: REPOSITORY,
+      branch: "main",
+      token: TOKEN,
+      apiUrl: stub.url,
+      ...over,
+    }),
+  );
+}
 
 async function enforcement(
   rules: Reply,
@@ -402,6 +425,11 @@ const settings = (reviews: unknown): Reply => ({
 const COUNT = "a pull request rule has no review count";
 
 interface EnforcementRow {
+  /**
+   * True for a row of `readBranchReviewEnforcement`: `branch` is asked
+   * about directly, and no pull request is set up or read.
+   */
+  reader?: true;
   /** The target branch of the pull request; main when left out. */
   branch?: string;
   /** The rules of that branch: a list, or the status the host answers with. */
@@ -936,6 +964,41 @@ const CONJUNCTS: {
     conjunct: "the statuses a caller maps reach the request of a page",
     row: { rules: 404, protection: PROTECTED, expect: "enforced" },
   },
+  {
+    id: "C-ENF-16",
+    function: "readEnforcement",
+    conjunct:
+      "the branch the pull request targets is the one whose enforcement is read",
+    row: {
+      branch: "release",
+      rules: [],
+      protection: UNPROTECTED,
+      expect: "not-enforced",
+    },
+  },
+  {
+    id: "C-BRE-01",
+    function: "readBranchReviewEnforcement",
+    conjunct: "a branch that is no branch name is refused before a request",
+    row: {
+      reader: true,
+      branch: "no branch",
+      rules: [REQUIRING],
+      expect: { refused: "github: branch must be the name of a branch" },
+      rulesAsked: 0,
+    },
+  },
+  {
+    id: "C-BRE-02",
+    function: "readBranchReviewEnforcement",
+    conjunct: "the branch that was named is the one whose enforcement is read",
+    row: {
+      reader: true,
+      branch: "release",
+      rules: [REQUIRING],
+      expect: "enforced",
+    },
+  },
 ];
 
 describe("CONJUNCTS: the review enforcement", () => {
@@ -951,11 +1014,16 @@ describe("CONJUNCTS: the review enforcement", () => {
     const branch = row.branch ?? "main";
     const rulesPath = `${P}/rules/branches/${branch}`;
     const protectionPath = `${P}/branches/${branch}/protection`;
-    stub.on(PULL_PATH, {
-      json: pullJson({
-        base: { ref: branch, sha: BASE, repo: { full_name: "acme/widgets" } },
-      }),
-    });
+    if (row.reader === true) {
+      // No pull request: the read must not need one.
+      stub.reset();
+    } else {
+      stub.on(PULL_PATH, {
+        json: pullJson({
+          base: { ref: branch, sha: BASE, repo: { full_name: "acme/widgets" } },
+        }),
+      });
+    }
     stub.on(
       rulesPath,
       typeof row.rules === "number"
@@ -965,7 +1033,10 @@ describe("CONJUNCTS: the review enforcement", () => {
     if (row.protection !== undefined) stub.on(protectionPath, row.protection);
     const host = hostAt(stub);
     for (const path of row.paths ?? ["specs/"]) {
-      const call = host.reviewEnforcement(path as ReviewPath);
+      const call =
+        row.reader === true
+          ? readBranch({ branch })
+          : host.reviewEnforcement(path as ReviewPath);
       if (typeof row.expect === "string") {
         expect(await giving(call)).toBe(row.expect);
       } else if ("refused" in row.expect) {
@@ -980,5 +1051,174 @@ describe("CONJUNCTS: the review enforcement", () => {
     if (row.rulesAsked !== undefined) {
       expect(stub.hitsOf(rulesPath)).toHaveLength(row.rulesAsked);
     }
+    if (row.reader === true) expect(stub.hitsOf(PULL_PATH)).toEqual([]);
+  });
+});
+
+describe("readBranchReviewEnforcement: the enforcement of a branch, without a pull request", () => {
+  beforeEach(() => {
+    stub.reset();
+  });
+
+  const asked = (): string[] => stub.hits.map((hit) => hit.path);
+
+  it.each([
+    ["one approval", "403", "enforced", [RULES_PATH]],
+    ["no rule", "one approval", "enforced", [RULES_PATH, PROTECTION_PATH]],
+    ["403", "six approvals", "enforced", [RULES_PATH, PROTECTION_PATH]],
+    [
+      "no rule",
+      "no review settings",
+      "not-enforced",
+      [RULES_PATH, PROTECTION_PATH],
+    ],
+    [
+      "other rules only",
+      "no approvals",
+      "not-enforced",
+      [RULES_PATH, PROTECTION_PATH],
+    ],
+    ["403", "404", "unknown", [RULES_PATH, PROTECTION_PATH]],
+    ["404", "403", "unknown", [RULES_PATH, PROTECTION_PATH]],
+    ["no rule", "404", "unknown", [RULES_PATH, PROTECTION_PATH]],
+    ["403", "no review settings", "unknown", [RULES_PATH, PROTECTION_PATH]],
+  ])(
+    "rulesets %s, protection %s: %s, from these requests and no other",
+    async (rules, protection, expected, requests) => {
+      stub.on(RULES_PATH, RULES[rules]!);
+      stub.on(PROTECTION_PATH, PROTECTION[protection]!);
+      expect(await giving(readBranch())).toBe(expected);
+      expect(asked()).toEqual(requests);
+      expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
+    },
+  );
+
+  it("answers as reviewEnforcement does for a pull request into the same branch", async () => {
+    for (const [rules, protection] of [
+      ["one approval", "403"],
+      ["no rule", "no review settings"],
+      ["403", "404"],
+      ["a pull request rule without approvals", "one approval"],
+    ] as const) {
+      stub.reset();
+      stub.on(PULL_PATH, { json: pullJson() });
+      stub.on(RULES_PATH, RULES[rules]!);
+      stub.on(PROTECTION_PATH, PROTECTION[protection]!);
+      const viaPull = await giving(hostAt(stub).reviewEnforcement("specs/"));
+      expect(await giving(readBranch()), `${rules}, ${protection}`).toBe(
+        viaPull,
+      );
+    }
+  });
+
+  it("asks about the branch that was named, a name with a slash included", async () => {
+    const branch = "release/1.x";
+    stub.on(`${P}/rules/branches/${branch}`, { json: [] });
+    stub.on(`${P}/branches/${branch}/protection`, PROTECTION["one approval"]!);
+    expect(await giving(readBranch({ branch }))).toBe("enforced");
+    expect(asked()).toEqual([
+      `${P}/rules/branches/${branch}`,
+      `${P}/branches/${branch}/protection`,
+    ]);
+  });
+
+  it("sends the token as the adapter does, and to the API root it was given", async () => {
+    stub.on(RULES_PATH, RULES["one approval"]!);
+    await giving(readBranch());
+    expect(stub.hits).toHaveLength(1);
+    expect(stub.hits[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("a rule the adapter cannot read as a rule is an error, not a state", async () => {
+    stub.on(RULES_PATH, RULES["a pull request rule without parameters"]!);
+    stub.on(PROTECTION_PATH, PROTECTION["no review settings"]!);
+    expect(await giving(readBranch())).toBe("not-enforced");
+    stub.reset();
+    stub.on(RULES_PATH, { json: [{ type: "pull_request", parameters: {} }] });
+    expect((await failing(readBranch())).message).toBe(
+      `github: GET ${RULES_PATH} answered 200 (${COUNT})`,
+    );
+  });
+
+  it.each([[500], [401], [429]])(
+    "rules that answer %i are an error, not unknown",
+    async (status) => {
+      stub.on(RULES_PATH, { status, json: { message: "no" } });
+      stub.on(PROTECTION_PATH, PROTECTION["one approval"]!);
+      expect((await failing(readBranch())).message).toContain(
+        `github: GET ${RULES_PATH} answered ${status}`,
+      );
+    },
+  );
+
+  it.each([
+    ["an empty name", ""],
+    ["a name with a space", "no branch"],
+    ["a name that climbs", "../main"],
+    ["a part that starts with a dot", "release/.hidden"],
+    ["an empty part", "release//x"],
+    ["a name with a query", "main?per_page=1"],
+    ["a number", 7],
+    ["nothing", undefined],
+    ["null", null],
+  ])(
+    "a branch that is no branch name (%s) is refused before a request",
+    async (_what, branch) => {
+      stub.on(RULES_PATH, RULES["one approval"]!);
+      await expect(
+        readBranch({ branch } as Partial<GitHubBranchOptions>),
+      ).rejects.toThrow("github: branch must be the name of a branch");
+      expect(stub.hits).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "a repository that is no <owner>/<name>",
+      { repository: "acme" },
+      "github: repository must be <owner>/<name>",
+    ],
+    [
+      "a token with a space",
+      { token: "a b" },
+      "github: token must be printable ASCII without a space",
+    ],
+    [
+      "an API root that is no URL",
+      { apiUrl: 7 },
+      "github: apiUrl must be a URL",
+    ],
+  ])(
+    "the other options are checked as by the adapter (%s), before a request",
+    async (_what, over, message) => {
+      stub.on(RULES_PATH, RULES["one approval"]!);
+      await expect(
+        readBranch(over as Partial<GitHubBranchOptions>),
+      ).rejects.toThrow(message);
+      expect(stub.hits).toEqual([]);
+    },
+  );
+
+  it.each([[null], [undefined], [7], ["acme/widgets"]])(
+    "options that are no object (%j) are refused before a request",
+    async (options) => {
+      await expect(
+        Promise.resolve().then(() =>
+          readBranchReviewEnforcement(options as never),
+        ),
+      ).rejects.toThrow("github: repository must be <owner>/<name>");
+      expect(stub.hits).toEqual([]);
+    },
+  );
+
+  it("refuses at once, not with a promise: nothing is sent while the caller still holds bad options", () => {
+    expect(() =>
+      readBranchReviewEnforcement({
+        repository: REPOSITORY,
+        branch: "a b",
+        token: TOKEN,
+        apiUrl: stub.url,
+      }),
+    ).toThrow("github: branch must be the name of a branch");
   });
 });

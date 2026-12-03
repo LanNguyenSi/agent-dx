@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  APPROVAL_DISABLED_GAP,
   APPROVE_FORMAT,
   APPROVER_PROBLEMS,
   COMMANDS_GAP,
@@ -10,6 +11,7 @@ import {
   FAILURE_CODES,
   COLDREAD_NOT_INDEPENDENT_GAP,
   COLDREAD_NOT_RESOLVED_GAP,
+  REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
   MAX_LISTED_FINDINGS,
   MAX_MERGED_COMMITS,
   MERGED_SUMMARIES,
@@ -127,6 +129,89 @@ describe("docs/approve.md", () => {
     ]) {
       expect(doc, word).toContain(`\`${word}\``);
     }
+  });
+
+  it("describes review_enforcement: both levels, the gap, where it is read and what it never changes", () => {
+    expect(doc).toContain(`\`${REVIEW_ENFORCEMENT_UNVERIFIED_GAP}\``);
+    const six = section(6).replace(/\s+/g, " ");
+    for (const phrase of [
+      "`review_enforcement`",
+      "| `require` (the default, also when the key is absent) | holds | `approval-not-enforced` | `approval-not-enforced` | `host-failed` |",
+      "| `report` | holds | `approval-not-enforced` | holds, with the gap `review-enforcement-unverified` | `host-failed` |",
+      "a merge without a review may be possible",
+      "fails under `report` as under `require`, also beside an `unknown` path",
+      "The key is read at the tip of the default branch only",
+      "condition 7 fails (`spec-changes-config`)",
+      "condition 6 is then judged as `require`",
+      "no value of it lets the author or an agent identity count as an approver",
+    ]) {
+      expect(six, phrase).toContain(phrase);
+    }
+    const report = doc
+      .slice(doc.indexOf("\n## Report\n"), doc.indexOf("\n### Commands\n"))
+      .replace(/\s+/g, " ");
+    expect(report).toContain(
+      "(`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`, `review-enforcement-unverified`)",
+    );
+    const gaps = doc
+      .slice(doc.indexOf("\n## Known gaps\n"))
+      .replace(/\s+/g, " ");
+    expect(gaps).toContain(
+      "- `review-enforcement-unverified` (in `gaps` when the settings of the default branch say `review_enforcement: report`",
+    );
+    const permissions = doc
+      .slice(
+        doc.indexOf("\n### Token and permissions\n"),
+        doc.indexOf("\n## Known gaps\n"),
+      )
+      .replace(/\s+/g, " ");
+    expect(permissions).toContain(
+      "`review_enforcement: report` in `.spec-gate/config.yaml` on the default branch lets condition 6 hold for a path that reads as `unknown`",
+    );
+    expect(permissions).toContain("it gives the token no permission");
+  });
+
+  it("describes approval: both levels, the gap, the exit code, where it is read and what the other verbs print", () => {
+    expect(doc).toContain(`\`${APPROVAL_DISABLED_GAP}\``);
+    const from = doc.indexOf("\n### Approval switched off\n");
+    expect(from).toBeGreaterThan(doc.indexOf("\n## Result\n"));
+    const level = doc
+      .slice(from, doc.indexOf("\n## Conditions\n"))
+      .replace(/\s+/g, " ");
+    for (const phrase of [
+      "takes `approval: required | none`",
+      "`required` is the default, also when the key is absent",
+      "The eight conditions are evaluated and listed exactly as with `required`",
+      "`approved` is `false` whatever they say",
+      "`gaps` ends with `approval-disabled`",
+      "the CLI verb exits 1",
+      "`approve_reported` keeps its meaning",
+      "The key can only take an approval away",
+      "The key is read at the tip of the default branch only, in both modes",
+      "fails condition 7 (`spec-changes-config`)",
+      "a value that does not parse is not read as a level",
+      "say `not approved (approval: none)` in their output",
+    ]) {
+      expect(level, phrase).toContain(phrase);
+    }
+    const report = doc
+      .slice(doc.indexOf("\n## Report\n"), doc.indexOf("\n### Commands\n"))
+      .replace(/\s+/g, " ");
+    expect(report).toContain(
+      "| `approved` | true only when every condition holds and the settings of the default branch do not say `approval: none`",
+    );
+    expect(report).toContain(
+      "in that order; after them `approval-disabled` when the settings of the default branch say `approval: none`",
+    );
+    expect(doc).toContain(
+      "`gaps` does (`approval-disabled`) when the approval is switched off |",
+    );
+    const gaps = doc
+      .slice(doc.indexOf("\n## Known gaps\n"))
+      .replace(/\s+/g, " ");
+    expect(gaps).toContain(
+      "- `approval-disabled` (in `gaps` when the settings of the default branch say `approval: none`)",
+    );
   });
 
   it("states the boundary and the gaps", () => {

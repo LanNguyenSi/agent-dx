@@ -9,7 +9,9 @@ the approver is allowed and is not the author or an agent, the digest of the spe
 did not change after the review, the spec is `proposed` with a clean final lint,
 the host enforces a review, and nothing under `.spec-gate/` changed. It exits 0
 only when all eight hold; exit 1 means "not approved", exit 2 means it could not
-run. `--merged` asks the same question after the merge, from the tip of the
+run. A repository whose settings say `approval: none` is never reported as
+approved: the conditions are evaluated all the same, and the exit code is 1.
+`--merged` asks the same question after the merge, from the tip of the
 default branch. The decision flow is drawn in [diagrams.md](diagrams.md), and
 [example.md](example.md) shows where the check sits in the chain (the check
 itself needs a pull request on GitHub, so the example does not run it).
@@ -65,8 +67,9 @@ compares it with the base commit the host reports. The final lint is given
 `repo` and `defaultRef` only, never `base`. What the pull request changes is
 measured from one commit, the measuring base (see "The measuring base"),
 whether `base` is given or not. The settings
-(`approvers`, `agent_identities`) are always read at the commit `defaultRef`
-names, the tip of the default branch, whether `base` is given or not. The head
+(`approvers`, `agent_identities`, `review_enforcement`, `approval`) are always read at
+the commit `defaultRef` names, the tip of the default branch, whether `base`
+is given or not. The head
 is `HEAD` of `repo`: the checkout must be at the head commit of the pull
 request, not at a merge of it with the target branch.
 
@@ -90,9 +93,39 @@ A report is not an approval either: it says `approved: true` or
 `approved: false`. The CLI verb keeps the three apart by its exit code (see
 "CLI").
 
+### Approval switched off
+
+`.spec-gate/config.yaml` on the default branch takes `approval: required |
+none`. `required` is the default, also when the key is absent, and the check
+this page describes.
+
+With `approval: none` the repository says that its specs need no approval,
+and the check reports none. The eight conditions are evaluated and listed
+exactly as with `required`, `approved` is `false` whatever they say, `gaps`
+ends with `approval-disabled`, and the CLI verb exits 1. `approve_reported`
+keeps its meaning. The key can only take an approval away: no value of it
+makes the check say `approved: true` for a pull request it would not approve
+under `required`.
+
+The key is read at the tip of the default branch only, in both modes, like
+the other settings. A spec pull request that writes it, in either direction,
+fails condition 7 (`spec-changes-config`). While the pull request is open it
+is judged by the level of the default branch. After its merge the tip holds
+the change the pull request made, so the gap then follows the merged level;
+conditions 2 (`config-in-merge`) and 7 fail and the spec is not approved. A
+value outside the list makes the settings invalid:
+conditions 2 and 5 are `config-invalid`, nothing is approved, and the report
+carries no `approval-disabled`, because a value that does not parse is not
+read as a level.
+
+`spec-gate export --format ow` and `spec-gate closure` are not gated on this
+check. They read the same key at their `--default-ref` commit and say `not
+approved (approval: none)` in their output (see [commands.md](commands.md)).
+
 ## Conditions
 
-`approved` is true only when all eight conditions hold. The report has one
+`approved` is true only when all eight conditions hold and the approval is not
+switched off (see "Approval switched off"). The report has one
 entry per condition, in this order, each with `ok`, a `code` (`ok` when it
 holds) and a `message`. The table and the sections below describe the open
 mode; "After the merge" says what each condition asks for a merged pull
@@ -105,7 +138,7 @@ request, and each list of codes names the codes of both modes.
 | 3 | `digest-unchanged` | the digest of the spec at the head equals the digest at the commit of every approving review considered |
 | 4 | `proposed-and-clean` | the spec is `proposed` at the head, the spec directory of the work tree is the one the head holds, and the final lint has no error |
 | 5 | `agent-identities-separate` | `agent_identities` is not empty and shares no account with `approvers` |
-| 6 | `review-enforced` | the host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/` |
+| 6 | `review-enforced` | the host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/` |
 | 7 | `config-untouched` | no file under `.spec-gate/` differs between the merge base of the head with the default branch and the head |
 | 8 | `repo-check-clean` | the repository check has no finding between the merge base of the head with the default branch and the head: no protected spec disappears, changes its id, goes back to `draft` or loses its log |
 
@@ -334,12 +367,55 @@ Codes: `config-invalid`, `approval-not-verifiable`.
 ### 6. The host enforces the review
 
 The adapter reports, for `specs/` and for `.spec-gate/`, one of `enforced`,
-`not-enforced` and `unknown`. Both must be `enforced`; `unknown` counts as
-not enforced: `approval-not-enforced`. The detail of the failure names, for
+`not-enforced` and `unknown`. What the condition makes of the answers depends
+on `review_enforcement` in `.spec-gate/config.yaml` at the tip of the default
+branch (see [formats.md](formats.md), "config.yaml"):
+
+| `review_enforcement` | Both `enforced` | A path `not-enforced` | A path `unknown`, none `not-enforced` | The host fails to answer |
+|---|---|---|---|---|
+| `require` (the default, also when the key is absent) | holds | `approval-not-enforced` | `approval-not-enforced` | `host-failed` |
+| `report` | holds | `approval-not-enforced` | holds, with the gap `review-enforcement-unverified` | `host-failed` |
+
+With `require` both paths must be `enforced`; `unknown` counts as not
+enforced: `approval-not-enforced`. The detail of the failure names, for
 each path that is not `enforced`, why: for `unknown` that the host could not
 read whether a review is enforced, with a pointer to "Token and permissions"
 below; for `not-enforced` that the host reports no required review. The
 check fails closed in both cases.
+
+`report` is for a repository where nobody can read whether the review is
+enforced, for example a branch protected by a classic protection that the
+token of the job may not read. The host answers `unknown` in a second case
+that looks the same from outside: a branch with no ruleset and no classic
+protection at all (the rules list is empty and the protection answers 404,
+also for a token that may read everything). Such a branch holds under
+`report` too, although nothing enforces a review there; `not-enforced` is
+only what a readable classic protection without a required review yields. A
+ruleset that requires an approving review is readable with any token that
+can read the repository, so enforcing the review through a ruleset keeps
+`require` working. `report` changes one cell of the table and nothing
+else: a path the host answers `unknown` for no longer fails the condition.
+The condition then holds, its message says that the review enforcement could
+not be verified and that a merge without a review may be possible, and the
+report carries the gap `review-enforcement-unverified` (see "Report"), which
+names condition 6 and the paths. A report with that gap can say
+`approved: true`: an allowed approver approved the commit, and whether the
+host would have stopped a merge without that review was not verified. A path
+the host could read and reports as `not-enforced` fails under `report` as
+under `require`, also beside an `unknown` path (the detail then says that
+the path with no required review fails the condition, not the unread one),
+and so does a host that does not answer. No other condition reads the key, and no value of it lets the
+author or an agent identity count as an approver.
+
+The key is read at the tip of the default branch only. A spec pull request
+that writes it, in either direction, changes a file under `.spec-gate/`:
+condition 7 fails (`spec-changes-config`), and while the pull request is
+open the level it wrote is not used. After its merge the tip holds that
+level, so condition 6 and the gap then follow it; conditions 2
+(`config-in-merge`) and 7 fail and the spec is not approved. Settings that
+do not parse there, a value other than
+`require` and `report` included, fail conditions 2 and 5 (`config-invalid`),
+and condition 6 is then judged as `require`.
 
 The adapter also reports the last change under `.spec-gate/` on the default
 branch and who approved it, and the report always lists it
@@ -438,7 +514,7 @@ all of them:
 | 3 | The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch. |
 | 4 | The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error. |
 | 5 | `agent_identities` is not empty and shares no account with `approvers`. |
-| 6 | The host enforces a review for `specs/` and for `.spec-gate/`, and reports the last change under `.spec-gate/`. |
+| 6 | The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`. |
 | 7 | No path under `.spec-gate/` differs over a range of the merge. |
 | 8 | The repository check has no finding over a range of the merge. |
 
@@ -1020,7 +1096,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `mode` | `open`, or `merged` for the check after the merge |
 | `spec` | the frontmatter `id` at the commit that was judged (the head; after the merge the tip of the default branch), or `null` |
 | `path` | the spec directory in the repository, `specs/<name>` |
-| `approved` | true only when every condition holds |
+| `approved` | true only when every condition holds and the settings of the default branch do not say `approval: none`; with `none` always `false` (see "Approval switched off") |
 | `approve_reported` | true when an approving review stands on the head (condition 1 holds) and condition 5 is `approval-not-verifiable` or condition 6 is `approval-not-enforced`: an approve was seen, an approval is not claimed. Never true together with `approved` |
 | `head` | `HEAD` of the checkout: in the open mode the commit that was judged. After the merge that commit is `default_commit`, and condition 4 holds only when `head` equals it |
 | `reference` | the base commit that is compared with the base the host reports: `base` when given, else `default_commit`. No condition measures from it; conditions 4, 7 and 8 measure from the one merge base of `head` and `default_commit` |
@@ -1032,7 +1108,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approvals` | every approval that stands, on the head or not: `login`, `commit`, `at_head`, `problem` (`null` for an approver that counts). After the merge the head is the head commit the host reports for the pull request. `problem` is about the account: an approval that does not count for the time it was given (see "When the approval was given") is listed with the `problem` of its account, and conditions 1, 2 and 3 say that it does not count |
 | `last_config_commit` | `commit` and `approver` of the last change under `.spec-gate/`; `null` is unknown |
 | `commands` | the commands the spec at the commit that was judged refers to, each with `name` and `argv`, sorted by name; `null` when they cannot be read (see "Commands") |
-| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`) |
+| `gaps` | the checks the approval does not make, each with a `code` and a `message`; a gap never changes `approved`. Empty unless a gap below applies (`cold-read-not-independent`, `cold-read-not-resolved`, `commands-not-resolved`, `review-enforcement-unverified`), in that order; after them `approval-disabled` when the settings of the default branch say `approval: none`: there the level makes `approved` false, and the entry says so |
 | `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 ### Commands
@@ -1097,7 +1173,7 @@ merge").
 | Code | Meaning |
 |---|---|
 | 0 | a report whose `approved` is `true` |
-| 1 | a report whose `approved` is not `true`; the conditions in the JSON line say why |
+| 1 | a report whose `approved` is not `true`; the conditions in the JSON line say why, and `gaps` does (`approval-disabled`) when the approval is switched off |
 | 2 | no report: a usage error, a refusal of the check, an option the adapter refuses, a missing token or an exception. stderr says which, stdout is empty |
 
 Only exit 0 means approved. A job that reads "the command ran" as a pass is
@@ -1189,6 +1265,11 @@ It can say: an identity on the approver list, other than the pull request
 author and other than every configured agent identity, approved exactly this
 commit, on a host that enforces that review, for a spec whose normative layer
 is the one at that commit, with settings the pull request did not write.
+With `review_enforcement: report` and the gap `review-enforcement-unverified`
+in the report, the part about the host is not said: the check could not read
+whether the host enforces the review. With `approval: none` it says none of
+this: `approved` is `false`, and the conditions only show what the check
+would have found.
 
 It cannot say that a person approved. The host condition for a real approval
 is outside this package: the agent works under an identity of its own that
@@ -1460,7 +1541,8 @@ token may not see it, and "Troubleshooting the REST API" names 404 as the
 answer to a request that may not see a private resource. So the adapter does
 not tell the two apart: a branch without a classic protection and without a
 ruleset that requires the review is reported as `unknown`, not as
-`not-enforced`. Both fail condition 6.
+`not-enforced`. Both fail condition 6 under `review_enforcement: require`,
+the default; under `report` only `not-enforced` does (see condition 6).
 
 A required code-owner review (`require_code_owner_review` in a ruleset,
 `require_code_owner_reviews` in a classic protection) with a review count of
@@ -1473,6 +1555,12 @@ the review while the adapter reports `enforced`.
 
 Rulesets and branch protections hold for a branch, not for a path, so the
 answer is the same for `specs/` and `.spec-gate/`.
+
+`readBranchReviewEnforcement` in `src/host/github.ts` reads the same two
+sources by the same table for a branch the caller names, without a pull
+request. It is not a method of the adapter and no condition calls it;
+`spec-gate init` uses it for its proposal (see [init.md](init.md)). It sends
+no request the adapter does not send.
 
 ### Last change under `.spec-gate/`
 
@@ -1581,6 +1669,16 @@ A ruleset is readable with every token that can read the repository.
 With a workflow token, enforce the review through a ruleset: classic
 protection alone reads as `unknown` and the check fails closed.
 
+Where that is not possible, `review_enforcement: report` in
+`.spec-gate/config.yaml` on the default branch lets condition 6 hold for a
+path that reads as `unknown` and names the gap
+`review-enforcement-unverified` in the report (see condition 6). It is a
+statement of the repository that the enforcement cannot be read, made by a
+person in a pull request of its own; it gives the token no permission and
+proves nothing about the branch. `spec-gate init --github-repo <owner>/<name>
+--branch <name>` asks the host the same question for a branch and proposes a
+level in its report, without writing the settings (see [init.md](init.md)).
+
 The list of activities stands under the same permission as the commits in
 "Permissions required for fine-grained personal access tokens". A token that
 may not read it gets an error, and after the merge no approval counts then
@@ -1625,6 +1723,19 @@ Named here instead of closed:
 - `commands-not-resolved` (in `gaps` when `commands` is `null`): the commands
   of the spec could not be read at its `commands_ref`, so the report shows
   none. No condition depends on it.
+- `review-enforcement-unverified` (in `gaps` when the settings of the default
+  branch say `review_enforcement: report` and the host could not read whether
+  a review is enforced for a review path): condition 6 holds without the
+  evidence it asks for under `require`. The approval then says that an
+  allowed approver approved the commit, not that the host would have refused
+  a merge without that review. Whoever reads `approved: true` reads `gaps`
+  beside it.
+- `approval-disabled` (in `gaps` when the settings of the default branch say
+  `approval: none`): the repository switched the approval off, so no report
+  says `approved: true` there, whatever the conditions say. Nothing else
+  stops a step that does not ask this check: `export` and `closure` run
+  without an approval and only say `not approved (approval: none)` in their
+  output.
 - Squash merges: what lands on the default branch can differ from the head
   that was approved. The open mode judges the head of the pull request and
   says nothing about what was merged; the check after the merge compares the
