@@ -477,7 +477,7 @@ describe.skipIf(isRoot)("permissions", () => {
     ]);
   });
 
-  it("an unreadable file of another size is conflicted without being read", () => {
+  it("an unreadable file of another size is conflicted, not refused", () => {
     const dir = scratch();
     const file = path.join(dir, ".claude/skills/spec-gate/SKILL.md");
     fs.mkdirSync(path.dirname(file), { recursive: true });

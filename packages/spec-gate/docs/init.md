@@ -16,7 +16,7 @@ spec-gate init -H all --force
 |---|---|
 | `-H, --harness <list>` | `all`, or a comma separated list of `claude`, `codex` and `opencode`; default `claude`. Any other value is a usage error. |
 | `-t, --target-dir <dir>` | the directory the paths below are resolved under; it must exist. Default: the working directory. |
-| `--force` | replace a file whose content differs. |
+| `--force` | replace a file whose content differs (`conflicted` or `outdated`). |
 
 ## What is written
 
@@ -61,13 +61,14 @@ For each file, below the target directory:
 |---|---|---|
 | nothing | the file is written (`written`) | 0 |
 | a regular file with the same bytes | nothing is done (`unchanged`) | 0 |
-| a regular file with other bytes | the file is left as it is (`conflicted`) | 1 |
+| a regular file with other bytes that an earlier release of the package rendered for this path (see [Updating](#updating)) | the file is left as it is (`outdated`, with `from_version`) | 1 |
+| a regular file with other bytes that no release rendered | the file is left as it is (`conflicted`) | 1 |
 | a regular file with other bytes, with `--force` | the file is replaced and keeps its permission bits (`written`) | 0 |
 | a link, anything that is not a regular file, a path that leaves the target, a file or link where a directory belongs, an entry that cannot be read | refusal | 2 |
 
 - The files of a run are decided one by one: a conflicted file does not stop
   the others from being written. The report lists every file with its status,
-  and the run exits 1 when one is `conflicted`.
+  and the run exits 1 when one is `conflicted` or `outdated`.
 - A refusal (exit 2) known from the state of the tree is decided before the
   first file is written: every requested path of every requested harness is
   inspected first, so one bad path on the last harness leaves the first ones
@@ -136,11 +137,15 @@ One JSON line on stdout, `spec-gate-init/1`:
 ```
 
 `gate_version` is the version of the spec-gate that wrote the report, always the
-last field. `status` is the worst of the targets (`conflicted`, then `written`, then
-`unchanged`); `ok` is false exactly when it is `conflicted`. The paths are
-relative to the target directory. Exit 0 when every file is `written` or
-`unchanged`, 1 when one is `conflicted`, 2 on a usage error or refusal, and
-nothing on stdout. A refusal of `init` itself (an unknown harness, a link, a path
+last field. `status` is the worst of the targets (`conflicted`, then `outdated`,
+then `written`, then `unchanged`); `ok` is false exactly when it is `conflicted`
+or `outdated`. A target with the status `outdated` also carries `from_version`,
+the first release in the ledger that rendered exactly its bytes for its path. When the
+ledger cannot be used (see [Updating](#updating)) and a file is `conflicted`, the
+report carries `warnings`, a list of one text, before `gate_version`. The paths
+are relative to the target directory. Exit 0 when every file is `written` or
+`unchanged`, 1 when one is `conflicted` or `outdated`, 2 on a usage error or
+refusal, and nothing on stdout. A refusal of `init` itself (an unknown harness, a link, a path
 outside the target, a failed write) prints one line
 `spec-gate: init: <code>: <message>` on stderr. An error of the command line
 parser (an unknown option, an extra argument, a missing option value) prints its
@@ -152,9 +157,38 @@ it opens a file. When the working directory no longer exists and no
 
 ## Updating
 
-There is no manifest and no ledger. After a new version of the package, run
-`init` again: files the person never edited are `unchanged` or, when the text
-changed, `conflicted`, because `init` cannot tell an older release from a
-local edit. Compare the file with the asset, then run `init --force` (for one
-harness with `-H`) to replace it. A file the person edited and wants to keep is
-left alone by every run without `--force`.
+After a new version of the package, run `init` again. A file whose text the
+new version changed is `outdated` when its bytes are exactly what an earlier
+release rendered for that path, so nobody edited it, and `conflicted` when they
+are not. The two are only reported: nothing is written without `--force`, and
+both exit 1. For `outdated` the target names the release in `from_version`:
+the first release in the ledger that rendered those bytes (a later release,
+up to the next ledger entry, rendered them too, and an install of 0.1.1 is
+named 0.1.0). Run `init --force` (for one harness with `-H`) to
+replace the files; a file the person edited and wants to keep is left alone by
+every run without `--force`, and `conflicted` files are worth a comparison with
+the asset first.
+
+The ledger is `assets/init-ledger.json`, shipped with the package. It holds,
+for each release in which the rendered text of any file changed, the version
+that introduced it and the SHA-256 of the rendered bytes for every harness and
+every path in the table above. A release that changes no rendered file adds no
+entry; the entry of an earlier release stays in force until the next one. Each
+file is looked up on its own, so a tree with one old role file and a current
+skill reports the role file as `outdated` and the skill as `unchanged`.
+
+- A file is hashed only when it differs from the text, is a regular file
+  reached without following a link, and is at most 1 MiB. A larger file, one
+  that cannot be read and any file when there is no ledger is `conflicted`
+  (a file of the same size as the text that cannot be read stays a refusal, as
+  before). With `--force` nothing is hashed: the file is replaced.
+- A ledger that is missing, not a regular file, larger than 1 MiB, not valid
+  JSON or not of the shape described here never stops a run. Every file that
+  differs is then `conflicted`, as it was before the ledger existed, and the
+  report carries one warning in `warnings`. Without a differing file there is
+  no warning.
+- The ledger only tells a release's output from an edit by the bytes, so a file
+  somebody edited into exactly the text of an old release is `outdated`.
+- The last entry is the output of the assets in the package; a test fails when
+  it is not. `npm run init-ledger -- --version <next release>` in
+  `packages/spec-gate` rewrites it, and `CONTRIBUTING.md` has the release step.

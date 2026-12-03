@@ -246,8 +246,9 @@ unless given and must exist: `.claude/skills/spec-gate/SKILL.md` and
 `.claude/agents/spec-gate-<role>.md`, `.agents/skills/spec-gate/SKILL.md` and
 `.codex/agents/spec-gate-<role>.toml`, `.opencode/skills/spec-gate/SKILL.md` and
 `.opencode/agents/spec-gate-<role>.md`. It writes a file only when it is absent,
-leaves a file with other bytes as `conflicted` (exit 1) unless `--force` is
-given (then it replaces it), refuses a link and a path outside the target
+leaves a file with other bytes as `conflicted` (exit 1), or as `outdated` (exit 1,
+with `from_version`) when the bytes are what an earlier release rendered for that path,
+unless `--force` is given (then it replaces it), refuses a link and a path outside the target
 directory, and inspects every file of every requested harness before it writes
 the first, so a refusal known from the tree (exit 2) leaves the tree as it was.
 A directory replaced by a link after its last check is followed and the write

@@ -23,7 +23,8 @@
     "pretest": "npm run build",
     "test": "vitest run",
     "format": "prettier --write \"*.ts\" \"src/**/*.ts\" \"test/**/*.ts\"",
-    "format:check": "prettier --check \"*.ts\" \"src/**/*.ts\" \"test/**/*.ts\""
+    "format:check": "prettier --check \"*.ts\" \"src/**/*.ts\" \"test/**/*.ts\"",
+    "init-ledger": "npm run build && node scripts/init-ledger.mjs"
   },
   "keywords": [
     "ai",

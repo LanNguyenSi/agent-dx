@@ -139,7 +139,21 @@ Every package that `publish-npm.yml` publishes is released the same way:
    re-dispatched onto `latest`.
 
 okf-kit and agent-primitives add the package-specific steps below;
-friction-log needs nothing beyond these steps. orchestrator-workflow adds one:
+friction-log needs nothing beyond these steps. spec-gate adds one: the text
+`spec-gate init` renders (`assets/skill/SKILL.md`, `assets/agents/*.md`, or how
+`src/init/plan.ts` composes them) is recorded in
+`packages/spec-gate/assets/init-ledger.json`, so that an unedited file of an
+earlier release is reported as `outdated` and not as `conflicted`. A change to
+that text updates the ledger in the same PR (a test in the package fails while
+the last entry is not the output of the assets): run
+`npm run init-ledger -- --version <the release it will ship in>` in
+`packages/spec-gate`. At release
+time, before step 1, make sure the last entry carries the version you are about
+to release (run the same command with that version; it takes the released
+version from `package.json`, so it replaces an entry that is still pending and
+refuses to rewrite one that has shipped), commit the ledger with the release
+commit and confirm `npm run init-ledger -- --check`. A release that changes no
+rendered file adds nothing. orchestrator-workflow adds one:
 in the release commit, move every `npx orchestrator-workflow@<version>` pin in
 the files listed in `PIN_FILES` in
 `packages/orchestrator-workflow/test/root-readme-pin.test.ts` (the root
