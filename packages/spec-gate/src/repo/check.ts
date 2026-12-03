@@ -21,19 +21,34 @@
  *   a proposed spec keeps its directory.
  *
  * One finding starts at HEAD alone (`log-missing`): a spec of the layout
- * `specs/<name>/` that HEAD adds or changes, with status `proposed`, and no
+ * `<root>/<name>/` that HEAD adds or changes, with status `proposed`, and no
  * regular `bindings.log` beside it in the HEAD tree. Propose writes the log
  * with the status, so the log was left out of the commit, as an ignore rule
- * that matches it does without any error.
+ * that matches it does without any error. The root is the spec root of the
+ * config at the reference commit (`specs` unless `specs_root` says
+ * otherwise), never the one of HEAD.
+ *
+ * One finding compares two roots (`specs-root-moved`): the `specs_root` at
+ * the diff base differs from the one at HEAD, and a protected spec of the
+ * layout lies under the old root (a status other than `draft`, or a sibling
+ * log) in the diff base tree, in the tree of the reference commit or in the
+ * tree of HEAD. The reference tree covers a spec merged to the default
+ * branch after the pull request forked, the tree of HEAD a spec the same
+ * change adds under the old root. The root is set once: a repository with
+ * such a spec keeps its root, because the propose and bind records of the
+ * spec point at its old path. A spec that leaves its old directory is also
+ * reported as removed, as it always was. HEAD's config is read here only to
+ * see the change of the root, and nothing else takes a root from it.
  *
  * Caps: a tree of more than `MAX_TREE_ENTRIES` entries or more than
  * `MAX_LISTING_BYTES` of listing, or more than `MAX_SPEC_FILES` files named
- * `spec.md` (at the diff base, or changed under `specs/` at HEAD), is the
+ * `spec.md` (at the diff base, or changed under the spec root at HEAD), is the
  * finding `tree-too-large` and the check stops there; it never passes a tree
  * it did not read in full.
  */
-import { parseSpec } from "../formats/index.js";
-import { SPECS_DIR, decodeUtf8 } from "../state/git.js";
+import { isSpecLayoutPath, parseSpec } from "../formats/index.js";
+import { decodeUtf8 } from "../state/git.js";
+import { specsRootAt } from "../lint/git/config.js";
 import { LintGitError } from "../lint/git/exec.js";
 import {
   hasGitInputs,
@@ -69,6 +84,7 @@ export const REPO_CHECK_CODES = [
   "spec-status-reverted",
   "log-removed",
   "log-missing",
+  "specs-root-moved",
   "tree-too-large",
 ] as const;
 export type RepoCheckCode = (typeof REPO_CHECK_CODES)[number];
@@ -150,7 +166,7 @@ interface Candidate {
  * directory. A link, a submodule or a directory named `spec.md` is not one:
  * neither is a spec the lint would read.
  */
-function candidatesOf(base: TreeListing): Candidate[] {
+function candidatesOf(base: TreeListing, where = "the diff base"): Candidate[] {
   const logsByDir = new Map<string, string[]>();
   const specs: Array<{ key: string; entry: TreeEntry; dir: string }> = [];
   for (const [key, entry] of base.entries) {
@@ -166,7 +182,7 @@ function candidatesOf(base: TreeListing): Candidate[] {
   }
   if (specs.length > MAX_SPEC_FILES) {
     throw new TreeTooLargeError(
-      `the diff base holds more than ${MAX_SPEC_FILES} files named ${SPEC_NAME}`,
+      `${where} holds more than ${MAX_SPEC_FILES} files named ${SPEC_NAME}`,
     );
   }
   return specs.map(({ key, entry, dir }) => ({
@@ -245,7 +261,7 @@ function checkCandidate(
   return findings;
 }
 
-/** The files named `spec.md` of the layout `specs/<name>/` that HEAD changed against the diff base. */
+/** The files named `spec.md` of the layout `<root>/<name>/` that HEAD changed against the diff base. */
 interface ChangedSpec {
   key: string;
   entry: TreeEntry;
@@ -253,23 +269,22 @@ interface ChangedSpec {
 }
 
 /**
- * The regular `spec.md` files directly inside `specs/<name>/` at HEAD whose
+ * The regular `spec.md` files directly inside `<root>/<name>/` at HEAD whose
  * entry is not the diff base's, and the directories of HEAD that hold a
  * regular `bindings.log` (ASCII case ignored).
  */
 function headLayoutSpecs(
   base: TreeListing,
   head: TreeListing,
+  root: string,
 ): { specs: ChangedSpec[]; withLog: Set<string> } {
   const specs: ChangedSpec[] = [];
   const withLog = new Set<string>();
   for (const [key, entry] of head.entries) {
     if (!isRegular(entry)) continue;
-    const parts = key.split("/");
-    if (parts.length !== 3 || parts[0] !== SPECS_DIR || parts[1] === "") {
-      continue;
-    }
     const { dir, name } = splitKey(key);
+    // `dir` ends in `/`; the layout is the directory without it.
+    if (!isSpecLayoutPath(dir.slice(0, -1), root)) continue;
     const lower = asciiLower(name);
     if (lower === LOG_NAME) withLog.add(dir);
     else if (lower === SPEC_NAME && !sameEntry(base.entries.get(key), entry)) {
@@ -278,7 +293,7 @@ function headLayoutSpecs(
   }
   if (specs.length > MAX_SPEC_FILES) {
     throw new TreeTooLargeError(
-      `HEAD changes more than ${MAX_SPEC_FILES} files named ${SPEC_NAME} under ${SPECS_DIR}/`,
+      `HEAD changes more than ${MAX_SPEC_FILES} files named ${SPEC_NAME} under ${root}/`,
     );
   }
   return { specs, withLog };
@@ -298,8 +313,9 @@ function checkHeadLogs(
   base: TreeListing,
   head: TreeListing,
   candidates: readonly Candidate[],
+  root: string,
 ): RepoCheckFinding[] {
-  const { specs, withLog } = headLayoutSpecs(base, head);
+  const { specs, withLog } = headLayoutSpecs(base, head, root);
   // A log the diff base held and HEAD lost is `log-removed`, once.
   const heldAtBase = new Set(
     candidates.flatMap((c) => c.logs.map((log) => splitKey(log).dir)),
@@ -323,6 +339,62 @@ function checkHeadLogs(
   return findings;
 }
 
+/** A tree that is searched for protected specs under the old root, and how its message names it. */
+interface RootSource {
+  where: string;
+  candidates: readonly Candidate[];
+}
+
+/** The protected spec `candidate` of its tree: a status other than `draft`, or a sibling log. */
+function protectedAt(
+  repo: string,
+  candidate: Candidate,
+): { id: string; status: string } | null {
+  const at = specOf(readBlobById(repo, candidate.entry.oid));
+  if (at === null || (at.status === "draft" && candidate.logs.length === 0)) {
+    return null;
+  }
+  return at;
+}
+
+/**
+ * The findings of a changed spec root: `oldRoot` (at the diff base) and
+ * `newRoot` (at HEAD) differ, and a protected spec of the layout under the
+ * old root exists in the diff base tree, in the tree of the reference
+ * commit (the default-branch tip, which may hold a spec merged after the
+ * pull request forked) or in the tree of HEAD (which may add one in the
+ * same change); one finding for each spec path, whichever tree names it
+ * first. Only specs at the layout are looked at: a protected spec elsewhere
+ * is judged by its path as before.
+ */
+function checkRootChanged(
+  repo: string,
+  sources: readonly RootSource[],
+  oldRoot: string,
+  newRoot: string,
+): RepoCheckFinding[] {
+  if (oldRoot === newRoot) return [];
+  const byPath = new Map<string, RepoCheckFinding>();
+  for (const { where, candidates } of sources) {
+    for (const candidate of candidates) {
+      const { dir } = splitKey(candidate.key);
+      if (!isSpecLayoutPath(dir.slice(0, -1), oldRoot)) continue;
+      const path = displayPath(candidate.key);
+      if (byPath.has(path)) continue;
+      const at = protectedAt(repo, candidate);
+      if (at === null) continue;
+      const why =
+        at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
+      byPath.set(path, {
+        path,
+        code: "specs-root-moved",
+        message: `the spec ${at.id} (${why} ${where}) lies under the spec root ${oldRoot}/ ${where}, and specs_root is ${newRoot} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
+      });
+    }
+  }
+  return [...byPath.values()];
+}
+
 /** Runs the check over resolved git inputs. */
 export function checkRepository(git: GitInputs): RepoCheckReport {
   const findings: RepoCheckFinding[] = [];
@@ -332,10 +404,36 @@ export function checkRepository(git: GitInputs): RepoCheckReport {
     const head = listTree(git.repo, git.head);
     const candidates = candidatesOf(base);
     specFiles = candidates.length;
+    const oldRoot = specsRootAt(git.repo, git.diffBase);
+    const newRoot = specsRootAt(git.repo, git.head);
     for (const candidate of candidates) {
       findings.push(...checkCandidate(git.repo, candidate, base, head));
     }
-    findings.push(...checkHeadLogs(git.repo, base, head, candidates));
+    findings.push(
+      ...checkHeadLogs(
+        git.repo,
+        base,
+        head,
+        candidates,
+        specsRootAt(git.repo, git.reference),
+      ),
+    );
+    if (oldRoot !== newRoot) {
+      // Only a changed root reads the two further trees.
+      const tip = listTree(git.repo, git.reference);
+      const sources: RootSource[] = [
+        { where: "at the diff base", candidates },
+        {
+          where: "at the default-branch tip",
+          candidates: candidatesOf(tip, "the default-branch tip"),
+        },
+        {
+          where: "at HEAD",
+          candidates: candidatesOf(head, "HEAD"),
+        },
+      ];
+      findings.push(...checkRootChanged(git.repo, sources, oldRoot, newRoot));
+    }
   } catch (err) {
     if (!(err instanceof TreeTooLargeError)) throw err;
     // Only listing and collecting throw this, before a spec is counted or

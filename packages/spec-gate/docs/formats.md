@@ -28,13 +28,19 @@ oriented formats, a 1-based `line`.
 
 ## Layout
 
-A spec lives in `specs/<id>/` of the target repository, a directory exactly
-one level below the top-level `specs/`. `propose` refuses a spec directory
-anywhere else (the top level, another directory, one deeper inside `specs/`),
-and the `bindings-log` lint rule reports one as `spec-off-layout` at
-`proposed` and under `--final` (see [lint.md](lint.md)); the name of the
-directory is not compared with the `id`. Repo-wide settings live in
-`.spec-gate/`.
+A spec lives in `<root>/<name>/` of the target repository, a directory exactly
+one level below the spec root. The root is `specs` unless `specs_root` in
+`.spec-gate/config.yaml` names another repository path (see "config.yaml"
+below); this page writes `specs/<id>/` for the default. `propose` refuses a
+spec directory anywhere else (the root itself, another directory, one deeper
+inside the root), and the `bindings-log` lint rule reports one as
+`spec-off-layout` at `proposed` and under `--final` (see [lint.md](lint.md));
+the name of the directory is not compared with the `id`. Repo-wide settings
+live in `.spec-gate/`. Every verb that names the layout (`intake`, `propose`,
+`lint`, `repo-check`, `approve-check`) reads the root through one
+resolver, from the settings at the commit it measures against, never from the
+head of a pull request; `closure` reads no root and takes the spec directory
+it is given.
 
 | File | Content |
 |---|---|
@@ -59,24 +65,26 @@ Every input is read at a named revision. One rule governs all of them: a
 reference revision is set by a code step, never by a model role. A model may
 write the content of a spec file; it never decides which commit a check is
 read at. Repo-wide inputs are read on the default branch (for a pull request,
-at its base), never at the head of a spec pull request.
+at its base), never at the head of a spec pull request. `<root>` in the table
+is the spec root: `specs` unless `specs_root` in `.spec-gate/config.yaml` says
+otherwise (see "config.yaml").
 
 <!-- BEGIN generated: reference-states -->
 | Input | Revision read | Set by | Step | Stored in | Ancestry check |
 |---|---|---|---|---|---|
-| `spec.md` | the head of the spec pull request for lint, digest and propose; the merged default-branch tip once approved | translator writes the content; `propose` sets `status` only | translate, propose | `specs/<id>/spec.md` | none; the approval check compares the digest at the head with the digest at the approving review's commit, and again on the default branch after the merge |
-| `testplan.yaml` | as `spec.md` | translator | test plan | `specs/<id>/testplan.yaml` | none; same digest comparison as `spec.md` |
-| `bindings.yaml` | the head of the pull request; after `proposed`, compared with the binding reference | translator until `proposed`, then only `bind` | test plan, bind | `specs/<id>/bindings.yaml` | see binding reference |
-| `triage.json` | the head of the pull request | discoverer writes the fields; `triage` derives the class | triage | `specs/<id>/triage.json` | none |
-| `questions.json` | the head of the pull request | translator writes questions; `answer` writes answers | translate, answer | `specs/<id>/questions.json` | none |
+| `spec.md` | the head of the spec pull request for lint, digest and propose; the merged default-branch tip once approved | translator writes the content; `propose` sets `status` only | translate, propose | `<root>/<id>/spec.md` | none; the approval check compares the digest at the head with the digest at the approving review's commit, and again on the default branch after the merge |
+| `testplan.yaml` | as `spec.md` | translator | test plan | `<root>/<id>/testplan.yaml` | none; same digest comparison as `spec.md` |
+| `bindings.yaml` | the head of the pull request; after `proposed`, compared with the binding reference | translator until `proposed`, then only `bind` | test plan, bind | `<root>/<id>/bindings.yaml` | see binding reference |
+| `triage.json` | the head of the pull request | discoverer writes the fields; `triage` derives the class | triage | `<root>/<id>/triage.json` | none |
+| `questions.json` | the head of the pull request | translator writes questions; `answer` writes answers | translate, answer | `<root>/<id>/questions.json` | none |
 | `.spec-gate/config.yaml` | the default-branch tip; for a pull request its base commit; never the head of a spec pull request | a person, in a pull request of its own | every step that reads it (lint, approval check, export, closure) | `.spec-gate/config.yaml` | none; a spec pull request that changes any file under `.spec-gate/` is a lint error and is never approved |
 | `.spec-gate/commands.yaml` | the file at `commands_ref`; the runner, lint and digest all read this one revision | a person, in a pull request of its own; the translator may only draft a proposal that never runs | every step that reads it (runner, lint, digest) | `.spec-gate/commands.yaml` | the revision is `commands_ref`; see `commands_ref` |
-| `source/meta.json` | the head of the pull request | `intake` | intake | `specs/<id>/source/meta.json` | none; it holds `base_commit` and `commands_ref`, and lint checks that the `spec.md` frontmatter matches |
+| `source/meta.json` | the head of the pull request | `intake` | intake | `<root>/<id>/source/meta.json` | none; it holds `base_commit` and `commands_ref`, and lint checks that the `spec.md` frontmatter matches |
 | `base_commit` | the head of the fetched remote default branch at intake; every discovery and baseline check runs there | `intake`; `propose` only verifies and sets nothing | intake | `source/meta.json` and the `spec.md` frontmatter | must be an ancestor of the default branch: of the fetched remote default branch while no pull request exists, of the pull request base afterwards; otherwise a lint error and the runner stops. A spec pull request whose target is not the default branch stops the runner and is never approved |
 | `commands_ref` | the head of the fetched remote default branch at intake, the same commit as `base_commit` | `intake`; `propose` only verifies and sets nothing | intake | `source/meta.json` and the `spec.md` frontmatter | must be an ancestor of the default branch, checked as for `base_commit`; the approval check resolves the argv lists at this commit itself and prints them |
-| binding reference | `bindings.yaml` at the commit `propose` ran at; once the log is on the default branch and the propose commit is no ancestor of the head (a squash or rebase merge), `bindings.yaml` at the diff base, read from git | `propose`, as the hash of `bindings.yaml` in the first `bindings.log` entry | propose | `specs/<id>/bindings.log` (outside the digest) | the propose commit must be an ancestor of the head; after a squash or rebase merge it may not be, and then the diff base must hold the log of the spec at the same path with the same propose entry, the log at the head must extend it, and only the bind entries after it are checked and replayed; otherwise a lint error |
+| binding reference | `bindings.yaml` at the commit `propose` ran at; once the log is on the default branch and the propose commit is no ancestor of the head (a squash or rebase merge), `bindings.yaml` at the diff base, read from git | `propose`, as the hash of `bindings.yaml` in the first `bindings.log` entry | propose | `<root>/<id>/bindings.log` (outside the digest) | the propose commit must be an ancestor of the head; after a squash or rebase merge it may not be, and then the diff base must hold the log of the spec at the same path with the same propose entry, the log at the head must extend it, and only the bind entries after it are checked and replayed; otherwise a lint error |
 | start commit | the commit the implementation work started from; closing evidence is compared there | the host, passed as `closure --start <commit>` | closure | not stored; an argument of the closing check | must be a descendant of the merged spec commit; otherwise the closing check stops |
-| evidence envelopes | the commit each envelope names in its `commit` field, which the runner reads from its own checkout | the host runner; never a model role | evidence (phase `baseline`) and closure (phase `closure`) | `specs/<id>/evidence/TP-<n>.jsonl`, one file per test-plan row, JSON Lines, both phases in one file | `baseline`: the commit must equal `base_commit`, the work tree clean, the `commands_digest` the digest of the row's one command at `commands_ref` and the selector the binding's, else `stale-evidence`; `closure` (which includes per-slice evidence): the closing check counts an envelope only when its commit is on `start..head`, the start commit or a descendant of it and an ancestor of (or equal to) the head it evaluates; the squash rule (after a squash merge an envelope stays valid if its commit is reachable from the default branch, otherwise only if it was on the PR branch before the squash and the PR's CI run references it) is not applied yet, so an envelope at a commit the head does not hold never counts |
+| evidence envelopes | the commit each envelope names in its `commit` field, which the runner reads from its own checkout | the host runner; never a model role | evidence (phase `baseline`) and closure (phase `closure`) | `<root>/<id>/evidence/TP-<n>.jsonl`, one file per test-plan row, JSON Lines, both phases in one file | `baseline`: the commit must equal `base_commit`, the work tree clean, the `commands_digest` the digest of the row's one command at `commands_ref` and the selector the binding's, else `stale-evidence`; `closure` (which includes per-slice evidence): the closing check counts an envelope only when its commit is on `start..head`, the start commit or a descendant of it and an ancestor of (or equal to) the head it evaluates; the squash rule (after a squash merge an envelope stays valid if its commit is reachable from the default branch, otherwise only if it was on the PR branch before the squash and the PR's CI run references it) is not applied yet, so an envelope at a commit the head does not hold never counts |
 <!-- END generated: reference-states -->
 
 The table is exported as `REFERENCE_STATES`; a test fails when this page and
@@ -805,10 +813,12 @@ agent_identities: [spec-bot]
 signing_keys: []
 review_enforcement: require
 approval: required
+specs_root: specs
 ```
 
 Every key is optional. Defaults: `questions.warn_above` is 7, the three lists
-are empty, `review_enforcement` is `require`, `approval` is `required`. An
+are empty, `review_enforcement` is `require`, `approval` is `required`,
+`specs_root` is `specs`. An
 empty file is an error; write `{}` to accept every default.
 A person who is both an approver and an agent identity is not a parse error;
 the approval check reports it.
@@ -837,6 +847,36 @@ switched off"), and `export --format ow` and `closure` say `not approved
 `review_enforcement`: a value outside the list is an error and never a
 default, and only the default branch decides. The two keys are independent:
 each keeps its own value and its own default whatever the other says.
+
+`specs_root` is the directory below which every spec directory sits
+(`<specs_root>/<name>/`). It is a repository path in POSIX form: not empty, not
+absolute, no `\`, no empty, `.` or `..` segment (so no trailing slash and no
+`./` prefix), segments of ASCII letters, digits, `.`, `_` and `-` that do not
+start with `-`, and it is neither the repository root, nor `.spec-gate` or
+`.git` (compared without regard to case) nor anything below them. `specs` and
+`docs/specs` are valid. A value that is no string is `wrong-type`; any other
+invalid value is `invalid-value`; the file then does not parse and no default
+stands in. The key is read at a reference commit, never at the head of a spec
+pull request: the tip of the default branch for `approve-check`, the
+`--default-ref` commit for `lint`, `propose` and `repo-check`, and the
+fetched head of the remote branch for `intake file` (which falls back to
+`specs` when the file there is absent or does not parse, so the check that
+reads the file reports it). Condition 6 of the approval check asks the host
+about `<specs_root>/` and `.spec-gate/`. Changing the key in a pull request
+changes `.spec-gate/`, which fails condition 7. The root is set once: a
+repository that already holds a protected spec (a status other than `draft`, or
+a sibling `bindings.log`) at `<specs_root>/<name>/` keeps its root, and
+`repo-check` reports `specs-root-moved` for each such spec when `specs_root`
+differs between the diff base and `HEAD` and the spec lies under the old root
+in the tree of the diff base, of the `--default-ref` commit or of `HEAD` (see
+[lint.md](lint.md)). Moving specs to a new root is not supported,
+because the propose and bind records of a protected spec point at its old path
+and no later check can follow them to a new one. A change of the root is
+allowed while the old root holds drafts without a log only, or no spec at all.
+`answer`
+and `intake file --check` do not read the file; they accept a spec directory
+whose parent is named `specs`, and the default root, respectively (`--check`
+fails with `meta-missing` in a repository whose `specs_root` is set).
 
 ## commands.yaml
 

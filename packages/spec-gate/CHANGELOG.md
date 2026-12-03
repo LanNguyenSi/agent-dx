@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per section), and `base_commit` and `commands_ref` are set as `intake file`
   sets them, `--branch <name>` included. `<issue>`
   is `<owner>/<name>#<number>`, or the number alone with `--github-repo
-  <owner/name>`; a number that is a pull request is refused. Every request it
+  <owner/name>`; a number that is a pull request is refused. It writes under the
+  default spec root `specs/` only and does not read `specs_root` yet. Every request it
   makes is a `GET` and one that is not is refused before it leaves; it follows no
   redirect, caps a response at 4 MiB and the comment list at 100 per page for at
   most 30 pages, and the token comes from `GITHUB_TOKEN` only: no option takes
@@ -101,6 +102,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already answering is never overwritten; that refusal exits 2, and the exit
   code stays 0 or 1 by what the report alone says. `docs/questions.md` describes
   it.
+- **`specs_root` in `.spec-gate/config.yaml`: the directory the specs live under.**
+  The key names the spec root of the repository (default `specs`, today's
+  layout): a repository path in POSIX form, not empty, not absolute, with no
+  `\`, no empty, `.` or `..` segment, no segment that starts with `-`, not the
+  repository root and neither `.spec-gate` nor `.git` nor anything below them; `docs/specs` is valid, a
+  trailing slash or a `./` prefix is not. A value that is no string is
+  `wrong-type`, any other invalid value `invalid-value`, and the file does not
+  parse. One resolver serves every verb that names the layout: `intake file`
+  writes (and refuses an existing source under) `<root>/<id>/source/` and
+  `--carry-from` reads `<root>/<old-id>/`; `propose` and `lint` accept a spec
+  directory only at `<root>/<name>` (anything else, the old `specs/` included,
+  is refused or reported as `spec-off-layout`); `repo-check` looks for
+  `log-missing` under the root; `approve-check` (open and `--merged`) judges
+  the spec directory against it, and condition 6 asks the host about `<root>/`
+  and `.spec-gate/` instead of `specs/` (the GitHub adapter takes the root as
+  the option `specsRoot`, set by the verb). The root is read at a reference
+  commit and never at the head of a pull request: the tip of the default branch
+  for `approve-check`, the `--default-ref` commit for `lint`, `propose` and
+  `repo-check`, the fetched head of the remote branch for `intake file`. A new
+  `repo-check` finding, `specs-root-moved`, reports a `specs_root` that
+  differs between the diff base and `HEAD` while a protected spec (a status
+  other than `draft`, or a sibling `bindings.log`) lies under the old root in
+  the tree of the diff base, of the default-branch tip or of `HEAD`.
+  Upgrade note: a repository that does not set the key behaves as before,
+  with these changed texts: the `approve-check` and `propose` refusals and the `bindings-log`
+  finding `spec-off-layout` now read "one level below the spec root specs/ of
+  the repository" where they read "one level below specs/ at the top level of
+  the repository", the `--carry-from` refusal for a value that is no spec ID
+  no longer names `specs/`, and the description of the `bindings-log` rule
+  names the spec root; the `spec-gate-repo-check/1` report can carry the new
+  code `specs-root-moved`, and a reader of the `spec-gate-approve/1` report
+  sees `<root>/` in the condition 6 message and detail. The root is set once:
+  a repository that already holds proposed or otherwise protected specs keeps
+  its root, and moving specs to a new root is not supported, because the
+  propose and bind records of a protected spec point at its old path. The key
+  can be set while the repository holds no protected spec. `intake file`
+  now reads the root from the fetched default-branch commit, so it
+  contacts the remote before the refusals that depend on the spec directory
+  (`source-exists` and the carry-over checks that read the old spec); an
+  attachment that cannot be used and a `--carry-from` value that is no spec ID
+  are refused before the fetch and, when both they and `source-exists` hold,
+  come first. `answer` accepts a spec directory whose parent is named `specs`,
+  and `intake file --check` reads the default root only (in a repository with
+  `specs_root` set it fails with `meta-missing`, and says so): neither has a
+  trusted commit to read the key at.
+  `docs/formats.md`, `docs/approve.md`, `docs/commands.md` and `docs/lint.md`
+  describe it.
 
 ### Changed
 

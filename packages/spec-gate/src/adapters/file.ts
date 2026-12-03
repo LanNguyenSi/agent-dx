@@ -2,7 +2,9 @@
  * The file adapter of intake.
  *
  * `spec-gate intake file <path> --id <spec-id>` creates
- * `specs/<id>/source/` in the target repository from a local file: the raw
+ * `<root>/<id>/source/` in the target repository from a local file, `<root>`
+ * being the spec root (`specs`, or the `specs_root` of the settings at the
+ * commit the intake fetches): the raw
  * request (`ticket.md`, unless `--no-raw`) and the record of where it came
  * from (`meta.json`, shape documented in `docs/formats.md`). This module
  * reads the local file and its attachments; everything that does not depend
@@ -21,8 +23,8 @@
  *   `--branch` only names which branch of the remote is fetched.
  *
  * With `--carry-from <old-id>` the command also copies the translation files
- * of the greenfield draft spec `specs/<old-id>/` of the same repository into
- * `specs/<id>/` (see `src/intake/carry.ts`). Nothing carried sets a ref:
+ * of the greenfield draft spec `<root>/<old-id>/` of the same repository into
+ * `<root>/<id>/` (see `src/intake/carry.ts`). Nothing carried sets a ref:
  * `spec.md` gets the `base_commit` and `commands_ref` of the new
  * `meta.json`.
  *
@@ -36,10 +38,12 @@ import path from "node:path";
 import process from "node:process";
 import { reportJson } from "../gate-version.js";
 import {
+  DEFAULT_SPECS_ROOT,
   isSpecId,
   MAX_SPEC_ID_LENGTH,
   splitSourceLines,
 } from "../formats/index.js";
+import { specsRootAt } from "../lint/git/config.js";
 import {
   assertScannableText,
   diffSourceLines,
@@ -57,6 +61,7 @@ import {
   CARRY_FILES,
   carriedFiles,
   readCarrySource,
+  assertCarryId,
 } from "../intake/index.js";
 import type {
   CarrySource,
@@ -191,7 +196,7 @@ function readRecordedMetaFile(
   } catch {
     throw new IntakeError(
       "meta-missing",
-      `${shown} cannot be read; run intake file first`,
+      `${shown} cannot be read; run intake file first (--check looks under the default spec root ${DEFAULT_SPECS_ROOT}/ only; a repository with specs_root set is not supported by --check yet)`,
     );
   }
   return parseRecordedMeta(raw, shown);
@@ -222,6 +227,14 @@ export interface FileIntakeOptions {
   carryFrom?: string | undefined;
   /** A test seam passed to the writer; never set by the CLI. */
   writeHooks?: WriteHooks | undefined;
+}
+
+/** What `prepare` hands on: the root it checked and what it read under it. */
+interface Prepared {
+  root: string;
+  /** `<root>/<id>/source`, as shown in a message. */
+  shown: string;
+  carry: CarrySource | null;
 }
 
 export interface IntakeRun {
@@ -280,12 +293,12 @@ export async function intakeFile(
     id: l.id,
     kind: l.kind,
   }));
-  const sourceDir = path.join(repoDir, "specs", options.id, "source");
-  const shown = path.posix.join("specs", options.id, "source");
-
   if (options.check) {
-    const metaPath = path.join(sourceDir, "meta.json");
-    const recorded = readRecordedMetaFile(metaPath, `${shown}/meta.json`);
+    // `--check` neither writes nor fetches, so there is no commit to read the
+    // settings at: it looks under the default spec root.
+    const shownDir = path.posix.join(DEFAULT_SPECS_ROOT, options.id, "source");
+    const metaPath = path.join(repoDir, ...shownDir.split("/"), "meta.json");
+    const recorded = readRecordedMetaFile(metaPath, `${shownDir}/meta.json`);
     if (sha256Hex(bytes) === recorded.sha256) {
       return { stdout: reportJson({ status: "ok" }), exitCode: 0 };
     }
@@ -293,41 +306,75 @@ export async function intakeFile(
     return { stdout: reportJson(drift), exitCode: 1 };
   }
 
-  if (fs.existsSync(sourceDir)) {
-    throw new IntakeError(
-      "source-exists",
-      `${shown} already exists; nothing was overwritten`,
-    );
-  }
-  const attachments = collectAttachments(options.attach);
   const sha256 = sha256Hex(bytes);
   const sections = [{ name: "body", author: options.author ?? null, sha256 }];
-  let carry: CarrySource | null = null;
-  if (carryFrom !== undefined) {
-    for (const name of CARRY_FILES) {
-      if (pathTaken(path.join(repoDir, "specs", options.id, name))) {
-        throw new IntakeError(
-          "source-exists",
-          `${path.posix.join("specs", options.id, name)} already exists; nothing was overwritten`,
-        );
-      }
+  // The refusals that do not depend on the spec root are made first, before
+  // the remote is contacted: an attachment that cannot be used and an old
+  // spec ID that is no spec ID.
+  const attachments = collectAttachments(options.attach);
+  if (carryFrom !== undefined) assertCarryId(carryFrom);
+  // The refusals that depend on the spec root and need no remote, for the
+  // spec root `root`: the existing directory and the carry-over.
+  const prepare = (root: string): Prepared => {
+    const rootParts = root.split("/");
+    const shownSource = path.posix.join(root, options.id, "source");
+    if (fs.existsSync(path.join(repoDir, ...rootParts, options.id, "source"))) {
+      throw new IntakeError(
+        "source-exists",
+        `${shownSource} already exists; nothing was overwritten`,
+      );
     }
-    carry = readCarrySource(repoDir, carryFrom);
-    assertSameSource(carry, {
-      bytes,
-      sha256,
-      raw: options.raw,
-      sections,
-      attachments,
-      lines,
-    });
+    let carried: CarrySource | null = null;
+    if (carryFrom !== undefined) {
+      for (const name of CARRY_FILES) {
+        if (pathTaken(path.join(repoDir, ...rootParts, options.id, name))) {
+          throw new IntakeError(
+            "source-exists",
+            `${path.posix.join(root, options.id, name)} already exists; nothing was overwritten`,
+          );
+        }
+      }
+      carried = readCarrySource(repoDir, carryFrom, root);
+      assertSameSource(carried, {
+        bytes,
+        sha256,
+        raw: options.raw,
+        sections,
+        attachments,
+        lines,
+      });
+    }
+    return { root, shown: shownSource, carry: carried };
+  };
+  // The spec root is a setting of the commit the intake fetches, which is
+  // known only after the fetch. The refusals that depend on the root are
+  // made first under the default root and held: a broken remote shows them
+  // instead of its own error. The fetch still happens, because the fetched
+  // settings may name another root under which the directory is free; when
+  // they do, the checks are made again under that root.
+  let early: IntakeError | null = null;
+  let prepared: Prepared | null = null;
+  try {
+    prepared = prepare(DEFAULT_SPECS_ROOT);
+  } catch (err) {
+    if (!(err instanceof IntakeError)) throw err;
+    early = err;
   }
-  const commit = await remoteBaseCommit(
-    repoDir,
-    options.remote,
-    timeoutMs,
-    options.branch,
-  );
+  let commit: string;
+  try {
+    commit = await remoteBaseCommit(
+      repoDir,
+      options.remote,
+      timeoutMs,
+      options.branch,
+    );
+  } catch (err) {
+    throw early ?? err;
+  }
+  const root = specsRootAt(repoDir, commit);
+  if (root !== DEFAULT_SPECS_ROOT) prepared = prepare(root);
+  else if (early !== null) throw early;
+  const { shown, carry } = prepared!;
   const carried =
     carry === null ? undefined : carriedFiles(carry, options.id, commit);
 
@@ -354,7 +401,7 @@ export async function intakeFile(
       meta: serializeMeta(meta),
       ...(carried === undefined ? {} : { carried }),
     },
-    options.writeHooks,
+    { ...options.writeHooks, root },
   );
   return { stdout: "", exitCode: 0 };
 }

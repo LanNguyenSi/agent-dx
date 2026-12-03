@@ -49,6 +49,7 @@
  * scanned and composed in memory before the first byte is written, and a
  * write that fails half way is removed again by `writeSource`.
  */
+import { DEFAULT_SPECS_ROOT } from "../formats/specs-root.js";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -586,8 +587,13 @@ export async function intakeGithub(
   }
   const { repository, number } = parseIssue(options.issue, options.githubRepo);
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
-  const sourceDir = path.join(repoDir, "specs", options.id, "source");
-  const shown = path.posix.join("specs", options.id, "source");
+  const sourceDir = path.join(
+    repoDir,
+    DEFAULT_SPECS_ROOT,
+    options.id,
+    "source",
+  );
+  const shown = path.posix.join(DEFAULT_SPECS_ROOT, options.id, "source");
   if (pathTaken(sourceDir)) {
     throw new IntakeError(
       "source-exists",
@@ -717,7 +723,9 @@ export async function intakeGithub(
       ticket: options.raw ? bytes : null,
       meta: serialised,
     },
-    options.writeHooks,
+    // This adapter writes under the default spec root only; it does not read
+    // specs_root yet (docs/commands.md says so).
+    { ...options.writeHooks, root: DEFAULT_SPECS_ROOT },
   );
   return { stdout: "", exitCode: 0 };
 }

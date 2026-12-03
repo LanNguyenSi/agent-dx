@@ -49,7 +49,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "translator writes the content; `propose` sets `status` only",
     setByCode: false,
     step: "translate, propose",
-    storedIn: "`specs/<id>/spec.md`",
+    storedIn: "`<root>/<id>/spec.md`",
     ancestryCheck:
       "none; the approval check compares the digest at the head with the digest at the approving review's commit, and again on the default branch after the merge",
   },
@@ -61,7 +61,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "translator",
     setByCode: false,
     step: "test plan",
-    storedIn: "`specs/<id>/testplan.yaml`",
+    storedIn: "`<root>/<id>/testplan.yaml`",
     ancestryCheck: "none; same digest comparison as `spec.md`",
   },
   {
@@ -73,7 +73,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "translator until `proposed`, then only `bind`",
     setByCode: false,
     step: "test plan, bind",
-    storedIn: "`specs/<id>/bindings.yaml`",
+    storedIn: "`<root>/<id>/bindings.yaml`",
     ancestryCheck: "see binding reference",
   },
   {
@@ -84,7 +84,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "discoverer writes the fields; `triage` derives the class",
     setByCode: false,
     step: "triage",
-    storedIn: "`specs/<id>/triage.json`",
+    storedIn: "`<root>/<id>/triage.json`",
     ancestryCheck: "none",
   },
   {
@@ -95,7 +95,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "translator writes questions; `answer` writes answers",
     setByCode: false,
     step: "translate, answer",
-    storedIn: "`specs/<id>/questions.json`",
+    storedIn: "`<root>/<id>/questions.json`",
     ancestryCheck: "none",
   },
   {
@@ -132,7 +132,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setBy: "`intake`",
     setByCode: true,
     step: "intake",
-    storedIn: "`specs/<id>/source/meta.json`",
+    storedIn: "`<root>/<id>/source/meta.json`",
     ancestryCheck:
       "none; it holds `base_commit` and `commands_ref`, and lint checks that the `spec.md` frontmatter matches",
   },
@@ -172,7 +172,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
       "`propose`, as the hash of `bindings.yaml` in the first `bindings.log` entry",
     setByCode: true,
     step: "propose",
-    storedIn: "`specs/<id>/bindings.log` (outside the digest)",
+    storedIn: "`<root>/<id>/bindings.log` (outside the digest)",
     ancestryCheck:
       "the propose commit must be an ancestor of the head; after a squash or rebase merge it may not be, and then the diff base must hold the log of the spec at the same path with the same propose entry, the log at the head must extend it, and only the bind entries after it are checked and replayed; otherwise a lint error",
   },
@@ -199,7 +199,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
     setByCode: true,
     step: "evidence (phase `baseline`) and closure (phase `closure`)",
     storedIn:
-      "`specs/<id>/evidence/TP-<n>.jsonl`, one file per test-plan row, JSON Lines, both phases in one file",
+      "`<root>/<id>/evidence/TP-<n>.jsonl`, one file per test-plan row, JSON Lines, both phases in one file",
     ancestryCheck:
       "`baseline`: the commit must equal `base_commit`, the work tree clean, the `commands_digest` the digest of the row's one command at `commands_ref` and the selector the binding's, else `stale-evidence`; `closure` (which includes per-slice evidence): the closing check counts an envelope only when its commit is on `start..head`, the start commit or a descendant of it and an ancestor of (or equal to) the head it evaluates; the squash rule (after a squash merge an envelope stays valid if its commit is reachable from the default branch, otherwise only if it was on the PR branch before the squash and the PR's CI run references it) is not applied yet, so an envelope at a commit the head does not hold never counts",
   },

@@ -29,7 +29,10 @@ import {
   type GitHubHostOptions,
   type HostAdapter,
 } from "../host/index.js";
+import { DEFAULT_SPECS_ROOT } from "../formats/index.js";
 import { reportLine } from "../gate-version.js";
+import { specsRootAt } from "../lint/git/config.js";
+import { resolveRef } from "../lint/git/index.js";
 import { checkApproval } from "./check.js";
 import type { ApproveRequest, ApproveResult } from "./types.js";
 
@@ -85,6 +88,21 @@ function refusal(message: string): ApproveCheckRun {
   };
 }
 
+/**
+ * The spec root the adapter is told to ask about: `specs_root` of the
+ * settings at the commit `--default-ref` names, as the check reads it. A
+ * repository or a ref that cannot be read gives the default root here; the
+ * check refuses such an input itself, with its own message, before it asks
+ * the host anything.
+ */
+function specsRootOfRequest(repo: string, defaultRef: string): string {
+  try {
+    return specsRootAt(repo, resolveRef(repo, defaultRef));
+  } catch {
+    return DEFAULT_SPECS_ROOT;
+  }
+}
+
 async function attempt(
   args: ApproveCheckArgs,
   token: string,
@@ -107,12 +125,14 @@ async function attempt(
       `needs a token in the environment variable ${TOKEN_VARIABLE}; it is read from there only, never from an option`,
     );
   }
+  const specsRoot = specsRootOfRequest(args.repo, args.defaultRef);
   const built = buildHost(
     seams.createHost,
     {
       githubRepo: args.githubRepo,
       pullRequest: Number(args.pr),
       ...(args.apiUrl !== undefined ? { apiUrl: args.apiUrl } : {}),
+      ...(specsRoot !== DEFAULT_SPECS_ROOT ? { specsRoot } : {}),
     },
     token,
   );

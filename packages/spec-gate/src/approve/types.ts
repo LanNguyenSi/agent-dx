@@ -51,7 +51,7 @@ export const CONDITIONS = [
     condition: 6,
     name: "review-enforced",
     summary:
-      "The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
+      "The host enforces a review for the spec root (default `specs/`) and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
   },
   {
     condition: 7,
@@ -77,7 +77,7 @@ export const MERGED_SUMMARIES: Record<ConditionNumber, string> = {
   3: "The digest of the spec at the tip of the default branch equals the digest at the commit of every approving review considered, which are the approvals of the head commit that count; the spec is `proposed` at each of those commits, and the state judged at the tip (`proposed`, with the digest at the tip) arrives both over the reviewed commits and over a measured step of the default branch.",
   4: "The spec is `proposed` at the tip of the default branch, the checkout is at that commit, the spec directory of the work tree is the one it holds, the bindings at the approved head are the replay of its own log, the bindings at the tip are the ones the approved head and the default branch before the merge hold, extended by log entries only, and the final lint has no error.",
   5: "`agent_identities` is not empty and shares no account with `approvers`.",
-  6: "The host enforces a review for `specs/` and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
+  6: "The host enforces a review for the spec root (default `specs/`) and for `.spec-gate/` (with `review_enforcement: report` a path whose enforcement the host cannot read holds too, and the report names it as a gap), and reports the last change under `.spec-gate/`.",
   7: "No path under `.spec-gate/` differs over a range of the merge.",
   8: "The repository check has no finding over a range of the merge.",
 };
@@ -275,7 +275,7 @@ export interface ApproveReport {
    * when `spec.md` does not parse there.
    */
   spec: string | null;
-  /** The spec directory in the repository, `specs/<name>`. */
+  /** The spec directory in the repository, `<root>/<name>` under the spec root. */
   path: string;
   /**
    * True only when every condition holds and the settings of the default
@@ -345,7 +345,7 @@ export interface ApproveReport {
 export interface ApproveRequest {
   /** The trusted checkout root, as for the lint: never found from the spec directory. */
   repo: string;
-  /** The spec directory, `specs/<name>` inside `repo`. */
+  /** The spec directory, `<root>/<name>` inside `repo`, under the spec root (default `specs`). */
   specDir: string;
   /** The full name of the ref that holds the default branch in `repo`. */
   defaultRef: string;

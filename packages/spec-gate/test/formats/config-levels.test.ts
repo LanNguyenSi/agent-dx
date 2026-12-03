@@ -243,6 +243,7 @@ describe("config.yaml: both level keys", () => {
         signing_keys: ["k"],
         review_enforcement: "report",
         approval: "none",
+        specs_root: "specs",
       },
     });
   });

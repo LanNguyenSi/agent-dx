@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { readHostFacts } from "../../src/approve/index.js";
-import { REF_UPDATE_KINDS, type HostAdapter } from "../../src/host/index.js";
+import {
+  REF_UPDATE_KINDS,
+  REVIEW_PATHS,
+  type HostAdapter,
+} from "../../src/host/index.js";
 import {
   NO_COMMIT,
   hostFor,
@@ -21,7 +25,8 @@ const boom = () => {
 };
 
 /** The facts of the open mode, where the updates of the target branch are not asked for. */
-const openFacts = (host: HostAdapter) => readHostFacts(host, "open");
+const openFacts = (host: HostAdapter) =>
+  readHostFacts(host, "open", REVIEW_PATHS);
 
 describe("readHostFacts: a good host", () => {
   it("hands every fact on, the reviews with their time and position", async () => {
@@ -399,11 +404,15 @@ describe("readHostFacts: the updates of the target branch", () => {
   const push = moved(BASE, HEAD, "09:30");
   const merge = moved(HEAD, BASE, "10:40", "pr_merge");
   const facts = (value: unknown) =>
-    readHostFacts(hostFor(S, { targetRefUpdates: value }), "merged");
+    readHostFacts(
+      hostFor(S, { targetRefUpdates: value }),
+      "merged",
+      REVIEW_PATHS,
+    );
 
   it("after the merge the host is asked for them once, last", async () => {
     const host = hostFor(S);
-    await readHostFacts(host, "merged");
+    await readHostFacts(host, "merged", REVIEW_PATHS);
     expect(host.calls).toEqual([
       "pullRequest",
       "reviews",
@@ -475,7 +484,9 @@ describe("readHostFacts: the updates of the target branch", () => {
       ...hostFor(S),
       targetRefUpdates: undefined,
     } as unknown as HostAdapter;
-    expect((await readHostFacts(host, "merged")).targetRefUpdates).toEqual({
+    expect(
+      (await readHostFacts(host, "merged", REVIEW_PATHS)).targetRefUpdates,
+    ).toEqual({
       ok: false,
     });
   });
@@ -536,11 +547,11 @@ describe("readHostFacts: the updates of the target branch", () => {
 
 describe("readHostFacts: the changes of the target of the pull request", () => {
   const facts = (value: unknown) =>
-    readHostFacts(hostFor(S, { targetChanges: value }), "merged");
+    readHostFacts(hostFor(S, { targetChanges: value }), "merged", REVIEW_PATHS);
 
   it("after the merge the host is asked for them once, after the updates of the target branch", async () => {
     const host = hostFor(S);
-    await readHostFacts(host, "merged");
+    await readHostFacts(host, "merged", REVIEW_PATHS);
     expect(host.calls.filter((call) => call === "targetChanges")).toEqual([
       "targetChanges",
     ]);
@@ -603,7 +614,9 @@ describe("readHostFacts: the changes of the target of the pull request", () => {
       ...hostFor(S),
       targetChanges: undefined,
     } as unknown as HostAdapter;
-    expect((await readHostFacts(host, "merged")).targetChanges).toEqual({
+    expect(
+      (await readHostFacts(host, "merged", REVIEW_PATHS)).targetChanges,
+    ).toEqual({
       ok: false,
     });
   });

@@ -45,6 +45,8 @@ import {
   replayBindings,
   sha256Tag,
   validateConfig,
+  DEFAULT_SPECS_ROOT,
+  isSpecLayoutPath,
   type BindEntry,
   type Bindings,
   type BindingsLog,
@@ -52,7 +54,7 @@ import {
   type SpecGateConfig,
 } from "../formats/index.js";
 import {
-  REVIEW_PATHS,
+  reviewPathsOf,
   type HostPullRequest,
   type ReviewPath,
 } from "../host/index.js";
@@ -77,10 +79,8 @@ import { checkBindingsLogAt, lintSpecDir } from "../lint/run.js";
 import type { GitInputs, Loaded, RuleContext } from "../lint/types.js";
 import { checkRepository, type RepoCheckFinding } from "../repo/index.js";
 import {
-  SPECS_DIR,
   decodeUtf8,
   isRepoPath,
-  isSpecLayoutPath,
   regularBlobBytes,
   repoPathOf,
   specPathIn,
@@ -163,8 +163,13 @@ interface Subject {
   request: ApproveRequest;
   /** The spec directory, absolute. */
   dir: string;
-  /** The spec directory in the repository, `specs/<name>`. */
+  /** The spec directory in the repository, `<root>/<name>`. */
   specPath: string;
+  /**
+   * The spec root the spec directory lies under: `specs_root` of the settings
+   * at `defaultCommit`, `specs` when the file is absent or does not parse.
+   */
+  specsRoot: string;
   /**
    * The git inputs as the caller gave them, `base` included. Conditions read
    * `repo` and `head` from it, and condition 2 compares `reference` with the
@@ -225,6 +230,8 @@ interface Subject {
    * 4 sets it when the lint has run, `not-judged` otherwise.
    */
   coldreadJudged: { value: ColdreadJudgment };
+  /** The paths condition 6 asks the host about: the spec root and `.spec-gate/`. */
+  reviewPaths: readonly ReviewPath[];
   /**
    * The review paths condition 6 let through although the host could not
    * read their enforcement (`review_enforcement: report`). Condition 6 sets
@@ -1077,7 +1084,9 @@ function bindingsProblem(
   for (const base of bases) {
     if (
       !base.always &&
-      !kinAtDiffBase(repo, base.commit, id).some((kin) => kin.log !== null)
+      !kinAtDiffBase(repo, base.commit, id, s.specsRoot).some(
+        (kin) => kin.log !== null,
+      )
     ) {
       continue;
     }
@@ -1246,17 +1255,17 @@ function agentIdentitiesSeparate(s: Subject): Outcome {
  * answer. Settings that do not parse are judged as `require`.
  */
 function reviewEnforced(s: Subject): Outcome {
-  for (const reviewPath of REVIEW_PATHS) {
-    if (!s.facts.enforcement[reviewPath].ok) {
+  for (const reviewPath of s.reviewPaths) {
+    if (!s.facts.enforcement[reviewPath]?.ok) {
       return HOST_FAILED(`the review enforcement for ${reviewPath}`);
     }
   }
   if (!s.facts.configCommit.ok) {
     return HOST_FAILED("the last change under .spec-gate/");
   }
-  const states = REVIEW_PATHS.map((reviewPath) => {
+  const states = s.reviewPaths.map((reviewPath) => {
     const fact = s.facts.enforcement[reviewPath];
-    return { path: reviewPath, state: fact.ok ? fact.value : "unknown" };
+    return { path: reviewPath, state: fact?.ok ? fact.value : "unknown" };
   });
   const open = states.filter((entry) => entry.state !== "enforced");
   // Compared as plain text: only the one word lets an unknown through.
@@ -1289,7 +1298,7 @@ function reviewEnforced(s: Subject): Outcome {
       }`,
     );
   }
-  return holds(`the host enforces a review for ${REVIEW_PATHS.join(" and ")}`);
+  return holds(`the host enforces a review for ${s.reviewPaths.join(" and ")}`);
 }
 
 /**
@@ -1527,7 +1536,7 @@ export const MAX_LISTED_FINDINGS = 20;
  * It runs from the measuring base to the head, both trees read from git.
  * The work tree is not asked, so a spec the head deletes stays deleted
  * whatever the checkout holds, and the walk covers the whole tree, not only
- * `specs/`. In the merged mode it runs over every range of the merge, and a
+ * the spec root. In the merged mode it runs over every range of the merge, and a
  * finding of several ranges is listed once.
  */
 function repoCheckClean(s: Subject): Outcome {
@@ -1661,7 +1670,7 @@ function reportedApprovals(s: Subject): ReportedApproval[] {
  * Checks the approval of the spec in `specDir`. Returns a report whenever
  * the inputs can be used, approved or not; a `refused` result means the
  * check could not start (no directory, git inputs that do not resolve, a
- * spec directory outside `specs/<name>`) and is never an approval.
+ * spec directory outside `<root>/<name>`) and is never an approval.
  */
 export async function checkApproval(
   request: ApproveRequest,
@@ -1699,9 +1708,32 @@ export async function checkApproval(
   if (!resolved.ok) return refuse(resolved.message);
   const git = resolved.git!;
   const specPath = specPathIn(git.repo, dir);
-  if (specPath === null || !isSpecLayoutPath(specPath)) {
+  // Who may approve and where the specs live is what the default branch
+  // says now, with or without a base commit: an approver revoked there after
+  // the pull request base, an account made an agent identity there, or a
+  // spec root moved there must not count. The base is only compared with the
+  // base the host reports. The head of the pull request is never asked.
+  let defaultCommit: string | null = null;
+  try {
+    defaultCommit = resolveRef(git.repo, request.defaultRef);
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+  }
+  const config =
+    defaultCommit === null
+      ? null
+      : configOf(
+          loadConfigAtReference(
+            { ...git, reference: defaultCommit },
+            { add: () => {} },
+          ),
+        );
+  // Settings that cannot be read are refused by conditions 1, 3 and 5; the
+  // layout is then judged under the default root.
+  const specsRoot = config === null ? DEFAULT_SPECS_ROOT : config.specs_root;
+  if (specPath === null || !isSpecLayoutPath(specPath, specsRoot)) {
     return refuse(
-      `the spec directory must be ${SPECS_DIR}/<name>, one level below ${SPECS_DIR}/ at the top level of the repository`,
+      `the spec directory must be ${specsRoot}/<name>, one level below the spec root ${specsRoot}/ of the repository`,
     );
   }
   if (!isRepoPath(repoPathOf(specPath, SPEC_FILE))) {
@@ -1709,15 +1741,12 @@ export async function checkApproval(
       "the path of the spec directory holds a character the git reads do not accept",
     );
   }
-  let defaultCommit: string;
-  try {
-    defaultCommit = resolveRef(git.repo, request.defaultRef);
-  } catch (err) {
-    if (!(err instanceof LintGitError)) throw err;
+  if (defaultCommit === null) {
     return refuse("the default ref does not resolve to a commit");
   }
 
-  const facts = await readHostFacts(request.host, mode);
+  const reviewPaths = reviewPathsOf(specsRoot);
+  const facts = await readHostFacts(request.host, mode, reviewPaths);
   const pull = facts.pullRequest.ok ? facts.pullRequest.value : null;
   const history = historyProblem(git.repo);
   // In a history that cannot be relied on nothing is derived and nothing
@@ -1732,16 +1761,6 @@ export async function checkApproval(
       : landed === null
         ? openSpans(measureOf(git, defaultCommit))
         : landed.spans;
-  // Who may approve is what the default branch says now, with or without a
-  // base commit: an approver revoked there after the pull request base, or
-  // an account made an agent identity there, must not count. The base is
-  // only compared with the base the host reports.
-  const config = configOf(
-    loadConfigAtReference(
-      { ...git, reference: defaultCommit },
-      { add: () => {} },
-    ),
-  );
   const standing: Fact<StandingApproval[]> = facts.reviews.ok
     ? { ok: true, value: standingApprovals(facts.reviews.value) }
     : { ok: false };
@@ -1783,6 +1802,7 @@ export async function checkApproval(
     request,
     dir,
     specPath,
+    specsRoot,
     git,
     mode,
     history,
@@ -1798,6 +1818,7 @@ export async function checkApproval(
     order,
     counted,
     coldreadJudged: { value: "not-judged" },
+    reviewPaths,
     reviewUnverified: { paths: [] },
   };
 

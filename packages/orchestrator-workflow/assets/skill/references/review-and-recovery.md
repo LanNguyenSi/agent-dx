@@ -139,19 +139,19 @@ workflow, the replay of every earlier probe included.
 The briefing of a narrow round carries these lines in its `constraints`
 field; the input contract gains no field for them:
 
-- The round kind, `narrow`, and the findings the round is limited to.
-- A time budget. It is a soft checkpoint, and the orchestrator chooses its
+- `round: narrow` The round kind, `narrow`, and the findings the round is limited to.
+- `time budget:` A time budget. It is a soft checkpoint, and the orchestrator chooses its
   value for the round.
-- The mandatory probes: one mutation probe per fixed finding and one per
+- `mandatory probes:` The mandatory probes: one mutation probe per fixed finding and one per
   behaviour branch the round adds or changes.
-- The replay scope: the implementer replays an earlier round's probe only
+- `replay scope:` The replay scope: the implementer replays an earlier round's probe only
   when the round's delta touches the probe's mutant file, the test file that
   killed it, a file that imports or is imported by either, a file either one
   reads at run time, or a fixture, configuration, or build step they share.
   When in doubt, the probe is replayed. A probe whose killing test file
   is not recorded is replayed. A narrow briefing without this line means:
   the implementer replays every earlier probe.
-- The checks the round may leave out, and for each one who runs it before
+- `may leave out:` The checks the round may leave out, and for each one who runs it before
   acceptance: the full test suite where targeted tests cover the delta, and
   checks that need a real environment. No other non-replay check may be left
   out; replays follow the replay scope.

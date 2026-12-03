@@ -16,6 +16,12 @@
  * has that value, and throws where it has none.
  */
 
+import {
+  DEFAULT_SPECS_ROOT,
+  reviewPathOfRoot,
+  specsRootProblem,
+} from "../formats/specs-root.js";
+
 /** The states of a submitted review that the approval check knows. */
 export const REVIEW_STATES = [
   "APPROVED",
@@ -55,9 +61,47 @@ export const REF_UPDATE_KINDS = [
 ] as const;
 export type RefUpdateKind = (typeof REF_UPDATE_KINDS)[number];
 
-/** The paths whose review enforcement the approval check asks for. */
-export const REVIEW_PATHS = ["specs/", ".spec-gate/"] as const;
-export type ReviewPath = (typeof REVIEW_PATHS)[number];
+/**
+ * A path whose review enforcement the approval check asks for: a directory
+ * of the repository with a trailing `/`.
+ */
+export type ReviewPath = `${string}/`;
+
+/** The settings directory, whose review is asked about whatever the spec root is. */
+export const SETTINGS_REVIEW_PATH: ReviewPath = ".spec-gate/";
+
+/**
+ * The paths condition 6 asks the host about for a repository whose config
+ * names no `specs_root`: the default spec root and `.spec-gate/`, in that
+ * order.
+ */
+export const REVIEW_PATHS: readonly ReviewPath[] = [
+  reviewPathOfRoot(DEFAULT_SPECS_ROOT) as ReviewPath,
+  SETTINGS_REVIEW_PATH,
+];
+
+/**
+ * The paths condition 6 asks the host about: the spec root of the
+ * repository (`specs/` unless `specs_root` says otherwise) and
+ * `.spec-gate/`, in that order. `root` is a valid spec root.
+ */
+export function reviewPathsOf(root: string): ReviewPath[] {
+  return [reviewPathOfRoot(root) as ReviewPath, SETTINGS_REVIEW_PATH];
+}
+
+/**
+ * The review paths of an adapter option `specsRoot`: those of the default
+ * root when it is absent, those of the root it names when that is a valid
+ * spec root. Anything else is a configuration that went wrong and is
+ * refused, as the other options of the adapter are.
+ */
+export function reviewPathsOfOption(specsRoot: unknown): readonly ReviewPath[] {
+  if (specsRoot === undefined) return REVIEW_PATHS;
+  if (specsRootProblem(specsRoot) !== null) {
+    throw new Error("github: specsRoot must be a valid spec root path");
+  }
+  return reviewPathsOf(specsRoot as string);
+}
 
 /** The pull request under check. */
 export interface HostPullRequest {

@@ -1793,6 +1793,103 @@ validateReviewReportCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });
 
+const validateBriefingCommand = program
+  .command("validate-briefing")
+  .description(
+    "Check a subagent briefing's YAML against the Subagent input contract, the narrow-round constraint lines, and the org-local rules file; reports structural validity ONLY, never whether the briefing is adequate for its task, and never authorizes a spawn",
+  )
+  .argument(
+    "<file>",
+    "path to a file holding the briefing's YAML, or - to read stdin",
+  )
+  .option("--format <format>", "output format: text (default) or json", "text")
+  .option(
+    "--rules <file>",
+    "JSON file of org-local briefing rules (default: .ai/workflow/briefing-rules.json when it exists)",
+  )
+  // Same reason as `validate-review-report`: commander's subcommand default
+  // lets a trailing extra argument through.
+  .allowExcessArguments(false)
+  .action(async (file: string, opts: { format?: string; rules?: string }) => {
+    // Imported dynamically for the same reason as `validate-review-report`.
+    const {
+      BriefingRulesError,
+      STRUCTURAL_ONLY_NOTE,
+      escapeControlChars,
+      loadBriefingRules,
+      renderBriefingResult,
+      renderInputProblem,
+      validateBriefing,
+    } = await import("./briefing.js");
+    const format = opts.format ?? "text";
+    if (format !== "text" && format !== "json") {
+      console.error(
+        `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
+      );
+      console.error(STRUCTURAL_ONLY_NOTE);
+      process.exitCode = 2;
+      return;
+    }
+    // Every line this command prints about its input comes out of the
+    // renderers in `briefing.ts`, which escape what the input supplied.
+    const print = (output: { stdout: string[]; stderr: string[] }): void => {
+      for (const line of output.stderr) console.error(line);
+      for (const line of output.stdout) console.log(line);
+    };
+    // An input problem (unreadable briefing or rules file): exit 2, with
+    // the JSON envelope on stdout under `--format json`.
+    const inputProblem = (
+      path: string,
+      expected: string,
+      got: string,
+      plain: string,
+    ): void => {
+      print(renderInputProblem({ path, expected, got, plain }, format));
+      process.exitCode = 2;
+    };
+
+    let rules: ReturnType<typeof loadBriefingRules>;
+    try {
+      rules = loadBriefingRules(opts.rules, process.cwd());
+    } catch (error) {
+      if (!(error instanceof BriefingRulesError)) throw error;
+      inputProblem(
+        "<rules>",
+        "a readable rules file in the documented shape",
+        error.message,
+        error.message,
+      );
+      return;
+    }
+
+    let raw: string;
+    try {
+      raw = readFileSync(file === "-" ? 0 : file, "utf8");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const label = file === "-" ? "stdin" : file;
+      inputProblem(
+        "<file>",
+        "a readable file",
+        message,
+        `Could not read ${label}: ${message}`,
+      );
+      return;
+    }
+
+    const result = validateBriefing(raw, rules);
+    print(renderBriefingResult(result, format));
+    // A briefing with no mapping to check is an input problem, not a
+    // finding about a briefing: exit 2 like the other unreadable inputs.
+    process.exitCode = result.unreadable ? 2 : result.valid ? 0 : 1;
+  });
+
+// A commander parsing failure (a missing `<file>`, an unknown option, excess
+// arguments) is a usage error, exit 2, not a finding about a briefing.
+validateBriefingCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+
 program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
