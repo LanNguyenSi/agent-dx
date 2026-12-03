@@ -327,7 +327,7 @@ function isLineFormMapping(element: unknown): boolean {
   if (!isPlainRecord(element)) return false;
   const keys = Object.keys(element);
   if (keys.length !== 1) return false;
-  return classifyLine(normaliseLine(`${keys[0]}:`), 0).kind !== "plain";
+  return classifyLine(`${keys[0]}:`, 0).kind !== "plain";
 }
 
 function checkMapping(
@@ -546,10 +546,16 @@ function withinWildcardBudget(matched: string): boolean {
   return wildcards * 2 <= matched.length;
 }
 
-const NOT_ALPHANUMERIC = `(?![a-z0-9${WILDCARD}])`;
+/**
+ * Where a word starts and ends in folded text: no ASCII letter goes before
+ * or after it. A digit or a letter of another script glued to a label does
+ * not make it another word, so such a label still reads as a look-alike.
+ */
+const WORD_START = "(?<![a-z])";
+const WORD_END = "(?![a-z])";
 
 const NARROW_MENTION = new RegExp(
-  `(?<![a-z0-9${WILDCARD}])${lenientWord("narrow")}${NOT_ALPHANUMERIC}`,
+  `${WORD_START}${lenientWord("narrow")}${WORD_END}`,
   "g",
 );
 
@@ -606,8 +612,8 @@ function labelShape(
   const label = `${words.map(lenientWord).join(" ?")}s?${tail}`;
   return {
     form: formById(id),
-    start: new RegExp(`^${label}${NOT_ALPHANUMERIC}`),
-    later: new RegExp(`(?<![a-z0-9${WILDCARD}])(${label}) ?[:=]`, "g"),
+    start: new RegExp(`^${label}${WORD_END}`),
+    later: new RegExp(`${WORD_START}(${label}) ?[:=]`, "g"),
   };
 }
 
@@ -616,7 +622,7 @@ function labelShape(
  * not a letter (digits, punctuation, markers) and a short enumerator such
  * as `a)` or `ii.`.
  */
-const LEADING_NOISE = /^(?:[^a-z\u0001]+|[a-z]{1,3}[.)] )+/;
+const LEADING_NOISE = /^(?:[^a-z\u0001]+|[a-z]{1,3}[.)])+/;
 
 const LABEL_SHAPES: readonly LabelShape[] = [
   labelShape("round", ["round"], `(?: ?${lenientWord("kind")})?`),

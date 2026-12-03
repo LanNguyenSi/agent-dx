@@ -1558,6 +1558,25 @@ const SPELLINGS: Spelling[] = [
     line(f, insertAt(f.label, "\u0007")),
   ),
   lookalike("a zero-width space before the label", (f) => `\u200b${line(f)}`),
+  lookalike("a long s for an s of the label", (f) =>
+    f.label.includes("s") ? line(f, f.label.replace("s", "\u017f")) : undefined,
+  ),
+  lookalike("a kelvin sign in round kind", (f) =>
+    f.id === "round" ? "round \u212aind: narrow F1" : undefined,
+  ),
+  lookalike(
+    "a letter of another script after the label",
+    (f) => `${f.label}\u0434: ${f.body}`,
+  ),
+  lookalike(
+    "a letter of another script before the label",
+    (f) => `\u0434${f.label}: ${f.body}`,
+  ),
+  lookalike("a digit after the label", (f) => `${f.label}2: ${f.body}`),
+  lookalike(
+    "a letter enumerator without a space and no colon",
+    (f) => `a)${f.label} ${f.body}`,
+  ),
   lookalike("a Cyrillic letter in the label", (f) =>
     line(
       f,
@@ -1911,6 +1930,14 @@ describe("validateBriefing: the round label outside the narrow form", () => {
       "\u0434\u043b\u044f \u0448\u044e\u0436\u0444\u044b \u0434\u043b\u044f: x",
     ],
     [
+      "a word of another script before a label without a colon",
+      "\u0434\u043b\u044f time budget 20 min",
+    ],
+    [
+      "a word that ends in a dot before a label without a colon",
+      "note. time budget 20 min",
+    ],
+    [
       "such words later in the entry",
       "see \u0434\u043b\u044f \u0448\u044e\u0436\u0444\u044b \u0434\u043b\u044f: x",
     ],
@@ -1924,6 +1951,14 @@ describe("validateBriefing: the round label outside the narrow form", () => {
   it.each([
     ["an equals sign and another kind", "round = redesign"],
     ["a fullwidth colon and another kind", "round\uff1a redesign"],
+    [
+      "round kind with an equals sign and another kind",
+      "round kind = redesign",
+    ],
+    [
+      "roundkind with a fullwidth colon and another kind",
+      "roundkind\uff1a redesign",
+    ],
     ["nothing after the label", "round"],
     ["the label later, then narrow", "this round: narrow, F1"],
     ["narrow before the label", "narrow round: F1, F2"],
@@ -1988,6 +2023,7 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
     expect(normaliseLine('  - 3. `"  round: narrow')).toBe("round: narrow");
     expect(normaliseLine("**round: narrow F1**")).toBe("round: narrow F1");
     expect(normaliseLine("__round: narrow F1__")).toBe("round: narrow F1");
+    expect(normaliseLine('"round: narrow F1"')).toBe("round: narrow F1");
     expect(normaliseLine("'round: narrow `x`'")).toBe("round: narrow `x");
     expect(normaliseLine("+ 1) * _x_ ")).toBe("x");
     expect(normaliseLine("-round: narrow")).toBe("-round: narrow");
@@ -2010,6 +2046,19 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
     expect(foldText("r\u00f3und, ro\u0301und, \u00c5")).toBe("round, round, a");
     expect(foldText("r\u043eund \u03bf \u0585")).toBe("round o o");
     expect(foldText("a\u02d0b\u0589c\u05c3d\u2236e\ua789")).toBe("a:b:c:d:e:");
+    // Every letter the look-alike table maps, script by script.
+    expect(
+      foldText(
+        "\u0430\u0432\u0441\u0501\u0435\u04bb\u0456\u0458\u043a\u04cf\u043c\u043f\u043e\u0440\u051b\u0433\u0455\u0442\u0438\u0475\u051d\u0445\u0443",
+      ),
+    ).toBe("abcdehijklmnopqrstuvwxy");
+    expect(
+      foldText(
+        "\u03b1\u03b2\u03b5\u03b9\u03ba\u03b7\u03bf\u03c1\u03c4\u03c5\u03bd\u03c9\u03c7",
+      ),
+    ).toBe("abeiknoptuvwx");
+    expect(foldText("\u0581\u0570\u0578\u0585\u0566\u057d")).toBe("ghnoqu");
+    expect(foldText("\u0251\u0111\u0261\u0131\u0142\u00f8")).toBe("adgilo");
     expect(foldText("\u0434 \u4e2d 5 \u2022")).toBe("\u0001 \u0001 5 \u2022");
     expect(foldText("a \u200b b")).toBe("a b");
     expect(foldText("\u212aelvin \u017f")).toBe("kelvin s");
@@ -2044,7 +2093,7 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
     const result = check(
       narrowBriefing([
         ...NARROW_CONSTRAINTS.slice(0, 4),
-        `may leave out: the full suite${br}stay in scope${br}may leave out: hygiene`,
+        `stay in scope${br}may leave out: hygiene`,
       ]),
     );
     expect(result.diagnostics).toMatchObject([
@@ -2479,6 +2528,7 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "the full suite; a replay is not among them. The run mode is batch",
     "the preview method",
     "a replay in the rerun mode",
+    "a replay of the slow suite; the run mode is batch",
     "any testbed check in a real environment",
     "every checksum comparison",
     `the replay of ${"x ".repeat(110)}in run mode single`,

@@ -81,11 +81,13 @@ and a passing check authorizes no spawn.
   without a trace. That covers a colon that is not the ASCII colon (a
   fullwidth colon, say), `=` or nothing in its place, a word between the label
   and the colon, label words joined without a separator, a plural or singular
-  of the label, a marker the list above does not name, and a label that
-  carries an invisible character, an accent, a fullwidth letter or a letter of
-  another script. A label later in a line counts too when a colon or `=`
-  follows it (`note: may leave out: ...`). Start the line with the form, or
-  word it so that it does not start like a label.
+  of the label, a marker the list above does not name (`a)`, `ii.`), and a
+  label that carries an invisible character, an accent, a fullwidth letter or
+  a letter of another script, inside it or directly before or after it; a
+  digit directly after the label counts as well. A label later in a line
+  counts too when a colon or `=` follows it (`note: may leave out: ...`).
+  Start the line with the form, or word it so that it does not start like a
+  label.
   The word `round` is also an ordinary word, so it counts as a look-alike
   only when the line says `narrow` somewhere, or when the line starts with it
   and no word or number follows the label (`round = redesign`);
