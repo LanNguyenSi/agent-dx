@@ -778,6 +778,151 @@ it("--remote selects which remote sets base_commit and commands_ref", async () =
 });
 
 // ---------------------------------------------------------------------------
+// The integration branch: --branch
+// ---------------------------------------------------------------------------
+
+/**
+ * Pushes a `develop` branch to the remote, one commit past the default
+ * branch, and returns its head. The remote's own HEAD keeps naming the
+ * default branch, as in a repository that integrates on `develop` while its
+ * host default is `main`.
+ */
+async function pushDevelop(fx: Fixture, branch = "develop"): Promise<string> {
+  const base = (await git(fx.repo, "rev-parse", "HEAD")).stdout.trim();
+  fs.writeFileSync(path.join(fx.repo, "on-develop.txt"), "on develop\n");
+  await git(fx.repo, "add", "on-develop.txt");
+  await git(fx.repo, "commit", "-qm", "on develop");
+  const head = (await git(fx.repo, "rev-parse", "HEAD")).stdout.trim();
+  await git(fx.repo, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  await git(fx.repo, "reset", "-q", "--hard", base);
+  return head;
+}
+
+it("--branch sets base_commit and commands_ref to the head of that branch", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const develop = await pushDevelop(fx);
+  expect(develop).not.toBe(fx.remoteHead);
+
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-branch", "--branch", "develop"],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  const meta = readMeta(fx.repo, "sg-branch");
+  expect(meta.base_commit).toBe(develop);
+  expect(meta.commands_ref).toBe(develop);
+  expect(meta.base_commit).not.toBe(fx.remoteHead);
+});
+
+it("without --branch the remote default branch still sets the refs", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const develop = await pushDevelop(fx);
+
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-nobranch"],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  const meta = readMeta(fx.repo, "sg-nobranch");
+  expect(meta.base_commit).toBe(fx.remoteHead);
+  expect(meta.commands_ref).toBe(fx.remoteHead);
+  expect(meta.base_commit).not.toBe(develop);
+});
+
+it("--branch names the branch even when the remote HEAD names no branch", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const develop = await pushDevelop(fx);
+  // The host default is unusable: intake must not read it at all here.
+  await git(fx.remote, "update-ref", "refs/tags/trunk", fx.remoteHead);
+  fs.writeFileSync(path.join(fx.remote, "HEAD"), "ref: refs/tags/trunk\n");
+
+  const run = await runCli(
+    [
+      "intake",
+      "file",
+      ticket,
+      "--id",
+      "sg-branch-nohead",
+      "--branch",
+      "develop",
+    ],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(readMeta(fx.repo, "sg-branch-nohead").base_commit).toBe(develop);
+});
+
+it("--branch and --remote combine: the branch of the named remote is fetched", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const other = path.join(fx.root, "second.git");
+  fs.mkdirSync(other);
+  await git(other, "-c", "init.defaultBranch=main", "init", "-q", "--bare");
+  await git(fx.repo, "push", "-q", other, "HEAD:refs/heads/main");
+  fs.writeFileSync(path.join(fx.repo, "on-side.txt"), "on side\n");
+  await git(fx.repo, "add", "on-side.txt");
+  await git(fx.repo, "commit", "-qm", "on side");
+  const side = (await git(fx.repo, "rev-parse", "HEAD")).stdout.trim();
+  await git(fx.repo, "push", "-q", other, "HEAD:refs/heads/side");
+  await git(fx.repo, "remote", "add", "second", other);
+
+  const run = await runCli(
+    [
+      "intake",
+      "file",
+      ticket,
+      "--id",
+      "sg-branch-remote",
+      "--remote",
+      "second",
+      "--branch",
+      "side",
+    ],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  const meta = readMeta(fx.repo, "sg-branch-remote");
+  expect(meta.base_commit).toBe(side);
+  expect(meta.commands_ref).toBe(side);
+});
+
+it("a branch the remote does not have is refused and writes nothing", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-nosuch", "--branch", "nosuch"],
+    fx.repo,
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toContain("fetch-failed");
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+for (const hostile of ["-x", "-", "", "a b", "a/../b", "a//b", "a.lock"]) {
+  it(`--branch ${JSON.stringify(hostile)} is refused before any fetch`, async () => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo);
+    // The remote is gone: only a refusal that needs no fetch stays named by
+    // the branch, and no ls-remote and no fetch may run.
+    fs.rmSync(fx.remote, { recursive: true, force: true });
+    const before = await refSnapshot(fx.repo);
+
+    const run = await runCli(
+      ["intake", "file", ticket, "--id", "sg-badbranch", `--branch=${hostile}`],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("bad-branch");
+    expect(run.stderr).not.toContain("no-remote");
+    expect(await refSnapshot(fx.repo)).toBe(before);
+    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The configured remote is trusted as configured
 // ---------------------------------------------------------------------------
 
@@ -1157,6 +1302,35 @@ it("--git-timeout 1 stops a fetch that hangs after ls-remote answered", async ()
   expect(
     fs.readFileSync(path.join(fx.root, "calls.count"), "utf8").trim(),
   ).toBe("2");
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+}, 60_000);
+
+it("--git-timeout 1 stops the fetch of the branch --branch names, which is the only remote call", async () => {
+  const { fx, pidFile } = await makeHangingRemote(0);
+  const ticket = writeTicket(fx.repo);
+  const started = Date.now();
+  const run = await runCli(
+    [
+      "intake",
+      "file",
+      ticket,
+      "--id",
+      "sg-hang-branch",
+      "--repo",
+      fx.repo,
+      "--branch",
+      "develop",
+      "--git-timeout",
+      "1",
+    ],
+    fx.repo,
+  );
+  await expectHangTimedOut(run, pidFile, started, "fetch-failed");
+  // Without a named branch the first remote call is the HEAD read of
+  // `ls-remote`; with one it is the fetch of the named branch, alone.
+  expect(
+    fs.readFileSync(path.join(fx.root, "calls.count"), "utf8").trim(),
+  ).toBe("1");
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 }, 60_000);
 

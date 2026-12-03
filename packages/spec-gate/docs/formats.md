@@ -195,14 +195,18 @@ into the repository. `raw` is `false` with `--no-raw`, when
 without raw: `{ "id", "kind" }` per non-empty unit of `splitSourceLines`,
 with the ID from `formatSourceLineId`, so the ledger works either way.
 `base_commit` and `commands_ref` are the same commit: the head of
-`refs/heads/<default branch>` on the remote, 40 hex characters (SHA-1) or 64
-(SHA-256), and nothing else. Only code sets them; no option and no input file
-sets or overrides them. The default branch is read from the remote's own HEAD
-symref and must be a valid branch name under `refs/heads/` that does not start
-with `-`; otherwise intake stops with `bad-default-branch`. The remote is named
+`refs/heads/<branch>` on the remote, 40 hex characters (SHA-1) or 64
+(SHA-256), and nothing else. That branch is the one `--branch <name>` names,
+or, without it, the remote's default branch. Only code sets them; no option and
+no input file sets or overrides a commit (`--branch` names a branch whose head
+is fetched, never a commit). The default branch is read from the remote's own
+HEAD symref and must be a valid branch name under `refs/heads/` that does not
+start with `-`; otherwise intake stops with `bad-default-branch`. A `--branch`
+name is checked the same way, before any fetch, and refused with `bad-branch`.
+The remote is named
 by `--remote` and must be a configured remote (a plain name; a URL, a path or
 `.` is refused with `bad-remote`, an unknown name with `no-remote`). Intake
-fetches the full ref `refs/heads/<default branch>` only, so a tag of the same
+fetches the full ref `refs/heads/<branch>` only, so a tag of the same
 name is never picked; it writes no local ref, fetches no tag, prunes nothing,
 reads the commit id from the one line `FETCH_HEAD` holds and peels it to a
 commit. Every git call runs without a shell, without any `GIT_*` variable of

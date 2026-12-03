@@ -19,14 +19,56 @@ npm i -D @lannguyensi/spec-gate   # then: npx spec-gate --help
 Every JSON report line ends with `gate_version`, the version of the spec-gate
 that wrote it.
 
+## Integration branch other than main
+
+A repository that integrates on another branch than its host default branch
+(a gitflow repository whose host default is `main` and whose integration
+branch is `develop`) needs no configuration and no new verb: it names that
+branch on the command line of every verb that reads git. No verb consults
+`origin/HEAD`, and the only one that reads the remote's HEAD symref is
+`intake file` when `--branch` is absent, so none of them takes the integration
+branch from the host.
+
+The verbs that take the reference branch take it as a full ref name under
+`refs/`, exactly as `lint` documents it; the short form `origin/develop` is
+refused. For a checkout that fetched `develop` from `origin` that is
+`refs/remotes/origin/develop`:
+
+- `spec-gate intake file <path> --id <spec-id> --branch develop` records
+  `base_commit` and `commands_ref` as the head of `refs/heads/develop` on the
+  remote (`--remote <name>` picks the remote, `--branch <name>` the branch;
+  without `--branch` the remote's own default branch is read, as before).
+  `--check` neither writes nor fetches, so it uses neither of the two.
+- `spec-gate lint <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate propose <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate repo-check --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate export <spec-dir> --format ow --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate approve-check <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop --github-repo <owner/name> --pr <number>`
+  (also with `--merged`)
+- `spec-gate closure <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop --start <commit>`
+- `spec-gate drift <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop --to <commit>`
+
+The pull request that carries the spec must then target `develop` as well:
+`approve-check` reports `target-not-default` when the branch the host reports
+as the pull request's target is not the branch `--default-ref` holds. The
+checkout must hold the branch's history: the fetch of `develop` is the job of
+the CI run, exactly as for `main`, and a `--default-ref` that does not resolve
+to a commit exits 2.
+
 ## intake file
 
 `spec-gate intake file <path> --id <spec-id>` creates `specs/<id>/source/`
 in the target repository from a local file, with `base_commit` and
-`commands_ref` set to the head of the remote default branch. Its other options
+`commands_ref` set to the head of the remote default branch, or of the branch
+`--branch <name>` names. Its other options
 are `--repo <dir>` (the target repository, default the git toplevel of the
 current directory), `--remote <name>` (the remote whose default branch sets
-`base_commit` and `commands_ref`, default `origin`), `--author <name>` (the
+`base_commit` and `commands_ref`, default `origin`), `--branch <name>` (the
+branch of that remote whose head sets them, for a repository that integrates on
+another branch than the remote's default; the name must be one `git
+check-ref-format --branch` accepts and must not start with `-`, and it is
+refused before anything is fetched; see [Integration branch other than
+main](#integration-branch-other-than-main)), `--author <name>` (the
 author recorded on the body section), `--attach <path>` (record a local
 attachment by name, hash, size and type, repeatable; the file is never copied),
 `--no-raw` (do not write `ticket.md` and record `raw: false`) and `--check`

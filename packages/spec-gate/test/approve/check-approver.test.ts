@@ -18,6 +18,9 @@ import {
 
 const NO_COMMIT = "0".repeat(40);
 
+/** The default ref of a repository that integrates on `develop`. */
+const REMOTE_DEVELOP = "refs/remotes/origin/develop";
+
 /** The standard repository: proposed spec at the head, `CONFIG` on the default branch. */
 let S: Scenario;
 
@@ -143,6 +146,83 @@ describe("condition 2: the approver is allowed", { timeout: 60_000 }, () => {
     });
     expect(report.approved).toBe(false);
     expect(failing(report)).toEqual([2]);
+  });
+
+  describe("the integration branch is develop, not the host default", () => {
+    /** The refs of a `develop` integration branch, all at the default-ref tip. */
+    async function withDevelop(s: Built): Promise<void> {
+      const tip = s.tip ?? s.c1;
+      await s.repo.setRef(REMOTE_DEVELOP, tip);
+      await s.repo.setRef("refs/heads/develop", tip);
+      await s.repo.setRef("refs/remotes/upstream/develop", tip);
+    }
+
+    it("a pull request into develop with the develop default ref: approved", async () => {
+      const s = await build();
+      await withDevelop(s);
+      const report = await check(
+        s,
+        {
+          pullRequest: pullRequestOf(s, { targetRef: "refs/heads/develop" }),
+        },
+        { defaultRef: REMOTE_DEVELOP },
+      );
+      expect(failing(report)).toEqual([]);
+      expect(report.approved).toBe(true);
+    });
+
+    it("a pull request into main with the develop default ref: target-not-default", async () => {
+      const s = await build();
+      await withDevelop(s);
+      const report = await check(s, {}, { defaultRef: REMOTE_DEVELOP });
+      expect(cond(report, 2)).toMatchObject({
+        ok: false,
+        code: "target-not-default",
+      });
+      expect(report.approved).toBe(false);
+      expect(failing(report)).toEqual([2]);
+    });
+
+    it("a pull request into develop with the main default ref: target-not-default", async () => {
+      const s = await build();
+      await withDevelop(s);
+      const report = await check(s, {
+        pullRequest: pullRequestOf(s, { targetRef: "refs/heads/develop" }),
+      });
+      expect(cond(report, 2)).toMatchObject({
+        ok: false,
+        code: "target-not-default",
+      });
+      expect(report.approved).toBe(false);
+    });
+
+    it("a default ref under refs/heads of the same name holds as well", async () => {
+      const s = await build();
+      await withDevelop(s);
+      const report = await check(
+        s,
+        {
+          pullRequest: pullRequestOf(s, { targetRef: "refs/heads/develop" }),
+        },
+        { defaultRef: "refs/heads/develop" },
+      );
+      expect(cond(report, 2).code).toBe("ok");
+      expect(report.approved).toBe(true);
+    });
+
+    it("the default ref of another remote holds for develop too", async () => {
+      const s = await build();
+      await withDevelop(s);
+      const report = await check(
+        s,
+        {
+          pullRequest: pullRequestOf(s, { targetRef: "refs/heads/develop" }),
+        },
+        { defaultRef: "refs/remotes/upstream/develop" },
+      );
+      expect(cond(report, 2).code).toBe("ok");
+      expect(report.approved).toBe(true);
+    });
   });
 
   describe("the base commit: the one given and the one the host reports", () => {
