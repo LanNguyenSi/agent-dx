@@ -25,9 +25,8 @@ A repository that integrates on another branch than its host default branch
 (a gitflow repository whose host default is `main` and whose integration
 branch is `develop`) needs no configuration and no new verb: it names that
 branch on the command line of every verb that reads git. No verb consults
-`origin/HEAD`, and the only one that reads the remote's HEAD symref is
-`intake file` when `--branch` is absent, so none of them takes the integration
-branch from the host.
+`origin/HEAD`. Only `intake file` reads the remote's HEAD symref, and only
+when `--branch` is absent.
 
 The verbs that take the reference branch take it as a full ref name under
 `refs/`, exactly as `lint` documents it; the short form `origin/develop` is
