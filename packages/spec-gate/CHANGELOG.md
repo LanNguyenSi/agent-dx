@@ -69,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `repo-check`, the fetched head of the remote branch for `intake file`. A new
   `repo-check` finding, `specs-root-moved`, reports a `specs_root` that
   differs between the diff base and `HEAD` while a protected spec (a status
-  other than `draft`, or a sibling `bindings.log`) lies under the old root.
+  other than `draft`, or a sibling `bindings.log`) lies under the old root in
+  the tree of the diff base, of the default-branch tip or of `HEAD`.
   Upgrade note: a repository that does not set the key behaves as before,
   with these changed texts: the `approve-check` and `propose` refusals and the `bindings-log`
   finding `spec-off-layout` now read "one level below the spec root specs/ of

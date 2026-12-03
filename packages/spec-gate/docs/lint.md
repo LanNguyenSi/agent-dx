@@ -269,12 +269,12 @@ diff base. For each protected spec, the tree of `HEAD` must hold:
 | `spec-status-reverted` | a status other than `draft`, when the status at the diff base was not `draft` |
 | `log-removed` | a regular file at the path of every sibling `bindings.log` of the diff base |
 
-One more finding starts at `HEAD` alone, not at the diff base:
+Two more findings do not start at the diff base alone. `log-missing` starts at `HEAD`; `specs-root-moved` also reads the tip of the default branch and `HEAD`:
 
-| Code | Condition at `HEAD` |
+| Code | Condition |
 |---|---|
 | `log-missing` | a spec the pull request adds or changes at `<root>/<name>/spec.md` (its entry differs from the diff base's) with status `proposed` has a regular `bindings.log` (ASCII case ignored) beside it in the `HEAD` tree; `<root>` is `specs` unless `specs_root` says otherwise at the `--default-ref` commit |
-| `specs-root-moved` | when `specs_root` at `HEAD` differs from the one at the diff base, no protected spec (a status other than `draft`, or a sibling `bindings.log`) lies at `<old root>/<name>/` at the diff base; one finding for each that does, whatever `HEAD` holds under the old or the new root. The root is set once: a repository that holds protected specs keeps its root, and moving specs to a new root is not supported, because their propose and bind records point at the old paths. Drafts without a log under the old root, and specs outside `<old root>/<name>/`, are not affected |
+| `specs-root-moved` | when `specs_root` at `HEAD` differs from the one at the diff base, no protected spec (a status other than `draft`, or a sibling `bindings.log`) lies at `<old root>/<name>/` in the tree of the diff base, in the tree of the `--default-ref` commit (a spec merged after the pull request forked) or in the tree of `HEAD` (a spec the same change adds); one finding for each spec path that does, whichever tree names it first. The root is set once: a repository that holds protected specs keeps its root, and moving specs to a new root is not supported, because their propose and bind records point at the old paths. Drafts without a log under the old root, and specs outside `<old root>/<name>/`, are not affected |
 
 `log-missing` is the pull-request-wide side of the ignored-log fault: `propose`
 writes the log with the status, so a proposed spec with no log in the tree was
@@ -294,8 +294,8 @@ the pull request adds under a new root in the same change that sets
 does not judge it either, as the reference then holds the new root only after
 the merge and the spec is unchanged); the lint and `approve-check` of that
 spec report the missing log where they run. This is a known gap. Such a change
-cannot hold protected specs under the old root (`specs-root-moved`), but it can
-add new ones under the new root.
+cannot leave protected specs under the old root in any of the three trees
+(`specs-root-moved`), but it can add new ones under the new root.
 
 A protected spec that turns up at `HEAD` under another path is still
 `spec-removed` for its old path: a proposed spec keeps its directory. A

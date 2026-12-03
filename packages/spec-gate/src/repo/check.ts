@@ -29,14 +29,16 @@
  * otherwise), never the one of HEAD.
  *
  * One finding compares two roots (`specs-root-moved`): the `specs_root` at
- * the diff base differs from the one at HEAD, and the diff base holds a
- * protected spec of the layout under the old root (a status other than
- * `draft`, or a sibling log). The root is set once: a repository with such a
- * spec keeps its root, whatever HEAD holds under the new one, because the
- * propose and bind records of the spec point at its old path. A spec that
- * leaves its old directory is also reported as removed, as it always was.
- * HEAD's config is read here only to see the change of the root, and nothing
- * else takes a root from it.
+ * the diff base differs from the one at HEAD, and a protected spec of the
+ * layout lies under the old root (a status other than `draft`, or a sibling
+ * log) in the diff base tree, in the tree of the reference commit or in the
+ * tree of HEAD. The reference tree covers a spec merged to the default
+ * branch after the pull request forked, the tree of HEAD a spec the same
+ * change adds under the old root. The root is set once: a repository with
+ * such a spec keeps its root, because the propose and bind records of the
+ * spec point at its old path. A spec that leaves its old directory is also
+ * reported as removed, as it always was. HEAD's config is read here only to
+ * see the change of the root, and nothing else takes a root from it.
  *
  * Caps: a tree of more than `MAX_TREE_ENTRIES` entries or more than
  * `MAX_LISTING_BYTES` of listing, or more than `MAX_SPEC_FILES` files named
@@ -164,7 +166,7 @@ interface Candidate {
  * directory. A link, a submodule or a directory named `spec.md` is not one:
  * neither is a spec the lint would read.
  */
-function candidatesOf(base: TreeListing): Candidate[] {
+function candidatesOf(base: TreeListing, where = "the diff base"): Candidate[] {
   const logsByDir = new Map<string, string[]>();
   const specs: Array<{ key: string; entry: TreeEntry; dir: string }> = [];
   for (const [key, entry] of base.entries) {
@@ -180,7 +182,7 @@ function candidatesOf(base: TreeListing): Candidate[] {
   }
   if (specs.length > MAX_SPEC_FILES) {
     throw new TreeTooLargeError(
-      `the diff base holds more than ${MAX_SPEC_FILES} files named ${SPEC_NAME}`,
+      `${where} holds more than ${MAX_SPEC_FILES} files named ${SPEC_NAME}`,
     );
   }
   return specs.map(({ key, entry, dir }) => ({
@@ -337,7 +339,13 @@ function checkHeadLogs(
   return findings;
 }
 
-/** The protected spec `candidate` at the diff base: a status other than `draft`, or a sibling log. */
+/** A tree that is searched for protected specs under the old root, and how its message names it. */
+interface RootSource {
+  where: string;
+  candidates: readonly Candidate[];
+}
+
+/** The protected spec `candidate` of its tree: a status other than `draft`, or a sibling log. */
 function protectedAt(
   repo: string,
   candidate: Candidate,
@@ -352,32 +360,39 @@ function protectedAt(
 /**
  * The findings of a changed spec root: `oldRoot` (at the diff base) and
  * `newRoot` (at HEAD) differ, and a protected spec of the layout under the
- * old root at the diff base exists (see the header), one finding for each.
- * What HEAD holds under either root does not matter. Only specs at the
- * layout are looked at: a protected spec elsewhere is judged by its path as
- * before.
+ * old root exists in the diff base tree, in the tree of the reference
+ * commit (the default-branch tip, which may hold a spec merged after the
+ * pull request forked) or in the tree of HEAD (which may add one in the
+ * same change); one finding for each spec path, whichever tree names it
+ * first. Only specs at the layout are looked at: a protected spec elsewhere
+ * is judged by its path as before.
  */
 function checkRootChanged(
   repo: string,
-  candidates: readonly Candidate[],
+  sources: readonly RootSource[],
   oldRoot: string,
   newRoot: string,
 ): RepoCheckFinding[] {
   if (oldRoot === newRoot) return [];
-  const findings: RepoCheckFinding[] = [];
-  for (const candidate of candidates) {
-    const { dir } = splitKey(candidate.key);
-    if (!isSpecLayoutPath(dir.slice(0, -1), oldRoot)) continue;
-    const at = protectedAt(repo, candidate);
-    if (at === null) continue;
-    const why = at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
-    findings.push({
-      path: displayPath(candidate.key),
-      code: "specs-root-moved",
-      message: `the spec ${at.id} (${why} at the diff base) lies under the spec root ${oldRoot}/ at the diff base, and specs_root is ${newRoot} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
-    });
+  const byPath = new Map<string, RepoCheckFinding>();
+  for (const { where, candidates } of sources) {
+    for (const candidate of candidates) {
+      const { dir } = splitKey(candidate.key);
+      if (!isSpecLayoutPath(dir.slice(0, -1), oldRoot)) continue;
+      const path = displayPath(candidate.key);
+      if (byPath.has(path)) continue;
+      const at = protectedAt(repo, candidate);
+      if (at === null) continue;
+      const why =
+        at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
+      byPath.set(path, {
+        path,
+        code: "specs-root-moved",
+        message: `the spec ${at.id} (${why} ${where}) lies under the spec root ${oldRoot}/ ${where}, and specs_root is ${newRoot} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
+      });
+    }
   }
-  return findings;
+  return [...byPath.values()];
 }
 
 /** Runs the check over resolved git inputs. */
@@ -402,8 +417,23 @@ export function checkRepository(git: GitInputs): RepoCheckReport {
         candidates,
         specsRootAt(git.repo, git.reference),
       ),
-      ...checkRootChanged(git.repo, candidates, oldRoot, newRoot),
     );
+    if (oldRoot !== newRoot) {
+      // Only a changed root reads the two further trees.
+      const tip = listTree(git.repo, git.reference);
+      const sources: RootSource[] = [
+        { where: "at the diff base", candidates },
+        {
+          where: "at the default-branch tip",
+          candidates: candidatesOf(tip, "the default-branch tip"),
+        },
+        {
+          where: "at HEAD",
+          candidates: candidatesOf(head, "HEAD"),
+        },
+      ];
+      findings.push(...checkRootChanged(git.repo, sources, oldRoot, newRoot));
+    }
   } catch (err) {
     if (!(err instanceof TreeTooLargeError)) throw err;
     // Only listing and collecting throw this, before a spec is counted or

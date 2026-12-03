@@ -467,7 +467,8 @@ removes its `bindings.log` is not approved.
   changes under `<root>/<name>/` without a regular `bindings.log` beside it
   (see lint.md). `specs-root-moved` compares the root at the measuring base
   with the one at the head: a changed root with a protected spec under the old
-  one (the root is set once, see lint.md).
+  one in the tree of the measuring base, of the default-branch tip or of the
+  head (the root is set once, see lint.md).
 - The walk starts at the measuring base, not at the tip of the default
   branch: a spec merged there after the pull request forked, which the head
   has not merged, is not counted as removed.

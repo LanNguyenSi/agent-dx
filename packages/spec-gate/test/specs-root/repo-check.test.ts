@@ -121,7 +121,12 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
         },
         "propose and move the root",
       );
-      expect(found(repo)).toEqual(["specs/a/spec.md log-missing"]);
+      // The reference's root judges the log; the added spec under the old
+      // root is also a root change over a protected spec.
+      expect(found(repo)).toEqual([
+        "specs/a/spec.md log-missing",
+        "specs/a/spec.md specs-root-moved",
+      ]);
     });
   });
 
@@ -145,6 +150,7 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
       expect(report.findings[0]!.message).toContain("specs/");
       expect(report.findings[0]!.message).toContain("docs/specs");
       expect(report.findings[0]!.message).toContain("set once");
+      expect(report.findings[0]!.message).toContain("status proposed");
       expect(report.ok).toBe(false);
     });
 
@@ -160,7 +166,12 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
         "specs/a/bindings.log": LOG,
       });
       await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
-      expect(found(repo)).toEqual(["specs/a/spec.md specs-root-moved"]);
+      const report = check(repo);
+      expect(report.findings.map((f) => `${f.path} ${f.code}`)).toEqual([
+        "specs/a/spec.md specs-root-moved",
+      ]);
+      expect(report.findings[0]!.message).toContain("a bindings.log");
+      expect(report.findings[0]!.message).not.toContain("status ");
     });
 
     it("every protected spec left under the old root is its own finding, a draft without a log is none", async () => {
@@ -301,6 +312,116 @@ describe("repo-check under the spec root", { timeout: 120_000 }, () => {
     it("the head names the default root explicitly where there was none: no finding", async () => {
       const repo = await merged(proposed);
       await repo.commit({ [CONFIG]: rootIs("specs") }, "spell the default");
+      expect(found(repo)).toEqual([]);
+    });
+  });
+
+  describe("specs-root-moved reads three trees", () => {
+    const proposed = {
+      "specs/a/spec.md": spec("a", "proposed"),
+      "specs/a/bindings.log": LOG,
+    };
+
+    /**
+     * A repository whose branch `pr` forked from the default branch before
+     * the default branch gained `proposed`, and changes only the root. The
+     * default branch (`tip`) is the reference.
+     */
+    async function forked(): Promise<{ repo: Repo; tip: string }> {
+      const repo = await merged({ "README.md": "x\n" });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      const fork = await repo.sh("rev-parse", "pr~1");
+      await repo.checkout("tip", fork);
+      const tip = await repo.commit(proposed, "propose after the fork");
+      await repo.setRef(REMOTE_MAIN, tip);
+      await repo.checkout("pr");
+      return { repo, tip };
+    }
+
+    it("the default branch gains a proposed spec after the fork and the branch changes only the root: a finding", async () => {
+      const { repo } = await forked();
+      const report = check(repo);
+      expect(report.findings.map((f) => `${f.path} ${f.code}`)).toEqual([
+        "specs/a/spec.md specs-root-moved",
+      ]);
+      expect(report.findings[0]!.message).toContain("status proposed");
+      expect(report.findings[0]!.message).toContain("default-branch tip");
+    });
+
+    it("the same branch after it merged the default-branch tip: one finding, not one per tree", async () => {
+      const { repo } = await forked();
+      await repo.sh("merge", "-q", "--no-edit", "tip");
+      const report = check(repo);
+      expect(report.findings.map((f) => `${f.path} ${f.code}`)).toEqual([
+        "specs/a/spec.md specs-root-moved",
+      ]);
+      // The tree that names the spec first, the diff base, words the message.
+      expect(report.findings[0]!.message).toContain(
+        "(status proposed at the diff base)",
+      );
+    });
+
+    it("the spec only the diff base holds under the old root, deleted on both sides: the move of the root is reported with the removals", async () => {
+      const repo = await merged(proposed);
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "specs/a/spec.md": null,
+          "specs/a/bindings.log": null,
+        },
+        "move the root and delete the spec",
+      );
+      const fork = await repo.sh("rev-parse", "pr~1");
+      await repo.checkout("tip", fork);
+      const tip = await repo.commit(
+        { "specs/a/spec.md": null, "specs/a/bindings.log": null },
+        "delete the spec on the default branch",
+      );
+      await repo.setRef(REMOTE_MAIN, tip);
+      await repo.checkout("pr");
+      expect(found(repo)).toEqual([
+        "specs/a/bindings.log log-removed",
+        "specs/a/spec.md spec-removed",
+        "specs/a/spec.md specs-root-moved",
+      ]);
+    });
+
+    it("the change sets the root and adds a proposed spec with its log under the old root: a finding", async () => {
+      const repo = await merged({ "README.md": "x\n" });
+      await repo.commit(
+        { [CONFIG]: rootIs("docs/specs"), ...proposed },
+        "move the root and propose under the old one",
+      );
+      const report = check(repo);
+      expect(report.findings.map((f) => `${f.path} ${f.code}`)).toEqual([
+        "specs/a/spec.md specs-root-moved",
+      ]);
+      expect(report.findings[0]!.message).toContain("at HEAD");
+    });
+
+    it("the change sets the root and adds a draft without a log under the old root: no finding", async () => {
+      const repo = await merged({ "README.md": "x\n" });
+      await repo.commit(
+        {
+          [CONFIG]: rootIs("docs/specs"),
+          "specs/a/spec.md": spec("a", "draft"),
+        },
+        "move the root and start a draft under the old one",
+      );
+      expect(found(repo)).toEqual([]);
+    });
+
+    it("the root changes and no tree holds a protected spec under the old root: no finding", async () => {
+      const repo = await merged({ "README.md": "x\n" });
+      await repo.commit({ [CONFIG]: rootIs("docs/specs") }, "move the root");
+      const fork = await repo.sh("rev-parse", "pr~1");
+      await repo.checkout("tip", fork);
+      const tip = await repo.commit(
+        { "specs/a/spec.md": spec("a", "draft") },
+        "a draft without a log after the fork",
+      );
+      await repo.setRef(REMOTE_MAIN, tip);
+      await repo.checkout("pr");
       expect(found(repo)).toEqual([]);
     });
   });

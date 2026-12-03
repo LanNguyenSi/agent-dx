@@ -185,7 +185,8 @@ at its path at `HEAD`, parse, keep its id, not go back to `draft` and keep
 its log, and a proposed spec that `HEAD` adds or changes under `<root>/<name>/`
 has its log beside it in the tree (`log-missing`, the sign of a log an ignore
 rule kept out of the commit); a `specs_root` that differs between the diff base
-and `HEAD` while a protected spec lies under the old root is `specs-root-moved`
+and `HEAD` while a protected spec lies under the old root (in the tree of the
+diff base, of the default-branch tip or of `HEAD`) is `specs-root-moved`
 (the root is set once; moving specs to a new root is not supported). It prints one JSON report line (`spec-gate-repo-check/1`) and exits
 0 without findings, 1 with findings and 2 on a usage error. CI runs it on
 every pull request, not only on spec pull requests; it is described in

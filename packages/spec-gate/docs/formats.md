@@ -757,8 +757,9 @@ changes `.spec-gate/`, which fails condition 7. The root is set once: a
 repository that already holds a protected spec (a status other than `draft`, or
 a sibling `bindings.log`) at `<specs_root>/<name>/` keeps its root, and
 `repo-check` reports `specs-root-moved` for each such spec when `specs_root`
-differs between the diff base and `HEAD`, whatever `HEAD` holds under the new
-root (see [lint.md](lint.md)). Moving specs to a new root is not supported,
+differs between the diff base and `HEAD` and the spec lies under the old root
+in the tree of the diff base, of the `--default-ref` commit or of `HEAD` (see
+[lint.md](lint.md)). Moving specs to a new root is not supported,
 because the propose and bind records of a protected spec point at its old path
 and no later check can follow them to a new one. A change of the root is
 allowed while the old root holds drafts without a log only, or no spec at all.
