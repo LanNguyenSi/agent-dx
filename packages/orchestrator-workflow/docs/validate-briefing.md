@@ -174,9 +174,9 @@ The kit ships no rules file and installs none.
 
 Text output prints one line per finding (`path: expected ..., got ...`),
 warnings on stderr, and the structural-only note. Every string that comes
-from the briefing, the rules file or the command line (a field name, a rule
-message, a value, a quoted constraint line, the text of a read error) is
-printed with these characters as escapes (`\n`, `\u001b`, `\u202e`): the C0
+from the briefing, the rules file, a file name or the `--format` value (a
+field name, a rule message, a value, a quoted constraint line, the text of a
+read error) is printed with these characters as escapes (`\n`, `\u001b`, `\u202e`): the C0
 and C1 control characters, DEL, the line and paragraph separators U+2028 and
 U+2029, the zero-width and other invisible format characters, and the
 bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
@@ -196,7 +196,9 @@ mapping, an unreadable or malformed rules file, an unrecognized `--format`
 value, a missing `<file>` argument, an unknown option, or an excess
 positional argument. Under `--format json`, an unreadable file, an unparsable
 briefing and a bad rules file print the JSON object with `valid: false`; the
-other usage errors print plain text to stderr only.
+other usage errors print plain text to stderr only. A message of the option
+parser itself (an unknown option, an excess argument) repeats the argument as
+it was given, without the escapes above.
 
 The field list and the narrow-round line forms are hand-maintained in
 `src/briefing.ts` and pinned against the contract block and the Narrow rounds
