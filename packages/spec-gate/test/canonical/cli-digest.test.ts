@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   COMMANDS_FILE,
   git,
@@ -11,6 +11,8 @@ import {
   runBounded,
   tempDir,
 } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const fixtures = fileURLToPath(

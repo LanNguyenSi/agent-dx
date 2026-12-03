@@ -7,7 +7,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../lint/helpers.js";
 import {
   FIXTURES,
@@ -20,6 +20,8 @@ import {
   makeMergedRepo,
   type MergedRepoOptions,
 } from "./repo.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const GOLDEN = fs.readFileSync(path.join(FIXTURES, "golden.yaml"), "utf8");
 

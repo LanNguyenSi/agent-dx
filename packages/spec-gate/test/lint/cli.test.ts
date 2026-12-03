@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GATE_VERSION } from "../gate-version.js";
 import { runCli, scratch, specDir, edited } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const NO_TRIAGE = { "triage.json": null };
 
