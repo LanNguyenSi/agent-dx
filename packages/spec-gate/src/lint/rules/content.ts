@@ -151,6 +151,46 @@ export function checkBindingStatus(ctx: RuleContext): RuleFinding[] {
 }
 
 /**
+ * A red-first row whose selector is also the selector of another non-static
+ * row: closure reads one run for that selector and cannot say which of the
+ * rows was red, so the red-first row is not proven row by row. The rows that
+ * share are found the way `src/closure/run.ts` counts them: a non-static row
+ * contributes its binding's selector, a static row and a row with no selector
+ * contribute nothing, and the compare is exact string equality. One finding
+ * per red-first row, naming every other row that shares it by ID only.
+ */
+export function checkRedFirstSharedSelector(ctx: RuleContext): RuleFinding[] {
+  const plan = valueOf(ctx.inputs.testplan);
+  const bindings = used(ctx.inputs.bindings) ?? {};
+  const rowsBySelector = new Map<string, string[]>();
+  for (const row of plan) {
+    const selector =
+      row.kind === "static" ? undefined : bindings[row.id]?.selector;
+    if (selector === undefined) continue;
+    const rows = rowsBySelector.get(selector);
+    if (rows === undefined) rowsBySelector.set(selector, [row.id]);
+    else rows.push(row.id);
+  }
+  const findings: RuleFinding[] = [];
+  for (const row of plan) {
+    if (row.kind !== "red-first") continue;
+    const selector = bindings[row.id]?.selector;
+    if (selector === undefined) continue;
+    const others = (rowsBySelector.get(selector) ?? []).filter(
+      (id) => id !== row.id,
+    );
+    if (others.length === 0) continue;
+    findings.push({
+      file: BINDINGS,
+      path: `${row.id}.selector`,
+      id: row.id,
+      message: `red-first row ${row.id} shares its selector with row ${others.join(", ")}: closure cannot tell their results apart`,
+    });
+  }
+  return findings;
+}
+
+/**
  * The ledger maps exactly the source lines of `source/meta.json`: one
  * finding per meta line with no ledger entry, one per ledger entry whose
  * source line the meta does not list. Without `source/meta.json` the ledger
@@ -530,6 +570,18 @@ export const CONTENT_RULES: readonly RuleDef[] = [
     needs: ["testplan"],
     uses: ["bindings"],
     check: checkBindingStatus,
+  },
+  {
+    id: "red-first-shared-selector",
+    level: "warning",
+    profiles: FULL,
+    gated: false,
+    ackable: true,
+    summary:
+      "A red-first row's selector is not also the selector of another non-static row: shared, closure reads one run for it and cannot tell the rows' results apart. Acknowledge with the red-first row ID.",
+    needs: ["testplan"],
+    uses: ["bindings"],
+    check: checkRedFirstSharedSelector,
   },
   {
     id: "ledger-complete",

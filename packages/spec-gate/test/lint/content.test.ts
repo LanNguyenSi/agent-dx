@@ -299,6 +299,141 @@ describe("binding-status: the binding matches the kind at proposed", () => {
   });
 });
 
+describe("red-first-shared-selector: a red-first row owns its selector", () => {
+  const red = (id: string, claim: string) =>
+    `- id: ${id}\n  covers: [AC-1]\n  kind: red-first\n  claim: "${claim}"\n  expected: "HTTP 401"\n  oracle: "AC-1"\n  red_reason: "the behaviour is absent today"\n`;
+  const meas = (id: string, claim: string) =>
+    `- id: ${id}\n  covers: [AC-1]\n  kind: measurement\n  claim: "${claim}"\n  baseline: 100\n  threshold: 250\n  runs: 20\n`;
+  const stat = (id: string, claim: string) =>
+    `- id: ${id}\n  covers: [AC-1]\n  kind: static\n  claim: "${claim}"\n  check_command_ref: lint-cmd\n`;
+  const bind = (id: string, sel?: string) =>
+    sel === undefined
+      ? `${id}:\n  status: new\n`
+      : `${id}:\n  status: new\n  selector: ${sel}\n`;
+  const SH = "auth.test.ts > token";
+
+  it("two red-first rows on one selector both fire, naming the other row", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    });
+    const found = findingsOf(report, "red-first-shared-selector");
+    expect(found.map((f) => [f.file, f.path, f.id, f.level])).toEqual([
+      ["bindings.yaml", "TP-1.selector", "TP-1", "warning"],
+      ["bindings.yaml", "TP-2.selector", "TP-2", "warning"],
+    ]);
+    expect(found[0]!.message).toContain("row TP-2");
+    expect(found[1]!.message).toContain("row TP-1");
+    // the message names row IDs, never the selector text
+    expect(found[0]!.message).not.toContain("auth.test.ts");
+  });
+
+  it("red-first sharing with a measurement row fires once, on the red-first row", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        meas("TP-2", "the endpoint answers within the stated budget"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    });
+    expect(
+      findingsOf(report, "red-first-shared-selector").map((f) => f.id),
+    ).toEqual(["TP-1"]);
+  });
+
+  it("three rows sharing give one finding per red-first row listing the others", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session") +
+        meas("TP-3", "the endpoint answers within the stated budget"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH) + bind("TP-3", SH),
+    });
+    const found = findingsOf(report, "red-first-shared-selector");
+    expect(found.map((f) => f.id)).toEqual(["TP-1", "TP-2"]);
+    expect(found[0]!.message).toContain("row TP-2, TP-3");
+    expect(found[1]!.message).toContain("row TP-1, TP-3");
+  });
+
+  it("distinct selectors are silent", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", "logout.test.ts > ok"),
+    });
+    expect(findingsOf(report, "red-first-shared-selector")).toEqual([]);
+  });
+
+  it("a static row sharing the selector is silent: closure ignores it", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        stat("TP-2", "the login page renders"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    });
+    expect(findingsOf(report, "red-first-shared-selector")).toEqual([]);
+  });
+
+  it("a red-first row with no selector is silent", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session"),
+      "bindings.yaml": bind("TP-1") + bind("TP-2"),
+    });
+    expect(findingsOf(report, "red-first-shared-selector")).toEqual([]);
+  });
+
+  it("two measurement rows sharing one selector are silent: no red-first row is involved", () => {
+    const report = lint({
+      "testplan.yaml":
+        meas("TP-1", "the endpoint answers within the stated budget") +
+        meas("TP-2", "the second endpoint answers within the stated budget"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    });
+    expect(findingsOf(report, "red-first-shared-selector")).toEqual([]);
+  });
+
+  it("is not gated: it runs at draft and under --final, as a warning", () => {
+    const files = {
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+    };
+    expect(
+      skippedReason(lint(files), "red-first-shared-selector"),
+    ).toBeUndefined();
+    const final = lint(files, { final: true });
+    expect(skippedReason(final, "red-first-shared-selector")).toBeUndefined();
+    expect(findingsOf(final, "red-first-shared-selector")).toHaveLength(2);
+  });
+
+  it("is ackable with the red-first row ID", () => {
+    const report = lint({
+      "testplan.yaml":
+        red("TP-1", "the endpoint rejects a stale token") +
+        red("TP-2", "the logout endpoint ends the session"),
+      "bindings.yaml": bind("TP-1", SH) + bind("TP-2", SH),
+      "acks.yaml":
+        '- rule: "red-first-shared-selector"\n  id: "TP-1"\n  reason: "one test covers both rows on purpose"\n' +
+        '- rule: "red-first-shared-selector"\n  id: "TP-2"\n  reason: "one test covers both rows on purpose"\n',
+    });
+    expect(report.acked.map((f) => [f.rule, f.id]).sort()).toEqual([
+      ["red-first-shared-selector", "TP-1"],
+      ["red-first-shared-selector", "TP-2"],
+    ]);
+  });
+
+  it("absent bindings.yaml runs the rule and finds nothing", () => {
+    const report = lint({ "bindings.yaml": null });
+    expect(skippedReason(report, "red-first-shared-selector")).toBeUndefined();
+    expect(findingsOf(report, "red-first-shared-selector")).toEqual([]);
+  });
+});
+
 describe("ledger-complete: ledger lines equal meta lines", () => {
   it("passes when both name the one source line", () => {
     expect(ruleIds(lint({}))).toEqual([]);

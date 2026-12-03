@@ -1,0 +1,22 @@
+{
+  "errors": [],
+  "warnings": [
+    {
+      "rule": "red-first-shared-selector",
+      "level": "warning",
+      "file": "bindings.yaml",
+      "path": "TP-1.selector",
+      "id": "TP-1",
+      "message": "red-first row TP-1 shares its selector with row TP-2: closure cannot tell their results apart"
+    },
+    {
+      "rule": "red-first-shared-selector",
+      "level": "warning",
+      "file": "bindings.yaml",
+      "path": "TP-2.selector",
+      "id": "TP-2",
+      "message": "red-first row TP-2 shares its selector with row TP-1: closure cannot tell their results apart"
+    }
+  ],
+  "acked": []
+}

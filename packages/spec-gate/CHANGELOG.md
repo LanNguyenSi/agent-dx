@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lint rule `red-first-shared-selector` (warning, full profile, ackable): a
+  red-first row that shares its `bindings.yaml` selector with another non-static
+  row is reported, naming the other row IDs, because closure cannot tell their
+  results apart and leaves the row `unproven` with reason `shared-selector`.
+
 ## [0.2.0] - 2026-12-02
 
 ### Changed

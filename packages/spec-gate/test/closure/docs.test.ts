@@ -27,6 +27,10 @@ describe("docs/closure.md", () => {
     expect(flat).toContain(
       "bound to another non-static row (`shared-selector`)",
     );
+    // the prose that names the reason points at the lint rule that raises it
+    expect(flatDoc).toContain(
+      "The `red-first-shared-selector` lint rule flags the same overlap",
+    );
   });
 
   it("is linked from the README and the changelog names the verb", () => {
