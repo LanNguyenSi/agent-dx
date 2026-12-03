@@ -106,7 +106,7 @@ export const REFERENCE_STATES: readonly ReferenceState[] = [
       "the default-branch tip; for a pull request its base commit; never the head of a spec pull request",
     setBy: "a person, in a pull request of its own",
     setByCode: false,
-    step: "every step that reads it (lint, approval check)",
+    step: "every step that reads it (lint, approval check, export, closure)",
     storedIn: "`.spec-gate/config.yaml`",
     ancestryCheck:
       "none; a spec pull request that changes any file under `.spec-gate/` is a lint error and is never approved",

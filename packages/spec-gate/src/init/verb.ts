@@ -7,8 +7,10 @@
  * the run is the install alone. With them the token comes from the
  * environment variable `GITHUB_TOKEN` and from nowhere else, as for
  * `approve-check`, and an output that would hold it is withheld as a whole.
- * The host is asked first: when it cannot be asked or does not answer, the
- * run is refused and nothing is written.
+ * What the install would refuse about the harness and the target directory
+ * is refused before the token is read; then the host is asked, before the
+ * install: when it cannot be asked or does not answer, the run is refused
+ * and nothing is written.
  *
  * No path writes `.spec-gate/config.yaml`: the proposal is a field of the
  * report, and the settings stay a person's change.
@@ -22,7 +24,12 @@ import {
   type GitHubBranchOptions,
 } from "../host/index.js";
 import type { InitCode } from "./errors.js";
-import { runInit, type InitOptions, type InitOutcome } from "./index.js";
+import {
+  checkInitInputs,
+  runInit,
+  type InitOptions,
+  type InitOutcome,
+} from "./index.js";
 import { proposalFor, type InitProposal } from "./proposal.js";
 
 /** The values of the command line, as texts. */
@@ -86,22 +93,44 @@ function install(
   };
 }
 
-/** The run with the host flags: the host first, then the install. */
+/** A run, and whether it reached the install: before the install nothing is written. */
+interface Attempt {
+  run: InitRun;
+  installed: boolean;
+}
+
+/** A run that ended before the install. */
+const unwritten = (run: InitRun): Attempt => ({ run, installed: false });
+
+/**
+ * The run with the host flags: what the install would refuse about the
+ * harness and the target directory first, so that a wrong call sends no
+ * request; then the host; then the install.
+ */
 async function withProposal(
   args: InitArgs,
   token: string,
   seams: InitSeams,
-): Promise<InitRun> {
+): Promise<Attempt> {
   if (args.githubRepo === undefined || args.branch === undefined) {
-    return refusal(
-      "host_flags_incomplete",
-      "--github-repo and --branch are given together, and --api-url only with them; the host was not asked and nothing was written",
+    return unwritten(
+      refusal(
+        "host_flags_incomplete",
+        "--github-repo and --branch are given together, and --api-url only with them; the host was not asked and nothing was written",
+      ),
     );
   }
+  const inputs = checkInitInputs({
+    harness: args.harness,
+    ...(args.targetDir !== undefined ? { targetDir: args.targetDir } : {}),
+  });
+  if (!inputs.ok) return unwritten(refusal(inputs.code, inputs.message));
   if (token === "") {
-    return refusal(
-      "token_missing",
-      `--github-repo needs a token in the environment variable ${TOKEN_VARIABLE}; it is read from there only, never from an option; nothing was written`,
+    return unwritten(
+      refusal(
+        "token_missing",
+        `--github-repo needs a token in the environment variable ${TOKEN_VARIABLE}; it is read from there only, never from an option; nothing was written`,
+      ),
     );
   }
   let enforcement: unknown;
@@ -116,30 +145,38 @@ async function withProposal(
     // The adapter names the option that does not fit, or the request that
     // failed; neither holds the token.
     const text = err instanceof Error ? err.message : String(err);
-    return refusal("host_failed", `${text}; nothing was written`);
+    return unwritten(refusal("host_failed", `${text}; nothing was written`));
   }
   const state = ENFORCEMENT_STATES.find((known) => known === enforcement);
   if (state === undefined) {
-    return refusal(
-      "host_failed",
-      "the host adapter returned no enforcement state; nothing was written",
+    return unwritten(
+      refusal(
+        "host_failed",
+        "the host adapter returned no enforcement state; nothing was written",
+      ),
     );
   }
-  return install(args, seams, proposalFor(args.branch, state));
+  return {
+    run: install(args, seams, proposalFor(args.branch, state)),
+    installed: true,
+  };
 }
 
 /**
- * `run`, unless one of its outputs holds the token (see `holdsToken` in
- * `src/cli-host.ts`): then nothing of the run is passed on and the exit
- * code is 2. The install may have run by then, so the line says so.
+ * The run of `attempt`, unless one of its outputs holds the token (see
+ * `holdsToken` in `src/cli-host.ts`): then nothing of the run is passed on
+ * and the exit code is 2. The line says whether the install was reached.
  */
-function withoutToken(run: InitRun, token: string): InitRun {
+function withoutToken(attempt: Attempt, token: string): InitRun {
+  const { run } = attempt;
   if (!holdsToken(run.stdout, token) && !holdsToken(run.stderr, token)) {
     return run;
   }
   return refusal(
     "output_withheld",
-    "an output held the token and was withheld; nothing is reported, and files may have been written",
+    attempt.installed
+      ? "an output held the token and was withheld; nothing is reported, and files may have been written"
+      : "an output held the token and was withheld; nothing is reported, and nothing was written",
   );
 }
 

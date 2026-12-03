@@ -123,6 +123,65 @@ describe("spec-gate init with the host flags", { timeout: 60_000 }, () => {
     expect(proposal!.reason).toContain("a review rule is needed");
   });
 
+  it("no ruleset and no classic protection (rules [] and protection 404): unknown, so report, and the reason says that an unprotected branch reads this way", async () => {
+    stub.on(RULES_PATH, { json: [] });
+    stub.on(PROTECTION_PATH, {
+      status: 404,
+      json: { message: "Branch not protected" },
+    });
+    const dir = scratch();
+    const run = await init(["-t", dir, ...host()]);
+    expect(run.code).toBe(0);
+    const { proposal } = reportOf(run);
+    expect(proposal).toMatchObject({
+      enforcement: "unknown",
+      review_enforcement: "report",
+    });
+    expect(proposal!.reason).toContain(
+      "the branch has no ruleset and no classic protection at all, which reads the same way",
+    );
+    expect(proposal!.reason).toContain(
+      "A ruleset that requires an approving review is readable with any token that can read the repository and keeps require working",
+    );
+    expect(paths()).toEqual([RULES_PATH, PROTECTION_PATH]);
+  });
+
+  it("rulesets unreadable and a readable protection without a requirement (rules 403): unknown, so report", async () => {
+    stub.on(RULES_PATH, { status: 403, json: { message: "Forbidden" } });
+    stub.on(PROTECTION_PATH, { json: protectionJson() });
+    const dir = scratch();
+    const run = await init(["-t", dir, ...host()]);
+    expect(run.code).toBe(0);
+    expect(reportOf(run).proposal).toMatchObject({
+      enforcement: "unknown",
+      review_enforcement: "report",
+    });
+    expect(paths()).toEqual([RULES_PATH, PROTECTION_PATH]);
+  });
+
+  it.each([
+    [
+      "an unknown harness",
+      () => ["-H", "bogus", "-t", scratch()],
+      "unknown_harness",
+    ],
+    [
+      "a target directory that does not exist",
+      () => ["-t", path.join(scratch(), "missing")],
+      "target_not_found",
+    ],
+  ])(
+    "%s with the host flags: refused before any request is sent",
+    async (_what, args, code) => {
+      stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
+      const run = await init([...args(), ...host()]);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr.startsWith(`spec-gate: init: ${code}: `)).toBe(true);
+      expect(stub.hits).toEqual([]);
+    },
+  );
+
   it("asks about the branch it was given, and about no pull request", async () => {
     stub.on(`${P}/rules/branches/release/1.x`, { json: [pullRequestRule(2)] });
     const dir = scratch();

@@ -147,6 +147,8 @@ describe(
         expectUnverified(report, [path]);
         const other = path === "specs/" ? ".spec-gate/" : "specs/";
         expect(report.gaps[0]!.message).not.toContain(other);
+        // The message of the condition names the unverified path only.
+        expect(cond(report, 6).message).not.toContain(other);
       },
     );
 
@@ -170,7 +172,27 @@ describe(
     ])(
       "report, %s: one path the host read as not enforced fails the condition",
       async (_what, enforcement) => {
-        expectNotEnforced(await check(OPEN.report, { enforcement }));
+        const report = await check(OPEN.report, { enforcement });
+        expectNotEnforced(report);
+        // Under report an unknown path is not what fails the condition.
+        const message = cond(report, 6).message;
+        expect(message).not.toContain("unknown counts as not enforced");
+        expect(message).toContain(
+          "review_enforcement is report, so a path the host could not read does not fail the condition by itself: the path with no required review does",
+        );
+      },
+    );
+
+    it.each(["absent", "require"] as const)(
+      "%s, one path unknown and one not-enforced: the message says that unknown counts as not enforced",
+      async (level) => {
+        const report = await check(OPEN[level], {
+          enforcement: { "specs/": "unknown", ".spec-gate/": "not-enforced" },
+        });
+        expectNotEnforced(report);
+        const message = cond(report, 6).message;
+        expect(message).toContain("unknown counts as not enforced");
+        expect(message).not.toContain("review_enforcement is report");
       },
     );
 
@@ -436,6 +458,32 @@ describe(
       expect(cond(report, 6)).toMatchObject({ ok: false, code: "host-failed" });
       expect(report.approved).toBe(false);
       expectNoGap(report);
+    });
+  },
+);
+
+describe(
+  "review_enforcement, after the merge of a pull request that wrote the key",
+  { timeout: 240_000 },
+  () => {
+    it("the head wrote report and the host says unknown: the tip now holds that level, and conditions 2 and 7 keep the spec unapproved", async () => {
+      const s = await build();
+      const head = await s.repo.commit(
+        { ".spec-gate/config.yaml": configOf("report") },
+        "the pull request lowers the level",
+      );
+      const merged = keepLanded(await land({ ...s, head }, "squash"));
+      const report = await checkLanded(merged, {
+        enforcement: "unknown",
+        reviews: [review("alice", "APPROVED", head)],
+      });
+      expect(report.mode).toBe("merged");
+      expect(report.approved).toBe(false);
+      expect(failing(report)).toEqual([2, 7]);
+      expect(cond(report, 2).code).toBe("config-in-merge");
+      expect(cond(report, 7).code).toBe("spec-changes-config");
+      // Condition 6 and the gap follow the level the merge put on the tip.
+      expectUnverified(report, ["specs/", ".spec-gate/"]);
     });
   },
 );

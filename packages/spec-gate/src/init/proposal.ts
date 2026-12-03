@@ -39,7 +39,7 @@ const REASONS: Record<Enforcement, string> = {
   "not-enforced":
     "the host could read the rules of this branch and none requires an approving review: a review rule is needed, a ruleset or a branch protection that requires one. Until then condition 6 of approve-check fails, under report as under require, so report would change nothing",
   unknown:
-    "the host could not read whether a review is enforced on this branch (the token may not read the rulesets and the branch protection, or the host shows none for the branch). Under require condition 6 of approve-check fails. Under report it holds and every report names the gap review-enforcement-unverified: an approval then no longer says that the host refuses a merge without a review",
+    "the host could not read whether a review is enforced on this branch: the token may not read the rulesets and the branch protection, or the branch has no ruleset and no classic protection at all, which reads the same way. Under require condition 6 of approve-check fails. Under report it holds, also for a branch that nothing protects, and every report names the gap review-enforcement-unverified: an approval then no longer says that the host refuses a merge without a review. A ruleset that requires an approving review is readable with any token that can read the repository and keeps require working",
 };
 
 /** The proposal for `branch`, whose review enforcement the host reads as `enforcement`. */

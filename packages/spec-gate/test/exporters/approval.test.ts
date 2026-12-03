@@ -5,6 +5,7 @@
  * that says the spec is not approved. Without the key, and with `required`,
  * the briefing is the one it always was, byte for byte.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -151,6 +152,45 @@ describe("export --format ow: the approval level", () => {
     );
     expect(again.stdout.split("\n")[0]).toBe(EXPORT_NOT_APPROVED_LINE);
   });
+
+  it.each([
+    ["none", "required", true],
+    ["required", "none", false],
+  ] as const)(
+    "the default ref says %s and a later commit on HEAD says %s: the default ref decides",
+    async (atRef, atHead, line) => {
+      const repo = await repoWith(`${BASE}approval: ${atRef}\n`);
+      fs.writeFileSync(
+        path.join(repo.dir, ".spec-gate", "config.yaml"),
+        `${BASE}approval: ${atHead}\n`,
+      );
+      // HEAD moves on; the default ref stays where it was.
+      execFileSync(
+        "git",
+        ["-C", repo.dir, "commit", "-q", "-am", "the settings change on HEAD"],
+        {
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "t",
+            GIT_AUTHOR_EMAIL: "t@example.invalid",
+            GIT_COMMITTER_NAME: "t",
+            GIT_COMMITTER_EMAIL: "t@example.invalid",
+          },
+        },
+      );
+      const run = await runCli(
+        ["export", ...exportArgs(repo)],
+        EXPORT_TIMEOUT_MS,
+      );
+      expect(run.code).toBe(0);
+      if (line) {
+        expect(run.stdout.split("\n")[0]).toBe(EXPORT_NOT_APPROVED_LINE);
+      } else {
+        expect(run.stdout).not.toContain("not approved");
+        expect(run.stdout.startsWith("#")).toBe(false);
+      }
+    },
+  );
 
   it("in process: the outcome text carries the line", async () => {
     const repo = await repoWith(`${BASE}approval: none\n`);

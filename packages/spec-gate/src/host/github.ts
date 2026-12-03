@@ -990,9 +990,11 @@ export type GitHubBranchOptions = Omit<GitHubHostOptions, "pullRequest"> & {
 
 /**
  * The pull request number of a connection that is never asked about a pull
- * request: the largest number that stays exact, so it names no real one.
+ * request (the branch-level read below, and an adapter that is only asked
+ * about CI runs): the largest number that stays exact, so a wrong call reads
+ * a pull request that does not exist instead of a real one.
  */
-const NO_PULL_REQUEST = Number.MAX_SAFE_INTEGER;
+export const NO_PULL_REQUEST = Number.MAX_SAFE_INTEGER;
 
 /**
  * Whether the host enforces a review on one branch of a repository, read

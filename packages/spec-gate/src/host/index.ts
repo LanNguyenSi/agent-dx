@@ -7,6 +7,7 @@ export {
   GITHUB_MAX_PAGES,
   GITHUB_PAGE_SIZE,
   GITHUB_TIMEOUT_MS,
+  NO_PULL_REQUEST,
   readBranchReviewEnforcement,
   type GitHubBranchOptions,
   type GitHubHostOptions,

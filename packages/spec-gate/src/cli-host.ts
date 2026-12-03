@@ -9,7 +9,11 @@
  * is wrong and never its value, and the guard withholds an output that
  * would hold the token as a whole.
  */
-import type { GitHubHostOptions, HostAdapter } from "./host/index.js";
+import {
+  NO_PULL_REQUEST,
+  type GitHubHostOptions,
+  type HostAdapter,
+} from "./host/index.js";
 
 /** The environment variable the token is read from. */
 export const TOKEN_VARIABLE = "GITHUB_TOKEN";
@@ -21,7 +25,7 @@ export const TOKEN_VARIABLE = "GITHUB_TOKEN";
  * so a wrong call reads a pull request that does not exist instead of a
  * real one.
  */
-export const NO_PULL_REQUEST = Number.MAX_SAFE_INTEGER;
+export { NO_PULL_REQUEST };
 
 /**
  * The token of the environment, and from nowhere else: there is no option

@@ -291,3 +291,28 @@ describe("approval, after the merge", { timeout: 120_000 }, () => {
     expectDisabled(report, true);
   });
 });
+
+describe(
+  "approval, after the merge of a pull request that wrote the key",
+  { timeout: 240_000 },
+  () => {
+    it("the tip said none and the head wrote required: the tip now says required, and conditions 2 and 7 keep the spec unapproved", async () => {
+      const s = await build({ config: configOf("none") });
+      const head = await s.repo.commit(
+        { ".spec-gate/config.yaml": configOf("required") },
+        "the pull request switches the approval on",
+      );
+      const merged = keepLanded(await land({ ...s, head }, "squash"));
+      const report = await checkLanded(merged, {
+        reviews: [review("alice", "APPROVED", head)],
+      });
+      expect(report.mode).toBe("merged");
+      expect(report.approved).toBe(false);
+      expect(failing(report)).toEqual([2, 7]);
+      expect(cond(report, 2).code).toBe("config-in-merge");
+      expect(cond(report, 7).code).toBe("spec-changes-config");
+      // The gap follows the level the merge put on the tip.
+      expect(gapCodes(report)).not.toContain(APPROVAL_DISABLED_GAP);
+    });
+  },
+);

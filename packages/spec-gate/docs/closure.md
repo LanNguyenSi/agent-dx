@@ -165,6 +165,7 @@ One JSON line, `spec-gate-closure/1`, fields in this order:
 | `start`, `head` | the start commit and the evaluated head |
 | `spec_commit` | the merged spec commit |
 | `host` | only with `--github-repo`, after `spec_commit`: `{ "repo": "<owner/name>", "api_url": <--api-url or null> }`, the host the CI runs were checked with (`api_url` is `null` when the adapter's default root was used); a report without the flag holds no `host` field at all |
+| `approval` | only when `.spec-gate/config.yaml` at the `--default-ref` commit does not leave the approval at `required` (the default), after `spec_commit` and `host`: `"none"` when the file switches the approval off, `"unreadable"` when the file there cannot be read or does not parse. It changes no row, `ok` or the exit code: closure is not gated on an approval |
 | `ok` | true when no row is `failed` or `unproven`; a host answer never changes it |
 | `rows` | one entry per test-plan row, in test-plan order |
 | `counts` | the number of rows per state: `proven`, `failed`, `unproven`, `not-decidable`, `pending-post-deploy` |
@@ -176,6 +177,12 @@ A row holds `id`, `kind`, `state`, `reason`, `self_reported`,
 a `stays-green` row adds `probe: "not-checked"`, a `red-first` row
 `red_reason: "not-checked"`, and a `measurement`, `manual` or `runtime` row
 `evidence_location` (the row's field, `null` when it has none).
+
+A report with `approval` comes with one line on stderr, beside the report on
+stdout and also on a run that exits 0: `spec-gate: closure: not approved
+(approval: none)` for `"none"`, and `spec-gate: closure: approval level not
+readable (.spec-gate/config.yaml at the default ref cannot be read or does
+not parse)` for `"unreadable"`. Without the field stderr stays empty.
 
 ## CI runs checked with the host
 

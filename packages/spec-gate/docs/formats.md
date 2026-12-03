@@ -69,7 +69,7 @@ at its base), never at the head of a spec pull request.
 | `bindings.yaml` | the head of the pull request; after `proposed`, compared with the binding reference | translator until `proposed`, then only `bind` | test plan, bind | `specs/<id>/bindings.yaml` | see binding reference |
 | `triage.json` | the head of the pull request | discoverer writes the fields; `triage` derives the class | triage | `specs/<id>/triage.json` | none |
 | `questions.json` | the head of the pull request | translator writes questions; `answer` writes answers | translate, answer | `specs/<id>/questions.json` | none |
-| `.spec-gate/config.yaml` | the default-branch tip; for a pull request its base commit; never the head of a spec pull request | a person, in a pull request of its own | every step that reads it (lint, approval check) | `.spec-gate/config.yaml` | none; a spec pull request that changes any file under `.spec-gate/` is a lint error and is never approved |
+| `.spec-gate/config.yaml` | the default-branch tip; for a pull request its base commit; never the head of a spec pull request | a person, in a pull request of its own | every step that reads it (lint, approval check, export, closure) | `.spec-gate/config.yaml` | none; a spec pull request that changes any file under `.spec-gate/` is a lint error and is never approved |
 | `.spec-gate/commands.yaml` | the file at `commands_ref`; the runner, lint and digest all read this one revision | a person, in a pull request of its own; the translator may only draft a proposal that never runs | every step that reads it (runner, lint, digest) | `.spec-gate/commands.yaml` | the revision is `commands_ref`; see `commands_ref` |
 | `source/meta.json` | the head of the pull request | `intake` | intake | `specs/<id>/source/meta.json` | none; it holds `base_commit` and `commands_ref`, and lint checks that the `spec.md` frontmatter matches |
 | `base_commit` | the head of the fetched remote default branch at intake; every discovery and baseline check runs there | `intake`; `propose` only verifies and sets nothing | intake | `source/meta.json` and the `spec.md` frontmatter | must be an ancestor of the default branch: of the fetched remote default branch while no pull request exists, of the pull request base afterwards; otherwise a lint error and the runner stops. A spec pull request whose target is not the default branch stops the runner and is never approved |
@@ -703,8 +703,12 @@ the approval check reports it.
 the approval check does with a review enforcement the host cannot read:
 `require` fails the condition, `report` lets it hold and names the gap
 `review-enforcement-unverified` in the report (see
-[approve.md](approve.md), condition 6). An enforcement the host could read is
-judged the same under both. Any other value, another spelling, an empty
+[approve.md](approve.md), condition 6). A path the host reads as `enforced`
+or as `not-enforced` is judged the same under both. A branch with no ruleset
+and no classic protection at all is not read as `not-enforced`: the host
+answers `unknown` for it, so it holds under `report`, while a ruleset that
+requires a review (readable with any token that can read the repository)
+keeps `require` working. Any other value, another spelling, an empty
 value and a value that is no string are errors (`invalid-value` for a string
 outside the list, `wrong-type` otherwise): the file then does not parse, and
 no default stands in for the value. The key is read where the file is read,

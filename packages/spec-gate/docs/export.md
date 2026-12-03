@@ -16,6 +16,16 @@ Prints one YAML document on stdout: a deterministic briefing for the agent
 that slices the work. `--format` accepts `ow` only; any other value, and
 the absence of `--repo` or `--default-ref` with `--format`, exits 2.
 
+One comment line can stand before the document. When `.spec-gate/config.yaml`
+at the `--default-ref` commit says `approval: none`, the output starts with
+`# not approved (approval: none): .spec-gate/config.yaml at the default ref
+switches the approval off, so no approval stands behind this spec` (one
+line); when the file there cannot be read or does not parse, with `# approval
+level not readable (.spec-gate/config.yaml at the default ref cannot be read
+or does not parse)`. The YAML document below the line is unchanged, and so
+is the exit code: the export is not gated on an approval. With `approval:
+required`, without the key and without the file there is no such line.
+
 Before printing anything the command refuses (`not-merged`) unless the
 work tree of `<spec-dir>` holds `spec.md`, `testplan.yaml` and
 `bindings.yaml` byte-equal to the copies in the tree of the commit

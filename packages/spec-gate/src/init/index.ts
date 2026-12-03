@@ -10,6 +10,7 @@ import { loadAssets } from "./assets.js";
 import { InitError, type InitCode } from "./errors.js";
 import {
   installFiles,
+  resolveRoot,
   type InstallHooks,
   type TargetResult,
   type TargetStatus,
@@ -122,6 +123,32 @@ function workingDirectory(): string {
       "target_not_found",
       "the working directory does not exist",
     );
+  }
+}
+
+/**
+ * What `runInit` refuses about the harness list and the target directory,
+ * found without reading an asset or writing a file: for a caller that must
+ * not act (ask a host, say) before these two hold.
+ */
+export function checkInitInputs(
+  options: Pick<InitOptions, "harness" | "targetDir"> = {},
+): { ok: true } | { ok: false; code: InitCode; message: string } {
+  try {
+    parseHarnesses(options.harness ?? "claude");
+    if (options.targetDir === "") {
+      throw new InitError(
+        "empty_target_dir",
+        "--target-dir needs a directory name",
+      );
+    }
+    resolveRoot(options.targetDir ?? workingDirectory());
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof InitError) {
+      return { ok: false, code: err.code, message: err.message };
+    }
+    throw err;
   }
 }
 

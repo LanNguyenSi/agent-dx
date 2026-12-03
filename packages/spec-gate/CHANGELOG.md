@@ -40,7 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   6 reads, without a pull request) and adds a `proposal` to its
   `spec-gate-init/1` report: `require` when the host enforces the review or
   reads as not enforcing it, `report` when the host cannot be read, each with
-  a reason. It never writes `.spec-gate/config.yaml` and never proposes a
+  a reason. A branch with no ruleset and no classic protection at all also
+  reads as `unknown`: it holds condition 6 under `report` and gets a `report`
+  proposal, while a ruleset that requires a review (readable with any token
+  that can read the repository) keeps `require` working. What the install
+  refuses about the harness and the target directory is refused before any
+  request is sent. It never writes `.spec-gate/config.yaml` and never proposes a
   value for `approval`; without the flags no host is asked and the report is
   as before.
 

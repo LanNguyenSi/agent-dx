@@ -176,7 +176,7 @@ its report:
 |---|---|---|
 | a ruleset or the classic branch protection requires an approving review | `enforced` | `require` |
 | rulesets and protection can be read and neither requires an approving review | `not-enforced` | `require`; the reason says that a review rule is needed, because `report` would change nothing: a host that reads as not enforcing fails condition 6 under both levels |
-| anything else: a source that cannot be read and no source that proves the review | `unknown` | `report`; the reason says what an approval no longer says then |
+| anything else: a source that cannot be read and no source that proves the review. A branch with no ruleset and no classic protection at all reads this way too | `unknown` | `report`; the reason says what an approval no longer says then, that a branch nothing protects holds under `report` as well, and that a ruleset requiring a review (readable with any token that can read the repository) keeps `require` working |
 
 ```json
 {"schema":"spec-gate-init/1","ok":true,"status":"unchanged","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"unchanged"}],"proposal":{"branch":"main","enforcement":"unknown","review_enforcement":"report","reason":"<text>"},"gate_version":"<version>"}
@@ -207,7 +207,16 @@ when they do not prove the review, its classic protection. It does not check
 that the branch exists: a
 mistyped name is asked about as it was typed, and `proposal.branch` shows it.
 
-The host is asked before anything is written. These end with exit 2, one
+The answer depends on the token: run `init` with the token the
+`approve-check` job uses. A token with more rights may read a classic
+protection and yield `require`, while the token of the job reads `unknown`
+there and condition 6 then fails.
+
+What the install itself refuses about the harness and the target directory
+(an unknown harness, a target directory that is missing, empty or no
+directory) is refused first, with the install's own line, before the token
+is read and before any request is sent. Then the host is asked, before
+anything is written. These end with exit 2, one
 line `spec-gate: init: <code>: <message>` on stderr, and no file written:
 
 | Code | When |
@@ -216,8 +225,10 @@ line `spec-gate: init: <code>: <message>` on stderr, and no file written:
 | `token_missing` | `GITHUB_TOKEN` is not set or empty |
 | `host_failed` | the adapter refuses the repository, the branch or the API root, or a request fails; the line carries the adapter's message, which names the request and so the repository and branch that were asked about |
 
-One more code exists for a run that already wrote: `output_withheld` (exit
-2, nothing on stdout) when an output would have held the token.
+One more code, `output_withheld` (exit 2, nothing on stdout), stands for an
+output that would have held the token. Its line says what can have happened
+by then: `nothing was written` when the run ended before the install, `files
+may have been written` when the install had run.
 
 Without `--github-repo`, `--branch` and `--api-url` no host is asked, no token
 is read and the report has no `proposal`.

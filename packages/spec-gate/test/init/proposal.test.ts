@@ -270,6 +270,58 @@ describe("init: host flags that do not fit", () => {
   );
 });
 
+describe("init: what the install would refuse is refused before the host is asked", () => {
+  it("an unknown harness: the line of the install, the host never asked, nothing written", async () => {
+    const { result, asked, installs, dir } = await run({
+      ...HOST,
+      harness: "bogus",
+    });
+    expect(result).toEqual({
+      exitCode: 2,
+      stdout: "",
+      stderr:
+        "spec-gate: init: unknown_harness: --harness takes all, or a comma separated list of claude, codex and opencode\n",
+    });
+    expect(asked).toEqual([]);
+    expect(installs()).toBe(0);
+    expect(tree(dir)).toEqual([]);
+  });
+
+  it("a target directory that does not exist: refused, the host never asked", async () => {
+    const missing = path.join(scratch(), "missing");
+    const { result, asked, installs } = await run({
+      ...HOST,
+      targetDir: missing,
+    });
+    expect(result).toEqual({
+      exitCode: 2,
+      stdout: "",
+      stderr:
+        "spec-gate: init: target_not_found: the target directory does not exist\n",
+    });
+    expect(asked).toEqual([]);
+    expect(installs()).toBe(0);
+    expect(fs.existsSync(missing)).toBe(false);
+  });
+
+  it("an empty target directory name: refused, the host never asked", async () => {
+    const { result, asked } = await run({ ...HOST, targetDir: "" });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toMatch(/^spec-gate: init: empty_target_dir: /);
+    expect(asked).toEqual([]);
+  });
+
+  it("the same two refusals without a token: the input is named, not the token", async () => {
+    const { result, asked } = await run(
+      { ...HOST, harness: "bogus" },
+      "enforced",
+      {},
+    );
+    expect(result.stderr).toMatch(/^spec-gate: init: unknown_harness: /);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("init: a host that does not answer", () => {
   it("a failed request: refused with the adapter's text, and nothing is written", async () => {
     const { result, installs, dir } = await run(
@@ -337,8 +389,10 @@ describe("init: the token and the settings", () => {
       exitCode: 2,
       stdout: "",
       stderr:
-        "spec-gate: init: output_withheld: an output held the token and was withheld; nothing is reported, and files may have been written\n",
+        "spec-gate: init: output_withheld: an output held the token and was withheld; nothing is reported, and nothing was written\n",
     });
+    // The run ended before the install.
+    expect(tree(dir)).toEqual([]);
   });
 
   it("a report that would hold the token is withheld too", async () => {
@@ -361,8 +415,12 @@ describe("init: the token and the settings", () => {
     );
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toMatch(/^spec-gate: init: output_withheld: /);
+    // The install ran before the output was withheld, and the line says so.
+    expect(result.stderr).toBe(
+      "spec-gate: init: output_withheld: an output held the token and was withheld; nothing is reported, and files may have been written\n",
+    );
     expect(result.stderr.includes(TOKEN)).toBe(false);
+    expect(tree(dir)).not.toEqual([]);
   });
 
   it.each(ENFORCEMENT_STATES.map((state) => [state] as const))(

@@ -132,10 +132,13 @@ spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <com
 spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
 spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
 spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>
+spec-gate init [--harness <list>] [--target-dir <dir>] [--force]
+               [--github-repo <owner/name> --branch <name> [--api-url <url>]]
 ```
 
 `--default-ref` takes the full name of the remote-tracking ref, for example
-`refs/remotes/origin/main`. The token for `approve-check` and `closure` is read
+`refs/remotes/origin/main`. The token for `approve-check`, `closure` and
+`init` with its host flags is read
 from the environment variable `GITHUB_TOKEN` only; no option takes it. After
 the merge, `spec-gate approve-check --merged` checks that the spec on the
 default branch is the one that was approved.

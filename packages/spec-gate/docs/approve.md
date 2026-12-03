@@ -109,8 +109,11 @@ under `required`.
 
 The key is read at the tip of the default branch only, in both modes, like
 the other settings. A spec pull request that writes it, in either direction,
-fails condition 7 (`spec-changes-config`) and is judged by the level of the
-default branch. A value outside the list makes the settings invalid:
+fails condition 7 (`spec-changes-config`). While the pull request is open it
+is judged by the level of the default branch. After its merge the tip holds
+the change the pull request made, so the gap then follows the merged level;
+conditions 2 (`config-in-merge`) and 7 fail and the spec is not approved. A
+value outside the list makes the settings invalid:
 conditions 2 and 5 are `config-invalid`, nothing is approved, and the report
 carries no `approval-disabled`, because a value that does not parse is not
 read as a level.
@@ -382,7 +385,15 @@ check fails closed in both cases.
 
 `report` is for a repository where nobody can read whether the review is
 enforced, for example a branch protected by a classic protection that the
-token of the job may not read. It changes one cell of the table and nothing
+token of the job may not read. The host answers `unknown` in a second case
+that looks the same from outside: a branch with no ruleset and no classic
+protection at all (the rules list is empty and the protection answers 404,
+also for a token that may read everything). Such a branch holds under
+`report` too, although nothing enforces a review there; `not-enforced` is
+only what a readable classic protection without a required review yields. A
+ruleset that requires an approving review is readable with any token that
+can read the repository, so enforcing the review through a ruleset keeps
+`require` working. `report` changes one cell of the table and nothing
 else: a path the host answers `unknown` for no longer fails the condition.
 The condition then holds, its message says that the review enforcement could
 not be verified and that a merge without a review may be possible, and the
@@ -391,14 +402,18 @@ names condition 6 and the paths. A report with that gap can say
 `approved: true`: an allowed approver approved the commit, and whether the
 host would have stopped a merge without that review was not verified. A path
 the host could read and reports as `not-enforced` fails under `report` as
-under `require`, also beside an `unknown` path, and so does a host that does
-not answer. No other condition reads the key, and no value of it lets the
+under `require`, also beside an `unknown` path (the detail then says that
+the path with no required review fails the condition, not the unread one),
+and so does a host that does not answer. No other condition reads the key, and no value of it lets the
 author or an agent identity count as an approver.
 
 The key is read at the tip of the default branch only. A spec pull request
 that writes it, in either direction, changes a file under `.spec-gate/`:
-condition 7 fails (`spec-changes-config`) and the level the pull request
-wrote is not used. Settings that do not parse there, a value other than
+condition 7 fails (`spec-changes-config`), and while the pull request is
+open the level it wrote is not used. After its merge the tip holds that
+level, so condition 6 and the gap then follow it; conditions 2
+(`config-in-merge`) and 7 fail and the spec is not approved. Settings that
+do not parse there, a value other than
 `require` and `report` included, fail conditions 2 and 5 (`config-invalid`),
 and condition 6 is then judged as `require`.
 
