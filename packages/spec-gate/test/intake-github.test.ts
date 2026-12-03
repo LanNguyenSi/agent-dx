@@ -728,6 +728,12 @@ describe("spec-gate intake github: heading and fence forms a section cannot use"
     ["an indented heading that names no section", "   # other"],
     ["a level 6 heading that names no section", "###### other"],
     ["a name with two digits and no hash", "comment-12"],
+    ["the number zero", "comment-0"],
+    ["a number with a leading zero", "comment-01"],
+    ["a number with leading zeros in emphasis", "**comment-007**"],
+    ["the number zero in a list item", "- comment-0"],
+    ["a number with leading zeros in a block quote", "> comment-00"],
+    ["a number with leading zeros in a heading", "# comment-01"],
     ["a hash alone", "#"],
     ["a name without a hash", "comment-2"],
     ["the name body without a hash", "body"],
@@ -1154,6 +1160,21 @@ describe("spec-gate intake github: the check on the composed ticket", () => {
     expect(err.message).not.toContain("MARK-forged");
   });
 
+  it("refuses a section name with the number zero or leading zeros on an unwritten line", () => {
+    for (const name of ["comment-0", "comment-01", "comment-007"]) {
+      const err = thrown(() =>
+        assertSectionBoundaries(`# title\n\nT\n${name}\n`, [
+          { name: "title", line: 1 },
+        ]),
+      );
+      expect(err.code, name).toBe("section-forged");
+      expect(err.message, name).toContain(
+        "the text of section title holds a line",
+      );
+      expect(err.message, name).toContain("(line 4 of the composed ticket)");
+    }
+  });
+
   it("refuses a section name after the last heading", () => {
     const err = thrown(() =>
       assertSectionBoundaries("# title\n\nT\nbody\n", [
@@ -1301,6 +1322,99 @@ describe("spec-gate intake github: the check on the composed ticket", () => {
   });
 });
 
+describe("spec-gate intake github: a text that is not well-formed UTF-16", () => {
+  const withBody = (body: string): Record<string, FakeRoute> => {
+    const issue = structuredClone(fixture("issue.json"));
+    issue.body = body;
+    return { [ISSUE_PATH]: { json: issue }, [COMMENTS_PATH]: { json: [] } };
+  };
+
+  it("refuses two halves a marker keeps apart, naming the section, and writes nothing", async () => {
+    // The line model removes the `*`, so in memory the halves would be a
+    // pair and the line IDs would not be those of the file.
+    const err = await refused(
+      "sg-gh-surrogate-split",
+      withBody("see \ud83d*\ude00 here"),
+    );
+    expect(err.code).toBe("source-encoding");
+    expect(err.message).toContain("section body");
+    expect(err.message).toContain("nothing is written");
+    expect(err.message).not.toContain("see");
+  });
+
+  it.each([
+    ["a high surrogate alone", "\ud83d"],
+    ["a low surrogate alone", "\ude00"],
+    ["a low surrogate before a high one", "\ude00\ud83d"],
+    ["a high surrogate at the end of a line", "a \ud83d\nb"],
+  ])("refuses %s in the body", async (what, body) => {
+    const err = await refused("sg-gh-surrogate-body", withBody(body));
+    expect(err.code, what).toBe("source-encoding");
+    expect(err.message, what).toContain("section body");
+  });
+
+  it("names the title and the comment whose text is not well formed", async () => {
+    const issue = structuredClone(fixture("issue.json"));
+    issue.title = "bad \ud83d title";
+    const title = await refused("sg-gh-surrogate-title", {
+      [ISSUE_PATH]: { json: issue },
+      [COMMENTS_PATH]: { json: [] },
+    });
+    expect(title.code).toBe("source-encoding");
+    expect(title.message).toContain("section title");
+    const comment = await refused("sg-gh-surrogate-comment", {
+      [ISSUE_PATH]: { json: fixture("issue.json") },
+      [COMMENTS_PATH]: {
+        json: [
+          { user: { login: "dana", id: 101, type: "User" }, body: "fine" },
+          { user: { login: "dana", id: 101, type: "User" }, body: "a \ude00" },
+        ],
+      },
+    });
+    expect(comment.code).toBe("source-encoding");
+    expect(comment.message).toContain("section comment-2");
+  });
+
+  it("refuses before the text is composed: the renderer is not asked, and a section over the size is refused for its encoding", () => {
+    const calls: string[] = [];
+    const spy: SectionRenderer = (text, name) => {
+      calls.push(name ?? "");
+      return renderSection(text, name);
+    };
+    const sections: TicketSection[] = [
+      { name: "title", author: "dana", text: "T", divergence: false },
+      {
+        name: "body",
+        author: "dana",
+        text: `${"x".repeat(MAX_INPUT_LENGTH)}\ud83d`,
+        divergence: false,
+      },
+    ];
+    expect(thrown(() => composeSections(sections, spy)).code).toBe(
+      "source-encoding",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("writes a valid pair, with the line IDs of the file in meta.json", async () => {
+    const { repo } = await repoFixture();
+    const id = "sg-gh-surrogate-pair";
+    await run(
+      repo,
+      fakeFetch({
+        ...withBody("see \ud83d\ude00 here"),
+      }),
+      { id },
+    );
+    const ticket = readTicket(repo, id);
+    expect(ticket).toContain("see \ud83d\ude00 here");
+    const split = splitSourceLines(ticket);
+    expect(split.ok && split.value.map((l) => l.id)).toEqual(
+      readMeta(repo, id).lines.map((l) => l.id),
+    );
+  });
+});
+
 describe("spec-gate intake github: random sections", () => {
   // Pieces a hostile text is made of: fences, heading marks, section names,
   // every line end, white space the reader strips, block and inline markers.
@@ -1364,6 +1478,9 @@ describe("spec-gate intake github: random sections", () => {
     "x",
     "sh",
     "\u00e9",
+    "\ud83d",
+    "\ude00",
+    "\ud83d\ude00",
   ];
   const ROUNDS = 4000;
 
@@ -1399,6 +1516,11 @@ describe("spec-gate intake github: random sections", () => {
 
   const same = (a: unknown, b: unknown): boolean =>
     JSON.stringify(a) === JSON.stringify(b);
+  /** A text with a high or a low surrogate that has no partner. */
+  const malformed = (text: string): boolean =>
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(
+      text,
+    );
   const read = (text: string): [string, string][] => {
     const split = splitSourceLines(text);
     if (!split.ok) throw new Error("the text cannot be split into lines");
@@ -1413,20 +1535,29 @@ describe("spec-gate intake github: random sections", () => {
       if (broken.length < 5) broken.push(entry);
     };
     let refusals = 0;
+    let lone = 0;
     for (let round = 0; round < ROUNDS; round++) {
       const sections = randomSections(next);
       const texts = sections.map((s) => s.text);
+      const expectRefusal = texts.some(malformed);
       let composed;
       try {
         composed = composeSections(sections);
       } catch (caught) {
-        // The one refusal the property allows.
-        if ((caught as IntakeError).code !== "section-forged") {
+        // The one refusal the property allows: a lone surrogate, and only
+        // that.
+        if (
+          !expectRefusal ||
+          (caught as IntakeError).code !== "source-encoding"
+        ) {
           note({ what: "another refusal", texts });
+          refusals += 1;
+        } else {
+          lone += 1;
         }
-        refusals += 1;
         continue;
       }
+      if (expectRefusal) note({ what: "a lone surrogate was composed", texts });
       const blocks = sections.map(
         (s, i) => `# ${s.name}\n\n${composed.rendered[i]!.bytes}`,
       );
@@ -1455,6 +1586,9 @@ describe("spec-gate intake github: random sections", () => {
     // The escapes cover every form these pieces make: a refusal here means
     // the escape fell behind the line model.
     expect(refusals).toBe(0);
+    // Both halves are in the pieces: the refusal is reached, and so is the
+    // composition of texts that hold a pair.
+    expect(lone).toBeGreaterThan(50);
   });
 
   it("refuses exactly those the line model reads differently when nothing is escaped", () => {
@@ -1479,6 +1613,11 @@ describe("spec-gate intake github: random sections", () => {
         composeSections(sections, verbatim);
       } catch (caught) {
         code = (caught as IntakeError).code;
+      }
+      // A lone surrogate is refused before the reading is asked.
+      if (texts.some(malformed)) {
+        if (code !== "source-encoding") note({ texts, code });
+        continue;
       }
       if (differs) forged += 1;
       else clean += 1;

@@ -75,8 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setext heading, a heading line that holds only an image or markers, and text
   hidden by a raw HTML block (`<!--`, `<pre>`). A section over the size the
   line model reads is `input-too-large` with its name, before the secret scan
-  reads it. CRLF and CR line endings in a body
-  become LF. A comment by someone other than the author of the issue is
+  reads it. A host text that is not well-formed UTF-16 (a lone surrogate) is
+  refused first as `source-encoding`, naming the section, so the line IDs in
+  `meta.json` are those of the written `ticket.md`. CRLF and CR line endings in
+  a body become LF. A comment by someone other than the author of the issue is
   recorded as `"divergence": "no-living-owner"` on that section of `meta.json`,
   as is every comment of an issue whose author is `ghost`; logins are compared
   ignoring ASCII case. The composed ticket goes through the same secret scan

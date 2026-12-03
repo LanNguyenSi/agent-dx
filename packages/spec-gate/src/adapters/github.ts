@@ -246,6 +246,9 @@ export interface TicketSection {
  * would put a second boundary of the same name into the source ledger.
  */
 const SECTION_UNIT_RE = /^(?:title|body|comment-[0-9]+)$/;
+/** A high surrogate without a low one after it, or a low one without a high one before it. */
+const LONE_SURROGATE_RE =
+  /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** An ATX heading: any spaces or tabs, `#` to `######`, then a space, a tab or the line end. */
 const ATX_HEADING_RE = /^[ \t]*#{1,6}(?:[ \t]|$)/;
 
@@ -429,17 +432,37 @@ export interface ComposedTicket {
 }
 
 /**
+ * Refuses a host text that is not well-formed UTF-16 (a lone surrogate) as
+ * `source-encoding`, naming the section. Written as UTF-8, a lone surrogate
+ * becomes U+FFFD, so the line IDs of the composed text in memory would
+ * differ from those of the file; refused before anything is composed, the
+ * text that is checked is the text that is written.
+ */
+function assertWellFormedTexts(sections: readonly TicketSection[]): void {
+  for (const section of sections) {
+    if (LONE_SURROGATE_RE.test(section.text)) {
+      throw new IntakeError(
+        "source-encoding",
+        `the text of section ${section.name} is not well-formed UTF-16 (it holds a lone surrogate); nothing is written`,
+      );
+    }
+  }
+}
+
+/**
  * `ticket.md` of an issue intake: one block per section (its heading, a
  * blank line, its rendered text), in the order they are given, a blank line
  * between two blocks. Headings and closing fences are the only lines the
  * code writes: the rest of a section is the host's text with only the
- * escapes of `render` applied to it. The composed text is returned only when
- * `assertSectionBoundaries` holds on it, whatever `render` returned.
+ * escapes of `render` applied to it. A text that is not well-formed UTF-16
+ * is refused first, as `source-encoding`. The composed text is returned only
+ * when `assertSectionBoundaries` holds on it, whatever `render` returned.
  */
 export function composeSections(
   sections: readonly TicketSection[],
   render: SectionRenderer = renderSection,
 ): ComposedTicket {
+  assertWellFormedTexts(sections);
   const blocks: string[] = [];
   const rendered: RenderedSection[] = [];
   const headings: SectionHeading[] = [];

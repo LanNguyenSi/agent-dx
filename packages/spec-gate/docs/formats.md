@@ -366,9 +366,12 @@ The same writing rules hold: `ticket.md` first and `meta.json` last, each
 through a temporary name and a rename, with the `source-exists` and the symlink
 refusals of the file adapter. What is scanned is the composed ticket, so a
 secret in a comment is refused as `secret-scan` with the pattern and the line of
-`ticket.md`, and a NUL byte in a body as `source-encoding`. The size and the
-boundaries come first: a section over the size the line model reads is refused
-as `input-too-large` with its name before the ticket is composed, then a
+`ticket.md`, and a NUL byte in a body as `source-encoding`. A text that is
+not well-formed UTF-16 (a lone surrogate) is refused first, also as
+`source-encoding` and naming the section: written as UTF-8 it would become
+U+FFFD, and the line IDs of `meta.json` would not be those of the file. The
+size and the boundaries come next: a section over the size the line model
+reads is refused as `input-too-large` with its name before the ticket is composed, then a
 composed ticket over that size, then `section-forged`, and only then the
 scans, so a section over the size that also holds a secret or a NUL byte is
 `input-too-large`. Neither the

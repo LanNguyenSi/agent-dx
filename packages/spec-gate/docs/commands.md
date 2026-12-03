@@ -129,10 +129,13 @@ the size the line model reads), `bad-git-timeout`, the git codes),
 `github-forbidden`, `github-not-found`, `github-rate-limited`,
 `github-redirect`, `github-body-too-large`, `github-timeout`,
 `github-too-many-pages`, `github-shape` and `github-request-failed`. The
-refusals of the text come in this order: `input-too-large` for a section, then
+refusals of the text come in this order: `source-encoding` for a host text
+that is not well-formed UTF-16 (a lone surrogate, named by section), then
+`input-too-large` for a section, then
 for the composed ticket, then `section-forged`, and only then
-`source-encoding`, `secret-scan` and `token-in-output`; a section over the size
-that also holds a secret is refused as `input-too-large`. A comment
+`source-encoding` (a NUL byte), `secret-scan` and `token-in-output`; a
+section over the size that also holds a secret is refused as
+`input-too-large`. A comment
 whose author is not the author of the issue is recorded as a divergence, as is
 every comment of an issue whose author is `ghost`; the format is in
 [formats.md](formats.md).
