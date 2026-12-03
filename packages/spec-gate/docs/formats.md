@@ -689,12 +689,25 @@ questions:
 approvers: [alice, bob]
 agent_identities: [spec-bot]
 signing_keys: []
+review_enforcement: require
 ```
 
 Every key is optional. Defaults: `questions.warn_above` is 7, the three lists
-are empty. An empty file is an error; write `{}` to accept every default.
+are empty, `review_enforcement` is `require`. An empty file is an error; write
+`{}` to accept every default.
 A person who is both an approver and an agent identity is not a parse error;
 the approval check reports it.
+
+`review_enforcement` is `require` or `report`. It says what condition 6 of
+the approval check does with a review enforcement the host cannot read:
+`require` fails the condition, `report` lets it hold and names the gap
+`review-enforcement-unverified` in the report (see
+[approve.md](approve.md), condition 6). An enforcement the host could read is
+judged the same under both. Any other value, another spelling, an empty
+value and a value that is no string are errors (`invalid-value` for a string
+outside the list, `wrong-type` otherwise): the file then does not parse, and
+no default stands in for the value. The key is read where the file is read,
+at the tip of the default branch, never at the head of a spec pull request.
 
 ## commands.yaml
 

@@ -50,7 +50,11 @@ import {
   type ColdRead,
   type SpecGateConfig,
 } from "../formats/index.js";
-import { REVIEW_PATHS, type HostPullRequest } from "../host/index.js";
+import {
+  REVIEW_PATHS,
+  type HostPullRequest,
+  type ReviewPath,
+} from "../host/index.js";
 import { loadConfigAtReference } from "../lint/git/config.js";
 import {
   LintGitError,
@@ -118,6 +122,7 @@ import {
   COMMANDS_GAP,
   CONDITIONS,
   OK_CODE,
+  REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
   type ApproveMode,
   type ApproveReport,
   type ApproveRequest,
@@ -218,6 +223,12 @@ interface Subject {
    * 4 sets it when the lint has run, `not-judged` otherwise.
    */
   coldreadJudged: { value: ColdreadJudgment };
+  /**
+   * The review paths condition 6 let through although the host could not
+   * read their enforcement (`review_enforcement: report`). Condition 6 sets
+   * it; empty when the condition fails or every path is enforced.
+   */
+  reviewUnverified: { paths: ReviewPath[] };
 }
 
 /**
@@ -1224,7 +1235,14 @@ function agentIdentitiesSeparate(s: Subject): Outcome {
   );
 }
 
-/** 6: the host enforces the review for both paths. */
+/**
+ * 6: the host enforces the review for both paths. With `review_enforcement:
+ * report` in the settings of the default branch, a path whose enforcement
+ * the host could not read (`unknown`) does not fail the condition: it holds,
+ * says so, and the report carries a gap. A path the host read as
+ * `not-enforced` fails under both levels, and so does a host that did not
+ * answer. Settings that do not parse are judged as `require`.
+ */
 function reviewEnforced(s: Subject): Outcome {
   for (const reviewPath of REVIEW_PATHS) {
     if (!s.facts.enforcement[reviewPath].ok) {
@@ -1238,7 +1256,21 @@ function reviewEnforced(s: Subject): Outcome {
     const fact = s.facts.enforcement[reviewPath];
     return { path: reviewPath, state: fact.ok ? fact.value : "unknown" };
   });
-  if (states.some((entry) => entry.state !== "enforced")) {
+  const open = states.filter((entry) => entry.state !== "enforced");
+  // Compared as plain text: only the one word lets an unknown through.
+  const level: string =
+    s.config === null ? "require" : s.config.review_enforcement;
+  if (
+    open.length > 0 &&
+    level === "report" &&
+    open.every((entry) => entry.state === "unknown")
+  ) {
+    s.reviewUnverified.paths = open.map((entry) => entry.path);
+    return holds(
+      `the review enforcement could not be verified for ${open.map((entry) => entry.path).join(" and ")}: the host could not read whether a review is enforced there, and review_enforcement is report, so this is reported and does not fail; a merge without a review may be possible (see "Token and permissions" in docs/approve.md)`,
+    );
+  }
+  if (open.length > 0) {
     return fails(
       "approval-not-enforced",
       `a review is not enforced for every path (${states.map((entry) => `${entry.path}: ${entry.state}`).join(", ")}); ${states
@@ -1760,6 +1792,7 @@ export async function checkApproval(
     order,
     counted,
     coldreadJudged: { value: "not-judged" },
+    reviewUnverified: { paths: [] },
   };
 
   const conditions: ConditionResult[] = [
@@ -1812,6 +1845,12 @@ export async function checkApproval(
     gaps.push({
       code: COMMANDS_GAP,
       message: `the commands of the spec could not be read from git at its commands_ref (${commands.problem}); the report lists none`,
+    });
+  }
+  if (subject.reviewUnverified.paths.length > 0) {
+    gaps.push({
+      code: REVIEW_ENFORCEMENT_UNVERIFIED_GAP,
+      message: `condition 6 holds although the host could not read whether a review is enforced for ${subject.reviewUnverified.paths.join(" and ")}: review_enforcement is report in the settings of the default branch; a merge without a review may be possible, and this check did not verify that it is not`,
     });
   }
 

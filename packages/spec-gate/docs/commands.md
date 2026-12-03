@@ -179,7 +179,10 @@ whether the proposed spec of an open GitHub pull request is approved and
 prints one JSON report line (`spec-gate-approve/1`) with the eight conditions,
 the repository check among them, and the commands the spec refers to. It
 exits 0 when approved, 1 when not and 2 on a usage error or refusal; only 0
-means approved. The token is read from the environment variable
+means approved. With `review_enforcement: report` in `.spec-gate/config.yaml`
+on the default branch a review enforcement the host cannot read does not fail
+condition 6; the report then names the gap `review-enforcement-unverified`
+(with the default, `require`, it fails). The token is read from the environment variable
 `GITHUB_TOKEN` only: no command line option takes it, and spec-gate never
 prints the value of an option in its error output (the option's name stays).
 A bare argument before the verb name is printed as an unknown command, so the

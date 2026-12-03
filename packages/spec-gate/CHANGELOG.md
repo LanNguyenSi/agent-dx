@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   red-first row that shares its `bindings.yaml` selector with another non-static
   row is reported, naming the other row IDs, because closure cannot tell their
   results apart and leaves the row `unproven` with reason `shared-selector`.
+- **Approval levels in `.spec-gate/config.yaml`.** `review_enforcement: require | report`
+  (default `require`, today's check) says what condition 6 of `approve-check`
+  does with a review enforcement the host cannot read: under `report` such a
+  path no longer fails the condition, its message says that the enforcement
+  could not be verified and that a merge without a review may be possible, and
+  the report carries the gap `review-enforcement-unverified`. A path the host
+  reads as `not-enforced` and a host that does not answer fail under both
+  levels. The key is read at the tip of the default branch only; a value
+  outside the list makes the file invalid and is never read as a default.
 
 ### Changed
 
