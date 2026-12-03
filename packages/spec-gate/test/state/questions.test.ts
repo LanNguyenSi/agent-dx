@@ -208,6 +208,34 @@ describe("questions comment draft", () => {
     expect(text).toContain("- ```keep `` as a pair```: the run stands");
   });
 
+  it("pads a label that starts with a backtick or is wrapped in spaces", () => {
+    const report = open([
+      question("QN-1", {
+        options: [
+          { label: "`x", consequence: "starts with a backtick" },
+          { label: "x`", consequence: "ends with a backtick" },
+          { label: " a ", consequence: "wrapped in spaces" },
+        ],
+      }),
+      question("QN-2", {
+        options: [
+          { label: " a", consequence: "starts with a space" },
+          { label: "a ", consequence: "ends with a space" },
+        ],
+      }),
+    ]);
+    const text = commentDraft(report.report.spec, report.report.questions);
+    // A run that touches a delimiter would merge with it, and CommonMark
+    // strips one space on each side of a span that is wrapped in spaces: one
+    // padding space keeps both from changing the label.
+    expect(text).toContain("- `` `x ``: starts with a backtick");
+    expect(text).toContain("- `` x` ``: ends with a backtick");
+    expect(text).toContain("- `  a  `: wrapped in spaces");
+    // A space on one side only is kept by CommonMark, so no padding.
+    expect(text).toContain("- ` a`: starts with a space");
+    expect(text).toContain("- `a `: ends with a space");
+  });
+
   it("writes the draft into a new file and into no other", () => {
     const dir = draftSpecDir();
     const target = path.join(dir, "draft.md");

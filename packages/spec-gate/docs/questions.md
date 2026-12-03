@@ -51,7 +51,7 @@ class and whether it blocks, the question, its options with their consequences,
 and its recommendation with its reason when it has one. An option label goes
 into a code span whose backtick run is longer than any backtick run inside the
 label (with one padding space when the label itself begins or ends with a
-backtick or with spaces), so a label with backticks stands as it is. It opens
+backtick, or begins and ends with a space), so a label with backticks stands as it is. It opens
 with the spec ID and one line saying to answer one question per comment and to
 name the question's ID in the answer, which is what makes a comment answerable
 by `answer`. An answered question is not in it, and with no unanswered question

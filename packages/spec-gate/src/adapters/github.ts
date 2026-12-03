@@ -230,17 +230,23 @@ export interface TicketSection {
 }
 
 /**
- * A line that reads as one of the section headings the code writes: written
- * with a leading backslash, so host text cannot forge a section boundary.
+ * What the code itself writes as a heading: the unit text of a section
+ * heading in the line model. A host line that reads as one of these units
+ * would put a second boundary of the same name into the source ledger.
  */
-const SECTION_HEADING_RE = /^# *(?:body|title|comment-[0-9]+) *$/i;
+const SECTION_UNIT_RE = /^(?:title|body|comment-[0-9]+)$/;
+/** An ATX heading in CommonMark terms: `#` to `######`, then a space, a tab or the line end. */
+const ATX_HEADING_RE = /^[ \t]*#{1,6}(?:[ \t]|$)/;
+/** The underline of a setext heading: `=` or `-` only, up to three spaces before it. */
+const SETEXT_UNDERLINE_RE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 /** A fence opener: up to three spaces, then three or more of one character. */
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
  * The opener of the fence that is still open at the end of `lines`, or `null`
  * when no fence stands open: the opener line and its matching closer cancel,
- * anything else in between holds the fence open (as CommonMark counts it).
+ * anything else in between holds the fence open (as CommonMark counts it, and
+ * as `splitSourceLines` reads it).
  */
 function openFence(lines: readonly string[]): string | null {
   let open: string | null = null;
@@ -265,23 +271,55 @@ function openFence(lines: readonly string[]): string | null {
 }
 
 /**
- * The section text as it stands in `ticket.md`: CRLF and CR line endings
- * become LF, the trailing white space is removed, a line that reads as a
- * section heading stands with a leading backslash, and a text that ends
- * inside an open fence is closed by a fence of the same character and
- * length. `escaped` says whether one of the last two changed the text.
+ * The section text as it stands in `ticket.md`. CRLF and CR line endings
+ * become LF and the trailing white space is removed. A host line is written
+ * with a leading backslash when it reads as a heading or starts one:
+ * - the project's own line model reads it as a unit that is one of the
+ *   heading names (`# comment-2`, but also `   # comment-2`, `> # comment-2`,
+ *   `**comment-2**` or a bare `comment-2`: `splitSourceLines` is asked, not a
+ *   second pattern);
+ * - it is an ATX heading, whatever its text;
+ * - it is followed by a setext underline.
+ * A line inside a code fence is code, not a heading, and stays as it is. A
+ * text that ends inside an open fence is closed by a fence of the same
+ * character and length. `escaped` says whether one of these changed the text.
  */
-function renderSection(text: string): { bytes: string; escaped: boolean } {
-  let escaped = false;
-  const lines: string[] = [];
-  for (const line of text.replace(/\r\n?/g, "\n").trimEnd().split("\n")) {
-    if (SECTION_HEADING_RE.test(line)) {
-      lines.push(`\\${line}`);
-      escaped = true;
-    } else {
-      lines.push(line);
-    }
+export function renderSection(text: string): {
+  bytes: string;
+  escaped: boolean;
+} {
+  const normal = text.replace(/\r\n?/g, "\n").trimEnd();
+  const split = splitSourceLines(normal);
+  if (!split.ok) {
+    throw new IntakeError(
+      split.errors[0]?.code ?? "invalid-source",
+      split.errors[0]?.message ?? "the issue text cannot be split into lines",
+    );
   }
+  // The lines the line model reads as text (a fenced line is never one), and
+  // those among them that it reads as a heading name.
+  const textLines = new Set<number>();
+  const namedLines = new Set<number>();
+  for (const unit of split.value) {
+    if (unit.kind !== "text") continue;
+    textLines.add(unit.line);
+    if (SECTION_UNIT_RE.test(unit.normalized)) namedLines.add(unit.line);
+  }
+  const source = normal.split("\n");
+  let escaped = false;
+  const lines = source.map((line, i) => {
+    if (!textLines.has(i + 1)) return line;
+    const next = source[i + 1];
+    if (
+      namedLines.has(i + 1) ||
+      ATX_HEADING_RE.test(line) ||
+      (next !== undefined && SETEXT_UNDERLINE_RE.test(next))
+    ) {
+      escaped = true;
+      return `\\${line}`;
+    }
+    return line;
+  });
   const open = openFence(lines);
   if (open !== null) {
     lines.push(open);

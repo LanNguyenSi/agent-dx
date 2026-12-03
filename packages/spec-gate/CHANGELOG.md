@@ -61,10 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it, an empty value reads unauthenticated with no `Authorization` header, and
   the value is never printed, never sent to another host and never written
   (`token-in-output` stops a run whose written or printed output would carry
-  it). A section of the composed ticket that would forge a section boundary (a
-  line reading as a section heading, or a text ending inside an open code
-  fence) is written escaped, with a closing fence, and recorded `"escaped":
-  true` on that section of `meta.json`; CRLF and CR line endings in a body
+  it). The boundaries of the composed ticket are read the way the source
+  ledger reads them: a host line that is an ATX heading (whatever its text),
+  is followed by a setext underline, or reads as one of the section names
+  (`title`, `body`, `comment-<n>`) is written with a leading backslash, a line
+  inside a code fence stays as it is, and a text that ends inside an open code
+  fence is closed by a fence of the same character and length; a section so
+  changed is recorded `"escaped": true` in `meta.json`. Hiding text from a
+  rendered view with a raw HTML block (`<!--`, `<pre>`) is outside the line
+  model and not covered. CRLF and CR line endings in a body
   become LF. A comment by someone other than the author of the issue is
   recorded as `"divergence": "no-living-owner"` on that section of `meta.json`,
   as is every comment of an issue whose author is `ghost`; logins are compared

@@ -18,7 +18,7 @@
  * handed on. Only the constants are shared: they are imported from
  * `github.ts`, so the limits of the two readers are one number; the request
  * machinery itself is not shared, and the two can drift in how they apply
- * it (recorded as debt).
+ * it.
  *
  * The request machinery is not shared with `github.ts` by import: that file
  * is pinned line by line by `test/host/github-source.test.ts`, so its

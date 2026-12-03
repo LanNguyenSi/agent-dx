@@ -109,14 +109,16 @@ written and never sent to any host but the API root. The source of an issue is
 as untrusted as the source of a file: the composed ticket goes through the same
 secret scan before anything is written, so a secret in a body or a comment
 refuses the run and names the pattern and the line of `ticket.md` without
-printing the value.
+printing the value. The host's text cannot forge a section boundary: a line
+that reads as a heading is written with a leading backslash and an open code
+fence is closed at the end of its section; [formats.md](formats.md) has the rule.
 
 Exit codes: 0 on success with nothing on stdout, 1 is not used, 2 on any
 refusal with the code on stderr and nothing written. The codes of this adapter
 are `bad-issue` and `bad-github-input` (the argument, the repository or the API
 root), the shared intake codes (`invalid-spec-id`, `source-exists`,
 `source-not-in-repo`, `secret-scan`, `source-encoding`, `token-in-output`,
-`bad-git-timeout`, the git codes), and the host codes `github-unauthorized`,
+`input-too-large` (a section over the size the line model reads), `bad-git-timeout`, the git codes), and the host codes `github-unauthorized`,
 `github-forbidden`, `github-not-found`, `github-rate-limited`,
 `github-redirect`, `github-body-too-large`, `github-timeout`,
 `github-too-many-pages`, `github-shape` and `github-request-failed`. A comment

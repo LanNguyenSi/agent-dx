@@ -217,10 +217,10 @@ intake
       },
     ) => {
       // No output of this command may hold the token, whatever path named
-      // it: every stdout and stderr text goes past `holdsToken` before it is
-      // written, and a hit is replaced by the one fixed line below (the same
-      // guard `withoutToken` of `src/approve/verb.ts` gives the approval
-      // check).
+      // it: the command prints nothing on stdout, every stderr text goes past
+      // `holdsToken` before it is written, and a hit is replaced by the one
+      // fixed line below (the same guard `withoutToken` of
+      // `src/approve/verb.ts` gives the approval check).
       const token = readToken(process.env);
       try {
         const run = await intakeGithub({
@@ -238,14 +238,8 @@ intake
             : {}),
           ...(opts.apiUrl !== undefined ? { apiUrl: opts.apiUrl } : {}),
         });
-        if (run.stdout !== "") {
-          if (holdsToken(run.stdout, token)) {
-            process.stderr.write(`${TOKEN_IN_OUTPUT_LINE}\n`);
-            process.exitCode = 2;
-            return;
-          }
-          process.stdout.write(`${run.stdout}\n`);
-        }
+        // A successful intake prints nothing: its only outputs are the
+        // files it wrote, which the adapter checks for the token itself.
         process.exitCode = run.exitCode;
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;

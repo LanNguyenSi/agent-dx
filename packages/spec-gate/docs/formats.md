@@ -307,16 +307,28 @@ trailing white space removed, then the newline that ends the block), and a
 blank line between the blocks. The title is `title`, the body is `body`, the
 comments are `comment-1`, `comment-2` in the order the host returns them, and
 an issue with no body is one empty `body` section. The host's text is data,
-but it stands under headings the code wrote, so two changes keep the
-boundaries the host cannot move: inside a section, a line that reads as a
-section heading (`#`, optional spaces, then `body`, `title` or
-`comment-<digits>`, whatever the case, trailing spaces allowed) is written
-with a leading backslash, and a section whose text ends inside an open code
-fence (``` or `~~~` of three or more, as CommonMark counts it) is closed by a
-fence of the same character and length. A section changed this way carries
-`"escaped": true` in `meta.json`, the key before `divergence`; a section
-without the key holds its text as the host gave it, but for the line endings
-and the trailing white space. `sha256` is the hash of the whole `ticket.md`,
+but it stands under headings the code wrote, so the lines of the ticket are
+read the way the line model of the source ledger reads them (`splitSourceLines`,
+which the `lines` of `meta.json` come from) and the host cannot move a
+boundary. Inside a section, a host line is written with a leading backslash
+when it is an ATX heading in CommonMark terms, whatever its text (up to a tab
+or three spaces before one to six hashes, then a space, a tab or the end of
+the line); when it is followed by a setext underline (`=` signs or dashes, up
+to three spaces before them); or when the line model reads it as a unit that
+is one of the names `title`, `body` or `comment-<digits>`, which also catches
+a bare name, a name in emphasis, in a quote, in a list item or behind a
+no-break space. A line inside a code fence is code and stays as it is. A
+section whose text ends inside an open fence (three or more backticks or
+tildes opening it, closed only by the same character at least as long, as
+CommonMark counts it and as the line model reads it) is closed by a fence of
+the same character and length, so a fence cannot swallow the next heading.
+A section changed by one of these rules carries `"escaped": true` in
+`meta.json`, the key before `divergence`; a section without the key holds its
+text as the host gave it, but for the line endings and the trailing white
+space. What the rules do not cover is a rendered view: a raw HTML block that
+a Markdown renderer leaves open (an unclosed `<!--` or `<pre>`) can hide the
+text after it when `ticket.md` is shown on a page, which no line of the line
+model sees; `ticket.md` is meant to be read as text. `sha256` is the hash of the whole `ticket.md`,
 so with `--no-raw` it is the hash of what the file would have held; the
 `sha256` of a section is the hash of that section's text as the file holds
 it, newline included. `author` is the login of whoever wrote the section,
@@ -341,8 +353,8 @@ secret in a comment is refused as `secret-scan` with the pattern and the line of
 `ticket.md`, and a NUL byte in a body as `source-encoding`. Neither the
 composed text nor `meta.json` may carry the value of `GITHUB_TOKEN`; a run that
 would write it stops with `token-in-output` and writes nothing. The same guard
-covers what the command prints: every text on its way to stdout or stderr is
-checked, and one that would hold the token (a path an argument named, for
+covers what the command prints: it prints nothing on stdout, every text on its
+way to stderr is checked, and one that would hold the token (a path an argument named, for
 example) is replaced by the one line naming `token-in-output` and exits 2.
 
 ### Carrying a greenfield spec over
