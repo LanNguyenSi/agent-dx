@@ -212,10 +212,11 @@ The answer depends on the token: run `init` with the token the
 protection and yield `require`, while the token of the job reads `unknown`
 there and condition 6 then fails.
 
-What the install itself refuses about the harness and the target directory
-(an unknown harness, a target directory that is missing, empty or no
-directory) is refused first, with the install's own line, before the token
-is read and before any request is sent. Then the host is asked, before
+Incomplete host flags (`host_flags_incomplete`) are refused first. Next
+comes what the install itself refuses about the harness and the target
+directory (an unknown harness, a target directory that is missing, empty or
+no directory), with the install's own line, before a missing token is
+refused and before any request is sent. Then the host is asked, before
 anything is written. These end with exit 2, one
 line `spec-gate: init: <code>: <message>` on stderr, and no file written:
 

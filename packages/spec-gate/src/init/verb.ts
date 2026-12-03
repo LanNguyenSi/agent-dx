@@ -7,8 +7,9 @@
  * the run is the install alone. With them the token comes from the
  * environment variable `GITHUB_TOKEN` and from nowhere else, as for
  * `approve-check`, and an output that would hold it is withheld as a whole.
- * What the install would refuse about the harness and the target directory
- * is refused before the token is read; then the host is asked, before the
+ * After incomplete host flags, what the install would refuse about the
+ * harness and the target directory is refused before a missing token is
+ * refused and before any request is sent; then the host is asked, before the
  * install: when it cannot be asked or does not answer, the run is refused
  * and nothing is written.
  *
