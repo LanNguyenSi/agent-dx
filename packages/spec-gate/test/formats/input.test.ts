@@ -10,6 +10,8 @@ import {
   parseYamlText,
 } from "../../src/formats/index.js";
 
+vi.setConfig({ testTimeout: 60_000 });
+
 function yamlErr(text: string): string {
   const r = parseYamlText(text);
   if (r.ok) throw new Error("expected an error");

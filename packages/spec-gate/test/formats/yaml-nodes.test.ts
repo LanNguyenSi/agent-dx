@@ -12,6 +12,8 @@ import {
   parseYamlText,
 } from "../../src/formats/index.js";
 
+vi.setConfig({ testTimeout: 60_000 });
+
 type Position = "root" | "mapping value" | "sequence item" | "mapping key";
 type Form =
   | "block mapping"

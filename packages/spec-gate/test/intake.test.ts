@@ -24,6 +24,9 @@ const execFileAsync = promisify(execFile);
 /** No helper that runs git or the CLI may hang the suite. */
 const HELPER_TIMEOUT_MS = 30_000;
 
+/** The suite waits on git up to HELPER_TIMEOUT_MS per helper call; the 5 s default is below that. */
+vi.setConfig({ testTimeout: 60_000 });
+
 const cliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 const TICKET =

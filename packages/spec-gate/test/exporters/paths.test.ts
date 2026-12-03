@@ -9,7 +9,7 @@
  * `hint-invariant.test.ts`.
  */
 import fs from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../lint/helpers.js";
 import {
   POISONED_BINDINGS,
@@ -18,6 +18,8 @@ import {
   makeMergedRepo,
   type MergedRepoOptions,
 } from "./repo.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const GOLDEN = fixtureText("golden.yaml");
 

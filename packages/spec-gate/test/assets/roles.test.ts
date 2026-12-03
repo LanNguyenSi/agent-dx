@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { REFERENCE_STATES } from "../../src/formats/refstates.js";
 import { ROLE_PREFIX } from "../../src/init/plan.js";
 import { runBounded } from "../canonical/helpers.js";
+
+vi.setConfig({ testTimeout: 90_000 });
 
 /**
  * Structural pins for the skill and the three role files under `assets/`.

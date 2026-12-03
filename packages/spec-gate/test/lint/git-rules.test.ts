@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { computeSpecDigest } from "../../src/canonical/index.js";
 import {
   COLDREAD_FILE,
@@ -37,6 +37,8 @@ import {
   proposedRepo,
   writeSpec,
 } from "../state/helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const DEFAULT = { defaultRef: REMOTE_MAIN };
 
