@@ -188,8 +188,8 @@ and C1 control characters, DEL, the line and paragraph separators U+2028 and
 U+2029, and every format character (Unicode category Cf, plus the unassigned
 U+2065): the soft hyphen, the zero-width characters, the bidirectional
 controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the
-interlinear annotation marks and the tag characters. A character outside the
-Basic Multilingual Plane is written as its surrogate pair (`\udb40\udc41`).
+interlinear annotation marks and the tag characters. A character beyond
+U+FFFF is written as its surrogate pair (`\udb40\udc41`).
 No input can then forge a verdict line, send a terminal escape, or
 show a line in another order than it is stored.
 
