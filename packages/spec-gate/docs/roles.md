@@ -29,6 +29,11 @@ the CLI and the format pages.
 | [7] | proposal and approval | `spec-gate propose`, `spec-gate repo-check`, `spec-gate approve-check`, `spec-gate bind` |
 | [8] | hand-over to the implementation and closure | `spec-gate export`, `spec-gate closure` |
 
+A path of the form `specs/<id>/...` on this page, in the roles and in the skill
+names the default layout: `specs/` stands for the spec root, which is
+`specs_root` of `.spec-gate/config.yaml` when the repository sets one (see
+[formats.md](formats.md)).
+
 `propose`, committing, pushing, opening a pull request, approving and merging
 are host actions: they follow the confirmation rules of the host, and neither
 the skill nor a role grants or performs them.

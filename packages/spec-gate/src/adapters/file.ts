@@ -44,6 +44,7 @@ import {
   splitSourceLines,
 } from "../formats/index.js";
 import { specsRootAt } from "../lint/git/config.js";
+import { specsRootInWorkTree } from "../lint/work-tree-root.js";
 import {
   assertScannableText,
   diffSourceLines,
@@ -196,7 +197,7 @@ function readRecordedMetaFile(
   } catch {
     throw new IntakeError(
       "meta-missing",
-      `${shown} cannot be read; run intake file first (--check looks under the default spec root ${DEFAULT_SPECS_ROOT}/ only; a repository with specs_root set is not supported by --check yet)`,
+      `${shown} cannot be read; run intake file first`,
     );
   }
   return parseRecordedMeta(raw, shown);
@@ -295,8 +296,12 @@ export async function intakeFile(
   }));
   if (options.check) {
     // `--check` neither writes nor fetches, so there is no commit to read the
-    // settings at: it looks under the default spec root.
-    const shownDir = path.posix.join(DEFAULT_SPECS_ROOT, options.id, "source");
+    // settings at: the root comes from the working tree, for the place to
+    // look only. It decides nothing about trust.
+    const rooted = specsRootInWorkTree(repoDir);
+    if (!rooted.ok)
+      throw new IntakeError("specs-root-unusable", rooted.message);
+    const shownDir = path.posix.join(rooted.root, options.id, "source");
     const metaPath = path.join(repoDir, ...shownDir.split("/"), "meta.json");
     const recorded = readRecordedMetaFile(metaPath, `${shownDir}/meta.json`);
     if (sha256Hex(bytes) === recorded.sha256) {

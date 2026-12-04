@@ -35,6 +35,27 @@ const ledgerOf = (...entries: [string, number][]): Ledger => ({
   entries: entries.map(([version, n]) => ({ version, files: files(n) })),
 });
 
+/**
+ * Whether a shipped ledger may sit above the package version: only when
+ * exactly one entry is above it (the ledger is ordered, so that is the last
+ * one and the entry before is released) and the run is not the build of a
+ * release tag of this package. `ref` is the `GITHUB_REF` of the run;
+ * `workflowRef` is its `GITHUB_WORKFLOW_REF`, which names the publish
+ * workflow on a tag push and on a manual dispatch alike.
+ */
+function pendingStateAllowed(
+  versions: string[],
+  pkg: string,
+  ref: string | undefined,
+  workflowRef?: string,
+): boolean {
+  if (ref !== undefined && /^refs\/tags\/spec-gate\/v/.test(ref)) return false;
+  if (workflowRef?.includes("/.github/workflows/publish-npm.yml@"))
+    return false;
+  const above = versions.filter((v) => compareVersions(v, pkg) > 0);
+  return above.length === 1;
+}
+
 describe("the shipped ledger", { timeout: 60_000 }, () => {
   it("is valid and keeps its own rules", () => {
     const ledger = shipped();
@@ -74,6 +95,7 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
       "0.1.0",
       "0.1.2",
       "0.2.0",
+      "0.3.0",
     ]);
   });
 
@@ -103,7 +125,8 @@ describe("the generator script", { timeout: 120_000 }, () => {
     for (const [version, assets] of [
       ["0.1.0", oldAssetsDir("0.1.0")],
       ["0.1.2", oldAssetsDir("0.1.2")],
-      ["0.2.0", ASSETS],
+      ["0.2.0", oldAssetsDir("0.2.0")],
+      ["0.3.0", ASSETS],
     ] as const) {
       const r = await run([
         "--version",
@@ -151,9 +174,16 @@ describe("the generator script", { timeout: 120_000 }, () => {
   });
 
   describe("--check --release", () => {
+    // The last entry relabelled to `version`; an earlier entry at or above it
+    // is dropped, so the order of the versions still holds.
     const relabelled = (version: string): string => {
       const file = path.join(scratch(), "ledger.json");
       const ledger = shipped();
+      ledger.entries = ledger.entries.filter(
+        (e, i) =>
+          i === ledger.entries.length - 1 ||
+          compareVersions(e.version, version) < 0,
+      );
       ledger.entries.at(-1)!.version = version;
       fs.writeFileSync(file, JSON.stringify(ledger));
       return file;
@@ -183,9 +213,11 @@ describe("the generator script", { timeout: 120_000 }, () => {
       expect(r.code).toBe(0);
     });
     it("passes when the last entry is below the package version", async () => {
-      // a version above the entry before the last, so the order still holds
+      // a version above the newest entry that is below the package version,
+      // so the order still holds
       const [major, minor, patch] = shipped()
-        .entries.at(-2)!
+        .entries.filter((e) => compareVersions(e.version, pkgVersion) < 0)
+        .at(-1)!
         .version.split(".")
         .map(Number);
       const between = `${major}.${minor}.${patch! + 1}`;
@@ -198,8 +230,102 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ]);
       expect(r.code).toBe(0);
     });
-    it("passes on the shipped ledger", async () => {
-      expect((await run(["--check", "--release"])).code).toBe(0);
+    it("on the shipped ledger passes up to the package version, and fails above it only in the one pending state outside a release build", async () => {
+      const versions = shipped().entries.map((e) => e.version);
+      const last = versions.at(-1)!;
+      const r = await run(["--check", "--release"]);
+      if (compareVersions(last, pkgVersion) <= 0) {
+        expect(r.code).toBe(0);
+      } else {
+        expect(
+          pendingStateAllowed(
+            versions,
+            pkgVersion,
+            process.env["GITHUB_REF"],
+            process.env["GITHUB_WORKFLOW_REF"],
+          ),
+          `the shipped ledger is above the package version ${pkgVersion} in a state a release build may not publish`,
+        ).toBe(true);
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(
+          `the last entry is ${last}, above the package version ${pkgVersion}`,
+        );
+      }
+    });
+    describe("the pending state a shipped ledger may be in", () => {
+      const tag = "refs/tags/spec-gate/v0.3.0";
+      it.each([
+        {
+          name: "exactly the last entry above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: undefined,
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, a branch ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, another package's tag",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/tags/agent-primitives/v0.3.0",
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, the release ref of this package",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: tag,
+          allowed: false,
+        },
+        {
+          name: "exactly the last entry above, a manual dispatch of the publish workflow",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          workflowRef:
+            "owner/repo/.github/workflows/publish-npm.yml@refs/heads/master",
+          allowed: false,
+        },
+        {
+          name: "exactly the last entry above, another workflow on a branch",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          workflowRef: "owner/repo/.github/workflows/ci.yml@refs/heads/master",
+          allowed: true,
+        },
+        {
+          name: "two entries above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.1.0",
+          ref: undefined,
+          allowed: false,
+        },
+        {
+          name: "no entry above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.3.0",
+          ref: undefined,
+          allowed: false,
+        },
+        {
+          name: "no entry above the package version, the release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.3.0",
+          ref: tag,
+          allowed: false,
+        },
+      ])("$name: pending state allowed is $allowed", (c) => {
+        expect(
+          pendingStateAllowed(c.versions, c.pkg, c.ref, c.workflowRef),
+        ).toBe(c.allowed);
+      });
     });
     it("is refused without --check", async () => {
       const r = await run(["--release"]);
@@ -213,14 +339,15 @@ describe("the generator script", { timeout: 120_000 }, () => {
     const ledger = shipped();
     ledger.entries.at(-1)!.version = "0.9.0";
     fs.writeFileSync(file, JSON.stringify(ledger));
-    const r = await run(["--version", "0.2.1", "--file", file]);
+    const r = await run(["--version", "0.3.1", "--file", file]);
     expect(r.code).toBe(0);
-    expect(shipped().entries.at(-1)!.version).toBe("0.2.0");
+    expect(shipped().entries.at(-1)!.version).toBe("0.3.0");
     const written = parseLedger(fs.readFileSync(file, "utf8"));
     expect(written.entries.map((e) => e.version)).toEqual([
       "0.1.0",
       "0.1.2",
-      "0.2.1",
+      "0.2.0",
+      "0.3.1",
     ]);
   });
 

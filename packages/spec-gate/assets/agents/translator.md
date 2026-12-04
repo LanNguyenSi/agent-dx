@@ -13,7 +13,8 @@ answer first.
 
 ## Inputs
 
-- The spec directory `specs/<id>/`: `source/` (the request and
+- The spec directory `specs/<id>/` (under the spec root, `specs/` by default):
+  `source/` (the request and
   `source/meta.json`), `triage.json` and `discovery.md`.
 - The format pages of the package (`docs/formats.md`) for the line grammar,
   the test-plan kinds and the questions format.

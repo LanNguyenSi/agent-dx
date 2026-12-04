@@ -41,7 +41,8 @@ each judgement step to its role, and writes the one file no role writes.
 ### [0] Intake (main agent)
 
 `spec-gate intake file <path> --id <spec-id> --repo <repo>` creates
-`specs/<spec-id>/source/` from the request file and sets `base_commit` and
+`specs/<spec-id>/source/` (`specs/` is the spec root by default; a repository
+may set `specs_root`) from the request file and sets `base_commit` and
 `commands_ref` from the remote default branch. Later,
 `spec-gate intake file <path> --id <spec-id> --repo <repo> --check` tells
 whether the request file changed since.

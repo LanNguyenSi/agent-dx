@@ -807,9 +807,12 @@ the tool creates are `0700`, files are `0600`, so a backup of a
 secrets file is not readable by other users. An existing file that is
 appended to keeps its mode. The default `--log-dir` is refused, with an
 error naming `-l`, when `<tmpdir>/agent-primitives` or the run directory
-exists and is owned by another user or is group- or world-writable; a
-directory given with `-l` that already exists is used as it is, never
-`chmod`-ed.
+exists and is a symbolic link, is owned by another user or is group- or
+world-writable; a directory given with `-l` that already exists is used
+as it is, never `chmod`-ed. The levels the tool creates are made one at a
+time and each is checked (owner, mode, not a link) before the next goes
+inside it; a level that someone else made in between is refused, and all
+levels are checked once more when the path is complete.
 
 Every untracked, non-ignored path (`git ls-files --others
 --exclude-standard`) is synced by its own type: a regular file is
@@ -2237,9 +2240,23 @@ target files differ. Outside a repository there is no shared tree, and
 the lock is keyed on the target file itself. A second probe started while
 one is running is refused rather than queued: `status: "inconclusive"`,
 `reason: "probe_in_progress"`, exit `2`. A lock directory this process
-cannot trust (wrong owner, unwritable, or a created level owned by
-another user) gets `reason: "lock_unavailable"`, exit `2`, instead of a
-raw filesystem error. If a probe is killed outright (`SIGKILL` or a
+cannot trust (wrong owner, unwritable, a symbolic link, group- or
+world-writable, or a created level owned by another user) gets
+`reason: "lock_unavailable"`, exit `2`, instead of a raw filesystem error.
+The lock directory is built level by level and checked the way the log
+directory is: on the default location (`<tmpdir>/agent-primitives-<uid>/locks`,
+or an `AGENT_PRIMITIVES_LOCK_DIR` below that per-user level) an existing
+per-user level is checked too (owner, mode, not a link) before anything is
+created inside it and again at the end; an `AGENT_PRIMITIVES_LOCK_DIR`
+elsewhere has its existing ancestors used as given, like `-l`. The in-flight marker is written the same way for every
+umask: into that checked directory, as a new file with mode `0600`
+(created exclusively, never through a link) that then replaces the
+marker by `rename`, so a link planted at the marker path is replaced and
+not followed, a repeated write for one target still works, and a reader
+never sees half a marker. No temp file is left behind when the write or
+the rename fails. As for the log directory, the time between the last
+check of the lock directory and the create by path remains (Node has no
+`openat`). If a probe is killed outright (`SIGKILL` or a
 crash) mid-mutation, it leaves an in-flight marker behind; the next
 probe on that same target recovers automatically (restores from the
 recorded backup, verifies by hash, adds a `recovered_stale_probe`
