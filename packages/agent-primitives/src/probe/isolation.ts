@@ -2565,7 +2565,9 @@ async function listRegisteredWorktreesViaGit(
 
   const nul = await list(["worktree", "list", "--porcelain", "-z"]);
   logPaths.push(nul.logPath);
-  if (nul.exitCode === 0 && !nul.outputTruncated) {
+  // An aborted call is never a listing, even when git got to exit 0
+  // before the kill landed.
+  if (!nul.aborted && nul.exitCode === 0 && !nul.outputTruncated) {
     return {
       ok: true,
       paths: resolveAll(parseWorktreeListZ(nul.stdout)),
