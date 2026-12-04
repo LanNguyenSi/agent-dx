@@ -93,7 +93,7 @@ describe("spec-gate digest", () => {
   it("takes the repository from the git top level of the spec directory when --repo is absent", async () => {
     // `outside` has no repository: this is the only difference.
     const without = await cli(["digest", outside], scratch);
-    expect(without.code).toBe(1);
+    expect(without.code).toBe(2);
     expect(without.stderr).toContain("[repo-not-found]");
     const within = await cli(["digest", inside], scratch);
     expect(within.code).toBe(0);
@@ -108,11 +108,11 @@ describe("spec-gate digest", () => {
       await makeRepo(scratch, [[{ path: "README.md", content: "x\n" }]])
     ).dir;
     const lost = await cli(["digest", inside, "--repo", empty], scratch);
-    expect(lost.code).toBe(1);
+    expect(lost.code).toBe(2);
     expect(lost.stderr).toContain("[commands-ref-unresolvable]");
   });
 
-  it("prints no digest and exits non-zero on a format error, and says which file", async () => {
+  it("prints no digest and exits 1 on a format error, and says which file", async () => {
     const dir = path.join(scratch, "bad-spec");
     fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "spec.md"), "no frontmatter\n");
@@ -129,7 +129,7 @@ describe("spec-gate digest", () => {
     const spec = path.join(dir, "spec.md");
     fs.writeFileSync(spec, baseSpec.replace(baseRef, `${"3".repeat(39)}c`));
     const run = await cli(["digest", dir, "--repo", repo], scratch);
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("[commands-ref-unresolvable]");
   });
@@ -145,29 +145,29 @@ describe("spec-gate digest", () => {
       baseSpec.replace(baseRef, bare.shas[0]!),
     );
     const run = await cli(["digest", dir, "--repo", bare.dir], scratch);
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("[commands-file-missing]");
   });
 
   it("prints no digest when the spec directory is missing", async () => {
     const run = await cli(["digest", path.join(scratch, "nope")], scratch);
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("[spec-dir-invalid]");
   });
 
-  it("rejects a missing argument and an unknown option as usage errors, with no digest", async () => {
+  it("rejects a missing argument, an unknown option and an extra argument as usage errors that exit 2, with no digest", async () => {
     const none = await cli(["digest"], scratch);
-    expect(none.code).not.toBe(0);
+    expect(none.code).toBe(2);
     expect(none.stdout).toBe("");
     expect(none.stderr).toContain("missing required argument");
     const unknown = await cli(["digest", inside, "--nope"], scratch);
-    expect(unknown.code).not.toBe(0);
+    expect(unknown.code).toBe(2);
     expect(unknown.stdout).toBe("");
     expect(unknown.stderr).toContain("unknown option");
     const extra = await cli(["digest", inside, outside], scratch);
-    expect(extra.code).not.toBe(0);
+    expect(extra.code).toBe(2);
     expect(extra.stdout).toBe("");
   });
 
@@ -175,6 +175,115 @@ describe("spec-gate digest", () => {
     const a = await cli(["digest", inside], scratch);
     const b = await cli(["digest", inside], scratch);
     expect(a.stdout).toBe(b.stdout);
+  });
+});
+
+describe("spec-gate digest: the exit code", () => {
+  /** A copy of the base spec with `files` replacing or adding inputs; `ref` replaces commands_ref. */
+  const specWith = (
+    name: string,
+    files: Record<string, string | Buffer>,
+    ref?: string,
+  ): string => {
+    const dir = path.join(scratch, name);
+    fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
+    if (ref !== undefined) {
+      fs.writeFileSync(
+        path.join(dir, "spec.md"),
+        baseSpec.replace(baseRef, ref),
+      );
+    }
+    for (const [file, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, file), content);
+    }
+    return dir;
+  };
+
+  it("0: a clean run prints the digest", async () => {
+    const run = await cli(["digest", inside], scratch);
+    expect([run.code, run.stdout.trim(), run.stderr]).toEqual([
+      0,
+      expected.base,
+      "",
+    ]);
+  });
+
+  it("1: a testplan.yaml that does not parse is a content error", async () => {
+    const dir = specWith("exit-testplan", { "testplan.yaml": "not: a list\n" });
+    const run = await cli(["digest", dir, "--repo", repo], scratch);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[testplan-invalid]");
+  });
+
+  it("1: a commands file that does not parse is a content error", async () => {
+    const made = await makeRepo(scratch, [
+      [
+        {
+          path: COMMANDS_FILE,
+          content: 'commands:\n  typecheck: "npm run x"\n',
+        },
+      ],
+    ]);
+    const dir = specWith("exit-commands-invalid", {}, made.shas[0]!);
+    const run = await cli(["digest", dir, "--repo", made.dir], scratch);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[commands-file-invalid]");
+  });
+
+  it("1: a row that names a command the commands file lacks is a content error", async () => {
+    const made = await makeRepo(scratch, [
+      [
+        {
+          path: COMMANDS_FILE,
+          content: 'commands:\n  other:\n    argv: ["true"]\n',
+        },
+      ],
+    ]);
+    const dir = specWith("exit-command-unknown", {}, made.shas[0]!);
+    const run = await cli(["digest", dir, "--repo", made.dir], scratch);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[command-ref-unknown]");
+  });
+
+  it("2: an input that does not exist cannot be read", async () => {
+    const dir = specWith("exit-missing-input", {});
+    fs.rmSync(path.join(dir, "testplan.yaml"));
+    const run = await cli(["digest", dir, "--repo", repo], scratch);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[input-missing]");
+  });
+
+  it("2: an input that is not UTF-8 cannot be read", async () => {
+    const dir = specWith("exit-not-utf8", {
+      "spec.md": Buffer.concat([
+        fs.readFileSync(path.join(fixtures, "base/spec.md")),
+        Buffer.from([0xff, 0xfe]),
+      ]),
+    });
+    const run = await cli(["digest", dir, "--repo", repo], scratch);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[input-not-utf8]");
+  });
+
+  it("2: a spec directory outside a repository without --repo is a git failure", async () => {
+    const run = await cli(["digest", outside], scratch);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("[repo-not-found]");
+  });
+
+  it("2: a --repo that is not a git work tree is a repository failure", async () => {
+    const run = await cli(
+      ["digest", inside, "--repo", path.join(scratch, "no-such-repo")],
+      scratch,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[repo-invalid]");
   });
 });
 
@@ -215,7 +324,7 @@ describe("spec-gate digest: where the commands file is looked up", () => {
     await git(scratch, ["clone", "-q", "--bare", repo, bare]);
     for (const target of [bare, path.join(repo, ".git")]) {
       const run = await cli(["digest", outside, "--repo", target], scratch);
-      expect(run.code, target).toBe(1);
+      expect(run.code, target).toBe(2);
       expect(run.stdout, target).toBe("");
       expect(run.stderr, target).toContain("[repo-invalid]");
     }
@@ -251,7 +360,7 @@ describe("spec-gate digest: where the commands file is looked up", () => {
       ],
       scratch,
     );
-    expect(prefix.code).toBe(1);
+    expect(prefix.code).toBe(2);
     expect(prefix.stdout).toBe("");
     expect(prefix.stderr).toContain("[commands-ref-unresolvable]");
   });
@@ -268,7 +377,7 @@ describe("spec-gate digest: where the commands file is looked up", () => {
       ["digest", specAt("spec-hex-branch", name), "--repo", made.dir],
       scratch,
     );
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("[commands-ref-unresolvable]");
   });

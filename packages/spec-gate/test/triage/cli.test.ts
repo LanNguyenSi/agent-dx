@@ -132,31 +132,32 @@ describe("spec-gate triage", () => {
     ]);
   });
 
-  it("a parse error exits non-zero, prints the parser errors, file unchanged", async () => {
+  it("a parse error exits 1, prints the parser errors, file unchanged", async () => {
     const dir = makeSpecDir("{ not json");
     const before = fs.readFileSync(path.join(dir, "triage.json"));
     const run = await runCli(["triage", dir]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("invalid-json");
     expect(fs.readFileSync(path.join(dir, "triage.json"))).toEqual(before);
   });
 
-  it("a field the format rejects exits non-zero and leaves the file unchanged", async () => {
+  it("a field the format rejects exits 1 and leaves the file unchanged", async () => {
     const dir = makeSpecDir(
       discovererDoc({ code_related: { value: "maybe", evidence: "x" } }),
     );
     const before = fs.readFileSync(path.join(dir, "triage.json"));
     const run = await runCli(["triage", dir]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(1);
     expect(run.stderr).toContain("invalid-value");
     expect(fs.readFileSync(path.join(dir, "triage.json"))).toEqual(before);
   });
 
-  it("a missing triage.json is a named error with a non-zero exit", async () => {
+  it("a missing triage.json is a named error that exits 2", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spec-gate-triage-"));
     tmpRoots.push(dir);
     const run = await runCli(["triage", dir]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(2);
     expect(run.stderr.trim()).toBe(`triage: no triage.json in ${dir}`);
   });
 
@@ -166,7 +167,7 @@ describe("spec-gate triage", () => {
     const file = path.join(dir, "triage.json");
     fs.mkdirSync(file);
     const run = await runCli(["triage", dir]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(2);
     expect(run.stderr.trim()).toBe(`triage: cannot read ${file}: EISDIR`);
     expect(fs.statSync(file).isDirectory()).toBe(true);
   });
@@ -181,7 +182,7 @@ describe("spec-gate triage", () => {
     const before = fs.readFileSync(target);
     fs.symlinkSync(target, path.join(dir, "triage.json"));
     const run = await runCli(["triage", dir]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(2);
     expect(run.stderr).toContain("is a symlink, refusing to read it");
     expect(fs.readFileSync(target)).toEqual(before);
     expect(fs.lstatSync(path.join(dir, "triage.json")).isSymbolicLink()).toBe(
@@ -199,7 +200,7 @@ describe("spec-gate triage", () => {
     fs.symlinkSync(real, link);
     for (const suffix of ["", "/", "/."]) {
       const run = await runCli(["triage", `${link}${suffix}`]);
-      expect(run.code).not.toBe(0);
+      expect(run.code).toBe(2);
       expect(run.stderr).toContain("is a symlink, refusing to read it");
       expect(fs.readFileSync(file)).toEqual(before);
     }
@@ -212,7 +213,7 @@ describe("spec-gate triage", () => {
     fs.chmodSync(file, 0o444);
     try {
       const run = await runCli(["triage", dir]);
-      expect(run.code).not.toBe(0);
+      expect(run.code).toBe(2);
       expect(run.stderr.trim()).toBe(`triage: cannot write ${file}: EACCES`);
       expect(fs.readFileSync(file)).toEqual(before);
     } finally {
@@ -227,7 +228,7 @@ describe("spec-gate triage", () => {
     fs.chmodSync(dir, 0o555);
     try {
       const run = await runCli(["triage", dir]);
-      expect(run.code).not.toBe(0);
+      expect(run.code).toBe(2);
       expect(run.stderr.trim()).toBe(`triage: cannot write ${file}: EACCES`);
       expect(fs.readFileSync(file)).toEqual(before);
       expect(fs.readdirSync(dir)).toEqual(["triage.json"]);
@@ -252,9 +253,29 @@ describe("spec-gate triage", () => {
     }
   });
 
-  it("requires the <spec-dir> argument", async () => {
+  it("requires the <spec-dir> argument, a usage error that exits 2", async () => {
     const run = await runCli(["triage"]);
-    expect(run.code).not.toBe(0);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("missing required argument");
+  });
+
+  it("an unknown option and an extra argument are usage errors that exit 2", async () => {
+    const dir = makeSpecDir(discovererDoc());
+    const before = fs.readFileSync(path.join(dir, "triage.json"));
+    const unknown = await runCli(["triage", dir, "--nope"]);
+    expect(unknown.code).toBe(2);
+    expect(unknown.stdout).toBe("");
+    expect(unknown.stderr).toContain("unknown option");
+    const extra = await runCli(["triage", dir, dir]);
+    expect(extra.code).toBe(2);
+    expect(extra.stdout).toBe("");
+    expect(fs.readFileSync(path.join(dir, "triage.json"))).toEqual(before);
+  });
+
+  it("--help exits 0", async () => {
+    const run = await runCli(["triage", "--help"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain("<spec-dir>");
   });
 });

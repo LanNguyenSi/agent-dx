@@ -96,3 +96,21 @@ of the original (setuid, setgid and sticky are dropped), and renames it over
 refused before anything is read. On
 any failure the original stays unchanged, and the temporary file is removed
 only if this run created it.
+
+## Exit codes
+
+The exit codes follow the same 0/1/2 scheme as `lint`, with one difference:
+a `triage.json` that cannot be read (missing, a directory, a symlink,
+unreadable) exits 2 here, where `lint` reports it as a finding with exit 1.
+The verb reads the file as UTF-8 with no size limit and decodes bytes that are
+not valid UTF-8 lossily (as U+FFFD): outside a JSON string they make the file
+fail as not JSON (exit 1); inside a string the file is accepted and written
+back with U+FFFD in their place (exit 0). The verb exits 0 when it wrote the class
+and printed the report. It exits 1 when `triage.json` was read and is not a
+valid `triage.json` (not JSON, or a field the format rejects): the parser's
+errors go to stderr, one line each, and the file is unchanged. It exits 2 when
+the run could not read or write the file (a missing `triage.json`, a file that
+cannot be read, a symlinked `triage.json` or `<spec-dir>`, a write that is
+refused) and on a usage error (a missing argument, an unknown option): one
+line goes to stderr and the file is unchanged. A script that tested for exit 1
+alone now sees 2 in the second group.

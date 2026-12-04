@@ -190,8 +190,12 @@ The code lives in `src/state/`; the IDs are described in
 `<spec-dir>/triage.json`, writes `class` and `rule_version` back through a
 temporary file renamed into place, and prints the derivation; a
 `triage.json` or a `<spec-dir>` that is a symlink, or a file or directory that
-cannot be written, is refused with a named error. The rule is documented in
-[triage.md](triage.md).
+cannot be written, is refused with a named error. It exits 0 when written, 1
+when `triage.json` is not valid and 2 on a file that cannot be read or
+written and on a usage error: the same 0/1/2 scheme as `lint`, except that a
+file that cannot be read exits 2 here, where `lint` reports it as a finding
+with exit 1. The rule and the exit codes are
+documented in [triage.md](triage.md).
 
 ## lint and lint-ack
 
@@ -238,7 +242,9 @@ otherwise).
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
 [--notes <text>]` changes one binding of a proposed spec, appending the full
 new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
-written and 2 on any refusal. Both are described in
+written and 2 on any refusal. The spec directory must be `<root>/<name>`, as
+for `answer`: the root is the `specs_root` of `.spec-gate/config.yaml` in the
+work tree (default `specs`), read for the place only. Both are described in
 [lint.md](lint.md), the log format in
 [formats.md](formats.md); the code lives in `src/state/`.
 
@@ -421,9 +427,12 @@ the package. It is described in [init.md](init.md); the code lives in
 `spec-gate digest <spec-dir> [--repo <path>]` prints the digest of the
 normative layer of a spec directory, reading the commands from a git work
 tree whose git directory is the one a checkout has (a pull request cannot
-commit one of its own). What goes in, what stays out, the
-canonical form and the errors are described in [digest.md](digest.md).
-The code lives in `src/canonical/`.
+commit one of its own). It exits 0 with the digest, 1 when an input's content
+is invalid and 2 on an input that cannot be read, a git failure and a usage
+error: the same 0/1/2 scheme as `lint`, except that an input file that cannot
+be read exits 2 here, where `lint` reports it as a finding with exit 1; nothing is printed to stdout on an error. What goes in,
+what stays out, the canonical form and the errors are described in
+[digest.md](digest.md). The code lives in `src/canonical/`.
 
 ## Skill and roles
 

@@ -20,6 +20,9 @@
  *
  * This module must not import `src/state`: the state verbs call it.
  */
+import fs from "node:fs";
+import path from "node:path";
+
 import { DEFAULT_SPECS_ROOT, parseConfig } from "../formats/index.js";
 import { readSpecFile } from "./files.js";
 import { CONFIG_PATH } from "./git/config.js";
@@ -85,4 +88,43 @@ export function specsRootInWorkTree(dir: string): WorkTreeRoot {
     };
   }
   return { ok: true, root: parsed.value.specs_root, top };
+}
+
+/**
+ * Whether `dir` is laid out as `<root>/<name>`. Inside a work tree the path
+ * of the directory from the git toplevel is exactly the segments of `root`
+ * and one name, so a directory with anything in front of the root, or below
+ * a spec, is not a spec. Outside a work tree there is no toplevel to measure
+ * from and the last segments decide. The root is the one the work tree's
+ * settings name; it decides where a spec is expected to sit and nothing
+ * about whether the spec is trusted.
+ */
+export function isSpecLayout(
+  dir: string,
+  root: string,
+  top: string | undefined,
+) {
+  const want = root.split("/");
+  if (top === undefined) {
+    const parts = dir.split(path.sep).filter((p) => p !== "");
+    const tail = parts.slice(parts.length - want.length - 1);
+    return (
+      parts.length > want.length &&
+      want.every((segment, i) => tail[i] === segment)
+    );
+  }
+  let real = dir;
+  try {
+    real = fs.realpathSync.native(dir);
+  } catch {
+    // the directory was a directory a moment ago; compare the path as given
+  }
+  const parts = path
+    .relative(top, real)
+    .split(path.sep)
+    .filter((p) => p !== "");
+  return (
+    parts.length === want.length + 1 &&
+    want.every((segment, i) => parts[i] === segment)
+  );
 }

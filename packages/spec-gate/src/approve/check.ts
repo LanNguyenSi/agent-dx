@@ -69,6 +69,8 @@ import {
 import { resolveGitInputs, type GitRequest } from "../lint/git/resolve.js";
 import {
   bindEntryProblems,
+  kindMapOf,
+  kindsAt,
   kinAtDiffBase,
   mergedAnchor,
   proposeCommitShape,
@@ -849,8 +851,11 @@ function orderOf(
  *
  * Then `bindings.yaml` and `testplan.yaml` at the head commit are regular
  * UTF-8 files that parse; every bind entry replayed names a TP ID the running
- * set has and keeps to the kind the test plan at the head gives its row
- * (`bindEntryProblems` of the rule, one function for both); and the replay
+ * set has and keeps to the kind of its row at the anchor (`testplan.yaml`
+ * read at the propose commit, or at the commit the pull request branched
+ * from) and at the head: it is allowed only if both kinds allow it, so a kind
+ * loosened after propose, or a head plan that differs from the anchor's,
+ * hides nothing (`bindEntryProblems` of the rule, one function for both); and the replay
  * equals `bindings.yaml` at the head commit as parsed bindings, over the whole
  * set of TP IDs (a missing, an extra and a changed one all differ).
  *
@@ -874,6 +879,7 @@ function headBindingsProblem(
   let anchor: Bindings;
   let binds: readonly BindEntry[];
   let at: string;
+  let anchorKinds: ReturnType<typeof kindsAt>;
   const unreachable = proposeUnreachable(repo, commit, landing.head);
   if (unreachable === null) {
     const shape = proposeCommitShape(repo, commit, s.specPath);
@@ -911,6 +917,13 @@ function headBindingsProblem(
     anchor = parsed.value;
     binds = log.binds;
     at = "at the propose commit";
+    anchorKinds = kindsAt(
+      repo,
+      commit,
+      s.specPath,
+      "propose",
+      "at the propose commit",
+    );
   } else {
     let before = landing.reviewedBase;
     if (before === null) {
@@ -953,6 +966,16 @@ function headBindingsProblem(
     anchor = merged.bindings;
     binds = merged.binds;
     at = "on the default branch before the pull request";
+    anchorKinds = kindsAt(
+      repo,
+      before,
+      s.specPath,
+      "anchor",
+      "on the default branch before the pull request",
+    );
+  }
+  if (!anchorKinds.ok) {
+    return notReplay(anchorKinds.finding.message);
   }
   const headBytes = regularBlobBytes(repo, landing.head, bindingsPath);
   if (headBytes === null) {
@@ -980,7 +1003,10 @@ function headBindingsProblem(
   const problems = bindEntryProblems(
     anchor,
     binds,
-    new Map(plan.value.map((row) => [row.id, row.kind] as const)),
+    [
+      { kinds: anchorKinds.kinds, where: at },
+      { kinds: kindMapOf(plan.value), where: "at the head commit" },
+    ],
     at,
   );
   if (problems.length > 0) {

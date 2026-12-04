@@ -154,11 +154,29 @@ rows has a digest even if the file is missing or broken at `commands_ref`.
 
 ## Errors
 
-Any error means no digest: nothing is written to stdout, a report goes to
-stderr and the exit code is 1. A format error of `spec.md`, `testplan.yaml`
-or the commands file is reported with the format layer's own codes, one line
-each, behind a line that names the file. A usage error (a missing argument,
-an unknown option) is reported by the option parser and exits non-zero too.
+Any error means no digest: nothing is written to stdout and a report goes to
+stderr. The exit codes follow the same 0/1/2 scheme as `lint`: 0 with a digest,
+1 for a completed run whose inputs have invalid content, 2 for everything
+else. One difference: an input file that cannot be read (missing, not a
+regular file, too large, not UTF-8, unreadable) exits 2 here, where `lint`
+reports it as a finding with exit 1.
+
+- Exit 1: `spec-invalid`, `testplan-invalid`, `commands-file-invalid` and
+  `command-ref-unknown`. The input was read and its content is wrong: a format
+  error of `spec.md`, `testplan.yaml` or the commands file, reported with the
+  format layer's own codes, one line each, behind a line that names the file,
+  or a row that refers to a command the commands file does not define.
+- Exit 2: every other code below, which means an input that cannot be read
+  (`spec-dir-invalid`, `input-missing`, `input-not-regular`,
+  `input-too-large`, `input-not-utf8`, `input-unreadable`), a repository or
+  commit that cannot be used (`repo-not-found`, `repo-invalid`, `git-failed`,
+  `commands-ref-unresolvable`) or a commands file that is not there
+  (`commands-file-missing`); and a usage error (a missing argument, an unknown
+  option), which the option parser reports on stderr.
+
+A script that treated every non-zero exit alike keeps working; one that tested
+for exit 1 alone now sees 2 for an unreadable input, a git failure and a usage
+error.
 
 | Code                        | Meaning                                                                                                                                                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |

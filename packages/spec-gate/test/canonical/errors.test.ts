@@ -3,7 +3,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  DIGEST_ERROR_CODES,
   DigestError,
+  digestExitCode,
   assertCommit,
   computeSpecDigest,
   describeDigestError,
@@ -568,6 +570,38 @@ describe("the repository and commands_ref", () => {
     } finally {
       if (saved === undefined) delete process.env["GIT_DIR"];
       else process.env["GIT_DIR"] = saved;
+    }
+  });
+});
+
+describe("digestExitCode", () => {
+  // Every code is listed on purpose: a new code must be given its exit code here.
+  const EXPECTED: Record<(typeof DIGEST_ERROR_CODES)[number], 1 | 2> = {
+    "spec-invalid": 1,
+    "testplan-invalid": 1,
+    "commands-file-invalid": 1,
+    "command-ref-unknown": 1,
+    "spec-dir-invalid": 2,
+    "input-missing": 2,
+    "input-not-regular": 2,
+    "input-too-large": 2,
+    "input-not-utf8": 2,
+    "input-unreadable": 2,
+    "repo-not-found": 2,
+    "repo-invalid": 2,
+    "git-failed": 2,
+    "commands-ref-unresolvable": 2,
+    "commands-file-missing": 2,
+  };
+
+  it("names an exit code for every digest error code", () => {
+    expect(Object.keys(EXPECTED).sort()).toEqual(
+      [...DIGEST_ERROR_CODES].sort(),
+    );
+    for (const code of DIGEST_ERROR_CODES) {
+      expect(digestExitCode(new DigestError(code, "x")), code).toBe(
+        EXPECTED[code],
+      );
     }
   });
 });
