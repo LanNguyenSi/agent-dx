@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { loadConfig } from "../config.js";
 import { FrictionDb, type DigestGroupBy, type DigestRow } from "../db.js";
 import { defaultDbPath } from "../paths.js";
+import { sanitizeForTerminalLine } from "../term.js";
 import type { ExportRecord } from "./export.js";
 import type { FrictionSource, FrictionStatus, Severity } from "../types.js";
 import { parseAge } from "./list.js";
@@ -303,16 +304,20 @@ export function formatDigest(output: DigestCommandOutput): string {
   }
   if (peers) {
     for (const peer of peers) {
+      // origin and sourcePath are one-line labels; error text quotes the
+      // peer's own content (a JSON parse error prints a short excerpt of the
+      // peer file, which can hold line breaks), so it is one line too: an
+      // unescaped LF there would let a hostile peer file print a line that
+      // looks like our own message.
+      const origin = sanitizeForTerminalLine(peer.origin);
+      const sourcePath = sanitizeForTerminalLine(peer.sourcePath);
       const skippedNote =
         peer.skipped > 0
           ? `, ${peer.skipped} record(s) skipped as malformed`
           : "";
-      parts.push(
-        "",
-        `peer origin=${peer.origin} (${peer.sourcePath})${skippedNote}:`,
-      );
+      parts.push("", `peer origin=${origin} (${sourcePath})${skippedNote}:`);
       if (peer.error) {
-        parts.push(`  WARNING: ${peer.error}`);
+        parts.push(`  WARNING: ${sanitizeForTerminalLine(peer.error)}`);
       } else if (peer.rows.length === 0) {
         parts.push("  no frictions match");
       } else {
@@ -336,7 +341,9 @@ function renderDigestTable(rows: DigestRow[]): string {
     "avg-h-triage",
   ];
   const body = rows.map((r) => [
-    r.group,
+    // The group value is a stored (and for peer rows an exported) tool
+    // surface, category or severity, so it stays one line and control-free.
+    sanitizeForTerminalLine(r.group),
     String(r.total),
     String(r.open),
     String(r.filed),
