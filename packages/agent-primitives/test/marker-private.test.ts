@@ -252,3 +252,118 @@ maybe("writeMarker: the lock directory is validated", () => {
     expect(result.detail).toContain("agent-primitives-test is a symbolic link");
   });
 });
+
+maybe(
+  "the default lock location: an existing per-user level is checked",
+  () => {
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+
+    /** TMPDIR points at a fresh directory and the lock directory is the
+     * default one under it, with the per-user level created as `levelMode`. */
+    function defaultLocation(levelMode?: number): {
+      level: string;
+      locks: string;
+    } {
+      const t = temp();
+      process.env.TMPDIR = t;
+      delete process.env.AGENT_PRIMITIVES_LOCK_DIR;
+      const level = path.join(t, `agent-primitives-${uid}`);
+      if (levelMode !== undefined) {
+        fs.mkdirSync(level);
+        fs.chmodSync(level, levelMode);
+      }
+      return { level, locks: path.join(level, "locks") };
+    }
+
+    const savedTmp = process.env.TMPDIR;
+    afterEach(() => {
+      if (savedTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = savedTmp;
+    });
+
+    it("refuses an existing 0777 per-user level as lock_unavailable and creates nothing inside it", () => {
+      const { level, locks } = defaultLocation(0o777);
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(false);
+      if (result.ok || result.reason !== "lock_unavailable") return;
+      expect(result.detail).toContain(level);
+      expect(result.detail).toContain("group- or world-writable");
+      expect(fs.existsSync(locks)).toBe(false);
+      expect(mode(level)).toBe(0o777);
+    });
+
+    it("writeMarker refuses the same level and writes nothing", () => {
+      const { level, locks } = defaultLocation(0o777);
+      const target = path.join(temp(), "t.js");
+      expect(() => writeMarker(target, sample(target))).toThrow(
+        /group- or world-writable/,
+      );
+      expect(fs.existsSync(locks)).toBe(false);
+      expect(fs.readdirSync(level)).toEqual([]);
+    });
+
+    it("refuses a per-user level that is a symbolic link to a directory of the user", () => {
+      const { level, locks } = defaultLocation();
+      const mine = temp();
+      fs.chmodSync(mine, 0o700);
+      fs.symlinkSync(mine, level);
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(false);
+      if (result.ok || result.reason !== "lock_unavailable") return;
+      expect(result.detail).toContain("symbolic link");
+      expect(fs.existsSync(locks)).toBe(false);
+      expect(fs.readdirSync(mine)).toEqual([]);
+    });
+
+    it("accepts an existing private per-user level, and leaves its mode alone", () => {
+      const { level, locks } = defaultLocation(0o750);
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(true);
+      if (result.ok) result.release();
+      expect(mode(locks)).toBe(0o700);
+      expect(mode(level)).toBe(0o750);
+    });
+
+    it("creates the whole default location private when nothing exists", () => {
+      const { level, locks } = defaultLocation();
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(true);
+      if (result.ok) result.release();
+      expect(mode(level)).toBe(0o700);
+      expect(mode(locks)).toBe(0o700);
+    });
+
+    it("looks at the existing per-user level once more at the end", () => {
+      const { level, locks } = defaultLocation(0o700);
+      const mkdir = (p: string, m: number): void => {
+        fs.mkdirSync(p, { mode: m });
+        if (p === locks) fs.chmodSync(level, 0o777);
+      };
+      const result = acquireLock(path.join(temp(), "t.js"), { mkdir });
+      expect(result.ok).toBe(false);
+      if (result.ok || result.reason !== "lock_unavailable") return;
+      expect(result.detail).toContain(`${level} is group- or world-writable`);
+    });
+
+    it("checks the same level for an AGENT_PRIMITIVES_LOCK_DIR below it", () => {
+      const { level, locks } = defaultLocation(0o777);
+      process.env.AGENT_PRIMITIVES_LOCK_DIR = locks;
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(false);
+      if (result.ok || result.reason !== "lock_unavailable") return;
+      expect(result.detail).toContain(level);
+    });
+
+    it("uses the existing ancestors of an AGENT_PRIMITIVES_LOCK_DIR elsewhere as given", () => {
+      const base = temp();
+      fs.chmodSync(base, 0o777);
+      defaultLocation();
+      const locks = path.join(base, "own", "locks");
+      process.env.AGENT_PRIMITIVES_LOCK_DIR = locks;
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(true);
+      if (result.ok) result.release();
+      expect(mode(locks)).toBe(0o700);
+    });
+  },
+);

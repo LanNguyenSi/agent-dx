@@ -42,22 +42,59 @@ function lexists(p: string): boolean {
   }
 }
 
+/** True when `dir` is `root` or lies below it. */
+export function isUnder(dir: string, root: string): boolean {
+  return dir === root || dir.startsWith(root + path.sep);
+}
+
+/** What one walk from `dir` upward found. */
+export interface LevelPlan {
+  /** Levels that existed when the walk looked, innermost first. Only
+   * filled when a `boundary` is given: every level from `dir` up to and
+   * including `boundary`. */
+  existing: string[];
+  /** Levels that did not exist when the walk looked, in creation order
+   * (outermost first). A level that appears after the walk is therefore
+   * still one this call tries to create, and `mkdir` reports it as
+   * `EEXIST`. */
+  missing: string[];
+}
+
+/**
+ * Looks at every level of `dir` exactly once, from `dir` upward, and sorts
+ * each into `existing` or `missing`: a level is never judged in two
+ * separate looks, so none can fall between two lists. With a `boundary`
+ * the walk goes up to and including it; without one it stops at the first
+ * level that exists (that level and everything above it is not ours to
+ * check) and `existing` stays empty.
+ */
+export function planLevels(dir: string, boundary?: string): LevelPlan {
+  const existing: string[] = [];
+  const missing: string[] = [];
+  let cur = dir;
+  for (;;) {
+    if (lexists(cur)) {
+      if (boundary === undefined) break;
+      existing.push(cur);
+    } else {
+      missing.push(cur);
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break; // filesystem root
+    if (boundary !== undefined && !isUnder(parent, boundary)) break;
+    cur = parent;
+  }
+  missing.reverse();
+  return { existing, missing };
+}
+
 /** Every directory `mkdirSync(dir, { recursive: true })` would have to
  * create on top of what already exists, from the outermost missing level
  * down to `dir` itself, in creation order. Returns just `[dir]` when
  * `dir` (or, for a nested path, its lowest missing ancestor) already
  * exists, so the leaf is still always checked. */
 export function levelsToCreate(dir: string): string[] {
-  const missing: string[] = [];
-  let cur = dir;
-  for (;;) {
-    if (lexists(cur)) break;
-    missing.push(cur);
-    const parent = path.dirname(cur);
-    if (parent === cur) break; // filesystem root
-    cur = parent;
-  }
-  missing.reverse();
+  const { missing } = planLevels(dir);
   return missing.length > 0 ? missing : [dir];
 }
 
@@ -148,10 +185,6 @@ export function defaultLogParent(deps: PrivateDirDeps = {}): string {
   return path.join((deps.tmpdir ?? os.tmpdir)(), "agent-primitives");
 }
 
-function isUnder(dir: string, root: string): boolean {
-  return dir === root || dir.startsWith(root + path.sep);
-}
-
 /**
  * Creates `dir` and every missing level above it with mode `0700`, and
  * returns `dir`.
@@ -185,26 +218,28 @@ export function ensurePrivateDir(
     const detail = firstUntrustedLevel(levels, stat);
     if (detail !== undefined) refuse(detail);
   };
-  // On the default location, what exists is checked BEFORE anything is
-  // created inside it: nothing may be made under a directory that
-  // another user can write to.
-  const existing: string[] = [];
-  if (isDefault) {
-    for (let cur = abs; isUnder(cur, parent); cur = path.dirname(cur)) {
-      if (lexists(cur)) existing.push(cur);
-    }
-    checkAll(existing);
-  }
-  const planned = levelsToCreate(abs).filter((level) => !lexists(level));
-  if (planned.length === 0) {
+  // One walk sorts every level into "existing" or "missing". On the
+  // default location what exists is checked BEFORE anything is created
+  // inside it: nothing may be made under a directory that another user can
+  // write to. A level that shows up after the walk was missing for it, so
+  // it is created (or found as `EEXIST`) and checked below.
+  const plan = planLevels(abs, isDefault ? parent : undefined);
+  if (isDefault) checkAll(plan.existing);
+  if (plan.missing.length === 0) {
     // `abs` exists. A path that is not a directory still throws here, as
     // it always did; a directory is a no-op.
     fs.mkdirSync(abs, { recursive: true, mode: PRIVATE_DIR_MODE });
   }
-  const untrusted = createLevelsChecked(planned, { stat, mkdir: deps.mkdir });
+  const untrusted = createLevelsChecked(plan.missing, {
+    stat,
+    mkdir: deps.mkdir,
+  });
   if (untrusted !== undefined) refuse(untrusted);
-  // No level is trusted between its check and the return: every level of
-  // the path is looked at once more now that the whole path exists.
-  checkAll([...existing, ...planned]);
+  // No level is trusted between its check and the return: every level
+  // of the path is looked at once more now that the whole path exists. The
+  // single walk above put each level from `abs` up to the default parent
+  // into one of the two lists, so none is missed; elsewhere only the levels
+  // this call created are ours to check.
+  checkAll(isDefault ? [...plan.existing, ...plan.missing] : plan.missing);
   return abs;
 }

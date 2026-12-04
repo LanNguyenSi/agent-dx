@@ -2244,7 +2244,11 @@ cannot trust (wrong owner, unwritable, a symbolic link, group- or
 world-writable, or a created level owned by another user) gets
 `reason: "lock_unavailable"`, exit `2`, instead of a raw filesystem error.
 The lock directory is built level by level and checked the way the log
-directory is. The in-flight marker is written the same way for every
+directory is: on the default location (`<tmpdir>/agent-primitives-<uid>/locks`,
+or an `AGENT_PRIMITIVES_LOCK_DIR` below that per-user level) an existing
+per-user level is checked too (owner, mode, not a link) before anything is
+created inside it and again at the end; an `AGENT_PRIMITIVES_LOCK_DIR`
+elsewhere has its existing ancestors used as given, like `-l`. The in-flight marker is written the same way for every
 umask: into that checked directory, as a new file with mode `0600`
 (created exclusively, never through a link) that then replaces the
 marker by `rename`, so a link planted at the marker path is replaced and

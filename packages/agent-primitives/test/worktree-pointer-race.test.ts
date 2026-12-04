@@ -55,6 +55,20 @@ maybe("writePointer: no write through a planted link", () => {
     }
   });
 
+  it("writes the pointer with mode 0600 under a umask that would leave it 0400", () => {
+    const wt = worktree();
+    fs.mkdirSync(path.join(wt, ".ai"), { mode: 0o700 });
+    const before = process.umask(0o277);
+    let result: ReturnType<typeof writePointer>;
+    try {
+      result = writePointer(wt, "/runs/one");
+    } finally {
+      process.umask(before);
+    }
+    expect(result.status).toBe("written");
+    expect(fs.lstatSync(path.join(wt, ".ai", "run")).mode & 0o777).toBe(0o600);
+  });
+
   it("creates the pointer private from the first system call, not only after a chmod", () => {
     const wt = worktree();
     const spy = vi.spyOn(fs, "openSync");
@@ -114,6 +128,38 @@ maybe("writePointer: no write through a planted link", () => {
     });
     expect(result.status).toBe("skipped");
     expect(fs.readFileSync(victim, "utf8")).toBe("untouched\n");
+  });
+
+  it("does not write through a hard link planted at the pointer after the checks", () => {
+    const wt = worktree();
+    const outside = temp();
+    const victim = path.join(outside, "victim.txt");
+    fs.writeFileSync(victim, "untouched-content-long-enough\n", {
+      mode: 0o644,
+    });
+    const result = writePointer(wt, "/runs/one", {
+      afterRecheck: () => fs.linkSync(victim, path.join(wt, ".ai", "run")),
+    });
+    expect(result.status).toBe("skipped");
+    expect(fs.readFileSync(victim, "utf8")).toBe(
+      "untouched-content-long-enough\n",
+    );
+    expect(fs.statSync(victim).mode & 0o777).toBe(0o644);
+  });
+
+  it("does not overwrite a regular file planted at the pointer after the checks", () => {
+    const wt = worktree();
+    const result = writePointer(wt, "/runs/one", {
+      afterRecheck: () =>
+        fs.writeFileSync(path.join(wt, ".ai", "run"), "planted-content\n", {
+          mode: 0o644,
+        }),
+    });
+    expect(result.status).toBe("skipped");
+    expect(fs.readFileSync(path.join(wt, ".ai", "run"), "utf8")).toBe(
+      "planted-content\n",
+    );
+    expect(fs.lstatSync(path.join(wt, ".ai", "run")).mode & 0o777).toBe(0o644);
   });
 
   it("skips as before when .ai is already a link or .ai/run already exists", () => {

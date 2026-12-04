@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultLogParent,
   ensurePrivateDir,
@@ -22,6 +22,7 @@ function temp(): string {
 
 const savedTmpdir = process.env.TMPDIR;
 afterEach(() => {
+  vi.restoreAllMocks();
   if (savedTmpdir === undefined) delete process.env.TMPDIR;
   else process.env.TMPDIR = savedTmpdir;
   for (const dir of roots.splice(0)) {
@@ -175,6 +176,97 @@ maybe(
       expect(() => ensurePrivateDir(leaf, { mkdir })).toThrow(
         /agent-primitives is group- or world-writable/,
       );
+    });
+
+    /** Makes `plant(level)` run right after the first look at `level`
+     * that found nothing there: the other user wins the race after the
+     * caller's look and before its create. */
+    function plantAfterFirstLook(
+      level: string,
+      plant: (level: string) => void,
+    ): { looks: () => number } {
+      const real = fs.lstatSync;
+      let looks = 0;
+      vi.spyOn(fs, "lstatSync").mockImplementation(((
+        p: fs.PathLike,
+        o?: unknown,
+      ) => {
+        try {
+          return (real as (p: fs.PathLike, o?: unknown) => fs.Stats)(p, o);
+        } finally {
+          if (String(p) === level && ++looks === 1) plant(level);
+        }
+      }) as typeof fs.lstatSync);
+      return { looks: () => looks };
+    }
+
+    it("refuses a group-writable default parent planted right after the first look at it, and creates nothing inside", () => {
+      const t = useTmpdir();
+      const parent = path.join(t, "agent-primitives");
+      const leaf = path.join(parent, "run-1");
+      const spy = plantAfterFirstLook(parent, (p) => {
+        fs.mkdirSync(p);
+        fs.chmodSync(p, 0o777);
+      });
+      let error: unknown;
+      try {
+        ensurePrivateDir(leaf);
+      } catch (err) {
+        error = err;
+      }
+      vi.restoreAllMocks();
+      expect(spy.looks()).toBeGreaterThan(0);
+      expect(error).toBeInstanceOf(PrivateDirError);
+      expect((error as Error).message).toContain(
+        `${parent} is group- or world-writable`,
+      );
+      expect(fs.existsSync(leaf)).toBe(false);
+    });
+
+    it("refuses a group-writable intermediate level planted right after the first look at it, under a trusted default parent", () => {
+      const t = useTmpdir();
+      const parent = path.join(t, "agent-primitives");
+      fs.mkdirSync(parent, { mode: 0o700 });
+      const mid = path.join(parent, "a");
+      const leaf = path.join(mid, "b");
+      plantAfterFirstLook(mid, (p) => {
+        fs.mkdirSync(p);
+        fs.chmodSync(p, 0o777);
+      });
+      let error: unknown;
+      try {
+        ensurePrivateDir(leaf);
+      } catch (err) {
+        error = err;
+      }
+      vi.restoreAllMocks();
+      expect(error).toBeInstanceOf(PrivateDirError);
+      expect((error as Error).message).toContain(
+        `${mid} is group- or world-writable`,
+      );
+      expect(fs.existsSync(leaf)).toBe(false);
+    });
+
+    it("refuses a planted intermediate level under a user-supplied directory too", () => {
+      const t = temp();
+      const mine = path.join(t, "mine");
+      fs.mkdirSync(mine, { mode: 0o700 });
+      const mid = path.join(mine, "a");
+      const leaf = path.join(mid, "b");
+      plantAfterFirstLook(mid, (p) => {
+        fs.mkdirSync(p);
+        fs.chmodSync(p, 0o777);
+      });
+      let error: unknown;
+      try {
+        ensurePrivateDir(leaf);
+      } catch (err) {
+        error = err;
+      }
+      vi.restoreAllMocks();
+      expect(error).toBeInstanceOf(PrivateDirError);
+      expect((error as Error).message).toContain(mid);
+      expect(fs.existsSync(leaf)).toBe(false);
     });
 
     it("passes any other mkdir error through unchanged", () => {

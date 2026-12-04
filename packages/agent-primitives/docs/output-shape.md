@@ -118,8 +118,8 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   (never `mkdir -p` in one call) and each is checked right after its
   creation and before the next is made inside it, so a level that another
   user creates between the check and the create is refused like one that
-  already existed; every level is checked once more before the command
-  goes on. What is left is the time between that last check and the first
+  already existed; every level down from `<tmpdir>/agent-primitives` is checked once more
+  before the command goes on. What is left is the time between that last check and the first
   write by path (Node has no `openat`), which only someone who can
   already write the parent of the log directory could use. Under umask `002` (Debian and Ubuntu
   user-private groups) an earlier run left that directory `0775`, so it is

@@ -5,7 +5,8 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   createLevelsChecked,
   firstUntrustedLevel,
-  levelsToCreate,
+  isUnder,
+  planLevels,
   PRIVATE_FILE_MODE,
 } from "./private-dir.js";
 
@@ -15,8 +16,15 @@ function currentUid(): number {
   return typeof process.getuid === "function" ? process.getuid() : 0;
 }
 
+/** `<tmpdir>/agent-primitives-<uid>`: the per-user level of the default
+ * lock location, the one level that sits directly under the shared temp
+ * directory. */
+function defaultLockParent(): string {
+  return path.join(os.tmpdir(), `agent-primitives-${currentUid()}`);
+}
+
 function defaultLockDir(): string {
-  return path.join(os.tmpdir(), `agent-primitives-${currentUid()}`, "locks");
+  return path.join(defaultLockParent(), "locks");
 }
 
 /**
@@ -54,30 +62,50 @@ export interface LockDirDeps {
  * group/other write bit set. Each level is checked right after it is
  * created and before the next one is made inside it (a level that
  * someone else made in between is checked like one that existed), and
- * every level is checked once more when the whole path exists. Checking
- * only the leaf is not enough: this directory's
- * own parent (by default `<tmpdir>/agent-primitives-<uid>`) sits
- * directly under a shared, world-writable `/tmp`, so a level above the
- * leaf that is owned by another uid (or left group/other-writable) is
- * exactly as untrustworthy as the leaf itself would be -- its lock and
- * marker files would otherwise be read as if they were this process's
- * own.
+ * every level is checked once more when the whole path exists.
+ *
+ * On the default location (`dir` is `<tmpdir>/agent-primitives-<uid>` or
+ * below it) the per-user level sits directly under a shared,
+ * world-writable `/tmp`, so a level that already exists there is checked
+ * too, before anything is created inside it: one owned by another uid (or
+ * left group/other-writable) is exactly as untrustworthy as the leaf
+ * itself would be, its lock and marker files would be read as if they were
+ * this process's own, and its owner could rename the lock directory away.
+ * An `AGENT_PRIMITIVES_LOCK_DIR` below that level gets the same checks; one
+ * elsewhere was named by the caller, and its existing ancestors are used as
+ * given (only the levels created here and the leaf are checked), as with
+ * `-l` for the log directory.
  */
 function ensureLockDir(dir: string, deps: LockDirDeps = {}): LockDirState {
-  const levels = levelsToCreate(dir);
+  const abs = path.resolve(dir);
+  const boundary = defaultLockParent();
+  const guarded = isUnder(abs, boundary);
+  const plan = planLevels(abs, guarded ? boundary : undefined);
+  if (guarded) {
+    const detail = firstUntrustedLevel(plan.existing, deps.stat);
+    if (detail !== undefined) return { ok: false, detail };
+  }
+  // The leaf is always checked, also when it already existed.
+  const levels = plan.missing.length > 0 ? plan.missing : [abs];
   try {
     const detail = createLevelsChecked(levels, deps);
     if (detail !== undefined) return { ok: false, detail };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, detail: `could not create ${dir}: ${message}` };
+    return { ok: false, detail: `could not create ${abs}: ${message}` };
   }
-  const detail = firstUntrustedLevel(levels, deps.stat);
+  // Every level is looked at once more now that the whole path exists. On
+  // the default location the single walk above put each level from `abs`
+  // up to the per-user level into one of the two lists, so none is missed.
+  const detail = firstUntrustedLevel(
+    guarded ? [...plan.existing, ...plan.missing] : levels,
+    deps.stat,
+  );
   if (detail !== undefined) return { ok: false, detail };
   try {
-    fs.accessSync(dir, fs.constants.W_OK);
+    fs.accessSync(abs, fs.constants.W_OK);
   } catch {
-    return { ok: false, detail: `${dir} is not writable` };
+    return { ok: false, detail: `${abs} is not writable` };
   }
   return { ok: true };
 }
