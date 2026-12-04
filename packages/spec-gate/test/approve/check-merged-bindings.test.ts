@@ -97,8 +97,8 @@ vi.mock("../../src/lint/rules/bindings-log.js", async (original) => {
   };
 });
 
-vi.mock("../../src/state/git.js", async (original) => {
-  const actual = await original<typeof import("../../src/state/git.js")>();
+vi.mock("../../src/lint/git/blobs.js", async (original) => {
+  const actual = await original<typeof import("../../src/lint/git/blobs.js")>();
   return {
     ...actual,
     regularBlobBytes: (repo: string, commit: string, repoPath: string) => {

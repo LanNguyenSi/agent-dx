@@ -232,6 +232,16 @@ first: a run stopped between the two leaves a log one entry ahead of
 running the same bind again repairs it. `bind` reads no git; the lint checks
 the log against the propose commit.
 
+A bind entry that a kind tightened after `propose` has made invalid (`bind-kind`)
+cannot be saved by `bind`, and its log line is not edited in place. Before the
+log is merged, recover on the branch: remove that entry and every entry after
+it from `bindings.log` (the later entries follow its sequence number, so
+removing it alone gives `log-seq`), restore `bindings.yaml` to the replay of the
+entries that remain (the `bindings.yaml` as committed together with the last
+entry that stays), and bind again under the new kind if that kind takes a
+binding. The later entries that were removed with it were valid: bind each of
+them again afterwards. After the merge the entries are fixed (`log-rewritten`).
+
 ## Repository check
 
 The lint looks at one spec directory, the one it is run on. It cannot see a

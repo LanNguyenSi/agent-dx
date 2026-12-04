@@ -188,6 +188,29 @@ export const BINDING_FIELDS = [
 export const BINDING_STATUSES = ["new", "existing"] as const;
 export type BindingStatus = (typeof BINDING_STATUSES)[number];
 
+/**
+ * Why a binding with status `next` may not replace one with status
+ * `current` for a row of `kind`, or `null` when it may. The kind's binding
+ * status at `proposed` decides: `none` takes no binding, `existing` stays
+ * `existing`, `any` takes either, and `new` (red-first) may move on to
+ * `existing` once its test exists but never back from `existing` to `new`.
+ */
+export function bindStatusProblem(
+  kind: TestPlanKind,
+  current: BindingStatus,
+  next: BindingStatus,
+): string | null {
+  const want = KIND_SPECS[kind].bindingStatusAtProposed;
+  if (want === "none") return `kind ${kind} takes no binding`;
+  if (want === "existing" && next !== "existing") {
+    return `kind ${kind} needs binding status existing`;
+  }
+  if (want === "new" && current === "existing" && next === "new") {
+    return `kind ${kind} moves from new to existing, never back`;
+  }
+  return null;
+}
+
 function dedupe<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
