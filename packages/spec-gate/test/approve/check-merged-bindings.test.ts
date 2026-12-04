@@ -953,6 +953,48 @@ describe(
       },
     );
 
+    it.each(shapes)(
+      "%s: the commit the propose entry names holds no testplan.yaml, so the kinds are not known",
+      async (how) => {
+        const s = await anchoredAtX(
+          async () => ({
+            atX: { [`${SPEC_REL}/testplan.yaml`]: null },
+            back: { [`${SPEC_REL}/testplan.yaml`]: BIND_PLAN },
+          }),
+          planHash,
+        );
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${NOT_REPLAY}: testplan.yaml does not exist in the spec directory at the propose commit, so the kinds of the bind entries are not known`,
+        });
+        expect(report.approved).toBe(false);
+      },
+    );
+
+    it.each(shapes)(
+      "%s: the commit the propose entry names holds a testplan.yaml that does not parse",
+      async (how) => {
+        const s = await anchoredAtX(
+          async () => ({
+            atX: { [`${SPEC_REL}/testplan.yaml`]: "not: a list\n" },
+            back: { [`${SPEC_REL}/testplan.yaml`]: BIND_PLAN },
+          }),
+          planHash,
+        );
+        const m = await land(s, how);
+        const report = await checkLanded(m);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "bindings-after-merge",
+          message: `${NOT_REPLAY}: testplan.yaml at the propose commit does not parse, so the kinds of the bind entries are not known`,
+        });
+        expect(report.approved).toBe(false);
+      },
+    );
+
     /** The head of `s` after a bind entry written by hand: `tp` bound to `binding`. */
     async function handBind(
       s: Built,

@@ -100,9 +100,10 @@ only if this run created it.
 ## Exit codes
 
 The exit codes follow the same 0/1/2 scheme as `lint`, with one difference:
-an input file that cannot be read (missing, not a regular file, too large, not
-UTF-8, unreadable) exits 2 here, where `lint` reports it as a finding with exit
-1. The verb exits 0 when it wrote the class
+a `triage.json` that cannot be read (missing, a directory, a symlink,
+unreadable) exits 2 here, where `lint` reports it as a finding with exit 1.
+The verb reads the file as UTF-8 with no size limit: bytes that are not valid
+UTF-8 are decoded lossily and then fail as not JSON (exit 1). The verb exits 0 when it wrote the class
 and printed the report. It exits 1 when `triage.json` was read and is not a
 valid `triage.json` (not JSON, or a field the format rejects): the parser's
 errors go to stderr, one line each, and the file is unchanged. It exits 2 when

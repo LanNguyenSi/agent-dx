@@ -190,6 +190,33 @@ describe(
       ]);
     });
 
+    it("a TP ID the head plan does not have gives no bind-kind when the plan at the propose commit allows the entry", async () => {
+      const { repo } = await proposedRepo();
+      bindOk(repo, "TP-2", { status: "existing", selector: "renamed login" });
+      writeSpec(repo, "testplan.yaml", PLAN_NO_TP2);
+      await commitSpec(repo, "bind TP-2, then drop its row from the plan");
+      expect(PLAN_NO_TP2).not.toContain("TP-2");
+      expect(ofLogRule(lintGit(repo))).toEqual([]);
+    });
+
+    it("a TP ID the plan at the propose commit does not have gives no bind-kind when the head plan allows the entry", async () => {
+      const { repo } = await draftRepo();
+      // an earlier draft whose plan has no row for TP-2
+      writeSpec(repo, "testplan.yaml", PLAN_NO_TP2);
+      const earlier = await commitSpec(repo, "an earlier draft, no TP-2 row");
+      writeSpec(repo, "testplan.yaml", BIND_PLAN);
+      writeSpec(
+        repo,
+        "spec.md",
+        readSpec(repo, "spec.md").replace("status: draft", "status: proposed"),
+      );
+      writeSpec(repo, "bindings.log", logOf(earlier, sha256Tag(BIND_BINDINGS)));
+      await commitSpec(repo, "proposed, the log names the earlier draft");
+      bindOk(repo, "TP-2", { status: "existing", selector: "renamed login" });
+      await commitSpec(repo, "bind TP-2");
+      expect(ofLogRule(lintGit(repo))).toEqual([]);
+    });
+
     it("the kinds of the propose commit decide: a stays-green row refuses status new, a red-first row takes it", async () => {
       const { repo } = await proposedRepo();
       bindOk(repo, "TP-1", { status: "new", selector: "renamed" });
