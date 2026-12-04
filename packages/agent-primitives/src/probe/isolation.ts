@@ -2897,7 +2897,7 @@ export async function cleanupWorktree(
       refused: true,
       detail:
         `refusing to remove ${worktreePath}: it cannot be placed ` +
-        `physically (${err.path}, ${err.code ?? "unresolvable"}), so ` +
+        `physically (${err.path}, ${err.reason}), so ` +
         `whether it lies in the probe's scratch area is not established`,
       logPaths,
     };

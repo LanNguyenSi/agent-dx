@@ -694,7 +694,7 @@ export function planLinks(
       warnings.push(
         skippedLinkWarning(
           candidate,
-          `its target cannot be resolved (${err.code ?? "unresolvable"})`,
+          `its target cannot be resolved (${err.reason})`,
         ),
       );
       continue;
