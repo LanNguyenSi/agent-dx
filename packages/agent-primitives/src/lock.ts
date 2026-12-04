@@ -1,8 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { levelsToCreate, untrustedLevelDetail } from "./private-dir.js";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  createLevelsChecked,
+  firstUntrustedLevel,
+  levelsToCreate,
+  PRIVATE_FILE_MODE,
+} from "./private-dir.js";
 
 /** The current uid, or `0` on a platform without `process.getuid` (only
  * Windows; this package's tests and target platforms are POSIX). */
@@ -32,18 +37,25 @@ interface LockDirState {
   detail?: string;
 }
 
-/** Test seam: lets a test inject a fake `statSync` to exercise a branch
- * (a created ancestor level owned by a different uid) that cannot be
- * reproduced for real without root. Defaults to the genuine `fs.statSync`. */
+/** Test seams: a fake `lstatSync` to exercise a branch (a created
+ * ancestor level owned by a different uid) that cannot be reproduced for
+ * real without root, and a replacement for the single-level `mkdir`
+ * (a test plants or swaps a level between two steps). They default to
+ * the genuine `fs.lstatSync` and `fs.mkdirSync`. */
 export interface LockDirDeps {
   stat?: (path: string) => fs.Stats;
+  mkdir?: (path: string, mode: number) => void;
 }
 
 /**
- * Creates `dir` (mode `0700`) if missing, then confirms every level
- * `mkdirSync(..., { recursive: true })` actually had to create (plus the
- * leaf itself) is a directory this process owns, with no group/other
- * write bit set. Checking only the leaf is not enough: this directory's
+ * Creates `dir` (mode `0700`) if missing, one level at a time, and
+ * confirms every level it had to create (plus the leaf itself) is a
+ * directory this process owns that is not a symbolic link, with no
+ * group/other write bit set. Each level is checked right after it is
+ * created and before the next one is made inside it (a level that
+ * someone else made in between is checked like one that existed), and
+ * every level is checked once more when the whole path exists. Checking
+ * only the leaf is not enough: this directory's
  * own parent (by default `<tmpdir>/agent-primitives-<uid>`) sits
  * directly under a shared, world-writable `/tmp`, so a level above the
  * leaf that is owned by another uid (or left group/other-writable) is
@@ -52,18 +64,16 @@ export interface LockDirDeps {
  * own.
  */
 function ensureLockDir(dir: string, deps: LockDirDeps = {}): LockDirState {
-  const stat = deps.stat ?? fs.statSync;
   const levels = levelsToCreate(dir);
   try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const detail = createLevelsChecked(levels, deps);
+    if (detail !== undefined) return { ok: false, detail };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, detail: `could not create ${dir}: ${message}` };
   }
-  for (const level of levels) {
-    const detail = untrustedLevelDetail(level, stat);
-    if (detail !== undefined) return { ok: false, detail };
-  }
+  const detail = firstUntrustedLevel(levels, deps.stat);
+  if (detail !== undefined) return { ok: false, detail };
   try {
     fs.accessSync(dir, fs.constants.W_OK);
   } catch {
@@ -243,9 +253,58 @@ export interface MarkerData {
   scratchRoot?: string;
 }
 
-export function writeMarker(absTargetPath: string, data: MarkerData): void {
-  fs.mkdirSync(lockDir(), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(markerFilePath(absTargetPath), JSON.stringify(data));
+/**
+ * Writes the marker for `absTargetPath` privately (mode `0600`, whatever
+ * the umask) into the validated lock directory: the JSON goes to a fresh
+ * temp file created with `O_EXCL | O_NOFOLLOW`, which then replaces the
+ * marker by `rename`. A link planted at the marker path is replaced, not
+ * followed, and a reader sees the old marker or the new one, never half
+ * of one. Throws when the lock directory cannot be trusted.
+ *
+ * Node has no `openat`, so the directory is checked by path and the
+ * temp file is then created by path: someone who can swap a level of the
+ * lock directory in that gap is not stopped by this function (the same
+ * window the lock file has).
+ */
+export function writeMarker(
+  absTargetPath: string,
+  data: MarkerData,
+  deps: LockDirDeps = {},
+): void {
+  const dir = lockDir();
+  const dirState = ensureLockDir(dir, deps);
+  if (!dirState.ok) {
+    throw new Error(
+      `cannot write the probe marker: ${dirState.detail ?? `${dir} is unusable`}`,
+    );
+  }
+  const markerPath = markerFilePath(absTargetPath);
+  // Not a `.marker.json` name: `listMarkers` must never read a temp file.
+  const tmpPath = `${markerPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = fs.openSync(
+    tmpPath,
+    fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      fs.constants.O_EXCL |
+      (fs.constants.O_NOFOLLOW ?? 0),
+    PRIVATE_FILE_MODE,
+  );
+  try {
+    try {
+      fs.fchmodSync(fd, PRIVATE_FILE_MODE);
+      fs.writeSync(fd, JSON.stringify(data));
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, markerPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // Best-effort: the original error is the one worth reporting.
+    }
+    throw err;
+  }
 }
 
 export function readMarkerFor(absTargetPath: string): MarkerData | undefined {
