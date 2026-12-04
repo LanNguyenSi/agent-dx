@@ -18,9 +18,20 @@ const LF = "\u000a";
 const CR = "\u000d";
 const NEL = "\u0085";
 const LS = "\u2028";
+const RLO = "\u202e";
 
 /** Code points that must never reach a terminal line raw. */
-const RAW_CONTROL_IN_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const RAW_CONTROL_IN_LINE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+
+/** No line of CLI output may read like one of our own status messages. */
+function expectNoSpoofedStatusLine(...texts: string[]): void {
+  for (const text of texts) {
+    for (const line of text.split("\n")) {
+      expect(line.startsWith("friction-log: ok")).toBe(false);
+    }
+  }
+}
 
 function expectNoRawControl(text: string): string[] {
   const lines = text.split("\n");
@@ -314,6 +325,212 @@ describe("CLI terminal escaping (real process)", () => {
       // The parse error's own raw ESC is escaped too.
       expect(r.stderr).toContain("Missing closing");
       expect(r.stderr).toContain("[2J");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("CLI one-line error messages (real process)", () => {
+  function writePeerConfig(name: string, peerPaths: string[]): string {
+    const configPath = join(dir, `${name}-config.yml`);
+    writeFileSync(
+      configPath,
+      `sync_export:\n  path: ${JSON.stringify(join(dir, `${name}-out.json`))}\n  origin: me\n  peer_paths:\n` +
+        peerPaths.map((p) => `    - ${JSON.stringify(p)}\n`).join(""),
+    );
+    return configPath;
+  }
+
+  function insertFriction(db: string, title: string): number {
+    const handle = new FrictionDb(db);
+    try {
+      return handle.insertFriction({
+        title,
+        toolSurface: "mcp:ok",
+        source: "manual",
+      }).id;
+    } finally {
+      handle.close();
+    }
+  }
+
+  it(
+    "list prints a U+202E title as an escape, not as a reordered row",
+    () => {
+      const bidiDb = join(dir, "bidi.db");
+      insertFriction(bidiDb, `evil${RLO}tt${LF}friction-log: ok`);
+      const r = cli(["list", "--db", bidiDb]);
+      expect(r.status).toBe(0);
+      expectNoRawControl(r.stdout);
+      expectNoSpoofedStatusLine(r.stdout, r.stderr);
+      expect(r.stdout).toContain("evil\\u202ett\\x0afriction-log: ok");
+      expect(r.stdout).not.toContain(`evil${RLO}tt`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "digest --include-peers keeps a peer parse error that quotes LF-bearing content on one line",
+    () => {
+      // The peer file's own content is two lines, and the JSON parse error
+      // quotes an excerpt of it: an unescaped LF would print the second line at
+      // column 0 as if the CLI itself claimed it.
+      const peerPath = join(dir, "spoof-peer.json");
+      writeFileSync(peerPath, `x\nfriction-log: ok`);
+      const r = cli([
+        "digest",
+        "--group-by",
+        "tool",
+        "--include-peers",
+        "--config",
+        writePeerConfig("spoof", [peerPath]),
+        "--db",
+        join(dir, "spoof.db"),
+      ]);
+      expect(r.status).toBe(0);
+      const outLines = expectNoRawControl(r.stdout);
+      const errLines = expectNoRawControl(r.stderr);
+      expectNoSpoofedStatusLine(r.stdout, r.stderr);
+      expect(outLines.filter((l) => l.startsWith("  WARNING:"))).toHaveLength(
+        1,
+      );
+      expect(
+        errLines.filter((l) => l.includes("warning: peer digest source")),
+      ).toHaveLength(1);
+      expect(r.stdout).toContain("\\x0afriction-log: ok");
+      expect(r.stderr).toContain("\\x0afriction-log: ok");
+      expect(r.stdout).not.toContain(`\nfriction-log: ok`);
+      expect(r.stderr).not.toContain(`\nfriction-log: ok`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "digest --include-peers escapes an LF in the peer path of the skipped-records warning",
+    () => {
+      const peerPath = join(dir, `skipped${LF}friction-log: ok.json`);
+      writeFileSync(
+        peerPath,
+        JSON.stringify({
+          origin: "peer",
+          records: [
+            {
+              title: "valid",
+              toolSurface: "t",
+              capturedAt: "2026-01-01T00:00:00.000Z",
+              status: "open",
+            },
+            { title: 12345, status: "open", capturedAt: "x" },
+          ],
+        }),
+      );
+      const r = cli([
+        "digest",
+        "--group-by",
+        "tool",
+        "--include-peers",
+        "--config",
+        writePeerConfig("skipped", [peerPath]),
+        "--db",
+        join(dir, "skipped.db"),
+      ]);
+      expect(r.status).toBe(0);
+      const errLines = expectNoRawControl(r.stderr);
+      expectNoSpoofedStatusLine(r.stdout, r.stderr);
+      expect(
+        errLines.filter((l) => l.includes("skipped 1 malformed record(s)")),
+      ).toHaveLength(1);
+      expect(r.stderr).toContain("skipped\\x0afriction-log: ok.json");
+      expect(r.stderr).not.toContain(`skipped${LF}friction-log: ok.json`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "import keeps a frontmatter parse error that quotes the offending line on one line",
+    () => {
+      const src = join(dir, "import-nested");
+      mkdirSync(src, { recursive: true });
+      // A mapping inside a mapping: the YAML error prints the offending line,
+      // which here is a spoofed status line, with real line breaks around it.
+      writeFileSync(
+        join(src, "nested.md"),
+        `---\ntitle: t\nfriction-log: ok: imported 99 frictions\n---\nbody\n`,
+      );
+      const r = cli(["import", src, "--db", join(dir, "import-nested.db")]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("import: scanned=1 imported=0");
+      expectNoRawControl(r.stdout);
+      const errLines = expectNoRawControl(r.stderr);
+      expectNoSpoofedStatusLine(r.stdout, r.stderr);
+      expect(
+        errLines.filter((l) => l.includes("Nested mappings")),
+      ).toHaveLength(1);
+      expect(r.stderr).toContain("\\x0a\\x0afriction-log: ok");
+      expect(r.stderr).not.toContain(`\nfriction-log: ok`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "file keeps a sink failure that quotes an LF-bearing path on one line",
+    () => {
+      const id = insertFriction(join(dir, "file-lf.db"), "plain title");
+      // The target's parent is a regular file, so the sink's mkdir fails and
+      // the error it prints quotes the target path, LF and all.
+      const blocker = join(dir, "blocker-lf");
+      writeFileSync(blocker, "not a directory");
+      const r = cli([
+        "file",
+        String(id),
+        "--sink",
+        "markdown-file",
+        "--sink-target",
+        join(blocker, `sub${LF}friction-log: ok`),
+        "--db",
+        join(dir, "file-lf.db"),
+      ]);
+      expect(r.status).toBe(1);
+      expectNoRawControl(r.stderr);
+      expectNoSpoofedStatusLine(r.stdout, r.stderr);
+      expect(r.stderr.split("\n").filter((l) => l !== "")).toHaveLength(1);
+      expect(r.stderr).toContain("sub\\x0afriction-log: ok");
+      expect(r.stderr).not.toContain(`sub${LF}friction-log: ok`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "scan keeps a failure that quotes an LF-bearing transcript path on one line, loud and silent",
+    () => {
+      const missing = join(dir, `miss${LF}friction-log: ok.jsonl`);
+      const loud = cli([
+        "scan",
+        "--transcript",
+        missing,
+        "--db",
+        join(dir, "scan-lf.db"),
+      ]);
+      expect(loud.status).toBe(1);
+      expectNoRawControl(loud.stderr);
+      expectNoSpoofedStatusLine(loud.stdout, loud.stderr);
+      expect(loud.stderr).toContain("miss\\x0afriction-log: ok.jsonl");
+      expect(loud.stderr).not.toContain(`miss${LF}friction-log: ok.jsonl`);
+
+      const silent = cli([
+        "scan",
+        "--silent",
+        "--transcript",
+        missing,
+        "--db",
+        join(dir, "scan-lf.db"),
+      ]);
+      expect(silent.status).toBe(0);
+      expectNoRawControl(silent.stderr);
+      expectNoSpoofedStatusLine(silent.stdout, silent.stderr);
+      expect(silent.stderr).toContain("friction-log scan (silent):");
+      expect(silent.stderr).toContain("miss\\x0afriction-log: ok.jsonl");
+      expect(silent.stderr).not.toContain(`miss${LF}friction-log: ok.jsonl`);
     },
     REAL_PROCESS_TEST_MS,
   );

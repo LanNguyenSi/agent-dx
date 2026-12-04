@@ -23,7 +23,7 @@ import { runUpdate } from "./commands/update.js";
 import { parseSinkOpts } from "./config.js";
 import { installEpipeGuard, installEpipeSilencer } from "./epipe.js";
 import type { DigestGroupBy } from "./db.js";
-import { sanitizeForTerminal, sanitizeForTerminalLine } from "./term.js";
+import { sanitizeForTerminalLine } from "./term.js";
 import { availableSinks } from "./sinks/index.js";
 import type { FrictionSource, FrictionStatus, Severity } from "./types.js";
 
@@ -217,8 +217,12 @@ program
         `filed friction id=${id} via sink=${sanitizeForTerminalLine(out.sinkName)} target=${sanitizeForTerminalLine(out.sinkTarget)}\n${sanitizeForTerminalLine(out.message)}\n`,
       );
     } catch (err) {
-      // A sink failure message quotes what the external sink answered.
-      process.stderr.write(`${sanitizeForTerminal((err as Error).message)}\n`);
+      // A sink failure message quotes what the external sink answered (its REST
+      // body, its stderr), so it is a hostile value too and must not open a
+      // line of its own.
+      process.stderr.write(
+        `${sanitizeForTerminalLine((err as Error).message)}\n`,
+      );
       process.exit(1);
     }
   });
@@ -272,13 +276,17 @@ program
         );
       }
     } catch (err) {
+      // The error quotes the transcript path and, for a failing read or parse,
+      // the transcript's own content: one line either way.
       if (opts.silent) {
         process.stderr.write(
-          `friction-log scan (silent): ${sanitizeForTerminal((err as Error).message)}\n`,
+          `friction-log scan (silent): ${sanitizeForTerminalLine((err as Error).message)}\n`,
         );
         process.exit(0);
       }
-      process.stderr.write(`${sanitizeForTerminal((err as Error).message)}\n`);
+      process.stderr.write(
+        `${sanitizeForTerminalLine((err as Error).message)}\n`,
+      );
       process.exit(1);
     }
   });
@@ -437,10 +445,11 @@ program
       if (out.peers) {
         for (const peer of out.peers) {
           // peer.origin is a string from the peer's own file; its error text
-          // can quote that file's content.
+          // quotes that file's content (a JSON parse error prints a short
+          // excerpt of it), so all three values stay on one line.
           if (peer.error) {
             process.stderr.write(
-              `friction-log: warning: peer digest source ${sanitizeForTerminalLine(peer.sourcePath)} (origin=${sanitizeForTerminalLine(peer.origin)}) skipped: ${sanitizeForTerminal(peer.error)}\n`,
+              `friction-log: warning: peer digest source ${sanitizeForTerminalLine(peer.sourcePath)} (origin=${sanitizeForTerminalLine(peer.origin)}) skipped: ${sanitizeForTerminalLine(peer.error)}\n`,
             );
           } else if (peer.skipped > 0) {
             process.stderr.write(
@@ -630,9 +639,10 @@ program
         for (const e of out.errors.slice(0, 10)) {
           // e.file is a path off the filesystem (a directory entry can hold
           // any character but NUL and /); e.reason can quote the file's own
-          // content when the frontmatter parser fails.
+          // content when the frontmatter parser fails (a YAML error prints the
+          // offending line), so both stay on one line.
           process.stderr.write(
-            `  ${sanitizeForTerminalLine(e.file)}: ${sanitizeForTerminal(e.reason)}\n`,
+            `  ${sanitizeForTerminalLine(e.file)}: ${sanitizeForTerminalLine(e.reason)}\n`,
           );
         }
         if (out.errors.length > 10) {

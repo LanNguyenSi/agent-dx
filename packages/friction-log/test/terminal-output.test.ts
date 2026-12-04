@@ -22,9 +22,12 @@ const CRLF = "\u000d\u000a";
 const NEL = "\u0085";
 const LS = "\u2028";
 const PS = "\u2029";
+const DEL = "\u007f";
+const RLO = "\u202e";
 
 /** Code points that must never reach a terminal line raw. */
-const RAW_CONTROL_IN_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const RAW_CONTROL_IN_LINE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 
 /** Splits rendered output into terminal lines and checks each of them. */
 function expectCleanLines(text: string): string[] {
@@ -83,6 +86,15 @@ describe("formatTable terminal escaping", () => {
     expect(rendered).toContain("\\x0d");
     expect(rendered).toContain("\\u0085");
     expect(rendered).toContain("\\u2028");
+  });
+
+  it("escapes a bidi override in a title so the row stays readable left to right", () => {
+    // U+202E (RIGHT-TO-LEFT OVERRIDE) would reorder the rest of the row, and a
+    // title ending in it can hide that the row was tampered with.
+    const rendered = formatTable([friction({ title: `evil${RLO}tt` })]);
+    expect(expectCleanLines(rendered)).toHaveLength(3);
+    expect(rendered).toContain("evil\\u202ett");
+    expect(rendered).not.toContain(`evil${RLO}tt`);
   });
 
   it("renders an ordinary table byte-for-byte as before", () => {
@@ -152,6 +164,36 @@ describe("formatBilanz terminal escaping", () => {
     expect(rendered).toContain("(mcp:x\\x0dy)");
     expect(rendered).toContain("https://x/y\\x0aref");
     expect(rendered).toContain("u\\x07\\u2029");
+  });
+
+  it("escapes the tool surface of an unfiled friction in the open-without-a-task list", () => {
+    // That section is rendered by its own loop, so it needs a hostile value of
+    // its own: the loop above cannot cover it. An unescaped LF here would let a
+    // stored tool surface print a `friction-log:` line at column 0.
+    const rendered = formatBilanz({
+      session: session({ id: "s", projectPaths: null, endedAt: null }),
+      toolsExercised: [],
+      frictions: [
+        {
+          ...friction({
+            id: 44,
+            title: "unfiled",
+            toolSurface: `mcp:u${LF}friction-log: ok`,
+          }),
+          tasks: [],
+        },
+      ],
+    });
+    const lines = expectCleanLines(rendered);
+    // Listed twice on purpose: once under "Frictions noticed", once under
+    // "Open frictions without a filed task". Both lines carry the escape.
+    expect(
+      lines.filter((l) => l.includes("mcp:u\\x0afriction-log: ok")),
+    ).toHaveLength(2);
+    expect(lines.filter((l) => l.startsWith("friction-log: ok"))).toHaveLength(
+      0,
+    );
+    expect(rendered).not.toContain(`mcp:u${LF}friction-log: ok`);
   });
 
   it("renders an ordinary bilanz line per item as before", () => {
@@ -249,18 +291,28 @@ describe("formatDigest terminal escaping", () => {
     expect(rendered).toContain("miss\\x1bing.json");
   });
 
-  it("keeps a legitimate multi-line peer error on its own indented lines", () => {
-    const peerPath = join(tmp, "broken.json");
-    writeFileSync(peerPath, "{ not json");
+  it("keeps a peer error that quotes LF-bearing peer content on one WARNING line", () => {
+    // A hostile peer file whose content is two lines: the JSON parse error
+    // quotes a short excerpt of it, so without line escaping the excerpt's own
+    // LF would print the next line as if `friction-log` itself said it.
+    const peerPath = join(tmp, "spoof.json");
+    writeFileSync(peerPath, `x\nfriction-log: ok`);
     const out = runDigest({
       groupBy: "tool",
       dbPath,
       configPath: writeConfig([peerPath]),
       includePeers: true,
     });
+    expect(out.peers?.[0].error).toContain(`\nfriction-log: ok`);
     const rendered = formatDigest(out);
-    expect(rendered).toContain("WARNING: could not parse peer file as JSON:");
-    expectCleanLines(rendered);
+    const lines = expectCleanLines(rendered);
+    expect(lines.filter((l) => l.startsWith("  WARNING:"))).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith("friction-log: ok"))).toHaveLength(
+      0,
+    );
+    expect(rendered).toContain("could not parse peer file as JSON:");
+    expect(rendered).toContain("\\x0afriction-log: ok");
+    expect(rendered).not.toContain(`\nfriction-log: ok`);
   });
 });
 
@@ -411,6 +463,20 @@ describe("markdown-file sink frontmatter quoting", () => {
     expect(content.split("\n").filter((l) => l.startsWith("# "))).toEqual([
       "# one two three four",
     ]);
+  });
+
+  it("writes DEL as escape text in a scalar, never as the raw byte", async () => {
+    // JSON.stringify leaves 0x7f raw, so the scalar's own escape class has to
+    // start at DEL and not only at the C1 range above it: some YAML readers
+    // reject a raw DEL, and the block must stay plain ASCII on one line.
+    const content = readFileSync(
+      await writeNote(friction({ category: `out${DEL}put` })),
+      "utf8",
+    );
+    const block = frontmatterBlock(content);
+    expect(block).toContain('category: "out\\u007fput"');
+    expectNoAmbiguousScalarBytes(block);
+    expect(block).not.toContain(`out${DEL}put`);
   });
 
   it("keeps a hostile template label a value as well", async () => {

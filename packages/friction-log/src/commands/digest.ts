@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { loadConfig } from "../config.js";
 import { FrictionDb, type DigestGroupBy, type DigestRow } from "../db.js";
 import { defaultDbPath } from "../paths.js";
-import { sanitizeForTerminal, sanitizeForTerminalLine } from "../term.js";
+import { sanitizeForTerminalLine } from "../term.js";
 import type { ExportRecord } from "./export.js";
 import type { FrictionSource, FrictionStatus, Severity } from "../types.js";
 import { parseAge } from "./list.js";
@@ -304,9 +304,11 @@ export function formatDigest(output: DigestCommandOutput): string {
   }
   if (peers) {
     for (const peer of peers) {
-      // origin and sourcePath are one-line labels; error text can quote the
-      // peer's own content (a JSON or YAML parse error does), so it keeps its
-      // line breaks and loses everything else.
+      // origin and sourcePath are one-line labels; error text quotes the
+      // peer's own content (a JSON parse error prints a short excerpt of the
+      // peer file, which can hold line breaks), so it is one line too: an
+      // unescaped LF there would let a hostile peer file print a line that
+      // looks like our own message.
       const origin = sanitizeForTerminalLine(peer.origin);
       const sourcePath = sanitizeForTerminalLine(peer.sourcePath);
       const skippedNote =
@@ -315,7 +317,7 @@ export function formatDigest(output: DigestCommandOutput): string {
           : "";
       parts.push("", `peer origin=${origin} (${sourcePath})${skippedNote}:`);
       if (peer.error) {
-        parts.push(`  WARNING: ${sanitizeForTerminal(peer.error)}`);
+        parts.push(`  WARNING: ${sanitizeForTerminalLine(peer.error)}`);
       } else if (peer.rows.length === 0) {
         parts.push("  no frictions match");
       } else {
