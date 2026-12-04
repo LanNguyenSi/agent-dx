@@ -593,8 +593,8 @@ export async function intakeGithub(
   // The spec root is a setting of the commit the intake fetches, known only
   // after the fetch, as for `intake file`. The directory check is made first
   // under the default root and held: a remote that cannot be reached shows
-  // it instead of its own error. The remote is read before the host is
-  // asked anything, so a refusal about the directory never costs a request;
+  // it instead of its own error. The remote is fetched before the host API is
+  // asked anything, so a refusal about the directory costs no API request;
   // when the fetched settings name another root, the check is made again
   // under that root.
   const sourceShown = (root: string): string =>

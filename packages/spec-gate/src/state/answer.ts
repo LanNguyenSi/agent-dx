@@ -168,7 +168,7 @@ function isSpecLayout(dir: string, root: string, top: string | undefined) {
   }
   let real = dir;
   try {
-    real = fs.realpathSync(dir);
+    real = fs.realpathSync.native(dir);
   } catch {
     // the directory was a directory a moment ago; compare the path as given
   }

@@ -39,14 +39,19 @@ const ledgerOf = (...entries: [string, number][]): Ledger => ({
  * Whether a shipped ledger may sit above the package version: only when
  * exactly one entry is above it (the ledger is ordered, so that is the last
  * one and the entry before is released) and the run is not the build of a
- * release tag of this package. `ref` is the `GITHUB_REF` of the run.
+ * release tag of this package. `ref` is the `GITHUB_REF` of the run;
+ * `workflowRef` is its `GITHUB_WORKFLOW_REF`, which names the publish
+ * workflow on a tag push and on a manual dispatch alike.
  */
 function pendingStateAllowed(
   versions: string[],
   pkg: string,
   ref: string | undefined,
+  workflowRef?: string,
 ): boolean {
   if (ref !== undefined && /^refs\/tags\/spec-gate\/v/.test(ref)) return false;
+  if (workflowRef?.includes("/.github/workflows/publish-npm.yml@"))
+    return false;
   const above = versions.filter((v) => compareVersions(v, pkg) > 0);
   return above.length === 1;
 }
@@ -233,7 +238,12 @@ describe("the generator script", { timeout: 120_000 }, () => {
         expect(r.code).toBe(0);
       } else {
         expect(
-          pendingStateAllowed(versions, pkgVersion, process.env["GITHUB_REF"]),
+          pendingStateAllowed(
+            versions,
+            pkgVersion,
+            process.env["GITHUB_REF"],
+            process.env["GITHUB_WORKFLOW_REF"],
+          ),
           `the shipped ledger is above the package version ${pkgVersion} in a state a release build may not publish`,
         ).toBe(true);
         expect(r.code).toBe(1);
@@ -274,6 +284,23 @@ describe("the generator script", { timeout: 120_000 }, () => {
           allowed: false,
         },
         {
+          name: "exactly the last entry above, a manual dispatch of the publish workflow",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          workflowRef:
+            "owner/repo/.github/workflows/publish-npm.yml@refs/heads/master",
+          allowed: false,
+        },
+        {
+          name: "exactly the last entry above, another workflow on a branch",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          workflowRef: "owner/repo/.github/workflows/ci.yml@refs/heads/master",
+          allowed: true,
+        },
+        {
           name: "two entries above the package version, no release ref",
           versions: ["0.1.0", "0.2.0", "0.3.0"],
           pkg: "0.1.0",
@@ -295,7 +322,9 @@ describe("the generator script", { timeout: 120_000 }, () => {
           allowed: false,
         },
       ])("$name: pending state allowed is $allowed", (c) => {
-        expect(pendingStateAllowed(c.versions, c.pkg, c.ref)).toBe(c.allowed);
+        expect(
+          pendingStateAllowed(c.versions, c.pkg, c.ref, c.workflowRef),
+        ).toBe(c.allowed);
       });
     });
     it("is refused without --check", async () => {
