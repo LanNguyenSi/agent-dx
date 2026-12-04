@@ -19,7 +19,7 @@ In this order:
 2. Fetches `origin` as `git fetch --quiet --no-recurse-submodules --no-prune-tags origin` (unless `--no-fetch`). This updates remote-tracking refs only; `--no-prune-tags` keeps a `fetch.pruneTags` or `remote.origin.pruneTags` setting from deleting a tag only this repository has.
 3. Resolves the base: `--base`, or `origin/<default branch>` (see Default base below).
 4. Runs `git worktree add --no-track -b <branch> -- <path> <base>` from the main checkout.
-5. Writes the `.ai/run` pointer (with `--run`), when git ignores that path.
+5. Writes the `.ai/run` pointer (with `--run`), when git ignores that path, with mode `0600`. `.ai` is looked at again after it is created: a link, or a `.ai` whose real path is not the worktree's own, ends the step as `skipped` and nothing is written through it. The pointer is created exclusively and never through a link. Node has no `openat`, so what remains is the time between the last of those checks and the create.
 6. Creates the dependency links and excludes them.
 7. Runs `--setup`, then `--smoke`.
 
@@ -42,7 +42,7 @@ Everything that decides whether work may be discarded or measured (`remove`'s me
 | `--base <rev>` | Start point of the branch: any revision that names a commit (`origin/develop`, a tag, a sha). Default: `origin/<default branch>`, the default base described under Default base below. An explicit local branch name is used as it is, not fetched ahead of time. |
 | `--path <dir>` | Exact worktree directory. |
 | `--root <dir>` | Directory to create `<branch>` in; the directory is named after the branch with every character outside `A-Za-z0-9._-` replaced by `-` (`feat/one` becomes `feat-one`). Exclusive with `--path`. |
-| `--run <dir>` | Run directory. Its absolute path is written, followed by a newline, to `.ai/run` in the worktree, but only when `git check-ignore --no-index` says `.ai/run` is ignored there. The directory must exist. |
+| `--run <dir>` | Run directory. Its absolute path is written, followed by a newline, to `.ai/run` in the worktree (mode `0600`, created exclusively and never through a link), but only when `git check-ignore --no-index` says `.ai/run` is ignored there. The directory must exist. |
 | `--link <rel>` | Repository-relative path to symlink from the main checkout into the worktree. Repeatable, and comma-separated values are split. |
 | `--links-from <file>` | File with one link path per line; blank lines and `#` comments are ignored. It is operator configuration and must live outside the repository. Merged with `--link`; duplicates are made once. |
 | `--setup <cmd>` | Shell command run in the worktree after the links exist (`sh -c`). A non-zero exit makes the result `fail`. |

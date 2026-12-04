@@ -360,7 +360,7 @@ function resolveTargetPath(
     throw new InitFsUsageError(
       `init: cannot resolve the target for harness "${harness}" to check ` +
         `it stays inside --target-dir (${absTargetDir}): ${filePath} ` +
-        `(${err.code ?? "unresolvable"})`,
+        `(${err.reason})`,
       "target_escapes_directory",
     );
   }

@@ -807,9 +807,12 @@ the tool creates are `0700`, files are `0600`, so a backup of a
 secrets file is not readable by other users. An existing file that is
 appended to keeps its mode. The default `--log-dir` is refused, with an
 error naming `-l`, when `<tmpdir>/agent-primitives` or the run directory
-exists and is owned by another user or is group- or world-writable; a
-directory given with `-l` that already exists is used as it is, never
-`chmod`-ed.
+exists and is a symbolic link, is owned by another user or is group- or
+world-writable; a directory given with `-l` that already exists is used
+as it is, never `chmod`-ed. The levels the tool creates are made one at a
+time and each is checked (owner, mode, not a link) before the next goes
+inside it; a level that someone else made in between is refused, and all
+levels are checked once more when the path is complete.
 
 Every untracked, non-ignored path (`git ls-files --others
 --exclude-standard`) is synced by its own type: a regular file is
@@ -830,7 +833,19 @@ source tree does: an absolute target, or a relative one resolving out
 of the copy through `..`, still reaches the real tree, so a `--pre`/`-t`
 writing through it is not isolated for that path; after the complete
 untracked sync the copy rechecks every recreated symlink, so every hop
-of an escaping chain is warned. `isolation.syncedUntrackedFiles` counts the
+of an escaping chain is warned. That is a warning and stays one, not a
+refusal: the warning names the symlink and where it resolves (`untracked
+symlink <path> resolves to <target>, outside the isolation copy`), or,
+for a chain that cannot be placed, why (`untracked symlink <path> could
+not be resolved (<cause>)`, the cause being `link loop`, `.. after an
+unplaced component` or `proc magic link`), and the run goes on. The
+boundary: probe's own mutant write and the directory `--pre` and the
+test command run in never go through such a link; only `--pre` or the
+test command itself can. That holds for a `--file` or a cwd that is
+spelled through the link too (and through a tracked symlink alike): the
+mutant is written, and the commands run, at the place the physical
+target or cwd has in the copy, not where the link leads (see "the copy's
+root" below). `isolation.syncedUntrackedFiles` counts the
 `ls-files` entries this sync acted on, not the number of files that
 ended up on disk -- entries excluded by the scratch or ancestor-boundary
 filter do not count; an entry skipped by its own type still counts as one. A gitignored
@@ -868,7 +883,8 @@ and deduplicated into one candidate list, and everything the link policy
 below accepts is symlinked into the worktree at the same relative path,
 so installed dependencies and tool caches are shared rather than
 reinstalled per probe. `--pre`/`-t` run with their cwd mapped onto the
-worktree at `--cwd`'s own relative offset from the containment root. Any
+worktree at the offset the physical `--cwd` has from the physical
+containment root (symlinks in either spelling resolved first). Any
 non-zero exit while syncing, or a genuine filesystem failure while
 copying/linking, is `status: "inconclusive"`,
 `reason: "worktree_sync_failed"`, exit `2`, never a verdict.
@@ -1111,6 +1127,38 @@ The postcondition, once every link exists: the mapped cwd and every
 file this run mutates must still resolve inside the copy. A miss is
 `reason: "worktree_sync_failed"`, never a warning and never a verdict,
 since the run's next act is to write there.
+
+The copy's root is placed physically once, after the git steps that
+create the copy (`git worktree add` and the tracked-diff apply among
+them), and that one path is what the untracked-file copy, the escape
+check of the recreated untracked symlinks, every link destination, the
+check for a non-directory ancestor of a destination, the postcondition,
+the mutant write, a `patch` mutant's `git apply` and the mapped cwd are
+spelled from. The mutant is written, and `--pre` and the test command
+run, at the very path the postcondition judged: the copy's physical
+root joined with the offset the physical target, or the physical cwd,
+has from the physical repository root. The spelling of `--file` or of
+the cwd plays no part in it, so one spelled through a symlink that
+leads back into the source tree by absolute path is mutated and run in
+the copy; a cwd spelled through a symlink runs in the copy of the
+directory it resolves to, and a cwd that resolves outside the
+repository root fails the sync (`worktree_sync_failed`).
+
+What still names the copy through `--log-dir` as given: `isolation.path`,
+`git worktree add`, the tracked-diff apply that precedes the placement,
+and the removal at the end; the log dir's own files (logs, the backup a
+restore reads) are spelled through it as well. As its last step the
+sync asks where that spelling leads and fails with
+`worktree_sync_failed` when it is no longer the copy, so a symlinked
+ancestor of the log dir that is re-pointed after the copy's root was
+placed refuses the run before a mutant is written. A re-point between
+`git worktree add` and the placement is not detected: the placed root
+is then whatever the new spelling leads to, the source tree included,
+and the run goes on there. One re-pointed later, while the
+baseline or a mutant runs, cannot move the mutant or the commands (both
+stay in the physical copy, and the source tree is not written), but the
+backup is then out of reach: the run ends `restore_failed` with no
+verdict and leaves the copy as it is.
 
 Limitations. A linked directory is SHARED with the source tree, not
 copied, and the policy judges only that link's own destination and its
@@ -1503,13 +1551,31 @@ walk gets `ENOTDIR` for `<file>/..namedfork`; on Linux, a link into
 `readlink` returns for it (`/proc/<pid>/fd/<n>` of a removed directory or
 an unlinked file); a path through more symlinks than the kernel follows
 in one lookup (fewer than the 64 the walk follows); and `<file>/.`, which
-is `ENOTDIR` to the kernel. One shape of the `/proc` kind stays open on
-Linux: a `link` value named by repository content (a `--plan` file's or
-the defaults file's own) that is a symlink to `/proc/<pid>/fd/<n>` of a
-removed directory is judged by the link-source walk on the `readlink`
-text alone, so when that text names a path inside the root the value is
-accepted, and the run links the in-root path the text names, not the
-removed directory. A `--link` value carrying a
+is `ENOTDIR` to the kernel. Such a refusal always names its cause: the
+errno when the failed lookup had one (`cannot resolve <path> to a
+physical location (EACCES)`), else one of `.. after an unplaced
+component`, `proc magic link` (the two answers disagree and the walk
+followed a link of a procfs), `kernel disagrees` (they disagree without
+one) and `lookup failed`. The link-source walk, which judges a `link`
+value by where its own symlink chain ends, does not ask the kernel; it
+refuses a chain that runs through a procfs instead. A chain is refused
+as soon as one of its hops lies under `/proc` (by its spelling, so
+whether the path exists or the process id in it is alive changes
+nothing) or on a filesystem that reports itself as procfs (a procfs
+mounted elsewhere, Linux), and when placing a hop would mean following
+such a link as a directory (`/proc/<pid>/cwd/<path>`,
+`/proc/<pid>/root/<path>`, `/dev/fd/<n>`). A `link` value named by
+repository content (a `--plan` file's or the defaults file's own) whose
+chain does that is answered `file_outside_root` with the wording of any
+link that does not resolve inside the root, whatever the `readlink` text
+of the link names: `/proc/<pid>/fd/<n>` of a removed directory can name
+a directory inside the root while the kernel follows the link to the
+removed one. An operator's own `--link` through such a link falls back
+to the placement above, so the run is refused (`file_outside_root`,
+`proc magic link`) when the kernel does not reach what the text names
+and goes on as before when it does. Only procfs is recognized this way:
+a link the kernel follows by handle on some other filesystem is still
+judged on its text. A `--link` value carrying a
 `$(...)` command substitution or a backtick is refused outright
 (`InvalidArgumentError`, before anything runs) rather than merely being
 inert the way it already is for `-p`/`--file` above: the same rule
@@ -2237,9 +2303,23 @@ target files differ. Outside a repository there is no shared tree, and
 the lock is keyed on the target file itself. A second probe started while
 one is running is refused rather than queued: `status: "inconclusive"`,
 `reason: "probe_in_progress"`, exit `2`. A lock directory this process
-cannot trust (wrong owner, unwritable, or a created level owned by
-another user) gets `reason: "lock_unavailable"`, exit `2`, instead of a
-raw filesystem error. If a probe is killed outright (`SIGKILL` or a
+cannot trust (wrong owner, unwritable, a symbolic link, group- or
+world-writable, or a created level owned by another user) gets
+`reason: "lock_unavailable"`, exit `2`, instead of a raw filesystem error.
+The lock directory is built level by level and checked the way the log
+directory is: on the default location (`<tmpdir>/agent-primitives-<uid>/locks`,
+or an `AGENT_PRIMITIVES_LOCK_DIR` below that per-user level) an existing
+per-user level is checked too (owner, mode, not a link) before anything is
+created inside it and again at the end; an `AGENT_PRIMITIVES_LOCK_DIR`
+elsewhere has its existing ancestors used as given, like `-l`. The in-flight marker is written the same way for every
+umask: into that checked directory, as a new file with mode `0600`
+(created exclusively, never through a link) that then replaces the
+marker by `rename`, so a link planted at the marker path is replaced and
+not followed, a repeated write for one target still works, and a reader
+never sees half a marker. No temp file is left behind when the write or
+the rename fails. As for the log directory, the time between the last
+check of the lock directory and the create by path remains (Node has no
+`openat`). If a probe is killed outright (`SIGKILL` or a
 crash) mid-mutation, it leaves an in-flight marker behind; the next
 probe on that same target recovers automatically (restores from the
 recorded backup, verifies by hash, adds a `recovered_stale_probe`
