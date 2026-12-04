@@ -172,6 +172,96 @@ describe("spec-gate triage", () => {
     expect(fs.statSync(file).isDirectory()).toBe(true);
   });
 
+  describe("input decoding and size", () => {
+    function docAround(): { head: Buffer; tail: Buffer } {
+      const text = JSON.stringify(
+        discovererDoc({ single_goal: { value: "yes", evidence: "MARK" } }),
+        null,
+        2,
+      );
+      const at = text.indexOf("MARK");
+      return {
+        head: Buffer.from(text.slice(0, at), "utf8"),
+        tail: Buffer.from(text.slice(at + 4), "utf8"),
+      };
+    }
+
+    async function runOn(bytes: Buffer): Promise<{
+      run: CliRun;
+      same: boolean;
+      listing: string[];
+    }> {
+      const dir = makeSpecDir("");
+      const file = path.join(dir, "triage.json");
+      fs.writeFileSync(file, bytes);
+      const run = await runCli(["triage", dir]);
+      return {
+        run,
+        same: fs.readFileSync(file).equals(bytes),
+        listing: fs.readdirSync(dir),
+      };
+    }
+
+    it("invalid UTF-8 inside a string exits 2, names the reason and leaves the bytes alone", async () => {
+      const { head, tail } = docAround();
+      const { run, same, listing } = await runOn(
+        Buffer.concat([head, Buffer.from([0xff]), tail]),
+      );
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("is not valid UTF-8");
+      expect(same).toBe(true);
+      expect(listing).toEqual(["triage.json"]);
+    });
+
+    it("invalid UTF-8 outside a string exits 2, not 1, and leaves the bytes alone", async () => {
+      const { head, tail } = docAround();
+      const { run, same } = await runOn(
+        Buffer.concat([Buffer.from([0xff]), head, Buffer.from("x"), tail]),
+      );
+      expect(run.code).toBe(2);
+      expect(run.stderr).toContain("is not valid UTF-8");
+      expect(run.stderr).not.toContain("invalid-json");
+      expect(same).toBe(true);
+    });
+
+    it("a file over 4 MiB exits 2, names the limit and leaves the bytes alone", async () => {
+      const dir = makeSpecDir("{}");
+      const file = path.join(dir, "triage.json");
+      fs.truncateSync(file, 4 * 1024 * 1024 + 1);
+      const before = fs.readFileSync(file);
+      const run = await runCli(["triage", dir]);
+      expect(run.code).toBe(2);
+      expect(run.stderr).toContain("bytes, the limit is 4194304");
+      expect(fs.readFileSync(file).equals(before)).toBe(true);
+    });
+
+    it("more than 1,048,576 characters but under 4 MiB exits 1 as a format error", async () => {
+      const { head, tail } = docAround();
+      const { run, same } = await runOn(
+        Buffer.concat([head, Buffer.from("y".repeat(1_048_577)), tail]),
+      );
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("input-too-large");
+      expect(same).toBe(true);
+    });
+
+    it("a UTF-8 byte order mark exits 1 as not JSON and leaves the bytes alone", async () => {
+      const { head, tail } = docAround();
+      const { run, same } = await runOn(
+        Buffer.concat([
+          Buffer.from([0xef, 0xbb, 0xbf]),
+          head,
+          Buffer.from("x"),
+          tail,
+        ]),
+      );
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("invalid-json");
+      expect(same).toBe(true);
+    });
+  });
+
   it("a symlinked triage.json is refused with a named error and the target is untouched", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spec-gate-triage-"));
     tmpRoots.push(dir);

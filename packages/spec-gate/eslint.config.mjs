@@ -21,4 +21,24 @@ export default [
       "no-undef": "off",
     },
   },
+  {
+    // The lint is the lower layer: `state` (the verbs that write a spec)
+    // builds on it, never the other way round. A shared reader or rule
+    // belongs in `formats` or in `lint` itself.
+    files: ["src/lint/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/state", "**/state/**"],
+              message:
+                "src/lint must not import src/state: move the shared code to src/formats or src/lint.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];

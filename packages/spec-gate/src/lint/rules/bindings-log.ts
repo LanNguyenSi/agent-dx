@@ -38,6 +38,7 @@
  */
 import {
   BINDINGS_LOG_FILE,
+  bindStatusProblem,
   differingBindings,
   parseBindings,
   parseBindingsLog,
@@ -51,7 +52,6 @@ import {
   type TestPlanKind,
   isSpecLayoutPath,
 } from "../../formats/index.js";
-import { bindStatusProblem } from "../../state/bind.js";
 import {
   decodeUtf8,
   readBlobBytes,
@@ -59,7 +59,7 @@ import {
   repoPathOf,
   specDirsAt,
   specPathIn,
-} from "../../state/git.js";
+} from "../git/blobs.js";
 import { readSpecFile } from "../files.js";
 import { LintGitError, isAncestor, isCommit } from "../git/index.js";
 import { checkIgnore, describeIgnore } from "../git/exec.js";

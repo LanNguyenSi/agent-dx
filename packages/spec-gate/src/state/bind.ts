@@ -26,7 +26,7 @@ import path from "node:path";
 import { stringify } from "yaml";
 import {
   BINDINGS_LOG_FILE,
-  KIND_SPECS,
+  bindStatusProblem,
   canonicalBinding,
   parseBindings,
   parseBindingsLog,
@@ -36,14 +36,16 @@ import {
   serializeNextBind,
   validateBindings,
   type Binding,
-  type BindingStatus,
   type Bindings,
-  type TestPlanKind,
 } from "../formats/index.js";
 import { readSpecFile } from "../lint/files.js";
 import { BINDINGS_FILE, SPEC_FILE, TESTPLAN_FILE } from "../lint/load.js";
 import { isSpecLayout, specsRootInWorkTree } from "../lint/work-tree-root.js";
 import { replaceFile } from "./write.js";
+
+// The rule lives with the kind table in the formats layer, where the lint
+// reads it too; this export keeps the import path of the bind tests.
+export { bindStatusProblem };
 
 export interface BindRequest {
   status: string;
@@ -58,29 +60,6 @@ export type BindResult =
 
 function refuse(message: string): BindResult {
   return { ok: false, message: `bind: ${message}` };
-}
-
-/**
- * Why a binding with status `next` may not replace one with status
- * `current` for a row of `kind`, or `null` when it may. The kind's binding
- * status at `proposed` decides: `none` takes no binding, `existing` stays
- * `existing`, `any` takes either, and `new` (red-first) may move on to
- * `existing` once its test exists but never back from `existing` to `new`.
- */
-export function bindStatusProblem(
-  kind: TestPlanKind,
-  current: BindingStatus,
-  next: BindingStatus,
-): string | null {
-  const want = KIND_SPECS[kind].bindingStatusAtProposed;
-  if (want === "none") return `kind ${kind} takes no binding`;
-  if (want === "existing" && next !== "existing") {
-    return `kind ${kind} needs binding status existing`;
-  }
-  if (want === "new" && current === "existing" && next === "new") {
-    return `kind ${kind} moves from new to existing, never back`;
-  }
-  return null;
 }
 
 /** The text of a `bindings.yaml` holding `bindings` in their key order. */

@@ -292,7 +292,7 @@ program
   .command("triage")
   .description(
     "Derive the triage class from <spec-dir>/triage.json and write it back; " +
-      "exits 0 when written, 1 when triage.json is not valid, 2 on an unreadable or unwritable file or a usage error.",
+      "exits 0 when written, 1 when triage.json is not valid, 2 on a file that cannot be read (missing, over 4 MiB, not valid UTF-8, a link), a refused write or a usage error.",
   )
   .argument("<spec-dir>", "directory that holds triage.json")
   .exitOverride((err: CommanderError) => {

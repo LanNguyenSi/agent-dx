@@ -358,5 +358,56 @@ describe(
         ["anchor-testplan-invalid", undefined],
       ]);
     });
+
+    describe("recovery from a kind tightened after propose, before the merge", () => {
+      /** The log text without its last `n` entries. */
+      const withoutLast = (repo: Repo, n: number): string =>
+        `${readSpec(repo, "bindings.log").trimEnd().split("\n").slice(0, -n).join("\n")}\n`;
+
+      it("removing the entry and restoring bindings.yaml to match leaves the rule clean", async () => {
+        const { repo } = await proposedRepo();
+        bindOk(repo, "TP-1", { status: "new", selector: "renamed" });
+        await commitSpec(repo, "a bind of TP-1");
+        writeSpec(repo, "testplan.yaml", PLAN_TP1_MANUAL);
+        await commitSpec(repo, "relabel TP-1 in the plan");
+        expect(ofLogRule(lintGit(repo)).map((f) => [f.code, f.line])).toEqual([
+          ["bind-kind", 2],
+        ]);
+
+        writeSpec(repo, "bindings.log", withoutLast(repo, 1));
+        writeSpec(repo, "bindings.yaml", BIND_BINDINGS);
+        await commitSpec(repo, "drop the bind entry");
+        expect(codesOf(lintGit(repo))).toEqual([]);
+        expect(codesOf(lintGit(repo, { final: true }))).toEqual([]);
+      });
+
+      it("the entry alone cannot be dropped when a later entry follows it: the sequence breaks (log-seq), so the later entries go too", async () => {
+        const { repo } = await proposedRepo();
+        bindOk(repo, "TP-1", { status: "new", selector: "renamed" });
+        bindOk(repo, "TP-2", { status: "existing", selector: "login works" });
+        await commitSpec(repo, "two binds");
+        writeSpec(repo, "testplan.yaml", PLAN_TP1_MANUAL);
+        await commitSpec(repo, "relabel TP-1 in the plan");
+        expect(ofLogRule(lintGit(repo)).map((f) => [f.code, f.line])).toEqual([
+          ["bind-kind", 2],
+        ]);
+
+        // only the tightened entry removed, the entry after it kept
+        const lines = readSpec(repo, "bindings.log").trimEnd().split("\n");
+        writeSpec(
+          repo,
+          "bindings.log",
+          `${[lines[0]!, lines[2]!].join("\n")}\n`,
+        );
+        writeSpec(repo, "bindings.yaml", BIND_BINDINGS);
+        await commitSpec(repo, "drop only the tightened entry");
+        expect(codesOf(lintGit(repo))).toEqual(["log-seq"]);
+
+        // the entry and every later one removed
+        writeSpec(repo, "bindings.log", `${lines[0]!}\n`);
+        await commitSpec(repo, "drop the entry and the ones after it");
+        expect(codesOf(lintGit(repo))).toEqual([]);
+      });
+    });
   },
 );

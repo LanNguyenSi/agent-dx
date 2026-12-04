@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { specDirState } from "../lint/files.js";
+import { MAX_FILE_BYTES, specDirState } from "../lint/files.js";
 import {
   parseTriage,
   type FormatError,
@@ -42,6 +42,8 @@ export type TriageRunResult =
         | "missing-file"
         | "symlink"
         | "read-error"
+        | "too-large"
+        | "not-utf8"
         | "parse-error"
         | "write-error";
       file: string;
@@ -53,7 +55,8 @@ export type TriageRunResult =
  * The exit code of `spec-gate triage` for a failed run: 1 when the file was
  * read and its content is not a valid `triage.json` (the run's result with
  * errors, like a lint with findings), 2 when it could not be read or
- * written (a missing or unreadable file, a link, a refused write).
+ * written (a missing or unreadable file, a link, a file over the size limit
+ * or not valid UTF-8, a refused write).
  */
 export function triageExitCode(
   result: Extract<TriageRunResult, { ok: false }>,
@@ -66,9 +69,89 @@ export function triageFilePath(specDir: string): string {
   return path.join(specDir, "triage.json");
 }
 
+type TriageFailure = Extract<TriageRunResult, { ok: false }>;
+
+/**
+ * Reads `file` the way the lint reads a spec file: one descriptor opened
+ * without following a link, the size checked on that descriptor before any
+ * byte is read (at most `MAX_FILE_BYTES`), and a fatal UTF-8 decoding, so a
+ * file the verb could not decode exactly is refused and never rewritten. A
+ * byte order mark is kept as the character it decodes to, which the parser
+ * then rejects as not JSON.
+ */
+function readTriageText(
+  file: string,
+  specDir: string,
+): { ok: true; text: string } | { ok: false; failure: TriageFailure } {
+  const fail = (
+    kind: TriageFailure["kind"],
+    message: string,
+  ): { ok: false; failure: TriageFailure } => ({
+    ok: false,
+    failure: { ok: false, kind, file, message: `triage: ${message}` },
+  });
+  const unreadable = (code: string) =>
+    fail("read-error", `cannot read ${file}: ${code}`);
+  let fd: number;
+  try {
+    fd = fs.openSync(
+      file,
+      fs.constants.O_RDONLY |
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0),
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      return fail("missing-file", `no triage.json in ${specDir}`);
+    }
+    return unreadable(code ?? (err as Error).message);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile()) {
+      return unreadable(opened.isDirectory() ? "EISDIR" : "not a regular file");
+    }
+    if (opened.size > MAX_FILE_BYTES) {
+      return fail(
+        "too-large",
+        `${file} is ${opened.size} bytes, the limit is ${MAX_FILE_BYTES}`,
+      );
+    }
+    // One byte more than the size told: a file that grew since is caught.
+    const bytes = Buffer.alloc(opened.size + 1);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const n = fs.readSync(fd, bytes, filled, bytes.length - filled, null);
+      if (n === 0) break;
+      filled += n;
+    }
+    if (filled > opened.size) {
+      return unreadable("the file changed while it was being read");
+    }
+    try {
+      return {
+        ok: true,
+        text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          bytes.subarray(0, filled),
+        ),
+      };
+    } catch {
+      return fail("not-utf8", `${file} is not valid UTF-8`);
+    }
+  } catch (err) {
+    return unreadable(
+      (err as NodeJS.ErrnoException).code ?? (err as Error).message,
+    );
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Runs the verb on `<specDir>/triage.json`. A missing or unreadable file, a
- * symlink, or a parse error returns a failure and never writes. The file is
+ * symlink, a file over the size limit or not valid UTF-8, or a parse error
+ * returns a failure and never writes. The file is
  * rewritten only once the fields parse: the new text goes to a temporary
  * file in the same directory, which is renamed over `triage.json`; a failed
  * write removes the temporary file and leaves the original untouched.
@@ -95,26 +178,9 @@ export function runTriage(specDir: string): TriageRunResult {
   } catch {
     // lstat failed; the read below reports the missing or unreadable file.
   }
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") {
-      return {
-        ok: false,
-        kind: "missing-file",
-        file,
-        message: `triage: no triage.json in ${specDir}`,
-      };
-    }
-    return {
-      ok: false,
-      kind: "read-error",
-      file,
-      message: `triage: cannot read ${file}: ${code ?? (err as Error).message}`,
-    };
-  }
+  const read = readTriageText(file, specDir);
+  if (!read.ok) return read.failure;
+  const text = read.text;
 
   const parsed = parseTriage(text);
   if (!parsed.ok) {
