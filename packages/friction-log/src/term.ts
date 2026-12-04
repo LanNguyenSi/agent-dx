@@ -34,9 +34,10 @@ function escapeControlChar(ch: string): string {
  * Escape terminal control characters in multi-line text. TAB and LF are kept,
  * so a description or error message that legitimately spans lines or uses
  * indentation still renders; CR is escaped (it would rewind the line). No CLI
- * message may span lines of its own any more, so this serves a caller that
- * prints text whose own line breaks are structural; `sanitizeForTerminalLine`
- * is the one for anything echoed into a message.
+ * code calls it: never use it for text that quotes untrusted content (an
+ * error message, a file name, a peer's data), because a kept LF lets that
+ * content start a line of its own. `sanitizeForTerminalLine` is the one for
+ * anything printed in a message.
  */
 export function sanitizeForTerminal(s: string): string {
   return s.replace(CONTROL_CHARS, escapeControlChar);
