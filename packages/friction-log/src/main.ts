@@ -23,6 +23,7 @@ import { runUpdate } from "./commands/update.js";
 import { parseSinkOpts } from "./config.js";
 import { installEpipeGuard, installEpipeSilencer } from "./epipe.js";
 import type { DigestGroupBy } from "./db.js";
+import { sanitizeForTerminal, sanitizeForTerminalLine } from "./term.js";
 import { availableSinks } from "./sinks/index.js";
 import type { FrictionSource, FrictionStatus, Severity } from "./types.js";
 
@@ -209,11 +210,15 @@ program
       // to stderr and a downstream `jq` sees only JSON.
       const statusStream =
         out.sinkName === "stdout-json" ? process.stderr : process.stdout;
+      // sinkTarget and message come from the sink, i.e. partly from an
+      // external response (an issue URL, a task id), so neither may open a
+      // new terminal line.
       statusStream.write(
-        `filed friction id=${id} via sink=${out.sinkName} target=${out.sinkTarget}\n${out.message}\n`,
+        `filed friction id=${id} via sink=${sanitizeForTerminalLine(out.sinkName)} target=${sanitizeForTerminalLine(out.sinkTarget)}\n${sanitizeForTerminalLine(out.message)}\n`,
       );
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      // A sink failure message quotes what the external sink answered.
+      process.stderr.write(`${sanitizeForTerminal((err as Error).message)}\n`);
       process.exit(1);
     }
   });
@@ -260,16 +265,20 @@ program
       }
       const out = await runScan(baseInput);
       if (!opts.silent) {
-        process.stdout.write(summarize(out, out.sessionId) + "\n");
+        // The session id is derived from the transcript path, which may come
+        // from a Stop-hook payload on stdin rather than from this argv.
+        process.stdout.write(
+          sanitizeForTerminalLine(summarize(out, out.sessionId)) + "\n",
+        );
       }
     } catch (err) {
       if (opts.silent) {
         process.stderr.write(
-          `friction-log scan (silent): ${(err as Error).message}\n`,
+          `friction-log scan (silent): ${sanitizeForTerminal((err as Error).message)}\n`,
         );
         process.exit(0);
       }
-      process.stderr.write(`${(err as Error).message}\n`);
+      process.stderr.write(`${sanitizeForTerminal((err as Error).message)}\n`);
       process.exit(1);
     }
   });
@@ -427,13 +436,15 @@ program
       }
       if (out.peers) {
         for (const peer of out.peers) {
+          // peer.origin is a string from the peer's own file; its error text
+          // can quote that file's content.
           if (peer.error) {
             process.stderr.write(
-              `friction-log: warning: peer digest source ${peer.sourcePath} (origin=${peer.origin}) skipped: ${peer.error}\n`,
+              `friction-log: warning: peer digest source ${sanitizeForTerminalLine(peer.sourcePath)} (origin=${sanitizeForTerminalLine(peer.origin)}) skipped: ${sanitizeForTerminal(peer.error)}\n`,
             );
           } else if (peer.skipped > 0) {
             process.stderr.write(
-              `friction-log: warning: peer digest source ${peer.sourcePath} (origin=${peer.origin}) skipped ${peer.skipped} malformed record(s)\n`,
+              `friction-log: warning: peer digest source ${sanitizeForTerminalLine(peer.sourcePath)} (origin=${sanitizeForTerminalLine(peer.origin)}) skipped ${peer.skipped} malformed record(s)\n`,
             );
           }
         }
@@ -617,7 +628,12 @@ program
       if (out.errors.length) {
         process.stderr.write(`import: ${out.errors.length} errors:\n`);
         for (const e of out.errors.slice(0, 10)) {
-          process.stderr.write(`  ${e.file}: ${e.reason}\n`);
+          // e.file is a path off the filesystem (a directory entry can hold
+          // any character but NUL and /); e.reason can quote the file's own
+          // content when the frontmatter parser fails.
+          process.stderr.write(
+            `  ${sanitizeForTerminalLine(e.file)}: ${sanitizeForTerminal(e.reason)}\n`,
+          );
         }
         if (out.errors.length > 10) {
           process.stderr.write(`  ... and ${out.errors.length - 10} more\n`);

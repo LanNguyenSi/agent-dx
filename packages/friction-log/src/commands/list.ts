@@ -1,5 +1,6 @@
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
 import { defaultDbPath } from "../paths.js";
+import { sanitizeForTerminalLine } from "../term.js";
 import type { Friction, FrictionSource, FrictionStatus } from "../types.js";
 
 export interface ListCommandInput {
@@ -60,14 +61,19 @@ export function runList(input: ListCommandInput): ListCommandOutput {
 export function formatTable(frictions: Friction[]): string {
   if (frictions.length === 0) return "(no frictions match)";
   const header = ["id", "status", "tool", "category", "captured", "title"];
-  const rows = frictions.map((f) => [
-    String(f.id),
-    f.status,
-    f.toolSurface ?? "-",
-    f.category ?? "-",
-    f.capturedAt.slice(0, 16).replace("T", " "),
-    truncate(f.title, 60),
-  ]);
+  // Truncation runs on the raw title (a cut through an escape sequence would
+  // leave a partial one), every cell is escaped last, so no control character
+  // from an imported, scanned or peer-supplied value reaches the terminal.
+  const rows = frictions.map((f) =>
+    [
+      String(f.id),
+      f.status,
+      f.toolSurface ?? "-",
+      f.category ?? "-",
+      f.capturedAt.slice(0, 16).replace("T", " "),
+      truncate(f.title, 60),
+    ].map((cell) => sanitizeForTerminalLine(cell)),
+  );
   const widths = header.map((h, i) =>
     Math.max(h.length, ...rows.map((r) => r[i].length)),
   );

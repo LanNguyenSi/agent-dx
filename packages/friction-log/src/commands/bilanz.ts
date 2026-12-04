@@ -1,6 +1,7 @@
 import { FrictionDb } from "../db.js";
 import { defaultDbPath } from "../paths.js";
 import { loadScanner } from "../scanners/index.js";
+import { sanitizeForTerminalLine } from "../term.js";
 import type { Friction, Session, Task } from "../types.js";
 
 export interface BilanzCommandInput {
@@ -75,15 +76,19 @@ interface BilanzInput {
 }
 
 export function formatBilanz(b: BilanzInput): string {
+  // Every field here can come from a scan (session id, project paths, tool
+  // surfaces, titles) or from a sink response (task refs), so each is escaped
+  // onto one line before it is interpolated into a line of its own.
+  const one = (s: string): string => sanitizeForTerminalLine(s);
   const lines: string[] = [];
   lines.push(`## Dogfood bilanz`);
   lines.push("");
   lines.push(
-    `Session: \`${b.session.id}\` (${b.session.startedAt}${b.session.endedAt ? ` to ${b.session.endedAt}` : ""})`,
+    `Session: \`${one(b.session.id)}\` (${one(b.session.startedAt)}${b.session.endedAt ? ` to ${one(b.session.endedAt)}` : ""})`,
   );
   if (b.session.projectPaths && b.session.projectPaths.length > 0) {
     lines.push(
-      `Project paths: ${b.session.projectPaths.map((p) => `\`${p}\``).join(", ")}`,
+      `Project paths: ${b.session.projectPaths.map((p) => `\`${one(p)}\``).join(", ")}`,
     );
   }
   lines.push("");
@@ -93,7 +98,7 @@ export function formatBilanz(b: BilanzInput): string {
     lines.push("  _none captured by the scan adapter_");
   } else {
     for (const t of b.toolsExercised) {
-      lines.push(`  - ${t}`);
+      lines.push(`  - ${one(t)}`);
     }
   }
   lines.push("");
@@ -110,7 +115,7 @@ export function formatBilanz(b: BilanzInput): string {
     for (const f of b.frictions) {
       const marker = f.tasks.length > 0 ? "filed" : f.status;
       lines.push(
-        `  - [${marker}] id=${f.id} ${f.toolSurface ? `(${f.toolSurface}) ` : ""}${f.title}`,
+        `  - [${marker}] id=${f.id} ${f.toolSurface ? `(${one(f.toolSurface)}) ` : ""}${one(f.title)}`,
       );
     }
   }
@@ -123,7 +128,9 @@ export function formatBilanz(b: BilanzInput): string {
     for (const f of filed) {
       for (const t of f.tasks) {
         const ref = t.externalRef ?? t.sinkTarget ?? "?";
-        lines.push(`  - friction id=${f.id} -> ${t.sinkName}: ${ref}`);
+        lines.push(
+          `  - friction id=${f.id} -> ${one(t.sinkName)}: ${one(ref)}`,
+        );
       }
     }
   }
@@ -135,7 +142,7 @@ export function formatBilanz(b: BilanzInput): string {
     );
     for (const f of unfiled) {
       lines.push(
-        `  - id=${f.id} ${f.toolSurface ? `(${f.toolSurface}) ` : ""}${f.title}`,
+        `  - id=${f.id} ${f.toolSurface ? `(${one(f.toolSurface)}) ` : ""}${one(f.title)}`,
       );
     }
     lines.push("");

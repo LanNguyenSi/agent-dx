@@ -18,6 +18,12 @@ Reference for every `friction-log` subcommand and its main flags. Run any comman
 | `rm <id>` | Delete a friction and any task and tag rows pointing at it from the local store. Frictions that record it as their recurrence root are kept and their `recurrence_of_id` is cleared, so they become roots themselves (see [Storage](./storage.md)). |
 | `update <id> --status <open\|filed\|resolved\|wontfix>` | Change a friction's status. `list`, `search` and `export` take the same values for `--status`. |
 
+## Terminal output is escaped
+
+Anything the CLI prints as text to a terminal is escaped first: a value that came from an imported markdown file, a scanned transcript, or another machine's sync-export file cannot move the cursor, recolour the line, or print a line that looks like another `friction-log` message. C0 controls and DEL print as `\xNN`, C1 controls (including U+0085) and the U+2028/U+2029 separators as `\uNNNN`. Table cells (`list`, `search`, `digest`) and one-line messages (`file` status lines, peer warnings, import error lines) additionally show TAB, LF and CR as escapes, so one value is always one line. Multi-line text (a sink's failure message, a peer's error text) keeps its real line breaks and gets the rest escaped.
+
+This applies to terminal text only. `export --format json|csv|md`, `sync-export` files, `--json` output and what the `markdown-file` sink writes to a note are data, and stay byte-for-byte unescaped: see [Sinks](./sinks.md) for how the note's frontmatter keeps those values safe and [Sync-export](./sync-export.md) for the export file.
+
 ## Auto-capture via Claude Code Stop-hook
 
 To run `friction-log scan` automatically at the end of every Claude Code session, add this entry to your `~/.claude/settings.json`:
