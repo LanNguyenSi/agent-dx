@@ -354,6 +354,16 @@ maybe(
       expect(result.detail).toContain(level);
     });
 
+    it("checks the same level for an AGENT_PRIMITIVES_LOCK_DIR deeper below it, and creates nothing", () => {
+      const { level } = defaultLocation(0o777);
+      process.env.AGENT_PRIMITIVES_LOCK_DIR = path.join(level, "sub", "locks");
+      const result = acquireLock(path.join(temp(), "t.js"));
+      expect(result.ok).toBe(false);
+      if (result.ok || result.reason !== "lock_unavailable") return;
+      expect(result.detail).toContain(level);
+      expect(fs.existsSync(path.join(level, "sub"))).toBe(false);
+    });
+
     it("uses the existing ancestors of an AGENT_PRIMITIVES_LOCK_DIR elsewhere as given", () => {
       const base = temp();
       fs.chmodSync(base, 0o777);
