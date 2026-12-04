@@ -46,9 +46,15 @@ import {
   REMOTE_MAIN,
   SPEC_REL,
   cloneMain,
+  refreshColdreadIn,
   type Change,
 } from "../lint/git-helpers.js";
-import { BIND_BINDINGS, bindOk, commitSpec } from "../state/helpers.js";
+import {
+  BIND_BINDINGS,
+  BIND_PLAN,
+  bindOk,
+  commitSpec,
+} from "../state/helpers.js";
 import {
   FILLERS,
   OTHER_BINDINGS,
@@ -133,6 +139,13 @@ const FROM_HEAD = "from the head commit of the pull request";
 const FROM_FIRST_PARENT = "from the first parent of the merge commit";
 const LOG = `${SPEC_REL}/bindings.log`;
 const BINDINGS = `${SPEC_REL}/bindings.yaml`;
+const PLAN = `${SPEC_REL}/testplan.yaml`;
+
+/** The plan with TP-2 as a measurement row: a kind that takes status new, where stays-green does not. */
+const PLAN_TP2_LOOSE = BIND_PLAN.replace(
+  /- id: TP-2\n(?: {2}.*\n)+?(?=- id: TP-3)/,
+  '- id: TP-2\n  covers: [AC-1]\n  kind: measurement\n  claim: "login answers within the stated budget"\n  baseline: 100\n  threshold: 250\n  runs: 20\n',
+);
 
 /** The standard scenario, with one bind entry on the pull request after the propose. */
 async function bound(): Promise<Built> {
@@ -1195,6 +1208,160 @@ describe(
         code: "bindings-after-merge",
       });
       expect(cond(report, 4).message).toContain("have 2 merge bases");
+    });
+
+    describe("the kinds are those at the anchor and at the head", () => {
+      /** The kind of TP-2 as the message of a refusal names it. */
+      const STAYS_GREEN_REFUSES =
+        "the bind entry for TP-2 sets status new after existing: kind stays-green needs binding status existing";
+
+      /** `s` with the plan of its work tree replaced and the cold read refreshed, committed. */
+      async function withPlan(s: Built, plan: string): Promise<Built> {
+        fs.writeFileSync(path.join(s.spec, "testplan.yaml"), plan);
+        refreshColdreadIn(s.dir, s.spec);
+        return withHeadEdit(s, {}, "change the plan");
+      }
+
+      /** A draft whose log names X, an earlier draft whose plan gives TP-2 the loose kind. */
+      async function anchoredAtLoose(): Promise<Built> {
+        return anchoredAtX(
+          async () => ({
+            atX: { [PLAN]: PLAN_TP2_LOOSE },
+            back: { [PLAN]: BIND_PLAN },
+          }),
+          sha256Tag(BIND_BINDINGS),
+        );
+      }
+
+      it.each(shapes)(
+        "%s: the control: a kind loosened after propose, and a bind that both kinds allow: approved",
+        async (how) => {
+          expect(PLAN_TP2_LOOSE).not.toBe(BIND_PLAN);
+          const loosened = await withPlan(await build(), PLAN_TP2_LOOSE);
+          bindOk(loosened.repo, "TP-2", {
+            status: "existing",
+            selector: "login still works",
+          });
+          const edited = await withHeadEdit(loosened, {}, "bind TP-2");
+          const m = await land(edited, how);
+          const report = await checkLanded(m);
+          expect(codes(report)).toEqual(ALL_OK);
+          expect(report.approved).toBe(true);
+        },
+      );
+
+      it.each(shapes)(
+        "%s: a kind loosened after propose, and a bind that relies on it: not approved",
+        async (how) => {
+          const loosened = await withPlan(await build(), PLAN_TP2_LOOSE);
+          const edited = await handBind(loosened, "TP-2", "new");
+          const m = await land(edited, how);
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+          });
+          expect(cond(report, 4).message).toContain(
+            `${NOT_REPLAY}: ${STAYS_GREEN_REFUSES} (the kind of its row at the propose commit)`,
+          );
+          expect(failing(report)).toEqual([4]);
+          expect(report.approved).toBe(false);
+        },
+      );
+
+      it.each(shapes)(
+        "%s: a propose entry that names an earlier draft with the loose kind, the plan at the head strict: not approved",
+        async (how) => {
+          const forged = await handBind(await anchoredAtLoose(), "TP-2", "new");
+          const m = await land(forged, how);
+          const report = await checkLanded(m);
+          expect(cond(report, 4)).toMatchObject({
+            ok: false,
+            code: "bindings-after-merge",
+          });
+          expect(cond(report, 4).message).toContain(
+            `${NOT_REPLAY}: ${STAYS_GREEN_REFUSES} (the kind of its row at the head commit)`,
+          );
+          expect(report.approved).toBe(false);
+        },
+      );
+
+      it("open mode: a propose entry that names an earlier draft with the loose kind: refused by the lint", async () => {
+        const forged = await handBind(await anchoredAtLoose(), "TP-2", "new");
+        const report = await check(forged);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "lint-errors",
+        });
+        expect(cond(report, 4).message).toContain("bindings-log");
+        expect(report.approved).toBe(false);
+      });
+
+      it("open mode: a kind loosened after propose, and a bind that relies on it: refused by the lint", async () => {
+        const loosened = await withPlan(await build(), PLAN_TP2_LOOSE);
+        const forged = await handBind(loosened, "TP-2", "new");
+        const report = await check(forged);
+        expect(cond(report, 4)).toMatchObject({
+          ok: false,
+          code: "lint-errors",
+        });
+        expect(report.approved).toBe(false);
+      });
+
+      describe("the merged state anchors the log", () => {
+        it.each(shapes)(
+          "%s: the kind loosened by the pull request, and a bind that relies on it: not approved",
+          async (how) => {
+            const first = await land(await bound(), "squash");
+            await first.repo.checkout("later", first.landed);
+            const head = (
+              await withPlan({ ...first, head: first.landed }, PLAN_TP2_LOOSE)
+            ).head;
+            const edited = await handBind({ ...first, head }, "TP-2", "new");
+            await first.repo.sh("branch", "-f", "pr", edited.head);
+            const m = await land(edited, how);
+            const report = await checkLanded(m);
+            expect(cond(report, 4)).toMatchObject({
+              ok: false,
+              code: "bindings-after-merge",
+            });
+            expect(cond(report, 4).message).toContain(
+              `${NOT_REPLAY}: ${STAYS_GREEN_REFUSES} (the kind of its row on the default branch before the pull request)`,
+            );
+          },
+        );
+
+        it.each(shapes)(
+          "%s: the default branch before the pull request has the loose kind, the plan at the head is strict: not approved",
+          async (how) => {
+            const first = await land(await bound(), "squash");
+            await first.repo.checkout("main");
+            fs.writeFileSync(
+              path.join(first.spec, "testplan.yaml"),
+              PLAN_TP2_LOOSE,
+            );
+            await commitSpec(first.repo, "the default branch loosens TP-2");
+            await first.repo.checkout("later", await first.repo.head());
+            fs.writeFileSync(path.join(first.spec, "testplan.yaml"), BIND_PLAN);
+            const strict = await withHeadEdit(
+              { ...first, head: first.landed },
+              {},
+              "the pull request restores the plan",
+            );
+            const edited = await handBind(strict, "TP-2", "new");
+            await first.repo.sh("branch", "-f", "pr", edited.head);
+            const m = await land(edited, how);
+            const report = await checkLanded(m);
+            expect(cond(report, 4)).toMatchObject({
+              ok: false,
+              code: "bindings-after-merge",
+            });
+            expect(cond(report, 4).message).toContain(
+              `${NOT_REPLAY}: ${STAYS_GREEN_REFUSES} (the kind of its row at the head commit)`,
+            );
+          },
+        );
+      });
     });
 
     describe("bindings.yaml that is a link or not UTF-8", () => {

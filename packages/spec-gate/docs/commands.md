@@ -192,7 +192,9 @@ temporary file renamed into place, and prints the derivation; a
 `triage.json` or a `<spec-dir>` that is a symlink, or a file or directory that
 cannot be written, is refused with a named error. It exits 0 when written, 1
 when `triage.json` is not valid and 2 on a file that cannot be read or
-written and on a usage error, as `lint` does. The rule and the exit codes are
+written and on a usage error: the same 0/1/2 scheme as `lint`, except that a
+file that cannot be read exits 2 here, where `lint` reports it as a finding
+with exit 1. The rule and the exit codes are
 documented in [triage.md](triage.md).
 
 ## lint and lint-ack
@@ -427,7 +429,8 @@ normative layer of a spec directory, reading the commands from a git work
 tree whose git directory is the one a checkout has (a pull request cannot
 commit one of its own). It exits 0 with the digest, 1 when an input's content
 is invalid and 2 on an input that cannot be read, a git failure and a usage
-error, as `lint` does; nothing is printed to stdout on an error. What goes in,
+error: the same 0/1/2 scheme as `lint`, except that an input file that cannot
+be read exits 2 here, where `lint` reports it as a finding with exit 1; nothing is printed to stdout on an error. What goes in,
 what stays out, the canonical form and the errors are described in
 [digest.md](digest.md). The code lives in `src/canonical/`.
 

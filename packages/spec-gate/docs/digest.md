@@ -155,8 +155,11 @@ rows has a digest even if the file is missing or broken at `commands_ref`.
 ## Errors
 
 Any error means no digest: nothing is written to stdout and a report goes to
-stderr. The exit codes are those of `lint`: 0 with a digest, 1 for a completed
-run whose inputs have invalid content, 2 for everything else.
+stderr. The exit codes follow the same 0/1/2 scheme as `lint`: 0 with a digest,
+1 for a completed run whose inputs have invalid content, 2 for everything
+else. One difference: an input file that cannot be read (missing, not a
+regular file, too large, not UTF-8, unreadable) exits 2 here, where `lint`
+reports it as a finding with exit 1.
 
 - Exit 1: `spec-invalid`, `testplan-invalid`, `commands-file-invalid` and
   `command-ref-unknown`. The input was read and its content is wrong: a format

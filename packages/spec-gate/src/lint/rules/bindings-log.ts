@@ -7,10 +7,14 @@
  * existed there, and replaying the bind entries over that file must give the
  * `bindings.yaml` of the spec directory, compared as parsed bindings; at
  * the propose commit the spec was a draft without a log, and every bind
- * entry keeps to the rule of its row's kind, the kinds being those of
- * `testplan.yaml` read from git at the anchor (the propose commit, or the
- * diff base when the merged log is the anchor), never the work tree's: a
- * kind changed after propose moves nothing this rule judges. The spec
+ * entry keeps to the rule of its row's kind at the anchor AND at the head:
+ * it is judged against `testplan.yaml` read from git at the anchor (the
+ * propose commit, or the diff base when the merged log is the anchor) and
+ * against the one at the head, and is allowed only if both kinds allow it. The
+ * anchor is a commit the author names and the head plan is one the author
+ * can change, so neither alone decides: a kind loosened after propose, or a
+ * propose entry that names an earlier draft with a looser kind, hides
+ * nothing. A TP ID that only one of the two plans has is judged by that one. The spec
  * directory must be `<root>/<name>`, one level below the spec root (`specs`,
  * or the `specs_root` of the config at the reference commit): with that, the
  * diff base is searched there by the spec's id, not only its path. Every log
@@ -420,7 +424,7 @@ export function proposeCommitShape(
  * code (`propose-testplan-missing`, `anchor-testplan-invalid`) and `where`
  * in the message.
  */
-function kindsAt(
+export function kindsAt(
   repo: string,
   commit: string,
   specPath: string,
@@ -559,15 +563,31 @@ function checkReplay(
   ];
 }
 
+/** The kind of every TP ID of one test plan, and where the plan was read. */
+export interface KindSource {
+  kinds: ReadonlyMap<string, TestPlanKind>;
+  /** Names the plan in a finding: "at the propose commit", "at the head". */
+  where: string;
+}
+
+/** The kinds of the rows of a parsed test plan. */
+export function kindMapOf(
+  rows: readonly { id: string; kind: TestPlanKind }[],
+): ReadonlyMap<string, TestPlanKind> {
+  return new Map(rows.map((row) => [row.id, row.kind] as const));
+}
+
 /**
  * The bind entries `binds` over the anchor `anchor`: each names a TP ID the
  * running set had (`atAnchor` names the anchor in the message) and keeps to
- * its row's kind, `kinds` being the kind of every TP ID of the test plan.
+ * the rule of its row's kind in every plan of `sources`: the entry is allowed
+ * only if all of them allow it. A TP ID a plan does not have is judged by the
+ * plans that have it. The first plan that refuses an entry names the problem.
  */
 export function bindEntryProblems(
   anchor: Bindings,
   binds: readonly BindEntry[],
-  kinds: ReadonlyMap<string, TestPlanKind>,
+  sources: readonly KindSource[],
   atAnchor: string,
 ): RuleFinding[] {
   const found: RuleFinding[] = [];
@@ -586,19 +606,22 @@ export function bindEntryProblems(
       );
       continue;
     }
-    const kind = kinds.get(entry.tp);
-    const problem =
-      kind === undefined
-        ? null
-        : bindStatusProblem(kind, previous, entry.binding.status);
-    if (problem !== null) {
-      found.push(
-        at(
-          "bind-kind",
-          `the bind entry for ${entry.tp} sets status ${entry.binding.status} after ${previous}: ${problem}`,
-          entry.seq,
-        ),
-      );
+    for (const source of sources) {
+      const kind = source.kinds.get(entry.tp);
+      const problem =
+        kind === undefined
+          ? null
+          : bindStatusProblem(kind, previous, entry.binding.status);
+      if (problem !== null) {
+        found.push(
+          at(
+            "bind-kind",
+            `the bind entry for ${entry.tp} sets status ${entry.binding.status} after ${previous}: ${problem} (the kind of its row ${source.where})`,
+            entry.seq,
+          ),
+        );
+        break;
+      }
     }
     statuses.set(entry.tp, entry.binding.status);
   }
@@ -608,7 +631,8 @@ export function bindEntryProblems(
 
 /**
  * The bind entries `binds` over the anchor `anchor`: each names a TP ID the
- * anchor had and keeps to its row's kind (`kinds`, read at the anchor), and
+ * anchor had and keeps to its row's kind (`kinds`, read at the anchor, and the
+ * kind at the head, `ctx.inputs.testplan`), and
  * their replay over the anchor equals `bindings.yaml` of the spec directory.
  * `atAnchor` and `fromAnchor` name the anchor in the messages.
  */
@@ -620,7 +644,14 @@ function checkBinds(
   atAnchor: string,
   fromAnchor: string,
 ): RuleFinding[] {
-  const found = bindEntryProblems(anchor, binds, kinds, atAnchor);
+  const sources: KindSource[] = [{ kinds, where: atAnchor }];
+  if (ctx.inputs.testplan.state === "ok") {
+    sources.push({
+      kinds: kindMapOf(ctx.inputs.testplan.value),
+      where: "at the head",
+    });
+  }
+  const found = bindEntryProblems(anchor, binds, sources, atAnchor);
   const replay = replayBindings(anchor, binds);
   const head =
     ctx.inputs.bindings.state === "ok" ? ctx.inputs.bindings.value : null;
@@ -669,7 +700,7 @@ export const BINDINGS_LOG_RULES: readonly RuleDef[] = [
     ackable: false,
     needsGit: true,
     summary:
-      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind, the kinds read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor); the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git.",
+      "At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind at the anchor and at the head, so that it is allowed only if both kinds allow it: the anchor kinds are read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor), the head kinds from testplan.yaml of the spec directory; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git.",
     needs: ["spec"],
     uses: ["bindings", "testplan"],
     check: checkBindingsLog,

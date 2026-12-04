@@ -149,8 +149,9 @@ refusal. The two state verbs follow the same convention:
 | `propose` | `status: proposed` and `bindings.log` written | the final lint has an error finding (its report on stdout, nothing written) | usage error, any refusal (nothing written, except when the second write fails after the first: then `spec.md` is already proposed, see below), unexpected exception |
 | `bind` | entry appended and `bindings.yaml` written | never | usage error, any refusal (nothing written, except when the second write fails after the first: then `bindings.log` already holds the entry, see below), unexpected exception |
 
-A refusal is one line on stderr and nothing on stdout. `digest`, `triage` and
-`intake file` keep their own exit codes.
+A refusal is one line on stderr and nothing on stdout. `intake file` keeps its
+own exit codes; `digest` and `triage` use 0/1/2 as described in
+[digest.md](digest.md) and [triage.md](triage.md).
 
 ## Propose and bind
 
@@ -589,7 +590,7 @@ that they exist; the rules that need git are covered as described under
 | `spec-changes-config` | error | light, full | no | no | No path under .spec-gate/ (the first path component compared without regard to case, after Unicode normalisation) differs between the measuring base (the one merge base of HEAD and the --default-ref commit) and HEAD, renames not detected; changes made only on the default branch do not count. |
 | `static-command-unknown` | error | light, full | no | no | Every static test-plan row's check_command_ref names a command of .spec-gate/commands.yaml at commands_ref; a missing or invalid command set there is an error, and the set is not read at a commands_ref that failed its ancestry check. |
 | `selector-command-trap` | error | light, full | no | no | A command of .spec-gate/commands.yaml at commands_ref passes {selector} as the value of a test-name option (-t, --testNamePattern) while the discovery command is a list form whose lines are not name patterns: vitest list (any flags), jest --listTests. A selector taken from such a line matches no test and the runner records a pass with every test skipped. A known-trap list, not a proof: a pair not in the list gets no finding. |
-| `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind, the kinds read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor); the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git. |
+| `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind at the anchor and at the head, so that it is allowed only if both kinds allow it: the anchor kinds are read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor), the head kinds from testplan.yaml of the spec directory; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git. |
 | `stale-evidence` | warning | full | no | yes | A baseline envelope is stale: its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale. Acknowledge with the row ID; an unreadable command set is acknowledged with ID commands. |
 | `unproven` | warning | full | no | yes | A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID. |
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run (closure --github-repo). Acknowledge with the row ID. |
@@ -814,11 +815,19 @@ at `draft` (so the final lint `propose` runs can pass) and one error with code
 - a bind entry for a TP ID that `bindings.yaml` did not have at the propose
   commit (`bind-unknown-id`, at the entry's line), and one whose status breaks
   the rule of its row's kind given the status before it, the rule `bind`
-  applies (`bind-kind`, at the entry's line). The kinds come from
-  `testplan.yaml` read from git at the propose commit, never from the work
-  tree, so a kind changed after `proposed` cannot loosen or tighten what a
-  bind entry may do; when the merged log is the anchor (see below) they come
-  from the diff base instead. A plan missing there or not parsing is
+  applies (`bind-kind`, at the entry's line). An entry must keep to the kind
+  of its row at the anchor and at the head: it is allowed only if both kinds
+  allow it. The anchor kinds come from `testplan.yaml` read from git at the
+  propose commit, or from the diff base when the merged log is the anchor
+  (see below); the head kinds come from `testplan.yaml` of the spec directory.
+  The anchor is a commit the author names in the propose entry and the plan at
+  the head is one the author can change, so neither decides alone: a kind
+  loosened after `proposed`, or a propose entry that names an earlier draft
+  with a looser kind, hides nothing, and a kind tightened after `proposed`
+  refuses an entry that the anchor kind allowed. A TP ID that only one of the
+  two plans has is judged by that plan, and a head plan that is missing or does
+  not parse leaves the anchor kinds to judge (the input rules report it). A
+  plan missing at the anchor or not parsing there is
   `propose-testplan-missing` or `propose-testplan-invalid` (at line 1), or
   `anchor-testplan-missing` or `anchor-testplan-invalid` for the diff base,
   and the bind entries are not checked then;

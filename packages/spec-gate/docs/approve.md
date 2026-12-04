@@ -603,10 +603,15 @@ moves on.
   ID that log binds; a head with no such merged state has no anchor. Then
   `bindings.yaml` and `testplan.yaml` at the head commit must be regular
   UTF-8 files that parse; every bind entry after the anchor must name a TP
-  ID the running set has and keep to the kind the test plan at the head
-  gives its row (for a row of a red-first kind, never from `existing` back
-  to `new`); and the replay of those bind entries over `bindings.yaml` at the
-  anchor must equal `bindings.yaml` at the head commit as parsed bindings,
+  ID the running set has and keep to the kind of its row at the anchor and at
+  the head (for a row of a red-first kind, never from `existing` back to
+  `new`): an entry is allowed only if both kinds allow it, the anchor kinds
+  being those of `testplan.yaml` at the propose commit, or at the commit the
+  pull request branched from when the merged state is the anchor, and the head
+  kinds those of `testplan.yaml` at the head commit, so neither a propose entry
+  that names an earlier draft nor a kind changed after propose decides alone
+  (after a squash merge too); and the replay of those bind entries over
+  `bindings.yaml` at the anchor must equal `bindings.yaml` at the head commit as parsed bindings,
   over every TP ID (a missing, an extra and a changed one all differ). Each
   failure has its own reason. The checks of the commit, of the merged
   anchor and of the bind entries are the functions the `bindings-log` rule
