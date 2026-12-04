@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-04
+
 ### Fixed
 
 - The README said "Four templates" and listed four; v1 ships seven (`tool-error`, `output-overflow`, `workflow-friction`, `tool-missing-capability`, `auth-expiry`, `schema-drift`, `doc-gap`). The README now names all seven, notes `workflow-friction` as the fallback when no category matches, and links to the `docs/commands.md` template table.
