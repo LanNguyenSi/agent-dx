@@ -20,6 +20,28 @@ export const DIGEST_ERROR_CODES = [
 
 export type DigestErrorCode = (typeof DIGEST_ERROR_CODES)[number];
 
+/**
+ * The codes of a digest that could not be computed because an input was read
+ * and its content is not valid: a format error of `spec.md`, `testplan.yaml`
+ * or the commands file, or a test-plan row naming a command the commands file
+ * lacks. They are the digest's results with errors and exit 1, like a lint
+ * with findings. Every other code is a failure to read an input or to use
+ * git (a missing, unreadable or oversized file, a spec directory or
+ * repository that is not one, a commit or commands file that is not there)
+ * and exits 2.
+ */
+export const DIGEST_CONTENT_ERROR_CODES: readonly DigestErrorCode[] = [
+  "spec-invalid",
+  "testplan-invalid",
+  "commands-file-invalid",
+  "command-ref-unknown",
+];
+
+/** The exit code of `spec-gate digest` for `err`: 1 for a content error, 2 otherwise. */
+export function digestExitCode(err: DigestError): 1 | 2 {
+  return DIGEST_CONTENT_ERROR_CODES.includes(err.code) ? 1 : 2;
+}
+
 /** A digest could not be computed. No digest exists for the input. */
 export class DigestError extends Error {
   readonly code: DigestErrorCode;

@@ -1,8 +1,9 @@
 /**
  * `spec-gate bind`: the one way a binding changes after `proposed`.
  *
- * It refuses, writing nothing, unless the frontmatter status is `proposed`,
- * the TP ID is a row of `testplan.yaml` and a key of `bindings.yaml` (bind
+ * It refuses, writing nothing, unless the spec directory is `<root>/<name>`
+ * (the layout of `answer`, the root read from the work tree for the place
+ * only), the frontmatter status is `proposed`, the TP ID is a row of `testplan.yaml` and a key of `bindings.yaml` (bind
  * neither adds nor renames an ID), `bindings.log` parses, the new binding
  * passes the bindings parser, and its status suits the row's kind (see
  * `bindStatusProblem`). Then it appends one bind entry, holding the full new
@@ -41,6 +42,7 @@ import {
 } from "../formats/index.js";
 import { readSpecFile } from "../lint/files.js";
 import { BINDINGS_FILE, SPEC_FILE, TESTPLAN_FILE } from "../lint/load.js";
+import { specsRootInWorkTree } from "../lint/work-tree-root.js";
 import { replaceFile } from "./write.js";
 
 export interface BindRequest {
@@ -79,6 +81,43 @@ export function bindStatusProblem(
     return `kind ${kind} moves from new to existing, never back`;
   }
   return null;
+}
+
+/**
+ * Whether `dir` is laid out as `<root>/<name>`: inside a work tree the real
+ * path from the git toplevel is exactly the segments of `root` and one name,
+ * outside a work tree the last segments decide. The same comparison as the
+ * one `answer` makes; the root is the work tree's settings for the place
+ * only, never a trust decision.
+ */
+function isSpecLayout(
+  dir: string,
+  root: string,
+  top: string | undefined,
+): boolean {
+  const want = root.split("/");
+  if (top === undefined) {
+    const parts = dir.split(path.sep).filter((p) => p !== "");
+    const tail = parts.slice(parts.length - want.length - 1);
+    return (
+      parts.length > want.length &&
+      want.every((segment, i) => tail[i] === segment)
+    );
+  }
+  let real = dir;
+  try {
+    real = fs.realpathSync.native(dir);
+  } catch {
+    // the directory was a directory a moment ago; compare the path as given
+  }
+  const parts = path
+    .relative(top, real)
+    .split(path.sep)
+    .filter((p) => p !== "");
+  return (
+    parts.length === want.length + 1 &&
+    want.every((segment, i) => parts[i] === segment)
+  );
 }
 
 /** The text of a `bindings.yaml` holding `bindings` in their key order. */
@@ -132,6 +171,11 @@ export function bindSpecDir(
     return refuse(`${specDir} is a symlink, refusing to write into it`);
   }
   if (!dirStat.isDirectory()) return refuse(`${specDir} is not a directory`);
+  const rooted = specsRootInWorkTree(dir);
+  if (!rooted.ok) return refuse(rooted.message);
+  if (!isSpecLayout(dir, rooted.root, rooted.top)) {
+    return refuse(`${specDir} must be a spec directory ${rooted.root}/<name>`);
+  }
 
   const spec = readParsed(dir, SPEC_FILE, parseSpec);
   if (!spec.ok) return refuse(spec.message);

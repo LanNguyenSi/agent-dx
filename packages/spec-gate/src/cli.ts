@@ -12,6 +12,7 @@ import {
   DigestError,
   computeSpecDigest,
   describeDigestError,
+  digestExitCode,
 } from "./canonical/index.js";
 import { IntakeError } from "./intake/index.js";
 import { runInitCommand } from "./init/verb.js";
@@ -31,7 +32,7 @@ import {
   type AnswerRequest,
 } from "./state/index.js";
 import { readGateVersion, reportLine } from "./gate-version.js";
-import { runTriage } from "./triage/index.js";
+import { runTriage, triageExitCode } from "./triage/index.js";
 import {
   ExportError,
   checkSlicerReturn,
@@ -254,11 +255,17 @@ intake
     },
   );
 
+// `digest` and `triage` follow the exit codes of `lint`: 0 for a clean run, 1
+// for a run that completed with errors in the content of its input, 2 for a
+// usage error, an input that cannot be read and a git failure. exitOverride
+// makes commander throw instead of calling process.exit(1); the outer catch
+// below maps a usage error to 2.
 program
   .command("digest")
   .description(
     "print the digest of the normative layer of a spec directory " +
-      "(sha256:<hex>); prints nothing and exits non-zero on any error",
+      "(sha256:<hex>); prints nothing on any error and exits 1 when an input's content is invalid, " +
+      "2 when an input cannot be read, git fails or the usage is wrong",
   )
   .argument("<spec-dir>", "directory with spec.md and testplan.yaml")
   .option(
@@ -267,6 +274,9 @@ program
       "(default: the git top level of <spec-dir>); its git directory must be <top level>/.git " +
       "or lie outside the work tree",
   )
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
   .action((specDir: string, options: { repo?: string }) => {
     try {
       const digest = computeSpecDigest(specDir, options);
@@ -274,16 +284,20 @@ program
     } catch (err) {
       if (!(err instanceof DigestError)) throw err;
       process.stderr.write(describeDigestError(err));
-      process.exitCode = 1;
+      process.exitCode = digestExitCode(err);
     }
   });
 
 program
   .command("triage")
   .description(
-    "Derive the triage class from <spec-dir>/triage.json and write it back.",
+    "Derive the triage class from <spec-dir>/triage.json and write it back; " +
+      "exits 0 when written, 1 when triage.json is not valid, 2 on an unreadable or unwritable file or a usage error.",
   )
   .argument("<spec-dir>", "directory that holds triage.json")
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
   .action((specDir: string) => {
     const result = runTriage(specDir);
     if (result.ok) {
@@ -297,7 +311,7 @@ program
         `  ${error.code} at ${error.path}: ${error.message}${at}\n`,
       );
     }
-    process.exitCode = 1;
+    process.exitCode = triageExitCode(result);
   });
 
 // `lint` and `lint-ack` exit 0 or 1 only for a result (a clean report or one
@@ -1148,8 +1162,8 @@ program
 try {
   await program.parseAsync();
 } catch (err) {
-  // Only `intake file`, `intake github`, `lint`, `lint-ack`, `propose`, `bind`, `repo-check`,
-  // `export`, `questions`, `answer`, `status`, `approve-check`, `closure` and
+  // Only `intake file`, `intake github`, `digest`, `triage`, `lint`, `lint-ack`, `propose`, `bind`,
+  // `repo-check`, `export`, `questions`, `answer`, `status`, `approve-check`, `closure` and
   // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.

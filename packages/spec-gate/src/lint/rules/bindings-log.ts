@@ -7,9 +7,12 @@
  * existed there, and replaying the bind entries over that file must give the
  * `bindings.yaml` of the spec directory, compared as parsed bindings; at
  * the propose commit the spec was a draft without a log, and every bind
- * entry keeps to the rule of its row's kind. The spec directory must be
- * `<root>/<name>`, one level below the spec root (`specs`, or the
- * `specs_root` of the config at the reference commit): with that, the
+ * entry keeps to the rule of its row's kind, the kinds being those of
+ * `testplan.yaml` read from git at the anchor (the propose commit, or the
+ * diff base when the merged log is the anchor), never the work tree's: a
+ * kind changed after propose moves nothing this rule judges. The spec
+ * directory must be `<root>/<name>`, one level below the spec root (`specs`,
+ * or the `specs_root` of the config at the reference commit): with that, the
  * diff base is searched there by the spec's id, not only its path. Every log
  * merged there for this spec must be extended by the log at HEAD (an entry
  * that was merged is never rewritten, even with a recomputed chain, nor
@@ -35,6 +38,7 @@ import {
   parseBindings,
   parseBindingsLog,
   parseSpec,
+  parseTestPlan,
   replayBindings,
   sha256Tag,
   type BindEntry,
@@ -62,6 +66,7 @@ import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
 const LOG = BINDINGS_LOG_FILE;
 const BINDINGS = "bindings.yaml";
 const SPEC = "spec.md";
+const TESTPLAN = "testplan.yaml";
 
 function at(code: string, message: string, line?: number): RuleFinding {
   return {
@@ -409,6 +414,51 @@ export function proposeCommitShape(
   return found;
 }
 
+/**
+ * The kind of every TP ID of `testplan.yaml` as `commit` holds it, or the
+ * finding that says why it cannot be known. `which` names the anchor in the
+ * code (`propose-testplan-missing`, `anchor-testplan-invalid`) and `where`
+ * in the message.
+ */
+function kindsAt(
+  repo: string,
+  commit: string,
+  specPath: string,
+  which: "propose" | "anchor",
+  where: string,
+):
+  | { ok: true; kinds: ReadonlyMap<string, TestPlanKind> }
+  | { ok: false; finding: RuleFinding } {
+  const line = which === "propose" ? 1 : undefined;
+  const bytes = readBlobBytes(repo, commit, repoPathOf(specPath, TESTPLAN));
+  if (bytes === null) {
+    return {
+      ok: false,
+      finding: at(
+        `${which}-testplan-missing`,
+        `${TESTPLAN} does not exist in the spec directory ${where}, so the kinds of the bind entries are not known`,
+        line,
+      ),
+    };
+  }
+  const text = decodeUtf8(bytes);
+  const parsed = text === null ? null : parseTestPlan(text);
+  if (parsed === null || !parsed.ok) {
+    return {
+      ok: false,
+      finding: at(
+        `${which}-testplan-invalid`,
+        `${TESTPLAN} ${where} does not parse, so the kinds of the bind entries are not known`,
+        line,
+      ),
+    };
+  }
+  return {
+    ok: true,
+    kinds: new Map(parsed.value.map((row) => [row.id, row.kind] as const)),
+  };
+}
+
 function checkReplay(
   ctx: RuleContext,
   git: GitInputs,
@@ -431,10 +481,19 @@ function checkReplay(
         },
       ];
     }
+    const kinds = kindsAt(
+      git.repo,
+      git.diffBase,
+      specPath,
+      "anchor",
+      "at the diff base",
+    );
+    if (!kinds.ok) return [kinds.finding];
     return checkBinds(
       ctx,
       anchor.bindings,
       anchor.binds,
+      kinds.kinds,
       "at the diff base",
       "from the diff base",
     );
@@ -478,12 +537,22 @@ function checkReplay(
     ];
   }
 
+  const kinds = kindsAt(
+    git.repo,
+    commit,
+    specPath,
+    "propose",
+    "at the propose commit",
+  );
+  if (!kinds.ok) return [...found, kinds.finding];
+
   return [
     ...found,
     ...checkBinds(
       ctx,
       proposed.value,
       log.binds,
+      kinds.kinds,
       "at the propose commit",
       "from the propose commit",
     ),
@@ -539,27 +608,19 @@ export function bindEntryProblems(
 
 /**
  * The bind entries `binds` over the anchor `anchor`: each names a TP ID the
- * anchor had and keeps to its row's kind, and their replay over the anchor
- * equals `bindings.yaml` of the spec directory. `atAnchor` and `fromAnchor`
- * name the anchor in the messages.
+ * anchor had and keeps to its row's kind (`kinds`, read at the anchor), and
+ * their replay over the anchor equals `bindings.yaml` of the spec directory.
+ * `atAnchor` and `fromAnchor` name the anchor in the messages.
  */
 function checkBinds(
   ctx: RuleContext,
   anchor: Bindings,
   binds: readonly BindEntry[],
+  kinds: ReadonlyMap<string, TestPlanKind>,
   atAnchor: string,
   fromAnchor: string,
 ): RuleFinding[] {
-  const found = bindEntryProblems(
-    anchor,
-    binds,
-    new Map(
-      (ctx.inputs.testplan.state === "ok" ? ctx.inputs.testplan.value : []).map(
-        (row) => [row.id, row.kind] as const,
-      ),
-    ),
-    atAnchor,
-  );
+  const found = bindEntryProblems(anchor, binds, kinds, atAnchor);
   const replay = replayBindings(anchor, binds);
   const head =
     ctx.inputs.bindings.state === "ok" ? ctx.inputs.bindings.value : null;

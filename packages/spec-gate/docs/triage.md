@@ -96,3 +96,15 @@ of the original (setuid, setgid and sticky are dropped), and renames it over
 refused before anything is read. On
 any failure the original stays unchanged, and the temporary file is removed
 only if this run created it.
+
+## Exit codes
+
+The exit codes are those of `lint`. The verb exits 0 when it wrote the class
+and printed the report. It exits 1 when `triage.json` was read and is not a
+valid `triage.json` (not JSON, or a field the format rejects): the parser's
+errors go to stderr, one line each, and the file is unchanged. It exits 2 when
+the run could not read or write the file (a missing `triage.json`, a file that
+cannot be read, a symlinked `triage.json` or `<spec-dir>`, a write that is
+refused) and on a usage error (a missing argument, an unknown option): one
+line goes to stderr and the file is unchanged. A script that tested for exit 1
+alone now sees 2 in the second group.

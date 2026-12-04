@@ -495,7 +495,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     expect(control.code).toBe(0);
 
     const found = await cli(["digest", evil], scratch);
-    expect(found.code).toBe(1);
+    expect(found.code).toBe(2);
     expect(found.stdout).toBe("");
     // git's own bare-repository rule refuses the layout first
     expect(found.stderr).toContain("[repo-not-found]");
@@ -507,7 +507,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     expect(real.stdout.trim()).toBe(expected.base);
     // without --repo the same layout is found first and refused
     const viaDefault = await cli(["digest", spec], scratch);
-    expect(viaDefault.code).toBe(1);
+    expect(viaDefault.code).toBe(2);
     expect(viaDefault.stdout).toBe("");
   });
 
@@ -610,7 +610,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       expect(found.stderr).toContain("[repo-invalid]");
       expect(found.stderr).toContain(layout.why);
       expect(found.stdout).toBe("");
-      expect(found.code).toBe(1);
+      expect(found.code).toBe(2);
       // git was reached, and no call carried the dropped setting
       const calls = shimCalls(shim.log);
       expect(calls.some((c) => c.includes("--absolute-git-dir"))).toBe(true);
@@ -626,7 +626,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     fs.writeFileSync(path.join(repo, ".git"), "gitdir: gitstore\n");
     for (const args of [[spec], [spec, "--repo", repo]]) {
       const run = await cli(["digest", ...args], scratch);
-      expect(run.code, args.join(" ")).toBe(1);
+      expect(run.code, args.join(" ")).toBe(2);
       expect(run.stdout, args.join(" ")).toBe("");
       expect(run.stderr, args.join(" ")).toContain("[repo-invalid]");
       expect(run.stderr, args.join(" ")).toContain(
@@ -657,7 +657,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     expect(await git(repo, ["rev-parse", "HEAD"])).toBe(baseRef);
     for (const args of [[spec], [spec, "--repo", repo]]) {
       const run = await cli(["digest", ...args], scratch);
-      expect(run.code, args.join(" ")).toBe(1);
+      expect(run.code, args.join(" ")).toBe(2);
       expect(run.stdout, args.join(" ")).toBe("");
       expect(run.stderr, args.join(" ")).toContain("[repo-invalid]");
       expect(run.stderr, args.join(" ")).toContain(
@@ -699,7 +699,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     }
     // the bare repository itself is still not a work tree
     const viaBare = await cli(["digest", inWork, "--repo", bare], scratch);
-    expect(viaBare.code).toBe(1);
+    expect(viaBare.code).toBe(2);
     expect(viaBare.stderr).toContain("[repo-invalid]");
     expect(spec).toBeTruthy();
   });
@@ -722,7 +722,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     const dir = path.join(wt, fs.readdirSync(wt)[0]!);
     fs.writeFileSync(path.join(dir, "commondir"), `${inner}\n`);
     const bad = await cli(["digest", inLinked, "--repo", linked], scratch);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.stdout).toBe("");
     expect(bad.stderr).toContain(
       "its common git directory lies inside the work tree",
@@ -862,7 +862,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       [cliPath, "digest", evil, "--repo", repo],
       { cwd: scratch, env: { ...process.env, PATH: lazy.path } },
     );
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     // Both outcomes below must come from the read that would start the
     // transport: the digest reached the `cat-file` of the missing object.
     expect(
@@ -927,7 +927,7 @@ describe("a git stopped by a signal", SUITE, () => {
         [cliPath, "digest", spec, "--repo", repo],
         { cwd: scratch, env: { ...process.env, PATH: killingGit(needle) } },
       );
-      expect(run.code, needle).toBe(1);
+      expect(run.code, needle).toBe(2);
       expect(run.stdout, needle).toBe("");
       expect(run.stderr, needle).toContain("[git-failed]");
       expect(run.stderr, needle).not.toContain("[commands-ref-unresolvable]");

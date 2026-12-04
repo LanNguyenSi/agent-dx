@@ -49,6 +49,18 @@ export type TriageRunResult =
       errors?: FormatError[];
     };
 
+/**
+ * The exit code of `spec-gate triage` for a failed run: 1 when the file was
+ * read and its content is not a valid `triage.json` (the run's result with
+ * errors, like a lint with findings), 2 when it could not be read or
+ * written (a missing or unreadable file, a link, a refused write).
+ */
+export function triageExitCode(
+  result: Extract<TriageRunResult, { ok: false }>,
+): 1 | 2 {
+  return result.kind === "parse-error" ? 1 : 2;
+}
+
 /** The file the verb reads and writes. */
 export function triageFilePath(specDir: string): string {
   return path.join(specDir, "triage.json");
