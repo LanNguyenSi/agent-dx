@@ -532,17 +532,22 @@ describe("init", () => {
       const dir = makeTmpDir();
       const outside = makeTmpDir();
       const claudeDir = path.join(dir, ".claude");
-      const skillDir = path.join(claudeDir, "skills", "agent-primitives");
+      const skillsDir = path.join(claudeDir, "skills");
+      // ".claude" is there before init looks: a level init does not
+      // create itself is not judged while the levels below it are made,
+      // only by the recheck of the finished path.
+      fs.mkdirSync(claudeDir);
 
       const realMkdirSync = fs.mkdirSync;
       const spy = vi.spyOn(fs, "mkdirSync").mockImplementation(((
         p: fs.PathLike,
         opts?: unknown,
       ) => {
-        if (p === skillDir) {
+        if (p === skillsDir) {
           // Simulate a race: something else replaced ".claude" with a
           // symlink to an outside directory right before this
-          // process's own mkdir -p ran.
+          // process's own mkdir of the first missing level ran.
+          fs.rmdirSync(claudeDir);
           fs.symlinkSync(outside, claudeDir);
         }
         return (realMkdirSync as (p: fs.PathLike, opts?: unknown) => unknown)(
@@ -558,9 +563,12 @@ describe("init", () => {
       } finally {
         spy.mockRestore();
       }
-      // The race's mkdir -p unavoidably creates the empty directory shell
-      // under `outside` before the post-mkdir recheck can run; what the
-      // recheck must still prevent is the file itself landing there.
+      // The race's mkdir calls unavoidably create the empty directory
+      // shell under `outside` before the post-mkdir recheck can run; what
+      // the recheck must still prevent is the file itself landing there.
+      expect(
+        fs.existsSync(path.join(outside, "skills", "agent-primitives")),
+      ).toBe(true);
       expect(
         fs.existsSync(
           path.join(outside, "skills", "agent-primitives", "SKILL.md"),

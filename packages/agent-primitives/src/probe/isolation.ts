@@ -682,14 +682,21 @@ export function countNumstatFiles(numstatZOutput: string): number {
 
 export interface WorktreeSyncSuccess {
   ok: true;
-  /** The copy as `--log-dir` as given spells it. What git registered,
-   * what the envelope reports and what the cleanup is handed; never a
-   * path this run writes a mutant through or runs a command in. */
+  /** The copy as `--log-dir` as given spells it: what the envelope
+   * reports, and nothing else. Never a path this run creates, writes,
+   * restores or removes anything through. */
   worktreePath: string;
-  /** The copy's root as placed physically, once, after the git steps
-   * that create the copy (`git worktree add` among them). `mappedCwd`, `mutatedCopyPaths` and a
-   * `patch` mutant's apply root are spelled from it. */
+  /** The copy's root as placed physically, once, BEFORE `git worktree
+   * add` ran: the path git was handed, and the one the cleanup is
+   * handed. `mappedCwd`, `mutatedCopyPaths` and a `patch` mutant's
+   * apply root are spelled from it. */
   copyRoot: string;
+  /** This run's own scratch directory as placed physically
+   * (`<physical log dir>/wt-<uuid>`): `copyRoot`'s parent. The owner
+   * record, the tracked diff and the sync's logs sit in it, and the
+   * backup of every target this run mutates is taken there, so a
+   * restore never reads through `--log-dir` as given. */
+  runDir: string;
   /** The physical `cwd`, re-based onto `copyRoot` at the relative path
    * the postcondition judged: the offset the PHYSICAL cwd has from the
    * physical repository root, not the offset its spelling has. */
@@ -756,10 +763,19 @@ export interface WorktreeSyncFailure {
   reason: "worktree_sync_failed" | "aborted";
   detail: string;
   logPaths: string[];
-  /** Set once `git worktree add` itself succeeded, so a failure in a
-   * later sync step still leaves the caller able to register (and clean
-   * up) the worktree directory that already exists on disk. */
+  /** Set once `git worktree add` itself succeeded: the copy as
+   * `--log-dir` as given spells it, for the record only. */
   worktreePath?: string;
+  /** Set together with `worktreePath`: the physical path git was asked
+   * to create the copy at, which is what a caller cleans up (the same
+   * path `onWorktreeAttempt` announced before the add). */
+  copyRoot?: string;
+  /** Set only by the check that follows `git worktree add`, when the
+   * copy was NOT created at `copyRoot` (a link stood there, or in a
+   * directory above it, by the time git ran): the physical path git
+   * created and registered the copy at instead. A cleanup of
+   * `copyRoot` does not reach it. */
+  landedAt?: string;
 }
 
 export type BeginWorktreeResult = WorktreeSyncSuccess | WorktreeSyncFailure;
@@ -810,7 +826,10 @@ export interface BeginWorktreeOptions {
    * untracked. */
   track?: TrackGitCall;
   /** Called synchronously with the path `git worktree add` is about to
-   * create, BEFORE it runs. The caller records it, and writes its
+   * create, BEFORE it runs: the physical path (`copyRoot`), never the
+   * spelling through `--log-dir` as given, so the cleanup and the
+   * marker name the copy where it is whatever that spelling leads to
+   * later. The caller records it, and writes its
    * leftover-recovery marker, at this point rather than once the add
    * has succeeded: git registers the worktree (`locked` for the
    * duration of the checkout) before the add returns, so a signal, a
@@ -1091,7 +1110,15 @@ function yieldToEventLoop(): Promise<void> {
  * worktree in use from a leftover), and the sync's own logs -- lives at
  * `<logDir>/wt-<random>/`, a fresh, never-before-seen subdirectory
  * rather than a fixed name
- * directly under `logDir`. A caller commonly passes the SAME `--log-dir`
+ * directly under `logDir`. `logDir` is placed physically ONCE, before
+ * that subdirectory exists, and the subdirectory is created under the
+ * placed path: `git worktree add`, the tracked diff, the owner record
+ * and the sync's logs are all spelled from it, so a symlinked ancestor
+ * of `--log-dir` that is re-pointed from then on moves none of them.
+ * Right after the add, the copy must BE at the path git was handed (no
+ * link at it or above it): otherwise git created and registered the
+ * copy somewhere else, and the sync is refused naming that place
+ * (`landedAt`). A caller commonly passes the SAME `--log-dir`
  * across separate probe invocations (the CLI's own default is one fixed
  * directory unless `--log-dir` is given per run); a fixed diff-file name
  * plus a previous run's leftover content there is exactly how a stale
@@ -1139,7 +1166,10 @@ function yieldToEventLoop(): Promise<void> {
  * The paths judged are the ones handed back (`mappedCwd`,
  * `mutatedCopyPaths`), so the caller writes and runs where the check
  * looked. Last of all, `--log-dir` as given must still lead to the
- * copy's physical root; otherwise the sync fails the same way.
+ * copy's physical root; otherwise the sync fails the same way. Nothing
+ * in the sync went through that spelling, so this last refusal is
+ * about the run's record (the reported path, the logs the baseline and
+ * the mutant runs write next), not about where the copy is.
  *
  * Any non-zero git exit, or a genuine I/O failure while copying, is
  * `worktree_sync_failed` too; the caller (`probe/session.ts`'s
@@ -1160,10 +1190,54 @@ export async function beginWorktree(
 ): Promise<BeginWorktreeResult> {
   const { root, cwd, logDir, links, signal } = opts;
   const track: TrackGitCall = opts.track ?? ((started) => started);
-  const runDir = path.join(logDir, `wt-${randomUUID()}`);
-  ensurePrivateDir(runDir);
-  const worktreePath = path.join(runDir, "wt");
   const logPaths: string[] = [];
+  const runName = `wt-${randomUUID()}`;
+  // The log dir, placed physically and ONCE, before anything of this
+  // run exists in it. Whatever `--log-dir` as given leads to at this
+  // moment IS the log dir of this run: the run directory is created
+  // under the placed path, and git, the tracked diff, the owner record,
+  // the sync's logs, the backups and the cleanup are spelled from it.
+  // A symlinked ancestor of `--log-dir` re-pointed after this line
+  // therefore moves none of them; one re-pointed before it only picks
+  // which directory the fresh run directory is created in, exactly as
+  // a different `--log-dir` would have.
+  ensurePrivateDir(logDir);
+  let logDirReal: string;
+  try {
+    logDirReal = physicalRealpath(path.resolve(logDir));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      reason: "worktree_sync_failed",
+      detail: `placing the log dir ${logDir} failed: ${message}`,
+      logPaths,
+    };
+  }
+  // Created under the placed path, one level, by this process: a
+  // directory of the invoking user's own that did not exist a moment
+  // ago (`ensurePrivateDir` checks the level it creates, and refuses a
+  // link or another user's directory standing there).
+  const runDir = path.join(logDirReal, runName);
+  ensurePrivateDir(runDir);
+  // The copy's own root, spelled from the placed log dir before git is
+  // asked to create it. Everything below that creates the copy, writes
+  // into it, judges a path in it, or hands one on, spells the copy from
+  // THIS path: `git worktree add`, the tracked-diff apply, the
+  // untracked-file copy, the escape check of the recreated untracked
+  // symlinks, the link policy's canonical spelling, every link
+  // destination and its checks, the non-directory-ancestor check, the
+  // postcondition, the mapped cwd, the paths the caller writes its
+  // mutants to and the path it cleans up. One spelling for all of them
+  // means one answer about one tree: a symlinked ancestor of the log
+  // dir is neither one more link in a lookup that is already at the
+  // kernel's limit, nor a second route that could lead somewhere else
+  // than the route the checks took.
+  const wtReal = path.join(runDir, "wt");
+  // The copy as `--log-dir` as given spells it: reported, and asked
+  // about once more as the sync's last step. Nothing is created,
+  // written or removed through it.
+  const worktreePath = path.join(logDir, runName, "wt");
   // Written before anything is registered with git: from the add
   // onward, a probe under another lock directory that finds this
   // worktree in the registry reads this record and leaves the worktree
@@ -1191,10 +1265,10 @@ export async function beginWorktree(
     reason: "aborted",
     detail: `the worktree sync was aborted during ${step}`,
     logPaths,
-    ...(fs.existsSync(worktreePath) ? { worktreePath } : {}),
+    ...(fs.existsSync(wtReal) ? { worktreePath, copyRoot: wtReal } : {}),
   });
 
-  opts.onWorktreeAttempt?.(worktreePath);
+  opts.onWorktreeAttempt?.(wtReal);
   const addResult = await runGit(
     [
       ...GIT_CONTENT_WRITE_CONFIG_ARGS,
@@ -1202,7 +1276,7 @@ export async function beginWorktree(
       "add",
       "--detach",
       "--",
-      worktreePath,
+      wtReal,
       "HEAD",
     ],
     "worktree-add.log",
@@ -1219,6 +1293,41 @@ export async function beginWorktree(
     };
   }
 
+  // The copy must BE where it was placed. `git worktree add` follows a
+  // link standing at the path it is handed (a link to an empty
+  // directory is a destination it accepts) and one standing in a
+  // directory above it, and then creates and registers the copy at
+  // whatever that leads to. The placed path had no link in it when the
+  // log dir was placed and the run directory was created; this asks
+  // again now that git has acted on it, before anything is written
+  // into the copy. A copy that landed elsewhere is not synced, not
+  // mutated and not run in: the sync is refused, naming where git put
+  // it, since the caller's cleanup of the placed path does not reach
+  // it.
+  let landed: string | undefined;
+  try {
+    landed = physicalRealpath(wtReal);
+  } catch {
+    landed = undefined;
+  }
+  if (landed !== wtReal) {
+    return {
+      ok: false,
+      reason: "worktree_sync_failed",
+      detail:
+        landed === undefined
+          ? `the isolation copy is not at ${wtReal}, where git worktree add ` +
+            "was asked to create it"
+          : `git worktree add created the isolation copy at ${landed}, not at ` +
+            `${wtReal}, where it was asked to: a link stood at that path ` +
+            "or in a directory above it",
+      logPaths,
+      worktreePath,
+      copyRoot: wtReal,
+      ...(landed === undefined ? {} : { landedAt: landed }),
+    };
+  }
+
   const diffPath = path.join(runDir, "tracked.diff");
   // `runDir` was just created fresh, above, so this can only fire on a
   // genuine bug (a `randomUUID` collision, or something else writing
@@ -1232,6 +1341,7 @@ export async function beginWorktree(
       detail: `refusing to reuse a pre-existing tracked-diff scratch file at ${diffPath}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
   const diffResult = await runGit(
@@ -1248,6 +1358,7 @@ export async function beginWorktree(
       detail: `git diff HEAD --binary failed; see ${diffResult.logPath}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1266,6 +1377,7 @@ export async function beginWorktree(
       detail: `git diff HEAD --numstat failed; see ${numstatResult.logPath}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
   const syncedTrackedFiles = countNumstatFiles(numstatResult.stdout);
@@ -1278,7 +1390,7 @@ export async function beginWorktree(
     [
       ...GIT_CONTENT_WRITE_CONFIG_ARGS,
       "-C",
-      worktreePath,
+      wtReal,
       "apply",
       "--allow-empty",
       "--",
@@ -1296,6 +1408,7 @@ export async function beginWorktree(
       detail: `git apply --allow-empty failed against the worktree; see ${applyResult.logPath}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1315,6 +1428,7 @@ export async function beginWorktree(
       detail: `git ls-files --others --exclude-standard failed; see ${untrackedResult.logPath}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
   const untrackedRelPaths = untrackedResult.stdout
@@ -1322,43 +1436,15 @@ export async function beginWorktree(
     .filter((p) => p.length > 0);
 
   const syncWarnings: string[] = [];
-  const logDirReal = resolveDeepestExisting(path.resolve(logDir));
   const copiedSymlinks: { dest: string; displayRelPath: string }[] = [];
-  // The copy's own root, placed physically and ONCE: `git worktree add`
-  // has already created `worktreePath` by this point. Everything below
-  // that writes into the copy, judges a path in it, or hands one on,
-  // spells the copy from THIS path and never again from `worktreePath`
-  // (the `--log-dir` as given, which may reach the copy through a
-  // symlink): the untracked-file copy, the escape check of the
-  // recreated untracked symlinks, the link policy's canonical spelling,
-  // every link destination and its checks, the non-directory-ancestor
-  // check, the postcondition, the mapped cwd and the paths the caller
-  // writes its mutants to. One spelling for all of them means one
-  // answer about one tree: a symlinked ancestor of the log dir is
-  // neither one more link in a lookup that is already at the kernel's
-  // limit, nor a second route that could lead somewhere else than the
-  // route the checks took. `worktreePath` itself is only reported and
-  // handed to the cleanup, and the last step below refuses the sync
-  // when it no longer leads here. The steps BEFORE this point (`git
-  // worktree add` and the tracked-diff apply) went through
-  // `worktreePath`: that is how the copy came to be where it is.
-  let wtReal: string;
-  try {
-    // Placed physically, as `resolveDeepestExisting` places every path
-    // this is compared with: the JavaScript `realpath` would spell a
-    // symlinked ancestor whose target walks `..` differently, and every
-    // string comparison below would then miss.
-    wtReal = physicalRealpath(worktreePath);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      reason: "worktree_sync_failed",
-      detail: `resolving the isolation copy's own path failed: ${message}`,
-      logPaths,
-      worktreePath,
-    };
-  }
+  // From here on the copy is written into and judged through `wtReal`,
+  // the path it was placed at before the add and found at right after
+  // it (see both above); `worktreePath`, the spelling through
+  // `--log-dir` as given, is only reported, and the last step below
+  // refuses the sync when it no longer leads here. The scratch space
+  // excluded from the untracked sync just below is the log dir as it
+  // was placed too (`logDirReal`), never where its spelling leads by
+  // now.
   const syncableRelPaths = untrackedRelPaths.filter((relPath) => {
     // The probe's own scratch space (this run's worktree, its
     // tracked-diff file, or a leftover from a previous run sharing this
@@ -1409,6 +1495,7 @@ export async function beginWorktree(
       detail: `copying an untracked file into the worktree failed: ${message}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1455,6 +1542,7 @@ export async function beginWorktree(
         detail: `git rev-parse could not resolve git metadata; see ${metadataResult.logPath}`,
         logPaths,
         worktreePath,
+        copyRoot: wtReal,
       };
     }
     gitMetadataRoots.push(metadataRoot);
@@ -1891,6 +1979,7 @@ export async function beginWorktree(
       detail: `linking a directory into the worktree failed: ${message}`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1941,6 +2030,7 @@ export async function beginWorktree(
         "source tree",
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1958,17 +2048,21 @@ export async function beginWorktree(
         `repository root ${rootReal}, so it has no place in the isolation copy`,
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
   // Asked last, once nothing else is left to do: `worktreePath` is what
-  // the caller reports and later hands to the cleanup, and a symlinked
-  // ancestor of the log dir that was re-pointed while the sync ran
-  // makes it name some other tree. Nothing above wrote into the copy
-  // through that spelling after the root was placed (the sync's own
-  // log files sit beside the copy in the log dir as given, and went
-  // wherever that led); the run is refused all the same, since its
-  // record would name a tree that is not the copy.
+  // the caller reports, and a symlinked ancestor of the log dir that
+  // was re-pointed while the sync ran makes it name some other tree.
+  // Nothing above went through that spelling (the copy, the tracked
+  // diff and the sync's own logs are all spelled from the placed log
+  // dir), and the cleanup is handed `wtReal`; the run is refused all
+  // the same, since its record would name a tree that is not the copy
+  // and the logs it writes next would land beside that other tree. A
+  // link that has appeared in the placed path itself since the check
+  // after the add fails this comparison as well: the walk then ends
+  // somewhere else than `wtReal`.
   let wtNow: string | undefined;
   try {
     wtNow = physicalRealpath(worktreePath);
@@ -1984,6 +2078,7 @@ export async function beginWorktree(
         "an ancestor of the log dir changed while the sync ran",
       logPaths,
       worktreePath,
+      copyRoot: wtReal,
     };
   }
 
@@ -1991,6 +2086,7 @@ export async function beginWorktree(
     ok: true,
     worktreePath,
     copyRoot: wtReal,
+    runDir,
     mappedCwd,
     mutatedCopyPaths,
     linked,

@@ -1128,36 +1128,59 @@ file this run mutates must still resolve inside the copy. A miss is
 `reason: "worktree_sync_failed"`, never a warning and never a verdict,
 since the run's next act is to write there.
 
-The copy's root is placed physically once, after the git steps that
-create the copy (`git worktree add` and the tracked-diff apply among
-them), and that one path is what the untracked-file copy, the escape
-check of the recreated untracked symlinks, every link destination, the
-check for a non-directory ancestor of a destination, the postcondition,
-the mutant write, a `patch` mutant's `git apply` and the mapped cwd are
-spelled from. The mutant is written, and `--pre` and the test command
-run, at the very path the postcondition judged: the copy's physical
-root joined with the offset the physical target, or the physical cwd,
-has from the physical repository root. The spelling of `--file` or of
-the cwd plays no part in it, so one spelled through a symlink that
-leads back into the source tree by absolute path is mutated and run in
-the copy; a cwd spelled through a symlink runs in the copy of the
-directory it resolves to, and a cwd that resolves outside the
+The log dir is placed physically once, when the sync starts: `--log-dir`
+is created when it is missing, and where it leads at that moment is the
+run's log dir, whatever a symlink on the way to it is pointed at later.
+The run directory `wt-<uuid>` is created under that placed path and the
+copy's root is `wt` in it. `git worktree add` is handed that root, and
+right after it returns the copy must be at exactly that path: when a
+link stood there, or in a directory above it, git has created the copy
+elsewhere, and the run fails with `worktree_sync_failed` before anything
+is synced into it or run in it. A copy git created elsewhere is removed
+by the run's own cleanup when it has the probe's scratch shape
+(`wt-<uuid>/wt`); any other one is left, and a warning names it with the
+manual `git worktree remove` command.
+
+That one root is what `git worktree add`, the tracked-diff apply, the
+untracked-file copy, the escape check of the recreated untracked
+symlinks, every link destination, the check for a non-directory ancestor
+of a destination, the postcondition, the mutant write, a `patch`
+mutant's `git apply`, the mapped cwd, the path the in-flight marker
+records and the removal at the end are spelled from. The run directory
+beside it holds the tracked diff, the sync's own logs, the owner record
+and the backup a restore reads. The mutant is written, and `--pre` and
+the test command run, at the very path the postcondition judged: the
+copy's physical root joined with the offset the physical target, or the
+physical cwd, has from the physical repository root. The spelling of
+`--file` or of the cwd plays no part in it, so one spelled through a
+symlink that leads back into the source tree by absolute path is mutated
+and run in the copy; a cwd spelled through a symlink runs in the copy of
+the directory it resolves to, and a cwd that resolves outside the
 repository root fails the sync (`worktree_sync_failed`).
 
-What still names the copy through `--log-dir` as given: `isolation.path`,
-`git worktree add`, the tracked-diff apply that precedes the placement,
-and the removal at the end; the log dir's own files (logs, the backup a
-restore reads) are spelled through it as well. As its last step the
-sync asks where that spelling leads and fails with
-`worktree_sync_failed` when it is no longer the copy, so a symlinked
-ancestor of the log dir that is re-pointed after the copy's root was
-placed refuses the run before a mutant is written. A re-point between
-`git worktree add` and the placement is not detected: the placed root
-is then whatever the new spelling leads to, the source tree included,
-and the run goes on there. One re-pointed later, while the
-baseline or a mutant runs, cannot move the mutant or the commands (both
-stay in the physical copy, and the source tree is not written), but the
-backup is then out of reach: the run ends `restore_failed` with no
+What is still spelled through `--log-dir` as given: `isolation.path`,
+which reports the copy and is not used to reach it, and the files the
+run writes into the log dir itself once the sync is done (the logs of
+`--pre`, of the test command and of a `patch` mutant's `git apply`, and
+the saved result). As its last step the sync asks where that spelling
+leads and fails with `worktree_sync_failed` when it is no longer the
+copy, so a symlinked ancestor of the log dir that is re-pointed between
+the placement and the end of the sync refuses the run before a mutant is
+written; the copy is then removed at its physical path, and no part of
+it was created where the spelling leads. One re-pointed later, while the baseline or a mutant
+runs, moves neither the mutant nor the commands, the backup, the restore
+or the removal: the run ends with its verdict, the restore verified and
+the copy removed, and the source tree is not written. The logs written
+after such a re-point land where the spelling leads by then; when it
+leads to nothing that can be created, the next command fails on its log
+and the run ends without a verdict, the copy removed all the same.
+
+What this does not cover is a directory of the placed path itself (not a
+link on the way to it) that is moved away and replaced by a link while
+the run is under way. Between the placement and `git worktree add` the
+check after the add catches it, and during the sync its last step does;
+after that it is not detected, and what the run writes and runs next
+goes where the path leads by then.
 verdict and leaves the copy as it is.
 
 Limitations. A linked directory is SHARED with the source tree, not

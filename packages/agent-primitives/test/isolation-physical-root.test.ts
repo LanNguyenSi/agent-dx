@@ -12,9 +12,10 @@ import { probe } from "../src/probe/index.js";
 
 /**
  * The isolation copy under a `--log-dir` that is reached through a
- * symlink. The copy's root is placed physically once, after `git
- * worktree add`, and everything that judges a path in the copy or hands
- * one on spells the copy from that one path: the escape check of the
+ * symlink. The copy's root is placed physically once, before `git
+ * worktree add` (`probe-logdir-physical-placement.test.ts` covers the
+ * placement itself), and everything that judges a path in the copy or
+ * hands one on spells the copy from that one path: the escape check of the
  * recreated untracked symlinks, the link destinations, the
  * non-directory-ancestor check, the postcondition and the mapped cwd.
  *
@@ -411,10 +412,6 @@ function observedRepo(
   };
 }
 
-function line2(file: string): string {
-  return fs.readFileSync(file, "utf8").split("\n")[1].trim();
-}
-
 function sourceFixture(repo: string): string {
   return fs.readFileSync(path.join(repo, "pkg", "fixture.js"), "utf8");
 }
@@ -534,7 +531,7 @@ describe("a log-dir symlink re-pointed at the source tree, through probe()", () 
       },
     ],
   ])(
-    "re-pointed after the sync, while the baseline runs (%s mutant): the mutant is written to the physical copy and both test runs happen there; the source tree never holds the mutant, and the run ends restore_failed because the backup in the log dir is out of reach",
+    "re-pointed after the sync, while the baseline runs (%s mutant): the mutant is written to the physical copy and both test runs happen there; the restore reads the backup in the physical run directory and the removal takes the physical copy, so the run ends with its verdict, the copy gone and the source tree as it was",
     async (_form, mutantOptions) => {
       useLockDir();
       const logs = aliasedLogDir();
@@ -579,14 +576,27 @@ describe("a log-dir symlink re-pointed at the source tree, through probe()", () 
         { cwd: physical, own: ORIGINAL_LINE, source: ORIGINAL_LINE },
         { cwd: physical, own: MUTANT_LINE, source: ORIGINAL_LINE },
       ]);
-      // The verdict is no kill all the same: the backup the restore
-      // reads sits in the log dir, which is still spelled as given and
-      // leads to the decoy by now. The run reports that instead of a
-      // verdict; what it could not restore is the copy, not the source
-      // tree.
-      expect(result.status).toBe("inconclusive");
-      expect(result.reason).toBe("restore_failed");
-      expect(line2(path.join(physical, "pkg", "fixture.js"))).toBe(MUTANT_LINE);
+      // The backup was taken in the physical run directory, so the
+      // restore found it although the log dir's spelling leads to the
+      // decoy by now: the mutant's run is a verdict, restored and
+      // verified.
+      expect(result.status).toBe("killed");
+      expect(result.reason).toBeUndefined();
+      expect(result.mutation_probe?.restored_verified).toBe(true);
+      // The removal took the physical copy, not what the spelling leads
+      // to: the copy is gone from disk and from git's registry, and the
+      // decoy's link to the source tree was neither followed nor
+      // unlinked.
+      expect(fs.existsSync(physical)).toBe(false);
+      expect(
+        git(repo, ["worktree", "list", "--porcelain"])
+          .split("\n\n")
+          .filter((block) => block.trim().length > 0),
+      ).toHaveLength(1);
+      expect(fs.readlinkSync(path.join(decoyLogs, runName, "wt"))).toBe(repo);
+      expect(
+        result.warnings.filter((w) => w.includes("was not removed")),
+      ).toEqual([]);
       expect(sourceFixture(repo)).toBe(FIXTURE_JS);
       expect(git(repo, ["status", "--porcelain"])).toBe("");
     },

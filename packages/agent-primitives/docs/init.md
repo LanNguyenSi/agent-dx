@@ -24,7 +24,18 @@ agent-primitives init -H all --force
   above are resolved under (defaults to `-C`/`--cwd`, itself defaulting
   to the process cwd). Any missing directory on the way to the target
   (`-t` itself included, and the harness's own skill subdirectory on a
-  first run) is created rather than treated as an error.
+  first run) is created rather than treated as an error. The missing
+  directories are created one level at a time, each checked before the
+  next is made inside it, and no failed step is tried again: a symlink
+  that appears at a level while it is being created is not followed
+  (`target_is_a_symlink`), and a level that cannot be created because
+  the directory above it is gone or takes no new entries ends the run
+  with `target_directory_not_creatable`. A target whose directories run
+  through a procfs (`/proc` itself, a procfs mounted elsewhere on Linux,
+  or a symlink that leads into one) is refused with `target_in_procfs`
+  before anything is created: a link there, such as `/proc/<pid>/fd/<n>`
+  of a directory that was removed, can name a directory that exists and
+  takes no new entries.
 - `--force`: overwrite a conflicting or outdated existing file instead of
   reporting it as `conflicted`/`outdated`.
 
@@ -101,7 +112,9 @@ indistinguishable from a plain regular file and is written through like
 one. An entry that is neither a regular file nor a directory (a FIFO, a
 socket, a device node) is refused by its type instead of being read or
 written, so a FIFO at the target path cannot block the run. `-t` naming
-a file instead of a directory, a directory sitting at the target file
+a file instead of a directory, a target whose directories run through a
+procfs, a directory on the way to the target that cannot be created, a
+directory sitting at the target file
 path, an entry there that is not a regular file, an existing target
 that is not writable, a symlink at the target file path, a resolved
 target that escapes `--target-dir` (or whose location cannot be resolved
@@ -109,7 +122,8 @@ at all, such as a path below a symlink with its own mode 000 or a directory
 that cannot be traversed), and a platform whose `fs.constants`
 offers no usable `O_NOFOLLOW` for the write's symlink guard are each
 reported as `status: "usage_error"`, exit `2`, with a `reason` naming
-which one it was (`target_not_a_directory`,
+which one it was (`target_not_a_directory`, `target_in_procfs`,
+`target_directory_not_creatable`,
 `target_path_is_a_directory`, `target_not_a_regular_file`,
 `target_not_readable`, `target_not_writable`, `target_write_failed`,
 `target_is_a_symlink`, `target_escapes_directory`, `platform_unsupported`)
