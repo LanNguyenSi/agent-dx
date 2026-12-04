@@ -1171,10 +1171,8 @@ saved result, the applied-diff scratch directory `mutant-diff-<random>/`
 and the Python cache directory `pycache-<random>`). As its last step the sync asks where that spelling
 leads and fails with `worktree_sync_failed` when it is no longer the
 copy, so a symlinked ancestor of the log dir that is re-pointed between
-the placement and the end of the sync refuses the run at its last step
-before a mutant is written; what the sync wrote before that (the
-tracked-diff apply and the untracked-file copy) went where the path led
-by then. The copy is then removed at its physical path, and no part of
+the placement and the end of the sync refuses the run before a mutant is
+written. The copy is then removed at its physical path, and no part of
 it was created where the spelling leads. One re-pointed later, while the baseline or a mutant
 runs, moves neither the mutant nor the commands, the backup, the restore
 or the removal: the run ends with its verdict, the restore verified and
@@ -1186,8 +1184,9 @@ and the run ends without a verdict, the copy removed all the same.
 What this does not cover is a directory of the placed path itself (not a
 link on the way to it) that is moved away and replaced by a link while
 the run is under way. Between the placement and `git worktree add` the
-check after the add catches it, and during the sync its last step does;
-after that it is not detected, and what the run writes and runs next
+check after the add catches it; during the sync its last step refuses
+the run, but what the sync wrote before that (the tracked-diff apply and
+the untracked-file copy) went where the path led by then; after that it is not detected, and what the run writes and runs next
 goes where the path leads by then.
 
 Limitations. A linked directory is SHARED with the source tree, not
