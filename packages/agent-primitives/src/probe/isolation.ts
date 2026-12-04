@@ -764,17 +764,17 @@ export interface WorktreeSyncFailure {
   detail: string;
   logPaths: string[];
   /** Set once `git worktree add` itself succeeded: the copy as
-   * `--log-dir` as given spells it, for the record only. */
+   * `--log-dir` as given spells it, for the record only. A caller
+   * cleans up the physical path `onWorktreeAttempt` announced before
+   * the add, never this one. */
   worktreePath?: string;
-  /** Set together with `worktreePath`: the physical path git was asked
-   * to create the copy at, which is what a caller cleans up (the same
-   * path `onWorktreeAttempt` announced before the add). */
-  copyRoot?: string;
   /** Set only by the check that follows `git worktree add`, when the
-   * copy was NOT created at `copyRoot` (a link stood there, or in a
-   * directory above it, by the time git ran): the physical path git
-   * created and registered the copy at instead. A cleanup of
-   * `copyRoot` does not reach it. */
+   * copy was NOT created at the placed path (a link stood there, or in
+   * a directory above it, by the time git ran): the physical path git
+   * created and registered the copy at instead, found from the path
+   * itself or, when that no longer resolves, from the one worktree that
+   * appeared in git's registry under the copy's name. A cleanup of the
+   * placed path does not reach it. */
   landedAt?: string;
 }
 
@@ -1265,10 +1265,40 @@ export async function beginWorktree(
     reason: "aborted",
     detail: `the worktree sync was aborted during ${step}`,
     logPaths,
-    ...(fs.existsSync(wtReal) ? { worktreePath, copyRoot: wtReal } : {}),
+    ...(fs.existsSync(wtReal) ? { worktreePath } : {}),
   });
 
+  // The one worktree, other than the placed path itself, that appeared
+  // in git's registry under the name git was handed (`wt`) since the
+  // listing before the add; undefined when there is none, more than
+  // one, or either listing could not run.
+  const findNewRegisteredCopy = async (): Promise<string | undefined> => {
+    if (registeredBefore === undefined || !registeredBefore.ok) {
+      return undefined;
+    }
+    const after = await listRegisteredWorktrees(root, runDir, { track }).catch(
+      () => undefined,
+    );
+    if (after === undefined || !after.ok) return undefined;
+    const known = new Set(registeredBefore.paths);
+    const appeared = after.paths.filter(
+      (p) =>
+        !known.has(p) &&
+        p !== wtReal &&
+        path.basename(p) === path.basename(wtReal),
+    );
+    return appeared.length === 1 ? appeared[0] : undefined;
+  };
+
   opts.onWorktreeAttempt?.(wtReal);
+  // What git has registered before it is asked to create the copy: the
+  // one thing that tells a copy it registered somewhere else apart from
+  // the worktrees that were already there, if the check after the add
+  // finds nothing at the placed path. A listing that cannot run leaves
+  // that case named without a path.
+  const registeredBefore = await listRegisteredWorktrees(root, runDir, {
+    track,
+  }).catch(() => undefined);
   const addResult = await runGit(
     [
       ...GIT_CONTENT_WRITE_CONFIG_ARGS,
@@ -1311,19 +1341,25 @@ export async function beginWorktree(
     landed = undefined;
   }
   if (landed !== wtReal) {
+    // Nothing at the placed path: the directory above it was swapped for
+    // a link around the add and swapped back before this check, so the
+    // copy git registered stands somewhere this process cannot resolve
+    // from the placed path. Ask git where it registered one that was not
+    // listed before the add.
+    if (landed === undefined) landed = await findNewRegisteredCopy();
     return {
       ok: false,
       reason: "worktree_sync_failed",
       detail:
         landed === undefined
           ? `the isolation copy is not at ${wtReal}, where git worktree add ` +
-            "was asked to create it"
+            "was asked to create it; if it was created somewhere else, " +
+            `\`git -C ${root} worktree list\` shows where`
           : `git worktree add created the isolation copy at ${landed}, not at ` +
             `${wtReal}, where it was asked to: a link stood at that path ` +
             "or in a directory above it",
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
       ...(landed === undefined ? {} : { landedAt: landed }),
     };
   }
@@ -1341,7 +1377,6 @@ export async function beginWorktree(
       detail: `refusing to reuse a pre-existing tracked-diff scratch file at ${diffPath}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
   const diffResult = await runGit(
@@ -1358,7 +1393,6 @@ export async function beginWorktree(
       detail: `git diff HEAD --binary failed; see ${diffResult.logPath}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -1377,7 +1411,6 @@ export async function beginWorktree(
       detail: `git diff HEAD --numstat failed; see ${numstatResult.logPath}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
   const syncedTrackedFiles = countNumstatFiles(numstatResult.stdout);
@@ -1408,7 +1441,6 @@ export async function beginWorktree(
       detail: `git apply --allow-empty failed against the worktree; see ${applyResult.logPath}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -1428,7 +1460,6 @@ export async function beginWorktree(
       detail: `git ls-files --others --exclude-standard failed; see ${untrackedResult.logPath}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
   const untrackedRelPaths = untrackedResult.stdout
@@ -1495,7 +1526,6 @@ export async function beginWorktree(
       detail: `copying an untracked file into the worktree failed: ${message}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -1542,7 +1572,6 @@ export async function beginWorktree(
         detail: `git rev-parse could not resolve git metadata; see ${metadataResult.logPath}`,
         logPaths,
         worktreePath,
-        copyRoot: wtReal,
       };
     }
     gitMetadataRoots.push(metadataRoot);
@@ -1979,7 +2008,6 @@ export async function beginWorktree(
       detail: `linking a directory into the worktree failed: ${message}`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -2030,7 +2058,6 @@ export async function beginWorktree(
         "source tree",
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -2048,7 +2075,6 @@ export async function beginWorktree(
         `repository root ${rootReal}, so it has no place in the isolation copy`,
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 
@@ -2078,7 +2104,6 @@ export async function beginWorktree(
         "an ancestor of the log dir changed while the sync ran",
       logPaths,
       worktreePath,
-      copyRoot: wtReal,
     };
   }
 

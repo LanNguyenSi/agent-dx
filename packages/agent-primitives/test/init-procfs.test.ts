@@ -132,6 +132,26 @@ describe("runsThroughProcfs", () => {
   });
 });
 
+describe("a path that cannot be placed is not a procfs", () => {
+  it("a two-link loop is not a procfs, with or without levels below it, and init refuses it under another name", () => {
+    const dir = makeTmpDir();
+    const a = path.join(dir, "a");
+    const b = path.join(dir, "b");
+    fs.symlinkSync(b, a);
+    fs.symlinkSync(a, b);
+    const { calls } = recordMkdir();
+
+    expect(runsThroughProcfs(a)).toBe(false);
+    expect(runsThroughProcfs(path.join(a, "x", "y"))).toBe(false);
+
+    const err = usageError(() => init({ targetDir: a, content: CONTENT }));
+
+    expect(err.reason).not.toBe("target_in_procfs");
+    expect(err.message).not.toContain("run through a procfs");
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("init refuses a target directory that runs through a procfs", () => {
   it("names the refusal and creates nothing: no mkdir is attempted", () => {
     const { calls } = recordMkdir();

@@ -1007,11 +1007,6 @@ export interface RunController {
 
 export function createRunController(input: {
   realRoot: string;
-  /** `--log-dir` as given. Not read here any more: the worktree
-   * cleanup writes its logs under the log dir the sync placed
-   * physically (see `cleanupWtSession`). Kept so the call shape is
-   * unchanged. */
-  logDir: string;
   wtScratchRoot: string;
   exitOnSignal: boolean;
   releaseLock: () => void;

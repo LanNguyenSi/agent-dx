@@ -330,7 +330,7 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
     expect(result.reason).toBe("worktree_sync_failed");
     expect(result.detail).toContain(`placing the log dir ${logs.alias} failed`);
     expect(result.logPaths).toEqual([]);
-    expect(result.copyRoot).toBeUndefined();
+    expect(result.worktreePath).toBeUndefined();
     expect(announced).toBe(false);
     expect(fs.readdirSync(logs.real)).toEqual([]);
     expect(fs.existsSync(nowhere)).toBe(false);
@@ -366,7 +366,6 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
         `${asGiven} no longer leads to the isolation copy at ${physical}; ` +
         "an ancestor of the log dir changed while the sync ran",
       worktreePath: asGiven,
-      copyRoot: physical,
     });
     // The copy is where it was placed, complete, and that is what git
     // registered; the decoy's run directory is still empty.
@@ -374,10 +373,9 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
     expect(worktreeBlocks(repo)[1]).toContain(`worktree ${physical}\n`);
     expect(fs.readdirSync(path.join(decoyLogs, runName))).toEqual([]);
 
-    // Removed by the path the failure hands back, with the symlink
-    // still pointing at the decoy.
-    if (result.ok || result.copyRoot === undefined) return;
-    const cleanup = await cleanupWorktree(repo, result.copyRoot, logs.real, {
+    // Removed by the placed path, with the symlink still pointing at
+    // the decoy.
+    const cleanup = await cleanupWorktree(repo, physical, logs.real, {
       scratchRoot: logs.real,
     });
     expect(cleanup.ok).toBe(true);
@@ -425,7 +423,6 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
     expect(result).toMatchObject({
       ok: false,
       reason: "worktree_sync_failed",
-      copyRoot: physical,
     });
     if (result.ok) return;
     expect(result.detail).toContain(
@@ -479,7 +476,6 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
         "a directory above it",
       logPaths: [path.join(path.dirname(placed), "worktree-add.log")],
       worktreePath: placed,
-      copyRoot: placed,
       landedAt: elsewhere,
     });
     // git did create and register the copy there...
@@ -494,6 +490,114 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
     );
 
     git(repo, ["worktree", "remove", "--force", elsewhere]);
+    expect(worktreeBlocks(repo)).toHaveLength(1);
+  });
+
+  /**
+   * The run directory swapped for a link to `elsewhere` before the add
+   * and swapped back right after it, so the copy git registered at
+   * `<elsewhere>/wt` is not reachable from the placed path.
+   * `afterTheAdd` runs at the moment of the swap back.
+   */
+  async function swappedAroundTheAdd(
+    repo: string,
+    elsewhere: string,
+    afterTheAdd: () => void = () => undefined,
+  ) {
+    const logDir = makeTmpDir();
+    let placed: string | undefined;
+    let swappedBack = false;
+    const track: TrackGitCall = (started) =>
+      started.then((settled) => {
+        const logPath = (settled as { logPath?: unknown }).logPath;
+        if (
+          placed !== undefined &&
+          !swappedBack &&
+          typeof logPath === "string" &&
+          path.basename(logPath) === "worktree-add.log"
+        ) {
+          const runDir = path.dirname(placed);
+          fs.unlinkSync(runDir);
+          fs.renameSync(`${runDir}.moved`, runDir);
+          afterTheAdd();
+          swappedBack = true;
+        }
+        return settled;
+      });
+    const result = await beginWorktree({
+      ...beginOptions(repo, logDir),
+      track,
+      onWorktreeAttempt: (p) => {
+        placed = p;
+        const runDir = path.dirname(p);
+        fs.renameSync(runDir, `${runDir}.moved`);
+        fs.symlinkSync(elsewhere, runDir);
+      },
+    });
+    expect(swappedBack).toBe(true);
+    if (placed === undefined) throw new Error("no copy was announced");
+    return { result, placed };
+  }
+
+  function addWorktreeAt(repo: string, where: string): void {
+    git(repo, ["worktree", "add", "--detach", "--", where, "HEAD"]);
+  }
+
+  it("the run directory swapped for a link around the add and swapped back before the check: the copy git registered elsewhere is found through git's registry and handed on as landedAt, whatever else the registry holds", async () => {
+    const { repo } = observedRepo();
+    const elsewhere = makeTmpDir();
+    const stray = path.join(elsewhere, "wt");
+    // A copy that was already registered under the same name, and one
+    // that appears during the add under another name: neither is it.
+    const earlier = path.join(makeTmpDir(), "wt");
+    addWorktreeAt(repo, earlier);
+    const other = path.join(makeTmpDir(), "other");
+
+    const { result, placed } = await swappedAroundTheAdd(repo, elsewhere, () =>
+      addWorktreeAt(repo, other),
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("worktree_sync_failed");
+    expect(result.detail).toContain(
+      `git worktree add created the isolation copy at ${stray}, not at ` +
+        `${placed}`,
+    );
+    // Nothing is at the placed path any more, and git registered the
+    // copy where the link led at the time of the add.
+    expect(fs.existsSync(placed)).toBe(false);
+    expect(worktreeBlocks(repo).join("\n")).toContain(`worktree ${stray}\n`);
+    expect(result.landedAt).toBe(stray);
+
+    for (const p of [stray, earlier, other]) {
+      git(repo, ["worktree", "remove", "--force", "--force", p]);
+    }
+    expect(worktreeBlocks(repo)).toHaveLength(1);
+  });
+
+  it("the same swap with a second new copy under the same name: git's registry does not say which is ours, so none is handed on and the failure points at `git worktree list`", async () => {
+    const { repo } = observedRepo();
+    const elsewhere = makeTmpDir();
+    const stray = path.join(elsewhere, "wt");
+    const second = path.join(makeTmpDir(), "wt");
+
+    const { result, placed } = await swappedAroundTheAdd(repo, elsewhere, () =>
+      addWorktreeAt(repo, second),
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.landedAt).toBeUndefined();
+    expect(result.detail).toBe(
+      `the isolation copy is not at ${placed}, where git worktree add was ` +
+        "asked to create it; if it was created somewhere else, " +
+        `\`git -C ${repo} worktree list\` shows where`,
+    );
+
+    for (const p of [stray, second]) {
+      git(repo, ["worktree", "remove", "--force", "--force", p]);
+    }
     expect(worktreeBlocks(repo)).toHaveLength(1);
   });
 
@@ -529,10 +633,10 @@ describe("beginWorktree places the log dir before it creates the copy", () => {
       reason: "worktree_sync_failed",
       detail:
         `the isolation copy is not at ${placed}, where git worktree add was ` +
-        "asked to create it",
+        "asked to create it; if it was created somewhere else, " +
+        `\`git -C ${repo} worktree list\` shows where`,
       logPaths: [path.join(path.dirname(placed), "worktree-add.log")],
       worktreePath: placed,
-      copyRoot: placed,
     });
 
     const cleanup = await cleanupWorktree(repo, placed, logDir, {
@@ -712,6 +816,97 @@ describe("a symlinked log-dir ancestor re-pointed around git worktree add, throu
     expect(fs.existsSync(stray)).toBe(false);
     expect(worktreeBlocks(repo)).toHaveLength(1);
     expect(sourceFixture(repo)).toBe(FIXTURE_JS);
+  });
+});
+
+describe("the cleanup gate of a failed sync, through probe()", () => {
+  it("the run directory swapped for a link around the add and swapped back before the check: a warning names the copy git registered elsewhere with the command that removes it", async () => {
+    useLockDir();
+    const { repo, observations } = observedRepo();
+    const logDir = makeTmpDir();
+    const elsewhere = makeTmpDir();
+    const stray = path.join(elsewhere, "wt");
+    let runDir: string | undefined;
+    const acted = beforeTheAdd((d) => {
+      runDir = d;
+      fs.renameSync(d, `${d}.moved`);
+      fs.symlinkSync(elsewhere, d);
+    });
+    // Swapped back as soon as the sync asks about the run directory
+    // after git registered the copy at the link's target.
+    let back = false;
+    const realLstat = fs.lstatSync.bind(fs);
+    vi.spyOn(fs, "lstatSync").mockImplementation(((
+      p: fs.PathLike,
+      o?: unknown,
+    ) => {
+      if (
+        !back &&
+        runDir !== undefined &&
+        String(p) === runDir &&
+        fs.existsSync(path.join(stray, ".git"))
+      ) {
+        back = true;
+        fs.unlinkSync(runDir);
+        fs.renameSync(`${runDir}.moved`, runDir);
+      }
+      return (realLstat as (p: fs.PathLike, o?: unknown) => fs.Stats)(p, o);
+    }) as typeof fs.lstatSync);
+
+    const result = await probe(probeOptions(repo, logDir));
+
+    expect(acted()).toBe(true);
+    expect(back).toBe(true);
+    expect(result.status).toBe("inconclusive");
+    expect(result.reason).toBe("worktree_sync_failed");
+    expect(
+      result.warnings.filter(
+        (w) =>
+          w.startsWith(
+            `git created the isolation copy at ${stray}, not where this run ` +
+              "placed it, and it was not removed (",
+          ) &&
+          w.endsWith(
+            `run \`git -C ${repo} worktree remove --force --force -- ${stray}\` manually`,
+          ),
+      ),
+    ).toHaveLength(1);
+    expect(worktreeBlocks(repo)[1]).toContain(`worktree ${stray}\n`);
+    expect(observations()).toEqual([]);
+    expect(sourceFixture(repo)).toBe(FIXTURE_JS);
+
+    git(repo, ["worktree", "remove", "--force", "--force", stray]);
+    expect(worktreeBlocks(repo)).toHaveLength(1);
+  });
+
+  it("an aliased log dir re-pointed before the add and a link planted at the copy's path: the planted link is removed through the placed path, not through the log dir as given", async () => {
+    useLockDir();
+    const { repo } = observedRepo();
+    const logs = aliasedLogDir();
+    const decoyLogs = makeTmpDir();
+    const stray = makeTmpDir();
+    let placed: string | undefined;
+    const acted = beforeTheAdd((runDir) => {
+      placed = path.join(runDir, "wt");
+      fs.symlinkSync(stray, placed);
+      repoint(logs.alias, decoyLogs);
+    });
+
+    const result = await probe(probeOptions(repo, logs.alias));
+
+    expect(acted()).toBe(true);
+    if (placed === undefined) return;
+    expect(result.reason).toBe("worktree_sync_failed");
+    // The link itself, not what it leads to, is looked at.
+    expect(() => fs.lstatSync(placed ?? "")).toThrow();
+    expect(
+      result.warnings.filter((w) =>
+        w.includes(`the worktree at ${placed} was not removed`),
+      ),
+    ).toEqual([]);
+
+    git(repo, ["worktree", "remove", "--force", "--force", stray]);
+    expect(worktreeBlocks(repo)).toHaveLength(1);
   });
 });
 

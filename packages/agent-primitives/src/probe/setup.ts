@@ -764,7 +764,6 @@ export async function openRunSetup(
   try {
     controller = createRunController({
       realRoot,
-      logDir,
       wtScratchRoot,
       exitOnSignal,
       releaseLock: releaseLocks,
