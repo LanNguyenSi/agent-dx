@@ -74,6 +74,7 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
       "0.1.0",
       "0.1.2",
       "0.2.0",
+      "0.3.0",
     ]);
   });
 
@@ -103,7 +104,8 @@ describe("the generator script", { timeout: 120_000 }, () => {
     for (const [version, assets] of [
       ["0.1.0", oldAssetsDir("0.1.0")],
       ["0.1.2", oldAssetsDir("0.1.2")],
-      ["0.2.0", ASSETS],
+      ["0.2.0", oldAssetsDir("0.2.0")],
+      ["0.3.0", ASSETS],
     ] as const) {
       const r = await run([
         "--version",
@@ -151,9 +153,16 @@ describe("the generator script", { timeout: 120_000 }, () => {
   });
 
   describe("--check --release", () => {
+    // The last entry relabelled to `version`; an earlier entry at or above it
+    // is dropped, so the order of the versions still holds.
     const relabelled = (version: string): string => {
       const file = path.join(scratch(), "ledger.json");
       const ledger = shipped();
+      ledger.entries = ledger.entries.filter(
+        (e, i) =>
+          i === ledger.entries.length - 1 ||
+          compareVersions(e.version, version) < 0,
+      );
       ledger.entries.at(-1)!.version = version;
       fs.writeFileSync(file, JSON.stringify(ledger));
       return file;
@@ -183,9 +192,11 @@ describe("the generator script", { timeout: 120_000 }, () => {
       expect(r.code).toBe(0);
     });
     it("passes when the last entry is below the package version", async () => {
-      // a version above the entry before the last, so the order still holds
+      // a version above the newest entry that is below the package version,
+      // so the order still holds
       const [major, minor, patch] = shipped()
-        .entries.at(-2)!
+        .entries.filter((e) => compareVersions(e.version, pkgVersion) < 0)
+        .at(-1)!
         .version.split(".")
         .map(Number);
       const between = `${major}.${minor}.${patch! + 1}`;
@@ -198,8 +209,17 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ]);
       expect(r.code).toBe(0);
     });
-    it("passes on the shipped ledger", async () => {
-      expect((await run(["--check", "--release"])).code).toBe(0);
+    it("on the shipped ledger passes up to the package version and fails above it, which is the pending state before the release bump", async () => {
+      const last = shipped().entries.at(-1)!.version;
+      const r = await run(["--check", "--release"]);
+      if (compareVersions(last, pkgVersion) <= 0) {
+        expect(r.code).toBe(0);
+      } else {
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(
+          `the last entry is ${last}, above the package version ${pkgVersion}`,
+        );
+      }
     });
     it("is refused without --check", async () => {
       const r = await run(["--release"]);
@@ -213,14 +233,15 @@ describe("the generator script", { timeout: 120_000 }, () => {
     const ledger = shipped();
     ledger.entries.at(-1)!.version = "0.9.0";
     fs.writeFileSync(file, JSON.stringify(ledger));
-    const r = await run(["--version", "0.2.1", "--file", file]);
+    const r = await run(["--version", "0.3.1", "--file", file]);
     expect(r.code).toBe(0);
-    expect(shipped().entries.at(-1)!.version).toBe("0.2.0");
+    expect(shipped().entries.at(-1)!.version).toBe("0.3.0");
     const written = parseLedger(fs.readFileSync(file, "utf8"));
     expect(written.entries.map((e) => e.version)).toEqual([
       "0.1.0",
       "0.1.2",
-      "0.2.1",
+      "0.2.0",
+      "0.3.1",
     ]);
   });
 

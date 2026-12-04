@@ -35,6 +35,7 @@ import {
 import { ANSWER_CHANNELS } from "../formats/vocab.js";
 import { readSpecFile } from "../lint/files.js";
 import { QUESTIONS_FILE, SPEC_FILE } from "../lint/load.js";
+import { specsRootInWorkTree } from "../lint/work-tree-root.js";
 import { replaceFile } from "./write.js";
 
 /** A clock: returns the instant an answer was given. Reads no argument. */
@@ -66,6 +67,7 @@ export interface AnswerRequest {
 export type AnswerRefusalCode =
   | "spec-dir-not-a-directory"
   | "spec-dir-not-spec-layout"
+  | "specs-root-unusable"
   | "channel-invalid"
   | "answer-choice"
   | "empty-answer"
@@ -145,13 +147,19 @@ export function serializeQuestions(doc: Questions): string {
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
-/** Whether `dir` is laid out as `specs/<name>`: its parent is `specs`. */
-function isSpecLayout(dir: string): boolean {
+/**
+ * Whether `dir` is laid out as `<root>/<name>`: its last segments are the
+ * segments of `root` and one name below them. The root is the one the work
+ * tree's settings name; it decides where a spec is expected to sit and
+ * nothing about whether the spec is trusted.
+ */
+function isSpecLayout(dir: string, root: string): boolean {
   const parts = dir.split(path.sep).filter((p) => p !== "");
+  const want = root.split("/");
+  const tail = parts.slice(parts.length - want.length - 1);
   return (
-    parts.length >= 2 &&
-    parts[parts.length - 2] === "specs" &&
-    parts[parts.length - 1] !== ""
+    parts.length > want.length &&
+    want.every((segment, i) => tail[i] === segment)
   );
 }
 
@@ -194,10 +202,14 @@ export function answerSpecDir(
   if (!dirStat.isDirectory()) {
     return refuse("spec-dir-not-a-directory", `${specDir} is not a directory`);
   }
-  if (!isSpecLayout(dir)) {
+  const rooted = specsRootInWorkTree(dir);
+  if (!rooted.ok) {
+    return refuse("specs-root-unusable", rooted.message);
+  }
+  if (!isSpecLayout(dir, rooted.root)) {
     return refuse(
       "spec-dir-not-spec-layout",
-      `${specDir} must be a spec directory specs/<name>`,
+      `${specDir} must be a spec directory ${rooted.root}/<name>`,
     );
   }
 

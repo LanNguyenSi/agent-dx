@@ -102,8 +102,8 @@ means findings or "not yet", 2 means a usage error or a refusal.
 
 | Verb | What it does | Details |
 |---|---|---|
-| `intake file` | creates `specs/<id>/source/` from a ticket file, with the base and command-set commits (`--check`: did the file change; `--carry-from`: carry a greenfield draft over) | [formats.md](docs/formats.md) |
-| `intake github` | creates `specs/<id>/source/` from one GitHub issue, read-only: the body and the comments become the sections of the source | [formats.md](docs/formats.md) |
+| `intake file` | creates `<root>/<id>/source/` (`specs/` unless `specs_root` is set) from a ticket file, with the base and command-set commits (`--check`: did the file change; `--carry-from`: carry a greenfield draft over) | [formats.md](docs/formats.md) |
+| `intake github` | creates `<root>/<id>/source/` (`specs/` unless `specs_root` is set) from one GitHub issue, read-only: the body and the comments become the sections of the source | [formats.md](docs/formats.md) |
 | `source-lines` | lists the source line IDs of a spec with their position, file line, kind and text, offline | [commands.md](docs/commands.md) |
 | `triage` | derives the triage class from `triage.json` and writes it back | [triage.md](docs/triage.md) |
 | `digest` | prints the digest of the normative layer of a spec | [digest.md](docs/digest.md) |

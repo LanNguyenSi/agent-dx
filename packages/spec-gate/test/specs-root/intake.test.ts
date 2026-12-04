@@ -333,27 +333,76 @@ describe("intake file under the spec root", () => {
     });
   });
 
-  it("--check looks under the default root: it neither writes nor fetches", async () => {
-    const fx = await fixture({ [CONFIG]: rootIs("docs/specs") });
-    await intakeFile(options(fx, "sg-p"));
-    const err = await refusedWith(
-      intakeFile(options(fx, "sg-p", { check: true })),
-    );
-    expect(err.code).toBe("meta-missing");
-    expect(err.message).toContain("specs/sg-p/source/meta.json");
-  });
+  describe("--check looks under the spec root of the working tree and neither writes nor fetches", () => {
+    /** A repository whose settings name `root`, with the source of `id` taken under it. */
+    async function taken(root: string, id: string): Promise<Fixture> {
+      const fx = await fixture({ [CONFIG]: rootIs(root) });
+      await intakeFile(options(fx, id));
+      expect(fs.existsSync(meta(fx.repo, root, id))).toBe(true);
+      return fx;
+    }
 
-  it("--check under a root of several segments says it supports the default root only", async () => {
-    const fx = await fixture({ [CONFIG]: rootIs("a/b/c") });
-    await intakeFile(options(fx, "sg-q"));
-    expect(fs.existsSync(meta(fx.repo, "a/b/c", "sg-q"))).toBe(true);
-    const err = await refusedWith(
-      intakeFile(options(fx, "sg-q", { check: true })),
-    );
-    expect(err.code).toBe("meta-missing");
-    expect(err.message).toContain("specs/sg-q/source/meta.json");
-    expect(err.message).toContain(
-      "--check looks under the default spec root specs/ only; a repository with specs_root set is not supported by --check yet",
-    );
+    it("no settings: specs/<id>/source", async () => {
+      const fx = await fixture();
+      await intakeFile(options(fx, "sg-r"));
+      const done = await intakeFile(options(fx, "sg-r", { check: true }));
+      expect(done.exitCode).toBe(0);
+    });
+
+    it("specs_root: specs: specs/<id>/source", async () => {
+      const fx = await taken("specs", "sg-s");
+      const done = await intakeFile(options(fx, "sg-s", { check: true }));
+      expect(done.exitCode).toBe(0);
+    });
+
+    it("a root of two segments: unchanged is exit 0", async () => {
+      const fx = await taken("docs/specs", "sg-p");
+      const done = await intakeFile(options(fx, "sg-p", { check: true }));
+      expect(done.exitCode).toBe(0);
+      expect(done.stdout).toContain('"status":"ok"');
+    });
+
+    it("a root of three segments: unchanged is exit 0, a changed file is drift with exit 1", async () => {
+      const fx = await taken("a/b/c", "sg-q");
+      const unchanged = await intakeFile(options(fx, "sg-q", { check: true }));
+      expect(unchanged.exitCode).toBe(0);
+      const changed = options(fx, "sg-q", { check: true });
+      fs.writeFileSync(changed.sourcePath, `${TICKET}- more\n`);
+      const drifted = await intakeFile(changed);
+      expect(drifted.exitCode).toBe(1);
+    });
+
+    it("a source under another root than the working tree names is not found, and the message names no limit", async () => {
+      const fx = await taken("docs/specs", "sg-t");
+      await git(fx.repo, "rm", "-q", CONFIG);
+      await git(fx.repo, "commit", "-qm", "drop the settings locally");
+      const err = await refusedWith(
+        intakeFile(options(fx, "sg-t", { check: true })),
+      );
+      expect(err.code).toBe("meta-missing");
+      expect(err.message).toContain("specs/sg-t/source/meta.json");
+      expect(err.message).not.toContain("not supported");
+      expect(err.message).not.toContain("default spec root");
+    });
+
+    it("the working tree's root decides, not the one the source was written under", async () => {
+      const fx = await taken("docs/specs", "sg-u");
+      fs.writeFileSync(path.join(fx.repo, CONFIG), rootIs("elsewhere"));
+      const err = await refusedWith(
+        intakeFile(options(fx, "sg-u", { check: true })),
+      );
+      expect(err.code).toBe("meta-missing");
+      expect(err.message).toContain("elsewhere/sg-u/source/meta.json");
+    });
+
+    it("an invalid specs_root in the working tree is refused, not read as the default", async () => {
+      const fx = await taken("docs/specs", "sg-v");
+      fs.writeFileSync(path.join(fx.repo, CONFIG), rootIs("../elsewhere"));
+      const err = await refusedWith(
+        intakeFile(options(fx, "sg-v", { check: true })),
+      );
+      expect(err.code).toBe("specs-root-unusable");
+      expect(err.message).toContain("specs_root");
+    });
   });
 });

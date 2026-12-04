@@ -13,7 +13,8 @@ translator will rely on.
 
 ## Inputs
 
-- The spec directory `specs/<id>/` and its `source/` (the request, raw as
+- The spec directory `specs/<id>/` (under the spec root, `specs/` by default)
+  and its `source/` (the request, raw as
   filed, and `source/meta.json` with `base_commit` and `commands_ref`).
 - The repository at `base_commit`. Read it through git or in a checkout of
   that commit; do not guess what a later commit holds.

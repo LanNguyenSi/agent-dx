@@ -71,7 +71,7 @@ is still what the report alone gives.
 ## `spec-gate answer <spec-dir> <question-id> ...`
 
 Appends one answer to `<spec-dir>/questions.json`. It refuses, writing
-nothing, unless the spec directory is `specs/<name>`, `questions.json` loads,
+nothing, unless the spec directory is `<root>/<name>` (`specs/<name>` by default; the root is `specs_root` of the working tree's `.spec-gate/config.yaml`, see [formats.md](formats.md)), `questions.json` loads,
 and the `spec.md` status is `draft`: an answer is recorded only while the
 spec is a draft (see the digest note in [docs/digest.md](digest.md),
 which keeps `questions.json` out of the digest). The file is replaced through
@@ -103,8 +103,9 @@ answered one, an `--option` that is not a label, `--accept-recommended`
 without a recommendation, both or neither of `--answer` and
 `--accept-recommended`, an empty answer or author, a `--comment-url` without
 `--channel comment` or not `https:`, a missing, non-regular or invalid
-`questions.json`, a status that is not `draft`, or a directory that is not
-`specs/<name>`.
+`questions.json`, a status that is not `draft`, a directory that is not
+`<root>/<name>`, or a `.spec-gate/config.yaml` in the working tree that cannot
+be read or is not valid.
 
 ### Serialization
 

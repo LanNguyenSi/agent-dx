@@ -105,7 +105,7 @@ intake
   .option("--no-raw", "do not write ticket.md and record raw: false")
   .option(
     "--check",
-    "compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2 on an error; writes nothing and does not fetch",
+    "compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2 on an error; writes nothing and does not fetch, so it looks under the spec root of the working tree (specs_root in .spec-gate/config.yaml, default specs/)",
   )
   .addOption(
     new Option(
@@ -169,7 +169,7 @@ const TOKEN_IN_OUTPUT_LINE =
 intake
   .command("github <issue>")
   .description(
-    "create specs/<id>/source/ in the target repository from one GitHub issue, read-only: " +
+    "create <root>/<id>/source/ in the target repository from one GitHub issue, read-only, <root> being the spec root at the fetched base commit (default specs/): " +
       "the body and the comments become the sections of ticket.md; <issue> is <owner>/<name>#<number> " +
       "or, with --github-repo, the issue number alone; the token is read from GITHUB_TOKEN only " +
       "and an empty value reads unauthenticated",
@@ -706,7 +706,7 @@ program
   )
   .argument(
     "<spec-dir>",
-    "directory whose parent is named specs (the default spec root; a repository with specs_root set is not supported by answer yet), with a draft spec.md and a questions.json",
+    "directory <root>/<name> under the spec root (specs_root in .spec-gate/config.yaml of the working tree, default specs/), with a draft spec.md and a questions.json",
   )
   .argument("<question-id>", "the QN-<n> question to answer")
   .option("--answer <text>", "the answer text")

@@ -3,7 +3,9 @@
  *
  * `spec-gate intake github <owner>/<name>#<number> --id <spec-id>` (or
  * `--github-repo <owner>/<name>` with the number alone) creates
- * `specs/<id>/source/` in the target repository from one GitHub issue: its
+ * `<root>/<id>/source/` in the target repository from one GitHub issue (the
+ * spec root is `specs` unless `specs_root` in the settings at the fetched
+ * commit names another, as for the file adapter): its
  * title, its body and its comments become the sections of `ticket.md`, and
  * `meta.json` records the issue URL, one section per title, body and comment
  * with its author, and the base and command-set commits of the target
@@ -50,6 +52,7 @@
  * write that fails half way is removed again by `writeSource`.
  */
 import { DEFAULT_SPECS_ROOT } from "../formats/specs-root.js";
+import { specsRootAt } from "../lint/git/config.js";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -587,18 +590,30 @@ export async function intakeGithub(
   }
   const { repository, number } = parseIssue(options.issue, options.githubRepo);
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
-  const sourceDir = path.join(
-    repoDir,
-    DEFAULT_SPECS_ROOT,
-    options.id,
-    "source",
-  );
-  const shown = path.posix.join(DEFAULT_SPECS_ROOT, options.id, "source");
-  if (pathTaken(sourceDir)) {
-    throw new IntakeError(
-      "source-exists",
-      `${shown} already exists; nothing was overwritten`,
-    );
+  // The spec root is a setting of the commit the intake fetches, known only
+  // after the fetch, as for `intake file`. The directory check is made first
+  // under the default root and held: a remote that cannot be reached shows
+  // it instead of its own error. The remote is read before the host is
+  // asked anything, so a refusal about the directory never costs a request;
+  // when the fetched settings name another root, the check is made again
+  // under that root.
+  const sourceShown = (root: string): string =>
+    path.posix.join(root, options.id, "source");
+  const checkSourceFree = (root: string): void => {
+    const dir = path.join(repoDir, ...root.split("/"), options.id, "source");
+    if (pathTaken(dir)) {
+      throw new IntakeError(
+        "source-exists",
+        `${sourceShown(root)} already exists; nothing was overwritten`,
+      );
+    }
+  };
+  let early: IntakeError | null = null;
+  try {
+    checkSourceFree(DEFAULT_SPECS_ROOT);
+  } catch (err) {
+    if (!(err instanceof IntakeError)) throw err;
+    early = err;
   }
   const token = readToken(options.env ?? process.env);
   let reader;
@@ -615,6 +630,21 @@ export async function intakeGithub(
       err instanceof Error ? err.message : String(err),
     );
   }
+  let commit: string;
+  try {
+    commit = await remoteBaseCommit(
+      repoDir,
+      options.remote,
+      timeoutMs,
+      options.branch,
+    );
+  } catch (err) {
+    throw early ?? err;
+  }
+  const root = specsRootAt(repoDir, commit);
+  if (root !== DEFAULT_SPECS_ROOT) checkSourceFree(root);
+  else if (early !== null) throw early;
+  const shown = sourceShown(root);
   const issuePath = `${reader.repositoryPath}/issues/${number}`;
   const commentsPath = `${issuePath}/comments`;
   let issueJson: unknown;
@@ -694,12 +724,6 @@ export async function intakeGithub(
     };
   });
 
-  const commit = await remoteBaseCommit(
-    repoDir,
-    options.remote,
-    timeoutMs,
-    options.branch,
-  );
   const meta: SourceMeta = {
     adapter: "github",
     origin: issueUrl(reader.api.origin, repository, number),
@@ -723,9 +747,7 @@ export async function intakeGithub(
       ticket: options.raw ? bytes : null,
       meta: serialised,
     },
-    // This adapter writes under the default spec root only; it does not read
-    // specs_root yet (docs/commands.md says so).
-    { ...options.writeHooks, root: DEFAULT_SPECS_ROOT },
+    { ...options.writeHooks, root },
   );
   return { stdout: "", exitCode: 0 };
 }
