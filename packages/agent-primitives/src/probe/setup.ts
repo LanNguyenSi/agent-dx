@@ -764,7 +764,6 @@ export async function openRunSetup(
   try {
     controller = createRunController({
       realRoot,
-      logDir,
       wtScratchRoot,
       exitOnSignal,
       releaseLock: releaseLocks,
@@ -969,37 +968,53 @@ export async function openRunSetup(
     // rebuilt here from `--log-dir` as given or from the target's
     // spelling, either of which can run through a symlink that leads
     // back into the source tree.
-    const copyPath = wtSession?.mutatedCopyPaths.get(named.absFile);
-    // A gitignored target is neither tracked (so the tracked-diff sync
-    // never carries it) nor an untracked-non-ignored file (so the
-    // untracked sync explicitly excludes it): under `worktree`, that
-    // combination means the copy's file was simply never created, and
-    // nothing downstream (`beginInplace`'s own read of it, first) can
-    // succeed against it. Named here, by a typed reason, instead of
-    // surfacing several frames later as a raw ENOENT. (A target with no
-    // copy path at all lies outside the root, which is refused before
-    // the sync starts.)
-    if (
-      wtSession !== undefined &&
-      (copyPath === undefined || !fs.existsSync(copyPath))
-    ) {
-      discardOpened();
-      return refuse(
-        "inconclusive",
-        "target_not_synced",
-        `${named.label} (${named.displayFile}) was not synced into the ` +
-          `worktree; it is neither a tracked file nor an untracked, ` +
-          `non-ignored one, so a gitignored target cannot be probed under ` +
-          `--isolation worktree`,
-        { logPaths: wtSession.logPaths },
-      );
+    //
+    // Two branches, one per isolation, each assigning both paths: under
+    // `worktree` the mutated path IS the copy path (a `string` past the
+    // refusal below, by the compiler's own narrowing), so there is no
+    // fallback through which a worktree run could come to mutate the
+    // target's own spelling in the source tree. The backup directory is
+    // chosen in the same breath: the run's scratch directory as the
+    // sync placed it physically, never `--log-dir` as given, which a
+    // re-pointed symlinked ancestor would send elsewhere before the
+    // restore reads the backup.
+    let mutationFilePath: string;
+    let backupDir: string;
+    if (wtSession !== undefined) {
+      const copyPath = wtSession.mutatedCopyPaths.get(named.absFile);
+      // A gitignored target is neither tracked (so the tracked-diff sync
+      // never carries it) nor an untracked-non-ignored file (so the
+      // untracked sync explicitly excludes it): under `worktree`, that
+      // combination means the copy's file was simply never created, and
+      // nothing downstream (`beginInplace`'s own read of it, first) can
+      // succeed against it. Named here, by a typed reason, instead of
+      // surfacing several frames later as a raw ENOENT. (A target with no
+      // copy path at all lies outside the root, which is refused before
+      // the sync starts.)
+      if (copyPath === undefined || !fs.existsSync(copyPath)) {
+        discardOpened();
+        return refuse(
+          "inconclusive",
+          "target_not_synced",
+          `${named.label} (${named.displayFile}) was not synced into the ` +
+            `worktree; it is neither a tracked file nor an untracked, ` +
+            `non-ignored one, so a gitignored target cannot be probed under ` +
+            `--isolation worktree`,
+          { logPaths: wtSession.logPaths },
+        );
+      }
+      mutationFilePath = copyPath;
+      backupDir = wtSession.runDir;
+    } else {
+      mutationFilePath = named.displayFile;
+      backupDir = logDir;
     }
-    const mutationFilePath = copyPath ?? named.displayFile;
     const preHash = await sha256File(named.displayFile);
     const result = await openTarget(rt, {
       displayFile: named.displayFile,
       absFile: named.absFile,
       mutationFilePath,
+      backupDir,
       preHash,
       // Read from the file that is actually mutated, which is what the
       // mutant is computed against. Under `worktree` that is the synced

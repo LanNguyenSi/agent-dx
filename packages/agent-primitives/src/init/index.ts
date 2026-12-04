@@ -4,6 +4,7 @@ import { UsageError } from "../envelope.js";
 import {
   isPathContained,
   physicalRealpath,
+  placeLinkSource,
   resolveDeepestExisting,
   resolveDeepestExistingLenient,
   UnresolvablePathError,
@@ -116,8 +117,14 @@ export interface InitResult {
  * pre-validation or, for one planted after pre-validation ran, by the
  * write's own `O_NOFOLLOW` open (`ELOOP`); the resolved target falls
  * outside `--target-dir`; the platform does not offer the `O_NOFOLLOW`
- * constant the write's symlink guard is built from. */
+ * constant the write's symlink guard is built from; the directories on
+ * the way to the target run through a procfs (`target_in_procfs`,
+ * refused before anything is created); a directory on the way to the
+ * target cannot be created because the level above it is missing or
+ * takes no new entries (`target_directory_not_creatable`). */
 export type InitFsErrorReason =
+  | "target_in_procfs"
+  | "target_directory_not_creatable"
   | "target_not_a_directory"
   | "target_path_is_a_directory"
   | "target_not_a_regular_file"
@@ -280,6 +287,132 @@ interface ValidatedTarget {
  * further up the path (e.g. `.claude` itself pointing outside
  * `targetDir`) cannot redirect the write either.
  */
+/**
+ * Whether the directories on the way to `p` run through a procfs: `p`
+ * or a directory above it lies in one (`/proc` by spelling on every
+ * platform, or a filesystem `statfs` reports as procfs, which covers a
+ * procfs mounted or bind-mounted elsewhere), or is reached through a
+ * link of one, a symlink that points into one included. The walk is the
+ * one `probe` refuses a `link` value by (`placeLinkSource`): every
+ * directory component and every hop of `p`'s own symlink chain is
+ * looked at where it physically sits.
+ *
+ * `init` refuses such a target before it creates anything. A link of a
+ * procfs is followed by handle, not by the text `readlink` returns for
+ * it, so `/proc/<pid>/fd/<n>` of a directory that was removed is a
+ * directory that exists and takes no new entries: a `mkdir` below it
+ * answers `ENOENT` while its parent answers `EEXIST`, the one pair of
+ * answers a recursive `mkdir` never gets out of, and where the path
+ * leads is not something the containment check can place either.
+ *
+ * Exported for its own unit tests, which run on every platform.
+ */
+export function runsThroughProcfs(p: string): boolean {
+  const placement = placeLinkSource(p);
+  return "refused" in placement && placement.refused === "proc magic link";
+}
+
+/** True when something is at `p`, a dangling symlink included. */
+function lexists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Creates `dir` and every missing directory above it for `harness`'s
+ * target `filePath`, one level per `mkdir` call and never with
+ * `recursive`. The missing levels are found in one walk up from `dir`
+ * to the first level that exists (a dangling symlink counts as
+ * existing: `mkdir` cannot create there either), then created from the
+ * outermost one down.
+ *
+ * Every failure ends the call; nothing is retried. That is the point:
+ * `mkdirSync` with `recursive: true` answers `ENOENT` for a level by
+ * creating its parent and trying again, and never returns when the
+ * parent exists but takes no new entries (`/proc/<pid>/fd/<n>` of a
+ * removed directory on Linux, which `runsThroughProcfs` refuses up
+ * front; this is what bounds every shape that predicate does not
+ * know). `ENOENT` here is `target_directory_not_creatable`; `EEXIST`
+ * means the level appeared since the walk and goes on to the check
+ * below; any other error (`ENOTDIR`, `EACCES`) is thrown as it is for
+ * the caller to map.
+ *
+ * Each level is `lstat`-ed right after its `mkdir` and before the next
+ * one is made inside it: it must be a directory of its own. A symlink
+ * standing there was planted between the walk and the `mkdir`
+ * (`target_is_a_symlink`: it is not followed, so nothing is created
+ * through it), and anything else that is not a directory is
+ * `target_not_a_directory`. Levels that existed before the walk are
+ * not judged here, a symlink to a directory among them included: the
+ * caller's containment re-check of the finished path covers those.
+ *
+ * Last, `dir` itself must resolve to a directory, which also covers a
+ * `dir` that existed all along: a dangling symlink there is
+ * `target_directory_not_creatable`, a file `target_not_a_directory`.
+ *
+ * Exported for its own unit tests.
+ */
+export function createDirLevels(
+  dir: string,
+  harness: Harness,
+  filePath: string,
+): void {
+  const notCreatable = (level: string): InitFsUsageError =>
+    new InitFsUsageError(
+      `init: a directory on the way to the target for harness "${harness}" ` +
+        `could not be created (${level}): the level above it is missing or ` +
+        `takes no new entries: ${filePath}`,
+      "target_directory_not_creatable",
+    );
+  const notADirectory = (): InitFsUsageError =>
+    new InitFsUsageError(
+      `init: a path segment above the target for harness "${harness}" is ` +
+        `not a directory: ${filePath}`,
+      "target_not_a_directory",
+    );
+  const missing: string[] = [];
+  let cur = dir;
+  while (!lexists(cur)) {
+    missing.unshift(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break; // filesystem root
+    cur = parent;
+  }
+  for (const level of missing) {
+    try {
+      fs.mkdirSync(level);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") throw notCreatable(level);
+      if (code !== "EEXIST") throw err;
+    }
+    const made = fs.lstatSync(level);
+    if (made.isSymbolicLink()) {
+      throw new InitFsUsageError(
+        `init: a symbolic link appeared at ${level} while the directories ` +
+          `for the target for harness "${harness}" were created and will ` +
+          `not be followed: ${filePath}`,
+        "target_is_a_symlink",
+      );
+    }
+    if (!made.isDirectory()) throw notADirectory();
+  }
+  let reached: fs.Stats;
+  try {
+    reached = fs.statSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      throw notCreatable(dir);
+    }
+    throw err;
+  }
+  if (!reached.isDirectory()) throw notADirectory();
+}
+
 function resolveTargetPath(
   absTargetDir: string,
   resolvedTargetDir: string,
@@ -288,6 +421,18 @@ function resolveTargetPath(
   content: string,
 ): ValidatedTarget {
   const filePath = path.join(absTargetDir, HARNESS_REL_PATH[harness]);
+
+  // Before anything else looks at the path, and long before the write
+  // phase creates a directory: see `runsThroughProcfs`.
+  if (runsThroughProcfs(path.dirname(filePath))) {
+    throw new InitFsUsageError(
+      `init: the directories on the way to the target for harness ` +
+        `"${harness}" run through a procfs, where a path can lead to a ` +
+        `directory that takes no new entries; nothing was created ` +
+        `(--target-dir ${absTargetDir}): ${filePath}`,
+      "target_in_procfs",
+    );
+  }
 
   // `throwIfNoEntry: false` only suppresses ENOENT (nothing there yet, the
   // common case); an ancestor segment that is a file rather than a
@@ -389,15 +534,17 @@ function resolveTargetPath(
  * `target.existing`, read once during pre-validation behind the type check
  * there, so nothing here reads an entry of unknown type.
  *
- * `dir` is created (`mkdirSync` with `recursive: true`) unconditionally
- * before anything else, which is also documented behavior: a missing `-t`
- * directory (or any missing segment of the harness's own skill
- * subdirectory) is created rather than treated as an error. Once created,
- * its real path is re-checked for containment: `mkdirSync` walks straight
- * through an existing directory symlink instead of refusing it, so a
- * symlink introduced between `resolveTargetPath`'s own check and this
- * call (e.g. `.claude` created by something else in the meantime) would
- * otherwise still land the write outside `resolvedTargetDir`. The actual
+ * `dir` is created (`createDirLevels`: one `mkdir` per missing level,
+ * never `recursive`, each level checked before the next is made inside
+ * it) unconditionally before anything else, which is also documented
+ * behavior: a missing `-t` directory (or any missing segment of the
+ * harness's own skill subdirectory) is created rather than treated as an
+ * error. Once created, its real path is re-checked for containment: a
+ * level that already exists as a directory symlink is walked straight
+ * through instead of refused, so a symlink introduced between
+ * `resolveTargetPath`'s own check and this call (e.g. `.claude` created
+ * by something else in the meantime) would otherwise still land the
+ * write outside `resolvedTargetDir`. The actual
  * write opens the path with `O_NOFOLLOW`: `resolveTargetPath` already
  * refused a symlink that was there at pre-validation time, and this is
  * the matching guard for one planted in the gap between that check and
@@ -437,7 +584,7 @@ function writeOne(
   const { harness, filePath, existing } = target;
   const dir = path.dirname(filePath);
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    createDirLevels(dir, harness, filePath);
 
     // Placed physically, as `resolveDeepestExisting` places the target:
     // the JavaScript `realpath` collapses a `..` in a symlinked

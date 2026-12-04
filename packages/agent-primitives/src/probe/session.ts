@@ -991,8 +991,15 @@ export interface RunController {
   getRestoreState: () => RestoreState | null;
   /** Handed to `beginWorktree` as `onWorktreeAttempt`: records the path
    * and writes the repository-keyed marker before `git worktree add`
-   * runs. */
-  noteWorktreeAttempt: (worktreePath: string) => void;
+   * runs. The path is the copy's PHYSICAL one (`<physical log
+   * dir>/wt-<uuid>/wt`), which is what the cleanup removes and the
+   * marker names: neither goes through `--log-dir` as given. */
+  noteWorktreeAttempt: (copyRoot: string) => void;
+  /** Records where git created and registered the copy when that is
+   * not the path it was asked to (`WorktreeSyncFailure.landedAt`): the
+   * cleanup tries that path through the same gate, and names it in a
+   * warning when the gate refuses it or the removal fails. */
+  noteStrayCopy: (landedAt: string) => void;
   /** The promise that settles once `beginWorktree` has returned, however
    * it returned; the cleanup waits for it before removing anything. */
   setSyncSettled: (settled: Promise<void>) => void;
@@ -1000,20 +1007,25 @@ export interface RunController {
 
 export function createRunController(input: {
   realRoot: string;
-  logDir: string;
   wtScratchRoot: string;
   exitOnSignal: boolean;
   releaseLock: () => void;
   warnings: string[];
 }): RunController {
-  const { realRoot, logDir, wtScratchRoot, warnings } = input;
+  const { realRoot, wtScratchRoot, warnings } = input;
   let restoreState: RestoreState | null = null;
   // The worktree's path, set as soon as `git worktree add` is ABOUT to
   // create it (not once it succeeded) and read by `finally`/the signal
   // handler to clean it up on every exit path: an add interrupted
   // partway can leave a registered worktree, and cleanup needs the path
-  // to remove it.
+  // to remove it. It is the copy's physical path, as the sync placed it
+  // before the add: a symlinked ancestor of `--log-dir` re-pointed while
+  // the baseline or a mutant runs must not send the removal to whatever
+  // that spelling leads to by then and leave the real copy registered.
   let wtWorktreePath: string | undefined;
+  // Where git put the copy when it is not `wtWorktreePath` (see
+  // `noteStrayCopy`).
+  let wtStrayCopy: string | undefined;
   // Settles when `beginWorktree` has returned, however it returned. The
   // sync writes into the worktree (the tracked-diff apply, the
   // untracked-file copy), so a cleanup that started while the sync was
@@ -1040,20 +1052,47 @@ export function createRunController(input: {
     if (wtCleanupPromise) return wtCleanupPromise;
     if (wtWorktreePath === undefined) return Promise.resolve();
     const worktreePathForCleanup = wtWorktreePath;
+    // The log dir this run's copy was placed under, physically: two
+    // levels above the copy (`<log dir>/wt-<uuid>/wt`). The removal's
+    // own git logs are written there and the gate's containment is
+    // judged against it, never against `--log-dir` as given, which may
+    // lead elsewhere (or nowhere) by now.
+    const placedLogDir = path.dirname(path.dirname(worktreePathForCleanup));
+    const failedCleanup = (err: unknown) => ({
+      ok: false,
+      verified: false,
+      refused: false,
+      detail: err instanceof Error ? err.message : String(err),
+      logPaths: [] as string[],
+    });
     wtCleanupPromise = (async () => {
       await wtSyncSettled;
       const result = await cleanupWorktree(
         realRoot,
         worktreePathForCleanup,
-        logDir,
-        { track, scratchRoot: wtScratchRoot },
-      ).catch((err: unknown) => ({
-        ok: false,
-        verified: false,
-        refused: false,
-        detail: err instanceof Error ? err.message : String(err),
-        logPaths: [] as string[],
-      }));
+        placedLogDir,
+        { track, scratchRoot: placedLogDir },
+      ).catch(failedCleanup);
+      // A copy git created somewhere else than it was asked to: removed
+      // through the same gate when the gate admits it (a path of the
+      // scratch shape that git lists), named otherwise, since nothing
+      // else in this run or the next one points at it.
+      const strayCopy = wtStrayCopy;
+      if (strayCopy !== undefined) {
+        const stray = await cleanupWorktree(realRoot, strayCopy, placedLogDir, {
+          track,
+          scratchRoot: placedLogDir,
+        }).catch(failedCleanup);
+        if (!stray.ok) {
+          warnings.push(
+            `git created the isolation copy at ${strayCopy}, not where this ` +
+              `run placed it, and it was not removed ` +
+              `(${stray.detail ?? "unknown"}); if \`git -C ${realRoot} ` +
+              `worktree list\` still shows it, run \`git -C ${realRoot} ` +
+              `worktree remove --force --force -- ${strayCopy}\` manually`,
+          );
+        }
+      }
       if (result.ok) {
         removeMarkerFor(realRoot);
         if (!result.verified || result.detail !== undefined) {
@@ -1157,10 +1196,10 @@ export function createRunController(input: {
       restoreState = state;
     },
     getRestoreState: () => restoreState,
-    noteWorktreeAttempt: (worktreePath) => {
-      wtWorktreePath = worktreePath;
+    noteWorktreeAttempt: (copyRoot) => {
+      wtWorktreePath = copyRoot;
       writeMarker(realRoot, {
-        targetPath: worktreePath,
+        targetPath: copyRoot,
         backupPath: realRoot,
         preHash: "",
         mutatedHash: "",
@@ -1168,6 +1207,9 @@ export function createRunController(input: {
         timestamp: new Date().toISOString(),
         scratchRoot: wtScratchRoot,
       });
+    },
+    noteStrayCopy: (landedAt) => {
+      wtStrayCopy = landedAt;
     },
     setSyncSettled: (settled) => {
       wtSyncSettled = settled;
@@ -1287,6 +1329,12 @@ export function openTarget(
     displayFile: string;
     absFile: string;
     mutationFilePath: string;
+    /** The directory the backup is taken in. Under `-i worktree` the
+     * run's own scratch directory as the sync placed it physically
+     * (`WorktreeSyncSuccess.runDir`), so the restore reads the backup
+     * where it was written whatever `--log-dir` as given leads to by
+     * then; `--log-dir` itself for `inplace`. */
+    backupDir: string;
     preHash: string;
     originalContent: string;
   },
@@ -1298,7 +1346,11 @@ export function openTarget(
   // which is what bounds the restore's ancestor-mode capture: no
   // directory above that tree can be removed by a mutant applied inside
   // it, so none above it is ever recreated by a restore either.
-  const session = beginInplace(input.mutationFilePath, rt.logDir, rt.applyRoot);
+  const session = beginInplace(
+    input.mutationFilePath,
+    input.backupDir,
+    rt.applyRoot,
+  );
   rt.setRestoreState({
     restore: session.restore,
     targetPath: session.targetPath,
@@ -1570,6 +1622,10 @@ export async function prepareWorktreeSession(input: {
   );
   const wt = await wtStarted;
   if (!wt.ok) {
+    // Before the caller's cleanup runs: a copy git created somewhere
+    // else than the placed path is not reached by the removal of that
+    // path, so the cleanup is told about it here.
+    if (wt.landedAt !== undefined) controller.noteStrayCopy(wt.landedAt);
     return {
       ok: false,
       reason: wt.reason,

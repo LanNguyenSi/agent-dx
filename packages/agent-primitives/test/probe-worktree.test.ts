@@ -5807,13 +5807,16 @@ describe("probe(): worktree isolation, cleanup after SIGTERM and stale-worktree 
 
       // The verdict stands: the cleanup is best-effort.
       expect(result.status).toBe("killed");
-      expect(readMarkerFor(realRoot)?.targetPath).toBe(worktreePath);
+      // The marker and the cleanup's warning name the copy by its
+      // physical path, not by the log dir's spelling.
+      const copyRoot = resolveDeepestExisting(worktreePath);
+      expect(readMarkerFor(realRoot)?.targetPath).toBe(copyRoot);
       expect(
         result.warnings.some(
           (w) =>
-            w.includes(`the worktree at ${worktreePath} was not removed`) &&
+            w.includes(`the worktree at ${copyRoot} was not removed`) &&
             w.includes(
-              `git -C ${realRoot} worktree remove --force --force -- ${worktreePath}`,
+              `git -C ${realRoot} worktree remove --force --force -- ${copyRoot}`,
             ),
         ),
       ).toBe(true);
@@ -6151,7 +6154,8 @@ describe("probe(): worktree isolation, a signal landing while the worktree is st
     const realRoot = resolveDeepestExisting(repo);
     const marker = readMarkerFor(realRoot);
     expect(marker).toBeDefined();
-    expect(marker!.targetPath).toBe(worktreePath);
+    // The copy's physical path, not the log dir's spelling.
+    expect(marker!.targetPath).toBe(resolveDeepestExisting(worktreePath));
     expect(execLogs(logDir)).toEqual([]);
     // The leftover really is registered: asserted before the recovery
     // steps, so a regression that never created one reads as that.
@@ -6357,7 +6361,8 @@ describe("probe(): worktree isolation, a signal landing while the worktree is st
     // though the add never returned; it names the path and the log dir.
     const marker = readMarkerFor(realRoot);
     expect(marker).toBeDefined();
-    expect(marker!.targetPath).toBe(worktreePath);
+    // The copy's physical path, not the log dir's spelling.
+    expect(marker!.targetPath).toBe(resolveDeepestExisting(worktreePath));
     expect(marker!.scratchRoot).toBe(path.resolve(logDir));
     // The leftover really is registered (locked, as an interrupted add
     // leaves it): asserted before the recovery steps, so a regression
@@ -7357,13 +7362,15 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
       expect(result.status).toBe("killed");
       const worktreePath = result.isolation.path as string;
       expect(worktreePath).toBeTruthy();
+      // The cleanup's warnings name the copy by its physical path.
+      const copyRoot = resolveDeepestExisting(worktreePath);
       // A clean, verified removal: never the "unverified" wording the
       // sibling test below asserts for a registry that could not be
       // read at all.
       expect(
         result.warnings.some(
           (w) =>
-            w.includes(`the worktree at ${worktreePath} was removed, but`) &&
+            w.includes(`the worktree at ${copyRoot} was removed, but`) &&
             w.includes("unverified"),
         ),
       ).toBe(false);
@@ -7372,7 +7379,7 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
       );
       const match = result.warnings.filter(
         (w) =>
-          w.includes(`the worktree at ${worktreePath} was removed, but`) &&
+          w.includes(`the worktree at ${copyRoot} was removed, but`) &&
           w.includes("admin entry") &&
           w.includes("worktree prune") &&
           // G4: the composed message drops the redundant leading
@@ -7499,10 +7506,12 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
 
     expect(first.status).toBe("killed");
     const worktreePath = first.isolation.path as string;
+    // The cleanup's warning names the copy by its physical path.
+    const copyRoot = resolveDeepestExisting(worktreePath);
     expect(
       first.warnings.some(
         (w) =>
-          w.includes(`the worktree at ${worktreePath} was removed, but`) &&
+          w.includes(`the worktree at ${copyRoot} was removed, but`) &&
           w.includes("unverified"),
       ),
     ).toBe(true);
@@ -7725,8 +7734,11 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
       try {
         expect(result.status).toBe("survived");
         expect(worktreePath).toBeTruthy();
+        // The marker and the cleanup's warning name the copy by its
+        // physical path, not by the log dir's spelling.
+        const copyRoot = resolveDeepestExisting(worktreePath);
         const escape = result.warnings.filter((w) =>
-          w.includes(`the worktree at ${worktreePath} was not removed`),
+          w.includes(`the worktree at ${copyRoot} was not removed`),
         );
         expect(escape).toHaveLength(1);
         expect(escape[0]).toContain("still on disk");
@@ -7734,7 +7746,7 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
           `delete the marker file to clear it: ${markerFilePathFor(realRoot)}`,
         );
         expect(escape[0]).not.toContain("worktree remove --force --force");
-        expect(readMarkerFor(realRoot)?.targetPath).toBe(worktreePath);
+        expect(readMarkerFor(realRoot)?.targetPath).toBe(copyRoot);
         expect(fs.existsSync(worktreePath)).toBe(true);
       } finally {
         fs.chmodSync(path.dirname(worktreePath), 0o755);
