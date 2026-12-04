@@ -1128,8 +1128,9 @@ file this run mutates must still resolve inside the copy. A miss is
 `reason: "worktree_sync_failed"`, never a warning and never a verdict,
 since the run's next act is to write there.
 
-The copy's root is placed physically once, right after `git worktree
-add`, and that one path is what the untracked-file copy, the escape
+The copy's root is placed physically once, after the git steps that
+create the copy (`git worktree add` and the tracked-diff apply among
+them), and that one path is what the untracked-file copy, the escape
 check of the recreated untracked symlinks, every link destination, the
 check for a non-directory ancestor of a destination, the postcondition,
 the mutant write, a `patch` mutant's `git apply` and the mapped cwd are
@@ -1149,8 +1150,11 @@ and the removal at the end; the log dir's own files (logs, the backup a
 restore reads) are spelled through it as well. As its last step the
 sync asks where that spelling leads and fails with
 `worktree_sync_failed` when it is no longer the copy, so a symlinked
-ancestor of the log dir that is re-pointed while the sync runs refuses
-the run before a mutant is written. One re-pointed later, while the
+ancestor of the log dir that is re-pointed after the copy's root was
+placed refuses the run before a mutant is written. A re-point between
+`git worktree add` and the placement is not detected: the placed root
+is then whatever the new spelling leads to, the source tree included,
+and the run goes on there. One re-pointed later, while the
 baseline or a mutant runs, cannot move the mutant or the commands (both
 stay in the physical copy, and the source tree is not written), but the
 backup is then out of reach: the run ends `restore_failed` with no

@@ -291,6 +291,7 @@ describe("UnresolvablePathError always names a cause", () => {
   it.each([
     ["undefined", undefined],
     ["an empty string", ""],
+    ["a number", 5],
   ])(
     "a cause whose code property is %s, with a fixed reason: the fixed reason wins, and code stays undefined",
     (_label, codeValue) => {

@@ -686,8 +686,8 @@ export interface WorktreeSyncSuccess {
    * what the envelope reports and what the cleanup is handed; never a
    * path this run writes a mutant through or runs a command in. */
   worktreePath: string;
-  /** The copy's root as placed physically, once, right after `git
-   * worktree add` created it. `mappedCwd`, `mutatedCopyPaths` and a
+  /** The copy's root as placed physically, once, after the git steps
+   * that create the copy (`git worktree add` among them). `mappedCwd`, `mutatedCopyPaths` and a
    * `patch` mutant's apply root are spelled from it. */
   copyRoot: string;
   /** The physical `cwd`, re-based onto `copyRoot` at the relative path
