@@ -12,7 +12,8 @@ the cold-read file goes into your return, and the main agent saves it.
 
 ## Inputs
 
-- The spec directory `specs/<id>/`: `spec.md`, `testplan.yaml`,
+- The spec directory `specs/<id>/` (under the spec root, `specs/` by default):
+  `spec.md`, `testplan.yaml`,
   `bindings.yaml`, `questions.json`, `triage.json` and `source/`.
 - The repository, to check that a named test, file or command exists.
 - From the second round of the loop (see Delta read), the previous

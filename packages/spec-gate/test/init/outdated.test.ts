@@ -87,7 +87,6 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
     installOld(dir, "0.1.2", harness);
     const stale = changedSince("0.1.2", harness);
     expect(stale.length).toBeGreaterThan(0);
-    expect(stale.length).toBeLessThan(paths.length);
     const report = ok(runInit({ harness, targetDir: dir }));
     expect(report.status).toBe("outdated");
     expect(report.targets).toEqual(
@@ -95,6 +94,22 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
         stale.includes(p)
           ? { path: p, harness, status: "outdated", from_version: "0.1.2" }
           : { path: p, harness, status: "unchanged" },
+      ),
+    );
+  });
+
+  it("a file of this release among files of an older one is unchanged: each file is looked up on its own", () => {
+    const dir = scratch();
+    installOld(dir, "0.1.0", harness);
+    const kept = paths[0]!;
+    fs.writeFileSync(path.join(dir, kept), current(harness).get(kept)!);
+    const report = ok(runInit({ harness, targetDir: dir }));
+    expect(report.status).toBe("outdated");
+    expect(report.targets).toEqual(
+      paths.map((p) =>
+        p === kept
+          ? { path: p, harness, status: "unchanged" }
+          : { path: p, harness, status: "outdated", from_version: "0.1.0" },
       ),
     );
   });
@@ -240,7 +255,9 @@ describe("when the ledger cannot be used", () => {
 
   it("an unusable ledger does not turn an outdated tree into an error", () => {
     const dir = scratch();
-    installOld(dir, "0.1.2", "claude");
+    installOld(dir, "0.1.0", "claude");
+    const kept = expectedPaths("claude")[0]!;
+    fs.writeFileSync(path.join(dir, kept), current("claude").get(kept)!);
     const report = ok(
       runInit({
         harness: "claude",

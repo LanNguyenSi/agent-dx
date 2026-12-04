@@ -77,9 +77,11 @@ attachment by name, hash, size and type, repeatable; the file is never copied),
 `--no-raw` (do not write `ticket.md` and record `raw: false`) and `--check`
 (compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2
 on an error; it writes nothing and does not fetch, so it has no commit to read
-`specs_root` at: it looks under the default root `specs/` only, and a
-repository with `specs_root` set is not supported by `--check` yet, it fails
-with `meta-missing`). The file
+`specs_root` at: it reads `.spec-gate/config.yaml` of the working tree's git
+toplevel, for the place to look only, and uses the default root `specs/` when
+the directory is outside a git work tree or the file does not exist; a file
+that cannot be read or is not valid is refused with `specs-root-unusable`
+instead of being read as the default). The file
 format is described in [formats.md](formats.md). Each git call
 times out after 15 seconds; `--git-timeout <seconds>` or
 `SPEC_GATE_GIT_TIMEOUT` changes that. With `--carry-from <old-id>` it also
@@ -97,16 +99,21 @@ that does not depend on the root, an attachment that cannot be used or a
 
 ## intake github
 
-`spec-gate intake github <issue> --id <spec-id>` creates `specs/<id>/source/`
+`spec-gate intake github <issue> --id <spec-id>` creates `<root>/<id>/source/`
 in the target repository from one GitHub issue and nothing else: the issue
 title, body and comments become the sections of `ticket.md` (`title`, `body`,
 `comment-1`, ...), in the order the host returns them, and `base_commit` and
 `commands_ref` are set the same way `intake file` sets them. `<issue>` is
 `<owner>/<name>#<number>`, or the issue number alone with `--github-repo
 <owner/name>`; the two ways of naming the repository together are refused. A
-number that is a pull request is refused. It writes under the default spec root
-`specs/` only and does not read `specs_root` yet; in a repository that sets
-`specs_root`, use `intake file`. Its other options are `--repo
+number that is a pull request is refused. It writes under the spec root of the
+commit it fetches, as `intake file` does: `specs_root` of
+`.spec-gate/config.yaml` at that commit, `specs/` without one. The remote is
+fetched first, even when the directory already exists, so a refusal that
+depends on the root (`source-exists`) is made before the host API is asked
+anything; an address or repository name that cannot be used
+(`bad-github-input`) is refused before that, and wins over `source-exists`.
+Its other options are `--repo
 <dir>`, `--remote <name>`, `--branch <name>` (as for `intake file`, the branch
 of the remote whose head sets `base_commit` and `commands_ref`), `--git-timeout
 <seconds>` and `--no-raw` as for `intake file`, and `--api-url <url>` (an
