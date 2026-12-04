@@ -839,11 +839,13 @@ symlink <path> resolves to <target>, outside the isolation copy`), or,
 for a chain that cannot be placed, why (`untracked symlink <path> could
 not be resolved (<cause>)`, the cause being `link loop`, `.. after an
 unplaced component` or `proc magic link`), and the run goes on. The
-boundary: probe itself never writes through a recreated symlink, since
-its own writes are the mutant and the mapped cwd, and the postcondition
-below fails the run when either of those resolves out of the copy; what
-can leave the copy through such a link is a write made by `--pre` or
-the test command. `isolation.syncedUntrackedFiles` counts the
+boundary: probe's own mutant write and the directory `--pre` and the
+test command run in never go through such a link; only `--pre` or the
+test command itself can. That holds for a `--file` or a cwd that is
+spelled through the link too (and through a tracked symlink alike): the
+mutant is written, and the commands run, at the place the physical
+target or cwd has in the copy, not where the link leads (see "the copy's
+root" below). `isolation.syncedUntrackedFiles` counts the
 `ls-files` entries this sync acted on, not the number of files that
 ended up on disk -- entries excluded by the scratch or ancestor-boundary
 filter do not count; an entry skipped by its own type still counts as one. A gitignored
@@ -881,7 +883,8 @@ and deduplicated into one candidate list, and everything the link policy
 below accepts is symlinked into the worktree at the same relative path,
 so installed dependencies and tool caches are shared rather than
 reinstalled per probe. `--pre`/`-t` run with their cwd mapped onto the
-worktree at `--cwd`'s own relative offset from the containment root. Any
+worktree at the offset the physical `--cwd` has from the physical
+containment root (symlinks in either spelling resolved first). Any
 non-zero exit while syncing, or a genuine filesystem failure while
 copying/linking, is `status: "inconclusive"`,
 `reason: "worktree_sync_failed"`, exit `2`, never a verdict.
@@ -1126,14 +1129,32 @@ file this run mutates must still resolve inside the copy. A miss is
 since the run's next act is to write there.
 
 The copy's root is placed physically once, right after `git worktree
-add`, and that one path is what the escape check of the recreated
-untracked symlinks, every link destination, the check for a
-non-directory ancestor of a destination, the postcondition and the
-mapped cwd are spelled from. A `--log-dir` reached through a symlink is
-therefore one path to all of them, and `--pre` and the test command run
-in the copy's physical directory. What still names the copy through
-`--log-dir` as given: `isolation.path`, the git calls that create and
-remove the worktree, the untracked-file copy and the mutant write.
+add`, and that one path is what the untracked-file copy, the escape
+check of the recreated untracked symlinks, every link destination, the
+check for a non-directory ancestor of a destination, the postcondition,
+the mutant write, a `patch` mutant's `git apply` and the mapped cwd are
+spelled from. The mutant is written, and `--pre` and the test command
+run, at the very path the postcondition judged: the copy's physical
+root joined with the offset the physical target, or the physical cwd,
+has from the physical repository root. The spelling of `--file` or of
+the cwd plays no part in it, so one spelled through a symlink that
+leads back into the source tree by absolute path is mutated and run in
+the copy; a cwd spelled through a symlink runs in the copy of the
+directory it resolves to, and a cwd that resolves outside the
+repository root fails the sync (`worktree_sync_failed`).
+
+What still names the copy through `--log-dir` as given: `isolation.path`,
+`git worktree add`, the tracked-diff apply that precedes the placement,
+and the removal at the end; the log dir's own files (logs, the backup a
+restore reads) are spelled through it as well. As its last step the
+sync asks where that spelling leads and fails with
+`worktree_sync_failed` when it is no longer the copy, so a symlinked
+ancestor of the log dir that is re-pointed while the sync runs refuses
+the run before a mutant is written. One re-pointed later, while the
+baseline or a mutant runs, cannot move the mutant or the commands (both
+stay in the physical copy, and the source tree is not written), but the
+backup is then out of reach: the run ends `restore_failed` with no
+verdict and leaves the copy as it is.
 
 Limitations. A linked directory is SHARED with the source tree, not
 copied, and the policy judges only that link's own destination and its

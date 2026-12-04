@@ -46,13 +46,20 @@ afterEach(() => {
 /** The filesystem type `statfs` reports for a procfs on Linux. */
 const PROC_SUPER_MAGIC = 0x9fa0;
 
-/** Makes `statfs` report `dir`, and everything below it, as a procfs. */
+/**
+ * Makes `statfs` report `dir`, and everything in it, as a procfs, the
+ * way `statfs` answers: about the filesystem the path LEADS to. A path
+ * is followed first, so asking about a link inside `dir` whose target
+ * is elsewhere reports the target's filesystem, not a procfs. Asking
+ * about the link itself therefore misses it; asking about the directory
+ * that holds it does not.
+ */
 function reportAsProcfs(dir: string): void {
   const realStatfs = fs.statfsSync as (p: fs.PathLike) => fs.StatsFs;
   vi.spyOn(fs, "statfsSync").mockImplementation(((p: fs.PathLike) => {
     const stats = realStatfs(p);
-    const spelled = String(p);
-    if (spelled === dir || spelled.startsWith(`${dir}${path.sep}`)) {
+    const reached = fs.realpathSync.native(String(p));
+    if (reached === dir || reached.startsWith(`${dir}${path.sep}`)) {
       stats.type = PROC_SUPER_MAGIC;
     }
     return stats;
@@ -280,6 +287,22 @@ describe("UnresolvablePathError always names a cause", () => {
       "cannot resolve /p to a physical location (proc magic link)",
     );
   });
+
+  it.each([
+    ["undefined", undefined],
+    ["an empty string", ""],
+  ])(
+    "a cause whose code property is %s, with a fixed reason: the fixed reason wins, and code stays undefined",
+    (_label, codeValue) => {
+      const cause = Object.assign(new Error("detail"), { code: codeValue });
+      const err = new UnresolvablePathError("/p", cause, "kernel disagrees");
+      expect(err.code).toBeUndefined();
+      expect(err.reason).toBe("kernel disagrees");
+      expect(err.message).toBe(
+        "cannot resolve /p to a physical location (kernel disagrees)",
+      );
+    },
+  );
 
   it("neither an errno nor a fixed reason: the cause is 'lookup failed', never an empty text", () => {
     const err = new UnresolvablePathError("/p", new Error("detail"));

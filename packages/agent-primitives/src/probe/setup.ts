@@ -919,7 +919,10 @@ export async function openRunSetup(
   const rt: MutantRuntime = {
     root,
     logDir,
-    applyRoot: wtSession !== undefined ? wtSession.worktreePath : root,
+    // The copy's physical root, never `--log-dir` as given: a symlinked
+    // ancestor of the log dir re-pointed after the sync would send the
+    // apply into whatever tree that spelling leads to by then.
+    applyRoot: wtSession !== undefined ? wtSession.copyRoot : root,
     execEnv: {
       cwd: wtSession !== undefined ? wtSession.mappedCwd : cwd,
       logDir,
@@ -960,22 +963,26 @@ export async function openRunSetup(
   for (const named of distinct) {
     // The path actually mutated: the worktree's own copy of the target
     // under `-i worktree` (never the original tree), the target itself
-    // for `inplace`.
-    const mutationFilePath =
-      wtSession !== undefined
-        ? path.join(
-            wtSession.worktreePath,
-            path.relative(root, named.displayFile),
-          )
-        : named.displayFile;
+    // for `inplace`. The copy's path is the one the sync's postcondition
+    // judged: the copy's physical root joined with the offset the
+    // PHYSICAL target has from the physical repository root. It is not
+    // rebuilt here from `--log-dir` as given or from the target's
+    // spelling, either of which can run through a symlink that leads
+    // back into the source tree.
+    const copyPath = wtSession?.mutatedCopyPaths.get(named.absFile);
     // A gitignored target is neither tracked (so the tracked-diff sync
     // never carries it) nor an untracked-non-ignored file (so the
     // untracked sync explicitly excludes it): under `worktree`, that
-    // combination means `mutationFilePath` was simply never created, and
+    // combination means the copy's file was simply never created, and
     // nothing downstream (`beginInplace`'s own read of it, first) can
     // succeed against it. Named here, by a typed reason, instead of
-    // surfacing several frames later as a raw ENOENT.
-    if (wtSession !== undefined && !fs.existsSync(mutationFilePath)) {
+    // surfacing several frames later as a raw ENOENT. (A target with no
+    // copy path at all lies outside the root, which is refused before
+    // the sync starts.)
+    if (
+      wtSession !== undefined &&
+      (copyPath === undefined || !fs.existsSync(copyPath))
+    ) {
       discardOpened();
       return refuse(
         "inconclusive",
@@ -987,6 +994,7 @@ export async function openRunSetup(
         { logPaths: wtSession.logPaths },
       );
     }
+    const mutationFilePath = copyPath ?? named.displayFile;
     const preHash = await sha256File(named.displayFile);
     const result = await openTarget(rt, {
       displayFile: named.displayFile,

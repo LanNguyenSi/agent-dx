@@ -62,7 +62,8 @@ export function isPathContained(root: string, absTarget: string): boolean {
  * (`UnplacedReason`). When both are given the errno wins, and a cause
  * that carries neither is named `lookup failed`, so no refusal text
  * ends at "cannot resolve <path> to a physical location" with nothing
- * said about why.
+ * said about why. Only a non-empty string counts as an errno: a `code`
+ * property that is undefined or empty is no cause.
  */
 export class UnresolvablePathError extends Error {
   /** The path handed to `resolveDeepestExisting`. */
@@ -74,10 +75,12 @@ export class UnresolvablePathError extends Error {
   readonly reason: string;
 
   constructor(p: string, cause: unknown, fixedReason?: UnplacedReason) {
-    const code =
-      cause instanceof Error && "code" in cause
-        ? String((cause as NodeJS.ErrnoException).code)
-        : undefined;
+    // An errno is a non-empty string. A cause whose `code` is there but
+    // undefined, empty or not a string names nothing, and must not beat
+    // the fixed reason.
+    const raw: unknown =
+      cause instanceof Error && "code" in cause ? cause.code : undefined;
+    const code = typeof raw === "string" && raw.length > 0 ? raw : undefined;
     const reason = code ?? fixedReason ?? "lookup failed";
     super(`cannot resolve ${p} to a physical location (${reason})`, {
       cause,
