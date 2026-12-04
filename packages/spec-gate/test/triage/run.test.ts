@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { fileURLToPath } from "node:url";
 import { MAX_FILE_BYTES } from "../../src/lint/files.js";
 import { runTriage, triageExitCode } from "../../src/triage/run.js";
 
@@ -32,6 +33,8 @@ function discovererDoc(
   doc["blocking_unknowns"] = [];
   return { ...doc, ...overrides };
 }
+
+const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 
 const tmpRoots: string[] = [];
 
@@ -237,8 +240,13 @@ function refusal(
 
 describe("runTriage input decoding and size", () => {
   const invalid: [string, number[]][] = [
-    ["a lone continuation byte", [0xff]],
-    ["a truncated multi-byte sequence", [0xc3, 0x28]],
+    ["a byte that is never valid UTF-8", [0xff]],
+    ["a lone continuation byte", [0x80]],
+    ["a lead byte followed by an ASCII byte", [0xc3, 0x28]],
+    [
+      "a multi-byte sequence cut short by the next character",
+      [0xe2, 0x82, 0x28],
+    ],
     ["an overlong encoding", [0xc0, 0xaf]],
   ];
 
@@ -264,6 +272,20 @@ describe("runTriage input decoding and size", () => {
       }
     });
   }
+
+  it("a multi-byte sequence truncated at the end of the file is refused as not UTF-8", () => {
+    const { head, tail } = docAround();
+    const whole = Buffer.concat([head, Buffer.from("x"), tail]);
+    const inside = Buffer.concat([head, Buffer.from([0xe2, 0x82])]);
+    for (const bytes of [
+      Buffer.concat([whole, Buffer.from([0xe2, 0x82])]),
+      inside,
+    ]) {
+      const result = refusal(bytes);
+      expect(result.kind).toBe("not-utf8");
+      expect(triageExitCode(result)).toBe(2);
+    }
+  });
 
   it("valid multi-byte UTF-8 is read exactly and written back unchanged", () => {
     const { head, tail } = docAround();
@@ -402,20 +424,27 @@ describe("runTriage input decoding and size", () => {
     expect(runTriage(dir).ok).toBe(true);
   });
 
+  // A child process with a hard kill: a regression that opens the pipe
+  // blocking would hang an in-process call and never fail the test.
   it.skipIf(process.platform === "win32")(
     "a named pipe at triage.json is a read error and never blocks the run",
     () => {
       const dir = mkdtemp("fifo");
       const file = path.join(dir, "triage.json");
       execFileSync("mkfifo", [file]);
-      const result = runTriage(dir);
-      expect(result).toMatchObject({
-        ok: false,
-        kind: "read-error",
-        message: `triage: cannot read ${file}: not a regular file`,
+      const child = spawnSync(process.execPath, [cliPath, "triage", dir], {
+        encoding: "utf8",
+        timeout: 15000,
+        killSignal: "SIGKILL",
+        stdio: ["ignore", "pipe", "pipe"],
       });
+      expect(child.error).toBeUndefined();
+      expect(child.signal).toBeNull();
+      expect(child.status).toBe(2);
+      expect(child.stderr).toContain(`cannot read ${file}: not a regular file`);
       expect(fs.readdirSync(dir)).toEqual(["triage.json"]);
     },
+    30000,
   );
 });
 

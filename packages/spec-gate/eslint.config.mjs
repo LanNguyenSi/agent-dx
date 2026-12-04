@@ -39,6 +39,29 @@ export default [
           ],
         },
       ],
+      // The import-path rule above sees only static imports: close the
+      // dynamic spellings (`import("../state/x")`, `require("../state/x")`).
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "ImportExpression[source.type='Literal'][source.value=/(^|\\/)state(\\/|$)/]",
+          message:
+            "src/lint must not import src/state: move the shared code to src/formats or src/lint.",
+        },
+        {
+          selector:
+            "CallExpression[callee.name='require'][arguments.0.type='Literal'][arguments.0.value=/(^|\\/)state(\\/|$)/]",
+          message:
+            "src/lint must not import src/state: move the shared code to src/formats or src/lint.",
+        },
+        {
+          selector:
+            "CallExpression[callee.type='CallExpression'][callee.callee.name='createRequire'][arguments.0.type='Literal'][arguments.0.value=/(^|\\/)state(\\/|$)/]",
+          message:
+            "src/lint must not import src/state: move the shared code to src/formats or src/lint.",
+        },
+      ],
     },
   },
 ];
