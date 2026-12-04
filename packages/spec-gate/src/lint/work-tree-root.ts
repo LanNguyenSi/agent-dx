@@ -30,14 +30,21 @@ export type WorkTreeRootCode =
   "git-unavailable" | "config-unreadable" | "config-invalid";
 
 export type WorkTreeRoot =
-  | { ok: true; root: string }
+  | {
+      ok: true;
+      root: string;
+      /** The git toplevel the root was read at; absent outside a work tree. */
+      top?: string;
+    }
   | { ok: false; code: WorkTreeRootCode; message: string };
 
 /**
  * The spec root of the work tree `dir` lies in: `specs_root` of
  * `.spec-gate/config.yaml` at its git toplevel, the default `specs` when
- * `dir` is outside a git work tree or the file does not exist there. Never
- * throws; the message holds no absolute path.
+ * `dir` is outside a git work tree or the file does not exist there. Inside
+ * a work tree the result carries its toplevel, so a caller can compare the
+ * place of a directory with the root. Never throws; the message holds no
+ * absolute path.
  */
 export function specsRootInWorkTree(dir: string): WorkTreeRoot {
   let top: string;
@@ -57,7 +64,7 @@ export function specsRootInWorkTree(dir: string): WorkTreeRoot {
   const read = readSpecFile(top, CONFIG_PATH);
   if (!read.ok) {
     if (read.code === "input-missing") {
-      return { ok: true, root: DEFAULT_SPECS_ROOT };
+      return { ok: true, root: DEFAULT_SPECS_ROOT, top };
     }
     return {
       ok: false,
@@ -77,5 +84,5 @@ export function specsRootInWorkTree(dir: string): WorkTreeRoot {
       message: `${CONFIG_PATH} in the work tree is not valid (${first})`,
     };
   }
-  return { ok: true, root: parsed.value.specs_root };
+  return { ok: true, root: parsed.value.specs_root, top };
 }

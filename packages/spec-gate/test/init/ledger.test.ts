@@ -35,6 +35,22 @@ const ledgerOf = (...entries: [string, number][]): Ledger => ({
   entries: entries.map(([version, n]) => ({ version, files: files(n) })),
 });
 
+/**
+ * Whether a shipped ledger may sit above the package version: only when
+ * exactly one entry is above it (the ledger is ordered, so that is the last
+ * one and the entry before is released) and the run is not the build of a
+ * release tag of this package. `ref` is the `GITHUB_REF` of the run.
+ */
+function pendingStateAllowed(
+  versions: string[],
+  pkg: string,
+  ref: string | undefined,
+): boolean {
+  if (ref !== undefined && /^refs\/tags\/spec-gate\/v/.test(ref)) return false;
+  const above = versions.filter((v) => compareVersions(v, pkg) > 0);
+  return above.length === 1;
+}
+
 describe("the shipped ledger", { timeout: 60_000 }, () => {
   it("is valid and keeps its own rules", () => {
     const ledger = shipped();
@@ -209,17 +225,78 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ]);
       expect(r.code).toBe(0);
     });
-    it("on the shipped ledger passes up to the package version and fails above it, which is the pending state before the release bump", async () => {
-      const last = shipped().entries.at(-1)!.version;
+    it("on the shipped ledger passes up to the package version, and fails above it only in the one pending state outside a release build", async () => {
+      const versions = shipped().entries.map((e) => e.version);
+      const last = versions.at(-1)!;
       const r = await run(["--check", "--release"]);
       if (compareVersions(last, pkgVersion) <= 0) {
         expect(r.code).toBe(0);
       } else {
+        expect(
+          pendingStateAllowed(versions, pkgVersion, process.env["GITHUB_REF"]),
+          `the shipped ledger is above the package version ${pkgVersion} in a state a release build may not publish`,
+        ).toBe(true);
         expect(r.code).toBe(1);
         expect(r.stderr).toContain(
           `the last entry is ${last}, above the package version ${pkgVersion}`,
         );
       }
+    });
+    describe("the pending state a shipped ledger may be in", () => {
+      const tag = "refs/tags/spec-gate/v0.3.0";
+      it.each([
+        {
+          name: "exactly the last entry above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: undefined,
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, a branch ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/heads/master",
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, another package's tag",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: "refs/tags/agent-primitives/v0.3.0",
+          allowed: true,
+        },
+        {
+          name: "exactly the last entry above, the release ref of this package",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.2.0",
+          ref: tag,
+          allowed: false,
+        },
+        {
+          name: "two entries above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.1.0",
+          ref: undefined,
+          allowed: false,
+        },
+        {
+          name: "no entry above the package version, no release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.3.0",
+          ref: undefined,
+          allowed: false,
+        },
+        {
+          name: "no entry above the package version, the release ref",
+          versions: ["0.1.0", "0.2.0", "0.3.0"],
+          pkg: "0.3.0",
+          ref: tag,
+          allowed: false,
+        },
+      ])("$name: pending state allowed is $allowed", (c) => {
+        expect(pendingStateAllowed(c.versions, c.pkg, c.ref)).toBe(c.allowed);
+      });
     });
     it("is refused without --check", async () => {
       const r = await run(["--release"]);

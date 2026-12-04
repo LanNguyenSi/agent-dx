@@ -249,6 +249,48 @@ describe("intake github under the spec root", () => {
       const err = await refusedWith(run(fx, "sg-l", fakeFetch()));
       expect(err.code).toBe("source-exists");
     });
+
+    it("under specs/ together with a bad --api-url is refused as bad-github-input, the reader is made before the refusal is thrown", async () => {
+      const fx = await fixture();
+      fs.mkdirSync(path.join(fx.repo, "specs", "sg-n", "source"), {
+        recursive: true,
+      });
+      const seam = fakeFetch();
+      const err = await refusedWith(
+        run(fx, "sg-n", seam, { apiUrl: "http://example.com/api" }),
+      );
+      expect(err.code).toBe("bad-github-input");
+      expect(seam.paths).toEqual([]);
+    });
+
+    it("under specs/ is refused after the remote was fetched, before the host is asked", async () => {
+      const fx = await fixture();
+      fs.mkdirSync(path.join(fx.repo, "specs", "sg-o", "source"), {
+        recursive: true,
+      });
+      const other = path.join(fx.root, "other");
+      await git(
+        fx.root,
+        "clone",
+        "-q",
+        path.join(fx.root, "remote.git"),
+        other,
+      );
+      await git(other, "config", "user.email", "t@example.com");
+      await git(other, "config", "user.name", "t");
+      fs.writeFileSync(path.join(other, "more.txt"), "more\n");
+      await git(other, "add", "-A");
+      await git(other, "commit", "-qm", "more");
+      await git(other, "push", "-q", "origin", "HEAD:main");
+      const sha = await git(other, "rev-parse", "HEAD");
+      const seam = fakeFetch();
+      const err = await refusedWith(run(fx, "sg-o", seam));
+      expect(err.code).toBe("source-exists");
+      expect(seam.paths).toEqual([]);
+      expect(await git(fx.repo, "cat-file", "-t", `${sha}^{commit}`)).toBe(
+        "commit",
+      );
+    });
   });
 
   it("a symlinked first directory of the root is refused and the target stays empty", async () => {

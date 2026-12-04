@@ -109,8 +109,11 @@ title, body and comments become the sections of `ticket.md` (`title`, `body`,
 number that is a pull request is refused. It writes under the spec root of the
 commit it fetches, as `intake file` does: `specs_root` of
 `.spec-gate/config.yaml` at that commit, `specs/` without one. The remote is
-read first, so a refusal that depends on the root (`source-exists`) is made
-before the host is asked anything. Its other options are `--repo
+fetched first, even when the directory already exists, so a refusal that
+depends on the root (`source-exists`) is made before the host API is asked
+anything; an address or repository name that cannot be used
+(`bad-github-input`) is refused before that, and wins over `source-exists`.
+Its other options are `--repo
 <dir>`, `--remote <name>`, `--branch <name>` (as for `intake file`, the branch
 of the remote whose head sets `base_commit` and `commands_ref`), `--git-timeout
 <seconds>` and `--no-raw` as for `intake file`, and `--api-url <url>` (an

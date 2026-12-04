@@ -168,6 +168,38 @@ describe("answer: the spec directory under a configured root", () => {
     );
   });
 
+  it("a nested root refuses a directory of the same depth that shares only the last segment of the root", () => {
+    refused(
+      place("x/y/c/s1", { config: rootIs("a/b/c") }),
+      "spec-dir-not-spec-layout",
+    );
+  });
+
+  it("a nested root refuses a directory with other segments in front of the root", () => {
+    refused(
+      place("x/a/b/c/s1", { config: rootIs("a/b/c") }),
+      "spec-dir-not-spec-layout",
+    );
+  });
+
+  it("the default root refuses a specs directory below another directory of the work tree", () => {
+    refused(place("vendor/specs/s1"), "spec-dir-not-spec-layout");
+  });
+
+  it("a spec directory reached through a link to a directory above it is measured by its real place", () => {
+    const p = place("a/b/c/s1", { config: rootIs("a/b/c") });
+    const link = path.join(
+      fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "spec-gate-answer-link-")),
+      ),
+      "alias",
+    );
+    created.push(path.dirname(link));
+    fs.symlinkSync(p.top, link);
+    accepted({ top: p.top, spec: path.join(link, "a", "b", "c", "s1") });
+    expect(answered(p.spec)).toBe(1);
+  });
+
   it("the settings of the toplevel decide when the spec directory lies below it", () => {
     accepted(place("docs/specs/s1", { config: rootIs("docs/specs") }));
   });

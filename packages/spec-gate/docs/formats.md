@@ -877,8 +877,9 @@ allowed while the old root holds drafts without a log only, or no spec at all.
 and `intake file --check` have no reference commit, so they read the file of
 the working tree's git toplevel (the default root outside a git work tree or
 without the file; a file that cannot be read or is not valid is refused), for
-the place to look only: `answer` accepts a spec directory whose last segments
-are the root and one name, `--check` looks for `source/meta.json` under the
+the place to look only: `answer` accepts a spec directory that lies exactly at
+the root and one name below the toplevel (outside a work tree, the last
+segments decide), `--check` looks for `source/meta.json` under the
 root. They decide nothing about trust; every verb that judges a spec reads the
 root at its reference commit.
 

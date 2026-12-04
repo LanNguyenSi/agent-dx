@@ -45,7 +45,7 @@ const rootIs = (root: string): string => `specs_root: ${root}\n`;
 
 describe("specsRootInWorkTree: a valid or absent setting", () => {
   it("no settings file in a git work tree: the default root", () => {
-    expect(specsRootInWorkTree(workTree(null))).toEqual({
+    expect(specsRootInWorkTree(workTree(null))).toMatchObject({
       ok: true,
       root: "specs",
     });
@@ -53,25 +53,25 @@ describe("specsRootInWorkTree: a valid or absent setting", () => {
 
   it("a settings file without specs_root: the default root", () => {
     const dir = workTree("approval: none\n");
-    expect(specsRootInWorkTree(dir)).toEqual({ ok: true, root: "specs" });
+    expect(specsRootInWorkTree(dir)).toMatchObject({ ok: true, root: "specs" });
   });
 
   it("specs_root: specs", () => {
-    expect(specsRootInWorkTree(workTree(rootIs("specs")))).toEqual({
+    expect(specsRootInWorkTree(workTree(rootIs("specs")))).toMatchObject({
       ok: true,
       root: "specs",
     });
   });
 
   it("a root of one segment other than specs", () => {
-    expect(specsRootInWorkTree(workTree(rootIs("rfcs")))).toEqual({
+    expect(specsRootInWorkTree(workTree(rootIs("rfcs")))).toMatchObject({
       ok: true,
       root: "rfcs",
     });
   });
 
   it("a nested root a/b/c", () => {
-    expect(specsRootInWorkTree(workTree(rootIs("a/b/c")))).toEqual({
+    expect(specsRootInWorkTree(workTree(rootIs("a/b/c")))).toMatchObject({
       ok: true,
       root: "a/b/c",
     });
@@ -81,7 +81,7 @@ describe("specsRootInWorkTree: a valid or absent setting", () => {
     const dir = workTree(rootIs("docs/specs"));
     const below = path.join(dir, "docs", "specs", "s1");
     fs.mkdirSync(below, { recursive: true });
-    expect(specsRootInWorkTree(below)).toEqual({
+    expect(specsRootInWorkTree(below)).toMatchObject({
       ok: true,
       root: "docs/specs",
     });
@@ -95,9 +95,25 @@ describe("specsRootInWorkTree: a valid or absent setting", () => {
       path.join(below, ".spec-gate", "config.yaml"),
       rootIs("other"),
     );
-    expect(specsRootInWorkTree(below)).toEqual({
+    expect(specsRootInWorkTree(below)).toMatchObject({
       ok: true,
       root: "docs/specs",
+    });
+  });
+
+  it("carries the git toplevel, whatever depth the directory has", () => {
+    const dir = workTree(rootIs("a/b/c"));
+    const below = path.join(dir, "a", "b", "c", "s1");
+    fs.mkdirSync(below, { recursive: true });
+    expect(specsRootInWorkTree(dir)).toEqual({
+      ok: true,
+      root: "a/b/c",
+      top: dir,
+    });
+    expect(specsRootInWorkTree(below)).toEqual({
+      ok: true,
+      root: "a/b/c",
+      top: dir,
     });
   });
 });
@@ -118,6 +134,21 @@ describe("specsRootInWorkTree: outside a git work tree", () => {
       ok: true,
       root: "specs",
     });
+  });
+
+  it("the default root even when the process runs inside a work tree that names another root", () => {
+    const repo = workTree(rootIs("a/b/c"));
+    const outside = scratchDir();
+    const before = process.cwd();
+    process.chdir(repo);
+    try {
+      expect(specsRootInWorkTree(outside)).toEqual({
+        ok: true,
+        root: "specs",
+      });
+    } finally {
+      process.chdir(before);
+    }
   });
 });
 
