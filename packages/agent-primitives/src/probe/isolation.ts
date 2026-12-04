@@ -1276,9 +1276,10 @@ export async function beginWorktree(
     if (registeredBefore === undefined || !registeredBefore.ok) {
       return undefined;
     }
-    const after = await listRegisteredWorktrees(root, runDir, { track }).catch(
-      () => undefined,
-    );
+    const after = await listRegisteredWorktrees(root, runDir, {
+      track,
+      signal,
+    }).catch(() => undefined);
     if (after === undefined || !after.ok) return undefined;
     const known = new Set(registeredBefore.paths);
     const appeared = after.paths.filter(
@@ -1298,6 +1299,7 @@ export async function beginWorktree(
   // that case named without a path.
   const registeredBefore = await listRegisteredWorktrees(root, runDir, {
     track,
+    signal,
   }).catch(() => undefined);
   const addResult = await runGit(
     [
@@ -2550,11 +2552,12 @@ async function listRegisteredWorktreesViaGit(
   root: string,
   logDir: string,
   track: TrackGitCall,
+  signal?: AbortSignal,
 ): Promise<RegisteredWorktrees> {
   const list = (args: string[]): Promise<RunArgvResult> =>
     trackGit(
       track,
-      gitArgv(args, logDir, `worktree-list-${randomUUID()}.log`, root),
+      gitArgv(args, logDir, `worktree-list-${randomUUID()}.log`, root, signal),
     );
   const resolveAll = (paths: string[]): string[] =>
     paths.map((p) => resolveDeepestExistingLenient(path.resolve(p)));
@@ -2575,9 +2578,11 @@ async function listRegisteredWorktreesViaGit(
     return {
       ok: false,
       paths: [],
-      detail: nul.outputTruncated
-        ? "the listing was cut short"
-        : `git worktree list --porcelain -z exited ${String(nul.exitCode)}`,
+      detail: nul.aborted
+        ? "the listing was aborted"
+        : nul.outputTruncated
+          ? "the listing was cut short"
+          : `git worktree list --porcelain -z exited ${String(nul.exitCode)}`,
       logPath: nul.logPath,
       logPaths,
     };
@@ -2698,8 +2703,9 @@ async function listRegisteredWorktreesViaGitdirFiles(
   root: string,
   logDir: string,
   track: TrackGitCall,
+  signal?: AbortSignal,
 ): Promise<RegisteredWorktrees | undefined> {
-  const admin = await worktreeAdminDir(root, logDir, track);
+  const admin = await worktreeAdminDir(root, logDir, track, signal);
   const logPaths = [admin.logPath];
   if (admin.dir === undefined) return undefined;
   let ids: string[];
@@ -2799,15 +2805,24 @@ async function listRegisteredWorktreesViaGitdirFiles(
 export async function listRegisteredWorktrees(
   root: string,
   logDir: string,
-  opts: { track?: TrackGitCall } = {},
+  opts: { track?: TrackGitCall; signal?: AbortSignal } = {},
 ): Promise<RegisteredWorktrees> {
   const track: TrackGitCall = opts.track ?? ((started) => started);
-  const viaGit = await listRegisteredWorktreesViaGit(root, logDir, track);
+  const viaGit = await listRegisteredWorktreesViaGit(
+    root,
+    logDir,
+    track,
+    opts.signal,
+  );
   if (viaGit.ok) return viaGit;
+  // An aborted listing stays unknown: the gitdir-file fallback must not
+  // answer in its place.
+  if (opts.signal?.aborted) return viaGit;
   const viaGitdir = await listRegisteredWorktreesViaGitdirFiles(
     root,
     logDir,
     track,
+    opts.signal,
   );
   if (viaGitdir === undefined) return viaGit;
   return {
@@ -2825,6 +2840,7 @@ async function worktreeAdminDir(
   root: string,
   logDir: string,
   track: TrackGitCall,
+  signal?: AbortSignal,
 ): Promise<{ dir?: string; logPath: string }> {
   const result = await trackGit(
     track,
@@ -2833,6 +2849,7 @@ async function worktreeAdminDir(
       logDir,
       `git-common-dir-${randomUUID()}.log`,
       root,
+      signal,
     ),
   );
   const out = result.stdout.trim();

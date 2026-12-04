@@ -877,7 +877,14 @@ describe("beginWorktree / cleanupWorktree", () => {
 
     expect(result.ok).toBe(true);
     const calls = gitCalls();
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
+    // The registry listing taken before `worktree add` is the first call
+    // and a read-only one.
+    expect(calls[0]![1].slice(4, 7)).toEqual([
+      "worktree",
+      "list",
+      "--porcelain",
+    ]);
     expect(calls.slice(-2).map((call) => call[1].slice(4))).toEqual([
       ["rev-parse", "--git-dir"],
       ["rev-parse", "--git-common-dir"],
@@ -894,7 +901,7 @@ describe("beginWorktree / cleanupWorktree", () => {
       .map((call) => call[1])
       .filter(
         (args) =>
-          args.includes("worktree") ||
+          (args.includes("worktree") && !args.includes("list")) ||
           (args.includes("apply") && args.includes("--allow-empty")),
       );
     expect(contentWriteCalls).toHaveLength(2);
@@ -1101,11 +1108,17 @@ describe("beginWorktree / cleanupWorktree", () => {
       });
 
       expect(result.ok).toBe(true);
-      // worktree add, the tracked diff, the numstat count, the apply,
-      // the untracked listing, and both metadata directory lookups:
-      // every one of them under the signal.
+      // the registry listing before the add, worktree add, the tracked
+      // diff, the numstat count, the apply, the untracked listing, and
+      // both metadata directory lookups: every one of them under the
+      // signal.
       const calls = gitCalls();
-      expect(calls.length).toBe(7);
+      expect(calls.length).toBe(8);
+      expect(calls[0]![1].slice(4, 7)).toEqual([
+        "worktree",
+        "list",
+        "--porcelain",
+      ]);
       for (const call of calls) {
         expect(call[2].signal).toBe(controller.signal);
       }
@@ -1115,6 +1128,53 @@ describe("beginWorktree / cleanupWorktree", () => {
       expect(tracked).toHaveLength(calls.length);
       expect(closures).toHaveLength(calls.length);
       await Promise.all(closures);
+    });
+
+    it("the lookup after a copy that is gone again right after the add also runs under the caller's signal and is tracked, and it names no landing place", async () => {
+      const repo = initRepo();
+      const logDir = makeTmpDir();
+      const controller = new AbortController();
+      let placed: string | undefined;
+      let trackedCalls = 0;
+
+      const result = await beginWorktree({
+        root: repo,
+        cwd: repo,
+        logDir,
+        links: [],
+        mutatedPaths: [],
+        signal: controller.signal,
+        onWorktreeAttempt: (p) => {
+          placed = p;
+        },
+        track: async (started) => {
+          trackedCalls += 1;
+          const settled = await started;
+          const logPath = (settled as { logPath?: unknown }).logPath;
+          if (
+            placed !== undefined &&
+            typeof logPath === "string" &&
+            path.basename(logPath) === "worktree-add.log"
+          ) {
+            fs.rmSync(placed, { recursive: true, force: true });
+          }
+          return settled;
+        },
+      });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.reason).toBe("worktree_sync_failed");
+      expect(result.landedAt).toBeUndefined();
+      const listings = gitCalls().filter(
+        (c) => c[1].includes("worktree") && c[1].includes("list"),
+      );
+      // One before the add, one for the lookup after it.
+      expect(listings).toHaveLength(2);
+      for (const call of listings) {
+        expect(call[2].signal).toBe(controller.signal);
+      }
+      expect(trackedCalls).toBe(gitCalls().length);
     });
 
     it("an abort during the tracked-diff capture is reported as aborted, never as a sync failure", async () => {
@@ -1923,6 +1983,29 @@ describe("listRegisteredWorktrees and cleanupWorktree on a git that rejects -z, 
       (c) => c[1].includes("worktree") && c[1].includes("list"),
     );
   }
+
+  it("a listing whose signal is already aborted reports an unknown registry without the gitdir-files fallback, and runs its one git call under that signal", async () => {
+    const repo = initRepo();
+    const logDir = makeTmpDir();
+    addScratchWorktree(repo, scratchPath(logDir));
+    const controller = new AbortController();
+    controller.abort();
+
+    const listed = await listRegisteredWorktrees(repo, logDir, {
+      signal: controller.signal,
+    });
+
+    expect(listed.ok).toBe(false);
+    expect(listed.paths).toEqual([]);
+    expect(listed.form).toBeUndefined();
+    expect(listed.detail).toBe("the listing was aborted");
+    // The aborted -z listing is the only git call: no newline form, no
+    // `rev-parse` for the fallback, which would have answered from the
+    // admin entry on disk.
+    const calls = gitCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![2].signal).toBe(controller.signal);
+  });
 
   it("lists through the fallback when git rejects -z with the usage-error status alone, nothing on stderr", async () => {
     const repo = initRepo();
