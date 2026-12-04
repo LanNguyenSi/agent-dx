@@ -2054,6 +2054,26 @@ describe("listRegisteredWorktrees and cleanupWorktree on a git that rejects -z, 
     expect(listed.goneTargets).toBeUndefined();
   });
 
+  it("runs the gitdir-files fallback's rev-parse --git-common-dir under the caller's live signal", async () => {
+    const repo = initRepo();
+    const logDir = makeTmpDir();
+    const wt = scratchPath(logDir);
+    addScratchWorktree(repo, wt);
+    const controller = new AbortController();
+
+    const listed = await withPathPrepended(shimDir("fail-z"), () =>
+      listRegisteredWorktrees(repo, logDir, { signal: controller.signal }),
+    );
+
+    expect(listed.ok).toBe(true);
+    expect(listed.form).toBe("gitdir-files");
+    const revParse = gitCalls().filter((c) =>
+      c[1].includes("--git-common-dir"),
+    );
+    expect(revParse).toHaveLength(1);
+    expect(revParse[0]![2].signal).toBe(controller.signal);
+  });
+
   it("lists through the newline-separated --porcelain fallback when git rejects -z, reporting the paths the -z form reports", async () => {
     const repo = initRepo();
     const logDir = makeTmpDir();
