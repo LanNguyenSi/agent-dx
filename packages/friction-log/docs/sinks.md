@@ -18,7 +18,9 @@ Sink-specific configuration lives in `~/.config/friction-log/config.yml` (overri
 
 ## `markdown-file` (default)
 
-Writes a markdown file under `~/.local/share/friction-log/frictions/` (override with `FRICTION_LOG_MARKDOWN_DIR` or `--sink-target /path/to/dir`). YAML frontmatter with `friction_id`, `captured_at`, `priority`, `labels`, plus tool surface, category, and severity when set. No external dependencies.
+Writes a markdown file under `~/.local/share/friction-log/frictions/` (override with `FRICTION_LOG_MARKDOWN_DIR` or `--sink-target /path/to/dir`). YAML frontmatter with `friction_id`, `captured_at`, `priority`, `labels`, plus tool surface, category, severity, session id and source when set. No external dependencies.
+
+Every frontmatter string value is written as a double-quoted YAML scalar (`captured_at`, `tool_surface`, `category`, `severity`, `session_id`, `source`, and the `labels` entries), so a value copied from a hostile transcript or an imported note cannot open a line of its own or add a frontmatter key: `friction-log import` reads such a note back with each field exactly as stored and only the keys the sink wrote. `friction_id` (a SQLite integer) and `priority` (one of `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, validated when the template loads) are bare because they cannot hold anything else. Inside the quotes, `"` and `\` and the C0 controls use the escapes JSON and YAML share; DEL, the C1 controls (including U+0085) and U+2028/U+2029 also become `\uNNNN`, because some YAML readers treat those as line breaks. The `# ` body heading is the one place the note is lossy on purpose: CR and LF in the rendered title fold to a single space, since a heading may not start a new line. Note bodies are markdown, not frontmatter, so the template's `{{description}}` and friends stay verbatim.
 
 ## `stdout-json`
 
