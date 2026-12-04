@@ -11,11 +11,14 @@ export const PRIVATE_DIR_MODE = 0o700;
  * mode it already has. */
 export const PRIVATE_FILE_MODE = 0o600;
 
-/** Test seams: a fake `statSync` (a level owned by another uid cannot be
- * produced for real without root) and a fake temp directory. */
+/** Test seams: a fake `lstatSync` (a level owned by another uid cannot be
+ * produced for real without root), a fake temp directory, and a
+ * replacement for the single-level `mkdir` (a test plants or swaps a
+ * level between two steps of the creation). */
 export interface PrivateDirDeps {
   stat?: (path: string) => fs.Stats;
   tmpdir?: () => string;
+  mkdir?: (path: string, mode: number) => void;
 }
 
 /** Thrown when an existing directory on the default log location is not
@@ -27,31 +30,82 @@ export class PrivateDirError extends Error {
   }
 }
 
+/** True when something (a file, a directory, or a link even if dangling)
+ * is at `p`. `fs.existsSync` follows links and is false for a dangling
+ * one, which `mkdir` would still refuse with `EEXIST`. */
+function lexists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when `dir` is `root` or lies below it. */
+export function isUnder(dir: string, root: string): boolean {
+  return dir === root || dir.startsWith(root + path.sep);
+}
+
+/** What one walk from `dir` upward found. */
+export interface LevelPlan {
+  /** Levels that existed when the walk looked, innermost first. Only
+   * filled when a `boundary` is given: every level from `dir` up to and
+   * including `boundary`. */
+  existing: string[];
+  /** Levels that did not exist when the walk looked, in creation order
+   * (outermost first). A level that appears after the walk is therefore
+   * still one this call tries to create, and `mkdir` reports it as
+   * `EEXIST`. */
+  missing: string[];
+}
+
+/**
+ * Looks at every level of `dir` exactly once, from `dir` upward, and sorts
+ * each into `existing` or `missing`: a level is never judged in two
+ * separate looks, so none can fall between two lists. With a `boundary`
+ * the walk goes up to and including it; without one it stops at the first
+ * level that exists (that level and everything above it is not ours to
+ * check) and `existing` stays empty.
+ */
+export function planLevels(dir: string, boundary?: string): LevelPlan {
+  const existing: string[] = [];
+  const missing: string[] = [];
+  let cur = dir;
+  for (;;) {
+    if (lexists(cur)) {
+      if (boundary === undefined) break;
+      existing.push(cur);
+    } else {
+      missing.push(cur);
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break; // filesystem root
+    if (boundary !== undefined && !isUnder(parent, boundary)) break;
+    cur = parent;
+  }
+  missing.reverse();
+  return { existing, missing };
+}
+
 /** Every directory `mkdirSync(dir, { recursive: true })` would have to
  * create on top of what already exists, from the outermost missing level
  * down to `dir` itself, in creation order. Returns just `[dir]` when
  * `dir` (or, for a nested path, its lowest missing ancestor) already
  * exists, so the leaf is still always checked. */
 export function levelsToCreate(dir: string): string[] {
-  const missing: string[] = [];
-  let cur = dir;
-  for (;;) {
-    if (fs.existsSync(cur)) break;
-    missing.push(cur);
-    const parent = path.dirname(cur);
-    if (parent === cur) break; // filesystem root
-    cur = parent;
-  }
-  missing.reverse();
+  const { missing } = planLevels(dir);
   return missing.length > 0 ? missing : [dir];
 }
 
-/** Why `level` is not a directory this process can trust (a directory,
- * owned by the current uid, without group or other write), or
- * `undefined` when it is one. */
+/** Why `level` is not a directory this process can trust (a directory
+ * that is not a symbolic link, owned by the current uid, without group
+ * or other write), or `undefined` when it is one. The default `stat` is
+ * `lstatSync`: a link is never followed, so a level that someone else
+ * replaced by a link to a directory of ours is refused too. */
 export function untrustedLevelDetail(
   level: string,
-  stat: (path: string) => fs.Stats = fs.statSync,
+  stat: (path: string) => fs.Stats = fs.lstatSync,
 ): string | undefined {
   let levelStat: fs.Stats;
   try {
@@ -59,6 +113,9 @@ export function untrustedLevelDetail(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return `could not stat ${level}: ${message}`;
+  }
+  if (levelStat.isSymbolicLink?.() === true) {
+    return `${level} is a symbolic link`;
   }
   if (!levelStat.isDirectory()) {
     return `${level} exists and is not a directory`;
@@ -75,14 +132,57 @@ export function untrustedLevelDetail(
   return undefined;
 }
 
+/** The first of `levels` that is not a directory this process can trust,
+ * as its `untrustedLevelDetail`, or `undefined` when all are. */
+export function firstUntrustedLevel(
+  levels: Iterable<string>,
+  stat: (path: string) => fs.Stats = fs.lstatSync,
+): string | undefined {
+  for (const level of levels) {
+    const detail = untrustedLevelDetail(level, stat);
+    if (detail !== undefined) return detail;
+  }
+  return undefined;
+}
+
+/**
+ * Creates `levels` (outermost first) one directory at a time, each with
+ * mode `0700` and without `recursive`, and checks each level right after
+ * its creation and before the next one is created inside it. A level
+ * that appears between the caller's look and this create (`EEXIST`) was
+ * made by someone else, so it goes through the same checks as a level
+ * that existed all along. Returns the detail of the first level that is
+ * not trusted, or `undefined`; any other `mkdir` error is thrown.
+ *
+ * The caller still validates every level once more when the whole path
+ * is built (`firstUntrustedLevel`): a level can be swapped after its own
+ * check.
+ */
+export function createLevelsChecked(
+  levels: readonly string[],
+  deps: Pick<PrivateDirDeps, "stat" | "mkdir"> = {},
+): string | undefined {
+  const mkdir =
+    deps.mkdir ??
+    ((p: string, m: number): void => {
+      fs.mkdirSync(p, { mode: m });
+    });
+  for (const level of levels) {
+    try {
+      mkdir(level, PRIVATE_DIR_MODE);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+    const detail = untrustedLevelDetail(level, deps.stat);
+    if (detail !== undefined) return detail;
+  }
+  return undefined;
+}
+
 /** `<os tmpdir>/agent-primitives`: the shared parent of every default log
  * directory (`<parent>/<run id>`). */
 export function defaultLogParent(deps: PrivateDirDeps = {}): string {
   return path.join((deps.tmpdir ?? os.tmpdir)(), "agent-primitives");
-}
-
-function isUnder(dir: string, root: string): boolean {
-  return dir === root || dir.startsWith(root + path.sep);
 }
 
 /**
@@ -105,7 +205,7 @@ export function ensurePrivateDir(
   dir: string,
   deps: PrivateDirDeps = {},
 ): string {
-  const stat = deps.stat ?? fs.statSync;
+  const stat = deps.stat ?? fs.lstatSync;
   const abs = path.resolve(dir);
   const parent = defaultLogParent(deps);
   const isDefault = isUnder(abs, parent);
@@ -115,23 +215,31 @@ export function ensurePrivateDir(
     );
   };
   const checkAll = (levels: Iterable<string>): void => {
-    for (const level of levels) {
-      const detail = untrustedLevelDetail(level, stat);
-      if (detail !== undefined) refuse(detail);
-    }
+    const detail = firstUntrustedLevel(levels, stat);
+    if (detail !== undefined) refuse(detail);
   };
-  // On the default location, what exists is checked BEFORE anything is
-  // created inside it: nothing may be made under a directory that
-  // another user can write to.
-  const existing: string[] = [];
-  if (isDefault) {
-    for (let cur = abs; isUnder(cur, parent); cur = path.dirname(cur)) {
-      if (fs.existsSync(cur)) existing.push(cur);
-    }
-    checkAll(existing);
+  // One walk sorts every level into "existing" or "missing". On the
+  // default location what exists is checked BEFORE anything is created
+  // inside it: nothing may be made under a directory that another user can
+  // write to. A level that shows up after the walk was missing for it, so
+  // it is created (or found as `EEXIST`) and checked below.
+  const plan = planLevels(abs, isDefault ? parent : undefined);
+  if (isDefault) checkAll(plan.existing);
+  if (plan.missing.length === 0) {
+    // `abs` exists. A path that is not a directory still throws here, as
+    // it always did; a directory is a no-op.
+    fs.mkdirSync(abs, { recursive: true, mode: PRIVATE_DIR_MODE });
   }
-  const created = levelsToCreate(abs).filter((level) => !fs.existsSync(level));
-  fs.mkdirSync(abs, { recursive: true, mode: PRIVATE_DIR_MODE });
-  checkAll(created);
+  const untrusted = createLevelsChecked(plan.missing, {
+    stat,
+    mkdir: deps.mkdir,
+  });
+  if (untrusted !== undefined) refuse(untrusted);
+  // No level is trusted between its check and the return: every level
+  // of the path is looked at once more now that the whole path exists. The
+  // single walk above put each level from `abs` up to the default parent
+  // into one of the two lists, so none is missed; elsewhere only the levels
+  // this call created are ours to check.
+  checkAll(isDefault ? [...plan.existing, ...plan.missing] : plan.missing);
   return abs;
 }

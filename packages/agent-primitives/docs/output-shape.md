@@ -112,7 +112,16 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   not a directory owned by the current user, or is group- or
   world-writable, the command refuses with an error that names `-l`
   (nothing is created inside it and nothing is `chmod`-ed); pass `-l <dir>`
-  to use a directory of your own. Under umask `002` (Debian and Ubuntu
+  to use a directory of your own. A symbolic link is never followed there:
+  a link at any level of the default location is refused, also when it
+  points at a directory you own. The levels are created one at a time
+  (never `mkdir -p` in one call) and each is checked right after its
+  creation and before the next is made inside it, so a level that another
+  user creates between the check and the create is refused like one that
+  already existed; every level down from `<tmpdir>/agent-primitives` is checked once more
+  before the command goes on. What is left is the time between that last check and the first
+  write by path (Node has no `openat`), which only someone who can
+  already write the parent of the log directory could use. Under umask `002` (Debian and Ubuntu
   user-private groups) an earlier run left that directory `0775`, so it is
   refused too; remove it with `rm -rf "$(node -p
   'require("os").tmpdir()')/agent-primitives"` (with `sudo` when another

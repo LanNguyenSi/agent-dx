@@ -438,9 +438,29 @@ function resolveBase(
   return { ref: found.ref, sha, source: "default", detail: found.source };
 }
 
-function writePointer(
+/** Test seams: `afterPrecheck` runs between the first look at `.ai` and
+ * the create, `afterRecheck` between the second look and the check of its real
+ * path. */
+export interface PointerHooks {
+  afterPrecheck?: () => void;
+  afterRecheck?: () => void;
+}
+
+/**
+ * Writes `.ai/run` in the new worktree. `.ai` is looked at before it is
+ * created and again after, because a link planted in between would
+ * otherwise carry the write out of the worktree: the second look needs
+ * a directory that is not a link, and its real path must then be the
+ * worktree's own `.ai` (a swap can land between those two calls). The
+ * pointer itself is created with `O_EXCL | O_NOFOLLOW` and mode `0600`.
+ * Node has no `openat`, so a swap of `.ai` between the real-path check
+ * and that create is not stopped; the window is the time between two
+ * system calls.
+ */
+export function writePointer(
   worktree: string,
   runDir: string | undefined,
+  hooks: PointerHooks = {},
 ): CreateWorktreeResult["pointer"] {
   if (runDir === undefined) return { status: "not_requested" };
   const rel = ".ai/run";
@@ -480,8 +500,40 @@ function writePointer(
         };
       }
     }
+    hooks.afterPrecheck?.();
     fs.mkdirSync(aiDir, { recursive: true });
-    fs.writeFileSync(file, `${runDir}\n`, { flag: "wx" });
+    const aiStat = fs.lstatSync(aiDir);
+    if (aiStat.isSymbolicLink() || !aiStat.isDirectory()) {
+      return {
+        status: "skipped",
+        path: file,
+        reason: `.ai ${aiStat.isSymbolicLink() ? "became a symbolic link" : "is not a directory"}; not writing through it`,
+      };
+    }
+    hooks.afterRecheck?.();
+    const realWorktree = fs.realpathSync(worktree);
+    const realAi = fs.realpathSync(aiDir);
+    if (realAi !== path.join(realWorktree, ".ai")) {
+      return {
+        status: "skipped",
+        path: file,
+        reason: `.ai resolves outside the new worktree (${realAi}); not writing through it`,
+      };
+    }
+    const fd = fs.openSync(
+      file,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        (fs.constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeSync(fd, `${runDir}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
     return { status: "written", path: file, target: runDir };
   } catch (err) {
     return {
