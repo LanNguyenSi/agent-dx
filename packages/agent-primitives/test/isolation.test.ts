@@ -1003,7 +1003,11 @@ describe("beginWorktree / cleanupWorktree", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.mappedCwd).toBe(path.join(result.worktreePath, "sub"));
+    // Spelled from the copy's physical root: the log dir here sits under
+    // `os.tmpdir()`, which is itself reached through a symlink on macOS.
+    expect(result.mappedCwd).toBe(
+      path.join(fs.realpathSync.native(result.worktreePath), "sub"),
+    );
   });
 
   it("worktree_sync_failed when git worktree add itself fails (not a git repository)", async () => {

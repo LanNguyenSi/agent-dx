@@ -56,27 +56,108 @@ export function isPathContained(root: string, absTarget: string): boolean {
  * included; it is `undefined` for the `..` case and for a path the
  * kernel reaches although the walk found it missing, or reaches
  * somewhere other than where the walk placed it.
+ *
+ * The refusal always names a cause, in `reason` and in the message:
+ * the errno when the failed lookup carried one, else a fixed reason
+ * (`UnplacedReason`). When both are given the errno wins, and a cause
+ * that carries neither is named `lookup failed`, so no refusal text
+ * ends at "cannot resolve <path> to a physical location" with nothing
+ * said about why. Only a non-empty string counts as an errno: a `code`
+ * property that is undefined or empty is no cause.
  */
 export class UnresolvablePathError extends Error {
   /** The path handed to `resolveDeepestExisting`. */
   readonly path: string;
   /** The errno code of the failed lookup, e.g. `EACCES`. */
   readonly code: string | undefined;
+  /** The cause the message names: `code` when there is one, else a
+   * fixed reason. Never empty. */
+  readonly reason: string;
 
-  constructor(p: string, cause: unknown) {
-    const code =
-      cause instanceof Error && "code" in cause
-        ? String((cause as NodeJS.ErrnoException).code)
-        : undefined;
-    super(
-      `cannot resolve ${p} to a physical location${
-        code !== undefined ? ` (${code})` : ""
-      }`,
-      { cause },
-    );
+  constructor(p: string, cause: unknown, fixedReason?: UnplacedReason) {
+    // An errno is a non-empty string. A cause whose `code` is there but
+    // undefined, empty or not a string names nothing, and must not beat
+    // the fixed reason.
+    const raw: unknown =
+      cause instanceof Error && "code" in cause ? cause.code : undefined;
+    const code = typeof raw === "string" && raw.length > 0 ? raw : undefined;
+    const reason = code ?? fixedReason ?? "lookup failed";
+    super(`cannot resolve ${p} to a physical location (${reason})`, {
+      cause,
+    });
     this.name = "UnresolvablePathError";
     this.path = p;
     this.code = code;
+    this.reason = reason;
+  }
+}
+
+/**
+ * Why a path could not be placed, for a refusal no errno names. Every
+ * refusal the resolvers in this file make carries a cause: the errno of
+ * the failed lookup when there is one, else one of these.
+ *
+ * - `link loop`: a link source's chain is longer than
+ *   `MAX_LINK_SOURCE_HOPS` links, or the OS answered `ELOOP` for it.
+ * - `.. after an unplaced component`: a `..` would have to climb from a
+ *   component that could not be placed (missing, dangling, unreadable,
+ *   or below something that is not a directory).
+ * - `proc magic link`: the path runs through a procfs, where the kernel
+ *   may follow a link by handle rather than by the text `readlink`
+ *   returns for it (`liesInProcfs`).
+ * - `kernel disagrees`: the kernel reaches a path the walk found
+ *   missing, or another file than the one the walk placed
+ *   (`assertKernelAgrees`), and the walk followed no link of a procfs.
+ * - `lookup failed`: a lookup failed without an errno.
+ *
+ * A path that IS placed and lies outside a containment root is not in
+ * this list: the resolvers know no root, and the callers that do
+ * (`firstLinkSourceRefusal`, `setup.ts`, the untracked sync) name that
+ * cause in their own refusal or warning.
+ */
+export type UnplacedReason =
+  | "link loop"
+  | ".. after an unplaced component"
+  | "proc magic link"
+  | "kernel disagrees"
+  | "lookup failed";
+
+/** Where a procfs is conventionally mounted. */
+const PROC_ROOT = "/proc";
+
+/** The filesystem type `statfs` reports for a procfs on Linux
+ * (`PROC_SUPER_MAGIC`). */
+const PROC_SUPER_MAGIC = 0x9fa0;
+
+/**
+ * Whether the entry at `location` lies in a procfs. `location` must be
+ * a physical placement (every directory component already followed),
+ * the entry itself not followed.
+ *
+ * Two tests, either one enough:
+ *
+ * - by spelling: `location` is `/proc` or lies below it. This holds on
+ *   every platform and for a path that does not exist or cannot be
+ *   asked about, so the answer does not depend on what is mounted or
+ *   on whether a process id named in the path is alive;
+ * - by filesystem type: the directory HOLDING the entry is on a
+ *   filesystem `statfs` reports as procfs. That covers a procfs mounted
+ *   somewhere else and a bind mount of one. The directory is asked, not
+ *   the entry, because `statfs` follows a link and would report the
+ *   filesystem the link leads to. A directory that cannot be asked
+ *   (missing, unreadable, no `statfs`) is not taken for a procfs.
+ *
+ * Only procfs is recognized. A link the kernel follows by handle on
+ * some other filesystem is not.
+ */
+function liesInProcfs(location: string): boolean {
+  if (location === PROC_ROOT || location.startsWith(`${PROC_ROOT}/`)) {
+    return true;
+  }
+  try {
+    return fs.statfsSync(path.dirname(location)).type === PROC_SUPER_MAGIC;
+  } catch {
+    return false;
   }
 }
 
@@ -128,13 +209,22 @@ function errnoError(code: string, p: string): NodeJS.ErrnoException {
   return err;
 }
 
+/** What one physical walk has used up and seen. */
+interface WalkState {
+  /** Symlinks followed so far, across the whole walk. */
+  links: number;
+  /** Whether the walk followed a symlink that sits in a procfs. Only a
+   * walk handed `false` here looks; left `undefined`, it does not. */
+  procfsLink?: boolean;
+}
+
 /** `components` walked from the physical directory `start`, every
  * symlink followed (see `physicalRealpath`); `isDir` says whether the
  * location reached is a directory, which a following `..` needs. */
 function walkPhysical(
   start: string,
   components: readonly string[],
-  budget: { links: number },
+  budget: WalkState,
 ): { location: string; isDir: boolean } {
   let current = start;
   let isDir = true;
@@ -150,6 +240,9 @@ function walkPhysical(
       current = candidate;
       isDir = lst.isDirectory();
       continue;
+    }
+    if (budget.procfsLink === false && liesInProcfs(candidate)) {
+      budget.procfsLink = true;
     }
     if (++budget.links > MAX_LINK_SOURCE_HOPS) {
       throw errnoError("ELOOP", candidate);
@@ -235,9 +328,12 @@ function walkPhysical(
  * a path that changes between that answer and the caller's own use of
  * it is not covered by it. And it is asked here only:
  * `resolveLinkSourceTarget` and `physicalRealpath` answer from the walk
- * alone, so a `link` value named by repository content that is a
- * symlink to `/proc/<pid>/fd/<n>` of a removed directory is still
- * judged on the text `readlink` returns for it.
+ * alone. The link-source walk does not need the kernel's answer for
+ * the one case this check exists for on Linux: it refuses a chain that
+ * runs through a procfs outright (`placeLinkSource`), so a `link` value
+ * named by repository content that is a symlink to
+ * `/proc/<pid>/fd/<n>` of a removed directory is never judged on the
+ * text `readlink` returns for it.
  *
  * Every caller that decides whether a run may read, write or delete
  * what the path names (`probe`, `probe --plan`, the link policy,
@@ -301,7 +397,7 @@ function placeDeepestExisting(p: string, lenient: boolean): string {
         !lenient &&
         !(typeof code === "string" && UNPLACED_PATH_CODES.has(code))
       ) {
-        throw new UnresolvablePathError(p, err);
+        throw new UnresolvablePathError(p, err, "lookup failed");
       }
       continue;
     }
@@ -312,9 +408,16 @@ function placeDeepestExisting(p: string, lenient: boolean): string {
         new Error(
           `a ".." follows ${joinComponents(root, components.slice(0, kept + tail.indexOf("..")))}, which could not be placed`,
         ),
+        ".. after an unplaced component",
       );
     }
-    if (!lenient) assertKernelAgrees(p, spelling, placed, tail.length > 0);
+    if (!lenient) {
+      assertKernelAgrees(p, spelling, placed, tail.length > 0, () =>
+        followsProcfsLink(root, components)
+          ? "proc magic link"
+          : "kernel disagrees",
+      );
+    }
     return joinComponents(placed, tail);
   }
   // Not reached: the walk of no components (`kept` 0) cannot fail, so
@@ -325,9 +428,27 @@ function placeDeepestExisting(p: string, lenient: boolean): string {
     throw new UnresolvablePathError(
       p,
       new Error("no prefix of the path could be placed"),
+      "lookup failed",
     );
   }
   return joinComponents(root, components);
+}
+
+/** Whether the walk of `components` from `root` follows a symlink that
+ * sits in a procfs (`liesInProcfs`), wherever the walk itself ends or
+ * fails. Asked only once a path has already been refused, to name the
+ * cause; it decides nothing. */
+function followsProcfsLink(
+  root: string,
+  components: readonly string[],
+): boolean {
+  const state: WalkState = { links: 0, procfsLink: false };
+  try {
+    walkPhysical(root, components, state);
+  } catch {
+    // Where the walk stops does not matter here, only what it followed.
+  }
+  return state.procfsLink === true;
 }
 
 /**
@@ -348,12 +469,19 @@ function placeDeepestExisting(p: string, lenient: boolean): string {
  * reach the path, and reach the file that sits at `placed`, by device
  * and inode. A failed `stat` of either spelling, or two different
  * files, throws.
+ *
+ * A failed `stat` is named by its errno. The two refusals no errno
+ * names (the kernel reaches what the walk found missing, or another
+ * file than the one placed) are named by `disagreement`, asked only
+ * then: `proc magic link` when the walk followed a link of a procfs,
+ * `kernel disagrees` otherwise.
  */
 function assertKernelAgrees(
   p: string,
   spelling: string,
   placed: string,
   walkedUp: boolean,
+  disagreement: () => UnplacedReason,
 ): void {
   let reached: fs.BigIntStats;
   try {
@@ -363,7 +491,7 @@ function assertKernelAgrees(
     if (walkedUp && typeof code === "string" && UNPLACED_PATH_CODES.has(code)) {
       return;
     }
-    throw new UnresolvablePathError(p, err);
+    throw new UnresolvablePathError(p, err, "kernel disagrees");
   }
   if (walkedUp) {
     throw new UnresolvablePathError(
@@ -371,18 +499,20 @@ function assertKernelAgrees(
       new Error(
         `the kernel reaches ${spelling}, which could not be placed below ${placed}`,
       ),
+      disagreement(),
     );
   }
   let at: fs.BigIntStats;
   try {
     at = fs.statSync(placed, { bigint: true });
   } catch (err) {
-    throw new UnresolvablePathError(p, err);
+    throw new UnresolvablePathError(p, err, "kernel disagrees");
   }
   if (reached.dev !== at.dev || reached.ino !== at.ino) {
     throw new UnresolvablePathError(
       p,
       new Error(`the kernel does not reach ${placed} through ${spelling}`),
+      disagreement(),
     );
   }
 }
@@ -495,7 +625,10 @@ function isELOOP(err: unknown): boolean {
  * this function exists to close (see `firstLinkSourceRefusal` in
  * `index.ts`, which refuses such a link outright, with the containment
  * refusal's own non-disclosing wording and without consulting the
- * existence check first).
+ * existence check first). A chain that runs through a procfs is
+ * `undefined` as well, whatever the text of its links says
+ * (`placeLinkSource`, which is this walk with the cause kept, has the
+ * reason).
  *
  * `p` itself, placed physically, when it is not a symlink at all (or
  * cannot be lstat'ed, i.e. does not exist under any spelling): there is
@@ -512,37 +645,87 @@ function isELOOP(err: unknown): boolean {
  * ever handed a readlink-derived path.
  */
 export function resolveLinkSourceTarget(p: string): string | undefined {
-  let current = resolvePhysicalLocation(p);
-  if (current === undefined) return undefined;
+  const placement = placeLinkSource(p);
+  return "refused" in placement ? undefined : placement.target;
+}
+
+/** What `placeLinkSource` answers: the far end of the chain, or why the
+ * chain cannot be placed. */
+export type LinkSourcePlacement =
+  { target: string } | { refused: UnplacedReason };
+
+/**
+ * `resolveLinkSourceTarget` with the cause kept: the far end of `p`'s
+ * own symlink chain, or the reason the chain cannot be placed
+ * (`link loop`, `.. after an unplaced component`, `proc magic link`).
+ * The walk and its rules are described on `resolveLinkSourceTarget`,
+ * which is this function with the reason dropped.
+ *
+ * One refusal is decided here and not by the placement rule: a chain
+ * that runs through a procfs (`liesInProcfs`). The walk places a link
+ * by the text `readlink` returns for it, and for a link of a procfs
+ * that text is not where the kernel goes: `/proc/<pid>/fd/<n>` is
+ * followed by handle, so the descriptor of a removed directory is live
+ * while its text names nothing, or names some other directory that was
+ * created at the old path since, and `/proc/<pid>/root` and
+ * `/proc/<pid>/cwd` are followed into another process's view of the
+ * filesystem. A chain placed on such a text can read as inside a root
+ * the kernel leaves through it. So the chain is refused, not placed,
+ * as soon as one of its hops lies in a procfs (checked here, on every
+ * hop's own location, the last one included) or the placement of a hop
+ * would have to follow a link of a procfs as a directory component
+ * (checked in `placeComponents`). The refusal does not depend on
+ * whether the text and the kernel happen to agree at this moment, nor
+ * on whether the path exists.
+ *
+ * The cause is for a caller that reports to the operator about the
+ * operator's own tree (the untracked sync's warning). The refusal of a
+ * `link` value named by repository content keeps its one wording for
+ * every unplaceable chain (`firstLinkSourceRefusal`): which of these
+ * reasons applies can depend on what exists outside the root.
+ */
+export function placeLinkSource(p: string): LinkSourcePlacement {
+  let placed = placePhysical(p);
   // `hop` counts the links followed so far. Every iteration first
   // decides `current` itself (not a symlink: the chain ends here, and
   // the cap has nothing to say about it), so the cap is only ever
   // applied to a link that would be one more than `MAX_LINK_SOURCE_HOPS`
   // deep: a chain of exactly that many links is decided on its far end.
   for (let hop = 0; ; hop++) {
+    if ("refused" in placed) return placed;
+    const current = placed.location;
+    if (liesInProcfs(current)) return { refused: "proc magic link" };
     let lst: fs.Stats;
     try {
       lst = fs.lstatSync(current);
     } catch (err) {
-      if (isELOOP(err)) return undefined;
-      return current;
+      if (isELOOP(err)) return { refused: "link loop" };
+      return { target: current };
     }
-    if (!lst.isSymbolicLink()) return current;
+    if (!lst.isSymbolicLink()) return { target: current };
     // The hop cap was reached without the chain ending: functionally
     // the same as a genuine `ELOOP`, and refused the same non-disclosing
     // way.
-    if (hop >= MAX_LINK_SOURCE_HOPS) return undefined;
+    if (hop >= MAX_LINK_SOURCE_HOPS) return { refused: "link loop" };
     let rawTarget: string;
     try {
       rawTarget = fs.readlinkSync(current);
     } catch (err) {
-      if (isELOOP(err)) return undefined;
-      return current;
+      if (isELOOP(err)) return { refused: "link loop" };
+      return { target: current };
     }
-    const next = resolveLinkHop(current, rawTarget);
-    if (next === undefined) return undefined;
-    current = next;
+    placed = placePhysical(linkHopSpelling(current, rawTarget));
   }
+}
+
+/** The path one symlink hop names, as a plain string: an absolute
+ * target as it is, a relative one spliced onto the link's own directory
+ * (never through `path.join`/`path.resolve`, which collapse a `..`
+ * lexically; see `resolveLinkHop`). */
+function linkHopSpelling(linkPath: string, rawTarget: string): string {
+  return path.isAbsolute(rawTarget)
+    ? rawTarget
+    : `${path.dirname(linkPath)}${path.sep}${rawTarget}`;
 }
 
 /**
@@ -569,22 +752,18 @@ export function resolveLinkSourceTarget(p: string): string | undefined {
  * version did) left the final placement to a lexical resolver.
  *
  * `undefined` when the directory part cannot be placed: a `..` that
- * would climb from a component the filesystem could not resolve, or a
- * cycle among the ancestor components (`resolvePhysicalLocation`'s
- * docblock has the rule). That is the same unresolvable-chain answer
- * the walk gives for a cycle among the hops themselves, so the caller
- * refuses without ever running a containment check on a half-resolved
- * path.
+ * would climb from a component the filesystem could not resolve, a
+ * cycle among the ancestor components, or a link of a procfs among
+ * them (`resolvePhysicalLocation`'s docblock has the rule). That is the
+ * same unresolvable-chain answer the walk gives for a cycle among the
+ * hops themselves, so the caller refuses without ever running a
+ * containment check on a half-resolved path.
  */
 export function resolveLinkHop(
   linkPath: string,
   rawTarget: string,
 ): string | undefined {
-  return resolvePhysicalLocation(
-    path.isAbsolute(rawTarget)
-      ? rawTarget
-      : `${path.dirname(linkPath)}${path.sep}${rawTarget}`,
-  );
+  return resolvePhysicalLocation(linkHopSpelling(linkPath, rawTarget));
 }
 
 /**
@@ -615,7 +794,10 @@ export function resolveLinkHop(
  * `gone` exists) that lets the answer differ by whether an out-of-root
  * path happens to exist. A cycle among the symlinked components (more
  * than `MAX_LINK_SOURCE_HOPS` links followed inside one placement, or
- * the OS's own `ELOOP`) is `undefined` for the same reason.
+ * the OS's own `ELOOP`) is `undefined` for the same reason. So is a
+ * directory component that is a link of a procfs (`liesInProcfs`): its
+ * `readlink` text is not where the kernel goes (`placeLinkSource`), so
+ * it is not followed at all.
  *
  * Never `path.join`, `path.resolve`, or the JavaScript `fs.realpathSync`
  * (which normalises with `path.resolve` first and splices link targets
@@ -632,18 +814,33 @@ export function resolveLinkHop(
  * package passes an absolute path.
  */
 export function resolvePhysicalLocation(p: string): string | undefined {
+  const placed = placePhysical(p);
+  return "refused" in placed ? undefined : placed.location;
+}
+
+/** A placement the rule on `resolvePhysicalLocation` refuses, with the
+ * reason. */
+interface RefusedPlacement {
+  refused: UnplacedReason;
+}
+
+/** `resolvePhysicalLocation` with the cause kept: the placement of `p`,
+ * or why the rule refuses it. */
+function placePhysical(p: string): { location: string } | RefusedPlacement {
   const { root, components } = splitPath(
     path.isAbsolute(p) ? p : `${process.cwd()}${path.sep}${p}`,
   );
-  if (components.length === 0) return root;
+  if (components.length === 0) return { location: root };
   const last = components[components.length - 1];
   const budget = { links: 0 };
   if (last === "..") {
-    return placeComponents(root, components, budget)?.location;
+    const climbed = placeComponents(root, components, budget);
+    if ("refused" in climbed) return climbed;
+    return { location: climbed.location };
   }
   const placed = placeComponents(root, components.slice(0, -1), budget);
-  if (placed === undefined) return undefined;
-  return appendComponent(placed.location, last);
+  if ("refused" in placed) return placed;
+  return { location: appendComponent(placed.location, last) };
 }
 
 /** `p` split into its filesystem root and its components, with empty
@@ -676,18 +873,22 @@ function appendComponent(dir: string, name: string): string {
  * (`false` once a component could not be looked up, after which the
  * rest was appended verbatim). `budget` counts the symlinks followed
  * across the whole placement, recursion included, so a cycle among the
- * components cannot recurse forever. */
+ * components cannot recurse forever. A placement the rule refuses comes
+ * back as the reason instead: a `..` after an unplaced component, a
+ * cycle, or a link of a procfs that would have to be followed as a
+ * directory component (`placeLinkSource` says why that one is never
+ * followed). */
 function placeComponents(
   start: string,
   components: readonly string[],
   budget: { links: number },
-): { location: string; placed: boolean } | undefined {
+): { location: string; placed: boolean } | RefusedPlacement {
   let current = start;
   let placed = true;
   for (const component of components) {
     if (component === "..") {
       // The rule: never climb from a prefix that did not resolve.
-      if (!placed) return undefined;
+      if (!placed) return { refused: ".. after an unplaced component" };
       current = path.dirname(current);
       continue;
     }
@@ -700,7 +901,7 @@ function placeComponents(
     try {
       lst = fs.lstatSync(candidate);
     } catch (err) {
-      if (isELOOP(err)) return undefined;
+      if (isELOOP(err)) return { refused: "link loop" };
       placed = false;
       current = candidate;
       continue;
@@ -709,12 +910,13 @@ function placeComponents(
       current = candidate;
       continue;
     }
-    if (++budget.links > MAX_LINK_SOURCE_HOPS) return undefined;
+    if (liesInProcfs(candidate)) return { refused: "proc magic link" };
+    if (++budget.links > MAX_LINK_SOURCE_HOPS) return { refused: "link loop" };
     let rawTarget: string;
     try {
       rawTarget = fs.readlinkSync(candidate);
     } catch (err) {
-      if (isELOOP(err)) return undefined;
+      if (isELOOP(err)) return { refused: "link loop" };
       placed = false;
       current = candidate;
       continue;
@@ -723,7 +925,7 @@ function placeComponents(
       ? splitPath(rawTarget)
       : { root: current, components: splitComponents(rawTarget) };
     const landed = placeComponents(target.root, target.components, budget);
-    if (landed === undefined) return undefined;
+    if ("refused" in landed) return landed;
     current = landed.location;
     placed = landed.placed;
   }
