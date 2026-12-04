@@ -833,7 +833,17 @@ source tree does: an absolute target, or a relative one resolving out
 of the copy through `..`, still reaches the real tree, so a `--pre`/`-t`
 writing through it is not isolated for that path; after the complete
 untracked sync the copy rechecks every recreated symlink, so every hop
-of an escaping chain is warned. `isolation.syncedUntrackedFiles` counts the
+of an escaping chain is warned. That is a warning and stays one, not a
+refusal: the warning names the symlink and where it resolves (`untracked
+symlink <path> resolves to <target>, outside the isolation copy`), or,
+for a chain that cannot be placed, why (`untracked symlink <path> could
+not be resolved (<cause>)`, the cause being `link loop`, `.. after an
+unplaced component` or `proc magic link`), and the run goes on. The
+boundary: probe itself never writes through a recreated symlink, since
+its own writes are the mutant and the mapped cwd, and the postcondition
+below fails the run when either of those resolves out of the copy; what
+can leave the copy through such a link is a write made by `--pre` or
+the test command. `isolation.syncedUntrackedFiles` counts the
 `ls-files` entries this sync acted on, not the number of files that
 ended up on disk -- entries excluded by the scratch or ancestor-boundary
 filter do not count; an entry skipped by its own type still counts as one. A gitignored
@@ -1114,6 +1124,16 @@ The postcondition, once every link exists: the mapped cwd and every
 file this run mutates must still resolve inside the copy. A miss is
 `reason: "worktree_sync_failed"`, never a warning and never a verdict,
 since the run's next act is to write there.
+
+The copy's root is placed physically once, right after `git worktree
+add`, and that one path is what the escape check of the recreated
+untracked symlinks, every link destination, the check for a
+non-directory ancestor of a destination, the postcondition and the
+mapped cwd are spelled from. A `--log-dir` reached through a symlink is
+therefore one path to all of them, and `--pre` and the test command run
+in the copy's physical directory. What still names the copy through
+`--log-dir` as given: `isolation.path`, the git calls that create and
+remove the worktree, the untracked-file copy and the mutant write.
 
 Limitations. A linked directory is SHARED with the source tree, not
 copied, and the policy judges only that link's own destination and its
@@ -1506,13 +1526,31 @@ walk gets `ENOTDIR` for `<file>/..namedfork`; on Linux, a link into
 `readlink` returns for it (`/proc/<pid>/fd/<n>` of a removed directory or
 an unlinked file); a path through more symlinks than the kernel follows
 in one lookup (fewer than the 64 the walk follows); and `<file>/.`, which
-is `ENOTDIR` to the kernel. One shape of the `/proc` kind stays open on
-Linux: a `link` value named by repository content (a `--plan` file's or
-the defaults file's own) that is a symlink to `/proc/<pid>/fd/<n>` of a
-removed directory is judged by the link-source walk on the `readlink`
-text alone, so when that text names a path inside the root the value is
-accepted, and the run links the in-root path the text names, not the
-removed directory. A `--link` value carrying a
+is `ENOTDIR` to the kernel. Such a refusal always names its cause: the
+errno when the failed lookup had one (`cannot resolve <path> to a
+physical location (EACCES)`), else one of `.. after an unplaced
+component`, `proc magic link` (the two answers disagree and the walk
+followed a link of a procfs), `kernel disagrees` (they disagree without
+one) and `lookup failed`. The link-source walk, which judges a `link`
+value by where its own symlink chain ends, does not ask the kernel; it
+refuses a chain that runs through a procfs instead. A chain is refused
+as soon as one of its hops lies under `/proc` (by its spelling, so
+whether the path exists or the process id in it is alive changes
+nothing) or on a filesystem that reports itself as procfs (a procfs
+mounted elsewhere, Linux), and when placing a hop would mean following
+such a link as a directory (`/proc/<pid>/cwd/<path>`,
+`/proc/<pid>/root/<path>`, `/dev/fd/<n>`). A `link` value named by
+repository content (a `--plan` file's or the defaults file's own) whose
+chain does that is answered `file_outside_root` with the wording of any
+link that does not resolve inside the root, whatever the `readlink` text
+of the link names: `/proc/<pid>/fd/<n>` of a removed directory can name
+a directory inside the root while the kernel follows the link to the
+removed one. An operator's own `--link` through such a link falls back
+to the placement above, so the run is refused (`file_outside_root`,
+`proc magic link`) when the kernel does not reach what the text names
+and goes on as before when it does. Only procfs is recognized this way:
+a link the kernel follows by handle on some other filesystem is still
+judged on its text. A `--link` value carrying a
 `$(...)` command substitution or a backtick is refused outright
 (`InvalidArgumentError`, before anything runs) rather than merely being
 inert the way it already is for `-p`/`--file` above: the same rule

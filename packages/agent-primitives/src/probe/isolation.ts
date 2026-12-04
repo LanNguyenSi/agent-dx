@@ -8,7 +8,7 @@ import {
   resolveDeepestExisting,
   resolveDeepestExistingLenient,
   UnresolvablePathError,
-  resolveLinkSourceTarget,
+  placeLinkSource,
   absoluteSpelling,
   physicalRealpath,
 } from "./containment.js";
@@ -828,7 +828,7 @@ function copyRegularFile(src: string, dest: string): void {
  * escapes through `..`, resolves outside the copy exactly as it did in
  * the source tree, so a `--pre`/`-t` writing through it reaches the
  * real tree rather than the isolated one. The check runs on the link's
- * OWN chain -- `resolveLinkSourceTarget` on the recreated link, which
+ * OWN chain -- `placeLinkSource` on the recreated link, which
  * follows every hop the same way the filesystem would (a `..` through a
  * symlinked component climbs from where that component points) and
  * places a dangling far end under its real parent -- rather than on a
@@ -840,7 +840,13 @@ function copyRegularFile(src: string, dest: string): void {
  * rather than refusing the sync outright, since a copy that carries
  * every symlink the source tree has is the isolation this function
  * promises, and a symlink escaping the copy is a property of the SOURCE
- * tree, not a mistake this sync made.
+ * tree, not a mistake this sync made. Nothing this tool writes goes
+ * through such a link: its own writes are the mutant and the files
+ * under the mapped cwd, and the postcondition at the end of the sync
+ * fails the run when either of those resolves out of the copy. What can
+ * leave the copy through the link is a write of `--pre` or the test
+ * command, which is the operator's own command and what the warning is
+ * for.
  */
 function copySymlink(
   src: string,
@@ -863,29 +869,31 @@ function warnIfCopiedSymlinkEscapes(
   warnings: string[],
 ): void {
   // Placed physically, by the same chain walk the link refusal uses
-  // (`resolveLinkSourceTarget`: every hop through `resolvePhysicalLocation`,
+  // (`placeLinkSource`: every hop through `resolvePhysicalLocation`,
   // never a lexical `path.resolve` or the JavaScript `fs.realpathSync`),
   // so a target that climbs with `..` through a symlinked component of
   // its own (`sub/../name`, `sub` itself a link to somewhere outside the
   // copy) is reported where the OS would take it, which a lexical
   // collapse spells as an in-copy path that does not exist and so reads
   // back as contained.
-  const resolved = resolveLinkSourceTarget(copied.dest);
-  if (resolved === undefined) {
+  const placement = placeLinkSource(copied.dest);
+  if ("refused" in placement) {
     // A chain that cannot be placed (a cycle among its hops or ancestor
-    // components, or a `..` climbing from a component the filesystem
-    // could not resolve) is warned about unconditionally rather than
-    // judged on a lexical stand-in, which for exactly these shapes is
-    // what would read back as contained.
+    // components, a `..` climbing from a component the filesystem could
+    // not resolve, or a link through a procfs) is warned about
+    // unconditionally rather than judged on a lexical stand-in, which
+    // for exactly these shapes is what would read back as contained.
+    // The warning names the cause the walk gave.
     warnings.push(
-      `untracked symlink ${copied.displayRelPath} could not be resolved (its ` +
-        "target climbs through a component the filesystem cannot follow), " +
+      `untracked symlink ${copied.displayRelPath} could not be resolved ` +
+        `(${placement.refused}), ` +
         "so whether it escapes the isolation copy is unknown: the copy " +
         "carries the same symlink the source tree does, so a write through " +
         "it is not isolated",
     );
     return;
   }
+  const resolved = placement.target;
   if (!isPathContained(worktreeRootReal, resolved)) {
     warnings.push(
       `untracked symlink ${copied.displayRelPath} resolves to ${resolved}, outside ` +
@@ -1298,12 +1306,35 @@ export async function beginWorktree(
   const syncWarnings: string[] = [];
   const logDirReal = resolveDeepestExisting(path.resolve(logDir));
   const copiedSymlinks: { dest: string; displayRelPath: string }[] = [];
-  // The copy's own root, resolved once here rather than per symlink:
-  // `git worktree add` has already created `worktreePath` by this
-  // point, and `copySymlink` needs it to tell an untracked symlink that
-  // resolves inside the copy from one reaching back out to the real
-  // tree.
-  const worktreeRootReal = resolveDeepestExisting(worktreePath);
+  // The copy's own root, placed physically and ONCE: `git worktree add`
+  // has already created `worktreePath` by this point. Everything below
+  // that judges a path in the copy, or hands one on, spells the copy
+  // from THIS path and never again from `worktreePath` (the `--log-dir`
+  // as given, which may reach the copy through a symlink): the escape
+  // check of the recreated untracked symlinks, the link policy's
+  // canonical spelling, every link destination and its checks, the
+  // non-directory-ancestor check, the postcondition and the mapped cwd.
+  // One spelling for all of them means one answer about one tree: a
+  // symlinked ancestor of the log dir is neither one more link in a
+  // lookup that is already at the kernel's limit, nor a second route
+  // that could lead somewhere else than the route the checks took.
+  let wtReal: string;
+  try {
+    // Placed physically, as `resolveDeepestExisting` places every path
+    // this is compared with: the JavaScript `realpath` would spell a
+    // symlinked ancestor whose target walks `..` differently, and every
+    // string comparison below would then miss.
+    wtReal = physicalRealpath(worktreePath);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      reason: "worktree_sync_failed",
+      detail: `resolving the isolation copy's own path failed: ${message}`,
+      logPaths,
+      worktreePath,
+    };
+  }
   const syncableRelPaths = untrackedRelPaths.filter((relPath) => {
     // The probe's own scratch space (this run's worktree, its
     // tracked-diff file, or a leftover from a previous run sharing this
@@ -1344,7 +1375,7 @@ export async function beginWorktree(
       if (copiedSymlink !== undefined) copiedSymlinks.push(copiedSymlink);
     }
     for (const copiedSymlink of copiedSymlinks) {
-      warnIfCopiedSymlinkEscapes(copiedSymlink, worktreeRootReal, syncWarnings);
+      warnIfCopiedSymlinkEscapes(copiedSymlink, wtReal, syncWarnings);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1404,27 +1435,10 @@ export async function beginWorktree(
     }
     gitMetadataRoots.push(metadataRoot);
   }
-  // The copy's own root, resolved once: every containment judgement
-  // below (the policy's canonical spelling, each syscall's own check,
-  // and the postcondition) compares against THIS spelling, for the same
-  // reason `rootReal` exists on the source side.
-  let wtReal: string;
-  try {
-    // Placed physically, as `resolveDeepestExisting` places every path
-    // this is compared with: the JavaScript `realpath` would spell a
-    // symlinked ancestor whose target walks `..` differently, and every
-    // string comparison below would then miss.
-    wtReal = physicalRealpath(worktreePath);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      reason: "worktree_sync_failed",
-      detail: `resolving the isolation copy's own path failed: ${message}`,
-      logPaths,
-      worktreePath,
-    };
-  }
+  // Every containment judgement below (the policy's canonical spelling,
+  // each syscall's own check, and the postcondition) compares against
+  // `wtReal`, the copy's own root as placed above, for the same reason
+  // `rootReal` exists on the source side.
   // What the copy calls a destination, which is not always what the
   // source tree calls it (see `canonicalDestRelPath`). Asked BEFORE the
   // link loop runs, which is what makes the answer stable: no link this
@@ -1596,9 +1610,8 @@ export async function beginWorktree(
       // a chain of exactly the kernel's own limit past it. The resolves
       // of this destination and of its parent in this loop, and the
       // `mkdirSync`, `rmSync` and `symlinkSync` on it, use this one
-      // spelling. `nonDirectoryAncestor` below, the postcondition after
-      // the loop and the mapped cwd still spell the copy through
-      // `worktreePath`.
+      // spelling, and so do `nonDirectoryAncestor` below, the
+      // postcondition after the loop and the mapped cwd.
       const dest = path.join(wtReal, relPath);
       // The target first, and once: a link may only ever point at the
       // source tree. A target inside the copy would make the copy refer
@@ -1744,7 +1757,7 @@ export async function beginWorktree(
       // loop reaches through some path not yet found) would otherwise
       // corrupt the sync's own `mkdirSync`/`rmSync` sequence instead of
       // being skipped with a warning.
-      const blockingAncestor = nonDirectoryAncestor(worktreePath, relPath);
+      const blockingAncestor = nonDirectoryAncestor(wtReal, relPath);
       if (blockingAncestor !== undefined) {
         syncWarnings.push(
           skippedLinkWarning(
@@ -1870,7 +1883,7 @@ export async function beginWorktree(
     ...opts.mutatedPaths,
   ];
   for (const rel of writtenRelPathsInRoot(rootReal, writtenPaths)) {
-    const resolved = resolveDeepestExisting(path.join(worktreePath, rel));
+    const resolved = resolveDeepestExisting(path.join(wtReal, rel));
     if (isPathContained(wtReal, resolved)) continue;
     const through = created.find((c) =>
       isPathContained(c.targetReal, resolved),
@@ -1891,7 +1904,10 @@ export async function beginWorktree(
     };
   }
 
-  const mappedCwd = path.join(worktreePath, path.relative(root, cwd));
+  // Spelled from the copy's physical root like every check above, so
+  // the directory `--pre` and the test command run in is the one the
+  // postcondition just judged, by the same path.
+  const mappedCwd = path.join(wtReal, path.relative(root, cwd));
 
   return {
     ok: true,

@@ -13,8 +13,10 @@ import {
   writeMarker,
 } from "../src/lock.js";
 import {
+  placeLinkSource,
   resolveDeepestExisting,
   resolveDeepestExistingLenient,
+  resolveLinkSourceTarget,
   UnresolvablePathError,
 } from "../src/probe/containment.js";
 import {
@@ -758,28 +760,35 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
   }
 
   /**
-   * What a run answers when the link is a `link` value instead of the
-   * `--file`:
+   * What a run answers when the link is an operator's `--link` value
+   * instead of the `--file`:
    *
    * - `not_a_directory`: `link_source_not_found`, as for any link value
    *   the kernel does not reach a directory through;
-   * - `skipped`: the link policy's strict resolve refuses the candidate,
-   *   the run goes on without the link and says so;
-   * - `outside`: the link-source walk reports the far end outside the
-   *   root (`file_outside_root`);
-   * - `walk_placement`: the far end the link-source walk reports is
-   *   inside the root, and that spelling, never the link the kernel
-   *   follows by handle, is what the copy is given.
+   * - `refused`: the kernel reaches a directory through the link, the
+   *   link-source walk does not place a chain through `/proc`, and the
+   *   strict resolver the value falls back to refuses the disagreement
+   *   (`file_outside_root`, naming the cause).
+   *
+   * As a `link` value named by repository content (a plan's or the
+   * defaults file's) every shape answers `file_outside_root`: the far
+   * end the link-source walk reports is outside the root, or the walk
+   * refuses the chain because it runs through `/proc`. That holds for
+   * the two shapes whose `readlink` text names something INSIDE the
+   * root as well, which is the point of the refusal: on that text alone
+   * the chain reads as contained while the kernel follows the link out.
    */
-  type OperatorAnswer = "not_a_directory" | "skipped";
-  type ContentAnswer = "not_a_directory" | "outside" | "walk_placement";
+  type OperatorAnswer = "not_a_directory" | "refused";
 
   interface Shape {
     label: string;
     runs: boolean;
     build: (repo: string) => Live;
     operatorLink: OperatorAnswer;
-    contentLink: ContentAnswer;
+    /** The cause the strict resolver's refusal names. */
+    cause: "kernel disagrees" | "proc magic link";
+    /** What the link-source walk answers for the link. */
+    linkSource: "outside" | "proc magic link";
   }
 
   const whereItSits = (repo: string, name: string): string =>
@@ -807,7 +816,8 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
       // A fork is a file, and `lstat` of `<file>/..namedfork/rsrc`
       // succeeds, so the link-source walk ends on the outside fork.
       operatorLink: "not_a_directory",
-      contentLink: "outside",
+      cause: "kernel disagrees",
+      linkSource: "outside",
     },
     {
       label: "Linux, /proc/<pid>/fd/<n> of an unlinked file outside the root",
@@ -825,7 +835,8 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
         };
       },
       operatorLink: "not_a_directory",
-      contentLink: "outside",
+      cause: "proc magic link",
+      linkSource: "proc magic link",
     },
     {
       label:
@@ -843,8 +854,9 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
           },
         };
       },
-      operatorLink: "skipped",
-      contentLink: "outside",
+      operatorLink: "refused",
+      cause: "proc magic link",
+      linkSource: "proc magic link",
     },
     {
       // The text `readlink` returns names a file that exists, so the
@@ -868,7 +880,8 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
         };
       },
       operatorLink: "not_a_directory",
-      contentLink: "not_a_directory",
+      cause: "proc magic link",
+      linkSource: "proc magic link",
     },
     {
       label:
@@ -890,8 +903,9 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
           },
         };
       },
-      operatorLink: "skipped",
-      contentLink: "walk_placement",
+      operatorLink: "refused",
+      cause: "proc magic link",
+      linkSource: "proc magic link",
     },
   ];
 
@@ -924,9 +938,37 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
         expect(thrown).toBeInstanceOf(UnresolvablePathError);
         expect((thrown as UnresolvablePathError).path).toBe(link);
         expect((thrown as UnresolvablePathError).code).toBeUndefined();
+        expect((thrown as UnresolvablePathError).reason).toBe(shape.cause);
+        expect((thrown as UnresolvablePathError).message).toBe(
+          `cannot resolve ${link} to a physical location (${shape.cause})`,
+        );
         expect(resolveDeepestExistingLenient(link)).toBe(
           live.walkPlacement(repo, "live-link.js"),
         );
+        live.expectUntouched();
+      });
+
+      it(`the link-source walk: ${shape.linkSource === "outside" ? "the far end is placed outside the root" : "the chain is refused as a proc magic link, whatever its readlink text names"}`, () => {
+        const { repo, live } = linked("live-link");
+        const link = path.join(repo, "live-link");
+        const placement = placeLinkSource(link);
+        if (shape.linkSource === "outside") {
+          // Placed at the very file the link names, outside the root.
+          expect("target" in placement).toBe(true);
+          if (!("target" in placement)) return;
+          const placed = fs.statSync(placement.target);
+          const named = fs.statSync(live.target);
+          expect([placed.dev, placed.ino]).toEqual([named.dev, named.ino]);
+          expect(
+            placement.target.startsWith(
+              `${fs.realpathSync.native(repo)}${path.sep}`,
+            ),
+          ).toBe(false);
+          expect(resolveLinkSourceTarget(link)).toBe(placement.target);
+        } else {
+          expect(placement).toEqual({ refused: "proc magic link" });
+          expect(resolveLinkSourceTarget(link)).toBeUndefined();
+        }
         live.expectUntouched();
       });
 
@@ -1005,17 +1047,22 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
           expect(result.status).toBe("usage_error");
           expect(result.reason).toBe("link_source_not_found");
           expect(text).toContain("is not a directory");
-          expect(fs.existsSync(trace)).toBe(false);
         } else {
-          expect(result.status).toBe("killed");
-          expect(text).toContain("skipped linking");
-          expect(text).toContain("its target cannot be resolved");
+          expect(result.status).toBe("inconclusive");
+          expect(result.reason).toBe("file_outside_root");
+          expect(text).toContain(
+            `cannot resolve ${path.join(repo, "live-link")} to a physical location (proc magic link)`,
+          );
+          expect(text).toContain(
+            "refusing to treat it as inside the containment root",
+          );
         }
+        expect(fs.existsSync(trace)).toBe(false);
         live.expectUntouched();
       });
 
       for (const lane of ["plan", "defaults-file"] as const) {
-        it(`the link as a ${lane} link value (worktree isolation): ${shape.contentLink}, the copy never reaches what the kernel follows the link to`, async () => {
+        it(`the link as a ${lane} link value (worktree isolation): file_outside_root, the copy never reaches what the kernel follows the link to`, async () => {
           useLockDir();
           const { repo, live } = linked("live-link");
           const trace = path.join(makeTmpDir(), "trace");
@@ -1052,31 +1099,177 @@ describe("a link the kernel follows where the walk finds nothing, or another fil
             result = await probe(probeOptions(repo, { testCommand }));
           }
           const text = result.warnings.join("\n");
-          const refusedStatus =
-            lane === "plan" ? "usage_error" : "inconclusive";
-          if (shape.contentLink === "outside") {
-            expect(result.status).toBe(refusedStatus);
-            expect(result.reason).toBe("file_outside_root");
-            expect(text).toContain("does not resolve inside the root");
-            expect(result.isolation.linked).toEqual([]);
-            expect(fs.existsSync(trace)).toBe(false);
-          } else if (shape.contentLink === "not_a_directory") {
-            expect(result.status).toBe("usage_error");
-            expect(result.reason).toBe("link_source_not_found");
-            expect(result.isolation.linked).toEqual([]);
-            expect(fs.existsSync(trace)).toBe(false);
-          } else {
-            // The far end the walk reports is the in-root directory the
-            // readlink text names, and that directory, under its own
-            // name, is the one the run links into the copy.
-            expect(result.status).toBe("killed");
-            expect(result.isolation.linked).toEqual([
-              live.walkPlacement(repo, "live-link"),
-            ]);
-          }
+          expect(result.status).toBe(
+            lane === "plan" ? "usage_error" : "inconclusive",
+          );
+          expect(result.reason).toBe("file_outside_root");
+          // One wording for every chain that does not resolve inside
+          // the root, placed outside it or not placed at all: the cause
+          // the walk gave is not in it.
+          expect(text).toContain("does not resolve inside the root");
+          expect(text).not.toContain("proc magic link");
+          expect(result.isolation.linked).toEqual([]);
+          expect(fs.existsSync(trace)).toBe(false);
           live.expectUntouched();
         });
       }
     });
   }
+
+  /**
+   * The `/proc` links whose text and the kernel AGREE at the moment
+   * they are judged, and name a directory inside the root: on the text
+   * alone the chain reads as contained. The walk refuses them like the
+   * ones above, because the kernel follows each by handle and where it
+   * goes is another process's (or a later moment's) to decide.
+   */
+  describe.skipIf(!onLinux)(
+    "Linux only (needs a mounted /proc): a link source through /proc is refused although its text names a directory inside the root",
+    () => {
+      /** A repository with a directory `inside`, and the link under
+       * test at `<repo>/live-link`. */
+      function repoWithInside(): { repo: string; inside: string } {
+        const repo = fs.realpathSync.native(initRepo());
+        const inside = path.join(repo, "inside");
+        fs.mkdirSync(inside);
+        return { repo, inside };
+      }
+
+      function expectRefused(repo: string, inside: string): void {
+        const link = path.join(repo, "live-link");
+        // Live, and the very directory the text names.
+        expect(fs.statSync(link).ino).toBe(fs.statSync(inside).ino);
+        expect(placeLinkSource(link)).toEqual({ refused: "proc magic link" });
+        expect(resolveLinkSourceTarget(link)).toBeUndefined();
+      }
+
+      it("statfs reports /proc as a procfs: the type the walk looks for is the kernel's own", () => {
+        expect(fs.statfsSync("/proc").type).toBe(0x9fa0);
+      });
+
+      it("/proc/<pid>/fd/<n> of a directory that still exists", () => {
+        const { repo, inside } = repoWithInside();
+        const target = procFd(
+          fs.openSync(inside, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY),
+        );
+        expect(fs.readlinkSync(target)).toBe(inside);
+        fs.symlinkSync(target, path.join(repo, "live-link"));
+        expectRefused(repo, inside);
+      });
+
+      it("/proc/self/fd/<n>, through the /proc/self link", () => {
+        const { repo, inside } = repoWithInside();
+        const fd = fs.openSync(
+          inside,
+          fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
+        );
+        procFd(fd);
+        fs.symlinkSync(
+          `/proc/self/fd/${String(fd)}`,
+          path.join(repo, "live-link"),
+        );
+        expectRefused(repo, inside);
+      });
+
+      it("/dev/fd/<n>, which reaches /proc through the /dev/fd link", () => {
+        const { repo, inside } = repoWithInside();
+        const fd = fs.openSync(
+          inside,
+          fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
+        );
+        procFd(fd);
+        expect(fs.realpathSync("/dev/fd")).toMatch(/^\/proc\//);
+        fs.symlinkSync(`/dev/fd/${String(fd)}`, path.join(repo, "live-link"));
+        expectRefused(repo, inside);
+      });
+
+      it("/proc/<pid>/root/<path>, walked through as a directory", () => {
+        const { repo, inside } = repoWithInside();
+        fs.symlinkSync(
+          `/proc/${String(process.pid)}/root${inside}`,
+          path.join(repo, "live-link"),
+        );
+        expectRefused(repo, inside);
+      });
+
+      it("/proc/<pid>/cwd/<path>, walked through as a directory", () => {
+        const { repo, inside } = repoWithInside();
+        const saved = process.cwd();
+        process.chdir(repo);
+        try {
+          fs.symlinkSync(
+            `/proc/${String(process.pid)}/cwd/inside`,
+            path.join(repo, "live-link"),
+          );
+          expectRefused(repo, inside);
+        } finally {
+          process.chdir(saved);
+        }
+      });
+
+      it("/proc reached through a symlink to it", () => {
+        const { repo, inside } = repoWithInside();
+        const alias = path.join(makeTmpDir(), "alias");
+        fs.symlinkSync("/proc", alias);
+        fs.symlinkSync(
+          `${alias}/${String(process.pid)}/root${inside}`,
+          path.join(repo, "live-link"),
+        );
+        expectRefused(repo, inside);
+      });
+
+      for (const lane of ["plan", "defaults-file"] as const) {
+        it(`a ${lane} link value through /proc/<pid>/root (worktree isolation): file_outside_root, nothing linked, nothing run`, async () => {
+          useLockDir();
+          const { repo, inside } = repoWithInside();
+          fs.symlinkSync(
+            `/proc/${String(process.pid)}/root${inside}`,
+            path.join(repo, "live-link"),
+          );
+          const trace = path.join(makeTmpDir(), "trace");
+          const testCommand = tracingCommand(trace);
+          let result: {
+            status: string;
+            reason?: string;
+            warnings: string[];
+            isolation: { linked: string[] };
+          };
+          if (lane === "plan") {
+            result = await probePlan({
+              mutants: [
+                {
+                  file: "fixture.js",
+                  line: 2,
+                  form: "replace",
+                  replaceText: "  return false;",
+                },
+              ],
+              testCommand,
+              isolation: "worktree",
+              expect: "fail",
+              cwd: repo,
+              logDir: makeTmpDir(),
+              planLinks: ["live-link"],
+              planPath: path.join(repo, "plan.json"),
+            });
+          } else {
+            fs.writeFileSync(
+              path.join(repo, ".agent-primitives.json"),
+              JSON.stringify({ link: ["live-link"] }),
+            );
+            result = await probe(probeOptions(repo, { testCommand }));
+          }
+          expect(result.status).toBe(
+            lane === "plan" ? "usage_error" : "inconclusive",
+          );
+          expect(result.reason).toBe("file_outside_root");
+          expect(result.warnings.join("\n")).toContain(
+            "does not resolve inside the root",
+          );
+          expect(result.isolation.linked).toEqual([]);
+          expect(fs.existsSync(trace)).toBe(false);
+        });
+      }
+    },
+  );
 });
