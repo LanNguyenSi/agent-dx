@@ -62,18 +62,23 @@ Two modes, both honest about what they do:
 
 Optional in both modes: `priority` (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`; overrides the template's priority) and `labels` (merged with the template's labels).
 
+In REST mode every HTTP request carries a per-request timeout, default `30000` ms, overridable with the `timeoutMs` option (a positive integer, milliseconds). A request that runs past it is aborted, never retried, and the command exits with an error naming `agent-tasks` and warning that the task may already exist on the server: check agent-tasks before filing again. The timeout covers both the response headers and the body read.
+
 ```yaml
 sinks:
   agent-tasks:
     mode: rest
     apiBase: https://agent-tasks.example.com
     projectId: 00000000-0000-0000-0000-000000000000
+    # timeoutMs: 30000 # per-request HTTP timeout in milliseconds
     # token: # set AGENT_TASKS_TOKEN env var instead in production
 ```
 
 ## `linear`
 
 GraphQL `issueCreate` against `api.linear.app/graphql`. Required: `teamId` and an API key (`LINEAR_API_KEY` env or `apiKey:` in config). Optional: `state` (matched case-insensitively against the team's workflow-state names; one extra query resolves it to a state id), `assignee`, and `endpoint` (GraphQL URL, default `https://api.linear.app/graphql`; the API key is sent to this URL).
+
+Every HTTP request carries a per-request timeout, default `30000` ms, overridable with the `timeoutMs` option (a positive integer, milliseconds). A request that runs past it is aborted, never retried. When the `issueCreate` call times out the command exits with an error naming `linear` and warning that the issue may already exist: check linear before filing again. A workflow-state lookup that times out says only that the lookup timed out, since no issue was created yet. The timeout covers both the response headers and the body read.
 
 ```yaml
 sinks:

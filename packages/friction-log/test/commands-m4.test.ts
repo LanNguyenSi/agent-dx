@@ -645,3 +645,251 @@ describe("runFile integration with widened sinkOpts", () => {
     }
   });
 });
+
+describe("HTTP sink timeout (linear + agent-tasks)", () => {
+  // A fetch that never settles on its own: it rejects with the request
+  // signal's reason the moment the signal aborts. Covers the "headers never
+  // arrive" case, where the only way out is the per-request timeout.
+  function fetchRejectsOnAbort() {
+    return vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init.signal as AbortSignal;
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+    );
+  }
+
+  // A fetch that returns a 2xx Response whose body stream stays open until
+  // the signal aborts, then errors. Covers the "body never finishes" case,
+  // proving the one signal created for the request also aborts the read.
+  function fetchHangsBodyOnAbort() {
+    return vi.fn(async (_url: string, init: RequestInit): Promise<Response> => {
+      const signal = init.signal as AbortSignal;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            signal.addEventListener(
+              "abort",
+              () => controller.error(signal.reason),
+              { once: true },
+            );
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+  }
+
+  it("linear create aborts on timeout and warns the issue may have been created", async () => {
+    const fetchSpy = fetchRejectsOnAbort();
+    const sink = new LinearSink(fetchSpy);
+    await expect(
+      sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: { teamId: "t", apiKey: "k", timeoutMs: 50 },
+      }),
+    ).rejects.toThrow(
+      /linear request timed out after 50 ms; the issue may have been created: check linear before filing again/,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("linear state lookup timeout aborts before any create call", async () => {
+    const fetchSpy = fetchRejectsOnAbort();
+    const sink = new LinearSink(fetchSpy);
+    await expect(
+      sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: { teamId: "t", apiKey: "k", state: "Backlog", timeoutMs: 50 },
+      }),
+    ).rejects.toThrow(/linear state lookup timed out after 50 ms/);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(
+      (fetchSpy.mock.calls[0][1] as RequestInit).body as string,
+    ) as { query: string };
+    expect(body.query).toContain("WorkflowStates");
+  });
+
+  it("agent-tasks create aborts on timeout and warns the task may have been created", async () => {
+    const fetchSpy = fetchRejectsOnAbort();
+    const sink = new AgentTasksSink(fetchSpy, () => {});
+    await expect(
+      sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: {
+          mode: "rest",
+          projectId: "p",
+          apiBase: "https://x.test",
+          token: "T",
+          timeoutMs: 50,
+        },
+      }),
+    ).rejects.toThrow(
+      /agent-tasks request timed out after 50 ms; the task may have been created: check agent-tasks before filing again/,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("linear create times out when the response body never resolves until abort", async () => {
+    const fetchSpy = fetchHangsBodyOnAbort();
+    const sink = new LinearSink(fetchSpy);
+    await expect(
+      sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: { teamId: "t", apiKey: "k", timeoutMs: 50 },
+      }),
+    ).rejects.toThrow(/linear request timed out after 50 ms/);
+  });
+
+  it("agent-tasks create times out when the response body never resolves until abort", async () => {
+    const fetchSpy = fetchHangsBodyOnAbort();
+    const sink = new AgentTasksSink(fetchSpy, () => {});
+    await expect(
+      sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: {
+          mode: "rest",
+          projectId: "p",
+          apiBase: "https://x.test",
+          token: "T",
+          timeoutMs: 50,
+        },
+      }),
+    ).rejects.toThrow(/agent-tasks request timed out after 50 ms/);
+  });
+
+  it("agent-tasks passes the 30000 ms default as an AbortSignal on the create request", async () => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    const fetchSpy = vi.fn(
+      async (_url: string, init: RequestInit): Promise<Response> => {
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        return new Response(JSON.stringify({ task: { id: "t1" } }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const sink = new AgentTasksSink(fetchSpy, () => {});
+    const result = await sink.file(fakeFriction, fakeRendered, {
+      sinkOpts: {
+        mode: "rest",
+        projectId: "p",
+        apiBase: "https://x.test",
+        token: "T",
+      },
+    });
+    expect(result.externalRef).toBe("t1");
+    expect(spy).toHaveBeenCalledWith(30000);
+    spy.mockRestore();
+  });
+
+  async function linearTimeoutReached(opts: {
+    configTimeoutMs?: number;
+    cliTimeoutMs?: number;
+  }): Promise<number> {
+    const cfg = ["sinks:", "  linear:", "    teamId: t", "    apiKey: k"];
+    if (opts.configTimeoutMs !== undefined) {
+      cfg.push(`    timeoutMs: ${opts.configTimeoutMs}`);
+    }
+    writeFileSync(configPath, cfg.join("\n") + "\n");
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              issueCreate: {
+                success: true,
+                issue: {
+                  id: "i",
+                  identifier: "TEAM-1",
+                  url: "https://linear.app/x/TEAM-1",
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const restore = registerSinkFactory(
+      "linear",
+      async () => new LinearSink(fetchSpy),
+    );
+    try {
+      const logged = runLog({ title: "to-file", dbPath });
+      const cliOpts =
+        opts.cliTimeoutMs !== undefined
+          ? parseSinkOpts([`timeoutMs=${opts.cliTimeoutMs}`])
+          : {};
+      await runFile({
+        frictionId: logged.id,
+        sink: "linear",
+        sinkOpts: cliOpts,
+        configPath,
+        dbPath,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+      return spy.mock.calls[0][0] as number;
+    } finally {
+      restore();
+      spy.mockRestore();
+    }
+  }
+
+  it("linear passes the 30000 ms default when neither config nor CLI set timeoutMs", async () => {
+    expect(await linearTimeoutReached({})).toBe(30000);
+  });
+
+  it("linear reads timeoutMs from config when only config sets it", async () => {
+    expect(await linearTimeoutReached({ configTimeoutMs: 7000 })).toBe(7000);
+  });
+
+  it("linear reads timeoutMs from --sink-opt when only the CLI sets it", async () => {
+    expect(await linearTimeoutReached({ cliTimeoutMs: 8000 })).toBe(8000);
+  });
+
+  it("linear CLI --sink-opt timeoutMs wins over the config value through mergeSinkOpts", async () => {
+    expect(
+      await linearTimeoutReached({ configTimeoutMs: 10000, cliTimeoutMs: 500 }),
+    ).toBe(500);
+  });
+
+  describe.each([
+    ["zero", 0],
+    ["negative one", -1],
+    ["non-numeric string", "abc"],
+  ] as Array<[string, unknown]>)("linear timeoutMs %s", (_label, bad) => {
+    it("throws the option error before any fetch", async () => {
+      const fetchSpy = vi.fn();
+      const sink = new LinearSink(fetchSpy);
+      await expect(
+        sink.file(fakeFriction, fakeRendered, {
+          sinkOpts: { teamId: "t", apiKey: "k", timeoutMs: bad },
+        }),
+      ).rejects.toThrow(/linear "timeoutMs" must be a positive integer/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe.each([
+    ["zero", 0],
+    ["negative one", -1],
+    ["non-numeric string", "abc"],
+  ] as Array<[string, unknown]>)("agent-tasks timeoutMs %s", (_label, bad) => {
+    it("throws the option error before any fetch", async () => {
+      const fetchSpy = vi.fn();
+      const sink = new AgentTasksSink(fetchSpy, () => {});
+      await expect(
+        sink.file(fakeFriction, fakeRendered, {
+          sinkOpts: {
+            mode: "rest",
+            projectId: "p",
+            apiBase: "https://x.test",
+            token: "T",
+            timeoutMs: bad,
+          },
+        }),
+      ).rejects.toThrow(/agent-tasks "timeoutMs" must be a positive integer/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+});
