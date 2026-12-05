@@ -44,16 +44,13 @@ export function runImport(input: ImportCommandInput): ImportCommandOutput {
   const errors: ImportCommandOutput["errors"] = [];
   try {
     // Build the set of known import-hashes up front so dedup is O(1) per
-    // file instead of O(existing) per file.
+    // file instead of O(existing) per file. One uncapped query reads every
+    // import-hash tag directly: routing it through listFrictions would clamp
+    // to MAX_LIST_LIMIT rows newest-first and silently drop the oldest
+    // notes' hashes, so a re-import would duplicate an already-present note.
     const knownHashes = new Set<string>();
-    for (const existing of db.listFrictions({
-      source: "import",
-      limit: 100_000,
-    })) {
-      for (const tag of db.tagsFor(existing.id)) {
-        if (tag.startsWith("import-hash:"))
-          knownHashes.add(tag.slice("import-hash:".length));
-      }
+    for (const tag of db.importHashes()) {
+      knownHashes.add(tag.slice("import-hash:".length));
     }
     for (const file of files) {
       try {
