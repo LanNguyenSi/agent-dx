@@ -5,6 +5,7 @@ import {
   fstatSync,
   ftruncateSync,
   openSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
@@ -89,12 +90,15 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
  * another program left wider. The open does not truncate: the mode is set
  * first and the file emptied after, so a failed fchmod (fatal here, the user
  * asked for this file) leaves the old content intact. A device, pipe or
- * socket (`/dev/null`, `/dev/stdout`) is written as is, without a mode change.
+ * socket (`/dev/null`, a piped `/dev/stdout`) is written as is, without a mode
+ * change, and so is the file this process's own stdout or stderr is
+ * redirected to.
  */
 export function writeOwnerOnlyFile(path: string, data: string): void {
   const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
   try {
-    if (fstatSync(fd).isFile()) {
+    const st = fstatSync(fd);
+    if (st.isFile() && !isOwnStdStream(st)) {
       fchmodSync(fd, 0o600);
       ftruncateSync(fd, 0);
     }
@@ -102,6 +106,24 @@ export function writeOwnerOnlyFile(path: string, data: string): void {
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * True when `st` is the file this process's stdout or stderr already points
+ * at (`--out /dev/stdout` with stdout redirected to a file). That file belongs
+ * to the caller's redirect (`>` or `>>`), so it is written as is: no mode
+ * change and no truncation of what an append redirect already holds.
+ */
+function isOwnStdStream(st: Stats): boolean {
+  for (const std of [1, 2]) {
+    try {
+      const s = fstatSync(std);
+      if (s.dev === st.dev && s.ino === st.ino) return true;
+    } catch {
+      // a closed stdout or stderr cannot be the target
+    }
+  }
+  return false;
 }
 
 export function frictionToExport(f: Friction): Omit<ExportRecord, "tags"> {
