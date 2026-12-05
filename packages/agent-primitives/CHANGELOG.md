@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs and comments now match the code: `doctor`'s `git-version` check reports not ok (not a warning) below git 2.36, the README's `hygiene` example shows the current version, the rejected pycache mechanisms in `docs/non-js-test-runners.md` are labelled (a) and (b), and the `detectors` option comment lists all six default detectors. No behaviour change.
+
 ## [0.25.0] - 2026-12-04
 
 ### Security

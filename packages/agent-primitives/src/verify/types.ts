@@ -264,7 +264,8 @@ export interface VerifyOptions {
   env?: NodeJS.ProcessEnv;
   /** Candidate detectors only, in priority order; the fallback is never
    * part of this list (see `fallbackDetector`). Defaults to
-   * `DEFAULT_DETECTORS` (vitest, tsc, eslint, in that priority order). */
+   * `DEFAULT_DETECTORS` (vitest, tsc, eslint, phpunit, phpstan, phpcs, in
+   * that priority order). */
   detectors?: Detector[];
   /** The detector selected when no candidate in `detectors` matches, or
    * when two or more do and the command text does not name exactly one
