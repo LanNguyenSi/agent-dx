@@ -1,4 +1,13 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import {
   loadConfig,
@@ -114,7 +123,9 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
       existing = null;
     }
     if (existing !== json) {
-      mkdirSync(dirname(cfg.path), { recursive: true });
+      // The export is as sensitive as the local db, so a destination
+      // directory created here is private from the start.
+      mkdirSync(dirname(cfg.path), { recursive: true, mode: 0o700 });
       // Atomic write: write to a same-directory tmp file, then rename over
       // the real path, so a reader (or a sync tool) never observes a
       // partially-written file.
@@ -122,7 +133,29 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
       // scan racing an operator-run command) must not share a temp file,
       // or the rename can publish a mix of two snapshots.
       const tmpPath = `${cfg.path}.${process.pid}.tmp`;
-      writeFileSync(tmpPath, json, "utf8");
+      // The temp file is always a fresh inode: a stale one (a crashed run)
+      // is removed first and the open is exclusive and refuses a symlink, so
+      // a planted link is never followed and no earlier reader holds the
+      // file. The inode is new, so the 0600 open mode is its mode (the umask
+      // can only narrow it) and no fchmod is needed.
+      try {
+        unlinkSync(tmpPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      const fd = openSync(
+        tmpPath,
+        fsConstants.O_WRONLY |
+          fsConstants.O_CREAT |
+          fsConstants.O_EXCL |
+          (fsConstants.O_NOFOLLOW ?? 0),
+        0o600,
+      );
+      try {
+        writeFileSync(fd, json, "utf8");
+      } finally {
+        closeSync(fd);
+      }
       renameSync(tmpPath, cfg.path);
     }
     return records.length;

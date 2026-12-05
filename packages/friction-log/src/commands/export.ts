@@ -1,4 +1,13 @@
-import { writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  type Stats,
+  writeFileSync,
+} from "node:fs";
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
 import { defaultDbPath } from "../paths.js";
 import type { Friction, FrictionSource, FrictionStatus } from "../types.js";
@@ -62,7 +71,7 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
     }));
     const rendered = render(input.format, records);
     if (input.out) {
-      writeFileSync(input.out, rendered, "utf8");
+      writeOwnerOnlyFile(input.out, rendered);
     }
     return {
       format: input.format,
@@ -73,6 +82,80 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
   } finally {
     db.close();
   }
+}
+
+/**
+ * Write the `--out` file with mode 0600. The open flag covers a new file;
+ * fchmod also narrows an existing regular file that an older release or
+ * another program left wider. The open does not truncate: the mode is set
+ * first and the file emptied after, so a failed fchmod (fatal here, the user
+ * asked for this file) leaves the old content intact. A device, pipe or
+ * socket (`/dev/null`, a piped `/dev/stdout`) is written as is, without a mode
+ * change, and so is the file this process's own stdout or stderr is
+ * redirected to.
+ */
+/**
+ * `--out` spellings of this process's own stdout or stderr. They are written
+ * through the inherited stream instead of being opened again: on Linux
+ * `/dev/stdout` resolves to `/proc/self/fd/1`, and opening that gives a new
+ * file description (offset 0, no append) for a redirected file and fails with
+ * ENXIO for a socket, which is what a parent's `pipe` stdio usually is.
+ */
+const STD_STREAM_PATHS: Readonly<Record<string, 1 | 2>> = {
+  "/dev/stdout": 1,
+  "/dev/fd/1": 1,
+  "/proc/self/fd/1": 1,
+  "/dev/stderr": 2,
+  "/dev/fd/2": 2,
+  "/proc/self/fd/2": 2,
+};
+
+export function writeOwnerOnlyFile(path: string, data: string): void {
+  const named = STD_STREAM_PATHS[path];
+  if (named !== undefined) {
+    writeToStdStream(named, data);
+    return;
+  }
+  const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
+  let own: 1 | 2 | undefined;
+  try {
+    const st = fstatSync(fd);
+    own = ownStdStream(st);
+    if (own === undefined) {
+      if (st.isFile()) {
+        fchmodSync(fd, 0o600);
+        ftruncateSync(fd, 0);
+      }
+      writeFileSync(fd, data, "utf8");
+    }
+  } finally {
+    closeSync(fd);
+  }
+  if (own !== undefined) writeToStdStream(own, data);
+}
+
+function writeToStdStream(std: 1 | 2, data: string): void {
+  (std === 1 ? process.stdout : process.stderr).write(data);
+}
+
+/**
+ * Which of this process's stdout (1) or stderr (2) already points at the file
+ * `st` describes, if either does: `--out` names the caller's own redirect
+ * target in some other spelling (`/dev//stdout`, a symlink to it, or the
+ * redirected file itself). That file belongs to the caller's redirect (`>` or
+ * `>>`), so it is written through the inherited stream: no mode change, no
+ * truncation, and an append redirect keeps its content and offset.
+ */
+function ownStdStream(st: Stats): 1 | 2 | undefined {
+  for (const std of [1, 2] as const) {
+    try {
+      const s = fstatSync(std);
+      if (s.dev === st.dev && s.ino === st.ino) return std;
+    } catch {
+      // a closed stdout or stderr cannot be the target
+    }
+  }
+  return undefined;
 }
 
 export function frictionToExport(f: Friction): Omit<ExportRecord, "tags"> {
