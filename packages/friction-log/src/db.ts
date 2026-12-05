@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import {
   closeSync,
   constants as fsConstants,
+  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -311,12 +312,18 @@ function isSymbolicLink(path: string): boolean {
  * one, and the companions come out `0600` too. A file that already exists
  * keeps the mode its owner gave it (nothing is widened, nothing is narrowed).
  *
- * The open is exclusive and never resolves a symlink at the final path
- * component. `O_CREAT | O_EXCL` on a path that names a symlink is `EEXIST` on
- * both platforms whatever the link points at, so the link is detected here
- * and refused by name: opening it would hand the store to wherever the link
- * points. `EEXIST` for a real file means somebody else created it first,
- * which is fine: the bytes are SQLite's to fill.
+ * The open is exclusive. `O_CREAT | O_EXCL` on a path whose final component is
+ * a symlink already fails with `EEXIST` on both platforms whatever the link
+ * points at, so the link is never opened here to create a file through it; the
+ * `O_NOFOLLOW` flag is defence in depth for that same case, not what makes it
+ * hold. The `EEXIST` is then examined by hand. A link whose target exists is
+ * left exactly as a pre-existing file would be (SQLite opens the store through
+ * the link, no mode change), because refusing it would break a db a user keeps
+ * as a link into a synced directory. A link whose target does not exist is
+ * refused by name, since that is the one case where following it would let a
+ * new file be created wherever the link points. `EEXIST` for a real file means
+ * somebody else created it first, which is fine: the bytes are SQLite's to
+ * fill.
  */
 function createDbFile(path: string): void {
   let fd: number;
@@ -332,8 +339,14 @@ function createDbFile(path: string): void {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") {
       if (isSymbolicLink(path)) {
+        // A link whose target exists is a db the user already chose, so it is
+        // left exactly as a pre-existing file would be: SQLite opens the store
+        // through the link and the target keeps its mode. Only a link that
+        // points to nothing is refused, since that is the one case where
+        // following it would let SQLite create a new file at the target.
+        if (existsSync(path)) return;
         throw new Error(
-          `friction-log: cannot open the database file at ${path}: the path is a symbolic link and friction-log never opens its database through a link (name the real file with --db or FRICTION_LOG_DB)`,
+          `friction-log: cannot open the database file at ${path}: the path is a symbolic link that points to nothing (create the target first, or name the real file with --db or FRICTION_LOG_DB)`,
         );
       }
       return;

@@ -5,7 +5,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -172,27 +171,45 @@ describe("a symbolic link at the database path", () => {
     // The new behaviour (before this change SQLite followed the link and
     // created the target 0644): the link is never followed.
     expect(message).toContain("is a symbolic link");
+    expect(message).toContain("points to nothing");
     expect(existsSync(target)).toBe(false);
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
   });
 
-  it("is refused when it points at an existing file, and that file is untouched", () => {
-    const realPath = join(tmp, "real.sqlite");
-    writeFileSync(realPath, "not a database\n");
-    chmodSync(realPath, 0o644);
+  it("opens through a link whose target exists, reads and writes the target, and leaves its mode unchanged", () => {
+    // A db kept as a link into a synced directory: an existing regular target
+    // is opened through the link exactly as SQLite did before this change.
+    const target = join(tmp, "real.sqlite");
+    new FrictionDb(target).close();
+    // A deliberately open mode, so a change here is visible.
+    chmodSync(target, 0o644);
+    const modeBefore = modeOf(target);
     const linkPath = join(tmp, "db.sqlite");
-    symlinkSync(realPath, linkPath);
+    symlinkSync(target, linkPath);
 
-    let message = "";
+    const writer = new FrictionDb(linkPath);
     try {
-      new FrictionDb(linkPath).close();
-    } catch (err) {
-      message = (err as Error).message;
+      expect(
+        writer.insertFriction({ title: "through-link", source: "manual" })
+          .title,
+      ).toBe("through-link");
+    } finally {
+      writer.close();
     }
 
-    expect(message).toContain(linkPath);
-    expect(readFileSync(realPath, "utf8")).toBe("not a database\n");
-    expect(modeOf(realPath)).toBe(0o644);
+    // The write landed on the target, and a fresh open through the link reads
+    // it back.
+    const reader = new FrictionDb(linkPath);
+    try {
+      expect(reader.listFrictions()).toHaveLength(1);
+      expect(reader.listFrictions()[0]?.title).toBe("through-link");
+    } finally {
+      reader.close();
+    }
+
+    // Nothing widened or narrowed the target's mode.
+    expect(modeOf(target)).toBe(modeBefore);
+    expect(modeOf(target)).toBe(0o644);
   });
 });
 
