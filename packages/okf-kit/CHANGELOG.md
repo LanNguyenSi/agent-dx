@@ -25,10 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no repo root is known). A link to a file inside the repository is checked as
   before; a link that leaves it is reported as a warning (`Link leaves the
   repository, not checked`) and is no longer looked up on disk, so a link can
-  no longer probe paths outside the repository, unless a symlink inside the
-  repository leads out of it. The bundle directory and the repo root are
-  compared by their physical paths, so a symlinked spelling of either gives the
-  same result.
+  no longer probe paths outside the repository. A symlink inside the
+  repository is judged the same way: the target is walked one part at a time,
+  each symlink is read and followed only while it stays inside the repository,
+  and one that leads out of it (also through a `..` after a symlinked
+  directory) is the same warning, with no lookup beyond it; a dangling symlink
+  inside, or a loop of more than 40 symlinks, is the unresolved-target error.
+  The bundle directory and the repo root are compared by their physical paths,
+  so a symlinked spelling of either gives the same result.
 
 ### Fixed
 
