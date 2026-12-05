@@ -94,7 +94,28 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
  * change, and so is the file this process's own stdout or stderr is
  * redirected to.
  */
+/**
+ * `--out` spellings of this process's own stdout or stderr. They are written
+ * through the inherited stream instead of being opened again: on Linux
+ * `/dev/stdout` resolves to `/proc/self/fd/1`, and opening that gives a new
+ * file description (offset 0, no append) for a redirected file and fails with
+ * ENXIO for a socket, which is what a parent's `pipe` stdio usually is.
+ */
+const STD_STREAM_PATHS: Readonly<Record<string, 1 | 2>> = {
+  "/dev/stdout": 1,
+  "/dev/fd/1": 1,
+  "/proc/self/fd/1": 1,
+  "/dev/stderr": 2,
+  "/dev/fd/2": 2,
+  "/proc/self/fd/2": 2,
+};
+
 export function writeOwnerOnlyFile(path: string, data: string): void {
+  const std = STD_STREAM_PATHS[path];
+  if (std !== undefined) {
+    (std === 1 ? process.stdout : process.stderr).write(data);
+    return;
+  }
   const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
   try {
     const st = fstatSync(fd);

@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runExport } from "../src/commands/export.js";
 import { runSyncExport } from "../src/commands/sync-export.js";
@@ -278,6 +278,31 @@ describe("export --out on files that are not regular files", () => {
       }
     },
     REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("export --out naming this process's stdout or stderr", () => {
+  it.each([
+    ["/dev/stdout", "stdout"],
+    ["/dev/fd/1", "stdout"],
+    ["/proc/self/fd/1", "stdout"],
+    ["/dev/stderr", "stderr"],
+    ["/dev/fd/2", "stderr"],
+    ["/proc/self/fd/2", "stderr"],
+  ] as const)(
+    "%s is written through process.%s, not opened again",
+    (out, stream) => {
+      seedFriction("a");
+      const spy = vi
+        .spyOn(process[stream], "write")
+        .mockImplementation(() => true);
+      try {
+        const res = runExport({ format: "json", out, dbPath });
+        expect(spy).toHaveBeenCalledWith(res.rendered);
+      } finally {
+        spy.mockRestore();
+      }
+    },
   );
 });
 
