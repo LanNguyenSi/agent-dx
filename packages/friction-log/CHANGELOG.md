@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Path environment variables and path flags are no longer ambiguous when they are empty. An unset, empty or whitespace-only `FRICTION_LOG_DB`, `FRICTION_LOG_CONFIG`, `FRICTION_LOG_MARKDOWN_DIR`, `XDG_DATA_HOME` or `XDG_CONFIG_HOME` counts as unset and uses the documented default location, so a variable that was set empty by accident (`export FRICTION_LOG_DB="${UNSET}"`, `FRICTION_LOG_DB=` in an `.env` file) no longer redirects the store: SQLite opens an empty or blank file name as an anonymous temporary database, so earlier commands wrote their rows somewhere in the system temp directory and a later `list` showed nothing. An explicit empty or blank path is now an error that names it and creates nothing: `--db`, `--config`, `FrictionDb`, `loadConfig` and the `markdown-file` base directory all refuse it, while `:memory:` still works and an empty `--sink-target` keeps its existing meaning of using the base directory.
+
 ## [0.6.2] - 2026-12-04
 
 ### Fixed

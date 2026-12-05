@@ -279,6 +279,14 @@ export class FrictionDb {
   private readonly db: Database.Database;
 
   constructor(path: string) {
+    // An explicit empty or whitespace-only path is a mistake, never a
+    // fallback: SQLite opens `""` as an anonymous temporary database, so the
+    // writes would land somewhere the user did not choose.
+    if (path !== ":memory:" && (path ?? "").trim() === "") {
+      throw new Error(
+        "friction-log: database path is empty (an explicit --db or dbPath must name a path; an empty FRICTION_LOG_DB counts as unset)",
+      );
+    }
     if (path !== ":memory:") {
       mkdirSync(dirname(path), { recursive: true });
     }

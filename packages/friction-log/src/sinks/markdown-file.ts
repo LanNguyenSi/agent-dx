@@ -12,7 +12,16 @@ import type {
 export class MarkdownFileSink implements Sink {
   readonly name = "markdown-file";
 
-  constructor(private readonly baseDir: string = defaultMarkdownSinkDir()) {}
+  constructor(private readonly baseDir: string = defaultMarkdownSinkDir()) {
+    // An explicit empty base dir is a mistake, never a fallback. An unset or
+    // empty FRICTION_LOG_MARKDOWN_DIR already counts as unset in paths.ts; a
+    // falsy `--sink-target` keeps its meaning of "use the base dir".
+    if ((baseDir ?? "").trim() === "") {
+      throw new Error(
+        "friction-log: markdown sink base directory is empty (an empty FRICTION_LOG_MARKDOWN_DIR counts as unset)",
+      );
+    }
+  }
 
   async file(
     friction: Friction,
