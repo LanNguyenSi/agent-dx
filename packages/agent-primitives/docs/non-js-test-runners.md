@@ -305,12 +305,12 @@ cache entry a change could affect (package-relative caches, a
 `sys.path` this process does not control, a `PYTHONPYCACHEPREFIX` the
 caller may already have set) and staying correct as CPython's own cache
 layout evolves, where isolating the location sidesteps the enumeration
-question entirely; (c) refusing with exit 2 whenever a Python target is
+question entirely; (b) refusing with exit 2 whenever a Python target is
 involved was rejected because the isolation mechanism can actually
 guarantee correctness in the ordinary case (unlike, say, a
 signal-interrupted restore, which genuinely cannot always be verified),
 so refusing unconditionally would trade a real, working fix for a
-weaker one out of unnecessary caution. `(c)` is still what `probe`
+weaker one out of unnecessary caution. `(b)` is still what `probe`
 falls back to on the one genuine failure mode isolation itself has:
 if creating this run's isolation directory fails (an unwritable or full
 log directory), `probe` refuses rather than silently falling back to
@@ -327,7 +327,7 @@ isolation mechanism this section describes has no effect there -- a
 known, named limit alongside the other-languages one above, not
 otherwise mitigated.
 
-The chosen mechanism has one cost of its own, not shared by (a) or (c):
+The chosen mechanism has one cost of its own, not shared by (a) or (b):
 the test command's own process runs under a bytecode-cache location it
 would never see outside `probe`. A test suite that itself asserts on
 `__pycache__`'s placement, or reads `sys.pycache_prefix`/

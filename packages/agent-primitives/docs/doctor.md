@@ -20,9 +20,10 @@ and a target reached after it is spent falls back to the co-located
 `__pycache__` guess (a filesystem stat, no spawn) with the deadline
 named in that check's own detail. A `git-version` check reads the
 installed git against what `probe -i worktree` relies on: it is ok from
-git 2.36 on, and below that a warning names what the probe does on that
-git (below 2.35 the worktree sync cannot run at all; between 2.35 and
-2.36 the worktree listing falls back to its newline-separated form; see the "Isolation" section of [probe.md](probe.md)). The `stale-worktree` check reads the same
+git 2.36 on, and below that it is not ok, with a detail that names
+what the probe does on that git (below 2.35 the worktree sync cannot
+run at all; between 2.35 and 2.36 the worktree listing falls back to its
+newline-separated form; see the "Isolation" section of [probe.md](probe.md)). The `stale-worktree` check reads the same
 listing, with the same fallback; when the listing cannot run in any
 form, a warning says that a leftover registered worktree cannot be
 reported, rather than the check reading as clean. A scratch worktree a
