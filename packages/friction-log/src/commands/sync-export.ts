@@ -1,10 +1,11 @@
 import {
   closeSync,
-  fchmodSync,
+  constants as fsConstants,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
@@ -132,14 +133,25 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
       // scan racing an operator-run command) must not share a temp file,
       // or the rename can publish a mix of two snapshots.
       const tmpPath = `${cfg.path}.${process.pid}.tmp`;
-      // The 0600 open flag only decides the mode of a NEW file: an existing
-      // one (a temp file left behind by a crashed run) keeps its old mode
-      // across `w`, and the rename below would publish it. fchmod pins the
-      // mode on both paths, so neither the tmp file nor the renamed file is
-      // ever group- or world-readable, whatever the process umask.
-      const fd = openSync(tmpPath, "w", 0o600);
+      // The temp file is always a fresh inode: a stale one (a crashed run)
+      // is removed first and the open is exclusive and refuses a symlink, so
+      // a planted link is never followed and no earlier reader holds the
+      // file. The inode is new, so the 0600 open mode is its mode (the umask
+      // can only narrow it) and no fchmod is needed.
       try {
-        fchmodSync(fd, 0o600);
+        unlinkSync(tmpPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      const fd = openSync(
+        tmpPath,
+        fsConstants.O_WRONLY |
+          fsConstants.O_CREAT |
+          fsConstants.O_EXCL |
+          (fsConstants.O_NOFOLLOW ?? 0),
+        0o600,
+      );
+      try {
         writeFileSync(fd, json, "utf8");
       } finally {
         closeSync(fd);

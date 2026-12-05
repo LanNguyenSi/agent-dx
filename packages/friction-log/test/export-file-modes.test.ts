@@ -2,11 +2,13 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -147,6 +149,25 @@ describe("sync-export file modes", () => {
     expect(existsSync(staleTmp)).toBe(false);
   });
 
+  it("does not follow a symlink planted at the temp path and publishes a regular 0600 file", () => {
+    seedFriction("a");
+    const target = join(tmp, "friction-log.json");
+    const victim = join(tmp, "victim.txt");
+    writeFileSync(victim, "untouched\n");
+    chmodSync(victim, 0o644);
+    symlinkSync(victim, `${target}.${process.pid}.tmp`);
+    writeSyncExportConfig(target);
+
+    runSyncExport({ dbPath, configPath });
+
+    expect(readFileSync(victim, "utf8")).toBe("untouched\n");
+    expect(modeOf(victim)).toBe(0o644);
+    expect(lstatSync(target).isFile()).toBe(true);
+    expect(lstatSync(target).isSymbolicLink()).toBe(false);
+    expect(modeOf(target)).toBe(0o600);
+    expect(existsSync(`${target}.${process.pid}.tmp`)).toBe(false);
+  });
+
   it("skips the write when the content is unchanged, so the mode on disk stays whatever it was", () => {
     seedFriction("a");
     const target = join(tmp, "friction-log.json");
@@ -169,6 +190,16 @@ describe("sync-export file modes", () => {
 });
 
 describe("export --out file modes", () => {
+  it("empties an existing --out file that is longer than the new export", () => {
+    seedFriction("a");
+    const outPath = join(tmp, "out.json");
+    writeFileSync(outPath, "x".repeat(50_000));
+
+    const res = runExport({ format: "json", out: outPath, dbPath });
+
+    expect(readFileSync(outPath, "utf8")).toBe(res.rendered);
+  });
+
   it("writes a new --out file 0600", () => {
     seedFriction("a");
     const outPath = join(tmp, "out.json");
@@ -194,6 +225,58 @@ describe("export --out file modes", () => {
     expect(onDisk).toBe(res.rendered);
     expect(onDisk).not.toContain("placeholder");
   });
+});
+
+describe("export --out on files that are not regular files", () => {
+  it("writes to /dev/null without trying to change its mode", () => {
+    seedFriction("a");
+
+    const res = runExport({ format: "json", out: "/dev/null", dbPath });
+
+    expect(res.count).toBe(1);
+  });
+
+  it(
+    "writes through a pipe (--out /dev/stdout with a piped stdout) and exits 0",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "friction-log-modes-pipe-"));
+      try {
+        const res = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            join(PKG, "src", "cli.ts"),
+            "export",
+            "--format",
+            "json",
+            "--out",
+            "/dev/stdout",
+          ],
+          {
+            cwd: PKG,
+            encoding: "utf8",
+            timeout: CHILD_KILL_MS,
+            stdio: ["ignore", "pipe", "pipe"],
+            env: {
+              ...process.env,
+              HOME: dir,
+              XDG_CONFIG_HOME: join(dir, "cfg"),
+              XDG_DATA_HOME: join(dir, "data"),
+              FRICTION_LOG_CONFIG: join(dir, "none.yml"),
+              FRICTION_LOG_DB: join(dir, "db.sqlite"),
+            },
+          },
+        );
+        expect(res.stderr).not.toContain("EINVAL");
+        expect(res.status).toBe(0);
+        expect(JSON.parse(res.stdout)).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    REAL_PROCESS_TEST_MS,
+  );
 });
 
 describe("sync-export through the real CLI", () => {

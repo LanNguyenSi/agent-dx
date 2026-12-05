@@ -1,4 +1,12 @@
-import { closeSync, fchmodSync, openSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  writeFileSync,
+} from "node:fs";
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
 import { defaultDbPath } from "../paths.js";
 import type { Friction, FrictionSource, FrictionStatus } from "../types.js";
@@ -62,16 +70,7 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
     }));
     const rendered = render(input.format, records);
     if (input.out) {
-      // Same mode rules as the sync-export file: the 0600 open flag covers a
-      // new file, fchmod also narrows an existing file a wider mode was left
-      // on by an older release or another program.
-      const fd = openSync(input.out, "w", 0o600);
-      try {
-        fchmodSync(fd, 0o600);
-        writeFileSync(fd, rendered, "utf8");
-      } finally {
-        closeSync(fd);
-      }
+      writeOwnerOnlyFile(input.out, rendered);
     }
     return {
       format: input.format,
@@ -81,6 +80,27 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
     };
   } finally {
     db.close();
+  }
+}
+
+/**
+ * Write the `--out` file with mode 0600. The open flag covers a new file;
+ * fchmod also narrows an existing regular file that an older release or
+ * another program left wider. The open does not truncate: the mode is set
+ * first and the file emptied after, so a failed fchmod (fatal here, the user
+ * asked for this file) leaves the old content intact. A device, pipe or
+ * socket (`/dev/null`, `/dev/stdout`) is written as is, without a mode change.
+ */
+export function writeOwnerOnlyFile(path: string, data: string): void {
+  const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
+  try {
+    if (fstatSync(fd).isFile()) {
+      fchmodSync(fd, 0o600);
+      ftruncateSync(fd, 0);
+    }
+    writeFileSync(fd, data, "utf8");
+  } finally {
+    closeSync(fd);
   }
 }
 
