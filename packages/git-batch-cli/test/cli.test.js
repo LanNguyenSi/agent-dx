@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 // `test` is provided as a Vitest global (see vitest.config.mjs).
 
 const {
@@ -11,6 +11,7 @@ const {
   detectProtectedBranch,
   determineExitCode,
   discoverRepositories,
+  formatTextValue,
   main,
   parseArgs,
   printResults,
@@ -18,7 +19,8 @@ const {
   runDirty,
   runFetch,
   runStatus,
-  runSync
+  runSync,
+  terminalSafe
 } = require("../src/cli");
 
 function git(cwd, args) {
@@ -1450,4 +1452,248 @@ test("runSync dry-run records --end-of-options in both checkout forms", async ()
   // Dry-run leaves both branches untouched.
   assert.equal(git(tracked.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
   assert.equal(git(local.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+});
+
+// Text output escaping (finding: the text printer did not escape control
+// characters, so a directory name, path or git error could drive the terminal).
+// Same escaped set as src/cli.js: C0 incl. TAB/LF/CR, DEL, C1, U+2028/U+2029
+// and the bidi controls; the source is built from escapes so it stays ASCII.
+function hasControl(value) {
+  return new RegExp(
+    "[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]"
+  ).test(value);
+}
+
+// ESC, BEL, CR, LF, one C1 control and one bidi control (RIGHT-TO-LEFT
+// OVERRIDE). terminalSafe renders them as \x1b \x07 \x0d \x0a \u009b \u202e.
+const CTRL_RAW = "a\u001bb\u0007c\rd\ne\u009bf\u202eg";
+const CTRL_ESCAPED = "a\\x1bb\\x07c\\x0dd\\x0ae\\u009bf\\u202eg";
+
+function captureIo() {
+  const lines = [];
+  return { lines, io: { out: (line) => lines.push(line), err: (line) => lines.push(line) } };
+}
+
+test("terminalSafe renders every control character as a visible escape", () => {
+  assert.equal(terminalSafe(CTRL_RAW), CTRL_ESCAPED);
+  assert.ok(!hasControl(terminalSafe(CTRL_RAW)));
+  // no control character: unchanged
+  assert.equal(terminalSafe("plain/path/name"), "plain/path/name");
+});
+
+// One case per class of the pattern in src/cli.js, so dropping any class from
+// the character set fails here. Every code point is written as a JS escape so
+// the source file stays ASCII.
+test("terminalSafe escapes one code point per control class with its exact escape", () => {
+  const cases = [
+    ["C0 TAB", "a\u0009b", "a\\x09b"],
+    ["DEL", "a\u007fb", "a\\x7fb"],
+    ["C1 NEXT LINE", "a\u0085b", "a\\u0085b"],
+    ["ARABIC LETTER MARK", "a\u061cb", "a\\u061cb"],
+    ["LEFT-TO-RIGHT MARK", "a\u200eb", "a\\u200eb"],
+    ["RIGHT-TO-LEFT MARK", "a\u200fb", "a\\u200fb"],
+    ["LINE SEPARATOR", "a\u2028b", "a\\u2028b"],
+    ["PARAGRAPH SEPARATOR", "a\u2029b", "a\\u2029b"],
+    ["LEFT-TO-RIGHT ISOLATE", "a\u2066b", "a\\u2066b"],
+    ["POP DIRECTIONAL ISOLATE", "a\u2069b", "a\\u2069b"]
+  ];
+
+  for (const [label, raw, escaped] of cases) {
+    assert.equal(terminalSafe(raw), escaped, label);
+    assert.ok(!hasControl(terminalSafe(raw)), label);
+  }
+});
+
+test("text output escapes control characters in repo and error for every command", () => {
+  for (const command of ["status", "branches", "fetch", "list", "dirty", "sync"]) {
+    const { lines, io } = captureIo();
+    printResults(
+      command,
+      [{ repo: CTRL_RAW, path: CTRL_RAW, outcome: "error", error: CTRL_RAW, actions: [] }],
+      io
+    );
+    assert.equal(lines.length, 1, `${command} produced ${lines.length} lines`);
+    assert.ok(!hasControl(lines[0]), `${command}: ${JSON.stringify(lines[0])}`);
+    // repo and error both escaped: the sequence appears twice on the row
+    const first = lines[0].indexOf(CTRL_ESCAPED);
+    const last = lines[0].lastIndexOf(CTRL_ESCAPED);
+    assert.ok(first >= 0, `${command}: repo not escaped`);
+    assert.ok(last > first, `${command}: error not escaped`);
+
+    // Same for an ok row: every untrusted field the command prints carries the
+    // fixture, so a field printed without escaping leaks a control character
+    // into the row, and an escaping that splits the value over lines is caught
+    // by the line count.
+    const { lines: okLines, io: okIo } = captureIo();
+    printResults(
+      command,
+      [
+        {
+          repo: CTRL_RAW,
+          path: CTRL_RAW,
+          currentBranch: CTRL_RAW,
+          targetBranch: CTRL_RAW,
+          upstream: CTRL_RAW,
+          clean: true,
+          counts: { staged: 0, unstaged: 0, untracked: 0 },
+          outcome: "ok",
+          actions: []
+        }
+      ],
+      okIo
+    );
+    assert.equal(okLines.length, 1, `${command} ok row produced ${okLines.length} lines`);
+    assert.ok(!hasControl(okLines[0]), `${command} ok: ${JSON.stringify(okLines[0])}`);
+    // The repo field leads every row of every command.
+    assert.ok(okLines[0].startsWith(`${CTRL_ESCAPED}: `), `${command} ok: ${JSON.stringify(okLines[0])}`);
+  }
+});
+
+test("list text output escapes the path field", () => {
+  const { lines, io } = captureIo();
+  printResults("list", [{ repo: CTRL_RAW, path: CTRL_RAW, outcome: "ok" }], io);
+  assert.equal(lines.length, 1);
+  assert.ok(!hasControl(lines[0]));
+  assert.ok(lines[0].startsWith(`${CTRL_ESCAPED}: `), JSON.stringify(lines[0]));
+  assert.ok(lines[0].endsWith(CTRL_ESCAPED), JSON.stringify(lines[0]));
+});
+
+test("status text output escapes branch, target, upstream, ref and common_dir", () => {
+  const { lines, io } = captureIo();
+  printResults(
+    "status",
+    [
+      {
+        repo: CTRL_RAW,
+        path: CTRL_RAW,
+        currentBranch: CTRL_RAW,
+        targetBranch: CTRL_RAW,
+        upstream: CTRL_RAW,
+        ahead: 0,
+        behind: 0,
+        clean: true,
+        counts: { staged: 0, unstaged: 0, untracked: 0 },
+        outcome: "ok",
+        targetRef: CTRL_RAW,
+        targetSha: null,
+        headSha: null,
+        aheadOfTarget: 0,
+        behindTarget: 0,
+        worktree: false,
+        commonDir: CTRL_RAW
+      }
+    ],
+    io
+  );
+  assert.equal(lines.length, 1);
+  assert.ok(!hasControl(lines[0]));
+  assert.ok(lines[0].includes(`branch=${CTRL_ESCAPED}`), JSON.stringify(lines[0]));
+  assert.ok(lines[0].includes(`target_ref=${CTRL_ESCAPED}`), JSON.stringify(lines[0]));
+  assert.ok(lines[0].includes(`common_dir=${CTRL_ESCAPED}`), JSON.stringify(lines[0]));
+});
+
+test("sync and fetch text output escape action command and sharedWith", () => {
+  const syncEntry = {
+    repo: CTRL_RAW,
+    path: CTRL_RAW,
+    outcome: "ok",
+    currentBranch: CTRL_RAW,
+    targetBranch: CTRL_RAW,
+    clean: true,
+    counts: { staged: 0, unstaged: 0, untracked: 0 },
+    actions: [{ command: CTRL_RAW, skipped: true, sharedWith: CTRL_RAW }]
+  };
+  const syncOut = captureIo();
+  printResults("sync", [syncEntry], syncOut.io);
+  assert.equal(syncOut.lines.length, 2, "sync with actions is two lines");
+  for (const line of syncOut.lines) {
+    assert.ok(!hasControl(line), JSON.stringify(line));
+  }
+  assert.ok(syncOut.lines[0].includes(`target=${CTRL_ESCAPED}`), JSON.stringify(syncOut.lines[0]));
+  assert.ok(syncOut.lines[1].includes(`${CTRL_ESCAPED} (shared with ${CTRL_ESCAPED})`));
+
+  const fetchOut = captureIo();
+  printResults(
+    "fetch",
+    [{ repo: CTRL_RAW, path: CTRL_RAW, outcome: "ok", actions: [{ command: CTRL_RAW }] }],
+    fetchOut.io
+  );
+  assert.equal(fetchOut.lines.length, 1);
+  assert.ok(!hasControl(fetchOut.lines[0]));
+  assert.ok(fetchOut.lines[0].includes(CTRL_ESCAPED));
+});
+
+test("formatTextValue escapes control characters before applying the quote rule", () => {
+  // plain ASCII passes through untouched
+  assert.equal(formatTextValue("plain"), "plain");
+  // whitespace still triggers JSON quoting, exactly as before
+  assert.equal(formatTextValue("my repos"), JSON.stringify("my repos"));
+  // a control character with no whitespace is escaped but not quoted
+  assert.equal(formatTextValue("a\u001bb"), "a\\x1bb");
+  // control character plus whitespace: escaped first, then JSON-quoted, so the
+  // JSON layer never sees a raw control byte (it only escapes the added backslash)
+  const both = formatTextValue("a b\u001bc");
+  assert.ok(!hasControl(both), both);
+  assert.equal(both, JSON.stringify("a b\\x1bc"));
+});
+
+test("main text output over a repo whose name carries control characters has none of them", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-esc-"));
+  const rawName = "title\u001b]0;evil\u0007repo";
+  // The same name as the text printer renders it: ESC and BEL as \xNN escapes,
+  // backslashes included, so the row still names the repository it belongs to.
+  const escapedName = "title\\x1b]0;evil\\x07repo";
+  const repoPath = path.join(root, rawName);
+
+  try {
+    fs.mkdirSync(repoPath, { recursive: true });
+    git(repoPath, ["init", "--quiet"]);
+
+    const text = [];
+    await main(["status", root], {
+      out: (line) => text.push(line),
+      err: (line) => text.push(line)
+    });
+    assert.ok(text.length >= 1);
+    for (const line of text) {
+      assert.ok(!hasControl(line), JSON.stringify(line));
+    }
+    // Absence alone would pass if the field were dropped: the escaped name is
+    // the postcondition, the repository still has a row that names it.
+    assert.ok(
+      text.some((line) => line.includes(escapedName)),
+      JSON.stringify(text)
+    );
+
+    // --json is unchanged: the raw name survives and is parseable.
+    const json = [];
+    await main(["status", root, "--json"], {
+      out: (line) => json.push(line),
+      err: () => {}
+    });
+    const payload = JSON.parse(json.join("\n"));
+    assert.equal(payload.results[0].repo, rawName);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("bin error line escapes a control character in the root path", () => {
+  const binPath = path.resolve(__dirname, "..", "bin", "git-batch.js");
+  const missingRoot = path.join(os.tmpdir(), "git-batch-bin-esc-\u001bnope");
+  const child = spawnSync(process.execPath, [binPath, "status", missingRoot], {
+    encoding: "utf8",
+    timeout: 30000,
+    killSignal: "SIGKILL"
+  });
+  // A killed or unspawned child leaves status null; say so before the
+  // status assert reports a meaningless pass.
+  assert.equal(child.error, undefined, String(child.error && child.error.message));
+  assert.notEqual(child.status, 0, child.stderr);
+  // console.error adds one trailing newline; check the single message line.
+  const lines = child.stderr.split("\n").filter((line) => line.length > 0);
+  assert.equal(lines.length, 1, JSON.stringify(child.stderr));
+  assert.ok(lines[0].startsWith("ERROR: "), JSON.stringify(child.stderr));
+  assert.ok(!hasControl(lines[0]), JSON.stringify(child.stderr));
+  assert.ok(lines[0].includes("\\x1b"), JSON.stringify(child.stderr));
 });

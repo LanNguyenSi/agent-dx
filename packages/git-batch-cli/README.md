@@ -13,6 +13,7 @@ Part of [`agent-dx`](https://github.com/LanNguyenSi/agent-dx). Source: `packages
 - `sync`: fetch, detect the protected branch, and fast-forward (`git merge --ff-only`) across every repository in parallel, skipping dirty ones
 - `status`: branch, upstream, ahead/behind distance, and change counters, with `--fetch` for a live refresh; also a fleet snapshot (`--fetch --json`: HEAD and `origin/<default>` SHAs, ahead/behind of the default branch, dirty state, linked-worktree grouping) in one call
 - `--json` and `--strict` on every command, for safe use from agents and CI (deterministic ordering, no prompts)
+- text output escapes terminal control characters in names, paths, branch and error text, so a value cannot move the cursor, start a new line or reorder the line; escaping does not quote names, so a crafted name can still make its row read like another outcome; only `--json` carries raw values
 - `--only` / `--exclude` repository filters (substring or regex)
 
 ## Install / quick start

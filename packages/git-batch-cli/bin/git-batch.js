@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const { main } = require("../src/cli");
+const { main, terminalSafe } = require("../src/cli");
 
 main(process.argv.slice(2))
   .then((exitCode) => {
@@ -8,6 +8,6 @@ main(process.argv.slice(2))
   })
   .catch((error) => {
     const message = error && error.message ? error.message : String(error);
-    console.error(`ERROR: ${message}`);
+    console.error(`ERROR: ${terminalSafe(message)}`);
     process.exitCode = 1;
   });
