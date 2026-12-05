@@ -55,10 +55,9 @@ A markdown record lands under `~/.local/share/friction-log/frictions/` with full
 
 ## Usage
 
-Wire automatic capture into every Claude Code session with a Stop-hook, then review with `bilanz`:
+Wire automatic capture into every Claude Code session with a Stop-hook, then review with `bilanz`. Add this to `~/.claude/settings.json` (`friction-log init --install-stop-hook` does it for you, but refuses a settings file it cannot parse as strict JSON, for example one with comments, and leaves it untouched):
 
-```jsonc
-// ~/.claude/settings.json
+```json
 {
   "hooks": {
     "Stop": [

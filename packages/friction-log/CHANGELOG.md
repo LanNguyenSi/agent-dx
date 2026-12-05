@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `init` no longer writes a `default_sink` key to `config.yml`: nothing ever read it back. An existing `default_sink` line in your file is left as it is, and `file` without `--sink` still uses `markdown-file`. The chosen sink is still shown in the next steps.
+
 ### Fixed
 
 - Path environment variables and path flags are no longer ambiguous when they are empty. An unset, empty or whitespace-only `FRICTION_LOG_DB`, `FRICTION_LOG_CONFIG`, `FRICTION_LOG_MARKDOWN_DIR`, `XDG_DATA_HOME` or `XDG_CONFIG_HOME` counts as unset and uses the documented default location, so a variable that was set empty by accident (`export FRICTION_LOG_DB="${UNSET}"`, `FRICTION_LOG_DB=` in an `.env` file) no longer redirects the store: SQLite opens an empty or blank file name as an anonymous temporary database, so earlier commands wrote their rows somewhere in the system temp directory and a later `list` showed nothing. An explicit empty or blank path is now an error that names it and creates nothing: `--db`, `--config`, `FrictionDb`, `loadConfig` and the `markdown-file` base directory all refuse it, while `:memory:` still works and an empty `--sink-target` keeps its existing meaning of using the base directory.
+- `init` no longer overwrites a `settings.json` or `config.yml` it cannot parse. A `settings.json` with comments or trailing commas (JSONC), a non-object top level, or a `hooks` / `hooks.Stop` of the wrong type, and a `config.yml` that is invalid YAML, not a mapping or has a non-mapping `sinks`, make `init` exit 1 with a message naming the file and the snippet to add by hand. Both files are read before either is written, so a refusal leaves both byte-identical.
+- `init` keeps the comments and key order of an existing `config.yml` instead of rewriting it from a parsed copy, and a re-run that adds nothing leaves the file's bytes unchanged.
 
 ## [0.6.2] - 2026-12-04
 

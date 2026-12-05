@@ -177,7 +177,7 @@ describe("init", () => {
     expect(out.defaultSink).toBe("markdown-file");
     expect(out.stopHookWrittenTo).toBeNull();
     const written = readFileSync(configPath, "utf8");
-    expect(written).toMatch(/default_sink:\s*markdown-file/);
+    expect(written).not.toMatch(/default_sink/);
     expect(written).toContain("sinks:");
     expect(out.nextSteps.join("\n")).toContain("first friction");
   });
@@ -257,7 +257,7 @@ describe("init", () => {
     const merged = mergeConfigYaml(existing, "markdown-file");
     expect(merged).toContain("repo: x/y");
     expect(merged).toContain("some_user_key: kept");
-    expect(merged).toContain("default_sink: markdown-file");
+    expect(merged).not.toContain("default_sink");
   });
 
   it("mergeConfigYaml leaves sync_export untouched when init is not asked to write one (no drift-bug repeat)", () => {

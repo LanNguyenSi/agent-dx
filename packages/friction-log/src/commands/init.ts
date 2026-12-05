@@ -2,7 +2,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import {
+  Document,
+  isMap,
+  isNode,
+  parseDocument,
+  stringify as stringifyYaml,
+} from "yaml";
 import type { SinkName } from "../sinks/index.js";
 import { defaultConfigPath } from "../paths.js";
 
@@ -82,7 +88,31 @@ export async function runInit(
 
   const configExistedBefore = existsSync(configPath);
   const existing = configExistedBefore ? readFileSync(configPath, "utf8") : "";
-  const newConfig = mergeConfigYaml(existing, defaultSink, input.syncExport);
+  const newConfig = mergeConfigYaml(
+    existing,
+    defaultSink,
+    input.syncExport,
+    configPath,
+  );
+
+  const wantHook =
+    input.installStopHook ??
+    (detected.claudeCodeSettingsPath !== null &&
+      (interactive
+        ? await prompt.confirm(
+            "Install friction-log scan as a Claude Code Stop-hook?",
+            true,
+          )
+        : false));
+
+  // Read and merge BOTH files before writing EITHER: a refusal on one file
+  // (see InitRefusalError) must leave the other untouched too.
+  let hookPlan: { path: string; before: string; after: string } | null = null;
+  if (wantHook && detected.claudeCodeSettingsPath) {
+    const path = detected.claudeCodeSettingsPath;
+    const before = existsSync(path) ? readFileSync(path, "utf8") : "{}";
+    hookPlan = { path, before, after: mergeStopHook(before, path) };
+  }
 
   // Only write when the content actually changes; idempotency matters when
   // init is run multiple times during onboarding.
@@ -94,25 +124,12 @@ export async function runInit(
   }
 
   let stopHookWrittenTo: string | null = null;
-  const wantHook =
-    input.installStopHook ??
-    (detected.claudeCodeSettingsPath !== null &&
-      (interactive
-        ? await prompt.confirm(
-            "Install friction-log scan as a Claude Code Stop-hook?",
-            true,
-          )
-        : false));
-
-  if (wantHook && detected.claudeCodeSettingsPath) {
-    const path = detected.claudeCodeSettingsPath;
-    const before = existsSync(path) ? readFileSync(path, "utf8") : "{}";
-    const after = mergeStopHook(before);
-    if (after !== before) {
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, after, "utf8");
+  if (hookPlan) {
+    if (hookPlan.after !== hookPlan.before) {
+      mkdirSync(dirname(hookPlan.path), { recursive: true });
+      writeFileSync(hookPlan.path, hookPlan.after, "utf8");
     }
-    stopHookWrittenTo = path;
+    stopHookWrittenTo = hookPlan.path;
   }
 
   return {
@@ -153,52 +170,95 @@ function defaultDetect(): InitDetected {
   };
 }
 
+/** Thrown when `init` would have to drop or rewrite content of a user file
+ * it cannot faithfully parse. `init` only ever adds to a user's settings and
+ * config; on this error nothing has been written to either file. */
+export class InitRefusalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InitRefusalError";
+  }
+}
+
+function describeParseError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.split("\n")[0];
+}
+
+/** Adds the chosen sink's scaffold (and, opt-in, the sync_export block) to the
+ * user's YAML through the Document API, so existing comments, key order and
+ * formatting survive. Returns the input unchanged when nothing is added.
+ * `default_sink` is deliberately not written: loadConfig never reads it, and
+ * an existing `default_sink` key is the user's content, left as it is.
+ * Throws InitRefusalError when the YAML does not parse, is not a mapping, or
+ * carries a `sinks` value that is not a mapping. */
 export function mergeConfigYaml(
   existingYaml: string,
   defaultSink: InitDefaultSink,
   syncExport?: InitSyncExportInput,
+  label = "config.yml",
 ): string {
-  // Parse as best-effort; if existing config is corrupt we still want init
-  // to land a clean default scaffolding rather than wedging the user.
-  let parsed: Record<string, unknown> = {};
-  if (existingYaml.trim()) {
-    try {
-      const tmp = parseYaml(existingYaml) as unknown;
-      if (tmp && typeof tmp === "object" && !Array.isArray(tmp)) {
-        parsed = tmp as Record<string, unknown>;
-      }
-    } catch {
-      parsed = {};
+  const refuse = (why: string): never => {
+    throw new InitRefusalError(
+      `init: refusing to change ${label}: ${why}. Nothing was written. ` +
+        `Fix or move the file and re-run, or add this section by hand:\n` +
+        stringifyYaml({
+          sinks: { [defaultSink]: scaffoldForSink(defaultSink) },
+        }),
+    );
+  };
+  const doc = existingYaml.trim()
+    ? parseDocument(existingYaml)
+    : new Document({});
+  if (doc.errors.length > 0) {
+    refuse(`it is not valid YAML (${describeParseError(doc.errors[0])})`);
+  }
+  // A null root (only comments or whitespace) holds nothing to lose: the
+  // first doc.set below turns it into a mapping and keeps the comments.
+  if (doc.contents !== null && !isMap(doc.contents)) {
+    refuse("its top level is not a mapping");
+  }
+  let changed = false;
+  const sinks = doc.get("sinks", true);
+  if (sinks !== undefined && sinks !== null && !isMap(sinks)) {
+    // A bare `sinks:` (null) holds nothing to lose; any other non-mapping does.
+    if (!(isNode(sinks) && sinks.toJSON() === null)) {
+      refuse("`sinks` is not a mapping");
     }
   }
-  const sinks =
-    parsed.sinks &&
-    typeof parsed.sinks === "object" &&
-    !Array.isArray(parsed.sinks)
-      ? (parsed.sinks as Record<string, unknown>)
-      : {};
-  if (!sinks[defaultSink]) {
-    sinks[defaultSink] = scaffoldForSink(defaultSink);
+  if (!isMap(sinks)) {
+    doc.set("sinks", doc.createNode({}));
+    changed = true;
   }
-  parsed.sinks = sinks;
-  parsed.default_sink = defaultSink;
+  const sinkValue = doc.getIn(["sinks", defaultSink]);
+  if (sinkValue === undefined || sinkValue === null) {
+    doc.setIn(
+      ["sinks", defaultSink],
+      doc.createNode(scaffoldForSink(defaultSink)),
+    );
+    changed = true;
+  }
   // Opt-in only, and this is the ONLY place that writes sync_export: when
   // `syncExport` is omitted (the default `init` path), any existing
-  // sync_export block in `parsed` is passed through untouched below since we
-  // never delete or overwrite the key. This is the fix for the drift bug
-  // where init.ts wrote `default_sink` but loadConfig never read it back:
-  // config.ts's loadConfig reads this exact `sync_export` shape (see
-  // parseSyncExportBlock).
+  // sync_export block is passed through untouched. config.ts's loadConfig
+  // reads this exact `sync_export` shape (see parseSyncExportBlock).
   if (syncExport) {
-    parsed.sync_export = {
+    const wanted = {
       path: syncExport.path,
       origin: syncExport.origin,
       ...(syncExport.peerPaths && syncExport.peerPaths.length
         ? { peer_paths: syncExport.peerPaths }
         : {}),
     };
+    const current = doc.getIn(["sync_export"], true);
+    const currentJson = isNode(current) ? current.toJSON() : current;
+    if (JSON.stringify(currentJson) !== JSON.stringify(wanted)) {
+      doc.set("sync_export", doc.createNode(wanted));
+      changed = true;
+    }
   }
-  return stringifyYaml(parsed);
+  if (!changed) return existingYaml;
+  return doc.toString({ lineWidth: 0 });
 }
 
 function scaffoldForSink(sink: InitDefaultSink): Record<string, unknown> {
@@ -225,27 +285,56 @@ const STOP_HOOK = {
   command: "friction-log scan --silent --stdin-payload",
 };
 
-export function mergeStopHook(existingJson: string): string {
+/** Adds the friction-log Stop-hook to a Claude Code settings.json. Every key
+ * of the user's document is kept. Throws InitRefusalError instead of dropping
+ * anything: when the text is not strict JSON (Claude Code tolerates comments
+ * and trailing commas, JSON.parse does not), is not an object, or carries a
+ * `hooks`, `hooks.Stop` or Stop-group `hooks` of the wrong type. A missing or
+ * whitespace-only document starts from `{}`. */
+export function mergeStopHook(
+  existingJson: string,
+  label = "settings.json",
+): string {
+  const refuse = (why: string): never => {
+    throw new InitRefusalError(
+      `init: refusing to change ${label}: ${why}. Nothing was written. ` +
+        `Add the Stop-hook by hand (inside "hooks"."Stop", in a group with an ` +
+        `empty "matcher"):\n` +
+        JSON.stringify(
+          { type: "command", command: STOP_HOOK.command },
+          null,
+          2,
+        ),
+    );
+  };
   let parsed: Record<string, unknown> = {};
   if (existingJson.trim()) {
+    let tmp: unknown;
     try {
-      const tmp = JSON.parse(existingJson) as unknown;
-      if (tmp && typeof tmp === "object" && !Array.isArray(tmp)) {
-        parsed = tmp as Record<string, unknown>;
-      }
-    } catch {
-      parsed = {};
+      tmp = JSON.parse(existingJson);
+    } catch (err) {
+      return refuse(
+        `it is not strict JSON (${describeParseError(err)}); comments and trailing commas are not supported`,
+      );
     }
+    if (!tmp || typeof tmp !== "object" || Array.isArray(tmp)) {
+      return refuse("its top level is not a JSON object");
+    }
+    parsed = tmp as Record<string, unknown>;
   }
-  const hooks =
-    parsed.hooks &&
-    typeof parsed.hooks === "object" &&
-    !Array.isArray(parsed.hooks)
-      ? (parsed.hooks as Record<string, unknown>)
-      : {};
-  const stopEntries = Array.isArray(hooks.Stop)
-    ? (hooks.Stop as Array<Record<string, unknown>>)
-    : [];
+  if (
+    "hooks" in parsed &&
+    (!parsed.hooks ||
+      typeof parsed.hooks !== "object" ||
+      Array.isArray(parsed.hooks))
+  ) {
+    return refuse('"hooks" is not an object');
+  }
+  const hooks = (parsed.hooks ?? {}) as Record<string, unknown>;
+  if ("Stop" in hooks && !Array.isArray(hooks.Stop)) {
+    return refuse('"hooks.Stop" is not an array');
+  }
+  const stopEntries = (hooks.Stop ?? []) as Array<Record<string, unknown>>;
   let group = stopEntries.find(
     (e) =>
       e && typeof e === "object" && (!("matcher" in e) || e.matcher === ""),
@@ -254,9 +343,12 @@ export function mergeStopHook(existingJson: string): string {
     group = { matcher: "", hooks: [] };
     stopEntries.push(group);
   }
-  const groupHooks = Array.isArray(group.hooks)
-    ? (group.hooks as Array<Record<string, unknown>>)
-    : [];
+  if ("hooks" in group && !Array.isArray(group.hooks)) {
+    return refuse(
+      'a "hooks.Stop" group has a "hooks" value that is not an array',
+    );
+  }
+  const groupHooks = (group.hooks ?? []) as Array<Record<string, unknown>>;
   if (!groupHooks.some((h) => h?.command === STOP_HOOK.command)) {
     groupHooks.push({ ...STOP_HOOK });
   }
