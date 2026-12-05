@@ -213,6 +213,15 @@ describe("links-resolve and symlinks", () => {
       expect(findings).toEqual([error("dangling.md")]);
     });
 
+    it("flags a symlink with an empty target as an error (where the OS allows one)", (ctx) => {
+      try {
+        link("empty.md", "");
+      } catch {
+        ctx.skip();
+      }
+      expect(run("[e](empty.md)").findings).toEqual([error("empty.md")]);
+    });
+
     it("flags a symlink to a missing file in a symlinked directory as an error", () => {
       link("alias", "sub");
       expect(run("[x](alias/nope.md)").findings).toEqual([

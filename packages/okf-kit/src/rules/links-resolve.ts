@@ -132,6 +132,8 @@ function resolveWithin(
     } catch {
       return "missing";
     }
+    // An empty target (possible on macOS, refused by Linux) resolves to nothing.
+    if (linkTarget === "") return "missing";
     if (path.isAbsolute(linkTarget)) {
       const rootParts = splitParts(root);
       const targetParts = splitParts(linkTarget);
