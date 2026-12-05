@@ -1293,15 +1293,15 @@ function printResults(command, results, io) {
   if (command === "status") {
     for (const entry of results) {
       if (entry.outcome === "error") {
-        io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+        io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
       }
       const counts = normalizeCounts(entry.counts);
       const outcomeSuffix = entry.outcome && entry.outcome !== "ok"
-        ? ` outcome=${entry.outcome}`
+        ? ` outcome=${terminalSafe(entry.outcome)}`
         : "";
       io.out(
-        `${entry.repo}: branch=${entry.currentBranch} target=${entry.targetBranch || "-"} upstream=${entry.upstream || "-"} ahead=${formatCount(entry.ahead)} behind=${formatCount(entry.behind)} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${outcomeSuffix} target_ref=${entry.targetRef || "-"} target_sha=${shortSha(entry.targetSha)} head_sha=${shortSha(entry.headSha)} ahead_of_target=${formatCount(entry.aheadOfTarget)} behind_target=${formatCount(entry.behindTarget)} worktree=${entry.worktree === true} common_dir=${formatTextValue(entry.commonDir)}`
+        `${terminalSafe(entry.repo)}: branch=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")} upstream=${terminalSafe(entry.upstream || "-")} ahead=${formatCount(entry.ahead)} behind=${formatCount(entry.behind)} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${outcomeSuffix} target_ref=${terminalSafe(entry.targetRef || "-")} target_sha=${shortSha(entry.targetSha)} head_sha=${shortSha(entry.headSha)} ahead_of_target=${formatCount(entry.aheadOfTarget)} behind_target=${formatCount(entry.behindTarget)} worktree=${entry.worktree === true} common_dir=${formatTextValue(entry.commonDir)}`
       );
     }
     return;
@@ -1310,11 +1310,11 @@ function printResults(command, results, io) {
   if (command === "branches") {
     for (const entry of results) {
       if (entry.outcome === "error") {
-        io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+        io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
       }
       io.out(
-        `${entry.repo}: current=${entry.currentBranch} target=${entry.targetBranch || "-"}`
+        `${terminalSafe(entry.repo)}: current=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")}`
       );
     }
     return;
@@ -1323,10 +1323,10 @@ function printResults(command, results, io) {
   if (command === "fetch") {
     for (const entry of results) {
       if (entry.outcome === "error") {
-        io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+        io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
       }
-      io.out(`${entry.repo}: ${renderActions(entry.actions)}`);
+      io.out(`${terminalSafe(entry.repo)}: ${renderActions(entry.actions)}`);
     }
     return;
   }
@@ -1334,10 +1334,10 @@ function printResults(command, results, io) {
   if (command === "list") {
     for (const entry of results) {
       if (entry.outcome === "error") {
-        io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+        io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
       }
-      io.out(`${entry.repo}: ${entry.path}`);
+      io.out(`${terminalSafe(entry.repo)}: ${terminalSafe(entry.path)}`);
     }
     return;
   }
@@ -1350,12 +1350,12 @@ function printResults(command, results, io) {
 
     for (const entry of results) {
       if (entry.outcome === "error") {
-        io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+        io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
       }
       const counts = normalizeCounts(entry.counts);
       io.out(
-        `${entry.repo}: branch=${entry.currentBranch} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}`
+        `${terminalSafe(entry.repo)}: branch=${terminalSafe(entry.currentBranch)} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}`
       );
     }
     return;
@@ -1363,13 +1363,13 @@ function printResults(command, results, io) {
 
   for (const entry of results) {
     if (entry.outcome === "error") {
-      io.out(`${entry.repo}: outcome=error message=${entry.error}`);
+      io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
       continue;
     }
     const counts = normalizeCounts(entry.counts);
-    const reasonText = entry.reason ? ` reason=${entry.reason}` : "";
+    const reasonText = entry.reason ? ` reason=${terminalSafe(entry.reason)}` : "";
     io.out(
-      `${entry.repo}: outcome=${entry.outcome} current=${entry.currentBranch} target=${entry.targetBranch || "-"} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}`
+      `${terminalSafe(entry.repo)}: outcome=${terminalSafe(entry.outcome)} current=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}`
     );
     if (entry.actions && entry.actions.length > 0) {
       io.out(`  ${renderActions(entry.actions)}`);
@@ -1421,17 +1421,52 @@ function determineExitCode(command, results, strict) {
 
 function renderActions(actions) {
   return actions
-    .map((action) => (action.skipped ? `${action.command} (shared with ${action.sharedWith})` : action.command))
+    .map((action) =>
+      action.skipped
+        ? `${terminalSafe(action.command)} (shared with ${terminalSafe(action.sharedWith)})`
+        : terminalSafe(action.command)
+    )
     .join(" -> ");
 }
 
-// A value containing whitespace is double-quoted (JSON string escaping) so
-// the row still splits into key=value pairs on whitespace outside quotes.
+// Neutralises terminal control characters in values that came from outside
+// this process: repository and directory names, paths, git error text, and
+// branch or ref names. Without it such a value can move the cursor, recolour
+// the line, reorder the rest of the line on a bidi-aware terminal, or print a
+// row that looks like another `git-batch` line. Same set and notation as the
+// friction-log one-line helper: C0 (TAB, LF and CR included), DEL, every C1
+// control, the Unicode line/paragraph separators and the bidi controls become
+// visible escapes, `\xNN` below 0x80 and `\uNNNN` from 0x80 up. The
+// separators are written as escapes in a string source so this file stays
+// ASCII and the RegExp constructor accepts them (a regex literal may not
+// contain them).
+const TERMINAL_CONTROL_CHARS = new RegExp(
+  "[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]",
+  "g"
+);
+
+function escapeControlChar(ch) {
+  const code = ch.charCodeAt(0);
+  return code < 0x80
+    ? `\\x${code.toString(16).padStart(2, "0")}`
+    : `\\u${code.toString(16).padStart(4, "0")}`;
+}
+
+function terminalSafe(value) {
+  return String(value).replace(TERMINAL_CONTROL_CHARS, escapeControlChar);
+}
+
+// Control characters are escaped first, then the whitespace/quote rule: a
+// value with a space is double-quoted (JSON string escaping) so the row still
+// splits into key=value pairs on whitespace outside quotes. Escaping first
+// means JSON quoting is no longer the only escape, so a value with a control
+// character and no whitespace still cannot reach the terminal raw.
 function formatTextValue(value) {
   if (!value) {
     return "-";
   }
-  return /\s|"/.test(value) ? JSON.stringify(value) : value;
+  const safe = terminalSafe(value);
+  return /\s|"/.test(safe) ? JSON.stringify(safe) : safe;
 }
 
 function shortSha(value) {
@@ -1449,6 +1484,7 @@ module.exports = {
   detectProtectedBranch,
   determineExitCode,
   discoverRepositories,
+  formatTextValue,
   helpText,
   main,
   parseArgs,
@@ -1458,5 +1494,6 @@ module.exports = {
   runFetch,
   runList,
   runStatus,
-  runSync
+  runSync,
+  terminalSafe
 };

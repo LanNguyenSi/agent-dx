@@ -167,6 +167,8 @@ Without `--protected`, the target is `origin/HEAD`, else the first existing bran
 
 The CLI reports, per repository: current branch, detected target branch, whether the worktree is clean, and counts for `staged`, `unstaged`, and `untracked`. This makes it easier to spot repositories that would be skipped by `sync`.
 
+Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, the Unicode line/paragraph separators and the bidi controls) in repository and directory names, paths, branch and ref names, action text and error messages, so an untrusted name or git message can never move the cursor, reorder the line, or fake a `git-batch` row; each value stays on one line as a visible `\xNN`/`\uNNNN` escape. Only `--json` carries raw values, so it is the form to parse.
+
 ## Agent and automation use
 
 The CLI is safe for non-interactive use and keeps repository ordering deterministic.
