@@ -111,40 +111,51 @@ const STD_STREAM_PATHS: Readonly<Record<string, 1 | 2>> = {
 };
 
 export function writeOwnerOnlyFile(path: string, data: string): void {
-  const std = STD_STREAM_PATHS[path];
-  if (std !== undefined) {
-    (std === 1 ? process.stdout : process.stderr).write(data);
+  const named = STD_STREAM_PATHS[path];
+  if (named !== undefined) {
+    writeToStdStream(named, data);
     return;
   }
   const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
+  let own: 1 | 2 | undefined;
   try {
     const st = fstatSync(fd);
-    if (st.isFile() && !isOwnStdStream(st)) {
-      fchmodSync(fd, 0o600);
-      ftruncateSync(fd, 0);
+    own = ownStdStream(st);
+    if (own === undefined) {
+      if (st.isFile()) {
+        fchmodSync(fd, 0o600);
+        ftruncateSync(fd, 0);
+      }
+      writeFileSync(fd, data, "utf8");
     }
-    writeFileSync(fd, data, "utf8");
   } finally {
     closeSync(fd);
   }
+  if (own !== undefined) writeToStdStream(own, data);
+}
+
+function writeToStdStream(std: 1 | 2, data: string): void {
+  (std === 1 ? process.stdout : process.stderr).write(data);
 }
 
 /**
- * True when `st` is the file this process's stdout or stderr already points
- * at (`--out /dev/stdout` with stdout redirected to a file). That file belongs
- * to the caller's redirect (`>` or `>>`), so it is written as is: no mode
- * change and no truncation of what an append redirect already holds.
+ * Which of this process's stdout (1) or stderr (2) already points at the file
+ * `st` describes, if either does: `--out` names the caller's own redirect
+ * target in some other spelling (`/dev//stdout`, a symlink to it, or the
+ * redirected file itself). That file belongs to the caller's redirect (`>` or
+ * `>>`), so it is written through the inherited stream: no mode change, no
+ * truncation, and an append redirect keeps its content and offset.
  */
-function isOwnStdStream(st: Stats): boolean {
-  for (const std of [1, 2]) {
+function ownStdStream(st: Stats): 1 | 2 | undefined {
+  for (const std of [1, 2] as const) {
     try {
       const s = fstatSync(std);
-      if (s.dev === st.dev && s.ino === st.ino) return true;
+      if (s.dev === st.dev && s.ino === st.ino) return std;
     } catch {
       // a closed stdout or stderr cannot be the target
     }
   }
-  return false;
+  return undefined;
 }
 
 export function frictionToExport(f: Friction): Omit<ExportRecord, "tags"> {

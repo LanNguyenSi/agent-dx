@@ -357,6 +357,118 @@ describe("export --out /dev/stdout redirected to a regular file", () => {
   );
 });
 
+describe("export --out naming the redirect target in another spelling", () => {
+  it.each([
+    ["a symlink to /dev/stdout", "link"],
+    ["the redirected file itself", "same"],
+  ] as const)(
+    "%s keeps the append redirect's content and mode",
+    (_label, kind) => {
+      const dir = mkdtempSync(join(tmpdir(), "friction-log-modes-spelling-"));
+      const target = join(dir, "out.txt");
+      writeFileSync(target, "prior line\n");
+      chmodSync(target, 0o644);
+      let outPath = target;
+      if (kind === "link") {
+        outPath = join(dir, "stdout-link");
+        symlinkSync("/dev/stdout", outPath);
+      }
+      const fd = openSync(target, "a");
+      try {
+        const res = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            join(PKG, "src", "cli.ts"),
+            "export",
+            "--format",
+            "json",
+            "--out",
+            outPath,
+          ],
+          {
+            cwd: PKG,
+            encoding: "utf8",
+            timeout: CHILD_KILL_MS,
+            stdio: ["ignore", fd, "pipe"],
+            env: {
+              ...process.env,
+              HOME: dir,
+              XDG_CONFIG_HOME: join(dir, "cfg"),
+              XDG_DATA_HOME: join(dir, "data"),
+              FRICTION_LOG_CONFIG: join(dir, "none.yml"),
+              FRICTION_LOG_DB: join(dir, "db.sqlite"),
+            },
+          },
+        );
+        expect(res.status).toBe(0);
+        const text = readFileSync(target, "utf8");
+        expect(text.startsWith("prior line\n")).toBe(true);
+        expect(JSON.parse(text.slice("prior line\n".length))).toEqual([]);
+        expect(modeOf(target)).toBe(0o644);
+      } finally {
+        closeSync(fd);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("export --out naming a redirected stderr in another spelling", () => {
+  it(
+    "writes through stderr and keeps the redirect's content and mode",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "friction-log-modes-stderr-"));
+      const target = join(dir, "err.txt");
+      writeFileSync(target, "prior line\n");
+      chmodSync(target, 0o644);
+      const outPath = join(dir, "stderr-link");
+      symlinkSync("/dev/stderr", outPath);
+      const fd = openSync(target, "a");
+      try {
+        const res = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            join(PKG, "src", "cli.ts"),
+            "export",
+            "--format",
+            "json",
+            "--out",
+            outPath,
+          ],
+          {
+            cwd: PKG,
+            encoding: "utf8",
+            timeout: CHILD_KILL_MS,
+            stdio: ["ignore", "pipe", fd],
+            env: {
+              ...process.env,
+              HOME: dir,
+              XDG_CONFIG_HOME: join(dir, "cfg"),
+              XDG_DATA_HOME: join(dir, "data"),
+              FRICTION_LOG_CONFIG: join(dir, "none.yml"),
+              FRICTION_LOG_DB: join(dir, "db.sqlite"),
+            },
+          },
+        );
+        expect(res.status).toBe(0);
+        expect(res.stdout).toBe("");
+        const text = readFileSync(target, "utf8");
+        expect(text.startsWith("prior line\n[]\n")).toBe(true);
+        expect(modeOf(target)).toBe(0o644);
+      } finally {
+        closeSync(fd);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
 describe("sync-export through the real CLI", () => {
   it(
     "leaves the file the next reader opens with no group or world bits",
