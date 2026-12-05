@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "./errors.js";
+import { visible } from "./terminal.js";
 
 /** `O_NOFOLLOW` is absent on Windows; the lstat walk still applies there. */
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
@@ -52,22 +53,6 @@ function lstatOrRefuse(p: string, requested: string): fs.Stats | undefined {
       `Refusing to write to ${visible(requested)}: ${visible(p)} cannot be examined (${code ?? "unknown error"}), so it cannot be shown to be free of symbolic links. ${NOTHING_WRITTEN}`,
     );
   }
-}
-
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
-
-/**
- * A path or a link text as it is safe to print: every control character (C0,
- * DEL, C1) becomes a visible `\xNN`. A tree chooses the names and the link
- * texts a refusal quotes, and a raw escape sequence or newline in one could
- * redraw the terminal line the refusal is printed on.
- */
-function visible(text: string): string {
-  return text.replace(
-    CONTROL_CHARACTERS,
-    (character) =>
-      `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
-  );
 }
 
 function pointsTo(link: string): string {

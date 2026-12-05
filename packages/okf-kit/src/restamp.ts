@@ -12,6 +12,7 @@ import {
   isStaleFinding,
   sourcesFreshRule,
 } from "./rules/sources-fresh.js";
+import { visible } from "./terminal.js";
 import type { BundleDoc, RunGit } from "./types.js";
 import {
   getGeneratedAtValue,
@@ -376,18 +377,20 @@ export function renderRestampText(result: RestampResult): string {
   const lines: string[] = [];
   const verb = result.written ? "re-stamped" : "would re-stamp";
   for (const s of result.stamped) {
-    lines.push(`${verb} ${s.doc}: ${s.field} ${s.previous} -> ${s.next}`);
+    lines.push(
+      `${verb} ${visible(s.doc)}: ${visible(s.field)} ${visible(s.previous)} -> ${visible(s.next)}`,
+    );
   }
   if (result.logEntry) {
     lines.push(
-      `${result.written ? "added" : "would add"} to ${result.logEntry.file} under ## ${result.logEntry.date}: ${firstLine(result.logEntry.entry)}`,
+      `${result.written ? "added" : "would add"} to ${visible(result.logEntry.file)} under ## ${visible(result.logEntry.date)}: ${visible(firstLine(result.logEntry.entry))}`,
     );
   }
   for (const r of result.refused) {
-    lines.push(`REFUSED ${r.doc}: ${r.reason}`);
+    lines.push(`REFUSED ${visible(r.doc)}: ${visible(r.reason)}`);
   }
   for (const m of result.manual) {
-    lines.push(`MANUAL ${m.doc}: ${m.reason}`);
+    lines.push(`MANUAL ${visible(m.doc)}: ${visible(m.reason)}`);
   }
   if (result.refused.length > 0) {
     lines.push(

@@ -182,7 +182,8 @@ Modules under `src/`:
 - `bundle.ts`: `loadBundle` walks the bundle's `*.md` files and parses their frontmatter (`parseFrontmatter`).
 - `rules/`: one file per rule (`sources-fresh.ts` holds both `sources-fresh` and `sources-fresh-future`); `rules/index.ts` registers them in `allRules`.
 - `report.ts`: `summarize`, and the text (`renderText`) and JSON (`renderJson`) output of `check`.
-- `git.ts`: `runGit`, the git child-process wrapper, and `detectRepoRoot`.
+- `git.ts`: `runGit`, the git child-process wrapper (it runs `git -C <repo>` from the directory of the running node binary, never from the scanned repository), and `detectRepoRoot`.
+- `terminal.ts`: `visible`, which escapes control and bidi characters in every value the text output and the stderr lines print.
 - `util.ts`: frontmatter `sources` (string and v0.2 mapping entries)/`applies_to` getters, `resolveRepoPath`, and `timestamp` parsing.
 - `footnotes.ts`: `scanFootnotes`, the `[^id]` reference and definition scanner shared by `footnotes-resolve` and `citations-resolve`.
 - `links.ts`: `extractMarkdownLinks`, shared by `links-resolve` and `no-absolute-links`.

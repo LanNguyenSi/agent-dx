@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Text output and stderr lines no longer print control characters from the
+  scanned tree. File names, front matter values, link targets, citation text
+  and error messages that carry an escape sequence, a carriage return, a line
+  break, a line or paragraph separator or a bidirectional control are printed
+  as `\xNN` (C0, DEL, C1) or `\uNNNN` (the rest) in the `check`, `docs-for`,
+  `repoint`, `restamp` and `init` text output and in every `okf-kit:` error
+  line, so a bundle can neither redraw the terminal nor forge a report line.
+  `--json` output is unchanged.
+- `git` is now run as `git -C <repo>` from the directory of the running node
+  binary instead of from the scanned repository, so a repository that ships its
+  own `git` executable is no longer picked up by the Windows lookup of the
+  child's current directory. Results are unchanged.
+- `links-resolve` is bounded at the repository root (the bundle directory when
+  no repo root is known). A link to a file inside the repository is checked as
+  before; a link that leaves it is reported as a warning (`Link leaves the
+  repository, not checked`) and is no longer looked up on disk, so a link can
+  no longer probe paths outside the repository, unless a symlink inside the
+  repository leads out of it. The bundle directory and the repo root are
+  compared by their physical paths, so a symlinked spelling of either gives the
+  same result.
+
 ### Fixed
 
 - Three docs now match the code and the policy they describe. The CI snippets

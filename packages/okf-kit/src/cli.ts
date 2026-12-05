@@ -19,6 +19,7 @@ import { renderRepointJson, renderRepointText, runRepoint } from "./repoint.js";
 import { renderRestampJson, renderRestampText, runRestamp } from "./restamp.js";
 import { allRules } from "./rules/index.js";
 import { renderJson, renderText, summarize } from "./report.js";
+import { visible } from "./terminal.js";
 import type {
   CitationDriftOptions,
   Finding,
@@ -428,11 +429,11 @@ program
         return;
       } catch (err) {
         if (err instanceof UsageError) {
-          process.stderr.write(`okf-kit: ${err.message}\n`);
+          process.stderr.write(`okf-kit: ${visible(err.message)}\n`);
           process.exit(2);
         }
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`okf-kit: ${msg}\n`);
+        process.stderr.write(`okf-kit: ${visible(msg)}\n`);
         process.exit(2);
       }
     },
@@ -488,11 +489,11 @@ program
         return;
       } catch (err) {
         if (err instanceof UsageError) {
-          process.stderr.write(`okf-kit: ${err.message}\n`);
+          process.stderr.write(`okf-kit: ${visible(err.message)}\n`);
           process.exit(2);
         }
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`okf-kit: ${msg}\n`);
+        process.stderr.write(`okf-kit: ${visible(msg)}\n`);
         process.exit(2);
       }
     },
@@ -554,11 +555,11 @@ program
         return;
       } catch (err) {
         if (err instanceof UsageError) {
-          process.stderr.write(`okf-kit: ${err.message}\n`);
+          process.stderr.write(`okf-kit: ${visible(err.message)}\n`);
           process.exit(2);
         }
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`okf-kit: ${msg}\n`);
+        process.stderr.write(`okf-kit: ${visible(msg)}\n`);
         process.exit(2);
       }
     },
@@ -594,11 +595,11 @@ program
         return;
       } catch (err) {
         if (err instanceof UsageError) {
-          process.stderr.write(`okf-kit: ${err.message}\n`);
+          process.stderr.write(`okf-kit: ${visible(err.message)}\n`);
           process.exit(2);
         }
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`okf-kit: ${msg}\n`);
+        process.stderr.write(`okf-kit: ${visible(msg)}\n`);
         process.exit(2);
       }
     },
@@ -633,11 +634,11 @@ program
         return;
       } catch (err) {
         if (err instanceof UsageError) {
-          process.stderr.write(`okf-kit: ${err.message}\n`);
+          process.stderr.write(`okf-kit: ${visible(err.message)}\n`);
           process.exit(2);
         }
         const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`okf-kit: ${msg}\n`);
+        process.stderr.write(`okf-kit: ${visible(msg)}\n`);
         process.exit(2);
       }
     },
@@ -690,7 +691,7 @@ export function stdoutErrorOutcome(
   }
   return {
     code: 2,
-    message: `okf-kit: cannot write to stdout: ${err.message}\n`,
+    message: `okf-kit: cannot write to stdout: ${visible(err.message)}\n`,
   };
 }
 
@@ -720,7 +721,7 @@ if (isMainModule) {
       process.exit(2);
     }
     process.stderr.write(
-      `okf-kit: ${err instanceof Error ? err.message : String(err)}\n`,
+      `okf-kit: ${visible(err instanceof Error ? err.message : String(err))}\n`,
     );
     process.exit(2);
   });
