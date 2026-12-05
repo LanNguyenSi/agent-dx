@@ -1555,7 +1555,8 @@ const HOOK_PLACEMENTS = [
     (fixture) => {
       appendConfig(fixture.gitConfig, hookSection("[hook]", fixture.script));
       return {};
-    }
+    },
+    { controlMayStaySilent: true }
   ],
   [
     "repository config, hook section with an empty name",
@@ -1595,13 +1596,43 @@ const HOOK_PLACEMENTS = [
   ]
 ];
 
-for (const [label, install] of HOOK_PLACEMENTS) {
+// The control of a placement: plain git must have run the hook, or the case
+// proves nothing. One placement is read differently by different git versions
+// (a hook section without a name defines a hook on git 2.54.0 and none on git
+// 2.56.1). For it a silent control is accepted: the case then only checks that
+// git-batch succeeds and runs nothing, and says so. Returns whether the
+// control fired.
+function placementControlFired(fired, label, controlMayStaySilent) {
+  if (controlMayStaySilent && fired.length === 0) {
+    return false;
+  }
+  assert.deepEqual(fired, ["hook"], `control: the hook must fire under plain git (${label})`);
+  return true;
+}
+
+test("the control of a hook placement must fire, except for the one placement a git may ignore", () => {
+  assert.equal(placementControlFired(["hook"], "x", false), true);
+  assert.equal(placementControlFired(["hook"], "x", true), true);
+  assert.equal(placementControlFired([], "x", true), false);
+  assert.throws(() => placementControlFired([], "x", false), /control: the hook must fire under plain git \(x\)/);
+  assert.throws(() => placementControlFired(["other"], "x", true), /control: the hook must fire under plain git/);
+  assert.deepEqual(
+    HOOK_PLACEMENTS.filter((entry) => entry[2] && entry[2].controlMayStaySilent).map((entry) => entry[0]),
+    ["repository config, hook section without a name"]
+  );
+});
+
+for (const [label, install, { controlMayStaySilent = false } = {}] of HOOK_PLACEMENTS) {
   hookTest(`a config-defined hook does not run during sync or fetch: ${label}`, async () => {
     const control = featureFixture("git-batch-hookplace-control-");
     const controlEnv = install(control);
     advanceRemote(control.repo);
     plainSync(control.repo.repoPath, controlEnv);
-    assert.deepEqual(markers(control.markerDir), ["hook"], "control: the hook must fire under plain git");
+    if (!placementControlFired(markers(control.markerDir), label, controlMayStaySilent)) {
+      console.log(
+        `[git-hardening] plain git ran no hook for "${label}" on this git: the case only checks that git-batch succeeds and runs nothing`
+      );
+    }
 
     const fixture = featureFixture("git-batch-hookplace-");
     const env = install(fixture);

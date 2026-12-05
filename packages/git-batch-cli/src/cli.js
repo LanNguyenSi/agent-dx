@@ -324,7 +324,7 @@ function helpText() {
     "  --dry-run                 Print planned git actions without executing them",
     "  --json                    Emit JSON instead of text",
     "  --fetch                   (status) Run git fetch --quiet per repo first",
-    "  --concurrency <n>         Repositories processed in parallel by sync, fetch and",
+    "  --concurrency <n>         Repositories fetched in parallel by sync, fetch and",
     "                            status --fetch (default 8)",
     "  --help                    Show this help",
     "",
@@ -1326,8 +1326,11 @@ const READ_ONLY_SUBCOMMANDS = new Set([
 // call site cannot start git without it. Returns the -c arguments to put
 // before the subcommand and the environment additions (they win over the
 // caller's env). hookNames are the config-defined hooks of the repository,
-// each switched off with hook.<name>.enabled=false (an empty name gives
-// hook..enabled=false, which git reads as the hook without a name).
+// each switched off with hook.<name>.enabled=false. An empty name gives
+// hook..enabled=false: git 2.54.0 reads that as the hook a section without a
+// name defines; git 2.56.1 defines no hook from a [hook] section without a
+// name, still one from [hook ""], and takes the override without an error in
+// both cases (measured on those two versions).
 function gitHardening({ fetching = false, hookNames = [] } = {}) {
   const configArgs = [];
   for (const [key, value] of GIT_HARDENING_CONFIG) {
@@ -1365,7 +1368,9 @@ const DOT_BYTE = 0x2e;
 // the bytes of the listing. A hook key is any key of the section "hook": git
 // takes the text between the first and the last dot as the hook name, dots
 // included and cased as written, and a key without that part (hook.event)
-// defines the hook with the empty name. Throws a refusal, see point 2 above.
+// stands for the empty name. Measured: git 2.54.0 runs a hook defined that
+// way, git 2.56.1 lists the key and defines no hook from it; the empty name
+// is switched off on both. Throws a refusal, see point 2 above.
 function parseHookListing(raw, refuse) {
   const names = new Set();
   let offset = 0;
