@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runFile } from "../src/commands/file.js";
@@ -18,6 +19,7 @@ import {
   mergeStopHook,
   runInit,
 } from "../src/commands/init.js";
+import { sanitizeForTerminal } from "../src/term.js";
 
 let workDir: string;
 
@@ -66,6 +68,36 @@ describe("mergeStopHook refusals", () => {
   });
 });
 
+describe("mergeStopHook refusal message is terminal-safe", () => {
+  const ESC = "\u001b";
+  const BEL = "\u0007";
+
+  it("reports a position only: no control byte, no quoted excerpt of the file", () => {
+    const text = `{"a": x${ESC}]0;pwn${BEL}secret-token}`;
+    let message = "";
+    try {
+      mergeStopHook(text, `/h/${ESC}[31m/settings.json`);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("refusing to change");
+    expect(sanitizeForTerminal(message)).toBe(message);
+    expect(message).not.toContain("pwn");
+    expect(message).not.toContain("secret-token");
+    expect(message).toContain("settings.json");
+  });
+
+  it("a single-line label stays on one line even with a newline in the path", () => {
+    let message = "";
+    try {
+      mergeStopHook("[1]", "/h/a\nfake: line/settings.json");
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message.split("\n")[0]).toContain("settings.json");
+  });
+});
+
 describe("mergeStopHook accepted inputs", () => {
   it("starts from an empty document for empty and whitespace-only text", () => {
     for (const text of ["", "  \n\t"]) {
@@ -104,6 +136,57 @@ describe("mergeStopHook accepted inputs", () => {
       "c",
       HOOK_CMD,
     ]);
+  });
+});
+
+describe("mergeStopHook leaves what it must not touch", () => {
+  it("a Stop entry that is an array is not used as the group; the hook still lands", () => {
+    const out = JSON.parse(mergeStopHook('{ "hooks": { "Stop": [[]] } }')) as {
+      hooks: { Stop: unknown[] };
+    };
+    expect(out.hooks.Stop).toHaveLength(2);
+    expect(out.hooks.Stop[0]).toEqual([]);
+    expect(JSON.stringify(out.hooks.Stop[1])).toContain(HOOK_CMD);
+  });
+
+  it("returns a 4-space settings.json that already has the hook byte-for-byte", () => {
+    const existing = JSON.stringify(
+      {
+        model: "opus",
+        hooks: {
+          Stop: [
+            { matcher: "", hooks: [{ type: "command", command: HOOK_CMD }] },
+          ],
+        },
+      },
+      null,
+      4,
+    );
+    expect(mergeStopHook(existing)).toBe(existing);
+  });
+
+  it("runInit does not rewrite such a file", async () => {
+    const settings = join(workDir, "settings.json");
+    const existing = JSON.stringify(
+      {
+        hooks: {
+          Stop: [
+            { matcher: "", hooks: [{ type: "command", command: HOOK_CMD }] },
+          ],
+        },
+      },
+      null,
+      4,
+    );
+    writeFileSync(settings, existing);
+    await runInit({
+      configPath: join(workDir, "config.yml"),
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: true,
+      detect: detectFor(settings),
+    });
+    expect(readFileSync(settings, "utf8")).toBe(existing);
   });
 });
 
@@ -192,6 +275,69 @@ describe("mergeConfigYaml refusals and merges", () => {
     const out = mergeConfigYaml(existing, "markdown-file");
     expect(out).toContain("default_sink: github-issues");
     expect(out).toContain("markdown-file: {}");
+  });
+
+  it("YAML refusal reports a code and position only, with no control byte or excerpt", () => {
+    const text = "foo: [\u001b]0;pwn\u0007\n";
+    let message = "";
+    try {
+      mergeConfigYaml(text, "markdown-file", undefined, "/x/\u001b[31mc.yml");
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("refusing to change");
+    expect(sanitizeForTerminal(message)).toBe(message);
+    expect(message).not.toContain("pwn");
+  });
+
+  describe("comments on null nodes survive", () => {
+    const cases: Array<
+      [string, string, Parameters<typeof mergeConfigYaml>[1]]
+    > = [
+      [
+        "sinks:\n  # a:\n  #   b: 1\nother: 1\n",
+        "markdown-file",
+        "markdown-file",
+      ],
+      ["sinks: # c\nother: 1\n", "github-issues", "github-issues"],
+      ["sinks: ~ # x\n", "markdown-file", "markdown-file"],
+      ["sinks:\n  markdown-file: # d\n", "markdown-file", "markdown-file"],
+      ["sinks:\n  github-issues: # d\n", "github-issues", "github-issues"],
+      [
+        "# my config\nsinks:\n  # agent-tasks:\n  #   mode: rest\n  #   apiBase: https://agent-tasks.example.com\nother: 1\n",
+        "agent-tasks",
+        "agent-tasks",
+      ],
+    ];
+    for (const [input, , sink] of cases) {
+      it(`keeps every comment of ${JSON.stringify(input)}`, () => {
+        const out = mergeConfigYaml(input, sink);
+        for (const line of input.split("\n").filter((l) => l.includes("#"))) {
+          const comment = line.slice(line.indexOf("#")).trim();
+          expect(out).toContain(comment);
+        }
+        // The result is still a mapping that holds the sink and the other keys.
+        const parsed = parseYaml(out) as Record<string, any>;
+        expect(Object.keys(parsed.sinks)).toContain(sink);
+        if (input.includes("other: 1")) expect(parsed.other).toBe(1);
+      });
+    }
+  });
+
+  it("fills a null sink value with the scaffold", () => {
+    const out = mergeConfigYaml("sinks:\n  linear:\n", "linear");
+    const parsed = parseYaml(out) as Record<string, any>;
+    expect(parsed.sinks.linear).toEqual({
+      teamId: "<team-uuid>",
+      state: "Backlog",
+    });
+  });
+
+  it("keeps an existing line over 80 characters byte-for-byte when a section is added", () => {
+    const long = `description: ${"word ".repeat(40).trim()}`;
+    expect(long.length).toBeGreaterThan(120);
+    const out = mergeConfigYaml(`${long}\nsinks: {}\n`, "markdown-file");
+    expect(out).toContain(`${long}\n`);
   });
 
   it("sync_export equal to the requested block is left byte-for-byte, comments included", () => {
@@ -300,6 +446,27 @@ describe("runInit leaves both files alone on a refusal", () => {
     });
     expect(out.configWritten).toBe(true);
     expect(readFileSync(settings, "utf8")).toBe("{ // c\n}");
+  });
+});
+
+describe("runInit keeps comments under a null sinks", () => {
+  it("every comment line of a commented-out sinks section is still in the written file", async () => {
+    const configPath = join(workDir, "config.yml");
+    const input =
+      "# my config\nsinks:\n  # agent-tasks:\n  #   mode: rest\n  #   apiBase: https://agent-tasks.example.com\nother: 1\n";
+    writeFileSync(configPath, input);
+    const out = await runInit({
+      configPath,
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: false,
+      detect: detectFor(null),
+    });
+    expect(out.configWritten).toBe(true);
+    const written = readFileSync(configPath, "utf8");
+    for (const line of input.split("\n").filter((l) => l.includes("#"))) {
+      expect(written).toContain(line.trim());
+    }
   });
 });
 

@@ -6,11 +6,13 @@ import {
   Document,
   isMap,
   isNode,
+  type Node,
   parseDocument,
   stringify as stringifyYaml,
 } from "yaml";
 import type { SinkName } from "../sinks/index.js";
 import { defaultConfigPath } from "../paths.js";
+import { sanitizeForTerminal, sanitizeForTerminalLine } from "../term.js";
 
 export type InitDefaultSink = SinkName;
 
@@ -174,15 +176,46 @@ function defaultDetect(): InitDetected {
  * it cannot faithfully parse. `init` only ever adds to a user's settings and
  * config; on this error nothing has been written to either file. */
 export class InitRefusalError extends Error {
-  constructor(message: string) {
-    super(message);
+  /** `head` holds the file name and the reason, both derived from user input,
+   * so it goes out on one terminal line; `hint` is fixed text with the
+   * snippet to add by hand and may span lines. No control byte of the user's
+   * file or path reaches the terminal. */
+  constructor(head: string, hint: string) {
+    super(`${sanitizeForTerminalLine(head)} ${sanitizeForTerminal(hint)}`);
     this.name = "InitRefusalError";
   }
 }
 
-function describeParseError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg.split("\n")[0];
+/** Moves the comments of a null scalar that is about to be replaced onto its
+ * replacement, so `init` adding a section never drops a user's comment. */
+function carryComments(from: unknown, to: Node): void {
+  if (!isNode(from)) return;
+  const text = [from.commentBefore, from.comment].filter(Boolean).join("\n");
+  if (text) to.commentBefore = text;
+}
+
+/** Position of a JSON.parse failure. V8's message quotes raw text from the
+ * file for some errors (control bytes, secrets near the error), so only the
+ * position is reported. */
+function describeJsonError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "";
+  const m = /position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(msg);
+  if (!m) return "invalid JSON";
+  return m[2]
+    ? `invalid JSON at line ${m[2]}, column ${m[3]}`
+    : `invalid JSON at offset ${m[1]}`;
+}
+
+/** Error code and position of a YAML failure, without the library's message,
+ * which can quote the offending source. */
+function describeYamlError(err: unknown): string {
+  const e = err as {
+    code?: unknown;
+    linePos?: Array<{ line: number; col: number } | undefined>;
+  };
+  const code = typeof e.code === "string" ? e.code : "YAML_ERROR";
+  const pos = e.linePos?.[0];
+  return pos ? `${code} at line ${pos.line}, column ${pos.col}` : code;
 }
 
 /** Adds the chosen sink's scaffold (and, opt-in, the sync_export block) to the
@@ -200,8 +233,8 @@ export function mergeConfigYaml(
 ): string {
   const refuse = (why: string): never => {
     throw new InitRefusalError(
-      `init: refusing to change ${label}: ${why}. Nothing was written. ` +
-        `Fix or move the file and re-run, or add this section by hand:\n` +
+      `init: refusing to change ${label}: ${why}. Nothing was written.`,
+      `Fix or move the file and re-run, or add this section by hand:\n` +
         stringifyYaml({
           sinks: { [defaultSink]: scaffoldForSink(defaultSink) },
         }),
@@ -211,7 +244,7 @@ export function mergeConfigYaml(
     ? parseDocument(existingYaml)
     : new Document({});
   if (doc.errors.length > 0) {
-    refuse(`it is not valid YAML (${describeParseError(doc.errors[0])})`);
+    refuse(`it is not valid YAML (${describeYamlError(doc.errors[0])})`);
   }
   // A null root (only comments or whitespace) holds nothing to lose: the
   // first doc.set below turns it into a mapping and keeps the comments.
@@ -227,15 +260,18 @@ export function mergeConfigYaml(
     }
   }
   if (!isMap(sinks)) {
-    doc.set("sinks", doc.createNode({}));
+    // A null `sinks:` carries the comments written under or after it (a
+    // commented-out example sink, `sinks: # note`); keep them on the map.
+    const fresh = doc.createNode({});
+    carryComments(sinks, fresh);
+    doc.set("sinks", fresh);
     changed = true;
   }
   const sinkValue = doc.getIn(["sinks", defaultSink]);
   if (sinkValue === undefined || sinkValue === null) {
-    doc.setIn(
-      ["sinks", defaultSink],
-      doc.createNode(scaffoldForSink(defaultSink)),
-    );
+    const scaffold = doc.createNode(scaffoldForSink(defaultSink));
+    carryComments(doc.getIn(["sinks", defaultSink], true), scaffold);
+    doc.setIn(["sinks", defaultSink], scaffold);
     changed = true;
   }
   // Opt-in only, and this is the ONLY place that writes sync_export: when
@@ -297,8 +333,8 @@ export function mergeStopHook(
 ): string {
   const refuse = (why: string): never => {
     throw new InitRefusalError(
-      `init: refusing to change ${label}: ${why}. Nothing was written. ` +
-        `Add the Stop-hook by hand (inside "hooks"."Stop", in a group with an ` +
+      `init: refusing to change ${label}: ${why}. Nothing was written.`,
+      `Add the Stop-hook by hand (inside "hooks"."Stop", in a group with an ` +
         `empty "matcher"):\n` +
         JSON.stringify(
           { type: "command", command: STOP_HOOK.command },
@@ -314,7 +350,7 @@ export function mergeStopHook(
       tmp = JSON.parse(existingJson);
     } catch (err) {
       return refuse(
-        `it is not strict JSON (${describeParseError(err)}); comments and trailing commas are not supported`,
+        `it is not strict JSON (${describeJsonError(err)}); comments and trailing commas are not supported`,
       );
     }
     if (!tmp || typeof tmp !== "object" || Array.isArray(tmp)) {
@@ -337,7 +373,10 @@ export function mergeStopHook(
   const stopEntries = (hooks.Stop ?? []) as Array<Record<string, unknown>>;
   let group = stopEntries.find(
     (e) =>
-      e && typeof e === "object" && (!("matcher" in e) || e.matcher === ""),
+      e &&
+      typeof e === "object" &&
+      !Array.isArray(e) &&
+      (!("matcher" in e) || e.matcher === ""),
   );
   if (!group) {
     group = { matcher: "", hooks: [] };
@@ -349,9 +388,12 @@ export function mergeStopHook(
     );
   }
   const groupHooks = (group.hooks ?? []) as Array<Record<string, unknown>>;
-  if (!groupHooks.some((h) => h?.command === STOP_HOOK.command)) {
-    groupHooks.push({ ...STOP_HOOK });
+  if (groupHooks.some((h) => h?.command === STOP_HOOK.command)) {
+    // Already installed: leave the user's file exactly as it is instead of
+    // re-serialising it.
+    return existingJson;
   }
+  groupHooks.push({ ...STOP_HOOK });
   group.hooks = groupHooks;
   hooks.Stop = stopEntries;
   parsed.hooks = hooks;
