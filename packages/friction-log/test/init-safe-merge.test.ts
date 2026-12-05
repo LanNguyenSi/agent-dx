@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runFile } from "../src/commands/file.js";
 import { runLog } from "../src/commands/log.js";
@@ -85,6 +85,53 @@ describe("mergeStopHook refusal message is terminal-safe", () => {
     expect(message).not.toContain("pwn");
     expect(message).not.toContain("secret-token");
     expect(message).toContain("settings.json");
+  });
+
+  it("names a real parse failure by line and column or offset, never by quoted text", () => {
+    let message = "";
+    try {
+      mergeStopHook('{"a": 1,}');
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(
+      /invalid JSON at (line \d+, column \d+|offset \d+)/,
+    );
+  });
+
+  describe("position wording, with a controlled parser message", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const refuseWith = (parserMessage: string): string => {
+      vi.spyOn(JSON, "parse").mockImplementation(() => {
+        throw new SyntaxError(parserMessage);
+      });
+      try {
+        mergeStopHook("{ not json");
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return "";
+    };
+
+    it("line and column when the parser gives them", () => {
+      expect(
+        refuseWith("Expected x in JSON at position 8 (line 1 column 9)"),
+      ).toContain("invalid JSON at line 1, column 9)");
+    });
+
+    it("an offset when the parser gives only a position", () => {
+      expect(refuseWith("Unexpected token } in JSON at position 8")).toContain(
+        "invalid JSON at offset 8)",
+      );
+    });
+
+    it("no position when the parser gives none", () => {
+      expect(
+        refuseWith("Unexpected token 'x', \"{x\" is not valid JSON"),
+      ).toContain("(invalid JSON)");
+    });
   });
 
   it("a single-line label stays on one line even with a newline in the path", () => {
@@ -290,6 +337,12 @@ describe("mergeConfigYaml refusals and merges", () => {
     expect(message).not.toContain("pwn");
   });
 
+  it("YAML refusal names the error code and its exact position", () => {
+    expect(() => mergeConfigYaml("a: 1\na: 2\n", "markdown-file")).toThrow(
+      /\(DUPLICATE_KEY at line 2, column 1\)/,
+    );
+  });
+
   describe("comments on null nodes survive", () => {
     const cases: Array<
       [string, string, Parameters<typeof mergeConfigYaml>[1]]
@@ -303,6 +356,12 @@ describe("mergeConfigYaml refusals and merges", () => {
       ["sinks: ~ # x\n", "markdown-file", "markdown-file"],
       ["sinks:\n  markdown-file: # d\n", "markdown-file", "markdown-file"],
       ["sinks:\n  github-issues: # d\n", "github-issues", "github-issues"],
+      [
+        "sinks:\n  markdown-file:\n    # x\n    ~\n",
+        "markdown-file",
+        "markdown-file",
+      ],
+      ["sinks:\n  # a\n  ~ # b\n", "markdown-file", "markdown-file"],
       [
         "# my config\nsinks:\n  # agent-tasks:\n  #   mode: rest\n  #   apiBase: https://agent-tasks.example.com\nother: 1\n",
         "agent-tasks",

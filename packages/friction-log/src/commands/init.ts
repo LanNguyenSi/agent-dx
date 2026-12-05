@@ -12,7 +12,7 @@ import {
 } from "yaml";
 import type { SinkName } from "../sinks/index.js";
 import { defaultConfigPath } from "../paths.js";
-import { sanitizeForTerminal, sanitizeForTerminalLine } from "../term.js";
+import { sanitizeForTerminalLine } from "../term.js";
 
 export type InitDefaultSink = SinkName;
 
@@ -178,10 +178,13 @@ function defaultDetect(): InitDetected {
 export class InitRefusalError extends Error {
   /** `head` holds the file name and the reason, both derived from user input,
    * so it goes out on one terminal line; `hint` is fixed text with the
-   * snippet to add by hand and may span lines. No control byte of the user's
+   * snippet to add by hand and may span lines (each line is escaped on its
+   * own, so the line breaks stay). No control byte of the user's
    * file or path reaches the terminal. */
   constructor(head: string, hint: string) {
-    super(`${sanitizeForTerminalLine(head)} ${sanitizeForTerminal(hint)}`);
+    super(
+      `${sanitizeForTerminalLine(head)} ${hint.split("\n").map(sanitizeForTerminalLine).join("\n")}`,
+    );
     this.name = "InitRefusalError";
   }
 }
