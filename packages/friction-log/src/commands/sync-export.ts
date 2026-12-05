@@ -1,4 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import {
   loadConfig,
@@ -114,7 +122,9 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
       existing = null;
     }
     if (existing !== json) {
-      mkdirSync(dirname(cfg.path), { recursive: true });
+      // The export is as sensitive as the local db, so a destination
+      // directory created here is private from the start.
+      mkdirSync(dirname(cfg.path), { recursive: true, mode: 0o700 });
       // Atomic write: write to a same-directory tmp file, then rename over
       // the real path, so a reader (or a sync tool) never observes a
       // partially-written file.
@@ -122,7 +132,18 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
       // scan racing an operator-run command) must not share a temp file,
       // or the rename can publish a mix of two snapshots.
       const tmpPath = `${cfg.path}.${process.pid}.tmp`;
-      writeFileSync(tmpPath, json, "utf8");
+      // The 0600 open flag only decides the mode of a NEW file: an existing
+      // one (a temp file left behind by a crashed run) keeps its old mode
+      // across `w`, and the rename below would publish it. fchmod pins the
+      // mode on both paths, so neither the tmp file nor the renamed file is
+      // ever group- or world-readable, whatever the process umask.
+      const fd = openSync(tmpPath, "w", 0o600);
+      try {
+        fchmodSync(fd, 0o600);
+        writeFileSync(fd, json, "utf8");
+      } finally {
+        closeSync(fd);
+      }
       renameSync(tmpPath, cfg.path);
     }
     return records.length;

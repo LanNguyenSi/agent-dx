@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, openSync, writeFileSync } from "node:fs";
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
 import { defaultDbPath } from "../paths.js";
 import type { Friction, FrictionSource, FrictionStatus } from "../types.js";
@@ -62,7 +62,16 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
     }));
     const rendered = render(input.format, records);
     if (input.out) {
-      writeFileSync(input.out, rendered, "utf8");
+      // Same mode rules as the sync-export file: the 0600 open flag covers a
+      // new file, fchmod also narrows an existing file a wider mode was left
+      // on by an older release or another program.
+      const fd = openSync(input.out, "w", 0o600);
+      try {
+        fchmodSync(fd, 0o600);
+        writeFileSync(fd, rendered, "utf8");
+      } finally {
+        closeSync(fd);
+      }
     }
     return {
       format: input.format,

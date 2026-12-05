@@ -2,6 +2,8 @@
 
 SQLite under `~/.local/share/friction-log/db.sqlite` (XDG-compliant). Override with `FRICTION_LOG_DB=/path/to/db.sqlite` or `--db /path/to/db.sqlite` per command. An unset, empty or whitespace-only `FRICTION_LOG_DB` or `XDG_DATA_HOME` counts as unset, so the default location is used (a variable that was set empty by accident, e.g. `export FRICTION_LOG_DB="${UNSET}"`, never redirects the store). An empty or whitespace-only `--db` is an error that names the empty path, and nothing is created or opened in that case; `:memory:` stays allowed.
 
+The db file and its `-wal`/`-shm` companions are created with the process umask (usually `0644`) inside a `0755` directory, so on a machine where other users can read your home, run `friction-log` under `umask 077` or `chmod 700` the data directory; the files `export --out` and `sync-export` write are `0600` regardless, see [Sync-export](./sync-export.md).
+
 Schema (M1): `sessions`, `frictions` (plus FTS5 virtual table), `tasks` (records what was filed to which sink), `tags`, `schema_version`.
 
 Schema v2 (M3): adds `CHECK(severity IN ('low','medium','high','critical') OR severity IS NULL)` to `frictions`. On upgrade the migration normalizes any rogue severity values to `NULL` before swapping the table in, so existing rows survive. The FTS5 virtual table and triggers are recreated against the new physical table.
