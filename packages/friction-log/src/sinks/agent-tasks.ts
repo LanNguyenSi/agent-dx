@@ -192,11 +192,17 @@ function optionalString(value: unknown, name: string): string | undefined {
 
 function parseTimeout(value: unknown): number {
   if (value == null) return DEFAULT_TIMEOUT_MS;
-  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
+  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value <= 2_147_483_647
+  ) {
     return value;
   }
   throw new Error(
-    `friction-log: agent-tasks "timeoutMs" must be a positive integer`,
+    `friction-log: agent-tasks "timeoutMs" must be a positive integer of at most 2147483647`,
   );
 }
 

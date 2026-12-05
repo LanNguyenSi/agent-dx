@@ -857,6 +857,7 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
     ["zero", 0],
     ["negative one", -1],
     ["non-numeric string", "abc"],
+    ["above the 32-bit timer limit", 2_147_483_648],
   ] as Array<[string, unknown]>)("linear timeoutMs %s", (_label, bad) => {
     it("throws the option error before any fetch", async () => {
       const fetchSpy = vi.fn();
@@ -874,6 +875,7 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
     ["zero", 0],
     ["negative one", -1],
     ["non-numeric string", "abc"],
+    ["above the 32-bit timer limit", 2_147_483_648],
   ] as Array<[string, unknown]>)("agent-tasks timeoutMs %s", (_label, bad) => {
     it("throws the option error before any fetch", async () => {
       const fetchSpy = vi.fn();
