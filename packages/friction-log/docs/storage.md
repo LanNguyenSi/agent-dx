@@ -11,7 +11,7 @@ Schema v2 (M3): adds `CHECK(severity IN ('low','medium','high','critical') OR se
 A friction has one of four statuses: `open`, `filed`, `resolved`, `wontfix`.
 
 - `log`, `scan` and `import` insert new frictions as `open`.
-- `file` sets `filed` after the sink call succeeds. It does not check the current status: filing the same friction again records another `tasks` row and leaves it `filed`.
+- `file` sets `filed` after the sink call succeeds. It does not check the current status: filing the same friction again records another `tasks` row and leaves it `filed`. An HTTP sink whose request times out raises an error instead, so the friction stays as it was and no `tasks` row is written, even though the remote issue or task may already exist: see [Sinks](./sinks.md) for the timeout and the check-before-filing-again rule.
 - `update --status` sets any of the four statuses from any other; there are no transition rules.
 - `rm` deletes the friction together with its `tasks` and `tags` rows. Frictions that recorded it as their `recurrence_of_id` are kept and get that reference cleared (set to `NULL`), so they become roots; they are not re-pointed to a grandparent. For a chain A <- B <- C, deleting B leaves A and C, with C's `recurrence_of_id` cleared.
 

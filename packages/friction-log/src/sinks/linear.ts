@@ -14,9 +14,14 @@ export interface LinearOpts {
   apiKey?: string;
   /** Default https://api.linear.app/graphql. */
   endpoint?: string;
+  /** Per-request timeout in milliseconds, positive integer. */
+  timeoutMs: number;
 }
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Default per-request HTTP timeout, overridable via the timeoutMs option. */
+const DEFAULT_TIMEOUT_MS = 30000;
 
 const ISSUE_CREATE_MUTATION = `
 mutation IssueCreate($input: IssueCreateInput!) {
@@ -64,6 +69,7 @@ export class LinearSink implements Sink {
             apiKey,
             parsed.teamId,
             parsed.state,
+            parsed.timeoutMs,
           )
       : undefined;
 
@@ -77,21 +83,9 @@ export class LinearSink implements Sink {
     if (parsed.assignee) input.assigneeId = parsed.assignee;
 
     const variables = { input };
-    const response = await this.fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: apiKey,
-      },
-      body: JSON.stringify({ query: ISSUE_CREATE_MUTATION, variables }),
-    });
-    if (!response.ok) {
-      const body = await safeText(response);
-      throw new Error(
-        `friction-log: linear API returned ${response.status}: ${body.slice(0, 400)}`,
-      );
-    }
-    const json = (await response.json()) as {
+    const timeoutMs = parsed.timeoutMs;
+    const signal = AbortSignal.timeout(timeoutMs);
+    let json: {
       data?: {
         issueCreate?: {
           success?: boolean;
@@ -100,6 +94,31 @@ export class LinearSink implements Sink {
       };
       errors?: Array<{ message?: string }>;
     };
+    try {
+      const response = await this.fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: apiKey,
+        },
+        body: JSON.stringify({ query: ISSUE_CREATE_MUTATION, variables }),
+        signal,
+      });
+      if (!response.ok) {
+        const body = await safeText(response);
+        throw new Error(
+          `friction-log: linear API returned ${response.status}: ${body.slice(0, 400)}`,
+        );
+      }
+      json = (await response.json()) as typeof json;
+    } catch (err) {
+      if (signal.aborted) {
+        throw new Error(
+          `friction-log: linear request timed out after ${timeoutMs} ms; the issue may have been created: check linear before filing again`,
+        );
+      }
+      throw err;
+    }
     if (json.errors?.length) {
       throw new Error(
         `friction-log: linear API errors: ${json.errors.map((e) => e.message ?? "(no message)").join("; ")}`,
@@ -138,30 +157,43 @@ async function resolveStateId(
   apiKey: string,
   teamId: string,
   stateName: string,
+  timeoutMs: number,
 ): Promise<string> {
-  const response = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: apiKey,
-    },
-    body: JSON.stringify({
-      query: WORKFLOW_STATES_QUERY,
-      variables: { teamId },
-    }),
-  });
-  if (!response.ok) {
-    const body = await safeText(response);
-    throw new Error(
-      `friction-log: linear state lookup ${response.status}: ${body.slice(0, 400)}`,
-    );
-  }
-  const json = (await response.json()) as {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let json: {
     data?: {
       team?: { states?: { nodes?: Array<{ id?: string; name?: string }> } };
     };
     errors?: Array<{ message?: string }>;
   };
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: apiKey,
+      },
+      body: JSON.stringify({
+        query: WORKFLOW_STATES_QUERY,
+        variables: { teamId },
+      }),
+      signal,
+    });
+    if (!response.ok) {
+      const body = await safeText(response);
+      throw new Error(
+        `friction-log: linear state lookup ${response.status}: ${body.slice(0, 400)}`,
+      );
+    }
+    json = (await response.json()) as typeof json;
+  } catch (err) {
+    if (signal.aborted) {
+      throw new Error(
+        `friction-log: linear state lookup timed out after ${timeoutMs} ms`,
+      );
+    }
+    throw err;
+  }
   if (json.errors?.length) {
     throw new Error(
       `friction-log: linear state lookup errors: ${json.errors.map((e) => e.message ?? "(no message)").join("; ")}`,
@@ -194,7 +226,8 @@ function parseOpts(opts: FileOptions): LinearOpts {
   const assignee = optionalString(raw.assignee, "assignee");
   const apiKey = optionalString(raw.apiKey, "apiKey");
   const endpoint = optionalString(raw.endpoint, "endpoint");
-  return { teamId, state, assignee, apiKey, endpoint };
+  const timeoutMs = parseTimeout(raw.timeoutMs);
+  return { teamId, state, assignee, apiKey, endpoint, timeoutMs };
 }
 
 function isUuid(s: string): boolean {
@@ -207,6 +240,22 @@ function optionalString(value: unknown, name: string): string | undefined {
   if (value == null) return undefined;
   if (typeof value === "string") return value;
   throw new Error(`friction-log: linear "${name}" must be a string`);
+}
+
+function parseTimeout(value: unknown): number {
+  if (value == null) return DEFAULT_TIMEOUT_MS;
+  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value <= 2_147_483_647
+  ) {
+    return value;
+  }
+  throw new Error(
+    `friction-log: linear "timeoutMs" must be a positive integer of at most 2147483647`,
+  );
 }
 
 function renderDescription(

@@ -19,10 +19,15 @@ export interface AgentTasksOpts {
   token?: string;
   priority?: Priority;
   labels?: string[];
+  /** Per-request timeout in milliseconds, positive integer. */
+  timeoutMs: number;
 }
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 export type StdoutWriter = (line: string) => void;
+
+/** Default per-request HTTP timeout, overridable via the timeoutMs option. */
+const DEFAULT_TIMEOUT_MS = 30000;
 
 /**
  * agent-tasks sink. Two paths, both supported per spec:
@@ -79,30 +84,40 @@ export class AgentTasksSink implements Sink {
       );
     }
     const url = `${apiBase.replace(/\/$/, "")}/api/projects/${encodeURIComponent(payload.projectId)}/tasks`;
-    const response = await this.fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        title: payload.title,
-        description: payload.description,
-        priority: payload.priority,
-        labels: payload.labels,
-      }),
-    });
-    if (!response.ok) {
-      const body = await safeText(response);
-      throw new Error(
-        `friction-log: agent-tasks REST returned ${response.status}: ${body.slice(0, 400)}`,
-      );
+    const timeoutMs = parsed.timeoutMs;
+    const signal = AbortSignal.timeout(timeoutMs);
+    let parsedBody: { task?: { id?: string }; id?: string };
+    try {
+      const response = await this.fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: payload.title,
+          description: payload.description,
+          priority: payload.priority,
+          labels: payload.labels,
+        }),
+        signal,
+      });
+      if (!response.ok) {
+        const body = await safeText(response);
+        throw new Error(
+          `friction-log: agent-tasks REST returned ${response.status}: ${body.slice(0, 400)}`,
+        );
+      }
+      parsedBody = (await response.json()) as typeof parsedBody;
+    } catch (err) {
+      if (signal.aborted) {
+        throw new Error(
+          `friction-log: agent-tasks request timed out after ${timeoutMs} ms; the task may have been created: check agent-tasks before filing again`,
+        );
+      }
+      throw err;
     }
-    const parsedBody = (await response.json()) as {
-      task?: { id?: string };
-      id?: string;
-    };
     const taskId = parsedBody.task?.id ?? parsedBody.id;
     if (typeof taskId !== "string") {
       throw new Error(
@@ -157,7 +172,8 @@ function parseOpts(opts: FileOptions): AgentTasksOpts {
   const token = optionalString(raw.token, "token");
   const priority = parsePriority(raw.priority);
   const labels = parseStringList(raw.labels, "labels");
-  return { mode, projectId, apiBase, token, priority, labels };
+  const timeoutMs = parseTimeout(raw.timeoutMs);
+  return { mode, projectId, apiBase, token, priority, labels, timeoutMs };
 }
 
 function parseMode(value: unknown): "rest" | "mcp-emit" {
@@ -172,6 +188,22 @@ function optionalString(value: unknown, name: string): string | undefined {
   if (value == null) return undefined;
   if (typeof value === "string") return value;
   throw new Error(`friction-log: agent-tasks "${name}" must be a string`);
+}
+
+function parseTimeout(value: unknown): number {
+  if (value == null) return DEFAULT_TIMEOUT_MS;
+  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value <= 2_147_483_647
+  ) {
+    return value;
+  }
+  throw new Error(
+    `friction-log: agent-tasks "timeoutMs" must be a positive integer of at most 2147483647`,
+  );
 }
 
 function parsePriority(value: unknown): Priority | undefined {
