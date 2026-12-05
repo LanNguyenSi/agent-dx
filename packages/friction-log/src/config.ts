@@ -32,6 +32,15 @@ const EMPTY_CONFIG: FrictionLogConfig = { sinks: {} };
 export function loadConfig(
   path: string = defaultConfigPath(),
 ): FrictionLogConfig {
+  // An explicit empty path (e.g. `--config ""`) is a mistake, not a request
+  // for the defaults: reading `""` would ENOENT and silently drop the config.
+  // An empty or whitespace-only FRICTION_LOG_CONFIG already counts as unset in
+  // paths.ts, so it never reaches here as `""`.
+  if ((path ?? "").trim() === "") {
+    throw new Error(
+      "friction-log: config path is empty (an explicit --config must name a path; an empty FRICTION_LOG_CONFIG counts as unset)",
+    );
+  }
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");

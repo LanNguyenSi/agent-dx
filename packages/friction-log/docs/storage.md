@@ -1,6 +1,6 @@
 # Storage
 
-SQLite under `~/.local/share/friction-log/db.sqlite` (XDG-compliant). Override with `FRICTION_LOG_DB=/path/to/db.sqlite` or `--db /path/to/db.sqlite` per command.
+SQLite under `~/.local/share/friction-log/db.sqlite` (XDG-compliant). Override with `FRICTION_LOG_DB=/path/to/db.sqlite` or `--db /path/to/db.sqlite` per command. An unset, empty or whitespace-only `FRICTION_LOG_DB` or `XDG_DATA_HOME` counts as unset, so the default location is used (a variable that was set empty by accident, e.g. `export FRICTION_LOG_DB="${UNSET}"`, never redirects the store). An empty or whitespace-only `--db` is an error that names the empty path, and nothing is created or opened in that case; `:memory:` stays allowed.
 
 Schema (M1): `sessions`, `frictions` (plus FTS5 virtual table), `tasks` (records what was filed to which sink), `tags`, `schema_version`.
 
