@@ -1,5 +1,11 @@
 import Database from "better-sqlite3";
-import { mkdirSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  mkdirSync,
+  openSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import type {
   Friction,
@@ -283,6 +289,62 @@ export interface InsertTaskInput {
   resolutionStatus?: string | null;
 }
 
+function isSymbolicLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    // The path disappeared between the refused open and this check, which is
+    // the race every exclusive create has. SQLite then creates the file, the
+    // same as any other process winning that race.
+    return false;
+  }
+}
+
+/**
+ * Create the database file before SQLite is asked to open it, so a new store
+ * is private from its first byte.
+ *
+ * Left to itself SQLite creates the file with the process umask (usually
+ * `0644`) and its `-wal` and `-shm` companions copy the mode of the database
+ * file, so a group-readable store is group-readable forever. An empty `0600`
+ * file created here means SQLite opens an existing file instead of creating
+ * one, and the companions come out `0600` too. A file that already exists
+ * keeps the mode its owner gave it (nothing is widened, nothing is narrowed).
+ *
+ * The open is exclusive and never resolves a symlink at the final path
+ * component. `O_CREAT | O_EXCL` on a path that names a symlink is `EEXIST` on
+ * both platforms whatever the link points at, so the link is detected here
+ * and refused by name: opening it would hand the store to wherever the link
+ * points. `EEXIST` for a real file means somebody else created it first,
+ * which is fine: the bytes are SQLite's to fill.
+ */
+function createDbFile(path: string): void {
+  let fd: number;
+  try {
+    fd = openSync(
+      path,
+      fsConstants.O_WRONLY |
+        fsConstants.O_CREAT |
+        fsConstants.O_EXCL |
+        (fsConstants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      if (isSymbolicLink(path)) {
+        throw new Error(
+          `friction-log: cannot open the database file at ${path}: the path is a symbolic link and friction-log never opens its database through a link (name the real file with --db or FRICTION_LOG_DB)`,
+        );
+      }
+      return;
+    }
+    throw new Error(
+      `friction-log: cannot create the database file at ${path}: ${(err as Error).message}`,
+    );
+  }
+  closeSync(fd);
+}
+
 export class FrictionDb {
   private readonly db: Database.Database;
 
@@ -296,7 +358,10 @@ export class FrictionDb {
       );
     }
     if (path !== ":memory:") {
-      mkdirSync(dirname(path), { recursive: true });
+      // Directories this creates are private too: a `0755` data directory
+      // makes even a `0600` store listable by everyone who can read the home.
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      createDbFile(path);
     }
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
