@@ -39,7 +39,7 @@ Without a command, `git-batch` runs `sync`.
 
 ## Repositories git-batch scans
 
-Every git process `git-batch` starts runs with `core.fsmonitor`, `core.hooksPath`, `protocol.ext.allow` and `safe.bareRepository` overridden on the command line, so a scanned repository's config cannot make git start a program through fsmonitor, hooks, the `ext::` transport or a bare repository found by walking up. Consequently hooks (`post-checkout`, `post-merge`, `reference-transaction`) do not run during `sync` and `fetch`. Not switched off: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, `.gitattributes` filter drivers and `include.path`, so scan only workspaces whose repositories you trust. Details in the [command reference](./docs/commands.md#repositories-git-batch-scans).
+Every git process `git-batch` starts runs with the programs a repository's config can name switched off: `core.fsmonitor`, `core.hooksPath`, every config-defined hook (`hook.<name>.*`), the `ext::` transport, bare repositories found by walking up, `core.alternateRefsCommand`, `core.askPass`, `core.gitProxy` and `merge.verifySignatures` (so `gpg.program` is not started). Consequently hooks do not run during `sync` and `fetch`, `sync` does not verify signatures, and replace refs are ignored. Not switched off: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, `.gitattributes` filter drivers and `include.path`, so scan only workspaces whose repositories you trust. Details in the [command reference](./docs/commands.md#repositories-git-batch-scans).
 
 ## Documentation
 

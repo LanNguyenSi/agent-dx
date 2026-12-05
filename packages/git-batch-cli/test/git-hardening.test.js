@@ -2,7 +2,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const http = require("node:http");
+const { execFile, execFileSync } = require("node:child_process");
 // `test` is provided as a Vitest global (see vitest.config.mjs).
 
 const { gitHardening, main, runGit, runGitAsync } = require("../src/cli");
@@ -15,7 +16,9 @@ function git(cwd, args, env = {}) {
     cwd,
     encoding: "utf8",
     env: { ...process.env, ...env },
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60000,
+    killSignal: "SIGKILL"
   });
 }
 
@@ -65,7 +68,8 @@ function setupClonedRepo(root, repoName) {
 }
 
 function advanceRemote(repo) {
-  fs.writeFileSync(path.join(repo.seedPath, "next.txt"), "next\n", "utf8");
+  // unique content, so every call is a new commit
+  fs.writeFileSync(path.join(repo.seedPath, "next.txt"), `next ${Math.random()}\n`, "utf8");
   git(repo.seedPath, ["add", "next.txt"]);
   git(repo.seedPath, ["commit", "-m", "advance"]);
   git(repo.seedPath, ["push", "origin", "main"]);
@@ -98,20 +102,38 @@ const EXPECTED_CONFIG_ARGS = [
   "-c",
   `core.hooksPath=${os.devNull}`,
   "-c",
-  "protocol.ext.allow=never"
+  "protocol.ext.allow=never",
+  "-c",
+  "core.alternateRefsCommand=",
+  "-c",
+  "core.askPass=",
+  "-c",
+  "merge.verifySignatures=false"
 ];
 
-test("gitHardening for a non-fetching call: four config pairs, five env switches", () => {
+test("gitHardening for a non-fetching call: seven config pairs, six env switches", () => {
   assert.deepEqual(gitHardening({ fetching: false }), {
     configArgs: EXPECTED_CONFIG_ARGS,
     env: {
       GIT_TERMINAL_PROMPT: "0",
       GIT_NO_REPLACE_OBJECTS: "1",
       GIT_OPTIONAL_LOCKS: "0",
+      GIT_PROXY_COMMAND: "",
       GIT_NO_LAZY_FETCH: "1",
       GIT_ALLOW_PROTOCOL: ""
     }
   });
+});
+
+test("gitHardening appends one hook.<name>.enabled=false per configured hook, dotted names intact", () => {
+  const result = gitHardening({ fetching: true, hookNames: ["evil", "team.audit"] });
+  assert.deepEqual(result.configArgs, [
+    ...EXPECTED_CONFIG_ARGS,
+    "-c",
+    "hook.evil.enabled=false",
+    "-c",
+    "hook.team.audit.enabled=false"
+  ]);
 });
 
 test("gitHardening for a fetching call keeps lazy fetch and the transport allow-list", () => {
@@ -120,7 +142,8 @@ test("gitHardening for a fetching call keeps lazy fetch and the transport allow-
   assert.deepEqual(result.env, {
     GIT_TERMINAL_PROMPT: "0",
     GIT_NO_REPLACE_OBJECTS: "1",
-    GIT_OPTIONAL_LOCKS: "0"
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_PROXY_COMMAND: ""
   });
   assert.ok(!("GIT_NO_LAZY_FETCH" in result.env));
   assert.ok(!("GIT_ALLOW_PROTOCOL" in result.env));
@@ -144,8 +167,11 @@ function installFakeGit() {
     "GIT_OPTIONAL_LOCKS",
     "GIT_NO_LAZY_FETCH",
     "GIT_ALLOW_PROTOCOL",
+    "GIT_PROXY_COMMAND",
     "LC_ALL"
   ];
+  const hookListFile = path.join(binDir, "hooklist");
+  const hookExitFile = path.join(binDir, "hookexit");
   // "${V-<unset>}" tells a variable set to "" from an unset one.
   const script = [
     "#!/bin/sh",
@@ -156,6 +182,11 @@ function installFakeGit() {
     ...vars.map((v) => `printf '${v}=%s\\n' "\${${v}-<unset>}"`),
     "echo END",
     `} >> "${logFile}"`,
+    // the hook listing call: answer from the files the test wrote
+    'case " $* " in *" --get-regexp "*)',
+    `  cat "${hookListFile}" 2>/dev/null; code=$(cat "${hookExitFile}" 2>/dev/null || echo 1);`,
+    '  if [ "$code" = signal ]; then kill -KILL $$; fi; exit "$code";;',
+    "esac",
     "exit 0",
     ""
   ].join("\n");
@@ -165,7 +196,17 @@ function installFakeGit() {
   const previousPath = process.env.PATH;
   process.env.PATH = `${binDir}${path.delimiter}${previousPath}`;
   return {
+    // What the hook listing returns: raw bytes as git config -z prints them,
+    // and an exit code (1 is "no matching key").
+    setHookListing(raw, exitCode) {
+      fs.writeFileSync(hookListFile, raw);
+      fs.writeFileSync(hookExitFile, String(exitCode));
+    },
+    // Every call except the hook listing.
     calls() {
+      return this.allCalls().filter((call) => !call.argv.includes("--get-regexp"));
+    },
+    allCalls() {
       if (!fs.existsSync(logFile)) {
         return [];
       }
@@ -200,6 +241,7 @@ const NON_FETCHING_ENV = {
   GIT_TERMINAL_PROMPT: "0",
   GIT_NO_REPLACE_OBJECTS: "1",
   GIT_OPTIONAL_LOCKS: "0",
+  GIT_PROXY_COMMAND: "",
   GIT_NO_LAZY_FETCH: "1",
   GIT_ALLOW_PROTOCOL: ""
 };
@@ -208,6 +250,7 @@ const FETCHING_ENV = {
   GIT_TERMINAL_PROMPT: "0",
   GIT_NO_REPLACE_OBJECTS: "1",
   GIT_OPTIONAL_LOCKS: "0",
+  GIT_PROXY_COMMAND: "",
   GIT_NO_LAZY_FETCH: "<unset>",
   GIT_ALLOW_PROTOCOL: "<unset>"
 };
@@ -216,13 +259,16 @@ function withFakeGit(fn) {
   const fake = installFakeGit();
   const savedLazy = process.env.GIT_NO_LAZY_FETCH;
   const savedProto = process.env.GIT_ALLOW_PROTOCOL;
+  const savedProxy = process.env.GIT_PROXY_COMMAND;
   delete process.env.GIT_NO_LAZY_FETCH;
   delete process.env.GIT_ALLOW_PROTOCOL;
+  delete process.env.GIT_PROXY_COMMAND;
   const restoreEnv = () => {
     fake.restore();
     for (const [key, value] of [
       ["GIT_NO_LAZY_FETCH", savedLazy],
-      ["GIT_ALLOW_PROTOCOL", savedProto]
+      ["GIT_ALLOW_PROTOCOL", savedProto],
+      ["GIT_PROXY_COMMAND", savedProxy]
     ]) {
       if (value === undefined) {
         delete process.env[key];
@@ -315,6 +361,103 @@ test("an inherited GIT_ALLOW_PROTOCOL is replaced for a non-fetching call and ke
     const calls = fake.calls();
     assert.equal(calls[0].env.GIT_ALLOW_PROTOCOL, "");
     assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "file:https");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Config-defined hooks (hook.<name>.command and hook.<name>.event) ignore
+// core.hooksPath, so the hook names of a repository are listed first and each
+// is disabled by name on every later call for that repository.
+
+const NUL = String.fromCharCode(0);
+
+// What `git config -z --get-regexp` prints: key, newline, value, NUL.
+function hookListing(...keys) {
+  return keys.map((key) => `${key}\nvalue${NUL}`).join("");
+}
+
+const LIST_ARGS = ["config", "-z", "--get-regexp", "^hook\\..*\\.(command|event)$"];
+
+test("configured hook names are disabled by name on every later call, listed once per repository", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing(
+      hookListing("hook.evil.command", "hook.evil.event", "hook.team.audit.event", "hook.Mixed.Case.command"),
+      0
+    );
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    await runGitAsync(cwd, ["fetch", "--quiet"]);
+    const all = fake.allCalls();
+    assert.equal(all.length, 3, "one listing, then the two calls");
+    // the listing call is hardened but has no hook switches of its own
+    assert.deepEqual(all[0].argv, [...EXPECTED_CONFIG_ARGS, ...LIST_ARGS]);
+    const disabled = [
+      "-c",
+      "hook.Mixed.Case.enabled=false",
+      "-c",
+      "hook.evil.enabled=false",
+      "-c",
+      "hook.team.audit.enabled=false"
+    ];
+    assert.deepEqual(all[1].argv, [...EXPECTED_CONFIG_ARGS, ...disabled, "status", "--short"]);
+    assert.deepEqual(all[2].argv, [...EXPECTED_CONFIG_ARGS, ...disabled, "fetch", "--quiet"]);
+    // another repository is listed on its own
+    runGit(tmp("git-batch-fakegit-cwd-"), ["status", "--short"]);
+    assert.equal(fake.allCalls().length, 5);
+  });
+});
+
+test("no hook keys (listing exit 1) means no hook switches", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", 1);
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    assert.deepEqual(fake.calls()[0].argv, [...EXPECTED_CONFIG_ARGS, "status", "--short"]);
+  });
+});
+
+test("a listing that fails refuses the repository: nothing else is started, even with allowFailure", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", 128);
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), /refusing to run git/);
+    await assert.rejects(
+      runGitAsync(cwd, ["fetch", "--quiet"], { allowFailure: true }),
+      /refusing to run git/
+    );
+    assert.deepEqual(fake.calls(), [], "no call other than the listing may start");
+    assert.equal(fake.allCalls().length, 2);
+  });
+});
+
+test("a listing killed by a signal refuses the repository instead of reading as no hooks", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", "signal");
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), /refusing to run git/);
+    assert.deepEqual(fake.calls(), []);
+  });
+});
+
+test("a hook name that cannot be a -c key refuses the repository before any other call", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing(hookListing("hook.fine.command", "hook.a=b.command"), 0);
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"]), /cannot be passed to git safely/);
+    await assert.rejects(runGitAsync(cwd, ["status", "--short"]), /cannot be passed to git safely/);
+    assert.deepEqual(fake.calls(), []);
+  });
+});
+
+test("an operator's GIT_PROXY_COMMAND is kept, the empty one is only the default", async () => {
+  await withFakeGit(async (fake) => {
+    process.env.GIT_PROXY_COMMAND = "operator-proxy";
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["fetch", "--quiet"]);
+    await runGitAsync(cwd, ["status", "--short"]);
+    const calls = fake.calls();
+    assert.equal(calls[0].env.GIT_PROXY_COMMAND, "operator-proxy");
+    assert.equal(calls[1].env.GIT_PROXY_COMMAND, "operator-proxy");
   });
 });
 
@@ -497,6 +640,270 @@ test("a bare repository found by walking up from a scanned directory is not used
   const status = await run(["status", root, "--fetch", "--json"]);
   assert.deepEqual(markers(markerDir), []);
   assert.ok(status.out.length > 0);
+});
+
+// ---------------------------------------------------------------------------
+// Hostile repositories, part two: hooks defined in config, and programs a
+// repository config names for proxying, alternate refs, passwords and
+// signature checks.
+
+function configHookFixture(prefix) {
+  const fixture = hostileFixture(prefix);
+  const evil = path.join(fixture.scripts, "evil.sh");
+  const dotted = path.join(fixture.scripts, "dotted.sh");
+  writeMarkerScript(evil, fixture.markerDir, "evil");
+  writeMarkerScript(dotted, fixture.markerDir, "team.audit");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  git(repoPath, ["config", "hook.evil.command", evil]);
+  for (const event of ["post-checkout", "post-merge", "reference-transaction"]) {
+    git(repoPath, ["config", "--add", "hook.evil.event", event]);
+  }
+  // a name that contains a dot
+  git(repoPath, ["config", "hook.team.audit.command", dotted]);
+  git(repoPath, ["config", "--add", "hook.team.audit.event", "post-merge"]);
+  return fixture;
+}
+
+test("config-defined hooks do not run during sync (core.hooksPath does not stop them) and still fast-forward", async () => {
+  const fixture = configHookFixture("git-batch-cfghook-sync-");
+  const head = advanceRemote(fixture.repo);
+
+  const control = configHookFixture("git-batch-cfghook-control-");
+  advanceRemote(control.repo);
+  const c = control.repo.repoPath;
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "fetch", "--all", "--prune"]);
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "checkout", "main"]);
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "merge", "--ff-only", "refs/remotes/origin/main"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["evil", "team.audit"],
+    "control: both config hooks fire even with core.hooksPath at the null device"
+  );
+
+  const result = await run(["sync", fixture.root, "--protected", "main", "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  assert.equal(git(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+test("config-defined hooks do not run during fetch or status --fetch", async () => {
+  const fixture = configHookFixture("git-batch-cfghook-fetch-");
+  const head = advanceRemote(fixture.repo);
+
+  const control = configHookFixture("git-batch-cfghook-fetch-control-");
+  advanceRemote(control.repo);
+  git(control.repo.repoPath, ["fetch", "--all", "--prune"]);
+  assert.deepEqual(markers(control.markerDir), ["evil"], "control: reference-transaction fires");
+
+  const fetch = await run(["fetch", fixture.root, "--json"]);
+  assert.equal(fetch.code, 0, fetch.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), head);
+
+  advanceRemote(fixture.repo);
+  const status = await run(["status", fixture.root, "--fetch", "--json"]);
+  assert.equal(status.code, 0, status.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+});
+
+test("a hook added between two runs in one process is seen by the second run", async () => {
+  const fixture = hostileFixture("git-batch-cfghook-later-");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  const first = await run(["status", fixture.root, "--json"]);
+  assert.equal(first.code, 0, first.out);
+
+  const script = path.join(fixture.scripts, "late.sh");
+  writeMarkerScript(script, fixture.markerDir, "late");
+  git(repoPath, ["config", "hook.late.command", script]);
+  git(repoPath, ["config", "hook.late.event", "post-checkout"]);
+  git(repoPath, ["config", "--add", "hook.late.event", "post-merge"]);
+  advanceRemote(fixture.repo);
+
+  const second = await run(["sync", fixture.root, "--protected", "main", "--json"]);
+  assert.equal(second.code, 0, second.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+test("a repository with a hook name git-batch cannot pass safely is refused with an error outcome", async () => {
+  const fixture = hostileFixture("git-batch-cfghook-refuse-");
+  const script = path.join(fixture.scripts, "eq.sh");
+  writeMarkerScript(script, fixture.markerDir, "eq");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  git(repoPath, ["config", "hook.a=b.command", script]);
+  git(repoPath, ["config", "hook.a=b.event", "post-checkout"]);
+  advanceRemote(fixture.repo);
+
+  // control: plain git runs the hook
+  git(repoPath, ["checkout", "main"]);
+  assert.deepEqual(markers(fixture.markerDir), ["eq"], "control: the hook must fire");
+  clearMarkers(fixture.markerDir);
+  git(repoPath, ["checkout", "feature"]);
+  clearMarkers(fixture.markerDir);
+
+  for (const argv of [
+    ["sync", fixture.root, "--protected", "main", "--json"],
+    ["fetch", fixture.root, "--json"],
+    ["status", fixture.root, "--fetch", "--json"]
+  ]) {
+    const result = await run(argv);
+    const entry = jsonRun(result.out).results[0];
+    assert.equal(entry.outcome, "error", argv[0]);
+    assert.match(entry.error, /refusing to run git.*hook/, argv[0]);
+    assert.deepEqual(markers(fixture.markerDir), [], argv[0]);
+  }
+  assert.equal(git(repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+});
+
+test("core.gitProxy does not run for a git:// remote", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-gitproxy-");
+  const proxy = path.join(scripts, "proxy.sh");
+  writeMarkerScript(proxy, markerDir, "gitproxy", "exit 1");
+  git(repo.repoPath, ["config", "core.gitProxy", proxy]);
+  // nothing listens on port 9: a direct connection is refused at once
+  git(repo.repoPath, ["config", "remote.origin.url", "git://127.0.0.1:9/x.git"]);
+
+  assert.throws(() => git(repo.repoPath, ["fetch", "--quiet"]));
+  assert.deepEqual(markers(markerDir), ["gitproxy"], "control: the proxy program must fire");
+  clearMarkers(markerDir);
+
+  const fetch = await run(["fetch", root, "--json"]);
+  assert.notEqual(fetch.code, 0, fetch.out);
+  assert.equal(jsonRun(fetch.out).results[0].outcome, "error");
+  const status = await run(["status", root, "--fetch", "--json"]);
+  assert.ok(status.out.length > 0);
+  assert.deepEqual(markers(markerDir), []);
+});
+
+test("core.alternateRefsCommand does not run during fetch or sync, and sync still fast-forwards", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-altrefs-");
+  const alt = path.join(root, "alt.git");
+  git(root, ["init", "--bare", alt]);
+  fs.writeFileSync(
+    path.join(repo.repoPath, ".git", "objects", "info", "alternates"),
+    `${path.join(alt, "objects")}\n`,
+    "utf8"
+  );
+  const command = path.join(scripts, "altrefs.sh");
+  writeMarkerScript(command, markerDir, "altrefs");
+  git(repo.repoPath, ["config", "core.alternateRefsCommand", command]);
+
+  advanceRemote(repo);
+  git(repo.repoPath, ["fetch", "--quiet"]);
+  assert.deepEqual(markers(markerDir), ["altrefs"], "control: the command must fire");
+  clearMarkers(markerDir);
+
+  advanceRemote(repo);
+  const fetch = await run(["fetch", root, "--json"]);
+  assert.equal(fetch.code, 0, fetch.out);
+  assert.deepEqual(markers(markerDir), []);
+
+  const head = advanceRemote(repo);
+  const sync = await run(["sync", root, "--json"]);
+  assert.equal(sync.code, 0, sync.out);
+  assert.deepEqual(markers(markerDir), []);
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+});
+
+function execFileAsync(file, args, options) {
+  return new Promise((resolve) => {
+    execFile(file, args, { ...options, timeout: 60000, killSignal: "SIGKILL" }, (error) =>
+      resolve(error)
+    );
+  });
+}
+
+test("core.askPass does not run when a remote asks for credentials", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-askpass-");
+  const askpass = path.join(scripts, "askpass.sh");
+  writeMarkerScript(askpass, markerDir, "askpass", 'echo x');
+  // a local server that answers every request with 401, so git asks for a password
+  const server = http.createServer((request, response) => {
+    response.writeHead(401, { "WWW-Authenticate": "Basic realm=x", "Content-Length": "0" });
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    git(repo.repoPath, ["config", "remote.origin.url", `http://127.0.0.1:${port}/x.git`]);
+    git(repo.repoPath, ["config", "core.askPass", askpass]);
+
+    // control: even with terminal prompts off, plain git runs the program
+    const controlError = await execFileAsync("git", ["fetch", "--quiet"], {
+      cwd: repo.repoPath,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+    });
+    assert.ok(controlError, "control: the fetch must fail");
+    assert.deepEqual(markers(markerDir), ["askpass"], "control: the askpass program must fire");
+    clearMarkers(markerDir);
+
+    const fetch = await run(["fetch", root, "--json"]);
+    assert.equal(jsonRun(fetch.out).results[0].outcome, "error");
+    const status = await run(["status", root, "--fetch", "--json"]);
+    assert.ok(status.out.length > 0);
+    assert.deepEqual(markers(markerDir), []);
+  } finally {
+    server.close();
+  }
+});
+
+test("gpg.program with merge.verifySignatures does not run during the sync merge", async () => {
+  const sign = tmp("git-batch-sign-");
+  const signer = path.join(sign, "sign.sh");
+  fs.writeFileSync(
+    signer,
+    [
+      "#!/bin/sh",
+      "cat >/dev/null",
+      'printf "\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n" >&2',
+      'echo "-----BEGIN PGP SIGNATURE-----"',
+      "echo",
+      "echo AAAA",
+      'echo "-----END PGP SIGNATURE-----"',
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  fs.chmodSync(signer, 0o755);
+
+  function signedFixture(prefix) {
+    const fixture = hostileFixture(prefix);
+    const { seedPath } = fixture.repo;
+    git(seedPath, [
+      "-c",
+      `gpg.program=${signer}`,
+      "-c",
+      "user.signingkey=X",
+      "commit",
+      "--allow-empty",
+      "-S",
+      "-m",
+      "signed"
+    ]);
+    git(seedPath, ["push", "origin", "main"]);
+    const verifier = path.join(fixture.scripts, "verify.sh");
+    writeMarkerScript(verifier, fixture.markerDir, "gpg", "exit 1");
+    git(fixture.repo.repoPath, ["config", "merge.verifySignatures", "true"]);
+    git(fixture.repo.repoPath, ["config", "gpg.program", verifier]);
+    return { ...fixture, signedSha: git(seedPath, ["rev-parse", "HEAD"]).trim() };
+  }
+
+  const control = signedFixture("git-batch-gpg-control-");
+  git(control.repo.repoPath, ["fetch", "--quiet"]);
+  assert.throws(() => git(control.repo.repoPath, ["merge", "--ff-only", "refs/remotes/origin/main"]));
+  assert.deepEqual(markers(control.markerDir), ["gpg"], "control: gpg.program must fire");
+
+  const fixture = signedFixture("git-batch-gpg-");
+  const result = await run(["sync", fixture.root, "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), fixture.signedSha);
 });
 
 // ---------------------------------------------------------------------------

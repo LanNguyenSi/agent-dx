@@ -15,6 +15,7 @@ const DEFAULT_PROTECTED_BRANCHES = [
 const DEFAULT_FETCH_CONCURRENCY = 8;
 
 async function main(argv = process.argv.slice(2), io = defaultIo()) {
+  hookNameCache.clear();
   const parsed = parseArgs(argv);
 
   if (parsed.help) {
@@ -490,7 +491,9 @@ async function fetchReposQuiet(repos, options, context = createRunContext()) {
       entry = { owner: repo.name, promise: Promise.resolve(fetchRepo(repo.path, options)) };
       context.shared.set(key, entry);
     }
-    const fetched = await entry.promise;
+    // A repository git-batch refuses to run git in rejects here; the status
+    // collection below reports it as that repository's error.
+    const fetched = await entry.promise.catch(() => false);
     fetchFailures.set(repo.path, !fetched);
   });
 
@@ -1177,19 +1180,34 @@ function safeBranch(repoPath) {
 
 // Config the scanned repositories must not be able to override. git-batch runs
 // git inside directories it did not create, and a repository's own config can
-// name a program git then starts: core.fsmonitor (any status), core.hooksPath
-// (post-checkout, post-merge, reference-transaction during sync and fetch),
-// protocol.ext.allow plus an ext:: remote URL (fetch), or a bare repository
-// found by walking up from a directory that only looks like a repository.
-// -c on the command line outranks every config file, so these four hold
-// whatever a .git/config says. Kept on purpose, see docs/commands.md:
-// core.sshCommand, credential.helper, remote.<name>.uploadpack, filter drivers
-// from .gitattributes and include.path.
+// name a program git then starts. These are overridden on the command line
+// (-c outranks every config file) for every git process:
+//   core.fsmonitor        a program run on every status
+//   core.hooksPath        hooks (post-checkout, post-merge, reference-transaction)
+//   protocol.ext.allow    the ext:: transport, which runs a command as a remote
+//   safe.bareRepository   a bare repository found by walking up from a folder
+//                         that only looks like a repository
+//   core.gitProxy         a program that proxies git:// connections (git uses
+//                         the first value it reads, so a later -c cannot
+//                         replace it: GIT_PROXY_COMMAND="" is set instead,
+//                         unless the operator's own environment sets it)
+//   core.alternateRefsCommand  a program run on fetch when alternates exist
+//   core.askPass          a program git asks for a password (empty: none)
+//   merge.verifySignatures  off, so gpg.program is not started by the
+//                         fast-forward merge of sync
+// hook.<name>.* hooks defined in config are switched off per repository, see
+// configuredHookNames. Not overridden, because repositories legitimately use
+// them (docs/commands.md lists them): core.sshCommand, credential.helper,
+// remote.<name>.uploadpack, filter drivers from .gitattributes and include.path.
+// The lists name the vectors that were measured, not every key that could.
 const GIT_HARDENING_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["core.fsmonitor", "false"],
   ["core.hooksPath", os.devNull],
-  ["protocol.ext.allow", "never"]
+  ["protocol.ext.allow", "never"],
+  ["core.alternateRefsCommand", ""],
+  ["core.askPass", ""],
+  ["merge.verifySignatures", "false"]
 ];
 
 // Subcommands that may fetch objects: fetch itself, and merge and checkout,
@@ -1200,15 +1218,21 @@ const FETCHING_SUBCOMMANDS = new Set(["fetch", "merge", "checkout"]);
 // The one place that decides the hardening: both runners call it, so a call
 // site cannot start git without it. Returns the -c arguments to put before the
 // subcommand and the environment additions (they win over the caller's env).
-function gitHardening({ fetching = false } = {}) {
+// hookNames are the config-defined hooks of the repository (hook.<name>.*),
+// each switched off with hook.<name>.enabled=false.
+function gitHardening({ fetching = false, hookNames = [] } = {}) {
   const configArgs = [];
   for (const [key, value] of GIT_HARDENING_CONFIG) {
     configArgs.push("-c", `${key}=${value}`);
   }
+  for (const name of hookNames) {
+    configArgs.push("-c", `hook.${name}.enabled=false`);
+  }
   const env = {
     GIT_TERMINAL_PROMPT: "0",
     GIT_NO_REPLACE_OBJECTS: "1",
-    GIT_OPTIONAL_LOCKS: "0"
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_PROXY_COMMAND: ""
   };
   if (!fetching) {
     // No transport may start and no promisor remote may be asked for objects.
@@ -1218,17 +1242,81 @@ function gitHardening({ fetching = false } = {}) {
   return { configArgs, env };
 }
 
-function hardenedGit(args, extraEnv) {
-  const { configArgs, env } = gitHardening({ fetching: FETCHING_SUBCOMMANDS.has(args[0]) });
+// Hook names per repository path, filled on first use and dropped when main()
+// starts, so one CLI run lists each repository's hooks once.
+const hookNameCache = new Map();
+
+// Names of the hooks a repository's config defines (hook.<name>.command and
+// hook.<name>.event, any config scope). core.hooksPath does not stop them, so
+// each is switched off by name. A name appears in a key as
+// hook.<name>.<variable>, may itself contain dots, and is cased as written.
+// Throws, so that no git call that could run a hook is made, when the list
+// cannot be read or a name cannot be put into a -c key (an equals sign would
+// end the key early, a line break or NUL cannot be a key).
+function configuredHookNames(repoPath) {
+  if (hookNameCache.has(repoPath)) {
+    return hookNameCache.get(repoPath);
+  }
+  const refuse = (why) =>
+    new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
+  let listing;
+  try {
+    listing = runGit(repoPath, ["config", "-z", "--get-regexp", "^hook\\..*\\.(command|event)$"], {
+      allowFailure: true,
+      strictStatus: true,
+      listHooks: false
+    });
+  } catch (error) {
+    throw refuse(`cannot list the hooks its config defines (${error.message})`);
+  }
+  // exit 1 is "no matching key"
+  if (listing.code !== 0 && listing.code !== 1) {
+    throw refuse(
+      `cannot list the hooks its config defines (git exit ${listing.code}: ${listing.stderr.trim()})`
+    );
+  }
+  const names = new Set();
+  for (const entry of listing.stdout.split("\0")) {
+    const key = entry.split("\n")[0];
+    if (!key) {
+      continue;
+    }
+    const match = key.match(/^hook\.([\s\S]+)\.(?:command|event)$/);
+    if (!match) {
+      throw refuse("a hook key in its config cannot be read");
+    }
+    const name = match[1];
+    if (name.includes("=") || name.includes("\n") || name.includes("\0")) {
+      throw refuse("its config defines a hook whose name cannot be passed to git safely");
+    }
+    names.add(name);
+  }
+  const sorted = [...names].sort();
+  hookNameCache.set(repoPath, sorted);
+  return sorted;
+}
+
+function hardenedGit(repoPath, args, extraOptions) {
+  const hookNames = extraOptions.listHooks === false ? [] : configuredHookNames(repoPath);
+  const { configArgs, env } = gitHardening({
+    fetching: FETCHING_SUBCOMMANDS.has(args[0]),
+    hookNames
+  });
+  const inherited = { ...process.env, ...extraOptions.env };
+  if (inherited.GIT_PROXY_COMMAND !== undefined) {
+    // The operator's own proxy setting: git then ignores core.gitProxy.
+    delete env.GIT_PROXY_COMMAND;
+  }
   return {
     args: [...configArgs, ...args],
-    env: { ...process.env, ...extraEnv, ...env }
+    env: { ...inherited, ...env }
   };
 }
 
 function runGit(repoPath, args, extraOptions = {}) {
+  // Outside the try: a refusal must reach the caller even with allowFailure.
+  const hardened = hardenedGit(repoPath, args, extraOptions);
   try {
-    const hardened = hardenedGit(args, extraOptions.env);
     const stdout = execFileSync("git", hardened.args, {
       cwd: repoPath,
       env: hardened.env,
@@ -1242,6 +1330,9 @@ function runGit(repoPath, args, extraOptions = {}) {
       stderr: ""
     };
   } catch (error) {
+    if (extraOptions.strictStatus && typeof error.status !== "number") {
+      throw error;
+    }
     if (extraOptions.allowFailure) {
       return {
         code: typeof error.status === "number" ? error.status : 1,
@@ -1258,7 +1349,14 @@ function runGit(repoPath, args, extraOptions = {}) {
 
 function runGitAsync(repoPath, args, extraOptions = {}) {
   return new Promise((resolve, reject) => {
-    const hardened = hardenedGit(args, extraOptions.env);
+    let hardened;
+    try {
+      hardened = hardenedGit(repoPath, args, extraOptions);
+    } catch (error) {
+      // A refusal rejects even with allowFailure: nothing was started.
+      reject(error);
+      return;
+    }
     const child = spawn("git", hardened.args, {
       cwd: repoPath,
       env: hardened.env,

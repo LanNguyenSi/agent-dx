@@ -171,25 +171,34 @@ Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, th
 
 ## Repositories git-batch scans
 
-`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts, so every git process `git-batch` starts (all commands, one shared place in the code) carries command-line overrides that outrank any `.git/config`:
+`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts, so every git process `git-batch` starts (all commands, one shared place in the code) carries command-line overrides that outrank any `.git/config`. Each row below was measured against a repository that fires the program under plain git.
 
-| Override | What it stops |
+| Switched off | What it stops |
 |---|---|
 | `-c core.fsmonitor=false` | a program named by `core.fsmonitor`, which git runs on every `status` |
 | `-c core.hooksPath=<null device>` | the repository's hooks (`post-checkout`, `post-merge`, `reference-transaction`, ...) and any hooks directory its config points at |
+| `-c hook.<name>.enabled=false`, one per hook | hooks defined in config (`hook.<name>.command` with `hook.<name>.event`), which ignore `core.hooksPath`; see below |
 | `-c protocol.ext.allow=never` | the `ext::<command>` transport, which runs an arbitrary command as a "remote" |
 | `-c safe.bareRepository=explicit` | a bare repository git finds by walking up from a folder that only looks like a repository (its config would otherwise be used); git older than 2.38 ignores this setting |
+| `-c core.alternateRefsCommand=` | a program git runs during `fetch` when the repository has alternates |
+| `-c core.askPass=` | a password-prompt program named by the repository (a `GIT_ASKPASS` set in your own environment still applies) |
+| `-c merge.verifySignatures=false` | `gpg.program`, which a repository can name and git starts when the `sync` fast-forward merges a signed commit |
+| `GIT_PROXY_COMMAND=` (empty) | a program named by `core.gitProxy` for `git://` remotes; git uses the first `core.gitProxy` it reads, so a later `-c` cannot replace it. A `GIT_PROXY_COMMAND` you set yourself is left alone |
 
-The environment additions: `GIT_TERMINAL_PROMPT=0` (no credential prompt can block a run), `GIT_NO_REPLACE_OBJECTS=1` (replace refs cannot swap objects), `GIT_OPTIONAL_LOCKS=0` (`status` does not write the index). Calls that cannot need the network (everything except `fetch`, `merge` and `checkout`) also get `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, so they start no transport and ask no promisor remote for objects; `fetch`, `merge` and `checkout` keep both, because a partial clone may fetch a missing object while it checks out or merges.
+Config-defined hooks: before the first git call for a repository, `git-batch` lists the hooks its config defines (`git config -z --get-regexp '^hook\..*\.(command|event)$'`, any config scope, including `include.path` files and the global config) and adds `-c hook.<name>.enabled=false` for each name, dots in a name included. If the list cannot be read, or a name cannot be passed as a `-c` key (it contains `=` or a line break), `git-batch` starts no further git process for that repository and reports an `error` outcome that says it refused. The list is read once per run. Git older than the version that introduced config-defined hooks does not read these keys and does not run such hooks either.
+
+The environment additions: `GIT_TERMINAL_PROMPT=0` (git itself never asks on the terminal), `GIT_NO_REPLACE_OBJECTS=1` (replace refs cannot swap objects), `GIT_OPTIONAL_LOCKS=0` (`status` does not write the index). Calls that cannot need the network (everything except `fetch`, `merge` and `checkout`) also get `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, so they start no transport and ask no promisor remote for objects; `fetch`, `merge` and `checkout` keep both, because a partial clone may fetch a missing object while it checks out or merges. The `GIT_*` additions win over a value of the same name in the calling environment, except `GIT_PROXY_COMMAND`.
 
 Consequences:
 
-- Hooks do not run during `sync` and `fetch`. If you rely on a `post-checkout` or `post-merge` hook (or a hook manager that installs one) to keep a repository usable after an update, run it yourself after `git-batch sync`.
+- Hooks do not run during `sync` and `fetch`, neither from the repository's hooks directory nor from config, and neither do hooks you configured globally. If you rely on a `post-checkout` or `post-merge` hook (or a hook manager that installs one) to keep a repository usable after an update, run it yourself after `git-batch sync`.
+- `sync` no longer verifies signatures, even if a repository sets `merge.verifySignatures`.
+- Replace refs are ignored (`GIT_NO_REPLACE_OBJECTS=1`), so `headSha`, `targetSha` and the ahead/behind counts follow the real objects, which can differ from `git log` in a repository that uses `git replace` or grafts.
 - A repository that needs `core.fsmonitor` for speed is scanned without it.
 - There is no switch to turn the hardening off.
 - The command set and the output formats are unchanged.
 
-What is not switched off, because repositories legitimately use it: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, filter drivers named in `.gitattributes` (`filter.<name>.clean`, `smudge`, `process`), and `include.path` / `includeIf` in the repository config. A repository whose config sets one of these can still make git start a program when `git-batch` fetches or checks it out. Only scan workspaces whose repositories you cloned yourself or otherwise trust; do not point `git-batch` at a folder of repositories from an untrusted source.
+Not switched off, because repositories legitimately use them: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, filter drivers named in `.gitattributes` (`filter.<name>.clean`, `smudge`, `process`), and `include.path` / `includeIf` in the repository config (an included file cannot undo the overrides above, but it can set these). A repository whose config sets one of these can still make git start a program when `git-batch` fetches or checks it out. The list names the vectors that were measured; it is not a proof that no other config key names a program. Only scan workspaces whose repositories you cloned yourself or otherwise trust; do not point `git-batch` at a folder of repositories from an untrusted source.
 
 ## Agent and automation use
 
