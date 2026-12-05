@@ -15,7 +15,7 @@ const DEFAULT_PROTECTED_BRANCHES = [
 const DEFAULT_FETCH_CONCURRENCY = 8;
 
 async function main(argv = process.argv.slice(2), io = defaultIo()) {
-  hookNameCache.clear();
+  hookListingCache.clear();
   const parsed = parseArgs(argv);
 
   if (parsed.help) {
@@ -1178,48 +1178,90 @@ function safeBranch(repoPath) {
   }
 }
 
-// Config the scanned repositories must not be able to override. git-batch runs
-// git inside directories it did not create, and a repository's own config can
-// name a program git then starts. These are overridden on the command line
-// (-c outranks every config file) for every git process:
-//   core.fsmonitor        a program run on every status
-//   core.hooksPath        hooks (post-checkout, post-merge, reference-transaction)
-//   protocol.ext.allow    the ext:: transport, which runs a command as a remote
-//   safe.bareRepository   a bare repository found by walking up from a folder
-//                         that only looks like a repository
-//   core.gitProxy         a program that proxies git:// connections (git uses
-//                         the first value it reads, so a later -c cannot
-//                         replace it: GIT_PROXY_COMMAND="" is set instead,
-//                         unless the operator's own environment sets it)
-//   core.alternateRefsCommand  a program run on fetch when alternates exist
-//   core.askPass          a program git asks for a password (empty: none)
-//   merge.verifySignatures  off, so gpg.program is not started by the
-//                         fast-forward merge of sync
-// hook.<name>.* hooks defined in config are switched off per repository, see
-// configuredHookNames. Not overridden, because repositories legitimately use
-// them (docs/commands.md lists them): core.sshCommand, credential.helper,
-// remote.<name>.uploadpack, filter drivers from .gitattributes and include.path.
-// The lists name the vectors that were measured, not every key that could.
+// git-batch runs git inside directories it did not create, and a repository's
+// own config can name a program git then starts. The decision procedure for
+// every git process (docs/commands.md, "Repositories git-batch scans", has the
+// measured list and what stays open):
+//
+// 1. Fixed overrides. Keys with one name are overridden on the command line,
+//    which git reads after every config file (GIT_HARDENING_CONFIG below), or
+//    through the environment and an option after the subcommand where a -c
+//    pair does not hold:
+//      core.gitProxy   git keeps the first value it reads, so
+//                      GIT_PROXY_COMMAND="" is set instead (unless the
+//                      operator's own environment sets it)
+//      gpg.program     started when a merge verifies signatures;
+//                      branch.<name>.mergeOptions is parsed after the config,
+//                      so the merge gets --no-verify-signatures as an option
+// 2. Hooks defined in config (hook.<name>.*) have free names and ignore
+//    core.hooksPath. No single switch turns them off in the git this was
+//    measured with, so they are listed and each is switched off by name
+//    (readHookListing). The listing is read as bytes and the repository is
+//    refused, with no further git process, when it cannot be read, when a
+//    name is not valid UTF-8 or holds "=" or a line break (it could not be
+//    passed back to git unchanged), or when the repository's own config has
+//    an includeIf "onbranch:" key (its hooks would change with the branch).
+// 3. The listing is taken again right before every call that is not
+//    read-only (fetch, checkout, merge), and never reused across such a
+//    call: read-only calls share one listing until the next such call.
+// 4. git-batch does not recurse into submodules: their own config is not
+//    part of the listing.
+//
+// Not overridden (the docs list them as open, with the reason for each):
+// core.sshCommand, credential.helper, remote.<name>.uploadpack, filter and
+// merge drivers named in gitattributes, remote helpers reached through an
+// alias, and include.path.
 const GIT_HARDENING_CONFIG = [
+  // a bare repository found by walking up from a folder that only looks like
+  // a repository
   ["safe.bareRepository", "explicit"],
+  // a program run on every status
   ["core.fsmonitor", "false"],
+  // the hooks directory (post-checkout, post-merge, reference-transaction)
   ["core.hooksPath", os.devNull],
+  // the ext:: transport, which runs a command as a remote
   ["protocol.ext.allow", "never"],
+  // a program run on fetch when alternates exist
   ["core.alternateRefsCommand", ""],
+  // a program git asks for a password (empty: none)
   ["core.askPass", ""],
-  ["merge.verifySignatures", "false"]
+  // fetch and checkout would otherwise run git inside submodules, under the
+  // submodule's own config
+  ["fetch.recurseSubmodules", "false"],
+  ["submodule.recurse", "false"],
+  // fetch and merge would otherwise start "git maintenance run --auto",
+  // which can run gc.recentObjectsHook
+  ["maintenance.auto", "false"]
 ];
+
+// Options placed right after the subcommand: git parses the real command
+// line after branch.<name>.mergeOptions, so these win over both.
+const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures"]]]);
 
 // Subcommands that may fetch objects: fetch itself, and merge and checkout,
 // which lazy-fetch a missing blob in a partial clone. They keep lazy fetching
 // and the transport allow-list; every other command gets neither.
 const FETCHING_SUBCOMMANDS = new Set(["fetch", "merge", "checkout"]);
 
-// The one place that decides the hardening: both runners call it, so a call
-// site cannot start git without it. Returns the -c arguments to put before the
-// subcommand and the environment additions (they win over the caller's env).
-// hookNames are the config-defined hooks of the repository (hook.<name>.*),
-// each switched off with hook.<name>.enabled=false.
+// Subcommands, in the forms git-batch uses, that update no ref, no index and
+// no worktree file: git runs no hook for them and they change neither HEAD
+// nor the config. Any subcommand not named here counts as able to do both.
+const READ_ONLY_SUBCOMMANDS = new Set([
+  "check-ref-format",
+  "config",
+  "rev-list",
+  "rev-parse",
+  "show-ref",
+  "status",
+  "symbolic-ref"
+]);
+
+// The one place that decides the fixed overrides: both runners call it, so a
+// call site cannot start git without it. Returns the -c arguments to put
+// before the subcommand and the environment additions (they win over the
+// caller's env). hookNames are the config-defined hooks of the repository,
+// each switched off with hook.<name>.enabled=false (an empty name gives
+// hook..enabled=false, which git reads as the hook without a name).
 function gitHardening({ fetching = false, hookNames = [] } = {}) {
   const configArgs = [];
   for (const [key, value] of GIT_HARDENING_CONFIG) {
@@ -1242,64 +1284,118 @@ function gitHardening({ fetching = false, hookNames = [] } = {}) {
   return { configArgs, env };
 }
 
-// Hook names per repository path, filled on first use and dropped when main()
-// starts, so one CLI run lists each repository's hooks once.
-const hookNameCache = new Map();
+// Every config key git sees for the repository, with the scope of the file it
+// comes from: "<scope> NUL <key> NUL" per entry, keys only.
+const HOOK_LISTING_ARGS = ["config", "--list", "-z", "--name-only", "--show-scope"];
 
-// Names of the hooks a repository's config defines (hook.<name>.command and
-// hook.<name>.event, any config scope). core.hooksPath does not stop them, so
-// each is switched off by name. A name appears in a key as
-// hook.<name>.<variable>, may itself contain dots, and is cased as written.
-// Throws, so that no git call that could run a hook is made, when the list
-// cannot be read or a name cannot be put into a -c key (an equals sign would
-// end the key early, a line break or NUL cannot be a key).
-function configuredHookNames(repoPath) {
-  if (hookNameCache.has(repoPath)) {
-    return hookNameCache.get(repoPath);
+// Scopes a scanned repository cannot write: the operator's own files and
+// command line.
+const OPERATOR_CONFIG_SCOPES = new Set(["system", "global", "command"]);
+
+const NUL_BYTE = 0;
+const DOT_BYTE = 0x2e;
+
+// Names of the hooks the repository's config defines right now, read from
+// the bytes of the listing. A hook key is any key of the section "hook": git
+// takes the text between the first and the last dot as the hook name, dots
+// included and cased as written, and a key without that part (hook.event)
+// defines the hook with the empty name. Throws a refusal, see point 2 above.
+function parseHookListing(raw, refuse) {
+  const names = new Set();
+  let offset = 0;
+  const field = () => {
+    const end = raw.indexOf(NUL_BYTE, offset);
+    if (end === -1) {
+      throw refuse("its config listing cannot be read");
+    }
+    const bytes = raw.subarray(offset, end);
+    offset = end + 1;
+    return bytes;
+  };
+  while (offset < raw.length) {
+    const scope = field().toString("latin1");
+    // A scope is one lowercase word. Anything else means the fields are not
+    // where this parser expects them, and a hook key could hide in between.
+    if (!/^[a-z]+$/.test(scope)) {
+      throw refuse("its config listing cannot be read");
+    }
+    const key = field();
+    // latin1 maps every byte to one character: safe for the ASCII tests here
+    const section = key.toString("latin1").toLowerCase();
+    if (section.startsWith("hook.")) {
+      const rest = key.subarray("hook.".length);
+      const lastDot = rest.lastIndexOf(DOT_BYTE);
+      const nameBytes = lastDot === -1 ? rest.subarray(0, 0) : rest.subarray(0, lastDot);
+      const name = nameBytes.toString("utf8");
+      // Strict: a name that does not come back as the same bytes (invalid
+      // UTF-8 is replaced while decoding) would switch off some other name.
+      if (!Buffer.from(name, "utf8").equals(nameBytes)) {
+        throw refuse("its config defines a hook whose name is not valid UTF-8");
+      }
+      if (name.includes("=") || name.includes("\n")) {
+        throw refuse("its config defines a hook whose name cannot be passed to git safely");
+      }
+      names.add(name);
+    } else if (section.startsWith("includeif.onbranch:") && !OPERATOR_CONFIG_SCOPES.has(scope)) {
+      throw refuse(
+        "its config has an includeIf onbranch include, so the hooks it defines depend on the checked-out branch"
+      );
+    }
   }
-  const refuse = (why) =>
-    new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
+  return [...names].sort();
+}
+
+function readHookListing(repoPath) {
+  const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
   let listing;
   try {
-    listing = runGit(repoPath, ["config", "-z", "--get-regexp", "^hook\\..*\\.(command|event)$"], {
+    listing = runGit(repoPath, HOOK_LISTING_ARGS, {
       allowFailure: true,
       strictStatus: true,
-      listHooks: false
+      hookListing: true
     });
   } catch (error) {
     throw refuse(`cannot list the hooks its config defines (${error.message})`);
   }
-  // exit 1 is "no matching key"
-  if (listing.code !== 0 && listing.code !== 1) {
+  if (listing.code !== 0) {
     throw refuse(
-      `cannot list the hooks its config defines (git exit ${listing.code}: ${listing.stderr.trim()})`
+      `cannot list the hooks its config defines (git exit ${listing.code}: ${String(listing.stderr).trim()})`
     );
   }
-  const names = new Set();
-  for (const entry of listing.stdout.split("\0")) {
-    const key = entry.split("\n")[0];
-    if (!key) {
-      continue;
-    }
-    const match = key.match(/^hook\.([\s\S]+)\.(?:command|event)$/);
-    if (!match) {
-      throw refuse("a hook key in its config cannot be read");
-    }
-    const name = match[1];
-    if (name.includes("=") || name.includes("\n") || name.includes("\0")) {
-      throw refuse("its config defines a hook whose name cannot be passed to git safely");
-    }
-    names.add(name);
+  return parseHookListing(listing.stdout, refuse);
+}
+
+// Listings shared by read-only calls: repository path to hook names. Dropped
+// when main() starts and when a call that is not read-only has ended.
+const hookListingCache = new Map();
+
+function hookNamesForCall(repoPath, subcommand) {
+  if (!READ_ONLY_SUBCOMMANDS.has(subcommand)) {
+    // This call may run a hook, move HEAD or change the config: it gets a
+    // listing of its own, taken now and not stored.
+    return readHookListing(repoPath);
   }
-  const sorted = [...names].sort();
-  hookNameCache.set(repoPath, sorted);
-  return sorted;
+  if (!hookListingCache.has(repoPath)) {
+    hookListingCache.set(repoPath, readHookListing(repoPath));
+  }
+  return hookListingCache.get(repoPath);
+}
+
+// A git process has ended. After one that is not read-only, the stored
+// listing may describe the state before it: the next read-only call lists
+// again.
+function afterGitCall(repoPath, args) {
+  if (!READ_ONLY_SUBCOMMANDS.has(args[0])) {
+    hookListingCache.delete(repoPath);
+  }
 }
 
 function hardenedGit(repoPath, args, extraOptions) {
-  const hookNames = extraOptions.listHooks === false ? [] : configuredHookNames(repoPath);
+  const [subcommand, ...rest] = args;
+  // The listing call itself defines nothing to switch off by name.
+  const hookNames = extraOptions.hookListing ? [] : hookNamesForCall(repoPath, subcommand);
   const { configArgs, env } = gitHardening({
-    fetching: FETCHING_SUBCOMMANDS.has(args[0]),
+    fetching: FETCHING_SUBCOMMANDS.has(subcommand),
     hookNames
   });
   const inherited = { ...process.env, ...extraOptions.env };
@@ -1308,7 +1404,7 @@ function hardenedGit(repoPath, args, extraOptions) {
     delete env.GIT_PROXY_COMMAND;
   }
   return {
-    args: [...configArgs, ...args],
+    args: [...configArgs, subcommand, ...(GIT_HARDENING_OPTIONS.get(subcommand) || []), ...rest],
     env: { ...inherited, ...env }
   };
 }
@@ -1320,7 +1416,8 @@ function runGit(repoPath, args, extraOptions = {}) {
     const stdout = execFileSync("git", hardened.args, {
       cwd: repoPath,
       env: hardened.env,
-      encoding: "utf8",
+      // the hook listing is parsed as bytes
+      encoding: extraOptions.hookListing ? "buffer" : "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -1344,6 +1441,8 @@ function runGit(repoPath, args, extraOptions = {}) {
     const stderr = error.stderr ? String(error.stderr).trim() : "";
     const stdout = error.stdout ? String(error.stdout).trim() : "";
     throw new Error(stderr || stdout || `git ${args.join(" ")} failed`);
+  } finally {
+    afterGitCall(repoPath, args);
   }
 }
 
@@ -1383,6 +1482,7 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     });
 
     child.on("close", (code) => {
+      afterGitCall(repoPath, args);
       const exitCode = typeof code === "number" ? code : 1;
       if (exitCode === 0 || extraOptions.allowFailure) {
         resolve({ code: exitCode, stdout, stderr });

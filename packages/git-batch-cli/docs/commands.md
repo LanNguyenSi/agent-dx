@@ -171,34 +171,77 @@ Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, th
 
 ## Repositories git-batch scans
 
-`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts, so every git process `git-batch` starts (all commands, one shared place in the code) carries command-line overrides that outrank any `.git/config`. Each row below was measured against a repository that fires the program under plain git.
+`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts. Every git process `git-batch` starts (all commands, one shared place in the code) is therefore prepared by the procedure below. It was measured with git 2.54: every row and rule that says a program is stopped was checked against a repository that starts that program under plain git.
+
+### Fixed overrides
+
+Keys with a fixed name are overridden on the command line, which git reads after every config file, or through an option or the environment where a `-c` pair does not hold.
 
 | Switched off | What it stops |
 |---|---|
 | `-c core.fsmonitor=false` | a program named by `core.fsmonitor`, which git runs on every `status` |
 | `-c core.hooksPath=<null device>` | the repository's hooks (`post-checkout`, `post-merge`, `reference-transaction`, ...) and any hooks directory its config points at |
-| `-c hook.<name>.enabled=false`, one per hook | hooks defined in config (`hook.<name>.command` with `hook.<name>.event`), which ignore `core.hooksPath`; see below |
+| `-c hook.<name>.enabled=false`, one per hook | hooks defined in config (`hook.<name>.command` with `hook.<name>.event`), which ignore `core.hooksPath`; see the next section |
 | `-c protocol.ext.allow=never` | the `ext::<command>` transport, which runs an arbitrary command as a "remote" |
 | `-c safe.bareRepository=explicit` | a bare repository git finds by walking up from a folder that only looks like a repository (its config would otherwise be used); git older than 2.38 ignores this setting |
 | `-c core.alternateRefsCommand=` | a program git runs during `fetch` when the repository has alternates |
 | `-c core.askPass=` | a password-prompt program named by the repository (a `GIT_ASKPASS` set in your own environment still applies) |
-| `-c merge.verifySignatures=false` | `gpg.program`, which a repository can name and git starts when the `sync` fast-forward merges a signed commit |
+| `--no-verify-signatures` on the merge of `sync` | `gpg.program`, which git starts when the merge verifies a signed commit. A repository can ask for that with `merge.verifySignatures` or with `--verify-signatures` in `branch.<name>.mergeOptions`; the second is read after the config, so a `-c merge.verifySignatures=false` does not stop it, the option does |
+| `-c fetch.recurseSubmodules=false`, `-c submodule.recurse=false` | git running inside a submodule during `fetch` and `checkout`; see "Submodules" below |
+| `-c maintenance.auto=false` | the automatic maintenance git starts after a `fetch` and a `merge`, and with it a program named by `gc.recentObjectsHook` |
 | `GIT_PROXY_COMMAND=` (empty) | a program named by `core.gitProxy` for `git://` remotes; git uses the first `core.gitProxy` it reads, so a later `-c` cannot replace it. A `GIT_PROXY_COMMAND` you set yourself is left alone |
-
-Config-defined hooks: before the first git call for a repository, `git-batch` lists the hooks its config defines (`git config -z --get-regexp '^hook\..*\.(command|event)$'`, any config scope, including `include.path` files and the global config) and adds `-c hook.<name>.enabled=false` for each name, dots in a name included. If the list cannot be read, or a name cannot be passed as a `-c` key (it contains `=` or a line break), `git-batch` starts no further git process for that repository and reports an `error` outcome that says it refused. The list is read once per run. Git older than the version that introduced config-defined hooks does not read these keys and does not run such hooks either.
 
 The environment additions: `GIT_TERMINAL_PROMPT=0` (git itself never asks on the terminal), `GIT_NO_REPLACE_OBJECTS=1` (replace refs cannot swap objects), `GIT_OPTIONAL_LOCKS=0` (`status` does not write the index). Calls that cannot need the network (everything except `fetch`, `merge` and `checkout`) also get `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, so they start no transport and ask no promisor remote for objects; `fetch`, `merge` and `checkout` keep both, because a partial clone may fetch a missing object while it checks out or merges. The `GIT_*` additions win over a value of the same name in the calling environment, except `GIT_PROXY_COMMAND`.
 
-Consequences:
+### Hooks defined in config
+
+A hook defined in config has a name the repository chooses, and git 2.54 has no single setting that switches all of them off: a hook is switched off by its name. `git-batch` therefore reads the names and decides per git process:
+
+1. **Listing.** `git config --list -z --name-only --show-scope` prints every key git reads for the repository together with the scope it comes from (measured for the repository config, the worktree config, the global config and a file pulled in by `include.path`). The output is read as bytes. Every key of the section `hook` names a hook, whatever its last part is: the name is the text between the first and the last dot of the key, with its dots and its case as written, and a key without that part (`[hook]` or `[hook ""]` in a config file) is the hook without a name.
+2. **Switching off.** Each name becomes one `-c hook.<name>.enabled=false` on the git process. This includes hooks from your own global config.
+3. **Refusing.** `git-batch` starts no further git process in a repository, and reports an `error` outcome that says it is refusing to run git, when
+   - the listing cannot be read (git fails or is killed, or the output is not the expected sequence of scope and key),
+   - a hook name is not valid UTF-8, or contains `=` or a line break: such a name cannot be passed back to git unchanged, and a changed name would switch off nothing,
+   - the repository's own config (repository or worktree scope, files they include counted in) has an `includeIf "onbranch:..."` key.
+
+   Other repositories of the same run are not affected.
+4. **When the listing is taken.** Right before every `fetch`, `checkout` and `merge`, each time anew: these are the calls that can run a hook, move `HEAD` or change the config, and none of them uses a listing taken before an earlier one of them. The read-only calls (`status`, `rev-parse`, `rev-list`, `show-ref`, `symbolic-ref`, `config --get`, `check-ref-format`) share one listing, which is dropped after each of the three calls above and at the start of a run.
+
+Why `includeIf "onbranch:..."` is refused: a file included that way applies only while the named branch is checked out, so the hooks it defines are missing from a listing taken on another branch. Measured with git 2.54, the checkout that switches to the branch does not itself run the hooks of such a file, and the git process after it does. `git-batch` takes a new listing before that next process, which was measured to keep the hooks of an `onbranch` include in your own global config from running during `sync`. A repository that carries the key in its own config is refused instead, so that its hooks do not depend on the moment git reads the file. Conditional includes on `gitdir` and on remote URLs depend on where the repository is and what it fetches from, not on the branch, and are not refused.
+
+The listing needs `git config --show-scope`. A git that does not know the option cannot produce it, and `git-batch` then refuses every repository (not measured with such a git).
+
+### Submodules
+
+`git-batch` does not recurse into submodules. A submodule has its own config, which the listing of the scanned repository does not cover, and plain git runs inside it during a recursing `fetch` (also by default, when a fetched commit moves the submodule pointer) and a recursing `checkout`. With the two overrides above, `fetch`, `status --fetch` and `sync` do not fetch submodules and `sync` does not update their checkouts, whatever `fetch.recurseSubmodules`, `submodule.recurse` or `submodule.<name>.fetchRecurseSubmodules` say. After a `sync` that moved a submodule pointer, run `git submodule update` yourself.
+
+### Consequences
 
 - Hooks do not run during `sync` and `fetch`, neither from the repository's hooks directory nor from config, and neither do hooks you configured globally. If you rely on a `post-checkout` or `post-merge` hook (or a hook manager that installs one) to keep a repository usable after an update, run it yourself after `git-batch sync`.
-- `sync` no longer verifies signatures, even if a repository sets `merge.verifySignatures`.
+- `sync` no longer verifies signatures, even if a repository asks for it.
+- Submodules are neither fetched nor updated.
+- `git-batch` does not trigger git's automatic maintenance (`gc --auto` and the like).
+- A repository with an `includeIf "onbranch:..."` key in its own config, or with a hook name `git-batch` cannot pass back to git, gets an `error` outcome from every command that runs git in it.
+- `git-batch` starts one extra `git config` process before every `fetch`, `checkout` and `merge`, and one before the first read-only call of a run and the first one after each of those three.
 - Replace refs are ignored (`GIT_NO_REPLACE_OBJECTS=1`), so `headSha`, `targetSha` and the ahead/behind counts follow the real objects, which can differ from `git log` in a repository that uses `git replace` or grafts.
 - A repository that needs `core.fsmonitor` for speed is scanned without it.
 - There is no switch to turn the hardening off.
 - The command set and the output formats are unchanged.
 
-Not switched off, because repositories legitimately use them: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, filter drivers named in `.gitattributes` (`filter.<name>.clean`, `smudge`, `process`), and `include.path` / `includeIf` in the repository config (an included file cannot undo the overrides above, but it can set these). A repository whose config sets one of these can still make git start a program when `git-batch` fetches or checks it out. The list names the vectors that were measured; it is not a proof that no other config key names a program. Only scan workspaces whose repositories you cloned yourself or otherwise trust; do not point `git-batch` at a folder of repositories from an untrusted source.
+### What stays open
+
+A repository whose config sets one of these can still make git start a program when `git-batch` reads, fetches, checks out or merges it:
+
+- `core.sshCommand`, `credential.helper` and `remote.<name>.uploadpack`: not overridden, because repositories legitimately use them.
+- Filter drivers named in gitattributes (`filter.<name>.clean`, `smudge`, `process`): not overridden, same reason.
+- Merge drivers named in gitattributes (`merge.<name>.driver`): measured to start when `sync --include-dirty` merges into a tree with local changes, the repository turns on `merge.autoStash` (or puts `--autostash` into `branch.<name>.mergeOptions`), and a locally changed file also changed upstream. Not overridden: switching autostash off would change what `--include-dirty` does for everyone who uses it.
+- Remote helpers reached through an alias: a remote URL of the form `<name>::<address>`, or `remote.<name>.vcs`, makes git start `git remote-<name>`, and when no such program is installed git falls back to `alias.remote-<name>`, which the repository's config can set to a shell command. Measured to run under a plain `git fetch`. Not overridden: the closure is a transport allow-list, which would also stop remote helpers you installed on purpose. You can set one yourself: with `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh` in the environment, which `git-batch` keeps for `fetch`, `merge` and `checkout`, the alias was measured not to run.
+- `include.path` and `includeIf` on `gitdir` or remote URLs: an included file cannot undo the fixed overrides (measured for `core.fsmonitor` and `core.hooksPath`), and the hooks it defines are in the listing, but it can set any of the keys in this list.
+- A process that changes the repository's config while `git-batch` runs, between a listing and the git process that follows it.
+
+Measured as not started by the commands `git-batch` runs: `diff.external`, the pager (`core.pager`, `pager.<command>`), `core.editor`, and aliases named like `fetch`, `status`, `merge` or `checkout`.
+
+Both lists name what was measured; they are not a proof that no other config key names a program. Only scan workspaces whose repositories you cloned yourself or otherwise trust; do not point `git-batch` at a folder of repositories from an untrusted source.
 
 ## Agent and automation use
 
