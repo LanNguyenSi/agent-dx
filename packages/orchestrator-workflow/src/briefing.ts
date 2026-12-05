@@ -521,6 +521,17 @@ const FOLD_SEPARATORS = /[\s_\p{Pd}]+/gu;
 const WRITTEN_BREAKS = / ?(?:(?:\\[nrt]|%0[ad]) ?)+/g;
 
 /**
+ * A written-out escape in detection order: `\u{...}`, `\uNNNN`, `\xNN`, a
+ * backslash and the letter it escapes, and a percent-encoded control.
+ * {@link WRITTEN_BREAKS} names only the spellings whose documented fold is a
+ * space; this is the wider set the label scans treat as a separator, so no
+ * spelling of one of them (`\x0a`, `\f`, `%0B`, ...) glues a label onto what
+ * goes before it. `\\` (a written-out backslash) is not one of them.
+ */
+const WRITTEN_ESCAPES =
+  /(?:\\u\{[0-9a-f]{1,6}\}|\\u[0-9a-f]{1,4}|\\x[0-9a-f]{1,2}|\\[a-z]|%[01][0-9a-f])/gi;
+
+/**
  * Folds text for detection, never for output: compatibility forms (fullwidth
  * and styled letters, the fullwidth colon) become their plain form, the text
  * is lower-cased, accents, invisible and control characters and the wrapper
@@ -546,6 +557,24 @@ function foldAsWritten(text: string): string {
       /[^\u0000-\u007f]/gu,
       (char) => HOMOGLYPHS.get(char) ?? (/\p{L}/u.test(char) ? WILDCARD : char),
     );
+}
+
+/**
+ * {@link foldText} where every written-out escape of {@link WRITTEN_ESCAPES}
+ * is one space as well, so a label behind one starts a word.
+ */
+function foldEscapes(text: string): string {
+  return foldAsWritten(text.replace(WRITTEN_ESCAPES, " "));
+}
+
+/**
+ * The readings one line is scanned with: the documented fold, the characters
+ * as written (so a written-out escape cannot eat the first letter of the
+ * label that follows it), and every written-out escape as a space (so no
+ * spelling of one glues a label onto what goes before it).
+ */
+function labelReadings(text: string): readonly string[] {
+  return [foldText(text), foldAsWritten(text), foldEscapes(text)];
 }
 
 /** A word that also matches with {@link WILDCARD} in place of a letter. */
@@ -732,20 +761,21 @@ export function normaliseLine(line: string): string {
 }
 
 function classifyLine(text: string, index: number): ConstraintLine {
-  const folded = foldText(text);
+  const readings = labelReadings(text);
+  const folded = readings[0];
   const narrowMention = mentionsNarrow(folded);
   const base = { index, text, content: "", mentionsNarrow: narrowMention };
   for (const { form, pattern } of STRICT_LABELS) {
     const label = pattern.exec(text);
     if (label === null) continue;
     const after = text.slice(label[0].length);
-    const rest = foldText(after);
     // A round line may name a round again ("of review round: 3"): only
     // another label makes it a second form.
+    const rest = labelReadings(after);
     const second = LABEL_SHAPES.find(
       (shape) =>
         !(form.id === "round" && shape.form.id === "round") &&
-        carriesLabel(shape, rest, narrowMention),
+        rest.some((reading) => carriesLabel(shape, reading, narrowMention)),
     );
     if (second !== undefined) {
       return { ...base, kind: "lookalike", form: second.form, first: form };
@@ -762,19 +792,25 @@ function classifyLine(text: string, index: number): ConstraintLine {
     // says narrow somewhere, else a round kind this check does not know.
     return { ...base, kind: narrowMention ? "lookalike" : "other-round", form };
   }
-  const head = folded.replace(LEADING_NOISE, "");
+  const heads = readings.map((reading) => reading.replace(LEADING_NOISE, ""));
   for (const shape of LABEL_SHAPES) {
     const lookalike = { ...base, kind: "lookalike" as const, form: shape.form };
     // `round` is also an ordinary word: without the word narrow in the
     // line, it reads as the label only at the start and only when no word
     // or number goes on after it ("round trips stay green" is prose).
     const isRound = shape.form.id === "round";
-    const start = shape.start.exec(head);
-    if (start !== null && withinWildcardBudget(start[0])) {
-      const prose = /^ ?[a-z0-9\u0001]/.test(head.slice(start[0].length));
-      if (!isRound || narrowMention || !prose) return lookalike;
+    for (const head of heads) {
+      const start = shape.start.exec(head);
+      if (start !== null && withinWildcardBudget(start[0])) {
+        const prose = /^ ?[a-z0-9\u0001]/.test(head.slice(start[0].length));
+        if (!isRound || narrowMention || !prose) return lookalike;
+      }
     }
-    if (carriesLabel(shape, folded, narrowMention)) return lookalike;
+    if (
+      readings.some((reading) => carriesLabel(shape, reading, narrowMention))
+    ) {
+      return lookalike;
+    }
   }
   return { ...base, kind: "plain" };
 }

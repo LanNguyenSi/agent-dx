@@ -96,7 +96,12 @@ and a passing check authorizes no spawn.
   (`time budget: 20 min; may leave out: ...`): one line holds one line form,
   and a second one goes on a line of its own. A line break or tab written out
   as text (`\n`, `\r`, `\t`, `%0A`, `%0D`) is read as a space, so a label
-  behind it counts. A round line may name a round again
+  behind it counts, and any other written-out escape separates as well:
+  `\xNN`, `\uNNNN`, `\u{...}`, a backslash and the letter it escapes (`\f`,
+  `\v`, `\e`, `\a`, `\b`), a percent-encoded control (`%0B`, `%0C`, `%1B`) and
+  a backslash directly before the label (`\round:`, `\time budget:`) all leave
+  the label a label, so no spelling of a control character hides one.
+  A round line may name a round again
   (`round: narrow; findings of review round: 3`); only another label makes it
   a second form.
   Start the line with the form, or word it so that it does not start like a
@@ -110,8 +115,11 @@ and a passing check authorizes no spawn.
   line gets the same kind of warning.
   The detection has limits: a letter of another script counts only as long as
   most of the label's letters (an inserted word included) are plain or
-  well-known homoglyphs, and a label
-  inside a sentence without a colon or `=` after it is not recognised.
+  well-known homoglyphs, a label
+  inside a sentence without a colon or `=` after it is not recognised, and a
+  written-out backslash (`\\`) is read as the character it escapes rather than
+  as a separator of its own (it hides no label: the characters as written are
+  read too).
 - **The leave-out line, in every briefing.** Every `may leave out:` line is
   scanned, whether the briefing is a narrow round or not. In a briefing that
   is not a narrow round, a `may leave out:` line with content is a finding. A
