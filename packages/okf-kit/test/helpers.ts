@@ -34,6 +34,8 @@ export function runCli(args: string[], cwd: string = PKG_ROOT): RunResult {
     const stdout = execFileSync("node", [CLI_PATH, ...args], {
       encoding: "utf8",
       cwd,
+      timeout: 30_000,
+      killSignal: "SIGKILL",
     });
     return { status: 0, stdout, stderr: "" };
   } catch (err) {

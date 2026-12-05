@@ -197,6 +197,92 @@ describe("links-resolve bounds", () => {
     });
   });
 
+  describe("a name that starts with two dots", () => {
+    // `..draft.md` is a file name, not a parent directory.
+    it("checks an existing file in the bundle and finds nothing", () => {
+      fs.writeFileSync(path.join(bundle, "..draft.md"), "# draft\n");
+      expect(run("[d](..draft.md)")).toEqual([]);
+      expect(run("[d](..draft.md)", null)).toEqual([]);
+    });
+
+    it("flags a missing one in the bundle as an error, not as a link that leaves it", () => {
+      for (const root of [repo, null]) {
+        const findings = run("[d](..gone.md)", root);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          severity: "error",
+          message: "Link target does not resolve: `..gone.md`",
+        });
+      }
+    });
+  });
+
+  describe("symlinked spellings of the bundle and the repository root", () => {
+    // git reports the repository root as a physical path; the bundle argument
+    // keeps whatever spelling the operator typed.
+    let alias: string;
+
+    beforeEach(() => {
+      alias = path.join(path.dirname(repo), "alias");
+      fs.symlinkSync(repo, alias);
+    });
+
+    const spellings: Array<[string, () => [string, string]]> = [
+      ["physical bundle, physical root", () => [bundle, repo]],
+      ["aliased bundle, physical root", () => [bundleVia(), repo]],
+      ["physical bundle, aliased root", () => [bundle, alias]],
+      ["aliased bundle, aliased root", () => [bundleVia(), alias]],
+    ];
+
+    function bundleVia(): string {
+      return path.join(alias, "docs", "okf");
+    }
+
+    function check(body: string, bundleArg: string, root: string) {
+      fs.writeFileSync(path.join(bundle, "doc.md"), `# doc\n\n${body}\n`);
+      return linksResolveRule.run(loadBundle(bundleArg, root));
+    }
+
+    for (const [label, spelling] of spellings) {
+      describe(label, () => {
+        it("accepts a link to an existing file in the bundle and in the repository", () => {
+          const [bundleArg, root] = spelling();
+          expect(
+            check("[a](a.md) [readme](../../README.md)", bundleArg, root),
+          ).toEqual([]);
+        });
+
+        it("flags a missing file in the repository as an error", () => {
+          const [bundleArg, root] = spelling();
+          const findings = check("[x](../../MISSING.md)", bundleArg, root);
+          expect(findings.map((f) => [f.severity, f.message])).toEqual([
+            ["error", "Link target does not resolve: `../../MISSING.md`"],
+          ]);
+        });
+
+        it("warns about a link that leaves the repository and does not look it up", () => {
+          const [bundleArg, root] = spelling();
+          const spy = vi.spyOn(fs, "existsSync");
+          const findings = check("[o](../../../outer.md)", bundleArg, root);
+          expect(findings.map((f) => f.severity)).toEqual(["warning"]);
+          expect(spy).not.toHaveBeenCalled();
+        });
+      });
+    }
+
+    it("treats a symlinked bundle argument without a repo root as the bundle bound", () => {
+      fs.writeFileSync(
+        path.join(bundle, "doc.md"),
+        "# doc\n\n[a](a.md) [x](nope.md) [r](../../README.md)\n",
+      );
+      const findings = linksResolveRule.run(loadBundle(bundleVia()));
+      expect(findings.map((f) => [f.severity, f.message])).toEqual([
+        ["error", "Link target does not resolve: `nope.md`"],
+        ["warning", "Link leaves the bundle, not checked: `../../README.md`"],
+      ]);
+    });
+  });
+
   it("echoes the link target raw in the finding and prints it escaped", () => {
     // `%1B` and `%0A` percent-decode to ESC and LF inside the target.
     const findings = run("[x](nope%1B%0Aforged.md)");

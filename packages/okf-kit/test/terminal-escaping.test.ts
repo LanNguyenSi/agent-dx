@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stdoutErrorOutcome } from "../src/cli.js";
 import { formatInitSummary } from "../src/init.js";
 import { renderDocsForJson, renderDocsForText } from "../src/docs-for.js";
 import { renderRepointText } from "../src/repoint.js";
@@ -9,6 +11,8 @@ import { renderJson, renderText } from "../src/report.js";
 import { renderRestampText } from "../src/restamp.js";
 import { CONTROL_CHARACTERS, visible } from "../src/terminal.js";
 import type { Finding } from "../src/types.js";
+import { createTmpGitRepo, docContent } from "./git-helpers.js";
+import type { TmpGitRepo } from "./git-helpers.js";
 import { runCli } from "./helpers.js";
 
 // Every character class the helper escapes, spelled with escapes so this
@@ -24,15 +28,15 @@ const ESCAPED_CHARACTERS: Array<[string, string]> = [
   ["\u007f", "\\x7f"],
   ["\u009b", "\\x9b"],
   ["\u0085", "\\x85"],
-  [" ", "\\u2028"],
-  [" ", "\\u2029"],
-  ["؜", "\\u061c"],
-  ["‎", "\\u200e"],
-  ["‏", "\\u200f"],
-  ["‪", "\\u202a"],
-  ["‮", "\\u202e"],
-  ["⁦", "\\u2066"],
-  ["⁩", "\\u2069"],
+  ["\u2028", "\\u2028"],
+  ["\u2029", "\\u2029"],
+  ["\u061c", "\\u061c"],
+  ["\u200e", "\\u200e"],
+  ["\u200f", "\\u200f"],
+  ["\u202a", "\\u202a"],
+  ["\u202e", "\\u202e"],
+  ["\u2066", "\\u2066"],
+  ["\u2069", "\\u2069"],
 ];
 
 // One value that carries every escaped character, and its printed form.
@@ -62,7 +66,7 @@ describe("visible", () => {
 
   it("keeps C0, DEL and C1 in the \\xNN notation and the rest in \\uNNNN", () => {
     expect(visible("\u001b\u007f\u0085\u009f")).toBe("\\x1b\\x7f\\x85\\x9f");
-    expect(visible(" ‮")).toBe("\\u2028\\u202e");
+    expect(visible("\u2028\u202e")).toBe("\\u2028\\u202e");
   });
 });
 
@@ -308,23 +312,105 @@ describe("the CLI", () => {
     },
   );
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "prints an unexpected error that names a hostile file as one escaped stderr line",
+  // A file the tool cannot read, named like a forged line: the failure is
+  // not a UsageError, so the message comes from the operating system and
+  // carries the name.
+  const canLockFiles = process.platform !== "win32" && process.getuid?.() !== 0;
+
+  describe.skipIf(!canLockFiles)(
+    "an unexpected error that names a hostile file",
     () => {
-      const name = "locked\u001b[2K\rOKF-KIT: forged\nname.md";
-      const file = path.join(scratch, name);
-      fs.writeFileSync(file, "# locked\n");
-      fs.chmodSync(file, 0o000);
-      const result = runCli(["check", scratch]);
+      let repo: TmpGitRepo;
+
+      beforeEach(() => {
+        repo = createTmpGitRepo();
+        repo.commitFile(
+          "docs/okf/ok.md",
+          docContent({ type: "note" }),
+          "2026-01-01T00:00:00Z",
+        );
+        const file = path.join(
+          repo.dir,
+          "docs",
+          "okf",
+          "locked\u001b[2K\rOKF-KIT: forged\nname.md",
+        );
+        fs.writeFileSync(file, "# locked\n");
+        fs.chmodSync(file, 0o000);
+      });
+
+      afterEach(() => {
+        repo.cleanup();
+      });
+
+      it.each([
+        ["check", []],
+        ["docs-for", ["src/a.ts"]],
+        ["repoint", ["--base", "HEAD"]],
+        ["restamp", []],
+      ])("%s prints it as one escaped stderr line", (command, extra) => {
+        const result = runCli([
+          command,
+          path.join(repo.dir, "docs", "okf"),
+          ...extra,
+          "--repo-root",
+          repo.dir,
+        ]);
+        expect(result.status).toBe(2);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toMatch(/^okf-kit: EACCES/);
+        expect(result.stderr).toContain(
+          "locked\\x1b[2K\\x0dOKF-KIT: forged\\x0aname.md",
+        );
+        expect(result.stderr.split("\n")).toHaveLength(2);
+        expectNoRawEscapedCharacter(result.stderr);
+      });
+    },
+  );
+
+  describe("init", () => {
+    it("prints the refusal for a target that is a file as one escaped line", () => {
+      const target = path.join(scratch, `file${hostile}`);
+      fs.writeFileSync(target, "x");
+      const result = runCli(["init", target]);
       expect(result.status).toBe(2);
-      expect(result.stderr).toMatch(/^okf-kit: EACCES/);
-      expect(result.stderr).toContain(
-        "locked\\x1b[2K\\x0dOKF-KIT: forged\\x0aname.md",
+      expect(result.stderr).toBe(
+        `okf-kit: Target path exists and is not a directory: ${path.join(scratch, `file${shown}`)}\n`,
+      );
+      expectNoRawEscapedCharacter(result.stderr);
+    });
+
+    it("prints the refusal for a non-empty target as one escaped line", () => {
+      const target = path.join(scratch, `dir${hostile}`);
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, "keep.txt"), "x");
+      const result = runCli(["init", target]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toMatch(
+        new RegExp(
+          `^okf-kit: Target directory is not empty: ${escapeForRegExp(path.join(scratch, `dir${shown}`))}\\. `,
+        ),
       );
       expect(result.stderr.split("\n")).toHaveLength(2);
       expectNoRawEscapedCharacter(result.stderr);
-    },
-  );
+    });
+
+    it.skipIf(!canLockFiles)(
+      "prints an unexpected error that names the target as one escaped line",
+      () => {
+        const readOnly = path.join(scratch, "readonly");
+        fs.mkdirSync(readOnly);
+        fs.chmodSync(readOnly, 0o555);
+        const result = runCli(["init", path.join(readOnly, `new${hostile}`)]);
+        fs.chmodSync(readOnly, 0o755);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toMatch(/^okf-kit: EACCES/);
+        expect(result.stderr).toContain(`new${shown}`);
+        expect(result.stderr.split("\n")).toHaveLength(2);
+        expectNoRawEscapedCharacter(result.stderr);
+      },
+    );
+  });
 
   it.skipIf(process.platform === "win32")(
     "prints a finding for a file with a hostile name as one escaped line",
@@ -344,4 +430,41 @@ describe("the CLI", () => {
       ).toBe(true);
     },
   );
+});
+
+function escapeForRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+describe("stdoutErrorOutcome", () => {
+  it("prints a hostile write error message as one escaped line", () => {
+    const err = Object.assign(new Error(`write ${HOSTILE}`), {
+      code: "ENOSPC",
+    });
+    const outcome = stdoutErrorOutcome(err, 0);
+    expect(outcome).toEqual({
+      code: 2,
+      message: `okf-kit: cannot write to stdout: write ${SHOWN}\n`,
+    });
+    expectNoRawEscapedCharacter(outcome.message as string);
+  });
+});
+
+describe("the test files that build hostile strings", () => {
+  // Raw bidi or separator code points in a source file are invisible to a
+  // reviewer (and read as hidden text by GitHub); every one is spelled as an
+  // escape. The line feed ending each line is the only control character a
+  // test file may hold.
+  it.each([
+    "terminal-escaping.test.ts",
+    "links-resolve.test.ts",
+    "git-cwd-mocked.test.ts",
+    "git-cwd-real.test.ts",
+  ])("%s holds no character the helper escapes", (name) => {
+    const text = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), name),
+      "utf8",
+    );
+    expect(text.replaceAll("\n", "")).not.toMatch(ESCAPED_SET);
+  });
 });

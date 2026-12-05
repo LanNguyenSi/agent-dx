@@ -58,11 +58,11 @@ function gitChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 function execGit(args: string[], cwd: string): string | null {
   try {
     // The scanned repository is untrusted input, so the child does not start
-    // there: on Windows, CreateProcess looks for `git` in the child's current
-    // directory before PATH, and a repository that ships its own `git.exe`
-    // (or `git.cmd`) would be run by every `check`. The child starts in the
-    // directory of the running node binary instead, where Windows already
-    // searches first, so no new search location is added. `-C` points git
+    // there: on Windows, Node (libuv) looks for `git.com` and `git.exe` in the
+    // child's current directory before PATH, and a repository that ships one
+    // would have it run by every `check`. The child starts in the directory
+    // of the running node binary instead, because only someone who can
+    // replace node itself can write there. `-C` points git
     // at the repository; relative pathspecs stay relative to it. A relative
     // `cwd` is resolved here, against this process's directory as before,
     // because the child no longer shares it.

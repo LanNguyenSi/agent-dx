@@ -25,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no repo root is known). A link to a file inside the repository is checked as
   before; a link that leaves it is reported as a warning (`Link leaves the
   repository, not checked`) and is no longer looked up on disk, so a link can
-  no longer probe paths outside the repository.
+  no longer probe paths outside the repository, unless a symlink inside the
+  repository leads out of it. The bundle directory and the repo root are
+  compared by their physical paths, so a symlinked spelling of either gives the
+  same result.
 
 ### Fixed
 

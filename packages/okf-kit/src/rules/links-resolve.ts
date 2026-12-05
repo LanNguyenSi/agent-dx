@@ -16,16 +16,20 @@ export const linksResolveRule: Rule = {
     // resolves anywhere else is the author's claim about a path the scan has
     // no business probing (a bundle can aim a link at `../../../../etc/...`
     // and read the answer off the finding), so it is not looked up.
-    const bounds = [ctx.bundleDir];
-    if (ctx.repoRoot !== undefined) bounds.push(ctx.repoRoot);
+    //
+    // Both roots are made physical once, because git reports the repository
+    // root as a physical path while the bundle argument keeps whatever
+    // spelling the operator typed (`/tmp` on macOS, a symlinked checkout):
+    // comparing the two spellings would call every in-repository link
+    // outside. Link targets themselves are never resolved on disk, so no
+    // filesystem access happens outside the bound.
+    const bundleDir = physicalDir(ctx.bundleDir);
+    const bounds = [bundleDir];
+    if (ctx.repoRoot !== undefined) bounds.push(physicalDir(ctx.repoRoot));
     const boundName = ctx.repoRoot !== undefined ? "repository" : "bundle";
     for (const doc of ctx.docs) {
       for (const link of extractMarkdownLinks(doc.body)) {
-        const resolved = resolveLinkPath(
-          ctx.bundleDir,
-          doc.relPath,
-          link.pathPart,
-        );
+        const resolved = resolveLinkPath(bundleDir, doc.relPath, link.pathPart);
         if (!bounds.some((bound) => isInside(bound, resolved))) {
           findings.push({
             ruleId: RULE_ID,
@@ -48,6 +52,19 @@ export const linksResolveRule: Rule = {
     return findings;
   },
 };
+
+/**
+ * `dir` with its symbolic links resolved, or `dir` as spelled (made absolute)
+ * when it cannot be resolved; a bundle or repository root that cannot be
+ * read has nothing to look up in anyway.
+ */
+function physicalDir(dir: string): string {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
 
 /**
  * Whether `target` lies inside `root`. Lexical, like `isWithinRepoRoot`

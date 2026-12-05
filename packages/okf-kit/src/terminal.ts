@@ -3,8 +3,9 @@
  * tree around it) chooses file names, front matter values, link targets and
  * citation text, and a raw escape sequence, carriage return or newline in one
  * of them could redraw or forge a line of the report. Every value interpolated
- * into a text report or a stderr line goes through `visible`. JSON output
- * does not need it: `JSON.stringify` already escapes every control character.
+ * into a text report or a stderr line goes through `visible`. JSON output is
+ * unchanged: it escapes only C0, so a consumer that prints JSON fields to a
+ * terminal escapes them itself.
  *
  * What is escaped: C0 (including TAB, LF and CR, because every printed value
  * occupies one line), DEL and C1 as `\xNN` (the notation `init` refusals have
