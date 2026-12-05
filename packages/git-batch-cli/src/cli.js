@@ -1205,7 +1205,9 @@ function safeBranch(repoPath) {
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
 // 4. git-batch does not recurse into submodules: their own config is not
-//    part of the listing.
+//    part of the listing. status still starts "git status" inside a
+//    submodule to see whether it is modified; that child gets the -c pairs
+//    of its parent.
 //
 // Not overridden (the docs list them as open, with the reason for each):
 // core.sshCommand, credential.helper, remote.<name>.uploadpack, filter and
@@ -1349,18 +1351,11 @@ function readHookListing(repoPath) {
   const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
   let listing;
   try {
-    listing = runGit(repoPath, HOOK_LISTING_ARGS, {
-      allowFailure: true,
-      strictStatus: true,
-      hookListing: true
-    });
+    // Without allowFailure: any exit other than 0 and a git stopped by a
+    // signal both throw, and neither reads as "no hooks".
+    listing = runGit(repoPath, HOOK_LISTING_ARGS, { hookListing: true });
   } catch (error) {
     throw refuse(`cannot list the hooks its config defines (${error.message})`);
-  }
-  if (listing.code !== 0) {
-    throw refuse(
-      `cannot list the hooks its config defines (git exit ${listing.code}: ${String(listing.stderr).trim()})`
-    );
   }
   return parseHookListing(listing.stdout, refuse);
 }
@@ -1427,9 +1422,6 @@ function runGit(repoPath, args, extraOptions = {}) {
       stderr: ""
     };
   } catch (error) {
-    if (extraOptions.strictStatus && typeof error.status !== "number") {
-      throw error;
-    }
     if (extraOptions.allowFailure) {
       return {
         code: typeof error.status === "number" ? error.status : 1,

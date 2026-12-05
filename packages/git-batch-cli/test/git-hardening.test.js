@@ -1629,6 +1629,33 @@ hookTest("a hook in a submodule's own config does not run during sync, which lea
   assert.equal(git(fixture.subPath, ["rev-parse", "HEAD"]).trim(), subHead);
 });
 
+test("core.fsmonitor in a submodule's own config does not run when the superproject is read", async () => {
+  // status asks git whether each submodule is modified, and git answers by
+  // running "git status" inside the submodule, under the submodule's config.
+  // That child gets the -c pairs of its parent.
+  const arm = (fixture) => {
+    const hook = path.join(fixture.scripts, "sub-fsmonitor.sh");
+    writeMarkerScript(hook, fixture.markerDir, "sub-fsmonitor", "exit 1");
+    git(fixture.subPath, ["config", "core.fsmonitor", hook]);
+  };
+  const control = submoduleFixture("git-batch-subfsmonitor-control-");
+  arm(control);
+  git(control.repo.repoPath, ["status", "--short", "--branch"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["sub-fsmonitor"],
+    "control: plain status runs the submodule's fsmonitor"
+  );
+
+  const fixture = submoduleFixture("git-batch-subfsmonitor-");
+  arm(fixture);
+  for (const command of ["status", "dirty", "branches"]) {
+    const result = await run([command, fixture.root, "--json"]);
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.deepEqual(markers(fixture.markerDir), [], command);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Programs behind automatic maintenance and behind merge options.
 

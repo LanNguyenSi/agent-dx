@@ -215,6 +215,8 @@ The listing needs `git config --show-scope`. A git that does not know the option
 
 `git-batch` does not recurse into submodules. A submodule has its own config, which the listing of the scanned repository does not cover, and plain git runs inside it during a recursing `fetch` (also by default, when a fetched commit moves the submodule pointer) and a recursing `checkout`. With the two overrides above, `fetch`, `status --fetch` and `sync` do not fetch submodules and `sync` does not update their checkouts, whatever `fetch.recurseSubmodules`, `submodule.recurse` or `submodule.<name>.fetchRecurseSubmodules` say. After a `sync` that moved a submodule pointer, run `git submodule update` yourself.
 
+Git still starts a process inside a submodule to tell whether the submodule is modified: measured for `git status` of the scanned repository, which runs `git status` inside the submodule, under the submodule's config. That process gets the fixed overrides of its parent (measured for `core.fsmonitor` in the submodule's config, which plain git runs and `git-batch` does not). The hooks a submodule's config defines are not in the listing; a plain `git status` of the scanned repository was measured not to run them (`post-checkout` and `reference-transaction`).
+
 ### Consequences
 
 - Hooks do not run during `sync` and `fetch`, neither from the repository's hooks directory nor from config, and neither do hooks you configured globally. If you rely on a `post-checkout` or `post-merge` hook (or a hook manager that installs one) to keep a repository usable after an update, run it yourself after `git-batch sync`.
