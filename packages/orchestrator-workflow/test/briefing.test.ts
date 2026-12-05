@@ -1212,6 +1212,23 @@ describe(
       },
     );
 
+    it("exits 1 when a written-out escape hides a second label behind a round line", () => {
+      const entry = "round: narrow \\x0atime budget: 20 min";
+      const input = stringifyYaml(
+        briefing("implementer", { constraints: [entry] }),
+      );
+      const text = run(["-"], { input });
+      expect(text.status).toBe(1);
+      expect(text.stdout).toContain(
+        'starts with the "round" label and carries the "time budget" label later on',
+      );
+      const json = run(["-", "--format", "json"], { input });
+      expect(json.status).toBe(1);
+      expect(JSON.parse(json.stdout).diagnostics).toMatchObject([
+        { path: "constraints[0]" },
+      ]);
+    });
+
     it("escapes invisible and reordering characters of a constraint line in the finding", () => {
       const entry = "round\u202e = narrow\u200b F1\u2066";
       const result = run(["-"], {
@@ -2268,6 +2285,205 @@ describe("validateBriefing: one line form per line", () => {
     expect(result.diagnostics).toEqual([]);
     expect(result.warnings).toEqual([]);
     expect(result.valid).toBe(true);
+  });
+});
+
+/**
+ * A written-out escape is a separator for the label scans, whatever its
+ * spelling: the fold that turns `\n`, `\r`, `\t`, `%0A` and `%0D` into a
+ * space documents itself, and every other one (`\x0a`, `\u000a`, `\u{a}`,
+ * `\f`, `\v`, `\e`, `\a`, `\b`, `\0`, `%0B`, `%0C`, `%1B`) is read on the
+ * characters as written and as a separator, so no spelling carries a label
+ * past the duty check.
+ */
+describe("validateBriefing: a written-out escape before a label", () => {
+  const sampleOf = (label: string): FormSample => {
+    const form = FORM_SAMPLES.find((entry) => entry.label === label);
+    if (form === undefined) throw new Error(`no sample for ${label}`);
+    return form;
+  };
+
+  const hiddenLabelFinding = (
+    first: string,
+    second: string,
+    index: number,
+  ) => ({
+    path: `constraints[${index}]`,
+    expected: `one line form per line: the "${second}" label starts a line of its own`,
+    got: expect.stringMatching(
+      new RegExp(
+        `^".*" starts with the "${first}" label and carries the "${second}" label later on$`,
+        "s",
+      ),
+    ),
+  });
+
+  it.each([
+    ["the round label", "\\round: narrow F1", "round"],
+    ["the time budget label", "\\time budget: 20 min", "time budget"],
+    ["the replay scope label", "\\replay scope: none", "replay scope"],
+    [
+      "the mandatory probes label",
+      "\\mandatory probes: one per fixed finding",
+      "mandatory probes",
+    ],
+    ["the leave-out label", "\\may leave out: hygiene", "may leave out"],
+  ])(
+    "%s written out with a backslash is a look-alike",
+    (_name, entry, label) => {
+      const form = sampleOf(label);
+      const lines = normaliseConstraints([entry]);
+      expect(lines.map((line) => [line.kind, line.form?.id])).toEqual([
+        ["lookalike", form.id],
+      ]);
+      const result = check(briefing("implementer", { constraints: [entry] }));
+      expect(result.diagnostics).toEqual([lookalikeFinding(form, 0)]);
+      expect(result.warnings).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "\\time budget after a round line",
+      "round: narrow \\time budget: 20 min",
+      "round",
+      "time budget",
+    ],
+    [
+      "\\replay scope after a round line",
+      "round: narrow \\replay scope: none",
+      "round",
+      "replay scope",
+    ],
+    [
+      "\\may leave out after a round line",
+      "round: narrow \\may leave out: hygiene",
+      "round",
+      "may leave out",
+    ],
+    [
+      "\\mandatory probes after a time budget line",
+      "time budget: 20 min \\mandatory probes: one per finding",
+      "time budget",
+      "mandatory probes",
+    ],
+    [
+      "\\may leave out after a time budget line",
+      "time budget: 20 min \\may leave out: hygiene",
+      "time budget",
+      "may leave out",
+    ],
+  ])(
+    "%s: the second label is read on the characters as written",
+    (_name, entry, first, second) => {
+      const lines = normaliseConstraints([entry]);
+      expect(
+        lines.map((line) => [line.kind, line.form?.label, line.first?.label]),
+      ).toEqual([["lookalike", second, first]]);
+      expect(
+        check(briefing("implementer", { constraints: [entry] })).diagnostics,
+      ).toEqual([hiddenLabelFinding(first, second, 0)]);
+    },
+  );
+
+  it.each([
+    ["\\x0a", "a hex escape of the line feed"],
+    ["\\u000a", "a Unicode escape of the line feed"],
+    ["\\u{a}", "a braced Unicode escape of the line feed"],
+    ["\\f", "a written-out form feed"],
+    ["\\v", "a written-out vertical tab"],
+    ["\\e", "a written-out escape"],
+    ["\\a", "a written-out bell"],
+    ["\\b", "a written-out backspace"],
+    ["\\0", "a written-out NUL"],
+    ["%0B", "a percent-encoded vertical tab"],
+    ["%0C", "a percent-encoded form feed"],
+    ["%1B", "a percent-encoded escape"],
+    ["\\n", "a written-out line feed"],
+    ["%0A", "a percent-encoded line feed"],
+  ])("%s between two labels: %s is a finding", (glue, _name) => {
+    const entry = `round: narrow ${glue}time budget: 20 min`;
+    const lines = normaliseConstraints([entry]);
+    expect(
+      lines.map((line) => [line.kind, line.form?.id, line.first?.id]),
+    ).toEqual([["lookalike", "time-budget", "round"]]);
+    const plain = check(briefing("implementer", { constraints: [entry] }));
+    expect(plain.diagnostics).toEqual([
+      hiddenLabelFinding("round", "time budget", 0),
+    ]);
+    const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, entry]));
+    expect(narrow.narrow).toBe(true);
+    expect(narrow.diagnostics).toEqual([
+      hiddenLabelFinding("round", "time budget", NARROW_CONSTRAINTS.length),
+    ]);
+  });
+
+  it.each([
+    [
+      "a Windows path after the round value",
+      "round: narrow see C:\\temp\\file",
+    ],
+    ["a written-out escape with no label after it", "round: narrow \\x0a done"],
+  ])("%s stays a round line", (_name, entry) => {
+    const lines = normaliseConstraints([entry]);
+    expect(lines.map((line) => [line.kind, line.form?.id])).toEqual([
+      ["form", "round"],
+    ]);
+    const result = check(
+      narrowBriefing(
+        NARROW_CONSTRAINTS.map((line, i) => (i === 0 ? entry : line)),
+      ),
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect(result.narrow).toBe(true);
+  });
+
+  it.each([
+    ["the escape inside a word sequence", "the \\round value stays as it is"],
+    [
+      "two written-out escapes in prose",
+      "use \\round and \\time as literal markers",
+    ],
+    [
+      "the ordinary word round written out at the start of a line",
+      "\\round trips stay green",
+    ],
+  ])("%s stays a plain constraint", (_name, entry) => {
+    const lines = normaliseConstraints([entry]);
+    expect(lines.map((line) => line.kind)).toEqual(["plain"]);
+    const result = check(briefing("implementer", { constraints: [entry] }));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("reports one hidden second label of a full briefing, and leaves the docs example untouched", () => {
+    const hidden = "time budget: 20 min \\u000amay leave out: class_closure";
+    const result = check(narrowBriefing([...NARROW_CONSTRAINTS, hidden]));
+    expect(result.narrow).toBe(true);
+    expect(result.diagnostics).toEqual([
+      hiddenLabelFinding("time budget", "may leave out", 5),
+    ]);
+    expect(result.valid).toBe(false);
+
+    const doc = readFileSync(
+      join(PACKAGE_DIR, "docs/validate-briefing.md"),
+      "utf8",
+    );
+    const block = doc.match(/```yaml\n( *constraints:[\s\S]*?)```/);
+    expect(block, "example constraints block missing").toBeTruthy();
+    const text = (block as RegExpMatchArray)[1];
+    const indent = /^ */.exec(text)?.[0].length ?? 0;
+    const dedented = text
+      .split("\n")
+      .map((line) => line.slice(indent))
+      .join("\n");
+    const constraints = (parseYaml(dedented) as { constraints: string[] })
+      .constraints;
+    const example = check(narrowBriefing(constraints));
+    expect(example.diagnostics).toEqual([]);
+    expect(example.warnings).toEqual([]);
+    expect(example.narrow).toBe(true);
   });
 });
 

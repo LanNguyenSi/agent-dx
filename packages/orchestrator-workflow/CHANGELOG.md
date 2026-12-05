@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `validate-briefing` no longer lets a written-out escape hide a narrow-round
+  label. The line-form labels are tested on the characters as written as well
+  as on the documented fold, and `\xNN`, `\uNNNN`, `\u{...}`, a backslash and
+  the letter it escapes (`\f`, `\v`, `\e`, `\a`, `\b`) and a percent-encoded
+  control (`%0B`, `%0C`, `%1B`) separate a label from what goes before them.
+  So `\round: narrow`, `\time budget: 20 min` and
+  `round: narrow \x0atime budget: 20 min` are look-alike findings, and no
+  spelling of a control character hides a second label on a line form; a
+  Windows path or an escape with no label after it stays ordinary content.
+  `docs/validate-briefing.md` names the wider set and its limits.
+
 ## [0.56.0] - 2026-12-04
 
 ### Added
