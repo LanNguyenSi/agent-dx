@@ -15,6 +15,7 @@ const DEFAULT_PROTECTED_BRANCHES = [
 const DEFAULT_FETCH_CONCURRENCY = 8;
 
 async function main(argv = process.argv.slice(2), io = defaultIo()) {
+  hookListingCache.clear();
   const parsed = parseArgs(argv);
 
   if (parsed.help) {
@@ -323,7 +324,7 @@ function helpText() {
     "  --dry-run                 Print planned git actions without executing them",
     "  --json                    Emit JSON instead of text",
     "  --fetch                   (status) Run git fetch --quiet per repo first",
-    "  --concurrency <n>         Repositories processed in parallel by sync, fetch and",
+    "  --concurrency <n>         Repositories fetched in parallel by sync, fetch and",
     "                            status --fetch (default 8)",
     "  --help                    Show this help",
     "",
@@ -490,7 +491,9 @@ async function fetchReposQuiet(repos, options, context = createRunContext()) {
       entry = { owner: repo.name, promise: Promise.resolve(fetchRepo(repo.path, options)) };
       context.shared.set(key, entry);
     }
-    const fetched = await entry.promise;
+    // A repository git-batch refuses to run git in rejects here; the status
+    // collection below reports it as that repository's error.
+    const fetched = await entry.promise.catch(() => false);
     fetchFailures.set(repo.path, !fetched);
   });
 
@@ -746,18 +749,46 @@ function runDirty(repos, options) {
     .filter((entry) => entry.outcome === "error" || !entry.clean);
 }
 
+// sync runs in two phases, and their order is part of the hardening
+// (docs/commands.md, "Repositories git-batch scans"):
+//
+// 1. Fetch phase, in the parallel pool: the status, the fetches and the target
+//    detection of every repository. None of these calls writes a worktree
+//    file.
+// 2. Merge phase, started only when every fetch of the run has ended, its
+//    child processes included (a fetch over several remotes starts one git
+//    process per remote, and each of them reads the config again): checkout
+//    and merge, one repository at a time, each call with a hook listing of
+//    its own.
+//
+// A repository's config can read a file inside a sibling's worktree
+// (include.path, or a config that is a symbolic link). With the phases apart,
+// no merge or checkout of git-batch writes such a file while a hook-capable
+// git call of another repository, or one of its children, is running.
 async function runSync(repos, options) {
   const context = createRunContext();
-  return runParallelLimit(repos, normalizeFetchConcurrency(options.fetchConcurrency), async (repo) => {
-    try {
-      return await syncRepository(repo, options, context);
-    } catch (error) {
-      return repoError(repo, error);
+  const fetched = await runParallelLimit(
+    repos,
+    normalizeFetchConcurrency(options.fetchConcurrency),
+    async (repo) => {
+      try {
+        return await fetchForSync(repo, options, context);
+      } catch (error) {
+        return { result: repoError(repo, error) };
+      }
     }
-  });
+  );
+
+  const results = [];
+  for (const [index, pending] of fetched.entries()) {
+    results.push(await mergeForSync(repos[index], pending, options));
+  }
+  return results;
 }
 
-async function syncRepository(repo, options, context = createRunContext()) {
+// Fetch phase of one repository. Returns its result so far and, when a
+// checkout and merge are still due, the target branch for the merge phase.
+async function fetchForSync(repo, options, context) {
   const status = collectRepoStatus(repo.path);
   const result = {
     repo: repo.name,
@@ -774,7 +805,7 @@ async function syncRepository(repo, options, context = createRunContext()) {
   if (!status.clean && !options.includeDirty) {
     result.outcome = "skipped_dirty";
     result.reason = "worktree_dirty";
-    return result;
+    return { result };
   }
 
   await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
@@ -788,7 +819,7 @@ async function syncRepository(repo, options, context = createRunContext()) {
   if (!targetBranch) {
     result.outcome = "skipped_no_protected_branch";
     result.reason = "no_remote_protected_branch_detected";
-    return result;
+    return { result };
   }
 
   // `fetch --all` only refreshes origin/<target> when origin is not skipped
@@ -804,22 +835,37 @@ async function syncRepository(repo, options, context = createRunContext()) {
     );
   }
 
-  await ensureCheckedOut(repo.path, status.branch, targetBranch, options, result);
-  // The fetch above already updated origin/<target>; merging the local
-  // remote-tracking ref avoids a second network roundtrip that
-  // `git pull` would make. The fully qualified ref cannot be shadowed by a
-  // local branch or tag named origin/<target>.
-  await executeGitCommand(
-    repo.path,
-    ["merge", "--ff-only", `refs/remotes/origin/${targetBranch}`],
-    options,
-    result
-  );
+  return { result, mergeTarget: targetBranch };
+}
 
-  if (!options.dryRun) {
-    result.currentBranch = targetBranch;
+// Merge phase of one repository: nothing to do for one the fetch phase
+// already settled (skipped or failed).
+async function mergeForSync(repo, pending, options) {
+  const { result, mergeTarget } = pending;
+  if (!mergeTarget) {
+    return result;
   }
-  return result;
+
+  try {
+    await ensureCheckedOut(repo.path, result.currentBranch, mergeTarget, options, result);
+    // The fetch phase already updated origin/<target>; merging the local
+    // remote-tracking ref avoids a second network roundtrip that
+    // `git pull` would make. The fully qualified ref cannot be shadowed by a
+    // local branch or tag named origin/<target>.
+    await executeGitCommand(
+      repo.path,
+      ["merge", "--ff-only", `refs/remotes/origin/${mergeTarget}`],
+      options,
+      result
+    );
+
+    if (!options.dryRun) {
+      result.currentBranch = mergeTarget;
+    }
+    return result;
+  } catch (error) {
+    return repoError(repo, error);
+  }
 }
 
 function collectRepoStatus(repoPath) {
@@ -1175,11 +1221,296 @@ function safeBranch(repoPath) {
   }
 }
 
-function runGit(repoPath, args, extraOptions = {}) {
+// git-batch runs git inside directories it did not create, and a repository's
+// own config can name a program git then starts. The decision procedure for
+// every git process (docs/commands.md, "Repositories git-batch scans", has the
+// measured list and what stays open):
+//
+// 1. Fixed overrides. Keys with one name are overridden on the command line,
+//    which git reads after every config file (GIT_HARDENING_CONFIG below), or
+//    through the environment and an option after the subcommand where a -c
+//    pair does not hold:
+//      core.gitProxy   git keeps the first value it reads, so
+//                      GIT_PROXY_COMMAND="" is set instead (unless the
+//                      operator's own environment sets it)
+//      gpg.program     started when a merge verifies commit signatures;
+//                      branch.<name>.mergeOptions is parsed after the config,
+//                      so the merge gets --no-verify-signatures as an option.
+//                      Also started when the merged ref points at a signed
+//                      tag object, which that option does not cover: the
+//                      merge is given the commit the ref peels to
+//                      (GIT_HARDENING_REWRITES)
+// 2. Hooks defined in config (hook.<name>.*) have free names and ignore
+//    core.hooksPath. No single switch turns them off in the git this was
+//    measured with, so they are listed and each is switched off by name
+//    (readHookListing). The listing is read as bytes and the repository is
+//    refused, with no further git process, when it cannot be read, when a
+//    name is not valid UTF-8 or holds "=" or a line break (it could not be
+//    passed back to git unchanged), or when the repository's own config has
+//    an includeIf "onbranch:" key (its hooks would change with the branch).
+// 3. The listing is taken again right before every call that is not
+//    read-only (fetch, checkout, merge), and never reused across such a
+//    call: read-only calls share one listing until the next such call.
+//    A listing holds for the config as it is read at that moment. Between
+//    the listing and the end of the git process it was taken for (a fetch
+//    over several remotes starts one process per remote, each reading the
+//    config again) the config can still change. git-batch itself does not
+//    change it then: sync merges and checks out only after every fetch of
+//    the run has ended, one repository at a time (runSync). Another process
+//    can; the docs list that as open.
+// 4. git-batch does not recurse into submodules: their own config is not
+//    part of the listing. status still starts "git status" inside a
+//    submodule to see whether it is modified; that child gets the -c pairs
+//    of its parent.
+//
+// Not overridden (the docs list them as open, with the reason for each):
+// core.sshCommand, credential.helper, remote.<name>.uploadpack, filter and
+// merge drivers named in gitattributes, remote helpers reached through an
+// alias, and include.path.
+const GIT_HARDENING_CONFIG = [
+  // a bare repository found by walking up from a folder that only looks like
+  // a repository
+  ["safe.bareRepository", "explicit"],
+  // a program run on every status
+  ["core.fsmonitor", "false"],
+  // the hooks directory (post-checkout, post-merge, reference-transaction)
+  ["core.hooksPath", os.devNull],
+  // the ext:: transport, which runs a command as a remote
+  ["protocol.ext.allow", "never"],
+  // a program run on fetch when alternates exist
+  ["core.alternateRefsCommand", ""],
+  // a program git asks for a password (empty: none)
+  ["core.askPass", ""],
+  // fetch and checkout would otherwise run git inside submodules, under the
+  // submodule's own config
+  ["fetch.recurseSubmodules", "false"],
+  ["submodule.recurse", "false"],
+  // fetch and merge would otherwise start "git maintenance run --auto",
+  // which can run gc.recentObjectsHook
+  ["maintenance.auto", "false"]
+];
+
+// Options placed right after the subcommand: git parses the real command
+// line after branch.<name>.mergeOptions, so these win over both.
+const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures"]]]);
+
+// Rewrites of the arguments after the subcommand. merge: every revision is
+// passed as "<rev>^{commit}". A remote-tracking ref can point at an annotated
+// tag object; git would read that tag for the merge message and start
+// gpg.program on its signature. The commit it peels to has no tag to read,
+// and a fast-forward ends on the same commit either way. Actions and dry-run
+// output keep showing the ref as the caller named it.
+const GIT_HARDENING_REWRITES = new Map([
+  ["merge", (rest) => rest.map((arg) => (arg.startsWith("-") ? arg : `${arg}^{commit}`))]
+]);
+
+// Subcommands that may fetch objects: fetch itself, and merge and checkout,
+// which lazy-fetch a missing blob in a partial clone. They keep lazy fetching
+// and the transport allow-list; every other command gets neither.
+const FETCHING_SUBCOMMANDS = new Set(["fetch", "merge", "checkout"]);
+
+// Subcommands, in the forms git-batch uses, that update no ref, no index and
+// no worktree file: git runs no hook for them and they change neither HEAD
+// nor the config. Any subcommand not named here counts as able to do both.
+const READ_ONLY_SUBCOMMANDS = new Set([
+  "check-ref-format",
+  "config",
+  "rev-list",
+  "rev-parse",
+  "show-ref",
+  "status",
+  "symbolic-ref"
+]);
+
+// The one place that decides the fixed overrides: both runners call it, so a
+// call site cannot start git without it. Returns the -c arguments to put
+// before the subcommand and the environment additions (they win over the
+// caller's env). hookNames are the config-defined hooks of the repository,
+// each switched off with hook.<name>.enabled=false. An empty name gives
+// hook..enabled=false: git 2.54.0 reads that as the hook a section without a
+// name defines; git 2.56.1 defines no hook from a [hook] section without a
+// name, still one from [hook ""], and takes the override without an error in
+// both cases (measured on those two versions).
+function gitHardening({ fetching = false, hookNames = [] } = {}) {
+  const configArgs = [];
+  for (const [key, value] of GIT_HARDENING_CONFIG) {
+    configArgs.push("-c", `${key}=${value}`);
+  }
+  for (const name of hookNames) {
+    configArgs.push("-c", `hook.${name}.enabled=false`);
+  }
+  const env = {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_PROXY_COMMAND: ""
+  };
+  if (!fetching) {
+    // No transport may start and no promisor remote may be asked for objects.
+    env.GIT_NO_LAZY_FETCH = "1";
+    env.GIT_ALLOW_PROTOCOL = "";
+  }
+  return { configArgs, env };
+}
+
+// Every config key git sees for the repository, with the scope of the file it
+// comes from: "<scope> NUL <key> NUL" per entry, keys only.
+const HOOK_LISTING_ARGS = ["config", "--list", "-z", "--name-only", "--show-scope"];
+
+// Scopes a scanned repository cannot write: the operator's own files and
+// command line.
+const OPERATOR_CONFIG_SCOPES = new Set(["system", "global", "command"]);
+
+const NUL_BYTE = 0;
+const DOT_BYTE = 0x2e;
+
+// Names of the hooks the repository's config defines right now, read from
+// the bytes of the listing. A hook key is any key of the section "hook": git
+// takes the text between the first and the last dot as the hook name, dots
+// included and cased as written, and a key without that part (hook.event)
+// stands for the empty name. Measured: git 2.54.0 runs a hook defined that
+// way, git 2.56.1 lists the key and defines no hook from it; the empty name
+// is switched off on both. Throws a refusal, see point 2 above.
+function parseHookListing(raw, refuse) {
+  const names = new Set();
+  let offset = 0;
+  const field = () => {
+    const end = raw.indexOf(NUL_BYTE, offset);
+    if (end === -1) {
+      throw refuse("its config listing cannot be read");
+    }
+    const bytes = raw.subarray(offset, end);
+    offset = end + 1;
+    return bytes;
+  };
+  while (offset < raw.length) {
+    const scope = field().toString("latin1");
+    // A scope is one lowercase word. Anything else means the fields are not
+    // where this parser expects them, and a hook key could hide in between.
+    if (!/^[a-z]+$/.test(scope)) {
+      throw refuse("its config listing cannot be read");
+    }
+    const key = field();
+    // latin1 maps every byte to one character: safe for the ASCII tests here
+    const section = key.toString("latin1").toLowerCase();
+    if (section.startsWith("hook.")) {
+      const rest = key.subarray("hook.".length);
+      const lastDot = rest.lastIndexOf(DOT_BYTE);
+      const nameBytes = lastDot === -1 ? rest.subarray(0, 0) : rest.subarray(0, lastDot);
+      const name = nameBytes.toString("utf8");
+      // Strict: a name that does not come back as the same bytes (invalid
+      // UTF-8 is replaced while decoding) would switch off some other name.
+      if (!Buffer.from(name, "utf8").equals(nameBytes)) {
+        throw refuse("its config defines a hook whose name is not valid UTF-8");
+      }
+      if (name.includes("=") || name.includes("\n")) {
+        throw refuse("its config defines a hook whose name cannot be passed to git safely");
+      }
+      names.add(name);
+    } else if (section.startsWith("includeif.onbranch:") && !OPERATOR_CONFIG_SCOPES.has(scope)) {
+      throw refuse(
+        "its config has an includeIf onbranch include, so the hooks it defines depend on the checked-out branch"
+      );
+    }
+  }
+  return [...names].sort();
+}
+
+const LISTING_FAILURE_MAX = 200;
+
+// Why the listing call failed, for the refusal message: what git wrote to
+// stderr, else how the process ended. Never its stdout: that is the listing,
+// the key names of every config file git read, the operator's own included.
+// At most LISTING_FAILURE_MAX characters of it.
+function listingFailure(error) {
+  // runGit attaches what execFileSync threw
+  const { cause } = error;
+  if (cause.code === "ENOBUFS") {
+    // more output than the runner buffers
+    return "the config listing is larger than git-batch reads";
+  }
+  const stderr = cause.stderr ? String(cause.stderr).trim() : "";
+  const ending = [
+    cause.code,
+    typeof cause.status === "number" ? `exit ${cause.status}` : null,
+    cause.signal
+  ].filter(Boolean);
+  const text = stderr || `git config: ${ending.join(", ")}`;
+  return text.length > LISTING_FAILURE_MAX ? `${text.slice(0, LISTING_FAILURE_MAX)}...` : text;
+}
+
+function readHookListing(repoPath) {
+  const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
+  let listing;
   try {
-    const stdout = execFileSync("git", args, {
+    // Without allowFailure: any exit other than 0 and a git stopped by a
+    // signal both throw, and neither reads as "no hooks".
+    listing = runGit(repoPath, HOOK_LISTING_ARGS, { hookListing: true });
+  } catch (error) {
+    throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
+  }
+  return parseHookListing(listing.stdout, refuse);
+}
+
+// Listings shared by read-only calls: repository path to hook names. Dropped
+// when main() starts and when a call that is not read-only has ended.
+const hookListingCache = new Map();
+
+function hookNamesForCall(repoPath, subcommand) {
+  if (!READ_ONLY_SUBCOMMANDS.has(subcommand)) {
+    // This call may run a hook, move HEAD or change the config: it gets a
+    // listing of its own, taken now and not stored.
+    return readHookListing(repoPath);
+  }
+  if (!hookListingCache.has(repoPath)) {
+    hookListingCache.set(repoPath, readHookListing(repoPath));
+  }
+  return hookListingCache.get(repoPath);
+}
+
+// A git process has ended. After one that is not read-only, the stored
+// listing may describe the state before it: the next read-only call lists
+// again.
+function afterGitCall(repoPath, args) {
+  if (!READ_ONLY_SUBCOMMANDS.has(args[0])) {
+    hookListingCache.delete(repoPath);
+  }
+}
+
+function hardenedGit(repoPath, args, extraOptions) {
+  const [subcommand, ...rest] = args;
+  // The listing call itself defines nothing to switch off by name.
+  const hookNames = extraOptions.hookListing ? [] : hookNamesForCall(repoPath, subcommand);
+  const { configArgs, env } = gitHardening({
+    fetching: FETCHING_SUBCOMMANDS.has(subcommand),
+    hookNames
+  });
+  const inherited = { ...process.env, ...extraOptions.env };
+  if (inherited.GIT_PROXY_COMMAND !== undefined) {
+    // The operator's own proxy setting: git then ignores core.gitProxy.
+    delete env.GIT_PROXY_COMMAND;
+  }
+  const rewrite = GIT_HARDENING_REWRITES.get(subcommand);
+  return {
+    args: [
+      ...configArgs,
+      subcommand,
+      ...(GIT_HARDENING_OPTIONS.get(subcommand) || []),
+      ...(rewrite ? rewrite(rest) : rest)
+    ],
+    env: { ...inherited, ...env }
+  };
+}
+
+function runGit(repoPath, args, extraOptions = {}) {
+  // Outside the try: a refusal must reach the caller even with allowFailure.
+  const hardened = hardenedGit(repoPath, args, extraOptions);
+  try {
+    const stdout = execFileSync("git", hardened.args, {
       cwd: repoPath,
-      encoding: "utf8",
+      env: hardened.env,
+      // the hook listing is parsed as bytes
+      encoding: extraOptions.hookListing ? "buffer" : "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -1199,15 +1530,25 @@ function runGit(repoPath, args, extraOptions = {}) {
 
     const stderr = error.stderr ? String(error.stderr).trim() : "";
     const stdout = error.stdout ? String(error.stdout).trim() : "";
-    throw new Error(stderr || stdout || `git ${args.join(" ")} failed`);
+    throw new Error(stderr || stdout || `git ${args.join(" ")} failed`, { cause: error });
+  } finally {
+    afterGitCall(repoPath, args);
   }
 }
 
 function runGitAsync(repoPath, args, extraOptions = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, {
+    let hardened;
+    try {
+      hardened = hardenedGit(repoPath, args, extraOptions);
+    } catch (error) {
+      // A refusal rejects even with allowFailure: nothing was started.
+      reject(error);
+      return;
+    }
+    const child = spawn("git", hardened.args, {
       cwd: repoPath,
-      env: extraOptions.env ? { ...process.env, ...extraOptions.env } : process.env,
+      env: hardened.env,
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";
@@ -1231,6 +1572,7 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     });
 
     child.on("close", (code) => {
+      afterGitCall(repoPath, args);
       const exitCode = typeof code === "number" ? code : 1;
       if (exitCode === 0 || extraOptions.allowFailure) {
         resolve({ code: exitCode, stdout, stderr });
@@ -1485,6 +1827,7 @@ module.exports = {
   determineExitCode,
   discoverRepositories,
   formatTextValue,
+  gitHardening,
   helpText,
   main,
   parseArgs,
@@ -1492,6 +1835,8 @@ module.exports = {
   resolveCliPath,
   runDirty,
   runFetch,
+  runGit,
+  runGitAsync,
   runList,
   runStatus,
   runSync,

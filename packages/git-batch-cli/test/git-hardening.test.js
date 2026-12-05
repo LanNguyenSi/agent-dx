@@ -1,0 +1,2357 @@
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const { execFile, execFileSync, spawn } = require("node:child_process");
+// `test` and `vi` are provided as Vitest globals (see vitest.config.mjs).
+
+// The hostile cases start git-batch as a child process several times each.
+vi.setConfig({ testTimeout: 120000 });
+
+const {
+  discoverRepositories,
+  gitHardening,
+  main,
+  runGit,
+  runGitAsync,
+  runSync
+} = require("../src/cli");
+
+// Plain git for building fixtures. It never goes through the hardening: a
+// fixture command that must not fire a hostile config is run before the
+// hostile config is written, and the controls below use it on purpose.
+function git(cwd, args, env = {}) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60000,
+    killSignal: "SIGKILL"
+  });
+}
+
+function tmp(prefix) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+// An executable that records that it ran by creating <markerDir>/<name>.
+function writeMarkerScript(file, markerDir, name, extra = "") {
+  fs.writeFileSync(
+    file,
+    `#!/bin/sh\n: > "${path.join(markerDir, name)}"\n${extra}\n`,
+    "utf8"
+  );
+  fs.chmodSync(file, 0o755);
+}
+
+function markers(markerDir) {
+  return fs.readdirSync(markerDir).sort();
+}
+
+function clearMarkers(markerDir) {
+  for (const name of fs.readdirSync(markerDir)) {
+    fs.unlinkSync(path.join(markerDir, name));
+  }
+}
+
+// Whether the installed git runs config-defined hooks at all. An older git
+// does not read hook.<name>.*: there is nothing to switch off and no control
+// can fire, so the cases that need one are skipped.
+function gitRunsConfigHooks() {
+  const dir = tmp("git-batch-hookprobe-");
+  const marker = path.join(dir, "ran");
+  const script = path.join(dir, "probe.sh");
+  fs.writeFileSync(script, `#!/bin/sh\n: > "${marker}"\n`, "utf8");
+  fs.chmodSync(script, 0o755);
+  const repoPath = path.join(dir, "repo");
+  git(dir, ["init", repoPath]);
+  git(repoPath, ["config", "hook.probe.command", script]);
+  git(repoPath, ["config", "hook.probe.event", "reference-transaction"]);
+  try {
+    git(repoPath, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "x"]);
+  } catch (error) {
+    return false;
+  }
+  return fs.existsSync(marker);
+}
+
+const CONFIG_HOOKS_RUN = gitRunsConfigHooks();
+const hookTest = CONFIG_HOOKS_RUN ? test : test.skip;
+
+// Always runs, so a run in which the hookTest cases were skipped says so. On
+// CI a git that does not run config-defined hooks is a failure: a green job
+// would otherwise claim cases it never executed.
+test("the installed git is named, and on CI it must run config-defined hooks", () => {
+  const version = git(os.tmpdir(), ["--version"]).trim();
+  console.log(
+    `[git-hardening] ${version}: config-defined hooks ${
+      CONFIG_HOOKS_RUN ? "run, the hook cases execute" : "do not run, the hook cases are SKIPPED"
+    }`
+  );
+  assert.match(version, /^git version \d+\.\d+/);
+  if (process.env.CI) {
+    assert.equal(
+      CONFIG_HOOKS_RUN,
+      true,
+      `CI is set and ${version} does not run config-defined hooks: the cases that need them would be skipped`
+    );
+  }
+});
+
+function setupClonedRepo(root, repoName) {
+  const originPath = path.join(root, `${repoName}-origin.git`);
+  const seedPath = path.join(root, `${repoName}-seed`);
+  const repoPath = path.join(root, repoName);
+  git(root, ["init", "--bare", originPath]);
+  git(root, ["clone", originPath, seedPath]);
+  git(seedPath, ["config", "user.name", "Test User"]);
+  git(seedPath, ["config", "user.email", "test@example.com"]);
+  fs.writeFileSync(path.join(seedPath, "README.md"), `# ${repoName}\n`, "utf8");
+  git(seedPath, ["add", "README.md"]);
+  git(seedPath, ["commit", "-m", "init"]);
+  git(seedPath, ["branch", "-M", "main"]);
+  git(seedPath, ["push", "-u", "origin", "main"]);
+  git(originPath, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+  git(root, ["clone", originPath, repoPath]);
+  git(repoPath, ["config", "user.name", "Test User"]);
+  git(repoPath, ["config", "user.email", "test@example.com"]);
+  git(repoPath, ["checkout", "main"]);
+  return { originPath, repoPath, seedPath };
+}
+
+function advanceRemote(repo) {
+  // unique content, so every call is a new commit
+  fs.writeFileSync(path.join(repo.seedPath, "next.txt"), `next ${Math.random()}\n`, "utf8");
+  git(repo.seedPath, ["add", "next.txt"]);
+  git(repo.seedPath, ["commit", "-m", "advance"]);
+  git(repo.seedPath, ["push", "origin", "main"]);
+  return git(repo.seedPath, ["rev-parse", "HEAD"]).trim();
+}
+
+function captureIo() {
+  const lines = [];
+  return { lines, io: { out: (line) => lines.push(line), err: (line) => lines.push(line) } };
+}
+
+// main() in this process. Only for cases without a hostile program: main()
+// starts git with execFileSync and no timeout, so a fixture program that ran
+// and never returned would block the test run for good.
+async function runInProcess(argv) {
+  const { lines, io } = captureIo();
+  const code = await main(argv, io);
+  return { code, out: lines.join("\n") };
+}
+
+const CLI = path.join(__dirname, "..", "bin", "git-batch.js");
+const CHILD_LIMIT_MS = 60000;
+
+// A node child in its own process group with a wall-clock limit: when the
+// limit passes, the whole group is killed (the child, the git processes it
+// started and whatever a fixture made them start) and the promise rejects.
+// limitAfter: a promise; the limit starts counting when it settles.
+function runNode(args, { env = {}, limitMs = CHILD_LIMIT_MS, limitAfter = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, {
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true
+    });
+    let out = "";
+    let err = "";
+    let timedOut = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      err += chunk;
+    });
+    let timer = null;
+    let closed = false;
+    const arm = () => {
+      if (closed) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          // the group is already gone
+        }
+      }, limitMs);
+    };
+    if (limitAfter) {
+      limitAfter.then(arm, arm);
+    } else {
+      arm();
+    }
+    child.on("error", (error) => {
+      closed = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      closed = true;
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`child did not end within ${limitMs} ms and was killed: ${args.join(" ")}`));
+        return;
+      }
+      resolve({ code, out: out.replace(/\n$/, ""), err });
+    });
+  });
+}
+
+// git-batch the way a user starts it. Every hostile case goes through here.
+function run(argv, env = {}) {
+  return runNode([CLI, ...argv], { env });
+}
+
+function jsonRun(out) {
+  return JSON.parse(out);
+}
+
+// ---------------------------------------------------------------------------
+// The helper
+
+const EXPECTED_CONFIG_ARGS = [
+  "-c",
+  "safe.bareRepository=explicit",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  `core.hooksPath=${os.devNull}`,
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "core.alternateRefsCommand=",
+  "-c",
+  "core.askPass=",
+  "-c",
+  "fetch.recurseSubmodules=false",
+  "-c",
+  "submodule.recurse=false",
+  "-c",
+  "maintenance.auto=false"
+];
+
+test("gitHardening for a non-fetching call: nine config pairs, six env switches", () => {
+  assert.deepEqual(gitHardening({ fetching: false }), {
+    configArgs: EXPECTED_CONFIG_ARGS,
+    env: {
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_REPLACE_OBJECTS: "1",
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_PROXY_COMMAND: "",
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_ALLOW_PROTOCOL: ""
+    }
+  });
+});
+
+test("gitHardening appends one hook.<name>.enabled=false per configured hook, dotted and empty names intact", () => {
+  const result = gitHardening({ fetching: true, hookNames: ["", "evil", "team.audit"] });
+  assert.deepEqual(result.configArgs, [
+    ...EXPECTED_CONFIG_ARGS,
+    "-c",
+    "hook..enabled=false",
+    "-c",
+    "hook.evil.enabled=false",
+    "-c",
+    "hook.team.audit.enabled=false"
+  ]);
+});
+
+test("gitHardening for a fetching call keeps lazy fetch and the transport allow-list", () => {
+  const result = gitHardening({ fetching: true });
+  assert.deepEqual(result.configArgs, EXPECTED_CONFIG_ARGS);
+  assert.deepEqual(result.env, {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_PROXY_COMMAND: ""
+  });
+  assert.ok(!("GIT_NO_LAZY_FETCH" in result.env));
+  assert.ok(!("GIT_ALLOW_PROTOCOL" in result.env));
+});
+
+test("gitHardening without an argument is the non-fetching form", () => {
+  assert.deepEqual(gitHardening(), gitHardening({ fetching: false }));
+});
+
+// ---------------------------------------------------------------------------
+// Every git process of both runners carries the hardening. A fake `git` on
+// PATH records the argument vector and the hardening-related environment the
+// process was started with.
+
+function installFakeGit() {
+  const binDir = tmp("git-batch-fakegit-bin-");
+  const logFile = path.join(binDir, "calls.log");
+  const vars = [
+    "GIT_TERMINAL_PROMPT",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OPTIONAL_LOCKS",
+    "GIT_NO_LAZY_FETCH",
+    "GIT_ALLOW_PROTOCOL",
+    "GIT_PROXY_COMMAND",
+    "LC_ALL"
+  ];
+  const hookListFile = path.join(binDir, "hooklist");
+  const hookExitFile = path.join(binDir, "hookexit");
+  const hookErrFile = path.join(binDir, "hookerr");
+  // "${V-<unset>}" tells a variable set to "" from an unset one.
+  const script = [
+    "#!/bin/sh",
+    "{",
+    "echo ARGV",
+    'for a in "$@"; do printf "%s\\n" "$a"; done',
+    "echo ENV",
+    ...vars.map((v) => `printf '${v}=%s\\n' "\${${v}-<unset>}"`),
+    "echo END",
+    `} >> "${logFile}"`,
+    // the hook listing call: answer from the files the test wrote
+    'case " $* " in *" --name-only "*)',
+    `  cat "${hookListFile}" 2>/dev/null; cat "${hookErrFile}" >&2 2>/dev/null;`,
+    `  code=$(cat "${hookExitFile}" 2>/dev/null || echo 0);`,
+    '  if [ "$code" = signal ]; then kill -KILL $$; fi; exit "$code";;',
+    "esac",
+    "exit 0",
+    ""
+  ].join("\n");
+  const gitFile = path.join(binDir, "git");
+  fs.writeFileSync(gitFile, script, "utf8");
+  fs.chmodSync(gitFile, 0o755);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${binDir}${path.delimiter}${previousPath}`;
+  return {
+    // What the hook listing returns: raw bytes as git config --list -z
+    // prints them (a string or a Buffer), an exit code, and what it writes
+    // to stderr.
+    setHookListing(raw, exitCode = 0, stderrText = "") {
+      fs.writeFileSync(hookListFile, raw);
+      fs.writeFileSync(hookExitFile, String(exitCode));
+      fs.writeFileSync(hookErrFile, stderrText);
+    },
+    // Every call except the hook listing.
+    calls() {
+      return this.allCalls().filter((call) => !call.argv.includes("--name-only"));
+    },
+    allCalls() {
+      if (!fs.existsSync(logFile)) {
+        return [];
+      }
+      const calls = [];
+      let current = null;
+      let section = null;
+      for (const line of fs.readFileSync(logFile, "utf8").split("\n")) {
+        if (line === "ARGV") {
+          current = { argv: [], env: {} };
+          section = "argv";
+        } else if (line === "ENV") {
+          section = "env";
+        } else if (line === "END") {
+          calls.push(current);
+          current = null;
+        } else if (current && section === "argv") {
+          current.argv.push(line);
+        } else if (current && section === "env" && line) {
+          const eq = line.indexOf("=");
+          current.env[line.slice(0, eq)] = line.slice(eq + 1);
+        }
+      }
+      return calls;
+    },
+    restore() {
+      process.env.PATH = previousPath;
+    }
+  };
+}
+
+const NON_FETCHING_ENV = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_PROXY_COMMAND: "",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_ALLOW_PROTOCOL: ""
+};
+
+const FETCHING_ENV = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_PROXY_COMMAND: "",
+  GIT_NO_LAZY_FETCH: "<unset>",
+  GIT_ALLOW_PROTOCOL: "<unset>"
+};
+
+function withFakeGit(fn) {
+  const fake = installFakeGit();
+  const savedLazy = process.env.GIT_NO_LAZY_FETCH;
+  const savedProto = process.env.GIT_ALLOW_PROTOCOL;
+  const savedProxy = process.env.GIT_PROXY_COMMAND;
+  delete process.env.GIT_NO_LAZY_FETCH;
+  delete process.env.GIT_ALLOW_PROTOCOL;
+  delete process.env.GIT_PROXY_COMMAND;
+  const restoreEnv = () => {
+    fake.restore();
+    for (const [key, value] of [
+      ["GIT_NO_LAZY_FETCH", savedLazy],
+      ["GIT_ALLOW_PROTOCOL", savedProto],
+      ["GIT_PROXY_COMMAND", savedProxy]
+    ]) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  };
+  let result;
+  try {
+    result = fn(fake);
+  } catch (error) {
+    restoreEnv();
+    throw error;
+  }
+  return Promise.resolve(result).finally(restoreEnv);
+}
+
+// label, arguments given to the runner, arguments git is started with after
+// the config pairs, environment
+const SUBCOMMAND_CASES = [
+  ["status", ["status", "--short", "--branch"], ["status", "--short", "--branch"], NON_FETCHING_ENV],
+  ["rev-parse", ["rev-parse", "HEAD"], ["rev-parse", "HEAD"], NON_FETCHING_ENV],
+  [
+    "config",
+    ["config", "--get", "remote.origin.url"],
+    ["config", "--get", "remote.origin.url"],
+    NON_FETCHING_ENV
+  ],
+  ["fetch", ["fetch", "--all", "--prune"], ["fetch", "--all", "--prune"], FETCHING_ENV],
+  [
+    // the option sits right after the subcommand, ahead of the caller's own,
+    // and the revision is passed as the commit it peels to
+    "merge",
+    ["merge", "--ff-only", "refs/remotes/origin/main"],
+    ["merge", "--no-verify-signatures", "--ff-only", "refs/remotes/origin/main^{commit}"],
+    FETCHING_ENV
+  ],
+  [
+    "checkout",
+    ["checkout", "--end-of-options", "main"],
+    ["checkout", "--end-of-options", "main"],
+    FETCHING_ENV
+  ]
+];
+
+test("runGit starts every git process with the config pairs before the subcommand", async () => {
+  await withFakeGit((fake) => {
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    for (const [, args] of SUBCOMMAND_CASES) {
+      runGit(cwd, args);
+    }
+    // every call that is not read-only has a hook listing of its own
+    assert.equal(fake.allCalls().length - fake.calls().length, 4);
+    const calls = fake.calls();
+    assert.equal(calls.length, SUBCOMMAND_CASES.length);
+    SUBCOMMAND_CASES.forEach(([label, , started, env], index) => {
+      assert.deepEqual(calls[index].argv, [...EXPECTED_CONFIG_ARGS, ...started], label);
+      for (const [key, value] of Object.entries(env)) {
+        assert.equal(calls[index].env[key], value, `${label}: ${key}`);
+      }
+    });
+  });
+});
+
+test("runGitAsync starts every git process with the config pairs before the subcommand", async () => {
+  await withFakeGit(async (fake) => {
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    for (const [, args] of SUBCOMMAND_CASES) {
+      await runGitAsync(cwd, args);
+    }
+    const calls = fake.calls();
+    assert.equal(calls.length, SUBCOMMAND_CASES.length);
+    SUBCOMMAND_CASES.forEach(([label, , started, env], index) => {
+      assert.deepEqual(calls[index].argv, [...EXPECTED_CONFIG_ARGS, ...started], label);
+      for (const [key, value] of Object.entries(env)) {
+        assert.equal(calls[index].env[key], value, `${label}: ${key}`);
+      }
+    });
+  });
+});
+
+test("a caller's env additions pass through but cannot weaken the hardening (both runners)", async () => {
+  await withFakeGit(async (fake) => {
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    const weaken = {
+      LC_ALL: "C",
+      GIT_TERMINAL_PROMPT: "1",
+      GIT_NO_LAZY_FETCH: "0",
+      GIT_ALLOW_PROTOCOL: "ext"
+    };
+    runGit(cwd, ["rev-parse", "HEAD"], { env: weaken });
+    await runGitAsync(cwd, ["rev-parse", "HEAD"], { env: weaken });
+    const calls = fake.calls();
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.equal(call.env.LC_ALL, "C");
+      for (const [key, value] of Object.entries(NON_FETCHING_ENV)) {
+        assert.equal(call.env[key], value, key);
+      }
+    }
+  });
+});
+
+test("an inherited GIT_ALLOW_PROTOCOL is replaced for a non-fetching call and kept for a fetching one", async () => {
+  await withFakeGit(async (fake) => {
+    process.env.GIT_ALLOW_PROTOCOL = "file:https";
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    runGit(cwd, ["fetch", "--quiet"]);
+    const calls = fake.calls();
+    assert.equal(calls[0].env.GIT_ALLOW_PROTOCOL, "");
+    assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "file:https");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Config-defined hooks (hook.<name>.*) ignore core.hooksPath, so the hook
+// names of a repository are listed and each is disabled by name. The fake git
+// answers the listing call with the bytes a test wrote.
+
+const NUL = String.fromCharCode(0);
+
+// What `git config --list -z --name-only --show-scope` prints: scope, NUL,
+// key, NUL per entry. An entry is a key (local scope) or [scope, key].
+function hookListing(...entries) {
+  return entries
+    .map((entry) => (Array.isArray(entry) ? entry : ["local", entry]))
+    .map(([scope, key]) => `${scope}${NUL}${key}${NUL}`)
+    .join("");
+}
+
+const LIST_ARGS = ["config", "--list", "-z", "--name-only", "--show-scope"];
+
+function disables(...names) {
+  return names.flatMap((name) => ["-c", `hook.${name}.enabled=false`]);
+}
+
+test("hook names come from every key of the hook section and are disabled by name", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing(
+      hookListing(
+        "core.bare",
+        "hook.evil.command",
+        "hook.evil.event",
+        // a dot inside the name, and case kept as written
+        "hook.team.audit.event",
+        "hook.Mixed.Case.command",
+        // any variable of a hook counts, not only command and event
+        "hook.other.parallel",
+        // no name part at all, and an empty one: both are the hook without a name
+        "hook.event",
+        "hook..command",
+        // the operator's own scopes are listed too
+        ["global", "hook.mine.command"],
+        ["command", "hook.cli.command"],
+        "hookx.not.command"
+      )
+    );
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    const all = fake.allCalls();
+    assert.equal(all.length, 2, "one listing, then the call");
+    // the listing call is hardened but has no hook switches of its own
+    assert.deepEqual(all[0].argv, [...EXPECTED_CONFIG_ARGS, ...LIST_ARGS]);
+    assert.equal(all[0].env.GIT_NO_LAZY_FETCH, "1");
+    assert.deepEqual(all[1].argv, [
+      ...EXPECTED_CONFIG_ARGS,
+      ...disables("", "Mixed.Case", "cli", "evil", "mine", "other", "team.audit"),
+      "status",
+      "--short"
+    ]);
+  });
+});
+
+test("a listing without hook keys means no hook switches", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing(hookListing("core.bare", "remote.origin.url"));
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    assert.deepEqual(fake.calls()[0].argv, [...EXPECTED_CONFIG_ARGS, "status", "--short"]);
+  });
+});
+
+test("read-only calls share one listing; fetch, checkout and merge each take their own, and none outlives them", async () => {
+  await withFakeGit(async (fake) => {
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    const order = () =>
+      fake.allCalls().map((call) => (call.argv.includes("--name-only") ? "list" : call.argv.find((a) => !a.includes("=") && a !== "-c")));
+    const last = () => fake.calls().at(-1).argv;
+
+    fake.setHookListing(hookListing("hook.one.command"));
+    runGit(cwd, ["status", "--short"]);
+    runGit(cwd, ["rev-parse", "HEAD"]);
+    assert.deepEqual(order(), ["list", "status", "rev-parse"]);
+
+    // the config changes: a read-only call still uses the stored listing ...
+    fake.setHookListing(hookListing("hook.two.command"));
+    runGit(cwd, ["show-ref", "--verify", "--quiet", "refs/heads/main"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("one"), "show-ref", "--verify", "--quiet", "refs/heads/main"]);
+    // ... a fetch does not: it lists right before it starts
+    await runGitAsync(cwd, ["fetch", "--quiet"]);
+    assert.deepEqual(order().slice(-2), ["list", "fetch"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("two"), "fetch", "--quiet"]);
+
+    // the listing the fetch took is not stored either: the config changes
+    // again and the next read-only call must see it
+    fake.setHookListing(hookListing("hook.three.command"));
+    runGit(cwd, ["status", "--short"]);
+    assert.deepEqual(order().slice(-2), ["list", "status"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("three"), "status", "--short"]);
+
+    // checkout and merge, each with a listing of its own; the read-only call
+    // between them stores one, which the merge neither uses nor leaves behind
+    fake.setHookListing(hookListing("hook.four.command"));
+    await runGitAsync(cwd, ["checkout", "--end-of-options", "main"]);
+    runGit(cwd, ["rev-parse", "HEAD"]);
+    fake.setHookListing(hookListing("hook.five.command"));
+    runGit(cwd, ["merge", "--ff-only", "refs/remotes/origin/main"]);
+    assert.deepEqual(order().slice(-6), ["list", "checkout", "list", "rev-parse", "list", "merge"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [
+      ...disables("five"),
+      "merge",
+      "--no-verify-signatures",
+      "--ff-only",
+      "refs/remotes/origin/main^{commit}"
+    ]);
+    // a read-only call after the sync runner's merge lists again instead of
+    // using the listing stored before the merge
+    fake.setHookListing(hookListing("hook.fivebis.command"));
+    runGit(cwd, ["rev-parse", "HEAD"]);
+    assert.deepEqual(order().slice(-2), ["list", "rev-parse"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("fivebis"), "rev-parse", "HEAD"]);
+
+    // a subcommand git-batch does not know counts as able to run a hook
+    fake.setHookListing(hookListing("hook.six.command"));
+    runGit(cwd, ["commit", "--allow-empty", "-m", "x"]);
+    assert.deepEqual(order().slice(-2), ["list", "commit"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length, EXPECTED_CONFIG_ARGS.length + 2), disables("six"));
+
+    // another repository is listed on its own
+    const before = fake.allCalls().length;
+    runGit(tmp("git-batch-fakegit-cwd-"), ["status", "--short"]);
+    assert.equal(fake.allCalls().length, before + 2);
+  });
+});
+
+test("the stored listing does not outlive one run of main", async () => {
+  await withFakeGit(async (fake) => {
+    const root = tmp("git-batch-fakegit-root-");
+    fs.mkdirSync(path.join(root, "repo", ".git"), { recursive: true });
+    const listings = () => fake.allCalls().filter((call) => call.argv.includes("--name-only")).length;
+    await runInProcess(["dirty", root, "--json"]);
+    const first = listings();
+    assert.ok(first >= 1, "the run lists the repository");
+    await runInProcess(["dirty", root, "--json"]);
+    assert.equal(listings(), first * 2, "the second run lists it again");
+  });
+});
+
+test("a listing that fails refuses the repository: nothing else is started, even with allowFailure", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", 128);
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), /refusing to run git/);
+    await assert.rejects(
+      runGitAsync(cwd, ["fetch", "--quiet"], { allowFailure: true }),
+      /refusing to run git/
+    );
+    assert.deepEqual(fake.calls(), [], "no call other than the listing may start");
+    assert.equal(fake.allCalls().length, 2);
+  });
+});
+
+test("a listing that ends with exit 1 is a failure too, not an empty list", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", 1);
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), /refusing to run git/);
+    assert.deepEqual(fake.calls(), []);
+  });
+});
+
+test("a listing killed by a signal refuses the repository instead of reading as no hooks", async () => {
+  await withFakeGit(async (fake) => {
+    fake.setHookListing("", "signal");
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), /refusing to run git/);
+    assert.deepEqual(fake.calls(), []);
+  });
+});
+
+// The refusal for a failed listing says why from stderr or from how the
+// process ended. The listing's stdout is every config key git read, the
+// operator's global ones included, and must not reach the message.
+const LISTING_REFUSAL = "refusing to run git, cannot list the hooks its config defines";
+
+function listingRefusal(fake, cwd) {
+  try {
+    runGit(cwd, ["status", "--short"], { allowFailure: true });
+  } catch (error) {
+    assert.deepEqual(fake.calls(), [], "no call other than the listing may start");
+    return error.message;
+  }
+  throw new Error("the listing was not refused");
+}
+
+const FAILED_LISTING_MESSAGES = [
+  ["exit code and nothing on stderr", 128, "", "git config: exit 128"],
+  ["a signal and nothing on stderr", "signal", "", "git config: SIGKILL"],
+  [
+    "stderr text, which wins over the exit code",
+    129,
+    "error: unknown option `show-scope'\n",
+    "error: unknown option `show-scope'"
+  ],
+  ["stderr at the length limit, kept whole", 128, "e".repeat(200), "e".repeat(200)],
+  ["stderr above the length limit, cut", 128, "e".repeat(5000), `${"e".repeat(200)}...`]
+];
+
+for (const [label, exit, stderrText, detail] of FAILED_LISTING_MESSAGES) {
+  test(`a failed listing is refused without its stdout in the message: ${label}`, async () => {
+    await withFakeGit(async (fake) => {
+      fake.setHookListing(hookListing(["global", "secret.operatorkey"], "hook.evil.command"), exit, stderrText);
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      const message = listingRefusal(fake, cwd);
+      assert.equal(message, `${path.basename(cwd)}: ${LISTING_REFUSAL} (${detail})`);
+      await assert.rejects(runGitAsync(cwd, ["fetch", "--quiet"], { allowFailure: true }), (error) => {
+        assert.equal(error.message, message);
+        return true;
+      });
+    });
+  });
+}
+
+test("a listing that cannot start at all is refused with the error code", async () => {
+  const cwd = tmp("git-batch-nogit-cwd-");
+  const savedPath = process.env.PATH;
+  // no git anywhere on PATH
+  process.env.PATH = tmp("git-batch-nogit-bin-");
+  try {
+    assert.throws(
+      () => runGit(cwd, ["status", "--short"], { allowFailure: true }),
+      (error) => {
+        assert.equal(error.message, `${path.basename(cwd)}: ${LISTING_REFUSAL} (git config: ENOENT)`);
+        return true;
+      }
+    );
+  } finally {
+    process.env.PATH = savedPath;
+  }
+});
+
+test("a listing larger than the runner reads is refused with a short message that carries none of it", async () => {
+  await withFakeGit(async (fake) => {
+    // above the 1 MiB the runner buffers; the process itself would exit 0
+    const entry = hookListing(["global", `secret.operatorkey${"x".repeat(80)}`]);
+    fake.setHookListing(entry.repeat(Math.ceil((1024 * 1024 + 4096) / entry.length)));
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    const message = listingRefusal(fake, cwd);
+    assert.equal(
+      message,
+      `${path.basename(cwd)}: ${LISTING_REFUSAL} (the config listing is larger than git-batch reads)`
+    );
+  });
+});
+
+// Each listing is refused: git-batch could not pass the name back to git
+// unchanged, or cannot tell which hooks apply after a checkout.
+const REFUSED_LISTINGS = [
+  [
+    "a hook name with a byte that is not UTF-8",
+    Buffer.concat([
+      Buffer.from(`local${NUL}hook.x`, "latin1"),
+      Buffer.from([0xff]),
+      Buffer.from(`y.command${NUL}`, "latin1")
+    ]),
+    /not valid UTF-8/
+  ],
+  [
+    "a hook name that is a cut-off UTF-8 sequence",
+    Buffer.concat([
+      Buffer.from(`local${NUL}hook.x`, "latin1"),
+      Buffer.from([0xc3]),
+      Buffer.from(`.event${NUL}`, "latin1")
+    ]),
+    /not valid UTF-8/
+  ],
+  ["a hook name with an equals sign", hookListing("hook.fine.command", "hook.a=b.command"), /cannot be passed to git safely/],
+  ["a hook name with a line break", hookListing("hook.a\nb.command"), /cannot be passed to git safely/],
+  ["a listing that stops inside an entry", `local${NUL}hook.evil.command`, /listing cannot be read/],
+  ["a listing with a scope and no key", `local${NUL}core.bare${NUL}local${NUL}`, /listing cannot be read/],
+  [
+    "a listing whose entries carry no scope, so a key sits where a scope belongs",
+    `hook.evil.command${NUL}core.bare${NUL}hook.evil.event${NUL}core.x${NUL}`,
+    /listing cannot be read/
+  ],
+  [
+    "includeIf onbranch in the repository config",
+    hookListing("includeif.onbranch:main.path"),
+    /includeIf onbranch/
+  ],
+  [
+    "includeIf onbranch in the worktree config",
+    hookListing(["worktree", "includeif.onbranch:main.path"]),
+    /includeIf onbranch/
+  ],
+  [
+    "includeIf onbranch with a pattern, section written in capitals by a future git",
+    hookListing("IncludeIf.onbranch:feat/**.path"),
+    /includeIf onbranch/
+  ],
+  [
+    "includeIf onbranch in a scope git-batch does not know",
+    hookListing(["somewhere", "includeif.onbranch:main.path"]),
+    /includeIf onbranch/
+  ]
+];
+
+for (const [label, listing, message] of REFUSED_LISTINGS) {
+  test(`refused before any other call, both runners: ${label}`, async () => {
+    await withFakeGit(async (fake) => {
+      fake.setHookListing(listing);
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      assert.throws(() => runGit(cwd, ["status", "--short"], { allowFailure: true }), message);
+      await assert.rejects(runGitAsync(cwd, ["fetch", "--quiet"], { allowFailure: true }), message);
+      assert.deepEqual(fake.calls(), []);
+    });
+  });
+}
+
+// The operator's own files and command line may use includeIf onbranch: a
+// scanned repository cannot write them.
+for (const scope of ["global", "system", "command"]) {
+  test(`includeIf onbranch in the ${scope} scope does not refuse the repository`, async () => {
+    await withFakeGit(async (fake) => {
+      fake.setHookListing(hookListing([scope, "includeif.onbranch:main.path"], "hook.evil.command"));
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      runGit(cwd, ["status", "--short"]);
+      assert.deepEqual(fake.calls()[0].argv, [...EXPECTED_CONFIG_ARGS, ...disables("evil"), "status", "--short"]);
+    });
+  });
+}
+
+test("other conditional includes and a hook name that only looks odd do not refuse", async () => {
+  await withFakeGit(async (fake) => {
+    const bom = String.fromCharCode(0xfeff);
+    fake.setHookListing(
+      hookListing(
+        "includeif.gitdir:/somewhere/.path",
+        "includeif.hasconfig:remote.*.url:https://example.invalid/**.path",
+        // valid UTF-8, passed back byte for byte: a byte order mark, an
+        // umlaut, a replacement character that is really in the name
+        `hook.${bom}bom.command`,
+        "hook.ü.command",
+        "hook.�.command",
+        "hook.a b\t'c\".command"
+      )
+    );
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["status", "--short"]);
+    assert.deepEqual(fake.calls()[0].argv, [
+      ...EXPECTED_CONFIG_ARGS,
+      ...disables("a b\t'c\"", "ü", `${bom}bom`, "�"),
+      "status",
+      "--short"
+    ]);
+  });
+});
+
+test("an operator's GIT_PROXY_COMMAND is kept, the empty one is only the default", async () => {
+  await withFakeGit(async (fake) => {
+    process.env.GIT_PROXY_COMMAND = "operator-proxy";
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    runGit(cwd, ["fetch", "--quiet"]);
+    await runGitAsync(cwd, ["status", "--short"]);
+    const calls = fake.calls();
+    assert.equal(calls[0].env.GIT_PROXY_COMMAND, "operator-proxy");
+    assert.equal(calls[1].env.GIT_PROXY_COMMAND, "operator-proxy");
+  });
+});
+
+test("runGit and runGitAsync still report a failing command with the original arguments", async () => {
+  const cwd = tmp("git-batch-notrepo-");
+  assert.throws(() => runGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"]), /not a git repository|fatal/i);
+  const soft = runGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], { allowFailure: true });
+  assert.notEqual(soft.code, 0);
+  await assert.rejects(runGitAsync(cwd, ["rev-parse", "--verify", "HEAD^{commit}"]));
+  const softAsync = await runGitAsync(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], {
+    allowFailure: true
+  });
+  assert.notEqual(softAsync.code, 0);
+});
+
+test("no git process is started outside the two hardened runners", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", "cli.js"), "utf8");
+  const bin = fs.readFileSync(path.join(__dirname, "..", "bin", "git-batch.js"), "utf8");
+  assert.equal((source.match(/\bexecFileSync\(/g) || []).length, 1);
+  assert.equal((source.match(/\bspawn\(/g) || []).length, 1);
+  assert.equal((source.match(/\bexecSync\(|\bspawnSync\(|\bexecFile\(|\bexec\(|\bfork\(/g) || []).length, 0);
+  assert.ok(!/child_process/.test(bin));
+  assert.ok(/execFileSync\("git", hardened\.args/.test(source));
+  assert.ok(/spawn\("git", hardened\.args/.test(source));
+});
+
+test("config and symbolic-ref, which count as read-only, are only called in their reading forms", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", "cli.js"), "utf8");
+  // the arguments right after the subcommand, at every call site
+  const forms = (subcommand, pattern) =>
+    [...source.matchAll(new RegExp(`\\[\\s*"${subcommand}",\\s*${pattern}`, "g"))].map((match) =>
+      match.slice(1)
+    );
+  const configForms = forms("config", '"([^"]+)"');
+  assert.equal(configForms.length, 5, "four lookups and the hook listing");
+  for (const [first] of configForms) {
+    assert.ok(["--get", "--get-all", "--type=bool", "--list"].includes(first), `config ${first}`);
+  }
+  const symbolicRefForms = forms("symbolic-ref", '"([^"]+)",\\s*"([^"]+)"');
+  assert.equal(symbolicRefForms.length, 2);
+  for (const form of symbolicRefForms) {
+    assert.deepEqual(form, ["--quiet", "--short"]);
+  }
+});
+
+test("merge is only called as a fast-forward of one remote-tracking ref, which the runner peels", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", "cli.js"), "utf8");
+  // every call site: an argument list that starts with "merge" and a string
+  const calls = [...source.matchAll(/\[\s*"merge",\s*("[^"]*"),\s*([^\]]*?)\s*\]/g)].map((match) =>
+    match.slice(1)
+  );
+  assert.deepEqual(calls, [['"--ff-only"', "`refs/remotes/origin/${mergeTarget}`"]]);
+});
+
+// ---------------------------------------------------------------------------
+// The order of a sync: every fetch of the run first, then checkout and merge
+// one repository at a time. Real git, ordinary repositories, the runner hook
+// only delays and records.
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+test("sync starts no checkout or merge before every fetch has ended, and runs them one at a time", async () => {
+  const root = tmp("git-batch-phases-");
+  const heads = {};
+  for (const name of ["one", "three", "two"]) {
+    const repo = setupClonedRepo(root, name);
+    heads[name] = advanceRemote(repo);
+  }
+  // one repository must also switch branches
+  git(path.join(root, "two"), ["checkout", "-b", "feature"]);
+  const repos = discoverRepositories(root, {
+    includeCurrent: false,
+    includeHidden: false,
+    only: ["/^(one|two|three)$/"]
+  });
+  assert.deepEqual(repos.map((repo) => repo.name), ["one", "three", "two"]);
+
+  let fetching = 0;
+  let writing = 0;
+  const violations = [];
+  const order = [];
+  // the first repository's fetch is the slowest: with merges inside the
+  // pool, the others would merge while it still fetches
+  const fetchDelay = { one: 400, three: 20, two: 20 };
+  const gitRunner = async (repoPath, args) => {
+    const name = path.basename(repoPath);
+    if (args[0] === "fetch") {
+      fetching += 1;
+      try {
+        await sleep(fetchDelay[name]);
+        return await runGitAsync(repoPath, args);
+      } finally {
+        fetching -= 1;
+      }
+    }
+    if (fetching > 0) {
+      violations.push(`${name}: ${args[0]} started while ${fetching} fetch(es) were running`);
+    }
+    if (writing > 0) {
+      violations.push(`${name}: ${args[0]} started while another checkout or merge was running`);
+    }
+    order.push(`${name}: ${args[0]}`);
+    writing += 1;
+    try {
+      await sleep(40);
+      return await runGitAsync(repoPath, args);
+    } finally {
+      writing -= 1;
+    }
+  };
+
+  const results = await runSync(repos, { protectedBranches: ["main"], gitRunner });
+  assert.deepEqual(violations, []);
+  // the merge phase follows the sorted repository order
+  assert.deepEqual(order, ["one: merge", "three: merge", "two: checkout", "two: merge"]);
+  assert.deepEqual(results.map((entry) => [entry.repo, entry.outcome]), [
+    ["one", "ok"],
+    ["three", "ok"],
+    ["two", "ok"]
+  ]);
+  for (const name of ["one", "three", "two"]) {
+    assert.equal(git(path.join(root, name), ["rev-parse", "HEAD"]).trim(), heads[name], name);
+  }
+  // actions and fields are what they were with the merge inside the pool
+  assert.deepEqual(results[2], {
+    repo: "two",
+    path: path.join(root, "two"),
+    currentBranch: "main",
+    clean: true,
+    counts: { staged: 0, unstaged: 0, untracked: 0 },
+    targetBranch: "main",
+    reason: null,
+    outcome: "ok",
+    actions: [
+      { command: "git fetch --all --prune", dryRun: undefined },
+      { command: "git checkout --end-of-options main", dryRun: undefined },
+      { command: "git merge --ff-only refs/remotes/origin/main", dryRun: undefined }
+    ]
+  });
+});
+
+test("sync: a repository whose fetch fails or whose merge fails does not stop the others", async () => {
+  const root = tmp("git-batch-phases-errors-");
+  const broken = setupClonedRepo(root, "broken");
+  const diverged = setupClonedRepo(root, "diverged");
+  const fine = setupClonedRepo(root, "fine");
+  advanceRemote(diverged);
+  const fineHead = advanceRemote(fine);
+  // fetch phase failure: the remote is gone
+  git(broken.repoPath, ["remote", "set-url", "origin", path.join(root, "missing.git")]);
+  // merge phase failure: a local commit, so no fast-forward
+  fs.writeFileSync(path.join(diverged.repoPath, "local.txt"), "local\n", "utf8");
+  git(diverged.repoPath, ["add", "local.txt"]);
+  git(diverged.repoPath, ["commit", "-m", "local"]);
+  const repos = discoverRepositories(root, {
+    includeCurrent: false,
+    includeHidden: false,
+    only: ["/^(broken|diverged|fine)$/"]
+  });
+
+  const results = await runSync(repos, { protectedBranches: ["main"] });
+  assert.deepEqual(results.map((entry) => [entry.repo, entry.outcome]), [
+    ["broken", "error"],
+    ["diverged", "error"],
+    ["fine", "ok"]
+  ]);
+  // an error entry has the shape it always had: no fields of the result so far
+  for (const entry of results.slice(0, 2)) {
+    assert.deepEqual(Object.keys(entry), ["repo", "path", "outcome", "error", "actions"]);
+    assert.deepEqual(entry.actions, []);
+  }
+  assert.match(results[0].error, /does not appear to be a git repository/);
+  assert.match(results[1].error, /fast-forward|diverging/i);
+  assert.equal(git(fine.repoPath, ["rev-parse", "HEAD"]).trim(), fineHead);
+});
+
+// ---------------------------------------------------------------------------
+// Hostile repositories. Each vector has a control: the same config run through
+// plain git creates the marker, so the fixture demonstrably fires.
+
+function hostileFixture(prefix) {
+  const root = tmp(prefix);
+  const markerDir = tmp("git-batch-markers-");
+  const scripts = tmp("git-batch-scripts-");
+  const repo = setupClonedRepo(root, "victim");
+  return { root, markerDir, scripts, repo };
+}
+
+test("core.fsmonitor in a scanned repository does not run (status)", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-fsmonitor-");
+  const hook = path.join(scripts, "fsmonitor.sh");
+  writeMarkerScript(hook, markerDir, "fsmonitor", "exit 1");
+  git(repo.repoPath, ["config", "core.fsmonitor", hook]);
+
+  // control: plain git runs the program
+  git(repo.repoPath, ["status", "--short", "--branch"]);
+  assert.deepEqual(markers(markerDir), ["fsmonitor"], "control: fsmonitor must fire without hardening");
+  clearMarkers(markerDir);
+
+  const result = await run(["status", root, "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.deepEqual(markers(markerDir), []);
+  const entry = jsonRun(result.out).results[0];
+  assert.equal(entry.outcome, "ok");
+  assert.equal(entry.clean, true);
+
+  // the sync path reads status first and must not run it either
+  const sync = await run(["sync", root, "--json"]);
+  assert.equal(sync.code, 0, sync.out);
+  assert.deepEqual(markers(markerDir), []);
+});
+
+test("core.hooksPath hooks do not run during sync and still fast-forward", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-hooks-sync-");
+  const hooks = path.join(scripts, "hooks");
+  fs.mkdirSync(hooks);
+  for (const name of ["post-checkout", "post-merge", "reference-transaction"]) {
+    writeMarkerScript(path.join(hooks, name), markerDir, name);
+  }
+  // sync must switch branches, so the clean checkout sits on another branch
+  git(repo.repoPath, ["checkout", "-b", "feature"]);
+  git(repo.repoPath, ["config", "core.hooksPath", hooks]);
+  const head = advanceRemote(repo);
+
+  // control: the same steps through plain git run all three hooks
+  const control = hostileFixture("git-batch-hooks-control-");
+  const controlHooks = path.join(control.scripts, "hooks");
+  fs.mkdirSync(controlHooks);
+  for (const name of ["post-checkout", "post-merge", "reference-transaction"]) {
+    writeMarkerScript(path.join(controlHooks, name), control.markerDir, name);
+  }
+  git(control.repo.repoPath, ["checkout", "-b", "feature"]);
+  git(control.repo.repoPath, ["config", "core.hooksPath", controlHooks]);
+  advanceRemote(control.repo);
+  git(control.repo.repoPath, ["fetch", "--all", "--prune"]);
+  git(control.repo.repoPath, ["checkout", "main"]);
+  git(control.repo.repoPath, ["merge", "--ff-only", "refs/remotes/origin/main"]);
+  assert.deepEqual(markers(control.markerDir), ["post-checkout", "post-merge", "reference-transaction"]);
+
+  const result = await run(["sync", root, "--protected", "main", "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(markerDir), []);
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  assert.equal(git(repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+test("core.hooksPath hooks do not run during fetch", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-hooks-fetch-");
+  const hooks = path.join(scripts, "hooks");
+  fs.mkdirSync(hooks);
+  writeMarkerScript(path.join(hooks, "reference-transaction"), markerDir, "reference-transaction");
+  git(repo.repoPath, ["config", "core.hooksPath", hooks]);
+  const head = advanceRemote(repo);
+
+  const controlRoot = tmp("git-batch-hooks-fetch-control-");
+  const controlRepo = setupClonedRepo(controlRoot, "victim");
+  git(controlRepo.repoPath, ["config", "core.hooksPath", hooks]);
+  advanceRemote(controlRepo);
+  git(controlRepo.repoPath, ["fetch", "--all", "--prune"]);
+  assert.deepEqual(markers(markerDir), ["reference-transaction"], "control: the hook must fire");
+  clearMarkers(markerDir);
+
+  const result = await run(["fetch", root, "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(markerDir), []);
+  // the fetch itself still worked
+  assert.equal(git(repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), head);
+});
+
+function configureExtRemote(repoPath, script) {
+  git(repoPath, ["config", "protocol.ext.allow", "always"]);
+  git(repoPath, ["config", "remote.origin.url", `ext::${script}`]);
+}
+
+test("an ext:: remote is not started by fetch and the error is reported", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-ext-");
+  const script = path.join(scripts, "ext-helper.sh");
+  writeMarkerScript(script, markerDir, "ext", "exit 1");
+  configureExtRemote(repo.repoPath, script);
+
+  // control: plain git starts the helper
+  assert.throws(() => git(repo.repoPath, ["fetch", "--quiet"]));
+  assert.deepEqual(markers(markerDir), ["ext"], "control: ext:: must fire without hardening");
+  clearMarkers(markerDir);
+
+  const result = await run(["fetch", root, "--json"]);
+  assert.notEqual(result.code, 0, result.out);
+  assert.deepEqual(markers(markerDir), []);
+  const entry = jsonRun(result.out).results[0];
+  assert.equal(entry.outcome, "error");
+  assert.ok(entry.error && entry.error.length > 0);
+
+  // status --fetch and sync use other fetch call shapes
+  const status = await run(["status", root, "--fetch", "--json"]);
+  assert.deepEqual(markers(markerDir), []);
+  assert.ok(status.out.length > 0);
+  const sync = await run(["sync", root, "--json"]);
+  assert.deepEqual(markers(markerDir), []);
+  assert.equal(jsonRun(sync.out).results[0].outcome, "error");
+});
+
+test("a bare repository found by walking up from a scanned directory is not used", async () => {
+  const root = tmp("git-batch-bare-");
+  const markerDir = tmp("git-batch-markers-");
+  const scripts = tmp("git-batch-scripts-");
+  const evil = path.join(root, "evil");
+  // A directory that passes the `.git exists` scan but whose `.git` is not a
+  // repository: git then falls back to the directory itself, a bare layout.
+  git(root, ["init", "--bare", evil]);
+  fs.mkdirSync(path.join(evil, ".git"));
+  // core.sshCommand is a kept residual and no other hardening pair stops it,
+  // so only safe.bareRepository separates the two runs below.
+  const ssh = path.join(scripts, "ssh.sh");
+  writeMarkerScript(ssh, markerDir, "ssh", "exit 255");
+  git(evil, ["config", "core.sshCommand", ssh], { GIT_DIR: evil });
+  git(evil, ["config", "remote.origin.url", "ssh://example.invalid/repo.git"], { GIT_DIR: evil });
+
+  // control: plain git uses the bare repository and starts the program
+  assert.throws(() => git(evil, ["fetch", "--quiet"]));
+  assert.deepEqual(markers(markerDir), ["ssh"], "control: the bare repository config must fire");
+  clearMarkers(markerDir);
+
+  const fetch = await run(["fetch", root, "--json"]);
+  assert.notEqual(fetch.code, 0, fetch.out);
+  assert.deepEqual(markers(markerDir), []);
+  assert.equal(jsonRun(fetch.out).results[0].outcome, "error");
+
+  const status = await run(["status", root, "--fetch", "--json"]);
+  assert.deepEqual(markers(markerDir), []);
+  assert.ok(status.out.length > 0);
+});
+
+// ---------------------------------------------------------------------------
+// Hostile repositories, part two: hooks defined in config, and programs a
+// repository config names for proxying, alternate refs, passwords and
+// signature checks.
+
+function configHookFixture(prefix) {
+  const fixture = hostileFixture(prefix);
+  const evil = path.join(fixture.scripts, "evil.sh");
+  const dotted = path.join(fixture.scripts, "dotted.sh");
+  writeMarkerScript(evil, fixture.markerDir, "evil");
+  writeMarkerScript(dotted, fixture.markerDir, "team.audit");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  git(repoPath, ["config", "hook.evil.command", evil]);
+  for (const event of ["post-checkout", "post-merge", "reference-transaction"]) {
+    git(repoPath, ["config", "--add", "hook.evil.event", event]);
+  }
+  // a name that contains a dot
+  git(repoPath, ["config", "hook.team.audit.command", dotted]);
+  git(repoPath, ["config", "--add", "hook.team.audit.event", "post-merge"]);
+  return fixture;
+}
+
+hookTest("config-defined hooks do not run during sync (core.hooksPath does not stop them) and still fast-forward", async () => {
+  const fixture = configHookFixture("git-batch-cfghook-sync-");
+  const head = advanceRemote(fixture.repo);
+
+  const control = configHookFixture("git-batch-cfghook-control-");
+  advanceRemote(control.repo);
+  const c = control.repo.repoPath;
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "fetch", "--all", "--prune"]);
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "checkout", "main"]);
+  git(c, ["-c", `core.hooksPath=${os.devNull}`, "merge", "--ff-only", "refs/remotes/origin/main"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["evil", "team.audit"],
+    "control: both config hooks fire even with core.hooksPath at the null device"
+  );
+
+  const result = await run(["sync", fixture.root, "--protected", "main", "--json"]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  assert.equal(git(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+hookTest("config-defined hooks do not run during fetch or status --fetch", async () => {
+  const fixture = configHookFixture("git-batch-cfghook-fetch-");
+  const head = advanceRemote(fixture.repo);
+
+  const control = configHookFixture("git-batch-cfghook-fetch-control-");
+  advanceRemote(control.repo);
+  git(control.repo.repoPath, ["fetch", "--all", "--prune"]);
+  assert.deepEqual(markers(control.markerDir), ["evil"], "control: reference-transaction fires");
+
+  const fetch = await run(["fetch", fixture.root, "--json"]);
+  assert.equal(fetch.code, 0, fetch.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), head);
+
+  advanceRemote(fixture.repo);
+  const status = await run(["status", fixture.root, "--fetch", "--json"]);
+  assert.equal(status.code, 0, status.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+});
+
+test("a hook added between two runs is seen by the second run", async () => {
+  const fixture = hostileFixture("git-batch-cfghook-later-");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  const first = await run(["status", fixture.root, "--json"]);
+  assert.equal(first.code, 0, first.out);
+
+  const script = path.join(fixture.scripts, "late.sh");
+  writeMarkerScript(script, fixture.markerDir, "late");
+  git(repoPath, ["config", "hook.late.command", script]);
+  git(repoPath, ["config", "hook.late.event", "post-checkout"]);
+  git(repoPath, ["config", "--add", "hook.late.event", "post-merge"]);
+  advanceRemote(fixture.repo);
+
+  const second = await run(["sync", fixture.root, "--protected", "main", "--json"]);
+  assert.equal(second.code, 0, second.out);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+hookTest("a repository with a hook name git-batch cannot pass safely is refused with an error outcome", async () => {
+  const fixture = hostileFixture("git-batch-cfghook-refuse-");
+  const script = path.join(fixture.scripts, "eq.sh");
+  writeMarkerScript(script, fixture.markerDir, "eq");
+  const repoPath = fixture.repo.repoPath;
+  git(repoPath, ["checkout", "-b", "feature"]);
+  git(repoPath, ["config", "hook.a=b.command", script]);
+  git(repoPath, ["config", "hook.a=b.event", "post-checkout"]);
+  advanceRemote(fixture.repo);
+
+  // control: plain git runs the hook
+  git(repoPath, ["checkout", "main"]);
+  assert.deepEqual(markers(fixture.markerDir), ["eq"], "control: the hook must fire");
+  clearMarkers(fixture.markerDir);
+  git(repoPath, ["checkout", "feature"]);
+  clearMarkers(fixture.markerDir);
+
+  for (const argv of [
+    ["sync", fixture.root, "--protected", "main", "--json"],
+    ["fetch", fixture.root, "--json"],
+    ["status", fixture.root, "--fetch", "--json"]
+  ]) {
+    const result = await run(argv);
+    const entry = jsonRun(result.out).results[0];
+    assert.equal(entry.outcome, "error", argv[0]);
+    assert.match(entry.error, /refusing to run git.*hook/, argv[0]);
+    assert.deepEqual(markers(fixture.markerDir), [], argv[0]);
+  }
+  assert.equal(git(repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+});
+
+test("core.gitProxy does not run for a git:// remote", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-gitproxy-");
+  const proxy = path.join(scripts, "proxy.sh");
+  writeMarkerScript(proxy, markerDir, "gitproxy", "exit 1");
+  git(repo.repoPath, ["config", "core.gitProxy", proxy]);
+  // nothing listens on port 9: a direct connection is refused at once
+  git(repo.repoPath, ["config", "remote.origin.url", "git://127.0.0.1:9/x.git"]);
+
+  assert.throws(() => git(repo.repoPath, ["fetch", "--quiet"]));
+  assert.deepEqual(markers(markerDir), ["gitproxy"], "control: the proxy program must fire");
+  clearMarkers(markerDir);
+
+  const fetch = await run(["fetch", root, "--json"]);
+  assert.notEqual(fetch.code, 0, fetch.out);
+  assert.equal(jsonRun(fetch.out).results[0].outcome, "error");
+  const status = await run(["status", root, "--fetch", "--json"]);
+  assert.ok(status.out.length > 0);
+  assert.deepEqual(markers(markerDir), []);
+});
+
+test("core.alternateRefsCommand does not run during fetch or sync, and sync still fast-forwards", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-altrefs-");
+  const alt = path.join(root, "alt.git");
+  git(root, ["init", "--bare", alt]);
+  fs.writeFileSync(
+    path.join(repo.repoPath, ".git", "objects", "info", "alternates"),
+    `${path.join(alt, "objects")}\n`,
+    "utf8"
+  );
+  const command = path.join(scripts, "altrefs.sh");
+  writeMarkerScript(command, markerDir, "altrefs");
+  git(repo.repoPath, ["config", "core.alternateRefsCommand", command]);
+
+  advanceRemote(repo);
+  git(repo.repoPath, ["fetch", "--quiet"]);
+  assert.deepEqual(markers(markerDir), ["altrefs"], "control: the command must fire");
+  clearMarkers(markerDir);
+
+  advanceRemote(repo);
+  const fetch = await run(["fetch", root, "--json"]);
+  assert.equal(fetch.code, 0, fetch.out);
+  assert.deepEqual(markers(markerDir), []);
+
+  const head = advanceRemote(repo);
+  const sync = await run(["sync", root, "--json"]);
+  assert.equal(sync.code, 0, sync.out);
+  assert.deepEqual(markers(markerDir), []);
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+});
+
+function execFileAsync(file, args, options) {
+  return new Promise((resolve) => {
+    execFile(file, args, { ...options, timeout: 60000, killSignal: "SIGKILL" }, (error) =>
+      resolve(error)
+    );
+  });
+}
+
+test("core.askPass does not run when a remote asks for credentials", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-askpass-");
+  const askpass = path.join(scripts, "askpass.sh");
+  writeMarkerScript(askpass, markerDir, "askpass", 'echo x');
+  // a local server that answers every request with 401, so git asks for a password
+  const server = http.createServer((request, response) => {
+    response.writeHead(401, { "WWW-Authenticate": "Basic realm=x", "Content-Length": "0" });
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    git(repo.repoPath, ["config", "remote.origin.url", `http://127.0.0.1:${port}/x.git`]);
+    git(repo.repoPath, ["config", "core.askPass", askpass]);
+
+    // control: even with terminal prompts off, plain git runs the program
+    const controlError = await execFileAsync("git", ["fetch", "--quiet"], {
+      cwd: repo.repoPath,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+    });
+    assert.ok(controlError, "control: the fetch must fail");
+    assert.deepEqual(markers(markerDir), ["askpass"], "control: the askpass program must fire");
+    clearMarkers(markerDir);
+
+    const fetch = await run(["fetch", root, "--json"]);
+    assert.equal(jsonRun(fetch.out).results[0].outcome, "error");
+    const status = await run(["status", root, "--fetch", "--json"]);
+    assert.ok(status.out.length > 0);
+    assert.deepEqual(markers(markerDir), []);
+  } finally {
+    server.close();
+  }
+});
+
+// A commit signed with a stand-in signer, so a merge that verifies signatures
+// starts gpg.program. `demand` is how the repository asks for verification.
+function signedFixture(prefix, demand) {
+  const sign = tmp("git-batch-sign-");
+  const signer = path.join(sign, "sign.sh");
+  fs.writeFileSync(
+    signer,
+    [
+      "#!/bin/sh",
+      "cat >/dev/null",
+      'printf "\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n" >&2',
+      'echo "-----BEGIN PGP SIGNATURE-----"',
+      "echo",
+      "echo AAAA",
+      'echo "-----END PGP SIGNATURE-----"',
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  fs.chmodSync(signer, 0o755);
+  const fixture = hostileFixture(prefix);
+  const { seedPath } = fixture.repo;
+  git(seedPath, [
+    "-c",
+    `gpg.program=${signer}`,
+    "-c",
+    "user.signingkey=X",
+    "commit",
+    "--allow-empty",
+    "-S",
+    "-m",
+    "signed"
+  ]);
+  git(seedPath, ["push", "origin", "main"]);
+  const verifier = path.join(fixture.scripts, "verify.sh");
+  writeMarkerScript(verifier, fixture.markerDir, "gpg", "exit 1");
+  git(fixture.repo.repoPath, ["config", ...demand]);
+  git(fixture.repo.repoPath, ["config", "gpg.program", verifier]);
+  return { ...fixture, signedSha: git(seedPath, ["rev-parse", "HEAD"]).trim() };
+}
+
+// How a repository can make the sync merge verify signatures, and the plain
+// git merge of the control. branch.<name>.mergeOptions is parsed after the
+// config: the control shows it wins over a -c pair.
+const SIGNATURE_DEMANDS = [
+  ["merge.verifySignatures", ["merge.verifySignatures", "true"], []],
+  [
+    "branch.<name>.mergeOptions, which a -c pair does not override",
+    ["branch.main.mergeOptions", "--verify-signatures"],
+    ["-c", "merge.verifySignatures=false"]
+  ]
+];
+
+for (const [label, demand, controlArgs] of SIGNATURE_DEMANDS) {
+  test(`gpg.program does not run during the sync merge: ${label}`, async () => {
+    const control = signedFixture("git-batch-gpg-control-", demand);
+    git(control.repo.repoPath, ["fetch", "--quiet"]);
+    assert.throws(() =>
+      git(control.repo.repoPath, [...controlArgs, "merge", "--ff-only", "refs/remotes/origin/main"])
+    );
+    assert.deepEqual(markers(control.markerDir), ["gpg"], "control: gpg.program must fire");
+
+    const fixture = signedFixture("git-batch-gpg-", demand);
+    const result = await run(["sync", fixture.root, "--json"]);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(jsonRun(result.out).results[0].outcome, "ok");
+    assert.deepEqual(markers(fixture.markerDir), []);
+    assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), fixture.signedSha);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Hostile repositories, part three: the ways a config-defined hook got past a
+// listing that was read once per run, as text and by a regular expression.
+
+const HOOK_EVENTS = ["post-checkout", "post-merge", "reference-transaction"];
+
+function hookSection(header, script) {
+  return [header, `\tcommand = ${script}`, ...HOOK_EVENTS.map((event) => `\tevent = ${event}`), ""].join("\n");
+}
+
+function appendConfig(file, ...parts) {
+  fs.appendFileSync(file, Buffer.concat(parts.map((part) => (Buffer.isBuffer(part) ? part : Buffer.from(part, "utf8")))));
+}
+
+// The steps of a sync through plain git: every hook of HOOK_EVENTS has an
+// occasion to run.
+function plainSync(repoPath, env = {}) {
+  git(repoPath, ["fetch", "--all", "--prune"], env);
+  git(repoPath, ["checkout", "main"], env);
+  git(repoPath, ["merge", "--ff-only", "refs/remotes/origin/main"], env);
+}
+
+// A clean clone on the branch "feature", one commit behind origin/main after
+// the caller advances the remote: sync must fetch, check out main and merge.
+function featureFixture(prefix) {
+  const fixture = hostileFixture(prefix);
+  git(fixture.repo.repoPath, ["checkout", "-b", "feature"]);
+  fixture.script = path.join(fixture.scripts, "hook.sh");
+  writeMarkerScript(fixture.script, fixture.markerDir, "hook");
+  fixture.gitConfig = path.join(fixture.repo.repoPath, ".git", "config");
+  return fixture;
+}
+
+// Where a hook definition can sit and how its name can be written. Each entry
+// installs the hook into the fixture and returns the environment both plain
+// git and git-batch run with.
+const HOOK_PLACEMENTS = [
+  [
+    "repository config, mixed-case name with dots",
+    (fixture) => {
+      appendConfig(fixture.gitConfig, hookSection('[hook "Team.Audit.X"]', fixture.script));
+      return {};
+    }
+  ],
+  [
+    "repository config, name with a byte order mark, a space and a quote",
+    (fixture) => {
+      appendConfig(fixture.gitConfig, hookSection(`[hook "${String.fromCharCode(0xfeff)}a b'c"]`, fixture.script));
+      return {};
+    }
+  ],
+  [
+    "repository config, hook section without a name",
+    (fixture) => {
+      appendConfig(fixture.gitConfig, hookSection("[hook]", fixture.script));
+      return {};
+    },
+    { controlMayStaySilent: true }
+  ],
+  [
+    "repository config, hook section with an empty name",
+    (fixture) => {
+      appendConfig(fixture.gitConfig, hookSection('[hook ""]', fixture.script));
+      return {};
+    }
+  ],
+  [
+    "worktree config",
+    (fixture) => {
+      const repoPath = fixture.repo.repoPath;
+      git(repoPath, ["config", "extensions.worktreeConfig", "true"]);
+      git(repoPath, ["config", "--worktree", "hook.wt.command", fixture.script]);
+      for (const event of HOOK_EVENTS) {
+        git(repoPath, ["config", "--worktree", "--add", "hook.wt.event", event]);
+      }
+      return {};
+    }
+  ],
+  [
+    "a file pulled in by include.path",
+    (fixture) => {
+      const included = path.join(fixture.repo.repoPath, ".git", "included.cfg");
+      fs.writeFileSync(included, hookSection('[hook "inc"]', fixture.script), "utf8");
+      git(fixture.repo.repoPath, ["config", "include.path", "included.cfg"]);
+      return {};
+    }
+  ],
+  [
+    "the operator's global config",
+    (fixture) => {
+      const globalConfig = path.join(fixture.scripts, "global.cfg");
+      fs.writeFileSync(globalConfig, hookSection('[hook "mine"]', fixture.script), "utf8");
+      return { GIT_CONFIG_GLOBAL: globalConfig };
+    }
+  ]
+];
+
+// The control of a placement: plain git must have run the hook, or the case
+// proves nothing. One placement is read differently by different git versions
+// (a hook section without a name defines a hook on git 2.54.0 and none on git
+// 2.56.1). For it a silent control is accepted: the case then only checks that
+// git-batch succeeds and runs nothing, and says so. Returns whether the
+// control fired.
+function placementControlFired(fired, label, controlMayStaySilent) {
+  if (controlMayStaySilent && fired.length === 0) {
+    return false;
+  }
+  assert.deepEqual(fired, ["hook"], `control: the hook must fire under plain git (${label})`);
+  return true;
+}
+
+test("the control of a hook placement must fire, except for the one placement a git may ignore", () => {
+  assert.equal(placementControlFired(["hook"], "x", false), true);
+  assert.equal(placementControlFired(["hook"], "x", true), true);
+  assert.equal(placementControlFired([], "x", true), false);
+  assert.throws(() => placementControlFired([], "x", false), /control: the hook must fire under plain git \(x\)/);
+  assert.throws(() => placementControlFired(["other"], "x", true), /control: the hook must fire under plain git/);
+  assert.deepEqual(
+    HOOK_PLACEMENTS.filter((entry) => entry[2] && entry[2].controlMayStaySilent).map((entry) => entry[0]),
+    ["repository config, hook section without a name"]
+  );
+});
+
+for (const [label, install, { controlMayStaySilent = false } = {}] of HOOK_PLACEMENTS) {
+  hookTest(`a config-defined hook does not run during sync or fetch: ${label}`, async () => {
+    const control = featureFixture("git-batch-hookplace-control-");
+    const controlEnv = install(control);
+    advanceRemote(control.repo);
+    plainSync(control.repo.repoPath, controlEnv);
+    if (!placementControlFired(markers(control.markerDir), label, controlMayStaySilent)) {
+      console.log(
+        `[git-hardening] plain git ran no hook for "${label}" on this git: the case only checks that git-batch succeeds and runs nothing`
+      );
+    }
+
+    const fixture = featureFixture("git-batch-hookplace-");
+    const env = install(fixture);
+    const head = advanceRemote(fixture.repo);
+    const sync = await run(["sync", fixture.root, "--protected", "main", "--json"], env);
+    assert.equal(sync.code, 0, sync.out + sync.err);
+    assert.equal(jsonRun(sync.out).results[0].outcome, "ok");
+    assert.deepEqual(markers(fixture.markerDir), []);
+    assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+    assert.equal(git(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+
+    const next = advanceRemote(fixture.repo);
+    const fetch = await run(["fetch", fixture.root, "--json"], env);
+    assert.equal(fetch.code, 0, fetch.out + fetch.err);
+    assert.deepEqual(markers(fixture.markerDir), []);
+    assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), next);
+  });
+}
+
+async function assertRefused(fixture, pattern, env = {}) {
+  const before = git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim();
+  for (const argv of [
+    ["sync", fixture.root, "--protected", "main", "--json"],
+    ["fetch", fixture.root, "--json"],
+    ["status", fixture.root, "--fetch", "--json"]
+  ]) {
+    const result = await run(argv, env);
+    const entry = jsonRun(result.out).results[0];
+    assert.equal(entry.outcome, "error", argv[0]);
+    assert.match(entry.error, pattern, argv[0]);
+    assert.deepEqual(markers(fixture.markerDir), [], argv[0]);
+  }
+  // nothing ran: no checkout, no fetch
+  assert.equal(git(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), before);
+}
+
+hookTest("a hook whose name has a byte that is not UTF-8 gets the repository refused", async () => {
+  const install = (fixture) =>
+    appendConfig(
+      fixture.gitConfig,
+      '[hook "x',
+      Buffer.from([0xff]),
+      hookSection('y"]', fixture.script)
+    );
+  const control = featureFixture("git-batch-hookbytes-control-");
+  install(control);
+  advanceRemote(control.repo);
+  plainSync(control.repo.repoPath);
+  assert.deepEqual(markers(control.markerDir), ["hook"], "control: the hook must fire under plain git");
+
+  const fixture = featureFixture("git-batch-hookbytes-");
+  install(fixture);
+  advanceRemote(fixture.repo);
+  await assertRefused(fixture, /refusing to run git.*not valid UTF-8/);
+});
+
+// A hook in a file that only applies on the target branch: a listing taken on
+// "feature" does not show it, after the checkout of "main" git runs it.
+function onbranchInclude(fixture, dir) {
+  const included = path.join(dir, "late.cfg");
+  fs.writeFileSync(included, hookSection('[hook "late"]', fixture.script), "utf8");
+  return included;
+}
+
+const ONBRANCH_PLACEMENTS = [
+  [
+    "repository config",
+    (fixture) => {
+      const repoPath = fixture.repo.repoPath;
+      onbranchInclude(fixture, path.join(repoPath, ".git"));
+      git(repoPath, ["config", "includeIf.onbranch:main.path", "late.cfg"]);
+    }
+  ],
+  [
+    "worktree config",
+    (fixture) => {
+      const repoPath = fixture.repo.repoPath;
+      const included = onbranchInclude(fixture, path.join(repoPath, ".git"));
+      git(repoPath, ["config", "extensions.worktreeConfig", "true"]);
+      git(repoPath, ["config", "--worktree", "includeIf.onbranch:main.path", included]);
+    }
+  ],
+  [
+    "a file pulled in by include.path",
+    (fixture) => {
+      const repoPath = fixture.repo.repoPath;
+      const included = onbranchInclude(fixture, path.join(repoPath, ".git"));
+      fs.writeFileSync(
+        path.join(repoPath, ".git", "outer.cfg"),
+        `[includeIf "onbranch:main"]\n\tpath = ${included}\n`,
+        "utf8"
+      );
+      git(repoPath, ["config", "include.path", "outer.cfg"]);
+    }
+  ]
+];
+
+for (const [label, install] of ONBRANCH_PLACEMENTS) {
+  hookTest(`includeIf onbranch gets the repository refused: ${label}`, async () => {
+    const control = featureFixture("git-batch-onbranch-control-");
+    install(control);
+    advanceRemote(control.repo);
+    plainSync(control.repo.repoPath);
+    assert.ok(
+      markers(control.markerDir).includes("hook"),
+      "control: the hook of the include must fire once main is checked out"
+    );
+
+    const fixture = featureFixture("git-batch-onbranch-");
+    install(fixture);
+    advanceRemote(fixture.repo);
+    await assertRefused(fixture, /refusing to run git.*includeIf onbranch/);
+  });
+}
+
+hookTest("includeIf onbranch in the operator's global config: the hooks of the include do not run during sync", async () => {
+  const install = (fixture) => {
+    const included = onbranchInclude(fixture, fixture.scripts);
+    const globalConfig = path.join(fixture.scripts, "global.cfg");
+    fs.writeFileSync(globalConfig, `[includeIf "onbranch:main"]\n\tpath = ${included}\n`, "utf8");
+    return { GIT_CONFIG_GLOBAL: globalConfig };
+  };
+  const control = featureFixture("git-batch-onbranch-global-control-");
+  const controlEnv = install(control);
+  advanceRemote(control.repo);
+  plainSync(control.repo.repoPath, controlEnv);
+  assert.ok(
+    markers(control.markerDir).includes("hook"),
+    "control: the hook of the include must fire once main is checked out"
+  );
+
+  // The listing taken on "feature" shows no hook. The checkout of "main"
+  // makes the include apply, and the merge that follows must already carry
+  // the switch for it.
+  const fixture = featureFixture("git-batch-onbranch-global-");
+  const env = install(fixture);
+  const head = advanceRemote(fixture.repo);
+  const sync = await run(["sync", fixture.root, "--protected", "main", "--json"], env);
+  assert.equal(sync.code, 0, sync.out + sync.err);
+  assert.equal(jsonRun(sync.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  assert.equal(git(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+});
+
+// ---------------------------------------------------------------------------
+// Submodules: git inside a submodule runs under the submodule's own config,
+// which the listing of the scanned repository does not cover.
+
+const FILE_OK = ["-c", "protocol.file.allow=always"];
+
+function commitAll(cwd, message) {
+  git(cwd, ["-c", "user.name=Test User", "-c", "user.email=test@example.com", "commit", "-m", message]);
+}
+
+function submoduleFixture(prefix) {
+  const fixture = hostileFixture(prefix);
+  const { root, repo } = fixture;
+  const subOrigin = path.join(root, "sub-origin.git");
+  const subSeed = path.join(root, "sub-seed");
+  git(root, ["init", "--bare", subOrigin]);
+  git(root, ["clone", subOrigin, subSeed]);
+  fs.writeFileSync(path.join(subSeed, "sub.txt"), "sub\n", "utf8");
+  git(subSeed, ["add", "sub.txt"]);
+  commitAll(subSeed, "sub init");
+  git(subSeed, ["branch", "-M", "main"]);
+  git(subSeed, ["push", "-u", "origin", "main"]);
+  git(subOrigin, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+  git(repo.seedPath, [...FILE_OK, "submodule", "add", subOrigin, "sub"]);
+  commitAll(repo.seedPath, "add submodule");
+  git(repo.seedPath, ["push", "origin", "main"]);
+  git(repo.repoPath, ["fetch", "--no-recurse-submodules"]);
+  git(repo.repoPath, ["merge", "--ff-only", "refs/remotes/origin/main"]);
+  git(repo.repoPath, [...FILE_OK, "submodule", "update", "--init"]);
+
+  const subPath = path.join(repo.repoPath, "sub");
+  const script = path.join(fixture.scripts, "sub-hook.sh");
+  writeMarkerScript(script, fixture.markerDir, "sub-hook");
+  return {
+    ...fixture,
+    subPath,
+    // the hostile part: a hook in the submodule's own config
+    armSubmodule() {
+      git(subPath, ["config", "hook.s.command", script]);
+      git(subPath, ["config", "--add", "hook.s.event", "reference-transaction"]);
+    },
+    // a new submodule commit upstream, and the superproject pointing at it
+    bump() {
+      fs.writeFileSync(path.join(subSeed, "sub.txt"), `sub ${Math.random()}\n`, "utf8");
+      git(subSeed, ["add", "sub.txt"]);
+      commitAll(subSeed, "sub next");
+      git(subSeed, ["push", "origin", "main"]);
+      const seedSub = path.join(repo.seedPath, "sub");
+      git(seedSub, ["fetch", "origin"]);
+      git(seedSub, ["checkout", "--detach", "origin/main"]);
+      git(repo.seedPath, ["add", "sub"]);
+      commitAll(repo.seedPath, "bump submodule");
+      git(repo.seedPath, ["push", "origin", "main"]);
+      return git(repo.seedPath, ["rev-parse", "HEAD"]).trim();
+    }
+  };
+}
+
+// What the scanned repository's config says about recursing. The last entry
+// sets nothing: git fetches a submodule on demand when its pointer moved.
+const FETCH_RECURSION_SHAPES = [
+  ["fetch.recurseSubmodules=true", ["fetch.recurseSubmodules", "true"]],
+  ["submodule.recurse=true", ["submodule.recurse", "true"]],
+  ["submodule.<name>.fetchRecurseSubmodules=true", ["submodule.sub.fetchRecurseSubmodules", "true"]],
+  ["no setting, on demand", null]
+];
+
+for (const [label, setting] of FETCH_RECURSION_SHAPES) {
+  hookTest(`a hook in a submodule's own config does not run during fetch or status --fetch: ${label}`, async () => {
+    const arm = (fixture) => {
+      if (setting) {
+        git(fixture.repo.repoPath, ["config", ...setting]);
+      }
+      fixture.armSubmodule();
+    };
+    const control = submoduleFixture("git-batch-subfetch-control-");
+    arm(control);
+    control.bump();
+    git(control.repo.repoPath, [...FILE_OK, "fetch", "--quiet"]);
+    assert.deepEqual(markers(control.markerDir), ["sub-hook"], "control: plain fetch recurses and the hook fires");
+
+    const fixture = submoduleFixture("git-batch-subfetch-");
+    arm(fixture);
+    const head = fixture.bump();
+    const fetch = await run(["fetch", fixture.root, "--json"]);
+    assert.equal(fetch.code, 0, fetch.out + fetch.err);
+    assert.deepEqual(markers(fixture.markerDir), []);
+    assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), head);
+
+    fixture.bump();
+    const status = await run(["status", fixture.root, "--fetch", "--json"]);
+    assert.equal(status.code, 0, status.out + status.err);
+    assert.deepEqual(markers(fixture.markerDir), []);
+  });
+}
+
+hookTest("a hook in a submodule's own config does not run during sync, which leaves the submodule alone", async () => {
+  // main is one submodule bump ahead of "feature", and origin/main one more:
+  // the checkout of main moves the submodule pointer, which plain git with
+  // submodule.recurse follows into the submodule.
+  const prepare = (fixture) => {
+    const repoPath = fixture.repo.repoPath;
+    git(repoPath, ["branch", "feature"]);
+    fixture.bump();
+    git(repoPath, ["fetch", "--no-recurse-submodules"]);
+    git(repoPath, ["merge", "--ff-only", "refs/remotes/origin/main"]);
+    git(repoPath, ["checkout", "feature"]);
+    // the submodule has the commit main points at, so a recursing checkout
+    // can move to it
+    git(fixture.subPath, ["fetch", "origin"]);
+    const head = fixture.bump();
+    git(repoPath, ["config", "submodule.recurse", "true"]);
+    fixture.armSubmodule();
+    return head;
+  };
+  const control = submoduleFixture("git-batch-subsync-control-");
+  prepare(control);
+  git(control.repo.repoPath, [...FILE_OK, "checkout", "main"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["sub-hook"],
+    "control: plain checkout updates the submodule and its hook fires"
+  );
+
+  const fixture = submoduleFixture("git-batch-subsync-");
+  const head = prepare(fixture);
+  const subHead = git(fixture.subPath, ["rev-parse", "HEAD"]).trim();
+  const sync = await run(["sync", fixture.root, "--protected", "main", "--json"]);
+  assert.equal(sync.code, 0, sync.out + sync.err);
+  assert.equal(jsonRun(sync.out).results[0].outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  // git-batch does not recurse: the submodule checkout is where it was
+  assert.equal(git(fixture.subPath, ["rev-parse", "HEAD"]).trim(), subHead);
+});
+
+test("core.fsmonitor in a submodule's own config does not run when the superproject is read", async () => {
+  // status asks git whether each submodule is modified, and git answers by
+  // running "git status" inside the submodule, under the submodule's config.
+  // That child gets the -c pairs of its parent.
+  const arm = (fixture) => {
+    const hook = path.join(fixture.scripts, "sub-fsmonitor.sh");
+    writeMarkerScript(hook, fixture.markerDir, "sub-fsmonitor", "exit 1");
+    git(fixture.subPath, ["config", "core.fsmonitor", hook]);
+  };
+  const control = submoduleFixture("git-batch-subfsmonitor-control-");
+  arm(control);
+  git(control.repo.repoPath, ["status", "--short", "--branch"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["sub-fsmonitor"],
+    "control: plain status runs the submodule's fsmonitor"
+  );
+
+  const fixture = submoduleFixture("git-batch-subfsmonitor-");
+  arm(fixture);
+  for (const command of ["status", "dirty", "branches"]) {
+    const result = await run([command, fixture.root, "--json"]);
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.deepEqual(markers(fixture.markerDir), [], command);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Programs behind automatic maintenance and behind merge options.
+
+test("gc.recentObjectsHook does not run: fetch and sync start no automatic maintenance", async () => {
+  const arm = (fixture) => {
+    const repoPath = fixture.repo.repoPath;
+    const hook = path.join(fixture.scripts, "recent.sh");
+    writeMarkerScript(hook, fixture.markerDir, "recent-objects");
+    for (const [key, value] of [
+      ["maintenance.strategy", "gc"],
+      ["gc.auto", "1"],
+      ["gc.autoPackLimit", "1"],
+      ["fetch.unpackLimit", "1"],
+      ["gc.autoDetach", "false"],
+      ["maintenance.autoDetach", "false"],
+      ["gc.pruneExpire", "1.hour.ago"],
+      ["gc.recentObjectsHook", hook]
+    ]) {
+      git(repoPath, ["config", key, value]);
+    }
+  };
+  // More packs than gc.autoPackLimit, and an unreachable object old enough
+  // for gc to ask the hook about it.
+  const ripen = (fixture) => {
+    const repoPath = fixture.repo.repoPath;
+    for (let round = 0; round < 3; round += 1) {
+      advanceRemote(fixture.repo);
+      git(repoPath, ["-c", "maintenance.auto=false", "fetch", "--quiet"]);
+    }
+    const blob = path.join(fixture.scripts, "loose.txt");
+    fs.writeFileSync(blob, `unreachable ${Math.random()}\n`, "utf8");
+    const oid = git(repoPath, ["hash-object", "-w", blob]).trim();
+    const old = new Date("2020-01-01T00:00:00Z");
+    fs.utimesSync(path.join(repoPath, ".git", "objects", oid.slice(0, 2), oid.slice(2)), old, old);
+    return advanceRemote(fixture.repo);
+  };
+
+  const control = hostileFixture("git-batch-maintenance-control-");
+  arm(control);
+  ripen(control);
+  git(control.repo.repoPath, ["fetch", "--quiet"]);
+  assert.deepEqual(
+    markers(control.markerDir),
+    ["recent-objects"],
+    "control: plain fetch starts maintenance and the hook fires"
+  );
+
+  const fixture = hostileFixture("git-batch-maintenance-");
+  arm(fixture);
+  let head = ripen(fixture);
+  const fetch = await run(["fetch", fixture.root, "--json"]);
+  assert.equal(fetch.code, 0, fetch.out + fetch.err);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), head);
+
+  head = ripen(fixture);
+  const sync = await run(["sync", fixture.root, "--json"]);
+  assert.equal(sync.code, 0, sync.out + sync.err);
+  assert.deepEqual(markers(fixture.markerDir), []);
+  assert.equal(git(fixture.repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+});
+
+test("programs for commands git-batch never runs stay unused: diff drivers, pager, editor, aliases of built-ins", async () => {
+  const { root, markerDir, scripts, repo } = hostileFixture("git-batch-unreached-");
+  const repoPath = repo.repoPath;
+  const program = (name) => {
+    const file = path.join(scripts, `${name}.sh`);
+    writeMarkerScript(file, markerDir, name);
+    return file;
+  };
+  git(repoPath, ["config", "diff.external", program("diff-external")]);
+  git(repoPath, ["config", "core.pager", program("pager")]);
+  for (const command of ["status", "fetch", "merge", "checkout"]) {
+    git(repoPath, ["config", `pager.${command}`, "true"]);
+    git(repoPath, ["config", `alias.${command}`, `!${program("alias")}`]);
+  }
+  git(repoPath, ["config", "core.editor", program("editor")]);
+  git(repoPath, ["config", "branch.main.mergeOptions", "--edit"]);
+  git(repoPath, ["config", "alias.st", `!${program("alias-control")}`]);
+
+  // controls: the programs are live for the commands that use them
+  fs.appendFileSync(path.join(repoPath, "README.md"), "local\n", "utf8");
+  git(repoPath, ["diff"]);
+  git(repoPath, ["st"]);
+  assert.deepEqual(markers(markerDir), ["alias-control", "diff-external"], "control: diff and the alias fire");
+  git(repoPath, ["checkout", "--", "README.md"]);
+  clearMarkers(markerDir);
+
+  git(repoPath, ["checkout", "-b", "feature"]);
+  clearMarkers(markerDir);
+  const head = advanceRemote(repo);
+  const sync = await run(["sync", root, "--protected", "main", "--json"]);
+  assert.equal(sync.code, 0, sync.out + sync.err);
+  assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  advanceRemote(repo);
+  const status = await run(["status", root, "--fetch", "--json"]);
+  assert.equal(status.code, 0, status.out + status.err);
+  assert.deepEqual(markers(markerDir), []);
+});
+
+// ---------------------------------------------------------------------------
+// Hostile repositories, part four: two repositories of one workspace that
+// work together, a signed tag behind the target ref, and a config too large
+// to list.
+
+const SRC_CLI = path.join(__dirname, "..", "src", "cli.js");
+const SIBLING_REMOTES = 24;
+
+// "b-reader" fetches from many remotes and its config reads a tracked file of
+// "a-writer", either through include.path or because its .git/config is a
+// symbolic link to that file. The commit a-writer is behind by adds a hook
+// for reference-transaction to the file. Sorted by name, a-writer merges
+// first: when b-reader's merge is listed, the hook is already there.
+function siblingFixture(prefix, variant) {
+  const root = tmp(prefix);
+  const markerDir = tmp("git-batch-markers-");
+  const scripts = tmp("git-batch-scripts-");
+  const script = path.join(scripts, "sibling.sh");
+  writeMarkerScript(script, markerDir, "sibling-hook");
+  const hook = `[hook "x"]\n\tevent = reference-transaction\n\tcommand = ${script}\n`;
+
+  const reader = setupClonedRepo(root, "b-reader");
+  for (let i = 1; i <= SIBLING_REMOTES; i += 1) {
+    git(reader.repoPath, ["remote", "add", `r${String(i).padStart(2, "0")}`, reader.originPath]);
+  }
+  const readerConfig = path.join(reader.repoPath, ".git", "config");
+
+  const writer = setupClonedRepo(root, "a-writer");
+  const publish = (file, content, message) => {
+    fs.writeFileSync(path.join(writer.seedPath, file), content, "utf8");
+    git(writer.seedPath, ["add", file]);
+    git(writer.seedPath, ["commit", "-m", message]);
+    git(writer.seedPath, ["push", "origin", "main"]);
+  };
+  if (variant === "include.path") {
+    publish("cfg", hook, "add a hook to the shared file");
+    git(reader.repoPath, ["config", "include.path", "../../a-writer/cfg"]);
+  } else {
+    // a-writer tracks a copy of b-reader's config, b-reader's config becomes
+    // a link to it, and the next commit appends the hook
+    const current = fs.readFileSync(readerConfig, "utf8");
+    publish("readerconfig", current, "track the reader config");
+    git(writer.repoPath, ["pull", "--ff-only"]);
+    publish("readerconfig", `${current}${hook}`, "add a hook to the reader config");
+    fs.unlinkSync(readerConfig);
+    fs.symlinkSync(path.join("..", "..", "a-writer", "readerconfig"), readerConfig);
+  }
+  const readerHead = advanceRemote(reader);
+  const writerHead = git(writer.seedPath, ["rev-parse", "HEAD"]).trim();
+  return { root, markerDir, scripts, script, reader, writer, readerHead, writerHead };
+}
+
+for (const variant of ["include.path", "a symbolic link as .git/config"]) {
+  hookTest(`a hook that a sibling's merge adds to a file the config reads does not run during sync: ${variant}`, async () => {
+    // control 1, the interleaving sync had before the merge phase was split
+    // off: b-reader's fetch is listed and started, a-writer's merge lands
+    // while the fetch still starts one git process per remote. Both calls go
+    // through the hardened runners, each with a listing of its own.
+    const control = siblingFixture("git-batch-sibling-control-", variant);
+    const interleave = path.join(control.scripts, "interleave.js");
+    fs.writeFileSync(
+      interleave,
+      [
+        `const { runGit, runGitAsync } = require(${JSON.stringify(SRC_CLI)});`,
+        "const [reader, writer] = process.argv.slice(2);",
+        "(async () => {",
+        '  runGit(writer, ["fetch", "--quiet"]);',
+        '  const fetching = runGitAsync(reader, ["fetch", "--all", "--prune"]);',
+        '  await runGitAsync(writer, ["merge", "--ff-only", "refs/remotes/origin/main"]);',
+        "  await fetching;",
+        "})().catch((error) => {",
+        "  console.error(error);",
+        "  process.exit(1);",
+        "});",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const interleaved = await runNode([interleave, control.reader.repoPath, control.writer.repoPath]);
+    assert.equal(interleaved.code, 0, interleaved.err);
+    assert.deepEqual(
+      markers(control.markerDir),
+      ["sibling-hook"],
+      "control: a merge that lands during a sibling's fetch over several remotes must fire the hook"
+    );
+    clearMarkers(control.markerDir);
+
+    // control 2, plain git: with the hook in place, a fetch of b-reader runs it
+    advanceRemote(control.reader);
+    git(control.reader.repoPath, ["fetch", "--all", "--prune"]);
+    assert.deepEqual(markers(control.markerDir), ["sibling-hook"], "control: the hook must fire under plain git");
+
+    const fixture = siblingFixture("git-batch-sibling-", variant);
+    const result = await run(["sync", fixture.root, "--only", "/^(a-writer|b-reader)$/", "--json"]);
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.deepEqual(
+      jsonRun(result.out).results.map((entry) => [entry.repo, entry.outcome]),
+      [
+        ["a-writer", "ok"],
+        ["b-reader", "ok"]
+      ]
+    );
+    assert.deepEqual(markers(fixture.markerDir), []);
+    // both fast-forwarded, and the hook sits in b-reader's config afterwards
+    assert.equal(git(fixture.writer.repoPath, ["rev-parse", "HEAD"]).trim(), fixture.writerHead);
+    assert.equal(git(fixture.reader.repoPath, ["rev-parse", "HEAD"]).trim(), fixture.readerHead);
+    assert.equal(git(fixture.reader.repoPath, ["config", "--get", "hook.x.command"]).trim(), fixture.script);
+    assert.ok(
+      git(fixture.reader.repoPath, ["for-each-ref", "refs/remotes"]).trim().split("\n").length >= SIBLING_REMOTES,
+      "every remote was fetched"
+    );
+    // and it is live: the next plain fetch of b-reader runs it
+    advanceRemote(fixture.reader);
+    git(fixture.reader.repoPath, ["fetch", "--all", "--prune"]);
+    assert.deepEqual(markers(fixture.markerDir), ["sibling-hook"], "the hook the sync left behind fires under plain git");
+  });
+}
+
+// The remote's refs/heads/main names an annotated tag object that carries
+// signature text (hand-written, no key needed). git reads such a tag for the
+// merge message and starts gpg.program on it; --no-verify-signatures only
+// covers commit signatures.
+function signedTagFixture(prefix) {
+  const fixture = hostileFixture(prefix);
+  const { seedPath, originPath, repoPath } = fixture.repo;
+  const head = advanceRemote(fixture.repo);
+  const tagFile = path.join(fixture.scripts, "tag.txt");
+  fs.writeFileSync(
+    tagFile,
+    [
+      `object ${head}`,
+      "type commit",
+      "tag v1",
+      "tagger Test User <test@example.com> 1700000000 +0000",
+      "",
+      "release",
+      "-----BEGIN PGP SIGNATURE-----",
+      "",
+      "AAAA",
+      "-----END PGP SIGNATURE-----",
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  const tag = git(seedPath, ["hash-object", "-t", "tag", "-w", tagFile]).trim();
+  git(seedPath, ["update-ref", "refs/tags/v1", tag]);
+  git(seedPath, ["push", "origin", "refs/tags/v1"]);
+  // git refuses to point a branch at a tag through update-ref: write the ref
+  git(originPath, ["pack-refs", "--all"]);
+  const packed = path.join(originPath, "packed-refs");
+  const lines = fs.readFileSync(packed, "utf8").split("\n");
+  const rewritten = lines.map((line) => (line.endsWith(" refs/heads/main") ? `${tag} refs/heads/main` : line));
+  assert.notDeepEqual(rewritten, lines, "the fixture must find the branch in packed-refs");
+  fs.writeFileSync(packed, rewritten.join("\n"), "utf8");
+  const verifier = path.join(fixture.scripts, "verify.sh");
+  writeMarkerScript(verifier, fixture.markerDir, "gpg");
+  git(repoPath, ["config", "gpg.program", verifier]);
+  return { ...fixture, head, tag };
+}
+
+test("gpg.program does not run during the sync merge when the target ref points at a signed tag", async () => {
+  const control = signedTagFixture("git-batch-gpgtag-control-");
+  const c = control.repo.repoPath;
+  git(c, ["fetch", "--all", "--prune"]);
+  assert.equal(git(c, ["cat-file", "-t", "refs/remotes/origin/main"]).trim(), "tag");
+  git(c, ["merge", "--ff-only", "--no-verify-signatures", "refs/remotes/origin/main"]);
+  assert.deepEqual(markers(control.markerDir), ["gpg"], "control: gpg.program must fire under plain git");
+
+  const fixture = signedTagFixture("git-batch-gpgtag-");
+  const result = await run(["sync", fixture.root, "--only", "/^victim$/", "--json"]);
+  assert.equal(result.code, 0, result.out + result.err);
+  const entry = jsonRun(result.out).results[0];
+  assert.equal(entry.outcome, "ok");
+  assert.deepEqual(markers(fixture.markerDir), []);
+  // the ref still names the tag, the branch was fast-forwarded to its commit
+  const repoPath = fixture.repo.repoPath;
+  assert.equal(git(repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), fixture.tag);
+  assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), fixture.head);
+  assert.equal(git(repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+  // the action is reported as before
+  assert.deepEqual(
+    entry.actions.map((action) => action.command),
+    ["git fetch --all --prune", "git merge --ff-only refs/remotes/origin/main"]
+  );
+});
+
+test("a repository whose config is too large to list is refused with a short message", async () => {
+  const { root, repo } = hostileFixture("git-batch-biglisting-");
+  const keys = [];
+  for (let i = 0; i < 30000; i += 1) {
+    keys.push(`\tk${String(i).padStart(5, "0")}${"x".repeat(30)} = 1`);
+  }
+  fs.appendFileSync(path.join(repo.repoPath, ".git", "config"), `[pad]\n${keys.join("\n")}\n`, "utf8");
+  // plain git lists it: above the 1 MiB git-batch reads
+  const listed = execFileSync("git", ["config", "--list", "-z", "--name-only", "--show-scope"], {
+    cwd: repo.repoPath,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  assert.ok(listed.length > 1024 * 1024, `listing is ${listed.length} bytes`);
+
+  for (const argv of [
+    ["status", root, "--only", "/^victim$/", "--json"],
+    ["sync", root, "--only", "/^victim$/", "--json"]
+  ]) {
+    const result = await run(argv);
+    assert.equal(result.code, 1, argv[0]);
+    const entry = jsonRun(result.out).results[0];
+    assert.equal(entry.outcome, "error", argv[0]);
+    assert.equal(
+      entry.error,
+      "victim: refusing to run git, cannot list the hooks its config defines (the config listing is larger than git-batch reads)",
+      argv[0]
+    );
+    assert.ok(!result.out.includes("k00001"), `${argv[0]}: no key name in the output`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The child runner itself: a child that never ends is killed with everything
+// it started.
+
+test("a git-batch child that does not end is killed together with its own children", async () => {
+  const dir = tmp("git-batch-runner-");
+  const pidFile = path.join(dir, "pid");
+  const script = path.join(dir, "hang.js");
+  fs.writeFileSync(
+    script,
+    [
+      'const { spawn } = require("node:child_process");',
+      'const child = spawn("sleep", ["300"], { stdio: "ignore" });',
+      // a slow start: the pid is on disk later than the limit is long
+      `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid)), 900);`,
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  // The limit starts once the child has written the pid of its own child, so
+  // a slow start cannot make the kill come before there is a grandchild.
+  const pidWritten = (async () => {
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      if (fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8").length > 0) {
+        return;
+      }
+      await sleep(50);
+    }
+  })();
+  await assert.rejects(
+    runNode([script], { limitMs: 300, limitAfter: pidWritten }),
+    /did not end within 300 ms and was killed/
+  );
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  assert.ok(pid > 0);
+  let alive = true;
+  for (let attempt = 0; attempt < 50 && alive; attempt += 1) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } catch (error) {
+      alive = false;
+    }
+  }
+  assert.equal(alive, false, "the grandchild must be gone");
+});
+
+// ---------------------------------------------------------------------------
+// Output for an ordinary repository is unchanged.
+
+test("status --json for an ordinary repository keeps its shape and values", async () => {
+  const root = tmp("git-batch-shape-");
+  const repo = setupClonedRepo(root, "plain");
+  const sha = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
+  const commonDir = fs.realpathSync(path.join(repo.repoPath, ".git"));
+
+  const result = await run(["status", root, "--only", "/^plain$/", "--json"]);
+  assert.equal(result.code, 0, result.out);
+  // Byte-compared as serialized text, so key order and values are pinned. The
+  // expected text is what the command printed before the hardening existed.
+  const expected = JSON.stringify(
+    {
+      command: "status",
+      root,
+      strict: false,
+      repoCount: 1,
+      exitCode: 0,
+      results: [
+        {
+          repo: "plain",
+          path: repo.repoPath,
+          currentBranch: "main",
+          targetBranch: "main",
+          upstream: "origin/main",
+          ahead: 0,
+          behind: 0,
+          clean: true,
+          counts: { staged: 0, unstaged: 0, untracked: 0 },
+          outcome: "ok",
+          targetRef: "refs/remotes/origin/main",
+          targetSha: sha,
+          headSha: sha,
+          aheadOfTarget: 0,
+          behindTarget: 0,
+          commonDir,
+          worktree: false
+        }
+      ]
+    },
+    null,
+    2
+  );
+  assert.equal(result.out, expected);
+});

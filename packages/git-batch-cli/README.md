@@ -10,7 +10,7 @@ Part of [`agent-dx`](https://github.com/LanNguyenSi/agent-dx). Source: `packages
 
 ## Key features
 
-- `sync`: fetch, detect the protected branch, and fast-forward (`git merge --ff-only`) across every repository in parallel, skipping dirty ones
+- `sync`: fetch, detect the protected branch, and fast-forward (`git merge --ff-only`) across every repository, skipping dirty ones; the fetches run in parallel, the checkouts and merges follow one repository at a time
 - `status`: branch, upstream, ahead/behind distance, and change counters, with `--fetch` for a live refresh; also a fleet snapshot (`--fetch --json`: HEAD and `origin/<default>` SHAs, ahead/behind of the default branch, dirty state, linked-worktree grouping) in one call
 - `--json` and `--strict` on every command, for safe use from agents and CI (deterministic ordering, no prompts)
 - text output escapes terminal control characters in names, paths, branch and error text, so a value cannot move the cursor, start a new line or reorder the line; escaping does not quote names, so a crafted name can still make its row read like another outcome; only `--json` carries raw values
@@ -18,7 +18,7 @@ Part of [`agent-dx`](https://github.com/LanNguyenSi/agent-dx). Source: `packages
 
 ## Install / quick start
 
-Requires Node.js 20 or later and Git 2.24 or later (the sync checkout commands pass `--end-of-options` so a remote-provided branch name can never be parsed as an option). Not published to npm; link it from a local checkout:
+Requires Node.js 20 or later and Git 2.43.1 or later. Two things set the git version. `sync` passes `--end-of-options` to `git checkout`, so a remote-provided branch name can never be parsed as an option, and `git checkout` accepts that from Git 2.43.1 on (per its release notes). Measured: on Git 2.39.5 every repository that needs a branch switch ends with an `error` outcome, while a repository already on its target branch syncs; on Git 2.54.0 and 2.56.1 the switch works. Every command except `list` reads `git config --list --show-scope` to find the hooks a repository's config defines, and Git 2.26 is the release that introduced `--show-scope`; a git that rejects the option leaves every repository with an `error` outcome (checked with a stand-in git, not with a real git older than 2.26). Not published to npm; link it from a local checkout:
 
 ```bash
 cd packages/git-batch-cli
@@ -36,6 +36,10 @@ git-batch status ~/git --fetch --json
 ```
 
 Without a command, `git-batch` runs `sync`.
+
+## Repositories git-batch scans
+
+Every git process `git-batch` starts runs with the programs a repository's config can name switched off, as far as that was measured (git 2.54): `core.fsmonitor`, `core.hooksPath`, the `ext::` transport, bare repositories found by walking up, `core.alternateRefsCommand`, `core.askPass`, `core.gitProxy`, `gpg.program` during the `sync` merge (signature checks a repository asks for are switched off, and the merge is given the commit behind the target ref, so a signed tag the ref points at is not read), automatic maintenance (so `gc.recentObjectsHook` is not started) and recursion into submodules. Hooks defined in config (`hook.<name>.*`) are listed right before every `fetch`, `checkout` and `merge` and switched off by name, and `sync` checks out and merges only after every fetch of the run has ended, one repository at a time, so no merge of `git-batch` changes a file that another repository's config reads while that repository is still being fetched. A repository whose hook names cannot be passed back to git unchanged, or whose own config has an `includeIf "onbranch:..."` key, is refused with an `error` outcome. Consequently the hooks directory is off, and a config-defined hook is off for every git process whose listing contains it: in the measured cases no hook ran during `sync` and `fetch`, and what stays open is a config that changes after a listing was taken: by something other than `git-batch`, or, with `sync --include-dirty` and autostash turned on in the repository, by the merge itself before its `git stash apply` child reads the config. `sync` does not verify signatures, submodules are neither fetched nor updated, and replace refs are ignored. Not switched off: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, filter and merge drivers named in gitattributes, remote helpers reached through `alias.remote-<name>`, and `include.path`, so scan only workspaces whose repositories you trust. The procedure, what each rule was measured against and what stays open are in the [command reference](./docs/commands.md#repositories-git-batch-scans).
 
 ## Documentation
 
