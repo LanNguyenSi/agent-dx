@@ -749,18 +749,46 @@ function runDirty(repos, options) {
     .filter((entry) => entry.outcome === "error" || !entry.clean);
 }
 
+// sync runs in two phases, and their order is part of the hardening
+// (docs/commands.md, "Repositories git-batch scans"):
+//
+// 1. Fetch phase, in the parallel pool: the status, the fetches and the target
+//    detection of every repository. None of these calls writes a worktree
+//    file.
+// 2. Merge phase, started only when every fetch of the run has ended, its
+//    child processes included (a fetch over several remotes starts one git
+//    process per remote, and each of them reads the config again): checkout
+//    and merge, one repository at a time, each call with a hook listing of
+//    its own.
+//
+// A repository's config can read a file inside a sibling's worktree
+// (include.path, or a config that is a symbolic link). With the phases apart,
+// no merge or checkout of git-batch writes such a file while a hook-capable
+// git call of another repository, or one of its children, is running.
 async function runSync(repos, options) {
   const context = createRunContext();
-  return runParallelLimit(repos, normalizeFetchConcurrency(options.fetchConcurrency), async (repo) => {
-    try {
-      return await syncRepository(repo, options, context);
-    } catch (error) {
-      return repoError(repo, error);
+  const fetched = await runParallelLimit(
+    repos,
+    normalizeFetchConcurrency(options.fetchConcurrency),
+    async (repo) => {
+      try {
+        return await fetchForSync(repo, options, context);
+      } catch (error) {
+        return { result: repoError(repo, error) };
+      }
     }
-  });
+  );
+
+  const results = [];
+  for (const [index, pending] of fetched.entries()) {
+    results.push(await mergeForSync(repos[index], pending, options));
+  }
+  return results;
 }
 
-async function syncRepository(repo, options, context = createRunContext()) {
+// Fetch phase of one repository. Returns its result so far and, when a
+// checkout and merge are still due, the target branch for the merge phase.
+async function fetchForSync(repo, options, context) {
   const status = collectRepoStatus(repo.path);
   const result = {
     repo: repo.name,
@@ -777,7 +805,7 @@ async function syncRepository(repo, options, context = createRunContext()) {
   if (!status.clean && !options.includeDirty) {
     result.outcome = "skipped_dirty";
     result.reason = "worktree_dirty";
-    return result;
+    return { result };
   }
 
   await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
@@ -791,7 +819,7 @@ async function syncRepository(repo, options, context = createRunContext()) {
   if (!targetBranch) {
     result.outcome = "skipped_no_protected_branch";
     result.reason = "no_remote_protected_branch_detected";
-    return result;
+    return { result };
   }
 
   // `fetch --all` only refreshes origin/<target> when origin is not skipped
@@ -807,22 +835,37 @@ async function syncRepository(repo, options, context = createRunContext()) {
     );
   }
 
-  await ensureCheckedOut(repo.path, status.branch, targetBranch, options, result);
-  // The fetch above already updated origin/<target>; merging the local
-  // remote-tracking ref avoids a second network roundtrip that
-  // `git pull` would make. The fully qualified ref cannot be shadowed by a
-  // local branch or tag named origin/<target>.
-  await executeGitCommand(
-    repo.path,
-    ["merge", "--ff-only", `refs/remotes/origin/${targetBranch}`],
-    options,
-    result
-  );
+  return { result, mergeTarget: targetBranch };
+}
 
-  if (!options.dryRun) {
-    result.currentBranch = targetBranch;
+// Merge phase of one repository: nothing to do for one the fetch phase
+// already settled (skipped or failed).
+async function mergeForSync(repo, pending, options) {
+  const { result, mergeTarget } = pending;
+  if (!mergeTarget) {
+    return result;
   }
-  return result;
+
+  try {
+    await ensureCheckedOut(repo.path, result.currentBranch, mergeTarget, options, result);
+    // The fetch phase already updated origin/<target>; merging the local
+    // remote-tracking ref avoids a second network roundtrip that
+    // `git pull` would make. The fully qualified ref cannot be shadowed by a
+    // local branch or tag named origin/<target>.
+    await executeGitCommand(
+      repo.path,
+      ["merge", "--ff-only", `refs/remotes/origin/${mergeTarget}`],
+      options,
+      result
+    );
+
+    if (!options.dryRun) {
+      result.currentBranch = mergeTarget;
+    }
+    return result;
+  } catch (error) {
+    return repoError(repo, error);
+  }
 }
 
 function collectRepoStatus(repoPath) {
@@ -1190,9 +1233,13 @@ function safeBranch(repoPath) {
 //      core.gitProxy   git keeps the first value it reads, so
 //                      GIT_PROXY_COMMAND="" is set instead (unless the
 //                      operator's own environment sets it)
-//      gpg.program     started when a merge verifies signatures;
+//      gpg.program     started when a merge verifies commit signatures;
 //                      branch.<name>.mergeOptions is parsed after the config,
-//                      so the merge gets --no-verify-signatures as an option
+//                      so the merge gets --no-verify-signatures as an option.
+//                      Also started when the merged ref points at a signed
+//                      tag object, which that option does not cover: the
+//                      merge is given the commit the ref peels to
+//                      (GIT_HARDENING_REWRITES)
 // 2. Hooks defined in config (hook.<name>.*) have free names and ignore
 //    core.hooksPath. No single switch turns them off in the git this was
 //    measured with, so they are listed and each is switched off by name
@@ -1204,6 +1251,13 @@ function safeBranch(repoPath) {
 // 3. The listing is taken again right before every call that is not
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
+//    A listing holds for the config as it is read at that moment. Between
+//    the listing and the end of the git process it was taken for (a fetch
+//    over several remotes starts one process per remote, each reading the
+//    config again) the config can still change. git-batch itself does not
+//    change it then: sync merges and checks out only after every fetch of
+//    the run has ended, one repository at a time (runSync). Another process
+//    can; the docs list that as open.
 // 4. git-batch does not recurse into submodules: their own config is not
 //    part of the listing. status still starts "git status" inside a
 //    submodule to see whether it is modified; that child gets the -c pairs
@@ -1239,6 +1293,16 @@ const GIT_HARDENING_CONFIG = [
 // Options placed right after the subcommand: git parses the real command
 // line after branch.<name>.mergeOptions, so these win over both.
 const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures"]]]);
+
+// Rewrites of the arguments after the subcommand. merge: every revision is
+// passed as "<rev>^{commit}". A remote-tracking ref can point at an annotated
+// tag object; git would read that tag for the merge message and start
+// gpg.program on its signature. The commit it peels to has no tag to read,
+// and a fast-forward ends on the same commit either way. Actions and dry-run
+// output keep showing the ref as the caller named it.
+const GIT_HARDENING_REWRITES = new Map([
+  ["merge", (rest) => rest.map((arg) => (arg.startsWith("-") ? arg : `${arg}^{commit}`))]
+]);
 
 // Subcommands that may fetch objects: fetch itself, and merge and checkout,
 // which lazy-fetch a missing blob in a partial clone. They keep lazy fetching
@@ -1347,6 +1411,29 @@ function parseHookListing(raw, refuse) {
   return [...names].sort();
 }
 
+const LISTING_FAILURE_MAX = 200;
+
+// Why the listing call failed, for the refusal message: what git wrote to
+// stderr, else how the process ended. Never its stdout: that is the listing,
+// the key names of every config file git read, the operator's own included.
+// At most LISTING_FAILURE_MAX characters of it.
+function listingFailure(error) {
+  // runGit attaches what execFileSync threw
+  const { cause } = error;
+  if (cause.code === "ENOBUFS") {
+    // more output than the runner buffers
+    return "the config listing is larger than git-batch reads";
+  }
+  const stderr = cause.stderr ? String(cause.stderr).trim() : "";
+  const ending = [
+    cause.code,
+    typeof cause.status === "number" ? `exit ${cause.status}` : null,
+    cause.signal
+  ].filter(Boolean);
+  const text = stderr || `git config: ${ending.join(", ")}`;
+  return text.length > LISTING_FAILURE_MAX ? `${text.slice(0, LISTING_FAILURE_MAX)}...` : text;
+}
+
 function readHookListing(repoPath) {
   const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
   let listing;
@@ -1355,7 +1442,7 @@ function readHookListing(repoPath) {
     // signal both throw, and neither reads as "no hooks".
     listing = runGit(repoPath, HOOK_LISTING_ARGS, { hookListing: true });
   } catch (error) {
-    throw refuse(`cannot list the hooks its config defines (${error.message})`);
+    throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
   }
   return parseHookListing(listing.stdout, refuse);
 }
@@ -1398,8 +1485,14 @@ function hardenedGit(repoPath, args, extraOptions) {
     // The operator's own proxy setting: git then ignores core.gitProxy.
     delete env.GIT_PROXY_COMMAND;
   }
+  const rewrite = GIT_HARDENING_REWRITES.get(subcommand);
   return {
-    args: [...configArgs, subcommand, ...(GIT_HARDENING_OPTIONS.get(subcommand) || []), ...rest],
+    args: [
+      ...configArgs,
+      subcommand,
+      ...(GIT_HARDENING_OPTIONS.get(subcommand) || []),
+      ...(rewrite ? rewrite(rest) : rest)
+    ],
     env: { ...inherited, ...env }
   };
 }
@@ -1432,7 +1525,7 @@ function runGit(repoPath, args, extraOptions = {}) {
 
     const stderr = error.stderr ? String(error.stderr).trim() : "";
     const stdout = error.stdout ? String(error.stdout).trim() : "";
-    throw new Error(stderr || stdout || `git ${args.join(" ")} failed`);
+    throw new Error(stderr || stdout || `git ${args.join(" ")} failed`, { cause: error });
   } finally {
     afterGitCall(repoPath, args);
   }

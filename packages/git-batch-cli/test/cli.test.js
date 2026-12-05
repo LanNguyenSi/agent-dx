@@ -3,7 +3,15 @@ const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-// `test` is provided as a Vitest global (see vitest.config.mjs).
+// `test` and `vi` are provided as Vitest globals (see vitest.config.mjs).
+
+// Most tests here start real git several times: the 5 s default leaves too
+// little room on a loaded machine.
+vi.setConfig({ testTimeout: 30000 });
+
+test("a test without a timeout of its own runs with the 30 s limit of this file", ({ task }) => {
+  assert.equal(task.timeout, 30000);
+});
 
 const {
   collectRepoStatus,
