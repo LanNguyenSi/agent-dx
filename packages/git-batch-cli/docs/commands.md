@@ -169,6 +169,28 @@ The CLI reports, per repository: current branch, detected target branch, whether
 
 Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, the Unicode line/paragraph separators and the bidi controls) in repository and directory names, paths, branch and ref names, action text and error messages, so an untrusted name or git message cannot move the cursor, start a new line or reorder the line; each value stays on one line as a visible `\xNN`/`\uNNNN` escape. Escaping does not quote field content: fields are separated by spaces and a repository name is never quoted, so a crafted name can still make its row read like another outcome. Only `--json` carries raw values, so it is the form to parse.
 
+## Repositories git-batch scans
+
+`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts, so every git process `git-batch` starts (all commands, one shared place in the code) carries command-line overrides that outrank any `.git/config`:
+
+| Override | What it stops |
+|---|---|
+| `-c core.fsmonitor=false` | a program named by `core.fsmonitor`, which git runs on every `status` |
+| `-c core.hooksPath=<null device>` | the repository's hooks (`post-checkout`, `post-merge`, `reference-transaction`, ...) and any hooks directory its config points at |
+| `-c protocol.ext.allow=never` | the `ext::<command>` transport, which runs an arbitrary command as a "remote" |
+| `-c safe.bareRepository=explicit` | a bare repository git finds by walking up from a folder that only looks like a repository (its config would otherwise be used); git older than 2.38 ignores this setting |
+
+The environment additions: `GIT_TERMINAL_PROMPT=0` (no credential prompt can block a run), `GIT_NO_REPLACE_OBJECTS=1` (replace refs cannot swap objects), `GIT_OPTIONAL_LOCKS=0` (`status` does not write the index). Calls that cannot need the network (everything except `fetch`, `merge` and `checkout`) also get `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, so they start no transport and ask no promisor remote for objects; `fetch`, `merge` and `checkout` keep both, because a partial clone may fetch a missing object while it checks out or merges.
+
+Consequences:
+
+- Hooks do not run during `sync` and `fetch`. If you rely on a `post-checkout` or `post-merge` hook (or a hook manager that installs one) to keep a repository usable after an update, run it yourself after `git-batch sync`.
+- A repository that needs `core.fsmonitor` for speed is scanned without it.
+- There is no switch to turn the hardening off.
+- The command set and the output formats are unchanged.
+
+What is not switched off, because repositories legitimately use it: `core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, filter drivers named in `.gitattributes` (`filter.<name>.clean`, `smudge`, `process`), and `include.path` / `includeIf` in the repository config. A repository whose config sets one of these can still make git start a program when `git-batch` fetches or checks it out. Only scan workspaces whose repositories you cloned yourself or otherwise trust; do not point `git-batch` at a folder of repositories from an untrusted source.
+
 ## Agent and automation use
 
 The CLI is safe for non-interactive use and keeps repository ordering deterministic.

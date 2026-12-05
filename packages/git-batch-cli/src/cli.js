@@ -1175,10 +1175,63 @@ function safeBranch(repoPath) {
   }
 }
 
+// Config the scanned repositories must not be able to override. git-batch runs
+// git inside directories it did not create, and a repository's own config can
+// name a program git then starts: core.fsmonitor (any status), core.hooksPath
+// (post-checkout, post-merge, reference-transaction during sync and fetch),
+// protocol.ext.allow plus an ext:: remote URL (fetch), or a bare repository
+// found by walking up from a directory that only looks like a repository.
+// -c on the command line outranks every config file, so these four hold
+// whatever a .git/config says. Kept on purpose, see docs/commands.md:
+// core.sshCommand, credential.helper, remote.<name>.uploadpack, filter drivers
+// from .gitattributes and include.path.
+const GIT_HARDENING_CONFIG = [
+  ["safe.bareRepository", "explicit"],
+  ["core.fsmonitor", "false"],
+  ["core.hooksPath", os.devNull],
+  ["protocol.ext.allow", "never"]
+];
+
+// Subcommands that may fetch objects: fetch itself, and merge and checkout,
+// which lazy-fetch a missing blob in a partial clone. They keep lazy fetching
+// and the transport allow-list; every other command gets neither.
+const FETCHING_SUBCOMMANDS = new Set(["fetch", "merge", "checkout"]);
+
+// The one place that decides the hardening: both runners call it, so a call
+// site cannot start git without it. Returns the -c arguments to put before the
+// subcommand and the environment additions (they win over the caller's env).
+function gitHardening({ fetching = false } = {}) {
+  const configArgs = [];
+  for (const [key, value] of GIT_HARDENING_CONFIG) {
+    configArgs.push("-c", `${key}=${value}`);
+  }
+  const env = {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_OPTIONAL_LOCKS: "0"
+  };
+  if (!fetching) {
+    // No transport may start and no promisor remote may be asked for objects.
+    env.GIT_NO_LAZY_FETCH = "1";
+    env.GIT_ALLOW_PROTOCOL = "";
+  }
+  return { configArgs, env };
+}
+
+function hardenedGit(args, extraEnv) {
+  const { configArgs, env } = gitHardening({ fetching: FETCHING_SUBCOMMANDS.has(args[0]) });
+  return {
+    args: [...configArgs, ...args],
+    env: { ...process.env, ...extraEnv, ...env }
+  };
+}
+
 function runGit(repoPath, args, extraOptions = {}) {
   try {
-    const stdout = execFileSync("git", args, {
+    const hardened = hardenedGit(args, extraOptions.env);
+    const stdout = execFileSync("git", hardened.args, {
       cwd: repoPath,
+      env: hardened.env,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -1205,9 +1258,10 @@ function runGit(repoPath, args, extraOptions = {}) {
 
 function runGitAsync(repoPath, args, extraOptions = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, {
+    const hardened = hardenedGit(args, extraOptions.env);
+    const child = spawn("git", hardened.args, {
       cwd: repoPath,
-      env: extraOptions.env ? { ...process.env, ...extraOptions.env } : process.env,
+      env: hardened.env,
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";
@@ -1485,6 +1539,7 @@ module.exports = {
   determineExitCode,
   discoverRepositories,
   formatTextValue,
+  gitHardening,
   helpText,
   main,
   parseArgs,
@@ -1492,6 +1547,8 @@ module.exports = {
   resolveCliPath,
   runDirty,
   runFetch,
+  runGit,
+  runGitAsync,
   runList,
   runStatus,
   runSync,
