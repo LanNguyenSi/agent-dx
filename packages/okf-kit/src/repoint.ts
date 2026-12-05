@@ -12,6 +12,7 @@ import {
 } from "./citation-drift.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
+import { visible } from "./terminal.js";
 
 export interface RepointOptions {
   /** Git ref the docs' line numbers were written against. */
@@ -158,15 +159,17 @@ export function renderRepointText(result: RepointResult): string {
   const verb = result.written ? "re-pointed" : "would re-point";
   for (const r of result.rewrites) {
     lines.push(
-      `${verb} ${r.doc}: \`${r.citation}\` ${describeLines(r.fromStartLine, r.fromEndLine)} -> ${describeLines(r.toStartLine, r.toEndLine)}`,
+      `${verb} ${visible(r.doc)}: \`${visible(r.citation)}\` ${describeLines(r.fromStartLine, r.fromEndLine)} -> ${describeLines(r.toStartLine, r.toEndLine)}`,
     );
   }
   for (const r of result.refused) {
-    lines.push(`MANUAL ${r.doc}: \`${r.citation}\`: ${r.reason}`);
+    lines.push(
+      `MANUAL ${visible(r.doc)}: \`${visible(r.citation)}\`: ${visible(r.reason)}`,
+    );
   }
   const skippedCount = result.skipped.reduce((n, s) => n + s.count, 0);
   lines.push(
-    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${result.base})`,
+    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${visible(result.base)})`,
   );
   return lines.join("\n") + "\n";
 }

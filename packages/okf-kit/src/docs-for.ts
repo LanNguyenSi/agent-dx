@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadBundle } from "./bundle.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
+import { visible } from "./terminal.js";
 import {
   getValidAppliesTo,
   getValidSources,
@@ -238,14 +239,14 @@ function isWithinDirectory(dir: string, target: string): boolean {
  */
 export function renderDocsForText(result: DocsForResult): string {
   if (result.matches.length === 0) {
-    return `okf-kit: no bundle doc claims any given path as a source or applies_to entry, in ${result.bundleDir}\n`;
+    return `okf-kit: no bundle doc claims any given path as a source or applies_to entry, in ${visible(result.bundleDir)}\n`;
   }
   const lines = result.matches.map((m) => {
     const parts: string[] = [];
-    if (m.sources.length > 0) parts.push(m.sources.join(", "));
+    if (m.sources.length > 0) parts.push(visible(m.sources.join(", ")));
     if (m.appliesTo && m.appliesTo.length > 0)
-      parts.push(`applies_to: ${m.appliesTo.join(", ")}`);
-    return `${m.doc}: ${parts.join("; ")}`;
+      parts.push(`applies_to: ${visible(m.appliesTo.join(", "))}`);
+    return `${visible(m.doc)}: ${parts.join("; ")}`;
   });
   return lines.join("\n") + "\n";
 }

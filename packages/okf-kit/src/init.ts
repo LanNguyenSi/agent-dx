@@ -7,6 +7,7 @@ import {
   resolvePhysicalTarget,
   writeFileNoFollow,
 } from "./safe-fs.js";
+import { visible } from "./terminal.js";
 import type { SpecVersion } from "./types.js";
 import {
   benchmarkTemplate,
@@ -116,8 +117,8 @@ export function runInit(
 
 export function formatInitSummary(result: InitResult): string {
   const lines = [
-    `Scaffolded OKF bundle at ${result.targetDir}:`,
-    ...result.filesWritten.map((f) => `  ${f}`),
+    `Scaffolded OKF bundle at ${visible(result.targetDir)}:`,
+    ...result.filesWritten.map((f) => `  ${visible(f)}`),
     "",
     "Next steps:",
     "  - Fill in each *-template.md placeholder and rename it to a real doc name.",

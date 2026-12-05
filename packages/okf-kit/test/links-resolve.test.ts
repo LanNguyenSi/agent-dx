@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadBundle } from "../src/bundle.js";
+import { renderText } from "../src/report.js";
 import { linksResolveRule } from "../src/rules/links-resolve.js";
 import { loadFixture } from "./helpers.js";
 
@@ -43,5 +48,162 @@ describe("links-resolve", () => {
       severity: "error",
       file: "doc.md",
     });
+  });
+});
+
+describe("links-resolve bounds", () => {
+  let repo: string;
+  let bundle: string;
+
+  // <tmp>/outer.md            (outside the repository)
+  // <tmp>/repo/README.md      (inside the repository, outside the bundle)
+  // <tmp>/repo/docs/okf/      (the bundle: a.md, sub/b.md, doc.md)
+  beforeEach(() => {
+    const tmp = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-links-")),
+    );
+    repo = path.join(tmp, "repo");
+    bundle = path.join(repo, "docs", "okf");
+    fs.mkdirSync(path.join(bundle, "sub"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "outer.md"), "# outer\n");
+    fs.writeFileSync(path.join(repo, "README.md"), "# readme\n");
+    fs.writeFileSync(path.join(bundle, "a.md"), "# a\n");
+    fs.writeFileSync(path.join(bundle, "sub", "b.md"), "# b\n");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(path.dirname(repo), { recursive: true, force: true });
+  });
+
+  // `null` means no repo root is known (an omitted argument would take the default).
+  function run(body: string, repoRoot: string | null = repo) {
+    fs.writeFileSync(path.join(bundle, "doc.md"), `# doc\n\n${body}\n`);
+    return linksResolveRule.run(loadBundle(bundle, repoRoot ?? undefined));
+  }
+
+  for (const [label, known] of [
+    ["with a repo root", true],
+    ["without a repo root", false],
+  ] as const) {
+    describe(label, () => {
+      const root = () => (known ? repo : null);
+
+      it("accepts a link to an existing file in the bundle", () => {
+        expect(
+          run("[a](a.md) [b](sub/b.md) [up](sub/../a.md)", root()),
+        ).toEqual([]);
+      });
+
+      it("flags a link to a missing file in the bundle as an error", () => {
+        const findings = run("[x](nope.md)", root());
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          ruleId: "links-resolve",
+          severity: "error",
+          file: "doc.md",
+          message: "Link target does not resolve: `nope.md`",
+        });
+      });
+
+      it("resolves a leading-slash link against the bundle root", () => {
+        expect(run("[a](/a.md) [b](/sub/b.md)", root())).toEqual([]);
+        const findings = run("[x](/nope.md)", root());
+        expect(findings).toHaveLength(1);
+        expect(findings[0].severity).toBe("error");
+      });
+    });
+  }
+
+  describe("with a repo root", () => {
+    it("accepts an existing file outside the bundle but inside the repository", () => {
+      expect(run("[readme](../../README.md)")).toEqual([]);
+    });
+
+    it("flags a missing file outside the bundle but inside the repository as an error", () => {
+      const findings = run("[x](../../MISSING.md)");
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: "error",
+        message: "Link target does not resolve: `../../MISSING.md`",
+      });
+    });
+
+    it("warns about a link that leaves the repository and does not look it up", () => {
+      const spy = vi.spyOn(fs, "existsSync");
+      // `outer.md` exists, so a lookup would have found it.
+      const findings = run("[o](../../../outer.md)");
+      expect(findings).toEqual([
+        {
+          ruleId: "links-resolve",
+          severity: "warning",
+          file: "doc.md",
+          message:
+            "Link leaves the repository, not checked: `../../../outer.md`",
+        },
+      ]);
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("warns, without a lookup, for a leading-slash link that climbs out of the repository", () => {
+      const spy = vi.spyOn(fs, "existsSync");
+      const findings = run("[o](/../../../outer.md)");
+      expect(findings).toHaveLength(1);
+      expect(findings[0].severity).toBe("warning");
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("does not treat a sibling directory that shares the repository's name prefix as inside", () => {
+      const sibling = `${repo}-other`;
+      fs.mkdirSync(sibling);
+      fs.writeFileSync(path.join(sibling, "x.md"), "# x\n");
+      const spy = vi.spyOn(fs, "existsSync");
+      const findings = run("[x](../../../repo-other/x.md)");
+      expect(findings).toHaveLength(1);
+      expect(findings[0].severity).toBe("warning");
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("still checks every in-repository link when one link leaves it", () => {
+      const findings = run("[o](../../../outer.md) [x](nope.md) [a](a.md)");
+      expect(findings.map((f) => f.severity)).toEqual(["warning", "error"]);
+    });
+
+    it("still checks the bundle's own links when the bundle sits outside the given root", () => {
+      const other = path.join(path.dirname(repo), "repo2");
+      fs.mkdirSync(other);
+      fs.writeFileSync(path.join(other, "x.md"), "# x\n");
+      expect(
+        run("[a](a.md) [x](../../../repo2/x.md) [m](nope.md)", other).map(
+          (f) => f.message,
+        ),
+      ).toEqual(["Link target does not resolve: `nope.md`"]);
+    });
+  });
+
+  describe("without a repo root", () => {
+    it("warns about an existing file outside the bundle and does not look it up", () => {
+      const spy = vi.spyOn(fs, "existsSync");
+      const findings = run("[readme](../../README.md)", null);
+      expect(findings).toEqual([
+        {
+          ruleId: "links-resolve",
+          severity: "warning",
+          file: "doc.md",
+          message: "Link leaves the bundle, not checked: `../../README.md`",
+        },
+      ]);
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  it("echoes the link target raw in the finding and prints it escaped", () => {
+    // `%1B` and `%0A` percent-decode to ESC and LF inside the target.
+    const findings = run("[x](nope%1B%0Aforged.md)");
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("nope\u001b\nforged.md");
+    const text = renderText(bundle, findings);
+    expect(text).toContain("`nope\\x1b\\x0aforged.md`");
+    expect(text.split("\n")).toHaveLength(3);
   });
 });

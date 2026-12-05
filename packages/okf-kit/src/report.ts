@@ -1,3 +1,4 @@
+import { visible } from "./terminal.js";
 import type { Finding, Severity } from "./types.js";
 
 export interface Summary {
@@ -18,7 +19,7 @@ export function summarize(findings: Finding[]): Summary {
 
 export function renderText(bundleDir: string, findings: Finding[]): string {
   if (findings.length === 0) {
-    return `okf-kit: clean, no findings in ${bundleDir}\n`;
+    return `okf-kit: clean, no findings in ${visible(bundleDir)}\n`;
   }
 
   const byFile = new Map<string, Finding[]>();
@@ -32,9 +33,9 @@ export function renderText(bundleDir: string, findings: Finding[]): string {
   for (const [file, group] of byFile) {
     for (const finding of group) {
       lines.push(
-        `${severityLabel(finding.severity)} ${finding.ruleId} ${file}: ${finding.message}`,
+        `${severityLabel(finding.severity)} ${visible(finding.ruleId)} ${visible(file)}: ${visible(finding.message)}`,
       );
-      if (finding.detail) lines.push(`  ${finding.detail}`);
+      if (finding.detail) lines.push(`  ${visible(finding.detail)}`);
     }
   }
 
