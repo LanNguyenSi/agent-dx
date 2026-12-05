@@ -253,6 +253,14 @@ export interface ListFrictionsFilter {
   limit?: number;
 }
 
+/**
+ * Hard upper bound on the rows any single capped read returns. `list`,
+ * `search` and `export` clamp `--limit` to this; `sync-export` is the
+ * uncapped dump. The CLI prints a stderr note when a requested `--limit`
+ * exceeds it so a capped result is never silent.
+ */
+export const MAX_LIST_LIMIT = 10_000;
+
 export type DigestGroupBy = "tool" | "category" | "severity" | "source";
 
 export interface DigestRow {
@@ -537,7 +545,10 @@ export class FrictionDb {
     const rawLimit = filter.limit ?? 100;
     const limit = Math.max(
       1,
-      Math.min(10_000, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100),
+      Math.min(
+        MAX_LIST_LIMIT,
+        Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100,
+      ),
     );
     params.limit = limit;
     // Tiebreaker on `id` makes ordering deterministic when two frictions
@@ -564,6 +575,25 @@ export class FrictionDb {
       .prepare(`SELECT * FROM frictions ORDER BY captured_at ASC, id ASC`)
       .all() as FrictionRow[];
     return rows.map(rowToFriction);
+  }
+
+  /**
+   * Every `import-hash:` tag carried by an `import`-sourced friction, with
+   * no row cap. `import` builds its dedup set from this in a single query.
+   * Reading it through `listFrictions` instead would clamp to
+   * `MAX_LIST_LIMIT` rows newest-first, silently dropping the oldest notes'
+   * hashes past the cap and letting a re-import duplicate them. The
+   * `source = 'import'` filter is deliberate: an `import-hash:` tag on a
+   * non-import row is ignored, matching how dedup always behaved.
+   */
+  importHashes(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.tag FROM tags t JOIN frictions f ON f.id = t.friction_id
+         WHERE f.source = 'import' AND t.tag LIKE 'import-hash:%'`,
+      )
+      .all() as Array<{ tag: string }>;
+    return rows.map((r) => r.tag);
   }
 
   insertTask(input: InsertTaskInput): Task {
@@ -641,7 +671,10 @@ export class FrictionDb {
     const rawLimit = filter.limit ?? 100;
     const limit = Math.max(
       1,
-      Math.min(10_000, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100),
+      Math.min(
+        MAX_LIST_LIMIT,
+        Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100,
+      ),
     );
     params.limit = limit;
     const sql = `

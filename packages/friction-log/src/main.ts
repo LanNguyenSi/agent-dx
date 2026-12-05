@@ -22,7 +22,7 @@ import { runSyncExport } from "./commands/sync-export.js";
 import { runUpdate } from "./commands/update.js";
 import { parseSinkOpts } from "./config.js";
 import { installEpipeGuard, installEpipeSilencer } from "./epipe.js";
-import type { DigestGroupBy } from "./db.js";
+import { MAX_LIST_LIMIT, type DigestGroupBy } from "./db.js";
 import { sanitizeForTerminalLine } from "./term.js";
 import { availableSinks } from "./sinks/index.js";
 import type { FrictionSource, FrictionStatus, Severity } from "./types.js";
@@ -51,6 +51,19 @@ const DIGEST_GROUP_CHOICES = [
 ] as const;
 const EXPORT_FORMAT_CHOICES = ["json", "csv", "md"] as const;
 const IMPORT_FORMAT_CHOICES = ["markdown-frontmatter"] as const;
+
+// `list`, `search` and `export` clamp a requested --limit to MAX_LIST_LIMIT.
+// When the request was above that, say so on stderr so a capped result is
+// never silent; stdout (and --out / --json content) is left untouched. A
+// non-numeric --limit coerces to NaN, which is never above the cap, so the
+// note only fires for genuinely over-cap numeric requests.
+function noteLimitAboveCap(limit: unknown): void {
+  if (typeof limit === "number" && limit > MAX_LIST_LIMIT) {
+    process.stderr.write(
+      `friction-log: --limit ${limit} is above the maximum of ${MAX_LIST_LIMIT}; showing at most ${MAX_LIST_LIMIT} rows. Use sync-export for a full dump.\n`,
+    );
+  }
+}
 
 installEpipeGuard(process.stdout);
 installEpipeSilencer(process.stderr);
@@ -133,10 +146,13 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100)", (v) => Number(v))
+  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+    Number(v),
+  )
   .option("--json", "Emit JSON instead of a table")
   .option("--db <path>", "Override database path")
   .action((opts: Record<string, unknown>) => {
+    noteLimitAboveCap(opts.limit);
     const out = runList({
       status: opts.status as FrictionStatus | undefined,
       tool: opts.tool as string | undefined,
@@ -381,11 +397,14 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100)", (v) => Number(v))
+  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+    Number(v),
+  )
   .option("--json", "Emit JSON instead of a table")
   .option("--db <path>", "Override database path")
   .action((query: string, opts: Record<string, unknown>) => {
     try {
+      noteLimitAboveCap(opts.limit);
       const out = runSearch({
         query,
         status: opts.status as FrictionStatus | undefined,
@@ -487,10 +506,13 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100)", (v) => Number(v))
+  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+    Number(v),
+  )
   .option("--db <path>", "Override database path")
   .action((opts: Record<string, unknown>) => {
     try {
+      noteLimitAboveCap(opts.limit);
       const out = runExport({
         format: opts.format as ExportFormat,
         out: opts.out as string | undefined,
