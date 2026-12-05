@@ -567,12 +567,14 @@ test("read-only calls share one listing; fetch, checkout and merge each take the
     assert.deepEqual(order().slice(-2), ["list", "status"]);
     assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("three"), "status", "--short"]);
 
-    // checkout and merge, one after the other, each with a listing of its own
+    // checkout and merge, each with a listing of its own; the read-only call
+    // between them stores one, which the merge neither uses nor leaves behind
     fake.setHookListing(hookListing("hook.four.command"));
     await runGitAsync(cwd, ["checkout", "--end-of-options", "main"]);
+    runGit(cwd, ["rev-parse", "HEAD"]);
     fake.setHookListing(hookListing("hook.five.command"));
     runGit(cwd, ["merge", "--ff-only", "refs/remotes/origin/main"]);
-    assert.deepEqual(order().slice(-4), ["list", "checkout", "list", "merge"]);
+    assert.deepEqual(order().slice(-6), ["list", "checkout", "list", "rev-parse", "list", "merge"]);
     assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [
       ...disables("five"),
       "merge",
@@ -580,9 +582,12 @@ test("read-only calls share one listing; fetch, checkout and merge each take the
       "--ff-only",
       "refs/remotes/origin/main"
     ]);
-    // a read-only call after the sync runner's merge lists again
+    // a read-only call after the sync runner's merge lists again instead of
+    // using the listing stored before the merge
+    fake.setHookListing(hookListing("hook.fivebis.command"));
     runGit(cwd, ["rev-parse", "HEAD"]);
     assert.deepEqual(order().slice(-2), ["list", "rev-parse"]);
+    assert.deepEqual(last().slice(EXPECTED_CONFIG_ARGS.length), [...disables("fivebis"), "rev-parse", "HEAD"]);
 
     // a subcommand git-batch does not know counts as able to run a hook
     fake.setHookListing(hookListing("hook.six.command"));
