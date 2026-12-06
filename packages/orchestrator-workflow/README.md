@@ -63,7 +63,7 @@ reinstall conflict check does.
 ### Manual and advanced CLI installation
 
 ```bash
-npx orchestrator-workflow@0.56.0 init
+npx orchestrator-workflow@0.56.1 init
 ```
 
 Run it at the root of the target repository: **without a directory argument,
@@ -81,10 +81,10 @@ cannot infer safely.
 Non-interactive:
 
 ```bash
-npx orchestrator-workflow@0.56.0 init --yes
-npx orchestrator-workflow@0.56.0 init --harness claude,codex,opencode --models "implementer=sonnet,reviewer=opus" --yes
-npx orchestrator-workflow@0.56.0 init --harness codex --routing ./routing.json --codex-catalog ./codex-catalog.json --tiers --yes
-npx orchestrator-workflow@0.56.0 init --profile minimal --yes
+npx orchestrator-workflow@0.56.1 init --yes
+npx orchestrator-workflow@0.56.1 init --harness claude,codex,opencode --models "implementer=sonnet,reviewer=opus" --yes
+npx orchestrator-workflow@0.56.1 init --harness codex --routing ./routing.json --codex-catalog ./codex-catalog.json --tiers --yes
+npx orchestrator-workflow@0.56.1 init --profile minimal --yes
 ```
 
 A run is interactive only when `--yes` is absent and both stdin and stdout
@@ -104,7 +104,7 @@ recording `harnesses: []`. `none` combined with a real harness name
 picking one.
 
 ```bash
-npx orchestrator-workflow@0.56.0 init --harness none --yes
+npx orchestrator-workflow@0.56.1 init --harness none --yes
 ```
 
 See [Install reference](docs/install-reference.md) for the exact re-run
@@ -176,7 +176,7 @@ and task-slicer. See [Role profile reference](docs/role-profile-reference.md)
 for the full trigger list.
 
 ```bash
-npx orchestrator-workflow@0.56.0 init --profile minimal --yes
+npx orchestrator-workflow@0.56.1 init --profile minimal --yes
 ```
 
 Interactively (no `--yes`), the installer asks one additional question —
@@ -271,7 +271,7 @@ with are left alone.
 ## Uninstall
 
 ```bash
-npx orchestrator-workflow@0.56.0 uninstall
+npx orchestrator-workflow@0.56.1 uninstall
 ```
 
 Removes exactly what `init` created, driven by the manifest's file hashes:
