@@ -904,10 +904,12 @@ function detachedHeadSha(repoPath) {
 // True when at least one local branch has this commit in its history, so
 // switching away from a detached HEAD there loses nothing. One read-only
 // for-each-ref call: --contains is in git since 2.7, and listing refs/heads/
-// names no other ref namespace. Empty output is the answer "no branch".
+// names no other ref namespace. --count=1 because one line answers the
+// question. Empty output is the answer "no branch".
 function localBranchContains(repoPath, sha) {
   const refs = runGit(repoPath, [
     "for-each-ref",
+    "--count=1",
     "--contains",
     sha,
     "--format=%(refname)",
@@ -916,8 +918,13 @@ function localBranchContains(repoPath, sha) {
   return refs.stdout.trim() !== "";
 }
 
+// --porcelain is the stable form of the status listing: git neither
+// translates nor colors it, whatever the locale or color.ui/color.status
+// say, so the branch line markers below (`HEAD (no branch)`, `No commits yet
+// on`) and the two-letter entries read the same everywhere. The plain
+// --short listing is translated and colored with the caller's settings.
 function collectRepoStatus(repoPath) {
-  const raw = runGit(repoPath, ["status", "--short", "--branch"]);
+  const raw = runGit(repoPath, ["status", "--porcelain", "--branch"]);
   const lines = raw.stdout.trim() ? raw.stdout.trim().split("\n") : [];
   const branchLine = lines.shift() || "";
   const { branch, detached } = parseBranchLine(branchLine);

@@ -1769,15 +1769,18 @@ function gitOnPath() {
 // real one on PATH (cli.js resolves "git" from process.env at call time) and
 // read the calls back. options.failFor makes every call whose arguments
 // contain that text fail with exit 128, which is how a failing read-only git
-// call is simulated.
+// call is simulated. options.preamble is shell text run before the real git.
 async function withGitShim(run, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-shim-"));
   assert.ok(!/["\\]/.test(dir), dir);
   const logPath = path.join(dir, "calls.txt");
   const realGit = gitOnPath();
-  const guard = options.failFor
+  const failGuard = options.failFor
     ? `case "$*" in\n*${options.failFor}*) printf 'shim: refused\\n' >&2; exit 128;;\nesac\n`
     : "";
+  // options.preamble is shell text that runs before the real git, for a shim
+  // that answers some calls itself.
+  const guard = `${failGuard}${options.preamble || ""}`;
   fs.writeFileSync(
     path.join(dir, "git"),
     `#!/bin/sh\n${guard}printf '%s\\n' "$*" >> "${logPath}"\nexec "${realGit}" "$@"\n`,
@@ -2026,4 +2029,161 @@ test("sync --json --strict reports a detached HEAD skip to its consumer", async 
   assert.equal(entry.reason, "detached_head");
   assert.equal(entry.headSha, orphanSha);
   assert.deepEqual(entry.actions, []);
+});
+
+// The status listing sync reads must not depend on the caller's locale or on
+// color settings: the detached marker is read off its branch line. Each test
+// below would see an orphan commit abandoned (outcome ok, HEAD moved to the
+// target) if the marker were missed.
+
+test("sync skips a detached orphan commit when color.ui is always in the repository config", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-color-repo-"));
+  const repo = setupClonedRepo(root, "color-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  git(repo.repoPath, ["config", "color.ui", "always"]);
+  advanceRemote(repo, "main");
+
+  const [result] = await syncAll(root, { repoName: "color-repo" });
+
+  assert.equal(result.outcome, "skipped_dirty", result.error);
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.deepEqual(result.actions, []);
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync skips a detached orphan commit when color.status is always in the global config", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-color-global-"));
+  const repo = setupClonedRepo(root, "color-global-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  advanceRemote(repo, "main");
+  const globalConfig = path.join(root, "global-gitconfig");
+  fs.writeFileSync(globalConfig, "[color]\n\tstatus = always\n", "utf8");
+
+  const saved = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  let result;
+  try {
+    // The setting really colors the listing a plain --short call reads.
+    const colored = git(repo.repoPath, ["status", "--short", "--branch"]);
+    assert.ok(colored.includes("\u001b["), JSON.stringify(colored));
+    [result] = await syncAll(root, { repoName: "color-global-repo" });
+  } finally {
+    if (saved === undefined) {
+      delete process.env.GIT_CONFIG_GLOBAL;
+    } else {
+      process.env.GIT_CONFIG_GLOBAL = saved;
+    }
+  }
+
+  assert.equal(result.outcome, "skipped_dirty", result.error);
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync skips a detached orphan commit when git translates the --short status line", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-locale-"));
+  const repo = setupClonedRepo(root, "locale-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  advanceRemote(repo, "main");
+
+  // A git that answers the --short listing in German, as a translated build
+  // does under a German locale, and gives every other call its real answer.
+  const preamble =
+    'case " $* " in\n' +
+    '*" status "*" --short "*) printf \'## HEAD (kein Branch)\\n\'; exit 0;;\n' +
+    "esac\n";
+  const { out: results, calls } = await withGitShim(
+    () => syncAll(root, { repoName: "locale-repo" }),
+    { preamble }
+  );
+  const [result] = results;
+
+  assert.equal(result.outcome, "skipped_dirty", result.error);
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  // The status read asked for the porcelain form, which git never translates.
+  const statusCalls = calls.filter((call, index) => shimSubcommands(calls)[index] === "status");
+  assert.ok(statusCalls.length > 0, JSON.stringify(calls));
+  for (const call of statusCalls) {
+    assert.ok(call.split(" ").includes("--porcelain"), call);
+    assert.ok(!call.split(" ").includes("--short"), call);
+  }
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("collectRepoStatus reads the branch name from the porcelain listing", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-porcelain-branch-"));
+
+  // No commits yet: "## No commits yet on main".
+  const unborn = path.join(root, "unborn-repo");
+  fs.mkdirSync(unborn);
+  git(root, ["init", "-q", "-b", "main", unborn]);
+  const unbornStatus = collectRepoStatus(unborn);
+  assert.equal(unbornStatus.branch, "main");
+  assert.equal(unbornStatus.detached, false);
+
+  // Ahead of the upstream: "## main...origin/main [ahead 1]".
+  const repo = setupClonedRepo(root, "ahead-repo");
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
+  git(repo.repoPath, ["add", "local.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "local"]);
+  assert.match(git(repo.repoPath, ["status", "--porcelain", "--branch"]), /^## main\.\.\.origin\/main \[ahead 1\]/);
+  const aheadStatus = collectRepoStatus(repo.repoPath);
+  assert.equal(aheadStatus.branch, "main");
+  assert.equal(aheadStatus.detached, false);
+  assert.equal(aheadStatus.clean, true);
+
+  // A color setting does not leak escape codes into the name.
+  git(repo.repoPath, ["config", "color.ui", "always"]);
+  assert.equal(collectRepoStatus(repo.repoPath).branch, "main");
+});
+
+test("sync skips a detached orphan commit that only a tag and a remote-tracking ref hold", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-tag-remote-"));
+  const repo = setupClonedRepo(root, "tag-remote-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  git(repo.repoPath, ["tag", "keep-me", orphanSha]);
+  git(repo.repoPath, ["update-ref", "refs/remotes/origin/x", orphanSha]);
+  advanceRemote(repo, "main");
+
+  const [result] = await syncAll(root, { repoName: "tag-remote-repo" });
+
+  // A tag or a remote-tracking ref is not a local branch: the next fetch
+  // --prune may delete the remote ref, and the tag does not move with work.
+  assert.equal(result.outcome, "skipped_dirty", result.error);
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.deepEqual(result.actions, []);
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync switches away from a detached HEAD that only a non-target local branch contains", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-feature-"));
+  const repo = setupClonedRepo(root, "feature-repo");
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature/x"]);
+  fs.writeFileSync(path.join(repo.repoPath, "feature.txt"), "feature\n", "utf8");
+  git(repo.repoPath, ["add", "feature.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "feature work"]);
+  const featureSha = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
+  git(repo.repoPath, ["checkout", "-q", "--detach", "feature/x"]);
+  // Packed refs: the branch name is read from packed-refs, not a loose file.
+  git(repo.repoPath, ["pack-refs", "--all"]);
+  const remoteSha = advanceRemote(repo, "main");
+
+  const [result] = await syncAll(root, { repoName: "feature-repo" });
+
+  // feature/x keeps the commit, so nothing is lost by switching to main.
+  assert.equal(result.outcome, "ok", result.error);
+  assert.equal(result.reason, null);
+  assert.equal(result.headSha, undefined);
+  assert.equal(result.currentBranch, "main");
+  assert.ok(!isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
+  assert.equal(git(repo.repoPath, ["rev-parse", "refs/heads/feature/x"]).trim(), featureSha);
 });
