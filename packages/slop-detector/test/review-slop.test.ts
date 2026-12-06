@@ -2,6 +2,11 @@ import { describe, it, expect } from "vitest";
 import { checkText } from "../src/engine.js";
 import { defaultConfig, mergeConfig } from "../src/config.js";
 import { allPacks } from "../src/packs/registry.js";
+import {
+  createSentenceWindows,
+  sentenceWindowBoundaryWorkCount,
+  sentenceWindowContextWorkCount,
+} from "../src/packs/review-slop.js";
 
 const baseOpts = () => ({
   packs: allPacks,
@@ -1093,5 +1098,342 @@ describe("review-slop", () => {
         0,
       );
     });
+  });
+});
+
+// ─────────────────────── sentence window: equality and cost ───────────────────
+//
+// The pack used to find a match's sentence by walking outward from both edges
+// of the match until a boundary turned up. On a text with no boundary in it
+// (`R1 R1 R1 ...`, a 200 KB log of bare round tokens) each walk ran the whole
+// text, so the cost of a scan was quadratic in the file. The window is now
+// read off a per-scan index of the boundary positions. What follows pins the
+// two shapes against each other span by span, and pins the cost by counting
+// work instead of timing it.
+
+// A verbatim copy of the window this pack used before the boundary index: the
+// two outward walks and the newline classification they called. `work`, when
+// given, counts the character positions the walks inspected, which is what the
+// cost test below uses to show that this shape really was quadratic.
+const REF_HEADING_LINE = /^ {0,3}#{1,6}(?:\s|$)/;
+const REF_LIST_ITEM_LINE = /^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t])/;
+
+function refLineStart(text: string, i: number): number {
+  return text.lastIndexOf("\n", i) + 1;
+}
+
+function refLineEnd(text: string, i: number): number {
+  const nl = text.indexOf("\n", i);
+  return nl === -1 ? text.length : nl;
+}
+
+function refIsWindowBoundaryNewline(text: string, i: number): boolean {
+  if (text[i] !== "\n") return false;
+  if (text[i - 1] === "\n" || text[i + 1] === "\n") return true;
+  if (
+    i > 0 &&
+    REF_HEADING_LINE.test(text.slice(refLineStart(text, i - 1), i))
+  ) {
+    return true;
+  }
+  const nextLine = text.slice(i + 1, refLineEnd(text, i + 1));
+  return REF_HEADING_LINE.test(nextLine) || REF_LIST_ITEM_LINE.test(nextLine);
+}
+
+function referenceWindowBounds(
+  text: string,
+  start: number,
+  end: number,
+  work?: { chars: number },
+): [number, number] {
+  let begin = start;
+  while (begin > 0) {
+    if (work) work.chars++;
+    const ch = text[begin - 1];
+    if (ch === "." || ch === "!" || ch === "?") break;
+    if (refIsWindowBoundaryNewline(text, begin - 1)) break;
+    begin--;
+  }
+  let stop = end;
+  while (stop < text.length) {
+    if (work) work.chars++;
+    const ch = text[stop];
+    if (ch === "." || ch === "!" || ch === "?") break;
+    if (refIsWindowBoundaryNewline(text, stop)) break;
+    stop++;
+  }
+  return [begin, stop];
+}
+
+function referenceWindow(
+  text: string,
+  start: number,
+  end: number,
+  work?: { chars: number },
+): string {
+  const [begin, stop] = referenceWindowBounds(text, start, end, work);
+  return text.slice(begin, stop);
+}
+
+/** The pack's own patterns, spelled here so the generated texts are compared at the spans the rules actually produce. */
+const REFERENCE_PATTERNS = [
+  /\bR\d{1,2}\b/g,
+  /\bround\s+\d+\b/gi,
+  /\bF\d[a-z]?\b(?!-\d)/g,
+  /\b[HMLC]\d[a-z]?\b(?!-\d)/g,
+  /\bper\s+the\s+[a-z][\w-]*\s+handoffs?\b/gi,
+];
+
+/**
+ * Every span worth comparing on one text: the two empty spans at the text's
+ * ends, the whole text, every position at widths 1, 2 and 5 (so a span can sit
+ * exactly on a boundary, contain one, or sit at either end of the text), plus
+ * the spans the rules' own patterns produce.
+ */
+function spansToCompare(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [
+    [0, 0],
+    [text.length, text.length],
+    [0, text.length],
+  ];
+  for (let i = 0; i <= text.length; i++) {
+    for (const width of [1, 2, 5]) {
+      spans.push([i, Math.min(i + width, text.length)]);
+    }
+  }
+  for (const re of REFERENCE_PATTERNS) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      spans.push([m.index, m.index + m[0].length]);
+      if (m.index === re.lastIndex) re.lastIndex++;
+    }
+  }
+  return spans;
+}
+
+function expectWindowsEqual(text: string): void {
+  const windows = createSentenceWindows(text);
+  for (const [start, end] of spansToCompare(text)) {
+    const [begin, stop] = windows.bounds(start, end);
+    expect(
+      text.slice(begin, stop),
+      `span ${start}..${end} of ${JSON.stringify(text)}`,
+    ).toBe(referenceWindow(text, start, end));
+  }
+}
+
+describe("review-slop sentence window", () => {
+  const HANDWRITTEN_TEXTS = [
+    "", // the empty text
+    ".", // a single boundary, nothing else
+    "\n\n\n", // only blank lines
+    "R1", // the whole text is the match
+    "Keep R1", // match at the end, no trailing boundary
+    "R1 is at the start", // match at the start
+    "Reviewed R1.", // "." closes the window
+    "Reviewed R1!", // "!" closes the window
+    "Reviewed R1?", // "?" closes the window
+    "First. Reviewed R1. Second.", // "." on both sides
+    "R1.5", // a boundary exactly at the match's end
+    "soft R1 wrap\nstill one sentence R2 here", // a soft wrap is not a boundary
+    "one R1\n\ntwo R2", // a blank line is a boundary
+    "## Review rounds\nR1 under the heading", // the heading line itself
+    "R1 before a heading\n## Next heading", // a heading line after the match
+    "- bullet R1\n- next bullet R2", // a list item after the match
+    "* bullet R1\n+ other bullet R2", // the other two bullet markers
+    "1. ordered R1\n2) parenthesized R2", // both ordered-list markers
+    "   - indented R1", // three spaces is still a list item
+    "    four spaces R1 is not a list item", // four spaces is not
+    "CRLF R1 line\r\n\r\nCRLF blank line R2\r\n", // CRLF, blank line included
+    "CRLF R1\r\nsoft wrap R2\r\nend", // CRLF soft wraps
+    "round 2 across\na wrapped line R3", // a match containing a newline
+    "review round 2\n\n- bullet R3", // every boundary kind in one text
+    "per the acme handoffs R1 review",
+    "M1 sits with the review word",
+  ];
+
+  it("agrees with the outward walks on hand-written texts", () => {
+    for (const text of HANDWRITTEN_TEXTS) expectWindowsEqual(text);
+  });
+
+  // A tiny seeded PRNG (mulberry32): the corpus has to be the same on every
+  // run, so a failing span can be reproduced.
+  function seededRandom(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const WINDOW_TOKENS = [
+    "R1 ",
+    "round 2 ",
+    "review",
+    ".",
+    "!",
+    "?",
+    "\n",
+    "# ",
+    "- ",
+    "x",
+    "\r\n",
+  ];
+
+  function generatedTexts(count: number): string[] {
+    const texts: string[] = [];
+    for (let seed = 1; seed <= count; seed++) {
+      const rnd = seededRandom(seed);
+      const tokens = 4 + Math.floor(rnd() * 24);
+      let text = "";
+      for (let k = 0; k < tokens; k++) {
+        text += WINDOW_TOKENS[Math.floor(rnd() * WINDOW_TOKENS.length)];
+      }
+      texts.push(text);
+    }
+    return texts;
+  }
+
+  it("agrees with the outward walks on a seeded generated corpus", () => {
+    const texts = generatedTexts(6000);
+    expect(texts.length).toBeGreaterThanOrEqual(5000);
+    let compared = 0;
+    for (const text of texts) {
+      const windows = createSentenceWindows(text);
+      for (const [start, end] of spansToCompare(text)) {
+        const [begin, stop] = windows.bounds(start, end);
+        expect(
+          text.slice(begin, stop),
+          `span ${start}..${end} of seed corpus text ${JSON.stringify(text)}`,
+        ).toBe(referenceWindow(text, start, end));
+        compared++;
+      }
+    }
+    expect(compared).toBeGreaterThan(500_000);
+  });
+
+  it("keeps the round-reference output the outward walks produced on a seeded corpus", () => {
+    // The rules' own patterns and context word sets, applied to the reference
+    // window, against the rules' own output on the same texts.
+    const patterns: Array<[RegExp, RegExp]> = [
+      [
+        /\bround\s+\d+\b/gi,
+        /\b(review(?:e[dr]|s|ing)?|fix(?:e[ds]|ing)?|finding[s]?)\b/i,
+      ],
+      [
+        /\bR\d{1,2}\b/g,
+        /\b(review(?:e[dr]|s|ing)?|round[s]?|fix(?:e[ds]|ing)?|finding[s]?)\b/i,
+      ],
+    ];
+    for (const text of generatedTexts(400)) {
+      const expected: string[] = [];
+      for (const [re, contextRe] of patterns) {
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(text)) !== null) {
+          if (
+            contextRe.test(
+              referenceWindow(text, m.index, m.index + m[0].length),
+            )
+          )
+            expected.push(m[0]);
+          if (m.index === re.lastIndex) re.lastIndex++;
+        }
+      }
+      const actual = checkText(text, "docs/NOTES.md", baseOpts())
+        .filter((v) => v.ruleId === "review-slop/round-reference")
+        .map((v) => v.matched);
+      expect(actual.sort(), JSON.stringify(text)).toEqual(expected.sort());
+    }
+  });
+
+  // One scan of one text, with the work the window code did on the way.
+  function scanCost(text: string) {
+    const boundaryBefore = sentenceWindowBoundaryWorkCount();
+    const contextBefore = sentenceWindowContextWorkCount();
+    const violations = checkText(text, "docs/NOTES.md", baseOpts());
+    return {
+      violations,
+      boundary: sentenceWindowBoundaryWorkCount() - boundaryBefore,
+      context: sentenceWindowContextWorkCount() - contextBefore,
+    };
+  }
+
+  it("stays within a small multiple of the text length on a boundary-less 200 KB text", () => {
+    for (const kb of [25, 200]) {
+      const n = kb * 1024;
+      const text = "R1 ".repeat(Math.ceil(n / 3)).slice(0, n);
+      expect(text.length).toBe(n);
+      const { violations, boundary, context } = scanCost(text);
+      // No review-context word in it, so every match is filtered out: the
+      // whole cost of the scan is the window code.
+      expect(violations).toEqual([]);
+      // One pass collecting the boundary positions (none) plus one context
+      // regex run over the single distinct window: about 2n.
+      expect(boundary + context).toBeLessThanOrEqual(4 * n);
+      expect(boundary + context).toBeGreaterThanOrEqual(n);
+    }
+  }, 120_000);
+
+  it("would have exceeded n^2 / 10 on 20 KB with the outward walks", () => {
+    // The same input, measured on the implementation this replaced, so the
+    // bound above is known to discriminate rather than to be simply loose.
+    const n = 20 * 1024;
+    const text = "R1 ".repeat(Math.ceil(n / 3)).slice(0, n);
+    const work = { chars: 0 };
+    const re = /\bR\d{1,2}\b/g;
+    let matches = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      matches++;
+      referenceWindowBounds(text, m.index, m.index + m[0].length, work);
+    }
+    expect(matches).toBeGreaterThan(1000);
+    expect(work.chars).toBeGreaterThan((n * n) / 10);
+  });
+
+  it("pays for the boundary index once per scan of a text, not once per match", () => {
+    const text =
+      "Reviewed R1. Reviewed R2. Reviewed R3. Reviewed R4. Reviewed R5. Reviewed R6. Reviewed R7. Reviewed R8.";
+    const n = text.length;
+    const { violations, boundary, context } = scanCost(text);
+    expect(violations).toHaveLength(8);
+    // 8 matches: a boundary index per match would cost about 8n, and one
+    // index per scan costs n plus the steps of its binary searches.
+    expect(boundary).toBeGreaterThanOrEqual(n);
+    expect(boundary).toBeLessThanOrEqual(n + 100);
+    // Each of the 8 sentences is a distinct window, so the context regex sees
+    // each of them exactly once: the text minus the boundary characters.
+    expect(context).toBeGreaterThanOrEqual(n - 20);
+    expect(context).toBeLessThanOrEqual(n);
+  });
+
+  it("keeps no window state between scans of the same text", () => {
+    const text = "Reviewed R1. Reviewed R2. Reviewed R3.";
+    const first = scanCost(text);
+    const second = scanCost(text);
+    // A cache kept across scans would make the second one cheaper.
+    expect(second.boundary).toBe(first.boundary);
+    expect(second.context).toBe(first.context);
+  });
+
+  it("keys a cached context verdict by the whole window, not by where it starts", () => {
+    // Two `round`-pattern matches, both with no boundary before them, but the
+    // second one's own span swallows the blank line that closes the first
+    // one's window: same `begin`, different `stop`, different verdict. Keyed by
+    // `begin` alone, the second match would inherit the first's negative
+    // verdict and go unreported.
+    const text = "round 1 round\n\n2 review";
+    const windows = createSentenceWindows(text);
+    const hasContext = (sentence: string) => /\breview\b/i.test(sentence);
+    expect(windows.verdict(0, 7, hasContext)).toBe(false);
+    expect(windows.verdict(8, 16, hasContext)).toBe(true);
+    const v = checkText(text, "docs/NOTES.md", baseOpts());
+    expect(v.map((x) => [x.ruleId, x.matched])).toEqual([
+      ["review-slop/round-reference", "round\n\n2"],
+    ]);
   });
 });

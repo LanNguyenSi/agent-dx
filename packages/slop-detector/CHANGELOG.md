@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The README states that `v1` now points at the 0.10.0 release commit and moves with later releases.
 
+### Security
+
+- The `review-slop` rules found the sentence a context word had to share with
+  a match by walking outward from both edges of the match, so a text with no
+  sentence boundary in it (a long run of bare `R1` tokens, a machine-generated
+  list) made every match re-read the whole text and the cost of a scan grew
+  quadratically with the file size. The boundary positions of a text are now
+  collected once per scan of it, each window is read off that index with a
+  binary search, and the context verdict of each distinct window is computed
+  once and reused for the matches that share it. The window, and so every
+  finding, is identical to what the outward walks produced; the tests compare
+  the two implementations span by span over a seeded corpus and bound the cost
+  by counting the characters the window code examines.
+
 ## [0.10.0] - 2026-12-02
 
 ### Fixed
