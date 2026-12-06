@@ -293,13 +293,25 @@ export function writeFileNoFollow(
   }
 }
 
+/** lstat that reports any failure, a missing name included, as `undefined`. */
+function lstatNameOrUndefined(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Overwrites an existing regular file with a single name, never through a
  * link. The open has no `O_CREAT` and no `O_TRUNC`: a leaf that was swapped for
  * a symbolic link after an earlier check fails the open (`ELOOP`), and one
  * swapped for a hard link or a special file is refused from the descriptor's
- * own `fstat` before anything is truncated. Only then is the file emptied and
- * written. A refusal here is a UsageError that does not say nothing was
+ * own `fstat` before anything is truncated. The name is then looked at again
+ * (`lstat`): it must still be a regular file with a single name and the same
+ * device and inode as the descriptor, which closes the window between the open
+ * and the `fstat` (a hard link swapped in before the open, its bundle name
+ * removed before the `fstat`). Only then is the file emptied and written. A refusal here is a UsageError that does not say nothing was
  * written: the caller knows what it wrote before.
  */
 export function overwriteExistingFileNoFollow(
@@ -337,6 +349,22 @@ export function overwriteExistingFileNoFollow(
         `${lead}: it is a regular file with ${stat.nlink} hard links, so writing it would also change the other names.`,
       );
     }
+    // The open and the fstat are two steps: a hard link to another file can be
+    // swapped in before the open and the bundle name removed before the fstat,
+    // which leaves that file with a single name. The name must still lead to
+    // the very file that was opened (the same device and inode, which also
+    // makes it a regular file, as the descriptor is one), and be its only name.
+    const named = lstatNameOrUndefined(file);
+    if (
+      named === undefined ||
+      named.dev !== stat.dev ||
+      named.ino !== stat.ino ||
+      named.nlink !== 1
+    ) {
+      throw new UsageError(
+        `${lead}: the name no longer leads to the file that was opened, or that file has another name, so nothing was truncated.`,
+      );
+    }
     fs.ftruncateSync(fd, 0);
     fs.writeFileSync(fd, content);
   } finally {
@@ -345,8 +373,9 @@ export function overwriteExistingFileNoFollow(
 }
 
 /**
- * Writes a set of edited bundle docs. Every target is checked first
- * (`assertScaffoldFileWritable`), so a refusal there writes nothing. Each
+ * Writes a set of edited bundle docs. Every target is checked first: it must
+ * exist and pass `assertScaffoldFileWritable`, so a refusal there writes
+ * nothing. Each
  * write then goes through `overwriteExistingFileNoFollow`; a refusal at that
  * point names the docs this call had already written, because they stay
  * written.
@@ -358,7 +387,18 @@ export function writeBundleDocs(
 ): void {
   const list = [...edits];
   for (const [relPath] of list) {
-    assertScaffoldFileWritable(path.join(bundleDir, relPath), command);
+    const file = path.join(bundleDir, relPath);
+    try {
+      fs.lstatSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new UsageError(
+          `${refusalLead(command, visible(file))}: it does not exist, and okf-kit ${command} only rewrites docs that are there. ${NOTHING_WRITTEN}`,
+        );
+      }
+      // Any other failure is for the check below to refuse.
+    }
+    assertScaffoldFileWritable(file, command);
   }
   const written: string[] = [];
   for (const [relPath, content] of list) {
@@ -369,13 +409,31 @@ export function writeBundleDocs(
         command,
       );
     } catch (error) {
-      if (!(error instanceof UsageError)) throw error;
+      // A refusal and an operating-system error (EISDIR, EACCES, EROFS, ...)
+      // both leave the earlier docs written, so both carry the note.
+      const reason = error instanceof Error ? error.message : String(error);
       const done =
         written.length === 0
           ? "No doc had been written before this refusal."
           : `Docs already written before this refusal: ${written.map(visible).join(", ")}.`;
-      throw new UsageError(`${error.message} ${done}`);
+      throw new UsageError(`${reason} ${done}`);
     }
     written.push(relPath);
   }
+}
+
+/**
+ * Refuses a bundle whose root `log.md` is a symbolic link. The bundle walk
+ * never loads a symlinked file, so a command that was asked to work on the log
+ * (`restamp --log-entry`, `repoint --include-log`) would otherwise either
+ * report a log that is "missing" or skip it without a word. Nothing is written.
+ */
+export function assertLogNotSymlink(bundleDir: string, command: string): void {
+  const log = path.join(bundleDir, "log.md");
+  const stat = lstatNameOrUndefined(log);
+  if (stat === undefined || !stat.isSymbolicLink()) return;
+  throw new UsageError(
+    `Refusing to run okf-kit ${command}: ${visible(log)} is a symbolic link${pointsTo(log)}, which okf-kit never reads or writes through, so the log would be left out. ${NOTHING_WRITTEN} ` +
+      "Replace the link with the regular log.md file, or leave the log out of the run.",
+  );
 }

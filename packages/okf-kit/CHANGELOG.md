@@ -38,10 +38,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target (the docs and the `log.md`) is checked, and a refusal there writes
   nothing, not even the other docs; each write then opens the existing file
   without following a link and without creating or truncating it, checks the
-  opened file again (regular, a single name) and only then empties and writes
-  it, so a link swapped in after the check is refused before the file it leads
-  to is touched. A refusal at write time names the docs already written. The
-  messages name the command; `init`'s messages are unchanged.
+  opened file (regular, a single name), checks again that the name still leads
+  to that very file (same device and inode, a single name) and only then empties
+  and writes it, so a link swapped in after the check, even one swapped in
+  before the open and removed from the bundle before the check of the opened
+  file, is refused before the file it led to is truncated. A refusal or an
+  operating-system error at write time names the docs already written. A
+  symbolic-link `log.md` is refused up front under `restamp --log-entry` and
+  `repoint --include-log`. The messages name the command; `init`'s messages are
+  unchanged. A directory below the bundle that is swapped for a symbolic link
+  while the command runs is not covered.
 
 ### Fixed
 

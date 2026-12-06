@@ -12,7 +12,7 @@ import {
   isStaleFinding,
   sourcesFreshRule,
 } from "./rules/sources-fresh.js";
-import { writeBundleDocs } from "./safe-fs.js";
+import { assertLogNotSymlink, writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
 import type { BundleDoc, RunGit } from "./types.js";
 import {
@@ -133,6 +133,7 @@ export function runRestamp(
   if (options.logEntry !== undefined && !logText) {
     throw new UsageError("--log-entry needs the text of the entry");
   }
+  if (logText !== undefined) assertLogNotSymlink(resolvedBundleDir, "restamp");
   const ctx = loadBundle(resolvedBundleDir, repoRoot, options.runGit);
   const logDoc = ctx.docs.find((doc) => doc.relPath === "log.md");
   if (logText !== undefined && logDoc === undefined) {
