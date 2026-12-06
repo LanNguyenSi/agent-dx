@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import {
   ARRAY_ELEMENT_EXPECTED,
@@ -1170,4 +1171,201 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
     expect(result.stderr).toContain("missing required argument");
     expect(result.stdout).toBe("");
   });
+});
+
+/**
+ * Every line this command prints about its input -- a reviewer return's
+ * own text, a YAML library warning quoting a source line, a file name, an
+ * argument -- is printed by the renderers in `src/review-report.ts`, which
+ * escape control and format characters. The inputs below are built from
+ * escapes, never from raw code points in this file.
+ */
+describe("CLI: validate-review-report escapes every text line it prints", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ow-review-report-escape-"));
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function write(name: string, content: string): string {
+    const path = join(dir, name);
+    writeFileSync(path, content);
+    return path;
+  }
+
+  function run(args: string[], input?: string) {
+    return spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "validate-review-report", ...args],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 30_000,
+        input,
+      },
+    );
+  }
+
+  /**
+   * What a consumer must never see: a C0 or C1 control, DEL, the line and
+   * paragraph separators, U+2065, or any format character. A line feed is
+   * the only byte allowed between lines (this command never prints a tab,
+   * and the renderer escapes one it received).
+   */
+  const UNSAFE =
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u2065\p{Cf}]/u;
+
+  /** The escaped form of each hostile code point, as it must be printed. */
+  const HOSTILE = "reviewed\u202e\u009b\u001b\u200b\u0085";
+  const HOSTILE_ESCAPED = "reviewed\\u202e\\u009b\\u001b\\u200b\\u0085";
+
+  /** A valid return with one summary element carrying an unknown YAML tag. */
+  function taggedReturn(): string {
+    const tagged = fixture("valid.yaml").replace(
+      '  - "Validator implemented and tested."',
+      '  - !x "stay in scope" # \u001b[2K\u202e',
+    );
+    expect(tagged).not.toBe(fixture("valid.yaml"));
+    return tagged;
+  }
+
+  it("escapes an enum value carrying reordering, invisible and C1 characters in the got line", () => {
+    const path = write(
+      "hostile-enum.yaml",
+      stringifyYaml({ ...validDoc(), status: HOSTILE }),
+    );
+    const result = run([path]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      `  status: expected reviewed, got "${HOSTILE_ESCAPED}"`,
+    );
+    for (const escape of [
+      "\\u202e",
+      "\\u009b",
+      "\\u001b",
+      "\\u200b",
+      "\\u0085",
+    ]) {
+      expect(result.stdout).toContain(escape);
+    }
+    expect(result.stdout).not.toMatch(UNSAFE);
+    expect(result.stderr).toBe("");
+  });
+
+  it("escapes a YAML library warning and prints nothing the library printed itself", () => {
+    const path = write("tagged.yaml", taggedReturn());
+    const result = run([path]);
+    // The unknown tag is a warning, not an error: the return still validates.
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/^warning: YAML: Unresolved tag: !x/);
+    // The warning quotes the source line, whose control characters reach
+    // this output only as escapes, and its own newlines are escaped too, so
+    // the whole warning stays on the one `warning:` line.
+    expect(result.stderr).toContain("\\u001b[2K\\u202e");
+    expect(result.stderr.split("\n").filter((line) => line.length > 0)).toEqual(
+      [expect.stringMatching(/^warning: YAML: Unresolved tag: !x/)],
+    );
+    expect(result.stderr).not.toMatch(UNSAFE);
+    expect(result.stdout).not.toMatch(UNSAFE);
+  });
+
+  it("escapes an unknown --format value that carries an escape sequence", () => {
+    const path = write("valid-format.yaml", fixture("valid.yaml"));
+    const result = run([path, "--format", "x\u001b[31m\u202e"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      'Unknown --format value: x\\u001b[31m\\u202e (expected "text" or "json")',
+    );
+    expect(result.stderr).not.toMatch(UNSAFE);
+    expect(result.stdout).toBe("");
+  });
+
+  it("escapes the name of an unreadable file in the label and the message", () => {
+    const name = "gone\u001b[31m\u202e.yaml";
+    const result = run([join(dir, name)]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Could not read");
+    expect(result.stderr).toContain("gone\\u001b[31m\\u202e.yaml");
+    expect(result.stderr).not.toMatch(UNSAFE);
+    expect(result.stdout).toBe("");
+    const json = run([join(dir, name), "--format", "json"]);
+    expect(json.status).toBe(2);
+    expect(json.stdout.trimEnd()).not.toMatch(UNSAFE);
+    expect(JSON.parse(json.stdout).diagnostics[0].got).toContain(name);
+  });
+
+  it("keeps --format json byte-identical for an ordinary report and parses to the same value", () => {
+    const asBefore = JSON.stringify({
+      valid: true,
+      diagnostics: [],
+      warnings: [],
+      note: STRUCTURAL_ONLY_NOTE,
+    });
+    const result = run([join(FIXTURES_DIR, "valid.yaml"), "--format", "json"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${asBefore}\n`);
+    expect(JSON.parse(result.stdout)).toEqual(JSON.parse(asBefore));
+    expect(result.stdout).not.toMatch(UNSAFE);
+  });
+
+  it("escapes C1, line and paragraph separators and format characters in JSON output as \\uXXXX, losslessly", () => {
+    const value = "pro\u202ese\u2028\u2029\u009b\u0085\u200b\u00ad";
+    const input = stringifyYaml({ ...validDoc(), status: value });
+    const result = run(["-", "--format", "json"], input);
+    expect(result.status).toBe(1);
+    expect(result.stdout.trimEnd()).not.toMatch(UNSAFE);
+    for (const escape of [
+      "\\u202e",
+      "\\u2028",
+      "\\u2029",
+      "\\u009b",
+      "\\u0085",
+    ]) {
+      expect(result.stdout).toContain(escape);
+    }
+    // Lossless: the parsed value is exactly what the unescaped output
+    // parsed to, so only the bytes of the JSON text changed.
+    const parsed = JSON.parse(result.stdout) as {
+      diagnostics: { path: string; got: string }[];
+    };
+    expect(parsed.diagnostics[0].path).toBe("status");
+    expect(parsed.diagnostics[0].got).toBe(JSON.stringify(value));
+  });
+
+  it.each([
+    ["enum value, text", () => run([writeHostile()])],
+    ["enum value, json", () => run([writeHostile(), "--format", "json"])],
+    ["YAML warning, text", () => run([writeTagged()])],
+    ["YAML warning, json", () => run([writeTagged(), "--format", "json"])],
+    [
+      "unknown --format",
+      () => run([writeTagged(), "--format", "\u001b\u202e"]),
+    ],
+    [
+      "unreadable file, text",
+      () => run([join(dir, "gone\u001b[31m\u202e.yaml")]),
+    ],
+    [
+      "unreadable file, json",
+      () => run([join(dir, "gone\u001b[31m\u202e.yaml"), "--format", "json"]),
+    ],
+  ])(
+    "postcondition: the whole stdout+stderr stream of %s carries no control or format code point",
+    (_case, invoke) => {
+      const result = invoke();
+      // The consumer's reading: everything the process wrote, both streams
+      // together, must be free of every code point a terminal acts on.
+      expect(`${result.stdout}${result.stderr}`).not.toMatch(UNSAFE);
+    },
+  );
+
+  function writeHostile(): string {
+    return write(
+      "postcondition-hostile.yaml",
+      stringifyYaml({ ...validDoc(), status: HOSTILE }),
+    );
+  }
+
+  function writeTagged(): string {
+    return write("postcondition-tagged.yaml", taggedReturn());
+  }
 });

@@ -20,6 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows path or an escape with no label after it stays ordinary content.
   `docs/validate-briefing.md` names the wider set and its limits.
 
+### Security
+
+- `validate-review-report` now escapes every text line it prints, so no byte
+  of a reviewer return, a file name or an argument reaches the terminal raw.
+  Text output escapes the control and format characters (C0 and C1 controls,
+  DEL, the line and paragraph separators, U+2065 and Unicode category Cf) in
+  a diagnostic's `path`, `expected` and `got`, in a warning, in an
+  unrecognized `--format` value and in the label and message of an unreadable
+  file; `--format json` escapes them as `\uXXXX` inside the JSON text, which
+  parses to the same value. A warning of the YAML parser and a parse error are
+  reported as this command's own `warning: YAML: ...` line and root diagnostic
+  instead of being printed by the parser, which quoted the source line
+  unescaped. `docs/validate-review-report.md` names the escape and its scope.
+
 ## [0.56.0] - 2026-12-04
 
 ### Added
