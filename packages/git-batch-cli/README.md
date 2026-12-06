@@ -11,6 +11,7 @@ Part of [`agent-dx`](https://github.com/LanNguyenSi/agent-dx). Source: `packages
 ## Key features
 
 - `sync`: fetch, detect the protected branch, and fast-forward (`git merge --ff-only`) across every repository, skipping dirty ones and a detached HEAD whose commit no local branch contains (the commit is named in the result); the fetches run in parallel, the checkouts and merges follow one repository at a time
+- every network fetch has a time limit (`--git-timeout`, 120 seconds by default, `0` = off): a remote that never answers ends that repository with `reason: "timeout"` and leaves no git process behind, and the other repositories go on
 - `status`: branch, upstream, ahead/behind distance, and change counters, with `--fetch` for a live refresh; also a fleet snapshot (`--fetch --json`: HEAD and `origin/<default>` SHAs, ahead/behind of the default branch, dirty state, linked-worktree grouping) in one call
 - `--json` and `--strict` on every command, for safe use from agents and CI (deterministic ordering, no prompts)
 - text output escapes terminal control characters in names, paths, branch and error text, so a value cannot move the cursor, start a new line or reorder the line; escaping does not quote names, so a crafted name can still make its row read like another outcome; only `--json` carries raw values
