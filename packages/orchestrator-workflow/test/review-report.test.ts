@@ -1368,4 +1368,22 @@ describe("CLI: validate-review-report escapes every text line it prints", () => 
   function writeTagged(): string {
     return write("postcondition-tagged.yaml", taggedReturn());
   }
+
+  it("prints nothing the YAML library warns about a collection-valued mapping key", () => {
+    // A mapping key that is itself a collection makes the library warn while
+    // converting the document, quoting the key with JSON.stringify, which
+    // leaves U+202E and U+009B raw. The parser must not let that through.
+    const collectionKey = fixture("valid.yaml").replace(
+      "\n",
+      "\n? [a\u202e\u009b, b]\n: x\n",
+    );
+    expect(collectionKey).not.toBe(fixture("valid.yaml"));
+    const result = run([write("collection-key.yaml", collectionKey)]);
+    expect(result.status).toBe(0);
+    expect(`${result.stdout}${result.stderr}`).not.toMatch(UNSAFE);
+    expect(result.stdout).not.toContain("Keys with collection values");
+    expect(result.stderr).not.toContain("Keys with collection values");
+    expect(result.stderr).not.toContain("Warning:");
+    expect(result.stdout).not.toContain("Warning:");
+  });
 });
