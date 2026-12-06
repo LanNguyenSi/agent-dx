@@ -12,6 +12,7 @@ import {
 } from "./citation-drift.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
+import { assertLogNotSymlink, writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
 
 export interface RepointOptions {
@@ -91,6 +92,7 @@ export function runRepoint(
       "repoint needs a git work tree: the bundle is not inside one (pass --repo-root)",
     );
   }
+  if (options.includeLog) assertLogNotSymlink(resolvedBundleDir, "repoint");
   const base = resolveBaseCommit(repoRoot, options.base);
   const ctx = loadBundle(resolvedBundleDir, repoRoot);
   const verdicts = analyzeCitationDrift(
@@ -134,12 +136,13 @@ export function runRepoint(
   }
 
   if (options.write) {
+    const updates: Array<[string, string]> = [];
     for (const doc of ctx.docs) {
       const edits = editsByDoc.get(doc.relPath);
       if (!edits || edits.length === 0) continue;
-      const updated = applyEdits(doc.raw, edits);
-      fs.writeFileSync(path.join(resolvedBundleDir, doc.relPath), updated);
+      updates.push([doc.relPath, applyEdits(doc.raw, edits)]);
     }
+    writeBundleDocs(resolvedBundleDir, updates, "repoint");
   }
 
   return {

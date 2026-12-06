@@ -65,6 +65,12 @@ With `--log-entry <text>` and at least one re-stamped doc, one entry is added to
 
 The entry reads `- <stamp>, <text>`. Entries are separated by a blank line when the existing ones are, and packed when they are not; headings and bullets inside a fenced block or an HTML comment are not read; further lines of a multi-line text are indented by two spaces. A bundle without a root `log.md` makes `--log-entry` a usage error. Without `--write` the entry is only reported.
 
+## Writing safely
+
+`--write` never writes a doc through a link. Before the first write it checks every file it is about to write (the docs and the `log.md`): a symbolic link, a directory or other special file, a regular file with more than one hard link (a second name elsewhere would change too) and a file that is missing are refused with a usage error (exit 2) that names the file and the reason, and nothing is written, not even the other docs. Each write then opens the existing file without following a link and without creating it, checks the opened file (a regular file with a single name), checks again that the name still leads to that very file (same device and inode, still a single name), and only then empties and rewrites it. A link swapped in after the check is therefore refused before anything is truncated, including a hard link swapped in before the open whose bundle name is removed before the check of the opened file. A refusal at that point, or an operating-system error such as `EACCES` or `EISDIR` on a later doc, says which docs had already been written, because they stay written; run `restamp` again once the cause is gone. A doc that is a symbolic link is not read as a bundle doc in the first place, so it is never stamped. With `--log-entry`, a bundle whose root `log.md` is a symbolic link is refused up front (exit 2, nothing written, with or without `--write`), because a symlinked file is never read as a bundle doc and the entry could not be added.
+
+Residual: only the files are checked. A bundle directory, or a directory below it, that is a symbolic link or becomes one while the command runs is not walked component by component; point the command at the real path of the bundle.
+
 ## Options
 
 | Option | Meaning |
@@ -81,4 +87,4 @@ The entry reads `- <stamp>, <text>`. Entries are separated by a blank line when 
 |------|---------|
 | 0 | Nothing is refused or left for manual handling (including: no doc is stale). |
 | 1 | A source has uncommitted changes (nothing written), or a doc needs manual handling (the others are still stamped under `--write`). |
-| 2 | Usage or tool error: unknown bundle directory, no git work tree, `--log-entry` with an empty text, without a root `log.md`, or with a log whose newest heading is later than today. |
+| 2 | Usage or tool error: unknown bundle directory, no git work tree, `--log-entry` with an empty text, without a root `log.md`, or with a log whose newest heading is later than today; `--log-entry` with a `log.md` that is a symbolic link; under `--write`, a doc or the log that is missing, is a special file or has more than one hard link, or an error while writing (see [Writing safely](#writing-safely)). |
