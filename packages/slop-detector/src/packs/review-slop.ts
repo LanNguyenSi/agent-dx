@@ -228,15 +228,23 @@ function isAllowedByReviewAllow(
 /**
  * Per-match context filter: given the local text a regex was matched
  * against (the stripped prose text, a comment's value, or a test title's
- * string-literal value) and the match's `[start, end)` span within that
- * same local text, decide whether the match should still count. Used by
- * `round-reference` to require a review-context word in the same sentence
- * (as `sentenceWindow` below bounds one) for both of its patterns, and by
- * `finding-id` for its severity-letter alternative only -- the plain `F`
- * form stays ungated. `handoff-phrase` passes no filter and keeps every
- * match.
+ * string-literal value), return the predicate that decides whether one of
+ * its matches should still count, asked through the match's `[start, end)`
+ * span within that same local text. Used by `round-reference` to require a
+ * review-context word in the same sentence (as `SentenceWindows`' window
+ * below bounds one) for both of its patterns, and by `finding-id` for its
+ * severity-letter alternative only -- the plain `F` form stays ungated.
+ * `handoff-phrase` passes no filter and keeps every match.
+ *
+ * The filter is built once per scan of one text, so it may keep work it
+ * does for that text (its sentence-boundary positions, the verdict of each
+ * of its distinct windows) in its own closure for as long as that scan
+ * lasts. Nothing may be kept across texts or across files: the MCP server
+ * holds this module for its whole lifetime, so state keyed by text at module
+ * level would grow without bound.
  */
-type MatchFilter = (text: string, start: number, end: number) => boolean;
+type SpanKeep = (start: number, end: number) => boolean;
+type MatchFilter = (text: string) => SpanKeep;
 
 /** Every match of `re` in the prose/commit-message surface: fenced and inline code stripped, `review.allow` spans excused. */
 function scanProseSurface(
@@ -249,10 +257,11 @@ function scanProseSurface(
   const found = findAllRegex(text, re);
   if (found.length === 0) return [];
   const allowedSpans = reviewAllowedSpansFor(file, config, text);
+  const keep = filter ? filter(text) : undefined;
   const matches: Match[] = [];
   for (const m of found) {
     if (insideAnySpan(m.index, m.match.length, allowedSpans)) continue;
-    if (filter && !filter(text, m.index, m.index + m.match.length)) continue;
+    if (keep && !keep(m.index, m.index + m.match.length)) continue;
     matches.push({ index: m.index, match: m.match });
   }
   return matches;
@@ -272,10 +281,10 @@ function scanComments(
     const found = findAllRegex(comment.value, re);
     if (found.length === 0) continue;
     if (isAllowedByReviewAllow(file, config, comment.value)) continue;
+    const keep = filter ? filter(comment.value) : undefined;
     const base = comment.range ? comment.range[0] + 2 : 0; // skip "//" or "/*"
     for (const m of found) {
-      if (filter && !filter(comment.value, m.index, m.index + m.match.length))
-        continue;
+      if (keep && !keep(m.index, m.index + m.match.length)) continue;
       matches.push({ index: base + m.index, match: m.match });
     }
   }
@@ -366,9 +375,9 @@ function scanTestTitles(
     if (isAllowedByReviewAllow(file, config, arg.value)) return;
     if (!arg.range) return;
     const base = arg.range[0] + 1; // skip the opening quote
+    const keep = filter ? filter(arg.value) : undefined;
     for (const m of found) {
-      if (filter && !filter(arg.value, m.index, m.index + m.match.length))
-        continue;
+      if (keep && !keep(m.index, m.index + m.match.length)) continue;
       matches.push({ index: base + m.index, match: m.match });
     }
   });
@@ -436,9 +445,9 @@ const FINDING_ID = /\bF\d[a-z]?\b(?!-\d)/g;
 // economists' money-supply measures), `L1`/`L2` are cache or network
 // layers, and `C1`-`C4` range from a hazmat class to a vitamin name.
 // So, unlike the F form, a severity-letter match only counts when the
-// same sentence window (see `sentenceWindow` and `hasReviewContext`
-// further down this file) also carries a review-process word --
-// `FINDING_ID_CONTEXT` below names the set.
+// same sentence window (see `createSentenceWindows` and
+// `hasReviewContext` further down this file) also carries a review-process
+// word -- `FINDING_ID_CONTEXT` below names the set.
 //
 // This is a coarse gate, not disambiguation: a sentence naming one of
 // the four letters above clears purely because no review-process word
@@ -457,7 +466,7 @@ const SEVERITY_FINDING_ID = /\b[HMLC]\d[a-z]?\b(?!-\d)/g;
 // than guess from the token's shape alone, each match is only kept when
 // the same sentence also carries a review-process word -- one sentence,
 // bounded by `.`, `!`, `?`, a blank line, a heading, or a list item (see
-// `sentenceWindow` below). `round`/`rounds` counts as context for a bare
+// `sentenceBoundaries` below). `round`/`rounds` counts as context for a bare
 // `R\d+` token (a nearby "round" is real evidence, e.g. "over several
 // rounds we settled on R3"), but deliberately NOT for `round \d+` itself
 // -- the matched phrase always contains the word "round", so including it
@@ -542,6 +551,25 @@ function lineEnd(text: string, i: number): number {
   return nl === -1 ? text.length : nl;
 }
 
+// Units of work the sentence-window code did since the process started: the
+// length of every text a boundary index was built for, plus the characters of
+// the lines a newline classification looked at, plus one for every step of a
+// window binary search; and separately the length of every sentence a context
+// regex was actually run against. They exist so a test can assert that the
+// cost of a scan stays linear in the size of the text (and that reusing the
+// verdict of a window is what keeps it there) instead of timing it; nothing in
+// the packs reads them.
+let windowBoundaryChars = 0;
+let windowContextChars = 0;
+
+export function sentenceWindowBoundaryWorkCount(): number {
+  return windowBoundaryChars;
+}
+
+export function sentenceWindowContextWorkCount(): number {
+  return windowContextChars;
+}
+
 /**
  * True when the `\n` at `text[i]` ends the sentence window, i.e. when it
  * is structural rather than a soft wrap:
@@ -561,44 +589,124 @@ function lineEnd(text: string, i: number): number {
  * ("## Review rounds") and a preceding list item's words are not part of
  * the following bullet's sentence, and without them a period-less bullet
  * list under such a heading inherited its context words two lines up.
+ *
+ * Called once per newline of a text, by `sentenceBoundaries` below.
  */
 function isWindowBoundaryNewline(text: string, i: number): boolean {
   if (text[i] !== "\n") return false;
+  windowBoundaryChars += 2; // the two neighbours probed for a blank line
   if (text[i - 1] === "\n" || text[i + 1] === "\n") return true;
-  if (i > 0 && HEADING_LINE.test(text.slice(lineStart(text, i - 1), i))) {
-    return true;
+  if (i > 0) {
+    const from = lineStart(text, i - 1);
+    windowBoundaryChars += i - from;
+    if (HEADING_LINE.test(text.slice(from, i))) return true;
   }
-  const nextLine = text.slice(i + 1, lineEnd(text, i + 1));
+  const to = lineEnd(text, i + 1);
+  windowBoundaryChars += to - (i + 1);
+  const nextLine = text.slice(i + 1, to);
   return HEADING_LINE.test(nextLine) || LIST_ITEM_LINE.test(nextLine);
 }
 
 /**
- * The substring of `text` around `[start, end)` bounded by the nearest
- * sentence boundary on each side, exclusive of the boundary itself: a
- * `.`, `!` or `?`, or a structural newline (a blank line, a heading line,
- * or the start of a list item -- see `isWindowBoundaryNewline`). This is
- * the one sentence a context word is looked up in.
+ * Every position of `text` that ends a sentence window: a `.`, `!` or `?`,
+ * or a structural newline (see `isWindowBoundaryNewline`). Collected in one
+ * pass per scan of a text so a window edge is a binary search instead of a
+ * walk outward from the match: on a text with no boundary at all (a single
+ * run of `R1 R1 R1 ...`) that walk was the text's own length per match,
+ * which made the cost of a file quadratic in its size.
  */
-function sentenceWindow(text: string, start: number, end: number): string {
-  let begin = start;
-  while (begin > 0) {
-    const ch = text[begin - 1];
-    if (ch === "." || ch === "!" || ch === "?") break;
-    if (isWindowBoundaryNewline(text, begin - 1)) break;
-    begin--;
+function sentenceBoundaries(text: string): number[] {
+  windowBoundaryChars += text.length; // the pass below inspects every character
+  const positions: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "." || ch === "!" || ch === "?") positions.push(i);
+    else if (ch === "\n" && isWindowBoundaryNewline(text, i)) positions.push(i);
   }
-  let stop = end;
-  while (stop < text.length) {
-    const ch = text[stop];
-    if (ch === "." || ch === "!" || ch === "?") break;
-    if (isWindowBoundaryNewline(text, stop)) break;
-    stop++;
+  return positions;
+}
+
+/** Index of the first element of `positions` that is at or after `target` (`positions.length` when there is none). */
+function firstAtOrAfter(positions: number[], target: number): number {
+  let lo = 0;
+  let hi = positions.length;
+  while (lo < hi) {
+    windowBoundaryChars++;
+    const mid = (lo + hi) >>> 1;
+    if (positions[mid] < target) lo = mid + 1;
+    else hi = mid;
   }
-  return text.slice(begin, stop);
+  return lo;
+}
+
+/**
+ * The sentence window of one text, and the context verdict of each of its
+ * distinct windows. Built per scan of one text (see `MatchFilter`), which is
+ * what lets the boundary index and the verdicts be kept without leaking state
+ * into the long-running MCP server.
+ */
+interface SentenceWindows {
+  /**
+   * `[begin, stop)` of the substring around `[start, end)` bounded by the
+   * nearest sentence boundary on each side, exclusive of the boundary
+   * itself. A boundary inside the match's own span bounds neither edge.
+   */
+  bounds(start: number, end: number): [number, number];
+  /**
+   * `test` applied to the window around `[start, end)`, computed once per
+   * distinct window of this text and reused for every later match that
+   * shares it.
+   */
+  verdict(
+    start: number,
+    end: number,
+    test: (sentence: string) => boolean,
+  ): boolean;
+}
+
+/**
+ * A window view of `text`, with its boundary positions collected on the
+ * first window asked for. Exported for tests (the equality test asks for
+ * windows directly, without a rule around it); the rules of this pack reach
+ * the same code only through `hasReviewContext`.
+ */
+export function createSentenceWindows(text: string): SentenceWindows {
+  let boundaries: number[] | undefined;
+  const bounds = (start: number, end: number): [number, number] => {
+    boundaries ??= sentenceBoundaries(text);
+    // Same edges the two outward walks produced: `begin` is one past the
+    // last boundary before `start`, `stop` the first boundary at or after
+    // `end`, and either edge falls back to the text's own bound.
+    const afterStart = firstAtOrAfter(boundaries, start);
+    const begin = afterStart > 0 ? boundaries[afterStart - 1] + 1 : 0;
+    const atEnd = firstAtOrAfter(boundaries, end);
+    const stop = atEnd < boundaries.length ? boundaries[atEnd] : text.length;
+    return [begin, stop];
+  };
+  const verdicts = new Map<string, boolean>();
+  return {
+    bounds,
+    verdict(start, end, test) {
+      const [begin, stop] = bounds(start, end);
+      const key = begin + ":" + stop;
+      let verdict = verdicts.get(key);
+      if (verdict === undefined) {
+        const sentence = text.slice(begin, stop);
+        windowContextChars += sentence.length;
+        verdict = test(sentence);
+        verdicts.set(key, verdict);
+      }
+      return verdict;
+    },
+  };
 }
 
 function hasReviewContext(contextRe: RegExp): MatchFilter {
-  return (text, start, end) => contextRe.test(sentenceWindow(text, start, end));
+  return (text) => {
+    const windows = createSentenceWindows(text);
+    return (start, end) =>
+      windows.verdict(start, end, (sentence) => contextRe.test(sentence));
+  };
 }
 
 const roundReference: Rule = {
