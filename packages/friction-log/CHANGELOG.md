@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
 ### Changed
 
 - `init` no longer writes a `default_sink` key to `config.yml`: nothing ever read it back. An existing `default_sink` line in your file is left as it is, and `file` without `--sink` still uses `markdown-file`. The chosen sink is still shown in the next steps.
