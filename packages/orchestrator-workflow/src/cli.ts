@@ -1700,14 +1700,22 @@ const validateReviewReportCommand = program
     // statement above it in this file: several docs/okf/ citations anchor
     // to exact lines in src/cli.ts, and a top-level import would have
     // re-pointed all of them for a reason unrelated to their own content.
-    const { STRUCTURAL_ONLY_NOTE, validateReviewReport } =
-      await import("./review-report.js");
+    const {
+      renderInputProblem,
+      renderReviewReportResult,
+      renderUnknownFormat,
+      validateReviewReport,
+    } = await import("./review-report.js");
     const format = opts.format ?? "text";
+    // Every line this command prints about its input comes out of the
+    // renderers in `review-report.ts`, which escape what the reviewer
+    // return, the file name or the argument list supplied.
+    const print = (output: { stdout: string[]; stderr: string[] }): void => {
+      for (const line of output.stderr) console.error(line);
+      for (const line of output.stdout) console.log(line);
+    };
     if (format !== "text" && format !== "json") {
-      console.error(
-        `Unknown --format value: ${format} (expected "text" or "json")`,
-      );
-      console.error(STRUCTURAL_ONLY_NOTE);
+      print(renderUnknownFormat(format));
       process.exitCode = 2;
       return;
     }
@@ -1718,43 +1726,22 @@ const validateReviewReportCommand = program
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const label = file === "-" ? "stdin" : file;
-      if (format === "json") {
-        console.log(
-          JSON.stringify({
-            valid: false,
-            diagnostics: [
-              { path: "<file>", expected: "a readable file", got: message },
-            ],
-            warnings: [],
-            note: STRUCTURAL_ONLY_NOTE,
-          }),
-        );
-      } else {
-        console.error(`Could not read ${label}: ${message}`);
-        console.error(STRUCTURAL_ONLY_NOTE);
-      }
+      print(
+        renderInputProblem(
+          {
+            path: "<file>",
+            expected: "a readable file",
+            got: message,
+            plain: `Could not read ${label}: ${message}`,
+          },
+          format,
+        ),
+      );
       process.exitCode = 2;
       return;
     }
 
     const result = validateReviewReport(raw);
-
-    if (format === "json") {
-      console.log(
-        JSON.stringify({
-          valid: result.valid,
-          diagnostics: result.diagnostics,
-          warnings: result.warnings,
-          note: STRUCTURAL_ONLY_NOTE,
-        }),
-      );
-      process.exitCode = result.valid ? 0 : 1;
-      return;
-    }
-
-    for (const warning of result.warnings) {
-      console.error(`warning: ${warning}`);
-    }
     // Both the exit-0 (valid) and exit-1 (invalid) cases are "verdict
     // paths": a validation verdict was actually computed, so its message
     // and the structural-only note that qualifies it belong on the same
@@ -1763,21 +1750,7 @@ const validateReviewReportCommand = program
     // across two streams (fix-round, review finding L5); the two exit-2
     // "usage error" branches above keep stderr for both, since no verdict
     // was computed there.
-    if (result.valid) {
-      console.log("Structurally valid reviewer return.");
-    } else {
-      console.log(
-        `Structurally invalid reviewer return (${result.diagnostics.length} issue${
-          result.diagnostics.length === 1 ? "" : "s"
-        }):`,
-      );
-      for (const diagnostic of result.diagnostics) {
-        console.log(
-          `  ${diagnostic.path}: expected ${diagnostic.expected}, got ${diagnostic.got}`,
-        );
-      }
-    }
-    console.log(STRUCTURAL_ONLY_NOTE);
+    print(renderReviewReportResult(result, format));
     process.exitCode = result.valid ? 0 : 1;
   });
 

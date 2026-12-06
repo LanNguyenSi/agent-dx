@@ -36,7 +36,18 @@ earlier, real but unfenced return: a reviewer who leaves their own return
 unfenced and then quotes a `yaml`-tagged example afterward has that
 example validated instead, which the emitted warning also names.
 `--format json` prints the same diagnostics as a single JSON object
-instead of human-readable text. It exits `0` when the return is
+instead of human-readable text. Every line of text output escapes the
+control and format characters the input carried (the controls U+0000 to U+001F and U+0080 to U+009F,
+DEL, the line and paragraph separators, U+2065 and every format character,
+Unicode category Cf) as visible `\uXXXX` escapes, so no byte of a reviewer
+return, a file name or an argument reaches the terminal raw: a diagnostic's
+`path`, `expected` and `got`, a warning, an unrecognized `--format` value
+and the label and message of an unreadable file all go through the escape.
+`--format json` escapes them the same way inside the JSON text, which still
+parses to the same value. A warning of the YAML parser and a parse error are
+reported as this command's own `warning: YAML: ...` line and root
+diagnostic, never printed by the parser itself, whose message quotes the
+offending source line. It exits `0` when the return is
 structurally valid, `1` when it is structurally invalid (a required field
 is missing or its value falls outside its enum, or the input is
 unparsable, empty, or not a mapping), and `2` for a usage error (an

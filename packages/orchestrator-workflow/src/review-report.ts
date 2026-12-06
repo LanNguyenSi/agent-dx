@@ -1,4 +1,6 @@
-import { parse as parseYaml } from "yaml";
+import { parseDocument } from "yaml";
+
+import { escapeControlChars, escapeJsonOutput } from "./briefing.js";
 
 /**
  * Structural schema for the reviewer output contract (the final ```yaml
@@ -765,7 +767,15 @@ export function validateReviewReport(raw: string): ValidationResult {
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(yamlText);
+    // The library must not print: its warnings and errors quote the source
+    // line, and a reviewer return reaches the terminal through the
+    // renderers below only. Same shape as `briefing.ts`'s parse.
+    const doc = parseDocument(yamlText, { logLevel: "error" });
+    for (const warning of doc.warnings) {
+      warnings.push(`YAML: ${warning.message}`);
+    }
+    if (doc.errors.length > 0) throw doc.errors[0];
+    parsed = doc.toJS();
   } catch (error) {
     diagnostics.push({
       path: "<root>",
@@ -789,4 +799,107 @@ export function validateReviewReport(raw: string): ValidationResult {
   }
 
   return { valid: diagnostics.length === 0, diagnostics, warnings };
+}
+
+/** The lines a caller prints for one run, per stream. */
+export interface ReviewReportOutput {
+  stdout: string[];
+  stderr: string[];
+}
+
+export type ReviewReportOutputFormat = "text" | "json";
+
+function jsonLine(value: unknown): string {
+  return escapeJsonOutput(JSON.stringify(value));
+}
+
+/**
+ * Renders a verdict. Text output escapes every string the reviewer return
+ * supplied (warnings, `path`, `expected`, `got`) with
+ * {@link escapeControlChars}; JSON output is one line that passes through
+ * {@link escapeJsonOutput}, which loses nothing: it parses to the same
+ * value. Mirrors `renderBriefingResult`.
+ */
+export function renderReviewReportResult(
+  result: ValidationResult,
+  format: ReviewReportOutputFormat,
+): ReviewReportOutput {
+  if (format === "json") {
+    return {
+      stdout: [
+        jsonLine({
+          valid: result.valid,
+          diagnostics: result.diagnostics,
+          warnings: result.warnings,
+          note: STRUCTURAL_ONLY_NOTE,
+        }),
+      ],
+      stderr: [],
+    };
+  }
+  const stderr = result.warnings.map(
+    (warning) => `warning: ${escapeControlChars(warning)}`,
+  );
+  const stdout: string[] = [];
+  if (result.valid) {
+    stdout.push("Structurally valid reviewer return.");
+  } else {
+    const count = result.diagnostics.length;
+    stdout.push(
+      `Structurally invalid reviewer return (${count} issue${count === 1 ? "" : "s"}):`,
+    );
+    for (const diagnostic of result.diagnostics) {
+      const path = escapeControlChars(diagnostic.path);
+      const expected = escapeControlChars(diagnostic.expected);
+      const got = escapeControlChars(diagnostic.got);
+      stdout.push(`  ${path}: expected ${expected}, got ${got}`);
+    }
+  }
+  stdout.push(STRUCTURAL_ONLY_NOTE);
+  return { stdout, stderr };
+}
+
+/**
+ * Renders an input problem (an unreadable file): the JSON envelope on
+ * stdout under `json`, else the plain message on stderr, both escaped like
+ * a verdict. Mirrors `renderInputProblem`.
+ */
+export function renderInputProblem(
+  problem: { path: string; expected: string; got: string; plain: string },
+  format: ReviewReportOutputFormat,
+): ReviewReportOutput {
+  if (format === "json") {
+    const { path, expected, got } = problem;
+    return {
+      stdout: [
+        jsonLine({
+          valid: false,
+          diagnostics: [{ path, expected, got }],
+          warnings: [],
+          note: STRUCTURAL_ONLY_NOTE,
+        }),
+      ],
+      stderr: [],
+    };
+  }
+  return {
+    stdout: [],
+    stderr: [escapeControlChars(problem.plain), STRUCTURAL_ONLY_NOTE],
+  };
+}
+
+/**
+ * Renders the one usage error this command computes itself (an unknown
+ * `--format` value): the value came from the argument list, so it is
+ * escaped like every other printed string. Commander's own parsing errors
+ * print through commander and are not this command's output.
+ */
+export function renderUnknownFormat(format: string): ReviewReportOutput {
+  return {
+    stdout: [],
+    stderr: [
+      `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
+      STRUCTURAL_ONLY_NOTE,
+    ],
+  };
 }
