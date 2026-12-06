@@ -1,0 +1,803 @@
+const fs = require("node:fs");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const { execFileSync, spawn } = require("node:child_process");
+// `test`, `afterEach` and `vi` are provided as Vitest globals (see vitest.config.mjs).
+
+// The hanging-remote cases wait for a time limit of one second, several times.
+vi.setConfig({ testTimeout: 40000 });
+
+const {
+  GIT_MAX_BUFFER,
+  gitLimits,
+  main,
+  parseArgs,
+  runGit,
+  runGitAsync
+} = require("../src/cli");
+
+const CLI = path.join(__dirname, "..", "bin", "git-batch.js");
+
+// Plain git for fixtures: never through the hardening.
+function git(cwd, args) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60000,
+    killSignal: "SIGKILL"
+  });
+}
+
+function tmp(prefix) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function until(predicate, limitMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < limitMs) {
+    const value = await predicate();
+    if (value) {
+      return value;
+    }
+    await sleep(25);
+  }
+  return null;
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+function setupClonedRepo(root, repoName) {
+  const originPath = path.join(root, `${repoName}-origin.git`);
+  const seedPath = path.join(root, `${repoName}-seed`);
+  // only <root>/ws is scanned: seeds and origins stay outside it
+  fs.mkdirSync(path.join(root, "ws"), { recursive: true });
+  const repoPath = path.join(root, "ws", repoName);
+  git(root, ["init", "--bare", originPath]);
+  git(root, ["clone", originPath, seedPath]);
+  git(seedPath, ["config", "user.name", "Test User"]);
+  git(seedPath, ["config", "user.email", "test@example.com"]);
+  fs.writeFileSync(path.join(seedPath, "README.md"), `# ${repoName}\n`, "utf8");
+  git(seedPath, ["add", "README.md"]);
+  git(seedPath, ["commit", "-m", "init"]);
+  git(seedPath, ["branch", "-M", "main"]);
+  git(seedPath, ["push", "-u", "origin", "main"]);
+  git(originPath, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+  git(root, ["clone", originPath, repoPath]);
+  git(repoPath, ["config", "user.name", "Test User"]);
+  git(repoPath, ["config", "user.email", "test@example.com"]);
+  git(repoPath, ["checkout", "main"]);
+  return { originPath, repoPath, seedPath };
+}
+
+function scan(root) {
+  return path.join(root, "ws");
+}
+
+function advanceRemote(repo) {
+  fs.writeFileSync(path.join(repo.seedPath, "next.txt"), `next ${Math.random()}\n`, "utf8");
+  git(repo.seedPath, ["add", "next.txt"]);
+  git(repo.seedPath, ["commit", "-m", "advance"]);
+  git(repo.seedPath, ["push", "origin", "main"]);
+  return git(repo.seedPath, ["rev-parse", "HEAD"]).trim();
+}
+
+// Things a case started that must not outlive it.
+// pidFiles: files a stand-in program writes its pid to. They are registered
+// when the fixture is made, so a case that fails before it reads the pid still
+// has its stand-in killed.
+const cleanup = { pids: [], pidFiles: [], servers: [], sockets: [] };
+
+afterEach(async () => {
+  for (const pidFile of cleanup.pidFiles.splice(0)) {
+    const pid = readPid(pidFile);
+    if (pid) {
+      cleanup.pids.push(pid);
+    }
+  }
+  for (const pid of cleanup.pids.splice(0)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      // already gone
+    }
+  }
+  for (const socket of cleanup.sockets.splice(0)) {
+    socket.destroy();
+  }
+  for (const server of cleanup.servers.splice(0)) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// A server that accepts a connection and never writes. resume() reads and
+// drops what git sends, so that the close of the connection is observed.
+async function startSilentServer() {
+  const state = { open: 0, accepted: 0 };
+  const server = net.createServer((socket) => {
+    state.open += 1;
+    state.accepted += 1;
+    cleanup.sockets.push(socket);
+    socket.resume();
+    socket.on("error", () => {});
+    socket.on("close", () => {
+      state.open -= 1;
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanup.servers.push(server);
+  state.port = server.address().port;
+  return state;
+}
+
+// Fixture (a): the remote is a git:// server that never answers.
+function hangViaSilentServer(repo, server) {
+  git(repo.repoPath, ["remote", "set-url", "origin", `git://127.0.0.1:${server.port}/x.git`]);
+  return { pidFile: null, server };
+}
+
+// Fixture (b): the remote is local, and its upload-pack is a program that
+// writes its pid and becomes a long sleep. Killing only git leaves it behind.
+function hangViaUploadPack(root, repo) {
+  const pidFile = path.join(root, `${path.basename(repo.repoPath)}.pid`);
+  const script = path.join(root, `${path.basename(repo.repoPath)}-uploadpack.sh`);
+  fs.writeFileSync(script, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 300\n`, "utf8");
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
+  cleanup.pidFiles.push(pidFile);
+  return { pidFile, server: null };
+}
+
+function readPid(pidFile) {
+  try {
+    const text = fs.readFileSync(pidFile, "utf8").trim();
+    return /^\d+$/.test(text) ? Number(text) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function waitForPid(pidFile) {
+  const pid = await until(() => readPid(pidFile));
+  assert.ok(pid > 0, "the stand-in program did not start");
+  cleanup.pids.push(pid);
+  return pid;
+}
+
+async function inProcess(argv, extraIo = {}) {
+  const lines = [];
+  const code = await main(argv, {
+    out: (line) => lines.push(line),
+    err: (line) => lines.push(line),
+    ...extraIo
+  });
+  return { code, out: lines.join("\n") };
+}
+
+const FIXTURES = ["silent server (git://)", "upload-pack program"];
+
+// A workspace with one repository whose remote hangs (a-hang) and an ordinary
+// one (b-ok) whose remote has moved on.
+async function hangingWorkspace(kind) {
+  const root = tmp("git-batch-timeout-");
+  const hang = setupClonedRepo(root, "a-hang");
+  const ok = setupClonedRepo(root, "b-ok");
+  const newSha = advanceRemote(ok);
+  const stand =
+    kind === FIXTURES[0] ? hangViaSilentServer(hang, await startSilentServer()) : hangViaUploadPack(root, hang);
+  return { root, hang, ok, newSha, stand };
+}
+
+async function expectNothingLeft(stand) {
+  if (stand.pidFile) {
+    const pid = readPid(stand.pidFile);
+    assert.ok(pid > 0, "the stand-in program must have started");
+    const gone = await until(() => !alive(pid));
+    assert.ok(gone, `the stand-in program ${pid} must be gone`);
+  } else {
+    assert.ok(stand.server.accepted > 0, "git must have connected");
+    const closed = await until(() => stand.server.open === 0);
+    assert.ok(closed, "the connection to the silent server must be closed");
+  }
+}
+
+const NOT_FINISHED = /a-hang: git fetch did not finish within 1 s and was stopped/;
+
+for (const kind of FIXTURES) {
+  test(`sync stops a fetch that never answers (${kind}) and syncs the other repository`, async () => {
+    const ws = await hangingWorkspace(kind);
+    const result = await inProcess(["sync", scan(ws.root), "--git-timeout", "1", "--json"]);
+    const parsed = JSON.parse(result.out);
+    assert.equal(result.code, 1);
+    const [hang, ok] = parsed.results;
+    assert.equal(hang.repo, "a-hang");
+    assert.equal(hang.outcome, "error");
+    assert.equal(hang.reason, "timeout");
+    assert.match(hang.error, NOT_FINISHED);
+    assert.equal(ok.repo, "b-ok");
+    assert.equal(ok.outcome, "ok");
+    assert.equal(git(ws.ok.repoPath, ["rev-parse", "HEAD"]).trim(), ws.newSha);
+    await expectNothingLeft(ws.stand);
+  });
+
+  test(`fetch stops a fetch that never answers (${kind}) and fetches the other repository`, async () => {
+    const ws = await hangingWorkspace(kind);
+    const result = await inProcess(["fetch", scan(ws.root), "--git-timeout", "1", "--json"]);
+    const parsed = JSON.parse(result.out);
+    assert.equal(result.code, 1);
+    const [hang, ok] = parsed.results;
+    assert.equal(hang.outcome, "error");
+    assert.equal(hang.reason, "timeout");
+    assert.match(hang.error, NOT_FINISHED);
+    assert.equal(ok.outcome, "ok");
+    assert.equal(git(ws.ok.repoPath, ["rev-parse", "refs/remotes/origin/main"]).trim(), ws.newSha);
+    await expectNothingLeft(ws.stand);
+  });
+
+  test(`status --fetch reports a fetch that never answers (${kind}) as fetch_failed with reason timeout`, async () => {
+    const ws = await hangingWorkspace(kind);
+    const result = await inProcess(["status", scan(ws.root), "--fetch", "--git-timeout", "1", "--json"]);
+    const parsed = JSON.parse(result.out);
+    // fetch_failed does not change the exit code
+    assert.equal(result.code, 0);
+    const [hang, ok] = parsed.results;
+    assert.equal(hang.repo, "a-hang");
+    assert.equal(hang.outcome, "fetch_failed");
+    assert.equal(hang.reason, "timeout");
+    assert.equal(ok.outcome, "ok");
+    assert.equal(ok.reason, undefined);
+    assert.equal(ok.targetSha, ws.newSha);
+    await expectNothingLeft(ws.stand);
+  });
+}
+
+test("status --fetch text row names the reason of a stopped fetch", async () => {
+  const ws = await hangingWorkspace(FIXTURES[1]);
+  const result = await inProcess(["status", scan(ws.root), "--fetch", "--git-timeout", "1", "--only", "a-hang"]);
+  assert.match(result.out, /^a-hang: .* outcome=fetch_failed reason=timeout /);
+});
+
+test("a fetch that fails without a time limit is an ordinary fetch_failed with no reason", async () => {
+  const root = tmp("git-batch-timeout-plain-");
+  const repo = setupClonedRepo(root, "broken");
+  git(repo.repoPath, ["remote", "set-url", "origin", path.join(root, "does-not-exist.git")]);
+  const status = await inProcess(["status", scan(root), "--fetch", "--json"]);
+  const entry = JSON.parse(status.out).results[0];
+  assert.equal(entry.outcome, "fetch_failed");
+  assert.equal("reason" in entry, false);
+  const fetched = await inProcess(["fetch", scan(root), "--json"]);
+  const failed = JSON.parse(fetched.out).results[0];
+  assert.equal(failed.outcome, "error");
+  assert.equal("reason" in failed, false);
+});
+
+// A script the stand-in upload-pack runs: the first call serves the fetch
+// like git does, every later call writes its pid and hangs.
+function hangFromSecondCall(root, repo) {
+  const name = path.basename(repo.repoPath);
+  const pidFile = path.join(root, `${name}.pid`);
+  const countFile = path.join(root, `${name}.count`);
+  const script = path.join(root, `${name}-uploadpack.sh`);
+  fs.writeFileSync(
+    script,
+    `#!/bin/sh\nif [ ! -e "${countFile}" ]; then : > "${countFile}"; exec git upload-pack "$@"; fi\necho $$ > "${pidFile}"\nexec sleep 300\n`,
+    "utf8"
+  );
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
+  cleanup.pidFiles.push(pidFile);
+  return { pidFile, server: null };
+}
+
+test("status --fetch stops the second fetch (a branch that tracks another remote)", async () => {
+  const root = tmp("git-batch-timeout-second-");
+  const repo = setupClonedRepo(root, "fork-tracker");
+  const forkPath = path.join(root, "fork.git");
+  git(root, ["clone", "--bare", repo.originPath, forkPath]);
+  git(repo.repoPath, ["remote", "add", "fork", forkPath]);
+  git(repo.repoPath, ["fetch", "-q", "fork"]);
+  git(repo.repoPath, ["config", "branch.main.remote", "fork"]);
+  git(repo.repoPath, ["config", "branch.main.merge", "refs/heads/main"]);
+  // the plain fetch goes to the fork; only `fetch origin` reaches the program
+  const stand = hangViaUploadPack(root, repo);
+  const result = await inProcess(["status", scan(root), "--fetch", "--git-timeout", "1", "--json"]);
+  const entry = JSON.parse(result.out).results[0];
+  assert.equal(entry.outcome, "fetch_failed");
+  assert.equal(entry.reason, "timeout");
+  await expectNothingLeft(stand);
+});
+
+test("status --fetch stops the targeted fetch (origin's refspec does not map the target)", async () => {
+  const root = tmp("git-batch-timeout-third-");
+  const repo = setupClonedRepo(root, "narrow");
+  git(repo.seedPath, ["push", "-q", "origin", "main:other"]);
+  git(repo.repoPath, ["config", "--unset-all", "remote.origin.fetch"]);
+  git(repo.repoPath, ["config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other"]);
+  // the plain fetch is served; the explicit fetch of the target hangs
+  const stand = hangFromSecondCall(root, repo);
+  const result = await inProcess(["status", scan(root), "--fetch", "--git-timeout", "1", "--json"]);
+  const entry = JSON.parse(result.out).results[0];
+  assert.equal(entry.outcome, "fetch_failed");
+  assert.equal(entry.reason, "timeout");
+  await expectNothingLeft(stand);
+});
+
+test("sync stops the targeted fetch of a repository whose refspec does not map the target", async () => {
+  const root = tmp("git-batch-timeout-targeted-");
+  const repo = setupClonedRepo(root, "narrow");
+  git(repo.seedPath, ["push", "-q", "origin", "main:other"]);
+  git(repo.repoPath, ["config", "--unset-all", "remote.origin.fetch"]);
+  git(repo.repoPath, ["config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other"]);
+  const stand = hangFromSecondCall(root, repo);
+  const result = await inProcess(["sync", scan(root), "--git-timeout", "1", "--json"]);
+  const entry = JSON.parse(result.out).results[0];
+  assert.equal(result.code, 1);
+  assert.equal(entry.outcome, "error");
+  assert.equal(entry.reason, "timeout");
+  assert.match(entry.error, /narrow: git fetch did not finish within 1 s and was stopped/);
+  await expectNothingLeft(stand);
+});
+
+test("a program that left the process group and keeps git's pipes open does not keep git-batch running", async () => {
+  const root = tmp("git-batch-timeout-escaped-");
+  const repo = setupClonedRepo(root, "escape");
+  const pidFile = path.join(root, "escape.pid");
+  const escapedFile = path.join(root, "escaped.pid");
+  cleanup.pidFiles.push(pidFile, escapedFile);
+  const script = path.join(root, "escape-uploadpack.js");
+  fs.writeFileSync(
+    script,
+    [
+      'const { spawn } = require("node:child_process");',
+      'const fs = require("node:fs");',
+      // its own session, stderr (git's pipe) inherited
+      'const escaped = spawn("sleep", ["300"], { detached: true, stdio: ["ignore", "ignore", "inherit"] });',
+      `fs.writeFileSync(${JSON.stringify(escapedFile)}, String(escaped.pid));`,
+      "escaped.unref();",
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", `"${process.execPath}" "${script}"`]);
+  const { done } = runChild([CLI, "fetch", scan(root), "--git-timeout", "1", "--json"]);
+  const result = await done;
+  const escapedPid = await waitForPid(escapedFile);
+  assert.equal(result.signal, null, "git-batch must end on its own");
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(result.out).results[0].reason, "timeout");
+  assert.ok(alive(escapedPid), "the program outside the group is not git-batch's to kill");
+});
+
+test("library callers without a gitTimeout get the default limit", async () => {
+  const ws = setupNeedsCheckout("git-batch-timeout-library-");
+  const { runFetch } = require("../src/cli");
+  const calls = [];
+  await runFetch([{ name: "work", path: ws.repo.repoPath }], { gitRunner: spyRunner(calls) });
+  assert.deepEqual(calls.map((call) => call.extra.timeoutMs), [120000]);
+});
+
+test("runGitAsync: a stopped call rejects, or with allowFailure reports timedOut", async () => {
+  const root = tmp("git-batch-timeout-runner-");
+  const repo = setupClonedRepo(root, "hang");
+  const stand = hangViaUploadPack(root, repo);
+  await assert.rejects(
+    runGitAsync(repo.repoPath, ["fetch", "--quiet"], { timeoutMs: 700 }),
+    (error) => error.reason === "timeout" && /hang: git fetch did not finish within 0.7 s/.test(error.message)
+  );
+  await expectNothingLeft(stand);
+  fs.unlinkSync(stand.pidFile);
+  const result = await runGitAsync(repo.repoPath, ["fetch", "--quiet"], {
+    allowFailure: true,
+    timeoutMs: 700
+  });
+  assert.equal(result.timedOut, true);
+  assert.notEqual(result.code, 0);
+  await expectNothingLeft(stand);
+});
+
+test("control: killing only git leaves the upload-pack program running", async () => {
+  const root = tmp("git-batch-timeout-control-");
+  const repo = setupClonedRepo(root, "hang");
+  const stand = hangViaUploadPack(root, repo);
+  const child = spawn("git", ["fetch", "--quiet"], { cwd: repo.repoPath, stdio: "ignore" });
+  const closed = new Promise((resolve) => child.on("close", resolve));
+  const pid = await waitForPid(stand.pidFile);
+  child.kill("SIGKILL");
+  await closed;
+  await sleep(300);
+  assert.equal(alive(pid), true, "the stand-in program outlives its parent git");
+});
+
+// ---------------------------------------------------------------------------
+// --git-timeout
+
+test("parseArgs --git-timeout: default, off, values, forms", () => {
+  assert.equal(parseArgs(["sync", "/tmp/ws"]).gitTimeout, 120);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout", "0"]).gitTimeout, 0);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout", "5"]).gitTimeout, 5);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout=5"]).gitTimeout, 5);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout=2147483"]).gitTimeout, 2147483);
+  // every command accepts it
+  assert.equal(parseArgs(["list", "/tmp/ws", "--git-timeout=9"]).gitTimeout, 9);
+});
+
+test("parseArgs --git-timeout refuses a bare flag and every value that is not whole seconds in range", () => {
+  assert.throws(() => parseArgs(["sync", "/tmp/ws", "--git-timeout"]), /Missing value for --git-timeout/);
+  assert.throws(() => parseArgs(["sync", "/tmp/ws", "--git-timeout", ""]), /Missing value for --git-timeout/);
+  for (const bad of ["-1", "abc", "1.5", "", "2147484", "99999999999999999999", "1e3", "0x10"]) {
+    assert.throws(
+      () => parseArgs(["sync", "/tmp/ws", `--git-timeout=${bad}`]),
+      new RegExp(`Invalid value for --git-timeout: ${bad.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")}$`),
+      bad
+    );
+  }
+  assert.throws(
+    () => parseArgs(["sync", "/tmp/ws", "--git-timeout", "-1"]),
+    /Invalid value for --git-timeout: -1/
+  );
+});
+
+// Records the third argument of every runner call and runs the real runner.
+function spyRunner(calls) {
+  return async (repoPath, args, extra) => {
+    calls.push({ sub: args[0], extra });
+    return runGitAsync(repoPath, args, extra);
+  };
+}
+
+// A repository that is on another branch and behind: sync fetches, checks out
+// and merges.
+function setupNeedsCheckout(prefix) {
+  const root = tmp(prefix);
+  const repo = setupClonedRepo(root, "work");
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature"]);
+  const newSha = advanceRemote(repo);
+  return { root: scan(root), repo, newSha };
+}
+
+test("the time limit reaches the fetch calls of sync and fetch, and only them", async () => {
+  for (const [argv, expected] of [
+    [[], 120000],
+    [["--git-timeout", "5"], 5000],
+    [["--git-timeout=7"], 7000],
+    [["--git-timeout", "0"], 0]
+  ]) {
+    const ws = setupNeedsCheckout("git-batch-timeout-reach-");
+    const calls = [];
+    const result = await inProcess(["sync", ws.root, "--json", ...argv], { gitRunner: spyRunner(calls) });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(git(ws.repo.repoPath, ["rev-parse", "HEAD"]).trim(), ws.newSha);
+    const subs = calls.map((call) => call.sub);
+    assert.deepEqual(subs, ["fetch", "checkout", "merge"]);
+    assert.equal(calls[0].extra.timeoutMs, expected, argv.join(" "));
+    for (const call of calls.slice(1)) {
+      assert.equal("timeoutMs" in call.extra, false, `${call.sub} is never limited`);
+    }
+
+    const fetchCalls = [];
+    await inProcess(["fetch", ws.root, "--json", ...argv], { gitRunner: spyRunner(fetchCalls) });
+    assert.deepEqual(
+      fetchCalls.map((call) => [call.sub, call.extra.timeoutMs]),
+      [["fetch", expected]]
+    );
+  }
+});
+
+test("the time limit reaches the fetch of status --fetch", async () => {
+  const ws = setupNeedsCheckout("git-batch-timeout-status-reach-");
+  for (const [argv, expected] of [
+    [[], 120],
+    [["--git-timeout", "9"], 9],
+    [["--git-timeout", "0"], 0]
+  ]) {
+    const seen = [];
+    await inProcess(["status", ws.root, "--fetch", "--json", ...argv], {
+      fetchRepo: async (repoPath, options) => {
+        seen.push(options.gitTimeout);
+        return true;
+      }
+    });
+    assert.deepEqual(seen, [expected], argv.join(" "));
+  }
+});
+
+test("with --git-timeout 0 no timer runs: an ordinary fetch finishes in sync, fetch and status", async () => {
+  const ws = setupNeedsCheckout("git-batch-timeout-off-");
+  const status = await inProcess(["status", ws.root, "--fetch", "--git-timeout", "0", "--json"]);
+  assert.equal(JSON.parse(status.out).results[0].outcome, "ok");
+  const fetched = await inProcess(["fetch", ws.root, "--git-timeout", "0", "--json"]);
+  assert.equal(JSON.parse(fetched.out).results[0].outcome, "ok");
+  const synced = await inProcess(["sync", ws.root, "--git-timeout", "0", "--json"]);
+  assert.equal(JSON.parse(synced.out).results[0].outcome, "ok");
+  assert.equal(git(ws.repo.repoPath, ["rev-parse", "HEAD"]).trim(), ws.newSha);
+});
+
+test("the largest accepted limit is armed without an overflow warning", async () => {
+  const warnings = [];
+  const onWarning = (warning) => warnings.push(warning.name);
+  process.on("warning", onWarning);
+  try {
+    const ws = setupNeedsCheckout("git-batch-timeout-max-");
+    const result = await inProcess(["fetch", ws.root, "--git-timeout", "2147483", "--json"]);
+    assert.equal(JSON.parse(result.out).results[0].outcome, "ok");
+    await sleep(50);
+  } finally {
+    process.off("warning", onWarning);
+  }
+  assert.deepEqual(warnings.filter((name) => name === "TimeoutOverflowWarning"), []);
+});
+
+// ---------------------------------------------------------------------------
+// Interrupts and process lifetime
+
+test("signal handlers exist only while a limited fetch is live", async () => {
+  const before = ["SIGINT", "SIGTERM", "SIGHUP"].map((name) => process.listenerCount(name));
+  const ws = setupNeedsCheckout("git-batch-timeout-listeners-");
+  let during = null;
+  await inProcess(["fetch", ws.root, "--json"], {
+    gitRunner: async (repoPath, args, extra) => {
+      const pending = runGitAsync(repoPath, args, extra);
+      during = ["SIGINT", "SIGTERM", "SIGHUP"].map((name) => process.listenerCount(name));
+      return pending;
+    }
+  });
+  const after = ["SIGINT", "SIGTERM", "SIGHUP"].map((name) => process.listenerCount(name));
+  assert.deepEqual(during, before.map((count) => count + 1));
+  assert.deepEqual(after, before);
+});
+
+function runChild(args, { env = {} } = {}) {
+  const child = spawn(process.execPath, args, {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true
+  });
+  let out = "";
+  let err = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    out += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    err += chunk;
+  });
+  const done = new Promise((resolve) => {
+    child.on("close", (code, signal) => resolve({ code, signal, out, err }));
+  });
+  // hang guard: the whole group goes when a case runs away
+  const guard = setTimeout(() => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      // gone
+    }
+  }, 30000);
+  done.then(() => clearTimeout(guard));
+  return { child, done };
+}
+
+for (const [signal, exitCode] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129]
+]) {
+  test(`${signal} to git-batch stops the fetch in progress with everything it started and exits ${exitCode}`, async () => {
+    const root = tmp("git-batch-timeout-signal-");
+    const hang = setupClonedRepo(root, "a-hang");
+    const stand = hangViaUploadPack(root, hang);
+    const { child, done } = runChild([CLI, "fetch", scan(root), "--only", "a-hang"]);
+    const pid = await waitForPid(stand.pidFile);
+    // to git-batch itself, not to its group: what a terminal's Ctrl-C no
+    // longer does for a git in a group of its own
+    child.kill(signal);
+    const result = await done;
+    assert.equal(result.signal, null, `ended by ${result.signal}`);
+    assert.equal(result.code, exitCode);
+    const gone = await until(() => !alive(pid));
+    assert.ok(gone, "the stand-in program must be gone");
+  });
+}
+
+test("a run without a time limit keeps git in the group of git-batch", async () => {
+  const root = tmp("git-batch-timeout-nogroup-");
+  const hang = setupClonedRepo(root, "a-hang");
+  const stand = hangViaUploadPack(root, hang);
+  const { child, done } = runChild([CLI, "fetch", scan(root), "--only", "a-hang", "--git-timeout", "0"]);
+  const pid = await waitForPid(stand.pidFile);
+  // git-batch leads a group of its own (the test started it detached). The
+  // stand-in program is in that group, so a kill of the group reaches it; it
+  // would survive if git had been started in a group of its own.
+  process.kill(-child.pid, "SIGKILL");
+  await done;
+  assert.ok(await until(() => !alive(pid)), "the stand-in program shares the group of git-batch");
+});
+
+// ---------------------------------------------------------------------------
+// Output bound
+
+function withMaxBuffer(bytes, fn) {
+  const saved = gitLimits.maxBuffer;
+  gitLimits.maxBuffer = bytes;
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      gitLimits.maxBuffer = saved;
+    });
+}
+
+test("the output bound of an ordinary git call is 64 MiB", () => {
+  assert.equal(GIT_MAX_BUFFER, 64 * 1024 * 1024);
+  assert.equal(gitLimits.maxBuffer, GIT_MAX_BUFFER);
+});
+
+test("a git call that prints more than the bound ends as an error that says so", async () => {
+  const root = tmp("git-batch-timeout-enobufs-");
+  const big = setupClonedRepo(root, "big");
+  setupClonedRepo(root, "small");
+  for (let index = 0; index < 400; index += 1) {
+    fs.writeFileSync(path.join(big.repoPath, `untracked-${String(index).padStart(4, "0")}.txt`), "x\n", "utf8");
+  }
+  await withMaxBuffer(4096, async () => {
+    for (const argv of [["status", scan(root), "--json"], ["dirty", scan(root), "--json"], ["sync", scan(root), "--include-dirty", "--json"]]) {
+      const result = await inProcess(argv);
+      assert.equal(result.code, 1, argv[0]);
+      const entry = JSON.parse(result.out).results.find((candidate) => candidate.repo === "big");
+      assert.equal(entry.outcome, "error", argv[0]);
+      assert.equal(
+        entry.error,
+        "big: git status printed more than 4096 bytes; git-batch stops reading there",
+        argv[0]
+      );
+      assert.ok(!entry.error.includes("untracked-0001"), "no cut-off output in the message");
+    }
+    // the repository that stays under the bound is unchanged
+    const status = await inProcess(["status", scan(root), "--only", "small", "--json"]);
+    const small = JSON.parse(status.out).results[0];
+    assert.equal(small.outcome, "ok");
+    assert.equal(small.clean, true);
+  });
+});
+
+test("a cut-off output is an error with allowFailure too, and the bound reads in MiB when it is whole", async () => {
+  const root = tmp("git-batch-timeout-enobufs-direct-");
+  const repo = setupClonedRepo(root, "big");
+  for (let index = 0; index < 400; index += 1) {
+    fs.writeFileSync(path.join(repo.repoPath, `untracked-${String(index).padStart(4, "0")}.txt`), "x\n", "utf8");
+  }
+  await withMaxBuffer(2048, async () => {
+    assert.throws(
+      () => runGit(repo.repoPath, ["status", "--short"], { allowFailure: true }),
+      /^Error: big: git status printed more than 2048 bytes; git-batch stops reading there$/
+    );
+  });
+  await withMaxBuffer(1024 * 1024, async () => {
+    // not cut off: no error, the whole output
+    const out = runGit(repo.repoPath, ["status", "--short"], { allowFailure: true });
+    assert.equal(out.code, 0);
+    assert.equal(out.stdout.split("\n").filter(Boolean).length, 400);
+  });
+});
+
+test("the bound reads in MiB when it is whole", async () => {
+  const root = tmp("git-batch-timeout-mib-");
+  const repo = setupClonedRepo(root, "wide");
+  // a commit message above 1 MiB
+  const message = path.join(root, "message.txt");
+  fs.writeFileSync(message, `${"long line of a long message\n".repeat(40000)}`, "utf8");
+  git(repo.repoPath, ["commit", "--allow-empty", "-q", "-F", message]);
+  await withMaxBuffer(1024 * 1024, async () => {
+    assert.throws(
+      () => runGit(repo.repoPath, ["log", "-1", "--format=%B"]),
+      /^Error: wide: git log printed more than 1 MiB; git-batch stops reading there$/
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Option given twice, shared fetches, and the terminal of a limited git
+
+test("parseArgs --git-timeout given twice: the later one wins, in either form", () => {
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout", "5", "--git-timeout=7"]).gitTimeout, 7);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout=7", "--git-timeout", "0"]).gitTimeout, 0);
+  assert.equal(parseArgs(["sync", "/tmp/ws", "--git-timeout=0", "--git-timeout", "5"]).gitTimeout, 5);
+});
+
+// a-hang has a linked worktree, a-hang-wt: both share one fetch
+async function hangingWorkspaceWithWorktree() {
+  const ws = await hangingWorkspace(FIXTURES[1]);
+  git(ws.hang.repoPath, ["worktree", "add", "-q", path.join(scan(ws.root), "a-hang-wt"), "-b", "wt-branch"]);
+  return ws;
+}
+
+test("sync: a linked worktree that shares the stopped fetch fails with reason timeout too", async () => {
+  const ws = await hangingWorkspaceWithWorktree();
+  const result = await inProcess(["sync", scan(ws.root), "--git-timeout", "1", "--json"]);
+  const byRepo = Object.fromEntries(JSON.parse(result.out).results.map((entry) => [entry.repo, entry]));
+  assert.equal(result.code, 1);
+  for (const name of ["a-hang", "a-hang-wt"]) {
+    assert.equal(byRepo[name].outcome, "error", name);
+    assert.equal(byRepo[name].reason, "timeout", name);
+    assert.match(byRepo[name].error, NOT_FINISHED, name);
+  }
+  assert.equal(byRepo["b-ok"].outcome, "ok");
+  await expectNothingLeft(ws.stand);
+});
+
+test("status --fetch: a linked worktree that shares the stopped fetch is fetch_failed with reason timeout too", async () => {
+  const ws = await hangingWorkspaceWithWorktree();
+  const result = await inProcess(["status", scan(ws.root), "--fetch", "--git-timeout", "1", "--json"]);
+  const byRepo = Object.fromEntries(JSON.parse(result.out).results.map((entry) => [entry.repo, entry]));
+  for (const name of ["a-hang", "a-hang-wt"]) {
+    assert.equal(byRepo[name].outcome, "fetch_failed", name);
+    assert.equal(byRepo[name].reason, "timeout", name);
+  }
+  assert.equal(byRepo["b-ok"].outcome, "ok");
+  await expectNothingLeft(ws.stand);
+});
+
+function canOpenTerminal() {
+  try {
+    fs.closeSync(fs.openSync("/dev/tty", "r"));
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// GIT_SSH_COMMAND reaches the git the runner starts (the hardening sets none
+// of the ssh variables) and wins over core.sshCommand and GIT_SSH.
+async function fetchThroughFakeSsh(root, argv) {
+  const resultFile = path.join(root, "tty-result");
+  const script = path.join(root, "fake-ssh.sh");
+  fs.writeFileSync(
+    script,
+    `#!/bin/sh\nif ( : < /dev/tty ) 2>/dev/null; then echo open > "${resultFile}"; else echo closed > "${resultFile}"; fi\nexit 255\n`,
+    "utf8"
+  );
+  fs.chmodSync(script, 0o755);
+  const saved = process.env.GIT_SSH_COMMAND;
+  process.env.GIT_SSH_COMMAND = script;
+  try {
+    const result = await inProcess(["fetch", scan(root), "--json", ...argv]);
+    assert.equal(JSON.parse(result.out).results[0].outcome, "error");
+  } finally {
+    if (saved === undefined) {
+      delete process.env.GIT_SSH_COMMAND;
+    } else {
+      process.env.GIT_SSH_COMMAND = saved;
+    }
+  }
+  const text = fs.readFileSync(resultFile, "utf8").trim();
+  fs.unlinkSync(resultFile);
+  return text;
+}
+
+test("a git with a time limit has no controlling terminal; with --git-timeout 0 it keeps the one of git-batch", async () => {
+  const root = tmp("git-batch-timeout-tty-");
+  const repo = setupClonedRepo(root, "ssh-repo");
+  git(repo.repoPath, ["remote", "set-url", "origin", "ssh://git-batch-test.invalid/x.git"]);
+  assert.equal(await fetchThroughFakeSsh(root, ["--git-timeout", "30"]), "closed");
+  assert.equal(await fetchThroughFakeSsh(root, []), "closed", "the default limit applies too");
+  if (canOpenTerminal()) {
+    assert.equal(await fetchThroughFakeSsh(root, ["--git-timeout", "0"]), "open");
+  } else {
+    // a CI job has no terminal: the unlimited half cannot be observed there
+    console.log("[git-timeout] no controlling terminal here: the --git-timeout 0 half is skipped");
+  }
+});
