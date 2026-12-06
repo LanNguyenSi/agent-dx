@@ -1,5 +1,7 @@
 # Bundle log
 
+- 2026-12-06T17:49:36Z, orchestrator-workflow 0.56.1 release: CHANGELOG gained the 0.56.1 heading (later lines moved by 2; the log.md CHANGELOG line citations were re-pointed by 2) and the npx pins in README.md, INSTALL-AGENT.md, docs/install-reference.md and docs/model-routing-reference.md moved from 0.56.0 to 0.56.1; install-fence-mechanics, model-preselection, review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset re-verified (none cites the pinned version, their CHANGELOG citations are heading-anchored and still resolve).
+
 - 2026-12-06T07:41:40Z, Re-stamped after validate-review-report started escaping every printed value: the cited cli.ts lines sit above the changed action and the CHANGELOG citations resolve at their re-pointed lines; claims re-verified in the task review.
 
 - 2026-12-05T12:09:53Z, validate-briefing written escapes: CHANGELOG.md gained an [Unreleased] entry above the earlier ones (later lines moved by 13), so the log.md CHANGELOG line citations were re-pointed by 13 (`CHANGELOG.md:1604#"The implementer"`, `CHANGELOG.md:1981#"Citation scanning is paragraph-joined"`); src/briefing.ts and docs/validate-briefing.md changed. Re-stamped after re-verifying that none of their claims concern look-alike label detection: review-gate-and-waivers, run-state-lifecycle-and-markers, subagent-contracts-superset.
