@@ -1568,6 +1568,76 @@ describe("init", () => {
       },
     );
 
+    it("--force over a file that won the absent-name race: new bytes, the raced file's mode, no temp", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      const realOpen = fs.openSync;
+      let planted = false;
+      const spy = vi.spyOn(fs, "openSync").mockImplementation(((p, flags) => {
+        if (p === filePath && !planted) {
+          planted = true;
+          // Something else wins the absent-name claim with a differing
+          // file of its own mode, after the earlier observation found
+          // nothing there.
+          fs.writeFileSync(filePath, CONTENT_A);
+          fs.chmodSync(filePath, 0o640);
+        }
+        return realOpen(p, flags);
+      }) as typeof fs.openSync);
+      let status: string | undefined;
+      try {
+        status = init({ targetDir: dir, content: CONTENT_B, force: true })
+          .targets[0]?.status;
+      } finally {
+        spy.mockRestore();
+      }
+      expect(planted).toBe(true);
+      expect(status).toBe("written");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      expect(fs.statSync(filePath).mode & 0o7777).toBe(0o640);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("keeps the old bytes, leaves no temp and maps the reason when the rename fails", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((() => {
+        throw Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        });
+      }) as typeof fs.renameSync);
+      let caught: unknown;
+      try {
+        init({ targetDir: dir, content: CONTENT_B, force: true });
+      } catch (err) {
+        caught = err;
+      } finally {
+        spy.mockRestore();
+      }
+      expect(caught).toBeInstanceOf(InitFsUsageError);
+      expect((caught as InitFsUsageError).reason).toBe("target_not_writable");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_A);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("a second hard link keeps the old bytes while the target gets the new ones", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+      const linkPath = path.join(dir, "second-name.md");
+      fs.linkSync(filePath, linkPath);
+
+      const result = init({ targetDir: dir, content: CONTENT_B, force: true });
+      expect(result.targets[0]?.status).toBe("written");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      expect(fs.readFileSync(linkPath, "utf8")).toBe(CONTENT_A);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
     it("leaves a regular file the next init reads back as unchanged", () => {
       const dir = makeTmpDir();
       const filePath = skillPath(dir);

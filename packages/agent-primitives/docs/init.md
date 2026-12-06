@@ -117,7 +117,10 @@ symbolic links specifically; a hard link at the target path is
 otherwise indistinguishable from a plain regular file. Note that under
 `--force` the replacement is a rename, not an in-place write, so a second
 hard link to the target keeps the old bytes: only the target's own name
-is relinked to the new file. An entry that is neither a regular file nor a directory (a FIFO, a
+is relinked to the new file. On that path a symlink swapped in at the
+target after validation is replaced by the rename, not followed. The new
+file belongs to the user who runs `init`: only the mode is copied, not
+the ownership. An entry that is neither a regular file nor a directory (a FIFO, a
 socket, a device node) is refused by its type instead of being read or
 written, so a FIFO at the target path cannot block the run. `-t` naming
 a file instead of a directory, a target whose directories run through a
