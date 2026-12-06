@@ -1705,3 +1705,325 @@ test("bin error line escapes a control character in the root path", () => {
   assert.ok(!hasControl(lines[0]), JSON.stringify(child.stderr));
   assert.ok(lines[0].includes("\\x1b"), JSON.stringify(child.stderr));
 });
+
+// Detached HEAD in sync: a clean detached HEAD whose commit no local branch
+// contains is skipped, because checking out the target branch would leave that
+// commit on no ref at all. A commit a local branch contains is switched away
+// from as before.
+
+// One repository of the workspace, so a run cannot be confused with the seed
+// clone setupClonedRepo leaves next to it (that one fetches too).
+function syncAll(root, options = {}) {
+  const { repoName, ...syncOptions } = options;
+  const filters = { includeCurrent: false, includeHidden: false };
+  if (repoName) {
+    filters.only = [`/^${repoName}$/`];
+  }
+  return runSync(discoverRepositories(root, filters), {
+    protectedBranches: ["main", "master"],
+    includeDirty: false,
+    dryRun: false,
+    ...syncOptions
+  });
+}
+
+// Detach at the current commit and add a commit that no branch can reach.
+function detachWithOrphanCommit(repoPath) {
+  git(repoPath, ["checkout", "-q", "--detach"]);
+  fs.writeFileSync(path.join(repoPath, "orphan.txt"), "orphan\n", "utf8");
+  git(repoPath, ["add", "orphan.txt"]);
+  git(repoPath, ["commit", "-q", "-m", "only here"]);
+  return git(repoPath, ["rev-parse", "HEAD"]).trim();
+}
+
+// symbolic-ref exits non-zero exactly while HEAD is detached.
+function isDetached(repoPath) {
+  return spawnSync("git", ["symbolic-ref", "-q", "HEAD"], {
+    cwd: repoPath,
+    stdio: "ignore"
+  }).status !== 0;
+}
+
+function gitOnPath() {
+  for (const dir of String(process.env.PATH).split(path.delimiter)) {
+    if (!dir) {
+      continue;
+    }
+    const candidate = path.join(dir, "git");
+    try {
+      const stats = fs.statSync(candidate);
+      if (stats.isFile() && (stats.mode & 0o111) !== 0) {
+        return candidate;
+      }
+    } catch (error) {
+      // not in this PATH entry, keep looking
+    }
+  }
+  throw new Error("no git found on PATH");
+}
+
+// Which git subcommands a run really started. The reachability check is a
+// read-only call that records no action, so the actions list cannot tell
+// whether it ran, and the gitRunner hook cannot either because the check does
+// not go through it. These tests therefore put a shim `git` in front of the
+// real one on PATH (cli.js resolves "git" from process.env at call time) and
+// read the calls back. options.failFor makes every call whose arguments
+// contain that text fail with exit 128, which is how a failing read-only git
+// call is simulated.
+async function withGitShim(run, options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-shim-"));
+  assert.ok(!/["\\]/.test(dir), dir);
+  const logPath = path.join(dir, "calls.txt");
+  const realGit = gitOnPath();
+  const guard = options.failFor
+    ? `case "$*" in\n*${options.failFor}*) printf 'shim: refused\\n' >&2; exit 128;;\nesac\n`
+    : "";
+  fs.writeFileSync(
+    path.join(dir, "git"),
+    `#!/bin/sh\n${guard}printf '%s\\n' "$*" >> "${logPath}"\nexec "${realGit}" "$@"\n`,
+    { mode: 0o755 }
+  );
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
+  try {
+    const out = await run();
+    return { out, calls: fs.readFileSync(logPath, "utf8").split("\n").filter(Boolean) };
+  } finally {
+    process.env.PATH = savedPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The -c overrides cli.js puts before every subcommand would otherwise
+// pollute a plain substring test ("fetch.recurseSubmodules=false"), so the
+// subcommand is read off the token list.
+function shimSubcommands(calls) {
+  return calls.map((call) => {
+    const tokens = call.split(" ");
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i] === "-c") {
+        i += 1;
+        continue;
+      }
+      return tokens[i];
+    }
+    return "";
+  });
+}
+
+test("sync skips a clean detached HEAD whose commit is on no local branch", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-unreach-"));
+  const repo = setupClonedRepo(root, "orphan-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  const remoteSha = advanceRemote(repo, "main");
+
+  const results = await syncAll(root, { repoName: "orphan-repo" });
+  assert.equal(results.length, 1);
+  const [result] = results;
+
+  assert.equal(result.outcome, "skipped_dirty", result.error);
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.equal(result.currentBranch, "detached");
+  assert.equal(result.actions.length, 0, JSON.stringify(result.actions));
+  // Nothing was switched away from: still detached at the same commit, and
+  // that commit is not the remote's main.
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+  assert.notEqual(orphanSha, remoteSha);
+});
+
+test("sync fast-forwards a detached HEAD whose commit a local branch contains", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-reach-"));
+  const repo = setupClonedRepo(root, "reachable-repo");
+  const remoteSha = advanceRemote(repo, "main");
+  git(repo.repoPath, ["fetch", "-q", "--all", "--prune"]);
+  git(repo.repoPath, ["checkout", "-q", "--detach", "main"]);
+
+  const [result] = await syncAll(root, { repoName: "reachable-repo" });
+
+  assert.equal(result.outcome, "ok", result.error);
+  assert.equal(result.reason, null);
+  assert.equal(result.headSha, undefined);
+  assert.equal(result.currentBranch, "main");
+  assert.ok(!isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
+});
+
+test("sync keeps the dirty skip ahead of the detached HEAD reachability check", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-dirty-"));
+  const repo = setupClonedRepo(root, "dirty-orphan-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "dirty\n", "utf8");
+
+  const { out: results, calls } = await withGitShim(() =>
+    syncAll(root, { repoName: "dirty-orphan-repo" })
+  );
+  const [result] = results;
+
+  // Dirty wins over the detached answer, and the dirty skip runs first: not
+  // one reachability or network call for this repository.
+  assert.equal(result.outcome, "skipped_dirty");
+  assert.equal(result.reason, "worktree_dirty");
+  assert.equal(result.headSha, undefined);
+  const subcommands = shimSubcommands(calls);
+  assert.ok(!subcommands.includes("for-each-ref"), JSON.stringify(calls));
+  assert.ok(!subcommands.includes("fetch"), JSON.stringify(calls));
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync with --include-dirty still skips a detached HEAD on no local branch", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-inclirty-"));
+  const repo = setupClonedRepo(root, "dirty-orphan-include-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "dirty\n", "utf8");
+
+  const { out: results, calls } = await withGitShim(() =>
+    syncAll(root, { repoName: "dirty-orphan-include-repo", includeDirty: true })
+  );
+  const [result] = results;
+
+  // With --include-dirty the dirty skip is out of the way, so the detached
+  // answer decides: still no fetch, no checkout, and the commit is named.
+  assert.equal(result.outcome, "skipped_dirty");
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.equal(result.clean, false);
+  const subcommands = shimSubcommands(calls);
+  assert.ok(subcommands.includes("for-each-ref"), JSON.stringify(calls));
+  assert.ok(!subcommands.includes("fetch"), JSON.stringify(calls));
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync with --include-dirty checks out a detached HEAD that a local branch contains", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-inclirty-reach-"));
+  const repo = setupClonedRepo(root, "reachable-dirty-repo");
+  const remoteSha = advanceRemote(repo, "main");
+  git(repo.repoPath, ["fetch", "-q", "--all", "--prune"]);
+  git(repo.repoPath, ["checkout", "-q", "--detach", "main"]);
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "dirty\n", "utf8");
+
+  const [result] = await syncAll(root, { repoName: "reachable-dirty-repo", includeDirty: true });
+
+  // The behaviour of the run before the reachability check: checkout of the
+  // target, then the fast-forward, with the untracked file carried over.
+  assert.equal(result.outcome, "ok", result.error);
+  assert.equal(result.reason, null);
+  assert.ok(
+    result.actions.some((action) => action.command === "git checkout --end-of-options main"),
+    JSON.stringify(result.actions)
+  );
+  assert.ok(!isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
+  assert.equal(fs.existsSync(path.join(repo.repoPath, "local.txt")), true);
+});
+
+test("sync treats a local branch named detached as an ordinary branch", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-name-"));
+  const repo = setupClonedRepo(root, "branch-named-detached-repo");
+  git(repo.repoPath, ["checkout", "-q", "-b", "detached"]);
+
+  // The name is the trap: the branch is "detached" and HEAD is not detached.
+  const status = collectRepoStatus(repo.repoPath);
+  assert.equal(status.branch, "detached");
+  assert.equal(status.detached, false);
+
+  const remoteSha = advanceRemote(repo, "main");
+  // The shim refuses every for-each-ref call: only a run that never asks the
+  // reachability question can finish this sync, so a detection keyed on the
+  // branch name would turn this repository into an error.
+  const { out: results } = await withGitShim(
+    () => syncAll(root, { repoName: "branch-named-detached-repo" }),
+    { failFor: "for-each-ref" }
+  );
+  const [result] = results;
+
+  assert.equal(result.outcome, "ok", result.error);
+  assert.equal(result.reason, null);
+  assert.equal(result.headSha, undefined);
+  assert.equal(result.currentBranch, "main");
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
+});
+
+test("sync dry-run reports the detached HEAD skip and records no action", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-dryrun-"));
+  const repo = setupClonedRepo(root, "dry-orphan-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  advanceRemote(repo, "main");
+
+  const { out: results, calls } = await withGitShim(() =>
+    syncAll(root, { repoName: "dry-orphan-repo", dryRun: true })
+  );
+  const [result] = results;
+
+  // Same skip as a real run: the check is read-only, so --dry-run still asks it.
+  assert.equal(result.outcome, "skipped_dirty");
+  assert.equal(result.reason, "detached_head");
+  assert.equal(result.headSha, orphanSha);
+  assert.deepEqual(result.actions, []);
+  const subcommands = shimSubcommands(calls);
+  assert.ok(subcommands.includes("for-each-ref"), JSON.stringify(calls));
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync reports an error when the detached HEAD reachability check fails", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-checkfail-"));
+  const repo = setupClonedRepo(root, "check-fails-repo");
+  const orphanSha = detachWithOrphanCommit(repo.repoPath);
+  advanceRemote(repo, "main");
+
+  const { out: results, calls } = await withGitShim(
+    () => syncAll(root, { repoName: "check-fails-repo" }),
+    { failFor: "for-each-ref" }
+  );
+  const [result] = results;
+
+  // Fail closed: without the answer nothing is fetched and nothing is checked
+  // out, and the repository carries an error instead of a skip.
+  assert.equal(result.outcome, "error");
+  assert.match(result.error, /shim: refused/);
+  const subcommands = shimSubcommands(calls);
+  assert.ok(!subcommands.includes("fetch"), JSON.stringify(calls));
+  assert.ok(!subcommands.includes("checkout"), JSON.stringify(calls));
+  assert.ok(isDetached(repo.repoPath));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), orphanSha);
+});
+
+test("sync --json --strict reports a detached HEAD skip to its consumer", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-detached-main-"));
+  const orphan = setupClonedRepo(root, "orphan-repo");
+  const ordinary = setupClonedRepo(root, "ordinary-repo");
+  const orphanSha = detachWithOrphanCommit(orphan.repoPath);
+  advanceRemote(ordinary, "main");
+
+  const text = [];
+  const strictCode = await main(["sync", root, "--strict"], {
+    out: (line) => text.push(line),
+    err: () => {}
+  });
+  assert.equal(strictCode, 1, "a skipped repository is actionable under --strict");
+  const line = text.find((entry) => entry.startsWith("orphan-repo: "));
+  assert.ok(line, JSON.stringify(text));
+  assert.ok(line.includes("outcome=skipped_dirty"), line);
+  assert.ok(line.includes("reason=detached_head"), line);
+  // The full SHA, so the row can be handed to git as it stands.
+  assert.ok(line.includes(`head_sha=${orphanSha}`), line);
+  assert.ok(!hasControl(line), line);
+  assert.match(fs.readFileSync(path.join(ordinary.repoPath, "main.txt"), "utf8"), /main/);
+
+  const json = [];
+  const lenientCode = await main(["sync", root, "--json"], {
+    out: (line) => json.push(line),
+    err: () => {}
+  });
+  assert.equal(lenientCode, 0, "without --strict a skip keeps exit code 0");
+  const payload = JSON.parse(json[0]);
+  const entry = payload.results.find((item) => item.repo === "orphan-repo");
+  assert.equal(entry.outcome, "skipped_dirty");
+  assert.equal(entry.reason, "detached_head");
+  assert.equal(entry.headSha, orphanSha);
+  assert.deepEqual(entry.actions, []);
+});
