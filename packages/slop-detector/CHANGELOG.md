@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finding, is identical to what the outward walks produced; the tests compare
   the two implementations span by span over a seeded corpus and bound the cost
   by counting the characters the window code examines.
+- Every command-line byte that appears in a `slop-detector` parse-error message (unknown option, unknown command, the "Did you mean" suggestion, a missing or excess argument) is now escaped before it reaches stderr, so a control or bidirectional character passed as an argument cannot drive the terminal that reads the error. The help output and every exit code are unchanged.
+- The composite action now passes a `path` or `config` input spelled through any alias of the workspace (not just the workspace as given or its real path) to the CLI relative to the workspace, so the CLI sees the path as spelled inside the checkout and never follows a symlink there out of it; a path under an in-tree symlink is left for the CLI to judge rather than resolved beforehand.
 
 ## [0.10.0] - 2026-12-02
 

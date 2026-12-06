@@ -215,19 +215,46 @@ export function parseNulList(stdout: string): string[] {
 
 /**
  * The spelling of an input path (`path`, `config`) handed to the CLI, which
- * runs with the workspace as its working directory. A path that lies
- * lexically inside the workspace, spelled either as `root` was given or
- * through its real path (a symlinked GITHUB_WORKSPACE, `/tmp` against
- * `/private/tmp`), is passed relative to the workspace, so the CLI's
- * inside-the-working-directory rules see it as spelled inside and never
- * follow a symbolic link out of the checkout. Any other path is passed as
- * given.
+ * runs with the workspace as its working directory. A path that lies inside
+ * the workspace is passed relative to it, so the CLI's inside-the-working-
+ * directory rules see it as spelled inside and never follow a symbolic link
+ * out of the checkout. Three spellings count as inside:
+ *
+ *  - as `root` was given (lexical, the first check), and
+ *  - through `root`'s real path (a symlinked GITHUB_WORKSPACE, `/tmp`
+ *    against `/private/tmp`, the second check), and
+ *  - through any other name (a third alias) of the workspace or of one of
+ *    its subdirectories: the path's own components are walked from the
+ *    shortest prefix, and the first prefix whose real path lies inside the
+ *    workspace's real path is the alias. The path is then mapped to that
+ *    prefix's location inside the workspace joined with the components
+ *    written after it. Only the prefix is resolved: nothing is resolved once
+ *    the path has entered the workspace, so a symbolic link inside the
+ *    checkout stays the CLI's to judge (a link that leads out is named and
+ *    skipped, not followed). A prefix walk that never lands inside passes
+ *    the path as given.
+ *
+ * Resolving the whole path instead of the prefix would defeat that last
+ * point, so a path under an in-workspace symlink would be judged by where
+ * the link leads rather than by how it was spelled.
  */
 export function workspaceRelative(p: string, root: string): string {
   const abs = path.resolve(root, p);
-  for (const base of [root, realPath(root)]) {
+  const realRoot = realPath(root);
+  for (const base of [root, realRoot]) {
     if (base === undefined || !isInside(base, abs)) continue;
     const rel = path.relative(path.resolve(base), abs);
+    return rel === "" ? "." : rel;
+  }
+  if (realRoot === undefined) return p;
+  const segments = abs.split(path.sep);
+  for (let i = 1; i <= segments.length; i++) {
+    const prefix = segments.slice(0, i).join(path.sep) || path.sep;
+    const realPrefix = realPath(prefix);
+    if (realPrefix === undefined || !isInside(realRoot, realPrefix)) continue;
+    const prefixRel = path.relative(realRoot, realPrefix);
+    const rest = segments.slice(i).join(path.sep);
+    const rel = path.join(prefixRel, rest);
     return rel === "" ? "." : rel;
   }
   return p;

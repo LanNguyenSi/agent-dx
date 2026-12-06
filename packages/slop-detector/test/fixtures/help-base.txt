@@ -1,0 +1,14 @@
+Usage: slop-detector [options] [command]
+
+Configurable AI-slop linter for PRs and content
+
+Options:
+  -V, --version               output the version number
+  -h, --help                  display help for command
+
+Commands:
+  check [options] [paths...]  Scan one or more files/directories, or stdin (use
+                              '-' or omit every path), for slop
+  list-rules [options]        List all rules with their pack, default severity,
+                              and rationale
+  help [command]              display help for command

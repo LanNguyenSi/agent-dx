@@ -408,9 +408,11 @@ describe("workspaceRelative", () => {
       try {
         expect(workspaceRelative(path.join(real, "docs"), link)).toBe("docs");
         expect(workspaceRelative(path.join(link, "docs"), link)).toBe("docs");
-        expect(workspaceRelative(path.join(base, "docs"), real)).toBe(
-          base === real ? "docs" : path.join(base, "docs"),
-        );
+        // `base` is the same directory as `real` reached through a path
+        // prefix that may itself be a symlink (`/var` -> `/private/var`), so
+        // it is an alias of the workspace and a path spelled through it maps
+        // inside, here to `docs`, whatever spelling `real` happens to have.
+        expect(workspaceRelative(path.join(base, "docs"), real)).toBe("docs");
       } finally {
         fs.unlinkSync(link);
       }
