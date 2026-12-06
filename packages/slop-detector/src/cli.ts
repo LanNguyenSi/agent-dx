@@ -47,6 +47,36 @@ program
   .description("Configurable AI-slop linter for PRs and content")
   .version(readVersion());
 
+// Commander echoes the offending argv token back into every parse-error
+// message (unknown option, unknown command, the "Did you mean" suggestion,
+// a missing argument, excess arguments) and writes that message straight to
+// stderr. All of those go through `outputError`, so sanitising it here is
+// what stops a hostile argv byte from driving the terminal. The setting is
+// applied BEFORE the subcommands are added so `check` and `list-rules`
+// inherit it; the help channel (`writeOut`) and every exit code are left
+// untouched.
+//
+// `sanitizeForTerminal` covers the C0 controls, DEL, the C1 controls and the
+// Unicode line/paragraph separators, but leaves the zero-width and
+// bidirectional formatting controls (the ones that spoof a path or a
+// filename) visible; those get the same `\uNNNN` treatment here. Both passes
+// leave `\n` alone, so the trailing newline commander appends is kept and a
+// multi-line message such as "error: unknown command 'x'\n(Did you mean ...)"
+// comes out as the same lines with each control byte shown as an escape.
+const COMMANDER_INVISIBLE_CONTROLS = new RegExp(
+  "[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]",
+  "g",
+);
+program.configureOutput({
+  outputError: (str, write) =>
+    write(
+      sanitizeForTerminal(str).replace(
+        COMMANDER_INVISIBLE_CONTROLS,
+        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+    ),
+});
+
 // `check`'s argv shape (`[paths...]`, `--pack`, `--stdin-path`) is
 // prescribed verbatim by orchestrator-workflow's installed implementer
 // prompt (`packages/orchestrator-workflow/assets/agents/implementer.md`,
