@@ -37,7 +37,7 @@ unfenced and then quotes a `yaml`-tagged example afterward has that
 example validated instead, which the emitted warning also names.
 `--format json` prints the same diagnostics as a single JSON object
 instead of human-readable text. Every line of text output escapes the
-control and format characters the input carried (the C0 and C1 controls,
+control and format characters the input carried (the controls U+0000 to U+001F and U+0080 to U+009F,
 DEL, the line and paragraph separators, U+2065 and every format character,
 Unicode category Cf) as visible `\uXXXX` escapes, so no byte of a reviewer
 return, a file name or an argument reaches the terminal raw: a diagnostic's
