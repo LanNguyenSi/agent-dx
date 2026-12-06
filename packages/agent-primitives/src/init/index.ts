@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
@@ -121,7 +122,14 @@ export interface InitResult {
  * the way to the target run through a procfs (`target_in_procfs`,
  * refused before anything is created); a directory on the way to the
  * target cannot be created because the level above it is missing or
- * takes no new entries (`target_directory_not_creatable`). */
+ * takes no new entries (`target_directory_not_creatable`). A `--force`
+ * replacement of a differing existing target is atomic (written to a
+ * temporary file in the target's own directory and renamed over it), so
+ * `target_not_writable` can also name a target that became unwritable
+ * after pre-validation but before the replacement's own writability
+ * check, and `target_write_failed` names a replacement whose write to the
+ * temporary file made no progress, in which case the target still holds
+ * its old bytes. */
 export type InitFsErrorReason =
   | "target_in_procfs"
   | "target_directory_not_creatable"
@@ -544,13 +552,24 @@ function resolveTargetPath(
  * through instead of refused, so a symlink introduced between
  * `resolveTargetPath`'s own check and this call (e.g. `.claude` created
  * by something else in the meantime) would otherwise still land the
- * write outside `resolvedTargetDir`. The actual
- * write opens the path with `O_NOFOLLOW`: `resolveTargetPath` already
- * refused a symlink that was there at pre-validation time, and this is
- * the matching guard for one planted in the gap between that check and
- * this write, which fails the open with `ELOOP` instead of following it
- * (mapped to the same named reason, `target_is_a_symlink`, as the
- * pre-validation check).
+ * write outside `resolvedTargetDir`.
+ *
+ * There are two shapes of write. A name that is not there yet is claimed
+ * with an `O_CREAT | O_EXCL | O_NOFOLLOW` open and written in place: the
+ * `O_NOFOLLOW` is the matching guard against a symlink planted in the
+ * gap between `resolveTargetPath`'s own check (which already refused any
+ * symlink present at pre-validation time) and this open, failing the
+ * open with `ELOOP` (mapped to the same named reason,
+ * `target_is_a_symlink`) instead of following it. A differing existing
+ * target under `--force` is replaced atomically instead (see
+ * `replaceExistingAtomically`): the new bytes go to a temporary file in
+ * the same directory that is fsynced and then renamed over the target,
+ * so a crash or a failed write leaves either the old or the new file at
+ * the name, never a truncated one. The rename does not follow a symlink:
+ * one planted at the target after the checks is replaced (its own link
+ * is unlinked, the target name now holds the new regular file), which is
+ * the same end state the `O_NOFOLLOW` guard aims at on the fresh path,
+ * reached by relinking rather than by refusing.
  */
 /** Classifies a target's differing existing bytes for the report-only
  * (`!force`) path: `outdated` when the bytes match a released version's
@@ -571,6 +590,139 @@ function classifyDiffering(
   return match
     ? { status: "outdated", matchedVersion: match.version }
     : { status: "conflicted" };
+}
+
+/** Removes `tempPath` if it is still there, ignoring a removal failure:
+ * the original target was never touched by the failed replacement, so a
+ * leftover temporary file is a cleanup detail, not a corruption of the
+ * skill file. Called with the exact path the replacement created. */
+function removeInitTemp(tempPath: string): void {
+  try {
+    fs.rmSync(tempPath, { force: true });
+  } catch {
+    // A temporary file that outlives a failed replace is reported by the
+    // next run's own checks; it is never written over the target.
+  }
+}
+
+/** Best-effort `fsync` of the directory holding a renamed file, so the
+ * rename itself (the directory entry change) is durable, not just the
+ * file's contents. Every platform `init` supports can open its own target
+ * directory this way, but a failure here is not a failure of the write
+ * (the rename already landed) and the platform may simply not offer the
+ * call, so it is swallowed. */
+function fsyncDirectory(dir: string): void {
+  let dirFd: number | undefined;
+  try {
+    dirFd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    fs.fsyncSync(dirFd);
+  } catch {
+    // Durability of the directory entry is a bonus, not a contract.
+  } finally {
+    if (dirFd !== undefined) {
+      try {
+        fs.closeSync(dirFd);
+      } catch {
+        // Already best effort.
+      }
+    }
+  }
+}
+
+/** Replaces an existing, differing regular `filePath` (a target `--force`
+ * has just authorized rewriting) with `content`, atomically: the new bytes
+ * land in a fresh temporary file in the same directory, given the target's
+ * own permission bits, fsynced, then renamed over the target, so a crash
+ * or a failed write at any point leaves either the old or the new file at
+ * the target name, never a truncated one. The temporary's name is random
+ * (pid plus entropy), always starts with a dot, and never ends in
+ * `SKILL.md`, so a stray one is never mistaken for a skill file.
+ *
+ * Writability is checked first: a rename moves the directory entry, not
+ * the file's bytes, so a target that is not writable would otherwise be
+ * replaced through its directory instead of being refused with
+ * `target_not_writable`, the way the old `O_TRUNC` open refused it.
+ * Pre-validation usually catches an unwritable target earlier, but a
+ * target that turns read-only in the gap between that check and this one
+ * is caught here, which is the point of checking again.
+ *
+ * On success `mode` (the target's `lstat` mode as last observed) is
+ * restored on the renamed file so an overwrite neither widens nor narrows
+ * the target's permissions. On any failure the temporary is removed by its
+ * exact path and the target keeps its old bytes. */
+function replaceExistingAtomically(
+  harness: Harness,
+  filePath: string,
+  dir: string,
+  content: string,
+  mode: number,
+): void {
+  try {
+    fs.accessSync(filePath, fs.constants.W_OK);
+  } catch (err) {
+    throw mapInitFsError(err, harness, filePath);
+  }
+
+  const tempPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${randomBytes(6).toString(
+      "hex",
+    )}.tmp`,
+  );
+  let tempFd: number;
+  try {
+    tempFd = fs.openSync(
+      tempPath,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        fs.constants.O_NOFOLLOW,
+    );
+  } catch (err) {
+    throw mapInitFsError(err, harness, filePath);
+  }
+
+  try {
+    try {
+      // The temporary inherits the mode a fresh `open` would give it
+      // filtered through the umask; `fchmod` sets the target's own bits
+      // exactly so the replacement is not silently more permissive (or
+      // more restrictive) than the file it replaces.
+      fs.fchmodSync(tempFd, mode & 0o7777);
+      const bytes = Buffer.from(content);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = fs.writeSync(
+          tempFd,
+          bytes,
+          offset,
+          bytes.length - offset,
+        );
+        if (written <= 0) {
+          throw new InitFsUsageError(
+            `init: writing the target for harness "${harness}" made no progress: ${filePath}`,
+            "target_write_failed",
+          );
+        }
+        offset += written;
+      }
+      // Durable before it becomes visible at the target name.
+      fs.fsyncSync(tempFd);
+    } finally {
+      fs.closeSync(tempFd);
+    }
+  } catch (err) {
+    removeInitTemp(tempPath);
+    throw err;
+  }
+
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch (err) {
+    removeInitTemp(tempPath);
+    throw mapInitFsError(err, harness, filePath);
+  }
+  fsyncDirectory(dir);
 }
 
 function writeOne(
@@ -599,6 +751,7 @@ function writeOne(
     }
 
     let liveExisting: string | undefined;
+    let liveMode: number | undefined;
     if (existing !== undefined) {
       // Validation and writing are separate phases. Re-read an existing
       // regular target here so a remove or rewrite in that gap cannot turn
@@ -625,6 +778,8 @@ function writeOne(
             "target_not_a_regular_file",
           );
         }
+        // Permission bits the atomic replace restores on the new file.
+        liveMode = liveStat.mode;
         try {
           liveExisting = fs.readFileSync(filePath, "utf8");
         } catch (err) {
@@ -648,79 +803,93 @@ function writeOne(
       }
     }
 
-    let fd: number;
+    // A differing existing target with --force is the one intentional
+    // overwrite, authorized by both the validation read and the fresh read
+    // above. It is replaced through a temporary file renamed over the
+    // target, so a crash or a failed write leaves the old or the new file,
+    // never a truncated one.
     if (force && liveExisting !== undefined) {
-      // This is the one intentional replacement path. A differing regular
-      // target was observed both during validation and immediately above,
-      // and --force explicitly authorizes truncating it.
+      replaceExistingAtomically(
+        harness,
+        filePath,
+        dir,
+        content,
+        liveMode as number,
+      );
+      return { harness, path: filePath, status: "written" };
+    }
+
+    let fd: number;
+    try {
+      // Claim an absent name atomically. Without O_EXCL, a regular file
+      // planted after the final lstat would be silently truncated.
       fd = fs.openSync(
         filePath,
-        fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+        fs.constants.O_WRONLY |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          fs.constants.O_NOFOLLOW,
       );
-    } else {
-      try {
-        // Claim an absent name atomically. Without O_EXCL, a regular file
-        // planted after the final lstat would be silently truncated.
-        fd = fs.openSync(
-          filePath,
-          fs.constants.O_WRONLY |
-            fs.constants.O_CREAT |
-            fs.constants.O_EXCL |
-            fs.constants.O_NOFOLLOW,
-        );
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") {
-          throw err;
-        }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") {
+        throw err;
+      }
 
-        // A regular target won the absent-name race. Revalidate it and
-        // apply the ordinary identical/conflict/--force semantics; never
-        // truncate it merely because the earlier observation was absent.
-        const racedStat = fs.lstatSync(filePath);
-        if (racedStat.isSymbolicLink()) {
-          throw new InitFsUsageError(
-            `init: resolved target for harness "${harness}" is a symbolic link ` +
-              `and will not be followed: ${filePath}`,
-            "target_is_a_symlink",
-          );
-        }
-        if (!racedStat.isFile()) {
-          throw new InitFsUsageError(
-            `init: the raced target for harness "${harness}" is not a regular file: ${filePath}`,
-            racedStat.isDirectory()
-              ? "target_path_is_a_directory"
-              : "target_not_a_regular_file",
-          );
-        }
-        let racedExisting: string;
-        try {
-          racedExisting = fs.readFileSync(filePath, "utf8");
-        } catch (readErr) {
-          const mapped = mapInitFsError(readErr, harness, filePath, "read");
-          if (mapped instanceof InitFsUsageError) throw mapped;
-          throw new InitFsUsageError(
-            `init: the target for harness "${harness}" could not be read: ${filePath}`,
-            "target_not_readable",
-          );
-        }
-        if (racedExisting === content) {
-          return { harness, path: filePath, status: "unchanged" };
-        }
-        if (!force) {
-          return {
-            harness,
-            path: filePath,
-            ...classifyDiffering(racedExisting, getLedger),
-          };
-        }
-        fd = fs.openSync(
-          filePath,
-          fs.constants.O_WRONLY |
-            fs.constants.O_TRUNC |
-            fs.constants.O_NOFOLLOW,
+      // A regular target won the absent-name race. Revalidate it and
+      // apply the ordinary identical/conflict/--force semantics; never
+      // truncate it merely because the earlier observation was absent.
+      const racedStat = fs.lstatSync(filePath);
+      if (racedStat.isSymbolicLink()) {
+        throw new InitFsUsageError(
+          `init: resolved target for harness "${harness}" is a symbolic link ` +
+            `and will not be followed: ${filePath}`,
+          "target_is_a_symlink",
         );
       }
+      if (!racedStat.isFile()) {
+        throw new InitFsUsageError(
+          `init: the raced target for harness "${harness}" is not a regular file: ${filePath}`,
+          racedStat.isDirectory()
+            ? "target_path_is_a_directory"
+            : "target_not_a_regular_file",
+        );
+      }
+      let racedExisting: string;
+      try {
+        racedExisting = fs.readFileSync(filePath, "utf8");
+      } catch (readErr) {
+        const mapped = mapInitFsError(readErr, harness, filePath, "read");
+        if (mapped instanceof InitFsUsageError) throw mapped;
+        throw new InitFsUsageError(
+          `init: the target for harness "${harness}" could not be read: ${filePath}`,
+          "target_not_readable",
+        );
+      }
+      if (racedExisting === content) {
+        return { harness, path: filePath, status: "unchanged" };
+      }
+      if (!force) {
+        return {
+          harness,
+          path: filePath,
+          ...classifyDiffering(racedExisting, getLedger),
+        };
+      }
+      // A regular target the earlier absent-name observation missed, now
+      // replaced under --force through the same atomic path as the
+      // non-race overwrite, so it too is never left half-written.
+      replaceExistingAtomically(
+        harness,
+        filePath,
+        dir,
+        content,
+        racedStat.mode,
+      );
+      return { harness, path: filePath, status: "written" };
     }
+
+    // A fresh name, claimed with O_EXCL above: there is no earlier content
+    // to corrupt, so it is written in place with no temporary.
     try {
       const bytes = Buffer.from(content);
       let offset = 0;

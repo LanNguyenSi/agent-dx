@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Docs and comments now match the code: `doctor`'s `git-version` check reports not ok (not a warning) below git 2.36, the README's `hygiene` example shows the current version, the rejected pycache mechanisms in `docs/non-js-test-runners.md` are labelled (a) and (b), and the `detectors` option comment lists all six default detectors. No behaviour change.
+- `init --force` replaces an existing, differing skill file atomically: the new bytes are written to a temporary file in the target's own directory (given the target's permission bits, fsynced) and renamed over the target instead of truncating it, so a crash or a failed write leaves either the old or the new file at the target, never a truncated one. A target that turns unwritable after pre-validation is still refused with `target_not_writable` (a rename would otherwise move the directory entry over it unchecked), and a second hard link to a replaced target keeps the old bytes. `docs/init.md` says so.
 
 ## [0.25.0] - 2026-12-04
 
