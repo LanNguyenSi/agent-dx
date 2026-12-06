@@ -37,7 +37,13 @@ agent-primitives init -H all --force
   of a directory that was removed, can name a directory that exists and
   takes no new entries.
 - `--force`: overwrite a conflicting or outdated existing file instead of
-  reporting it as `conflicted`/`outdated`.
+  reporting it as `conflicted`/`outdated`. The overwrite is atomic: the
+  new bytes go to a temporary file in the target's own directory, given
+  that target's permission bits and fsynced, then renamed over it, so a
+  crash or a failed write leaves either the old or the new file at the
+  target, never a truncated one, and an existing file's mode is kept. A
+  second hard link to the target keeps the old bytes (the rename relinks
+  only the target's own name).
 
 Semantics mirror a standard kit installer's write-if-new-or-unedited
 convention: a target that does not exist yet, or exists with
@@ -108,8 +114,13 @@ refused the same way, whether it dangles, resolves inside or outside
 `--target-dir`, and whether or not `--force` is given: a target is
 never written through a symlink. This containment guarantee is about
 symbolic links specifically; a hard link at the target path is
-indistinguishable from a plain regular file and is written through like
-one. An entry that is neither a regular file nor a directory (a FIFO, a
+otherwise indistinguishable from a plain regular file. Note that under
+`--force` the replacement is a rename, not an in-place write, so a second
+hard link to the target keeps the old bytes: only the target's own name
+is relinked to the new file. On that path a symlink swapped in at the
+target after validation is replaced by the rename, not followed. The new
+file belongs to the user who runs `init`: only the mode is copied, not
+the ownership. An entry that is neither a regular file nor a directory (a FIFO, a
 socket, a device node) is refused by its type instead of being read or
 written, so a FIFO at the target path cannot block the run. `-t` naming
 a file instead of a directory, a target whose directories run through a

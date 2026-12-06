@@ -1184,7 +1184,7 @@ describe("init", () => {
   });
 
   describe("--force over a strictly longer existing target", () => {
-    it("overwrites without leaving a trailing tail from the old content (O_TRUNC)", () => {
+    it("overwrites without leaving a trailing tail from the old content", () => {
       const dir = makeTmpDir();
       const filePath = path.join(
         dir,
@@ -1198,9 +1198,11 @@ describe("init", () => {
         new URL("../assets/skill/SKILL.md", import.meta.url),
         "utf8",
       );
-      // Strictly longer than the packaged skill, so a write that opened
-      // without O_TRUNC (or with it silently dropped, e.g. by an `| 0`
-      // in place of the real flag) would leave this tail behind.
+      // Strictly longer than the packaged skill. The --force replace
+      // writes the new bytes to a fresh temporary file and renames it
+      // over the target, so the result is exactly the packaged skill and
+      // never this longer file's tail; a partial rename that left a tail
+      // would show up here.
       const longerExisting = packaged + "x".repeat(packaged.length + 1000);
       expect(longerExisting.length).toBeGreaterThan(packaged.length);
       fs.writeFileSync(filePath, longerExisting);
@@ -1379,6 +1381,283 @@ describe("init", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+  });
+
+  describe("--force replacement is atomic (temporary file plus rename)", () => {
+    function skillPath(dir: string): string {
+      return path.join(
+        dir,
+        ".claude",
+        "skills",
+        "agent-primitives",
+        "SKILL.md",
+      );
+    }
+    function leftoverTemps(dir: string): string[] {
+      return fs
+        .readdirSync(path.dirname(skillPath(dir)))
+        .filter((name) => name.endsWith(".tmp"));
+    }
+
+    it("keeps the old bytes and leaves no temp file when the write throws partway", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+      fs.chmodSync(filePath, 0o644);
+
+      const realWrite = fs.writeSync.bind(fs);
+      let calls = 0;
+      const spy = vi.spyOn(fs, "writeSync").mockImplementation(((
+        fd: number,
+        buffer: Uint8Array,
+        offset: number,
+        length: number,
+      ) => {
+        calls += 1;
+        if (calls > 1) {
+          throw Object.assign(new Error("EIO: simulated disk fault"), {
+            code: "EIO",
+          });
+        }
+        // A short first chunk so the loop reaches a second write that
+        // throws: the replace must undo and never truncate the target.
+        return realWrite(
+          fd,
+          buffer,
+          offset,
+          Math.max(1, Math.floor(length / 2)),
+        );
+      }) as typeof fs.writeSync);
+      let caught: unknown;
+      try {
+        init({ targetDir: dir, content: CONTENT_B.repeat(50), force: true });
+      } catch (err) {
+        caught = err;
+      } finally {
+        spy.mockRestore();
+      }
+      expect((caught as NodeJS.ErrnoException | undefined)?.code).toBe("EIO");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_A);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("restores the target's mode, fsyncs the temp before renaming it, and cleans up", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+      fs.chmodSync(filePath, 0o640);
+
+      const realOpen = fs.openSync;
+      const realFsync = fs.fsyncSync.bind(fs);
+      const realRename = fs.renameSync.bind(fs);
+      const events: string[] = [];
+      let tempFd: number | undefined;
+      const openSpy = vi.spyOn(fs, "openSync").mockImplementation(((
+        p,
+        flags,
+      ) => {
+        const fd = realOpen(p, flags);
+        if (String(p) !== filePath && String(p).endsWith(".tmp")) tempFd = fd;
+        return fd;
+      }) as typeof fs.openSync);
+      const fsyncSpy = vi.spyOn(fs, "fsyncSync").mockImplementation(((fd) => {
+        events.push(`fsync:${String(fd)}`);
+        return realFsync(fd);
+      }) as typeof fs.fsyncSync);
+      const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation(((
+        from,
+        to,
+      ) => {
+        events.push("rename");
+        return realRename(from, to);
+      }) as typeof fs.renameSync);
+      try {
+        const result = init({
+          targetDir: dir,
+          content: CONTENT_B,
+          force: true,
+        });
+        expect(result.status).toBe("written");
+      } finally {
+        renameSpy.mockRestore();
+        fsyncSpy.mockRestore();
+        openSpy.mockRestore();
+      }
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      // The new file carries the target's own mode, set with fchmod on the
+      // temp descriptor rather than inherited through the umask.
+      expect(fs.statSync(filePath).mode & 0o7777).toBe(0o640);
+      expect(tempFd).toBeDefined();
+      const fsyncOfTemp = events.indexOf(`fsync:${String(tempFd)}`);
+      const renameAt = events.indexOf("rename");
+      expect(fsyncOfTemp).toBeGreaterThanOrEqual(0);
+      expect(renameAt).toBeGreaterThanOrEqual(0);
+      expect(fsyncOfTemp).toBeLessThan(renameAt);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it.skipIf(isRoot)(
+      "refuses a read-only target with --force, leaving it unchanged",
+      () => {
+        const dir = makeTmpDir();
+        const filePath = skillPath(dir);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, CONTENT_A);
+        fs.chmodSync(filePath, 0o444);
+
+        let caught: unknown;
+        let result: ReturnType<typeof init> | undefined;
+        try {
+          result = init({ targetDir: dir, content: CONTENT_B, force: true });
+        } catch (err) {
+          caught = err;
+        } finally {
+          fs.chmodSync(filePath, 0o644);
+        }
+        expect(caught).toBeInstanceOf(InitFsUsageError);
+        expect((caught as InitFsUsageError).reason).toBe("target_not_writable");
+        expect(result).toBeUndefined();
+        expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_A);
+        expect(leftoverTemps(dir)).toEqual([]);
+      },
+    );
+
+    it.skipIf(isRoot)(
+      "refuses on the replace's own writability check a target that turned read-only after validation",
+      () => {
+        // Pre-validation sees a writable target and lets the write proceed;
+        // the target then turns unwritable before the replace's own check.
+        // A rename would otherwise move the directory entry over a file the
+        // caller can no longer write, so the replace must refuse it first.
+        const dir = makeTmpDir();
+        const filePath = skillPath(dir);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, CONTENT_A);
+        fs.chmodSync(filePath, 0o644);
+
+        let preValidationSeen = false;
+        const realAccess = fs.accessSync.bind(fs);
+        const spy = vi.spyOn(fs, "accessSync").mockImplementation(((
+          p,
+          mode,
+        ) => {
+          if (p === filePath && preValidationSeen) {
+            throw Object.assign(new Error("EACCES: permission denied"), {
+              code: "EACCES",
+            });
+          }
+          if (p === filePath) preValidationSeen = true;
+          return realAccess(p, mode);
+        }) as typeof fs.accessSync);
+        let caught: unknown;
+        try {
+          init({ targetDir: dir, content: CONTENT_B, force: true });
+        } catch (err) {
+          caught = err;
+        } finally {
+          spy.mockRestore();
+        }
+        expect(preValidationSeen).toBe(true);
+        expect(caught).toBeInstanceOf(InitFsUsageError);
+        expect((caught as InitFsUsageError).reason).toBe("target_not_writable");
+        expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_A);
+        expect(leftoverTemps(dir)).toEqual([]);
+      },
+    );
+
+    it("--force over a file that won the absent-name race: new bytes, the raced file's mode, no temp", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      const realOpen = fs.openSync;
+      let planted = false;
+      const spy = vi.spyOn(fs, "openSync").mockImplementation(((p, flags) => {
+        if (p === filePath && !planted) {
+          planted = true;
+          // Something else wins the absent-name claim with a differing
+          // file of its own mode, after the earlier observation found
+          // nothing there.
+          fs.writeFileSync(filePath, CONTENT_A);
+          fs.chmodSync(filePath, 0o640);
+        }
+        return realOpen(p, flags);
+      }) as typeof fs.openSync);
+      let status: string | undefined;
+      try {
+        status = init({ targetDir: dir, content: CONTENT_B, force: true })
+          .targets[0]?.status;
+      } finally {
+        spy.mockRestore();
+      }
+      expect(planted).toBe(true);
+      expect(status).toBe("written");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      expect(fs.statSync(filePath).mode & 0o7777).toBe(0o640);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("keeps the old bytes, leaves no temp and maps the reason when the rename fails", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((() => {
+        throw Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        });
+      }) as typeof fs.renameSync);
+      let caught: unknown;
+      try {
+        init({ targetDir: dir, content: CONTENT_B, force: true });
+      } catch (err) {
+        caught = err;
+      } finally {
+        spy.mockRestore();
+      }
+      expect(caught).toBeInstanceOf(InitFsUsageError);
+      expect((caught as InitFsUsageError).reason).toBe("target_not_writable");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_A);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("a second hard link keeps the old bytes while the target gets the new ones", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+      const linkPath = path.join(dir, "second-name.md");
+      fs.linkSync(filePath, linkPath);
+
+      const result = init({ targetDir: dir, content: CONTENT_B, force: true });
+      expect(result.targets[0]?.status).toBe("written");
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      expect(fs.readFileSync(linkPath, "utf8")).toBe(CONTENT_A);
+      expect(leftoverTemps(dir)).toEqual([]);
+    });
+
+    it("leaves a regular file the next init reads back as unchanged", () => {
+      const dir = makeTmpDir();
+      const filePath = skillPath(dir);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, CONTENT_A);
+      fs.chmodSync(filePath, 0o600);
+
+      const forced = init({ targetDir: dir, content: CONTENT_B, force: true });
+      expect(forced.status).toBe("written");
+      // How a harness reads its skill file: a regular file (not a symlink,
+      // not a leftover temp) holding exactly the newly installed bytes.
+      const stat = fs.lstatSync(filePath);
+      expect(stat.isFile()).toBe(true);
+      expect(stat.isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(filePath, "utf8")).toBe(CONTENT_B);
+      expect(leftoverTemps(dir)).toEqual([]);
+
+      const again = init({ targetDir: dir, content: CONTENT_B });
+      expect(again.status).toBe("unchanged");
+      expect(again.targets[0]?.status).toBe("unchanged");
     });
   });
 });
