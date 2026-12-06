@@ -808,6 +808,27 @@ async function fetchForSync(repo, options, context) {
     return { result };
   }
 
+  // A detached HEAD whose commit no local branch contains exists only in
+  // this checkout: checking out the target branch would leave it on no ref,
+  // reachable from the reflog alone. Such a repository is skipped, and the
+  // commit it leaves in place is reported, so the operator can name it. A
+  // commit some local branch contains is switched away from as before,
+  // because that branch keeps it. The dirty skip above keeps precedence:
+  // without --include-dirty a dirty repository is skipped before any of
+  // these calls. Both calls are read-only and neither may fail quietly: a
+  // failure throws to runSync, which reports the repository with an error
+  // outcome, and the merge phase then runs nothing for it (fail closed: no
+  // checkout without knowing the answer).
+  if (status.detached) {
+    const headSha = detachedHeadSha(repo.path);
+    if (!localBranchContains(repo.path, headSha)) {
+      result.outcome = "skipped_dirty";
+      result.reason = "detached_head";
+      result.headSha = headSha;
+      return { result };
+    }
+  }
+
   await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
 
   const targetBranch = detectProtectedBranch(repo.path, options.protectedBranches, {
@@ -868,11 +889,45 @@ async function mergeForSync(repo, pending, options) {
   }
 }
 
+// The commit HEAD points at, as a full SHA, for a detached HEAD. runGit
+// without allowFailure: a non-zero exit or a signal throws to the caller,
+// which reports the repository with an error outcome. The shape check covers
+// the case where git writes something that is not a commit.
+function detachedHeadSha(repoPath) {
+  const sha = runGit(repoPath, ["rev-parse", "--verify", "HEAD"]).stdout.trim();
+  if (!/^[0-9a-f]{7,64}$/.test(sha)) {
+    throw new Error(`${path.basename(repoPath)}: cannot read the commit its HEAD points at`);
+  }
+  return sha;
+}
+
+// True when at least one local branch has this commit in its history, so
+// switching away from a detached HEAD there loses nothing. One read-only
+// for-each-ref call: --contains is in git since 2.7, and listing refs/heads/
+// names no other ref namespace. --count=1 because one line answers the
+// question. Empty output is the answer "no branch".
+function localBranchContains(repoPath, sha) {
+  const refs = runGit(repoPath, [
+    "for-each-ref",
+    "--count=1",
+    "--contains",
+    sha,
+    "--format=%(refname)",
+    "refs/heads/"
+  ]);
+  return refs.stdout.trim() !== "";
+}
+
+// --porcelain is the stable form of the status listing: git neither
+// translates nor colors it, whatever the locale or color.ui/color.status
+// say, so the branch line markers below (`HEAD (no branch)`, `No commits yet
+// on`) and the two-letter entries read the same everywhere. The plain
+// --short listing is translated and colored with the caller's settings.
 function collectRepoStatus(repoPath) {
-  const raw = runGit(repoPath, ["status", "--short", "--branch"]);
+  const raw = runGit(repoPath, ["status", "--porcelain", "--branch"]);
   const lines = raw.stdout.trim() ? raw.stdout.trim().split("\n") : [];
   const branchLine = lines.shift() || "";
-  const branch = parseBranchLine(branchLine);
+  const { branch, detached } = parseBranchLine(branchLine);
   const counts = {
     staged: 0,
     unstaged: 0,
@@ -903,27 +958,32 @@ function collectRepoStatus(repoPath) {
 
   return {
     branch,
+    detached,
     counts,
     clean:
       counts.staged === 0 && counts.unstaged === 0 && counts.untracked === 0
   };
 }
 
+// `detached` comes from the marker git writes on the status branch line
+// (`## HEAD (no branch)`), never from the branch name: a repository may
+// legitimately have a local branch called "detached", and that is an
+// ordinary branch.
 function parseBranchLine(branchLine) {
   if (!branchLine.startsWith("## ")) {
-    return "unknown";
+    return { branch: "unknown", detached: false };
   }
 
   const branchText = branchLine.slice(3);
   if (branchText.startsWith("No commits yet on ")) {
-    return branchText.slice("No commits yet on ".length);
+    return { branch: branchText.slice("No commits yet on ".length), detached: false };
   }
 
   if (branchText.startsWith("HEAD (no branch)")) {
-    return "detached";
+    return { branch: "detached", detached: true };
   }
 
-  return branchText.split("...")[0];
+  return { branch: branchText.split("...")[0], detached: false };
 }
 
 function detectProtectedBranch(repoPath, protectedBranches, options = {}) {
@@ -1315,6 +1375,10 @@ const FETCHING_SUBCOMMANDS = new Set(["fetch", "merge", "checkout"]);
 const READ_ONLY_SUBCOMMANDS = new Set([
   "check-ref-format",
   "config",
+  // for-each-ref in the form sync uses it (a ref listing with --contains and
+  // --format over refs/heads/): it reads refs and the object store, writes no
+  // ref, no index and no worktree file, and so runs no hook.
+  "for-each-ref",
   "rev-list",
   "rev-parse",
   "show-ref",
@@ -1710,8 +1774,12 @@ function printResults(command, results, io) {
     }
     const counts = normalizeCounts(entry.counts);
     const reasonText = entry.reason ? ` reason=${terminalSafe(entry.reason)}` : "";
+    // Only the detached skip sets headSha, so the field appears on exactly
+    // the rows that name a commit left in place. Full SHA, not the short one
+    // the status columns print: the reader is meant to pass it to git.
+    const headShaText = entry.headSha ? ` head_sha=${terminalSafe(entry.headSha)}` : "";
     io.out(
-      `${terminalSafe(entry.repo)}: outcome=${terminalSafe(entry.outcome)} current=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}`
+      `${terminalSafe(entry.repo)}: outcome=${terminalSafe(entry.outcome)} current=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}${headShaText}`
     );
     if (entry.actions && entry.actions.length > 0) {
       io.out(`  ${renderActions(entry.actions)}`);
