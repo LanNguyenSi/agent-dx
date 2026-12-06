@@ -1769,7 +1769,9 @@ function gitOnPath() {
 // real one on PATH (cli.js resolves "git" from process.env at call time) and
 // read the calls back. options.failFor makes every call whose arguments
 // contain that text fail with exit 128, which is how a failing read-only git
-// call is simulated. options.preamble is shell text run before the real git.
+// call is simulated. options.preamble is shell text run before the real git,
+// for a shim that answers some calls itself; a call the preamble answers
+// exits before the log line, so it does not appear in the returned calls.
 async function withGitShim(run, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-shim-"));
   assert.ok(!/["\\]/.test(dir), dir);
@@ -1778,8 +1780,6 @@ async function withGitShim(run, options = {}) {
   const failGuard = options.failFor
     ? `case "$*" in\n*${options.failFor}*) printf 'shim: refused\\n' >&2; exit 128;;\nesac\n`
     : "";
-  // options.preamble is shell text that runs before the real git, for a shim
-  // that answers some calls itself.
   const guard = `${failGuard}${options.preamble || ""}`;
   fs.writeFileSync(
     path.join(dir, "git"),
