@@ -41,6 +41,12 @@ By default `repoint` leaves the reserved docs alone: the line numbers in `index.
 
 Nothing else is detected: a pair written with other words (`was` ... `now`) and no arrow is judged like any live citation, as is a citation with an arrow only inside backticks. Such citations are counted under `skipped` with a reason naming the pair. Prose that merely says where something moved ("moved from line 93 to line 150") has no citation grammar and is never touched.
 
+## Writing safely
+
+`--write` never writes a doc through a link. Before the first write it checks every doc it is about to rewrite (and a `log.md` under `--include-log`): a symbolic link, a directory or other special file, and a regular file with more than one hard link (a second name elsewhere would change too) are refused with a usage error (exit 2) that names the file and the reason, and nothing is written, not even the other docs. Each write then opens the existing file without following a link and without creating it, checks the opened file again (a regular file with a single name), and only then empties and rewrites it, so a link swapped in after the check is refused before anything is truncated. A refusal at that point says which docs had already been written, because they stay written; run `repoint` again once the cause is gone. A doc that is a symbolic link is not read as a bundle doc in the first place, so it is never re-pointed.
+
+Residual: only the files are checked. A bundle directory, or a directory below it, that is a symbolic link or becomes one while the command runs is not walked component by component; point the command at the real path of the bundle.
+
 ## Options
 
 | Option | Meaning |
@@ -57,7 +63,7 @@ Nothing else is detected: a pair written with other words (`was` ... `now`) and 
 |------|---------|
 | 0 | Nothing needs manual handling (with `--write` the rewrites are written; without it the plan was printed). |
 | 1 | At least one citation needs manual handling. Under `--write` the re-pointable citations are still written. |
-| 2 | Usage or tool error: unknown bundle directory, missing `--base`, a `--base` ref that names no commit, no git work tree. |
+| 2 | Usage or tool error: unknown bundle directory, missing `--base`, a `--base` ref that names no commit, no git work tree; under `--write`, a doc that is a special file or has more than one hard link (see [Writing safely](#writing-safely)). |
 
 `repoint` counts only the citations that reach the drift analysis. A citation that no longer resolves to a file (the cited file was deleted, or the doc still spells the old path of a renamed file) is not counted in the summary and does not make the exit code 1; `okf-kit check` reports it as `missing-file`. A citation whose sentence changed since the ref and which is paired with the ref's citation only by file and numbers is listed as `MANUAL` and never rewritten, because it may already have been fixed by hand.
 

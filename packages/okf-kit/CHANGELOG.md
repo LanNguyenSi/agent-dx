@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside, or a loop of more than 40 symlinks, is the unresolved-target error.
   The bundle directory and the repo root are compared by their physical paths,
   so a symlinked spelling of either gives the same result.
+- `restamp --write` and `repoint --write` no longer write a bundle doc through
+  a symbolic link or a second hard-link name. Before the first write every
+  target (the docs and the `log.md`) is checked, and a refusal there writes
+  nothing, not even the other docs; each write then opens the existing file
+  without following a link and without creating or truncating it, checks the
+  opened file again (regular, a single name) and only then empties and writes
+  it, so a link swapped in after the check is refused before the file it leads
+  to is touched. A refusal at write time names the docs already written. The
+  messages name the command; `init`'s messages are unchanged.
 
 ### Fixed
 
@@ -57,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assert: the job now fails when the `okf-kit` on PATH is not the version
   the template pins, and a template whose pin drifted from the release that
   ships it fails this package's own test suite.
+- The README links that left the package directory (`LICENSE` and
+  `CONTRIBUTING.md`, two levels up) now point at the package's own `LICENSE`
+  and at the GitHub URL of `CONTRIBUTING.md`, so no relative link is dead in the
+  published package; a test checks that no relative link in the README or
+  `docs/` leaves the package directory or points at a missing file.
 
 ### Changed
 

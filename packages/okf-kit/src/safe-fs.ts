@@ -161,40 +161,61 @@ export function resolvePhysicalTarget(
 }
 
 /**
- * Refuses an existing scaffold target that is anything but a regular file
- * with a single name: a symbolic link (dangling ones included), a directory,
- * FIFO, socket or device, or a file with more than one hard link. Returns
- * normally when nothing exists there.
+ * The first words of a refusal. `init` keeps the wording it has always had;
+ * another command is named, so the message says who refused.
  */
-export function assertScaffoldFileWritable(file: string): void {
-  const stat = lstatOrRefuse(file, file);
-  if (stat === undefined) return;
-  const shown = visible(file);
-  if (stat.isSymbolicLink()) {
-    throw new UsageError(
-      `Refusing to write ${shown}: it is a symbolic link${pointsTo(file)}, and okf-kit init never creates, truncates or writes a file through one. ${NOTHING_WRITTEN} ` +
-        "Remove the link or replace it with a regular file, and run the command again.",
-    );
-  }
-  if (stat.isFile()) {
-    if (stat.nlink > 1) {
-      throw new UsageError(
-        `Refusing to write ${shown}: it is a regular file with ${stat.nlink} hard links, so writing it would also change the other names. ${NOTHING_WRITTEN} ` +
-          "Remove it and run the command again.",
-      );
-    }
-    return;
-  }
-  const kind = stat.isDirectory()
+function refusalLead(command: string, shown: string): string {
+  return command === "init"
+    ? `Refusing to write ${shown}`
+    : `Refusing to write ${shown} with okf-kit ${command}`;
+}
+
+/** What a file that is not a regular, single-name file is called in a refusal. */
+function describeSpecial(stat: fs.Stats): string {
+  return stat.isDirectory()
     ? "a directory"
     : stat.isFIFO()
       ? "a FIFO"
       : stat.isSocket()
         ? "a socket"
         : "a device or other special file";
+}
+
+/**
+ * Refuses an existing target that is anything but a regular file with a
+ * single name: a symbolic link (dangling ones included), a directory, FIFO,
+ * socket or device, or a file with more than one hard link. Returns normally
+ * when nothing exists there. `command` names the okf-kit command that would
+ * write the file; the default keeps the wording `init` has always used.
+ */
+export function assertScaffoldFileWritable(
+  file: string,
+  command = "init",
+): void {
+  const stat = lstatOrRefuse(file, file);
+  if (stat === undefined) return;
+  const shown = visible(file);
+  const lead = refusalLead(command, shown);
+  const remedy =
+    command === "init"
+      ? "Remove it and run the command again."
+      : "Replace it with a regular file that has a single name, and run the command again.";
+  if (stat.isSymbolicLink()) {
+    throw new UsageError(
+      `${lead}: it is a symbolic link${pointsTo(file)}, and okf-kit ${command} never creates, truncates or writes a file through one. ${NOTHING_WRITTEN} ` +
+        "Remove the link or replace it with a regular file, and run the command again.",
+    );
+  }
+  if (stat.isFile()) {
+    if (stat.nlink > 1) {
+      throw new UsageError(
+        `${lead}: it is a regular file with ${stat.nlink} hard links, so writing it would also change the other names. ${NOTHING_WRITTEN} ${remedy}`,
+      );
+    }
+    return;
+  }
   throw new UsageError(
-    `Refusing to write ${shown}: it exists and is ${kind}, not a regular file. ${NOTHING_WRITTEN} ` +
-      "Remove it and run the command again.",
+    `${lead}: it exists and is ${describeSpecial(stat)}, not a regular file. ${NOTHING_WRITTEN} ${remedy}`,
   );
 }
 
@@ -269,5 +290,92 @@ export function writeFileNoFollow(
     fs.writeFileSync(fd, content);
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/**
+ * Overwrites an existing regular file with a single name, never through a
+ * link. The open has no `O_CREAT` and no `O_TRUNC`: a leaf that was swapped for
+ * a symbolic link after an earlier check fails the open (`ELOOP`), and one
+ * swapped for a hard link or a special file is refused from the descriptor's
+ * own `fstat` before anything is truncated. Only then is the file emptied and
+ * written. A refusal here is a UsageError that does not say nothing was
+ * written: the caller knows what it wrote before.
+ */
+export function overwriteExistingFileNoFollow(
+  file: string,
+  content: string,
+  command: string,
+): void {
+  const lead = refusalLead(command, visible(file));
+  let fd: number;
+  try {
+    fd = fs.openSync(file, fs.constants.O_WRONLY | NOFOLLOW | NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP") {
+      throw new UsageError(
+        `${lead}: it is a symbolic link (ELOOP), and okf-kit ${command} never truncates or writes a file through one.`,
+      );
+    }
+    if (code === "ENOENT" || code === "ENXIO") {
+      throw new UsageError(
+        `${lead}: it is no longer a regular file that exists (${code}).`,
+      );
+    }
+    throw error;
+  }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new UsageError(
+        `${lead}: it is ${describeSpecial(stat)}, not a regular file.`,
+      );
+    }
+    if (stat.nlink !== 1) {
+      throw new UsageError(
+        `${lead}: it is a regular file with ${stat.nlink} hard links, so writing it would also change the other names.`,
+      );
+    }
+    fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, content);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Writes a set of edited bundle docs. Every target is checked first
+ * (`assertScaffoldFileWritable`), so a refusal there writes nothing. Each
+ * write then goes through `overwriteExistingFileNoFollow`; a refusal at that
+ * point names the docs this call had already written, because they stay
+ * written.
+ */
+export function writeBundleDocs(
+  bundleDir: string,
+  edits: Iterable<readonly [relPath: string, content: string]>,
+  command: string,
+): void {
+  const list = [...edits];
+  for (const [relPath] of list) {
+    assertScaffoldFileWritable(path.join(bundleDir, relPath), command);
+  }
+  const written: string[] = [];
+  for (const [relPath, content] of list) {
+    try {
+      overwriteExistingFileNoFollow(
+        path.join(bundleDir, relPath),
+        content,
+        command,
+      );
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      const done =
+        written.length === 0
+          ? "No doc had been written before this refusal."
+          : `Docs already written before this refusal: ${written.map(visible).join(", ")}.`;
+      throw new UsageError(`${error.message} ${done}`);
+    }
+    written.push(relPath);
   }
 }

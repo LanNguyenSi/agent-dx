@@ -12,6 +12,7 @@ import {
   isStaleFinding,
   sourcesFreshRule,
 } from "./rules/sources-fresh.js";
+import { writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
 import type { BundleDoc, RunGit } from "./types.js";
 import {
@@ -270,9 +271,7 @@ export function runRestamp(
   }
 
   if (options.write) {
-    for (const [relPath, raw] of edits) {
-      fs.writeFileSync(path.join(resolvedBundleDir, relPath), raw);
-    }
+    writeBundleDocs(resolvedBundleDir, edits, "restamp");
     result.written = true;
   }
   result.exitCode = result.manual.length > 0 ? 1 : 0;

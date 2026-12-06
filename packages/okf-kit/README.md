@@ -172,7 +172,7 @@ npm run build
 npm test
 ```
 
-See [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) for issue and PR conventions, and the release process (including `CONTRIBUTING.md`'s "Releasing okf-kit" section for bumping this repo's own `okf-kit@<version>` pins).
+See [CONTRIBUTING.md](https://github.com/LanNguyenSi/agent-dx/blob/master/CONTRIBUTING.md) for issue and PR conventions, and the release process (including `CONTRIBUTING.md`'s "Releasing okf-kit" section for bumping this repo's own `okf-kit@<version>` pins).
 
 ### Architecture
 
@@ -222,4 +222,4 @@ To add a rule:
 
 ## License
 
-MIT, see [LICENSE](../../LICENSE) at repo root.
+MIT, see [LICENSE](./LICENSE).
