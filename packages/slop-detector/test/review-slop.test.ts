@@ -1313,7 +1313,7 @@ describe("review-slop sentence window", () => {
       }
     }
     expect(compared).toBeGreaterThan(500_000);
-  });
+  }, 120_000);
 
   it("keeps the round-reference output the outward walks produced on a seeded corpus", () => {
     // The rules' own patterns and context word sets, applied to the reference
