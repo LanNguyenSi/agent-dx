@@ -161,7 +161,7 @@ below).
 
 `setup` writes or refreshes only `<home>/manifest.json`'s `defaults`; it
 touches no repository (cli.ts:338-340#"touches no repository",
-cli.ts:494#"result = updateManifestWithBackup(home, (current, state) => {",
+cli.ts:494-501#"defaultsEqual(current.defaults, newDefaults)",
 the action's only write call, targeting the operator manifest rather than
 any repository). A plain re-run that resolves to the same
 `harnesses`/`profile`/`tiers`/`models`/`routing`
