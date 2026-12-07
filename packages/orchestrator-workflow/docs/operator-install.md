@@ -124,8 +124,8 @@ mount. After a non-empty prune the human output prints a restore hint after the 
 `orchestrator-workflow adopt <dir>` restores a pruned entry once the target is
 available again. The `--json` output is unchanged.
 Before a prune rewrites the file, the previous bytes are copied to
-`manifest.json.bak` in the operator home (one generation: the next prune
-replaces it; a prune that removes nothing writes none). If that copy cannot
+`manifest.json.bak` in the operator home (one generation: the next prune or
+dropping rewrite replaces it; a prune that removes nothing writes none). If that copy cannot
 be written the prune stops with exit `2` and the manifest is left as it was.
 To undo a prune, copy the backup over `manifest.json`. The rewrite also drops
 or resets values the normalized form does not keep (an invalid or non-string
@@ -133,7 +133,19 @@ model id, an unknown harness, an invalid `profile`, a non-boolean `tiers`,
 unknown keys under `defaults` or at the top level); each is named on stderr
 as one `warning:` line with its field path (for example
 `defaults.models.reviewer`) and never its value, in `--json` mode too, where
-stdout stays one object. The test-only variable
+stdout stays one object.
+`setup`, `apply` and `adopt` rewrite an existing manifest the same way
+(the target registration or the new defaults go through the same normalized
+write), and they follow the same rule: when the rewrite drops or resets
+anything, including a `targets` entry that could not be read (reported as one
+count line), each value gets one `warning:` line on stderr, the previous file
+is kept as `manifest.json.bak` (one generation, replaced by the next such
+rewrite) and a `backup:` line names it; a rewrite that drops nothing writes
+neither and leaves an older backup alone. If the backup cannot be written the
+command stops, the manifest stays as it was, and the exit is non-zero (`1`
+for `setup` and `apply`, where `apply` says the kit was installed but the
+target was not registered; `2` for `adopt`). `adopt --json` keeps stdout to
+one object. The test-only variable
 `OW_DOCTOR_TEST_LOCK_TIMEOUT_MS` is read only with `--prune` and accepts only
 a positive whole number of milliseconds without leading zeros; any other
 value is ignored with a stderr warning and the default lock timeout applies.

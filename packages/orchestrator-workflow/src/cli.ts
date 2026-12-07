@@ -41,7 +41,7 @@ import {
   readOperatorManifest,
   resolveOperatorHome,
   safeRealpath,
-  updateOperatorManifest,
+  updateManifestWithBackup,
   upsertOperatorTarget,
 } from "./operator-manifest.js";
 import type {
@@ -337,7 +337,7 @@ program
 program
   .command("setup")
   .description(
-    "Write or update this operator's default install options (harnesses, profile, models, tiers, routing), used as the baseline for future installs; touches no repository",
+    "Write or update this operator's default install options (harnesses, profile, models, tiers, routing), used as the baseline for future installs; touches no repository. When rewriting an existing operator manifest drops values (an unknown key, an invalid entry, an unreadable target entry), each is named in a warning line on stderr and the previous file is kept as manifest.json.bak in the operator home (one generation, replaced by the next such rewrite).",
   )
   .option("-y, --yes", "accept all defaults and skip prompts")
   .option(
@@ -489,27 +489,38 @@ program
       // targets survive in the damaged file. `mutate` returns `undefined`
       // in that case (no write), and the caller below reports it and exits
       // non-zero instead of ever printing a created/updated status.
-      const result = updateOperatorManifest(home, (current, state) => {
-        if (state.kind === "unreadable") {
-          return undefined;
-        }
-        if (!current) {
-          return createOperatorManifest(newDefaults);
-        }
-        if (defaultsEqual(current.defaults, newDefaults)) {
-          return undefined;
-        }
-        // `updatedAt` is no longer set here: `updateOperatorManifest`
-        // stamps it centrally on any write that refreshes an existing
-        // manifest (`current` is truthy in this branch), the same way it
-        // now does for `apply`'s and `adopt`'s own refreshes (fix-round,
-        // review finding L10).
-        const manifest: OperatorManifest = {
-          ...current,
-          defaults: newDefaults,
-        };
-        return manifest;
-      });
+      let result: ReturnType<typeof updateManifestWithBackup>;
+      try {
+        result = updateManifestWithBackup(home, (current, state) => {
+          if (state.kind === "unreadable") {
+            return undefined;
+          }
+          if (!current) {
+            return createOperatorManifest(newDefaults);
+          }
+          if (defaultsEqual(current.defaults, newDefaults)) {
+            return undefined;
+          }
+          // `updatedAt` is no longer set here: `updateOperatorManifest`
+          // stamps it centrally on any write that refreshes an existing
+          // manifest (`current` is truthy in this branch), the same way it
+          // now does for `apply`'s and `adopt`'s own refreshes (fix-round,
+          // review finding L10).
+          const manifest: OperatorManifest = {
+            ...current,
+            defaults: newDefaults,
+          };
+          return manifest;
+        });
+      } catch (error) {
+        if (!isOperatorManifestBackupError(error)) throw error;
+        process.stderr.write(
+          `Could not update the operator manifest at ${join(home, OPERATOR_MANIFEST_FILENAME)}: ${error.message}; nothing was changed.\n`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+      reportOperatorManifestRewrite(home, result.rewrite);
 
       if (result.state.kind === "unreadable") {
         process.stderr.write(
@@ -734,7 +745,7 @@ function buildApplyPrevious(
 program
   .command("apply")
   .description(
-    "Project this operator's install onto a target repository, sourced from the operator manifest's defaults and the target's previously recorded settings; registers the target in the operator manifest",
+    "Project this operator's install onto a target repository, sourced from the operator manifest's defaults and the target's previously recorded settings; registers the target in the operator manifest. When rewriting an existing operator manifest drops values (an unknown key, an invalid entry, an unreadable target entry), each is named in a warning line on stderr and the previous file is kept as manifest.json.bak in the operator home (one generation, replaced by the next such rewrite).",
   )
   .requiredOption(
     "--target <repo>",
@@ -1056,9 +1067,9 @@ program
       // messages printed after the lock is released.
       let resolvedTargetPath = "";
       let alreadyRegistered = false;
-      let result: ReturnType<typeof updateOperatorManifest>;
+      let result: ReturnType<typeof updateManifestWithBackup>;
       try {
-        result = updateOperatorManifest(home, (current, state) => {
+        result = updateManifestWithBackup(home, (current, state) => {
           if (state.kind !== "ok" || !current) {
             return undefined;
           }
@@ -1082,6 +1093,13 @@ program
           return upserted.manifest;
         });
       } catch (error) {
+        if (isOperatorManifestBackupError(error)) {
+          console.error(
+            `Could not update the operator manifest at ${join(home, "manifest.json")}: ${error.message}; the kit was installed into ${targetDir} but the target was not registered. Fix the backup path and re-run \`apply\` to register it.`,
+          );
+          process.exitCode = 1;
+          return;
+        }
         if (error instanceof OperatorManifestLockTimeoutError) {
           const manifestPath = join(home, "manifest.json");
           console.error(
@@ -1092,6 +1110,8 @@ program
         }
         throw error;
       }
+
+      reportOperatorManifestRewrite(home, result.rewrite);
 
       if (result.state.kind !== "ok") {
         const manifestPath = join(home, "manifest.json");
@@ -1408,7 +1428,7 @@ function repoManifestIsForeign(raw: unknown): boolean {
 program
   .command("adopt")
   .description(
-    "Register an already-installed repository into the operator manifest verbatim, touching nothing in the repository; bootstraps the operator manifest from the repository's own recorded settings when none exists yet, then prints this one target's doctor report",
+    "Register an already-installed repository into the operator manifest verbatim, touching nothing in the repository; bootstraps the operator manifest from the repository's own recorded settings when none exists yet, then prints this one target's doctor report. When rewriting an existing operator manifest drops values (an unknown key, an invalid entry, an unreadable target entry), each is named in a warning line on stderr and the previous file is kept as manifest.json.bak in the operator home (one generation, replaced by the next such rewrite).",
   )
   .argument("[dir]", "target repository directory", ".")
   .option(
@@ -1562,9 +1582,9 @@ program
     let resolvedTargetPath = "";
     let alreadyRegistered = false;
     let bootstrapped = false;
-    let result: ReturnType<typeof updateOperatorManifest>;
+    let result: ReturnType<typeof updateManifestWithBackup>;
     try {
-      result = updateOperatorManifest(home, (current, state) => {
+      result = updateManifestWithBackup(home, (current, state) => {
         if (state.kind === "unreadable") {
           return undefined;
         }
@@ -1600,6 +1620,8 @@ program
       );
       return;
     }
+
+    reportOperatorManifestRewrite(home, result.rewrite);
 
     const writtenManifest = result.manifest;
     if (result.state.kind === "unreadable" || !writtenManifest) {
@@ -1917,4 +1939,28 @@ function codexFallbackInputs(opts: {
         }
       : {}),
   };
+}
+
+/**
+ * Prints what a rewrite of the operator manifest dropped, and where the
+ * previous file was kept, on stderr in every output mode (so `--json` stdout
+ * stays one object). Prints nothing when the rewrite dropped nothing.
+ */
+function reportOperatorManifestRewrite(
+  home: string,
+  rewrite: ReturnType<typeof updateManifestWithBackup>["rewrite"],
+): void {
+  if (rewrite === undefined) return;
+  for (const line of rewrite.warnings) {
+    console.error(`warning: ${line}`);
+  }
+  console.error(
+    `backup: the previous operator manifest was saved to ${rewrite.backupPath}; copy it over ${join(home, OPERATOR_MANIFEST_FILENAME)} to undo the rewrite`,
+  );
+}
+
+/** `true` for the error `updateManifestWithBackup` throws when the backup
+ * that must precede a dropping rewrite could not be written. */
+function isOperatorManifestBackupError(error: unknown): error is Error {
+  return error instanceof Error && error.name === "OperatorManifestBackupError";
 }
