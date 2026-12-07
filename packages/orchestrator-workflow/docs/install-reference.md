@@ -80,7 +80,9 @@ These warnings never change the status or the exit code.
 through that same `runInit` path and is subject to the same
 conflict/`--force`/ownership rules; on the repository side it changes
 nothing either, but it refreshes this target's entry in the operator
-manifest on every run. The rules:
+manifest on every run that the [kit-version
+pin](operator-install.md) does not skip (a target pinned to a different
+version is skipped before its entry is touched). The rules:
 
 - `AGENTS.md` and `CLAUDE.md` belong to you. The installer only appends its
   fenced section or the import line, and on re-run replaces only the content

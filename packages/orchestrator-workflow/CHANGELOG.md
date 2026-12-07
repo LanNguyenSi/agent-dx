@@ -21,6 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-numeric, `0`, negative, `Infinity`, fractional, padded) is ignored with
   a stderr warning that names the variable, and the default lock timeout
   applies instead of an infinite or immediate one.
+- Shipped docs and run templates now point at what the code does and where
+  the rules live. The README and `docs/install-reference.md` say `apply`
+  refreshes a target's registry entry only on a run the kit-version pin does
+  not skip, matching `docs/operator-install.md`; `docs/operator-install.md`
+  adds that the operator-manifest lock does not serialize `init`, `apply`, or
+  `uninstall` against one target repository, which must not run concurrently;
+  the knowledge-bundle index (`docs/okf/index.md`) now names the
+  `validate-briefing` reference and every package reference doc; and the run
+  templates (`assets/templates/03-decisions.md`,
+  `assets/templates/05-review-findings.md`) point the review-round escalation
+  budget and the reviewer output contract's reproduction/recurrence fields at
+  the skill's `references/review-and-recovery.md` and
+  `references/evidence-and-probes.md` instead of SKILL.md.
 
 ## [0.56.1] - 2026-12-06
 

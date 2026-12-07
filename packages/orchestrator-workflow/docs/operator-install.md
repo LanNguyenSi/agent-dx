@@ -208,7 +208,9 @@ as an ordinary target, nothing special.
 All writes to the operator manifest, by `setup`, `apply`, `doctor --prune`,
 and `adopt` alike, go through one advisory lock in the operator home, so
 concurrent orchestrator-workflow commands on the same machine cannot
-corrupt each other's state.
+corrupt each other's state. That lock covers only the operator manifest:
+`init`, `apply`, and `uninstall` against the same target repository are not
+serialized against each other and must not be run at the same time.
 
 `apply` shares the file-ownership rules `init` uses; see the [package
 README](../README.md)'s "Ownership and re-runs" section.
