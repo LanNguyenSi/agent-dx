@@ -3,6 +3,7 @@ type: reference
 title: Fixture doc for okf-citations-resolve PHP and Drupal targets, the PHPUnit test-block grammar and the twig and phpx notices
 sources:
   - web/modules/custom/mymodule/src/Example.php
+  - web/modules/custom/mymodule/src/foo.test.php
   - web/modules/custom/mymodule/mymodule.module
   - web/modules/custom/mymodule/mymodule.install
   - web/modules/custom/mymodule/mymodule.inc
@@ -46,3 +47,13 @@ PHPUnit test files get PHP's own head and closing grammar, held to the whole-blo
 A non-test `.php` target is never held to that grammar, so a short-form range starting on an ordinary method head is clean: `web/modules/custom/mymodule/src/Example.php:13-16`, and :13-16.
 
 Under `--require-anchors` a full range running from one test method into the next straddles a block: `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-21`, while the whole-method `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-19` and the class-level range `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:8-26` (every method head inside it is nested deeper than its start line) do not.
+
+Each Drupal module-file extension is a closing-brace target too, so a citation of one starting on its lone closing `}` line is flagged, exactly like the `.php` one above: `web/modules/custom/mymodule/mymodule.module:9`, `web/modules/custom/mymodule/mymodule.install:9`, `web/modules/custom/mymodule/mymodule.inc:9`, `web/themes/custom/mytheme/mytheme.theme:9`, `web/themes/custom/mytheme/mytheme.profile:9`.
+
+Every modifier form of a test-method head, and the bare form with no modifier at all, is a head, so a short-form range over each whole method is clean: `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:32-34`, and :32-34, and :36-38, and :40-42, and :44-46.
+
+A method whose closing line carries a trailing comment (`} // end`) does not close on a line that is exactly `}`, so a short-form range ending on it is a drift notice: `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:48-50`, and :48-50.
+
+A lower-case `.test.php` file is not the PHPUnit `*Test.php` convention, so it never gets the test grammar and a short-form range starting on its ordinary method line stays clean: `web/modules/custom/mymodule/src/foo.test.php:9-11`, and :9-11.
+
+A PHPUnit test method named after its own description and marked by a `#[Test]` attribute (or an `@test` docblock) is not recognised as a head by this grammar, a documented limit: a short-form range over one is reported as drift, so `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:52-54`, and :52-54.

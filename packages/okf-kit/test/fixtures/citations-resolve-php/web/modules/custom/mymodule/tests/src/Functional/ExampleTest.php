@@ -29,4 +29,28 @@ class ExampleTest {
     return [];
   }
 
+  public static function testA(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  final public function testB(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  protected function testC(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  function testD(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  public function testCommentedClose(): void {
+    $this->assertSame('hello', 'hello');
+  } // end
+
+  #[Test] public function itWorks(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
 }

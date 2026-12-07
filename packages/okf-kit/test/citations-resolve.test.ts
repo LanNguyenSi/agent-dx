@@ -3243,9 +3243,13 @@ describe("citations-resolve: log.md continuation per-entry scoping", () => {
  * tree: `web/modules/custom/mymodule/src/Example.php` (a class and a method,
  * one lone `}` line, 18 lines long), the same module's `.module`/`.install`/
  * `.inc` files and `web/themes/custom/mytheme/`'s `.theme`/`.profile` files
- * (each 9 lines, needle comment on line 7), `tests/src/Functional/
- * ExampleTest.php` (setUp, two test methods one of which has a nested `if`,
- * a static data provider) and `docs/okf/sample.md` naming them, the
+ * (each 9 lines, needle comment on line 7, lone closing `}` on line 9),
+ * `tests/src/Functional/ExampleTest.php` (setUp, two test methods one of
+ * which has a nested `if`, a static data provider, four more test-method
+ * heads covering every modifier form plus the modifier-less one, a method
+ * closing on `} // end`, and a `#[Test]`-annotated method that is NOT a head
+ * -- the documented limit), `src/foo.test.php` (the lower-case name that is
+ * not the `*Test.php` convention) and `docs/okf/sample.md` naming them, the
  * out-of-scope look-alikes and the drifted citations.
  */
 describe("citations-resolve PHP and Drupal-extension targets", () => {
@@ -3385,6 +3389,36 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     }
   });
 
+  // AC1 (closing-brace start lines, the five Drupal extensions): each of the
+  // five is in CLOSING_ONLY_EXTS, so a citation of one starting on its lone
+  // closing `}` line (line 9 in every one of them) is the same drift
+  // signature a `.php` or `.go` target gives. One finding per file, no more:
+  // an extension dropped from CLOSING_ONLY_EXTS loses its finding, and the
+  // citation stays otherwise clean (a recognised extension, real lines), so
+  // this test is what pins each of the five entries individually.
+  it("a citation of each of the five Drupal extensions starting on its lone closing `}` line is flagged closing-brace-start-line", () => {
+    const findings = citationsResolveRule.run(loadPhp());
+    for (const target of [
+      `${MOD}/mymodule.module`,
+      `${MOD}/mymodule.install`,
+      `${MOD}/mymodule.inc`,
+      `${THEME}/mytheme.theme`,
+      `${THEME}/mytheme.profile`,
+    ]) {
+      const all = phpFindingsFor(findings, `${target}:9`);
+      expect(all, `expected exactly one finding for ${target}:9`).toHaveLength(
+        1,
+      );
+      expect(all[0]?.message, `${target}:9 message`).toContain(
+        "[closing-brace-start-line]",
+      );
+      expect(all[0]?.message, `${target}:9 message`).toContain(
+        'start line is only a closing brace/bracket ("}")',
+      );
+      expect(all[0]?.severity).toBe("warning");
+    }
+  });
+
   // AC2: `.twig` is out of scope and `.phpx` is not `.php`; each fires
   // exactly one notice naming its own extension, in both the
   // directory-qualified and the directory-less range form.
@@ -3498,6 +3532,91 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     }
   });
 
+  // AC2: the head grammar's optional-modifier group is the full set, not just
+  // `public`: `static`, `final` and `protected` heads and a head with NO
+  // modifier at all are heads too, so a short-form range over each of those
+  // whole methods (`public static function testA(`, `final public function
+  // testB(`, `protected function testC(`, bare `function testD(`) is clean.
+  // Narrowing the group to `(?:public)` turns the `static`, `final` and
+  // `protected` heads into `test-range-start-not-head` warnings and fails
+  // this test; making the group mandatory (`*` to `+`) fails it on the
+  // modifier-less head; dropping it outright is caught by the
+  // `public function testGreeting(` case above -- so every shape of the
+  // group, and the no-modifier shape, is pinned.
+  it("a static, final, protected or modifier-less test-method head is a head too, so each whole-method short-form range over them is clean", () => {
+    const findings = citationsResolveRule.run(loadPhp());
+    for (const citation of [
+      `${TEST_FILE}:32-34 (short-form)`,
+      `${TEST_FILE}:36-38 (short-form)`,
+      `${TEST_FILE}:40-42 (short-form)`,
+      `${TEST_FILE}:44-46 (short-form)`,
+    ]) {
+      expect(
+        phpFindingsFor(findings, citation),
+        `expected no ${citation}`,
+      ).toHaveLength(0);
+    }
+  });
+
+  // AC4: the closing line must be exactly `}` once trimmed, not merely start
+  // with one: a method whose brace line carries a trailing comment
+  // (`} // end`) is not a closing line, so a range ending there is the same
+  // drift notice a mid-method end is. Loosening PHP_TEST_CLOSING_LINE_RE from
+  // `/^\}$/` to `/^\}/` accepts it and fails this test.
+  it("a *Test.php short-form range ending on a commented closing line (`} // end`) is flagged test-range-end-not-closing", () => {
+    const findings = citationsResolveRule.run(loadPhp());
+    const f = findingFor(findings, `${TEST_FILE}:48-50 (short-form)`);
+    expect(f).toBeDefined();
+    expect(f?.message).toContain("[test-range-end-not-closing]");
+    expect(f?.message).toContain('closing "}" line');
+    expect(f?.message).toContain('"} // end"');
+    expect(f?.severity).toBe("notice");
+  });
+
+  // AC3: PHP_TEST_FILE_RE is matched case-sensitively, because the PHPUnit
+  // convention is a capital `Test` on a class name: `foo.test.php` is that
+  // convention's own negative control, an ordinary PHP target that is never
+  // held to the test grammar -- so a short-form range starting on its one
+  // ordinary method line is clean, exactly as in Example.php above. Giving
+  // PHP_TEST_FILE_RE the `i` flag makes this file a test file and turns that
+  // range into a `test-range-start-not-head` warning, failing this test.
+  it("a lower-case .test.php file is not a *Test.php file, so the PHP test grammar never applies to it", () => {
+    const findings = citationsResolveRule.run(loadPhp());
+    for (const citation of [
+      `${MOD}/src/foo.test.php:9-11`,
+      `${MOD}/src/foo.test.php:9-11 (short-form)`,
+    ]) {
+      expect(
+        phpFindingsFor(findings, citation),
+        `expected no ${citation}`,
+      ).toHaveLength(0);
+    }
+    expect(
+      findings.filter(
+        (f) =>
+          f.message.includes("foo.test.php") &&
+          f.message.includes("[test-range-"),
+      ),
+      `expected no test-range-* finding for ${MOD}/src/foo.test.php`,
+    ).toHaveLength(0);
+  });
+
+  // AC5 (documented limit, see docs/citations.md's `test-range-start-not-head`
+  // row and the CHANGELOG): PHPUnit treats a method marked by a `#[Test]`
+  // attribute or an `@test` docblock as a test method whatever it is named,
+  // and this grammar does NOT recognise those heads -- a short-form range over
+  // one reads as drift. Pinned here so recognising them later is a deliberate
+  // change that has to move this test, not an unnoticed behaviour change.
+  it("a method marked with the #[Test] attribute is not a recognised head: documented limit, a short-form range over it is test-range-start-not-head", () => {
+    const findings = citationsResolveRule.run(loadPhp());
+    const f = findingFor(findings, `${TEST_FILE}:52-54 (short-form)`);
+    expect(f).toBeDefined();
+    expect(f?.message).toContain("[test-range-start-not-head]");
+    expect(f?.message).toContain('"function testXxx("');
+    expect(f?.message).toContain("#[Test]");
+    expect(f?.severity).toBe("warning");
+  });
+
   it("a non-test .php target is never held to the test grammar: its short-form range on an ordinary method head is clean", () => {
     const findings = citationsResolveRule.run(loadPhp());
     expect(
@@ -3529,8 +3648,8 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
 
   it("the fixture doc produces exactly the expected findings, no extras", () => {
     const findings = citationsResolveRule.run(loadPhp());
-    expect(findings).toHaveLength(21);
-    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(12);
-    expect(findings.filter((f) => f.severity === "notice")).toHaveLength(9);
+    expect(findings).toHaveLength(28);
+    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(18);
+    expect(findings.filter((f) => f.severity === "notice")).toHaveLength(10);
   });
 });
