@@ -22,13 +22,13 @@ Requires Node.js 20 or newer (`engines.node` in `package.json`). Not yet publish
 ```bash
 git clone https://github.com/LanNguyenSi/agent-dx
 cd agent-dx
-cd packages/slop-detector && npm install && npm run build && cd ../..
+cd packages/slop-detector && npm ci --no-audit --no-fund && npm run build && cd ../..
 
 # alias the local CLI for this shell; the examples below use the bare `slop-detector` command
 alias slop-detector="node $PWD/packages/slop-detector/dist/cli.js"
 ```
 
-Without the alias, invoke the built CLI directly: `node packages/slop-detector/dist/cli.js check README.md`.
+Without the alias, invoke the built CLI directly: `node packages/slop-detector/dist/cli.js check README.md`. The alias covers an interactive shell only, so anything that runs the command through `xargs` or a hook has to name the built CLI by path (see the pre-commit example below).
 
 ## Usage
 
@@ -38,8 +38,10 @@ slop-detector check packages/
 
 # pre-commit: scan each staged file under its own path; -z and -0 keep
 # names with spaces intact, --diff-filter=ACMR drops deleted files, and
-# xargs -r does nothing when nothing is staged
-git diff --cached --name-only -z --diff-filter=ACMR | xargs -0 -r slop-detector check
+# xargs -r does nothing when nothing is staged. `xargs` execs the command
+# itself, so the alias above is invisible to it and the bare
+# `slop-detector` name is not on PATH here: run the built CLI by path.
+git diff --cached --name-only -z --diff-filter=ACMR | xargs -0 -r node packages/slop-detector/dist/cli.js check
 
 # stdin is exactly one document, for example the last commit message or a
 # PR body file; --stdin-path gives that document a name for path-scoped rules
@@ -64,6 +66,8 @@ A composite action builds this package from the checkout at the action's ref and
     config: slop.config.yml
     severity-threshold: block
 ```
+
+Set `timeout-minutes` on the job that runs this action. The action installs and builds the package inside your job, and a composite step cannot carry a `timeout-minutes` of its own, so the job's value is the only bound those steps get; the reusable workflow does exactly that, `timeout-minutes: 5` on its job.
 
 `v1` points at the slop-detector 0.10.0 release commit and moves when a later release is cut, so a `v1` pin can change under you; pin the release commit whose CHANGELOG section contains the fixes you need. 0.10.0 also changes behaviour: a run whose configured regexes or globs exceed the time bound fails with exit 2 (see [CHANGELOG.md](CHANGELOG.md)). The action does not install from the npm registry because the bare `slop-detector` name there belongs to an unrelated package. To run the `workflow-slop` pack in another repository as a separate, minimally permissioned job, call the reusable workflow instead; see [Use from another repo](docs/workflow-slop.md#use-from-another-repo).
 
