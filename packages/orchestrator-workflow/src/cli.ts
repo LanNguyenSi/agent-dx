@@ -1124,7 +1124,7 @@ program
   )
   .option(
     "--prune",
-    "remove missing and no-manifest targets from the operator registry before reporting (this includes targets on a removable or network mount that is not mounted right now; restore one with `adopt <dir>`); rewrites the whole manifest file in its normalized form (a hand-edited or legacy entry that readOperatorManifest could not parse is dropped from the file, not just left alone); before a rewrite the previous file is copied to manifest.json.bak in the operator home (one generation, replaced by the next prune) and every dropped or reset value is named in a warning line on stderr",
+    "remove missing and no-manifest targets from the operator registry before reporting (this includes targets on a removable or network mount that is not mounted right now; restore one with `adopt <dir>`); rewrites the whole manifest file in its normalized form (a hand-edited or legacy entry that readOperatorManifest could not parse is dropped from the file, not just left alone); before a rewrite the previous file is copied to manifest.json.bak in the operator home (one generation, replaced by the next prune) and every dropped or reset defaults value and unknown key is named in a warning line on stderr (a dropped target entry is only counted in the note)",
   )
   .action(async (opts: { json?: boolean; prune?: boolean }) => {
     const home = resolveOperatorHome();

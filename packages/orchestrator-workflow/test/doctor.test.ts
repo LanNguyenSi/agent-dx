@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PACKAGE_VERSION } from "../src/assets.js";
 import { resolveDoctorLockOptions, runDoctor } from "../src/doctor.js";
 import { readInstalledManifest, runInit } from "../src/init.js";
-import { DEFAULT_MODELS } from "../src/models.js";
+import { DEFAULT_MODELS, DEFAULT_PROFILE } from "../src/models.js";
 import type { Profile } from "../src/models.js";
 import {
   OPERATOR_HOME_ENV,
@@ -2212,35 +2212,61 @@ describe("--prune: warnings for values the rewrite drops", () => {
       "invalid model id",
       { models: { reviewer: `${RAW} bad id` } },
       {},
-      "defaults.models.reviewer",
+      "warning: defaults.models.reviewer: not a valid model id, dropped",
     ],
     [
       "non-string model",
       { models: { reviewer: 42 } },
       {},
-      "defaults.models.reviewer",
+      "warning: defaults.models.reviewer: not a string, dropped",
+    ],
+    [
+      "unknown role",
+      { models: { notARole: "opus" } },
+      {},
+      "warning: defaults.models.notARole: unknown role, dropped",
     ],
     [
       "unknown harness",
       { harnesses: ["claude", RAW] },
       {},
-      "defaults.harnesses[1]",
+      "warning: defaults.harnesses[1]: unknown harness, dropped",
     ],
-    ["invalid profile", { profile: RAW }, {}, "defaults.profile"],
-    ["non-boolean tiers", { tiers: RAW }, {}, "defaults.tiers"],
-    ["unknown defaults key", { extraKey: RAW }, {}, "defaults.extraKey"],
-    ["unknown top-level key", {}, { extraTop: RAW }, "extraTop"],
+    [
+      "invalid profile",
+      { profile: RAW },
+      {},
+      `warning: defaults.profile: not a valid profile, replaced by "${DEFAULT_PROFILE}"`,
+    ],
+    [
+      "non-boolean tiers",
+      { tiers: RAW },
+      {},
+      "warning: defaults.tiers: not a boolean, replaced by false",
+    ],
+    [
+      "unknown defaults key",
+      { extraKey: RAW },
+      {},
+      "warning: defaults.extraKey: unknown key, dropped",
+    ],
+    [
+      "unknown top-level key",
+      {},
+      { extraTop: RAW },
+      "warning: extraTop: unknown top-level key, dropped",
+    ],
   ];
 
-  for (const [name, defaultsPatch, topPatch, fieldPath] of cases) {
-    it(`${name}: exactly one stderr warning naming ${fieldPath}, never the raw value`, () => {
+  for (const [name, defaultsPatch, topPatch, expected] of cases) {
+    it(`${name}: exactly one stderr warning, ${expected}, never the raw value`, () => {
       seedPrunable();
       patchRawManifest(defaultsPatch, topPatch);
       const result = runCli("--prune");
       expect(result.status).toBe(0);
       const lines = warningLines(result.stderr);
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(fieldPath);
+      expect(lines[0]).toBe(expected);
       expect(result.stderr).not.toContain(RAW);
       expect(result.stdout).not.toContain(RAW);
     });
@@ -2333,6 +2359,78 @@ describe("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS", () => {
       expect(result.status).toBe(2);
       expect(JSON.parse(result.stdout).error).toBe("operator-manifest-locked");
       expect(warningLines(result.stderr)).toEqual([]);
+    } finally {
+      rmSync(lockPath, { recursive: true, force: true });
+    }
+  });
+
+  /** Spawns the CLI asynchronously with the operator lock held by a foreign
+   * owner, releases the lock from the test once the CLI is known to be past
+   * its environment handling (its warning line, or a fixed delay when none is
+   * expected), and returns the outcome. A run that honours the production
+   * default waits for the release and succeeds; one that took a shortened
+   * timeout gives up with exit 2 before it. */
+  async function runPruneWithHeldLock(
+    value: string | undefined,
+  ): Promise<{ status: number | null; stdout: string; stderr: string }> {
+    const lockPath = join(home, ".manifest.lock");
+    mkdirSync(lockPath);
+    writeFileSync(join(lockPath, "owner"), "other-process", "utf8");
+    const extraEnv: Record<string, string> =
+      value === undefined ? {} : { OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: value };
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "doctor", "--prune", "--json"],
+      {
+        cwd: PACKAGE_DIR,
+        env: { ...process.env, [OPERATOR_HOME_ENV]: home, ...extraEnv },
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      setTimeout(() => {
+        rmSync(lockPath, { recursive: true, force: true });
+      }, 1000);
+    };
+    child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+      if (stderr.includes("warning:")) release();
+    });
+    if (value === undefined) setTimeout(release, 4000);
+    const status = await new Promise<number | null>((resolve) => {
+      child.on("close", resolve);
+    });
+    rmSync(lockPath, { recursive: true, force: true });
+    return { status, stdout, stderr };
+  }
+
+  for (const value of [undefined, "0", "abc", "-5", "Infinity", "1.5"]) {
+    it(`${value === undefined ? "unset" : JSON.stringify(value)}: the CLI waits out a held lock with the default timeout and prunes`, async () => {
+      const missing = seedPrunable();
+      const result = await runPruneWithHeldLock(value);
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout).pruned).toEqual([missing]);
+    }, 60_000);
+  }
+
+  it('"200": the CLI gives up on the same held lock with operator-manifest-locked', async () => {
+    seedPrunable();
+    const lockPath = join(home, ".manifest.lock");
+    mkdirSync(lockPath);
+    writeFileSync(join(lockPath, "owner"), "other-process", "utf8");
+    try {
+      const result = runCliWithEnv(
+        { OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: "200" },
+        "--prune",
+        "--json",
+      );
+      expect(result.status).toBe(2);
+      expect(JSON.parse(result.stdout).error).toBe("operator-manifest-locked");
     } finally {
       rmSync(lockPath, { recursive: true, force: true });
     }

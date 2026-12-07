@@ -317,11 +317,11 @@ doctor.ts:888#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<Target
 The prune's own re-read, recompute, and write run inside
 `updateOperatorManifest`'s single locked section, the same as every other
 registry write.
-Inside that locked section, before the rewrite, `--prune` copies the current
-file to `manifest.json.bak` (one generation, atomic temp-and-rename; a failed
-copy aborts the prune with exit 2 and leaves the manifest unchanged), and it
-reports every dropped or reset value as a `warning:` stderr line naming the
-field path, never the value (`--json` stdout unchanged).
+Inside that locked section `--prune` copies the current file to `manifest.json.bak`
+first (one generation; a failed copy aborts with exit 2, manifest unchanged;
+doctor.ts:1027#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
+values and unknown keys get one `warning:` stderr line naming the field path, never the value
+(operator-manifest.ts:804#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
 
 ## `adopt`: register an already-installed target verbatim
 
