@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   budget and the reviewer output contract's reproduction/recurrence fields at
   the skill's `references/review-and-recovery.md` and
   `references/evidence-and-probes.md` instead of SKILL.md.
+- `setup`, `apply` and `adopt` no longer rewrite an existing operator manifest
+  in normalized form silently: when the rewrite drops or resets a value (an
+  unknown key, an invalid entry, a `targets` entry that could not be read) they
+  print one stderr `warning:` line per field path (never the value; one count
+  line for unreadable `targets` entries) and keep the previous file as
+  `manifest.json.bak` (one generation, written inside the lock before the
+  rewrite). A backup that cannot be written stops the command with the
+  manifest unchanged. A rewrite that drops nothing writes no backup and prints
+  no warning; `adopt --json` stdout is unchanged.
 
 ## [0.56.1] - 2026-12-06
 

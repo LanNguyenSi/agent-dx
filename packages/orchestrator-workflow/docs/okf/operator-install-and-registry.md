@@ -3,7 +3,7 @@ type: module
 title: Operator install and target registry
 description: The operator-level home, manifest schema, locked write API, target registry, and the setup/apply/doctor/adopt commands built on top of it.
 tags: [operator, manifest, registry, lock, doctor, adopt, pin, cli]
-timestamp: 2026-12-07T08:32:56Z
+timestamp: 2026-12-07T12:06:33Z
 sources:
   - packages/orchestrator-workflow/src/operator-manifest.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -160,23 +160,23 @@ below).
 ## `setup`: operator-level defaults
 
 `setup` writes or refreshes only `<home>/manifest.json`'s `defaults`; it
-touches no repository (cli.ts:338-340#"touches no repository",
-cli.ts:492#"const result = updateOperatorManifest(home, (current, state) => {",
+touches no repository (cli.ts:339-341#"touches no repository",
+cli.ts:495-502#"defaultsEqual(current.defaults, newDefaults)",
 the action's only write call, targeting the operator manifest rather than
 any repository). A plain re-run that resolves to the same
 `harnesses`/`profile`/`tiers`/`models`/`routing`
 values as already stored is a no-op write, decided by an
 order/completeness-insensitive comparison, `defaultsEqual`
-(cli.ts:151-164#"return normalize(a) === normalize(b);"); the newly-resolved
+(cli.ts:152-165#"return normalize(a) === normalize(b);"); the newly-resolved
 values are otherwise assembled into `defaults` verbatim
-(cli.ts:466#"const newDefaults: OperatorManifestDefaults = {") and passed
+(cli.ts:467#"const newDefaults: OperatorManifestDefaults = {") and passed
 through `updateOperatorManifest`.
 
 ## `apply`: project the operator's install onto one target
 
 `apply --target <repo>` installs the kit into `<repo>` and registers it
-(cli.ts:735-737#"registers the target in the operator manifest",
-cli.ts:1074#"const upserted = upsertOperatorTarget("). Its
+(cli.ts:747-749#"registers the target in the operator manifest",
+cli.ts:1086#"const upserted = upsertOperatorTarget("). Its
 harnesses/profile/tiers/models/routing precedence is layered:
 
 1. An explicit CLI flag always wins, the same override-vs-persist rule
@@ -186,13 +186,13 @@ harnesses/profile/tiers/models/routing precedence is layered:
    (cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;").
 2. Absent an explicit `--harness`, harnesses fall back to the target's own
    recorded harnesses, else the operator defaults, else detection, else `claude`
-   (cli.ts:745-747#"else the operator defaults, else detected",
-   cli.ts:658-670#"return detected.length > 0 ? detected :").
+   (cli.ts:757-759#"else the operator defaults, else detected",
+   cli.ts:670-682#"return detected.length > 0 ? detected :").
 3. Absent an explicit flag, `profile`/`tiers`/`models`/`routing` fall back to the
    target's own recorded manifest, UNLESS `--sync` is passed, in which case
    the operator defaults override the target's recording instead
-   (cli.ts:776-778#"override the target's own recorded values",
-   cli.ts:690-708#": (repoManifest?.tiers ?? operatorDefaults.tiers);").
+   (cli.ts:788-790#"override the target's own recorded values",
+   cli.ts:702-720#": (repoManifest?.tiers ?? operatorDefaults.tiers);").
    `--sync` only affects profile/tiers/models/routing; harnesses are never widened by
    the operator defaults once the target has its own recorded set.
 4. An explicit `--routing <json-file>` is parsed before target writes and is
@@ -211,17 +211,17 @@ producing a false mismatch.
 
 A repo manifest can carry a kit-version pin. A plain `apply` is skipped with
 no changes when the repo's recorded pin differs from the running operator
-install's version (cli.ts:917-923#"Repository is pinned at"), unless the
+install's version (cli.ts:929-935#"Repository is pinned at"), unless the
 operator explicitly overrides the gate: `--force-pin` advances an *existing*
 pin to the current kit version, with no effect on a target that has no pin
-recorded at all (cli.ts:780-782#"has no effect on a target with no pin recorded",
-cli.ts:1007-1012#"? PACKAGE_VERSION"); `--pin <version>` sets or replaces the
+recorded at all (cli.ts:792-794#"has no effect on a target with no pin recorded",
+cli.ts:1019-1024#"? PACKAGE_VERSION"); `--pin <version>` sets or replaces the
 pin regardless of any existing one
-(cli.ts:784-786#"regardless of any existing pin"); `--unpin` clears it
-(cli.ts:788-790#"clear the target's recorded kit-version pin",
-cli.ts:1007-1008#"? null"). `--pin` and `--unpin` are mutually exclusive at the
+(cli.ts:796-798#"regardless of any existing pin"); `--unpin` clears it
+(cli.ts:800-802#"clear the target's recorded kit-version pin",
+cli.ts:1019-1020#"? null"). `--pin` and `--unpin` are mutually exclusive at the
 CLI layer, a usage error rather than an implicit precedence rule
-(cli.ts:832#"if (opts.pin !== undefined && opts.unpin) {"). `runInit` itself
+(cli.ts:844#"if (opts.pin !== undefined && opts.unpin) {"). `runInit` itself
 resolves the final stored pin the same way for both `init` and `apply`: a
 `string` sets it, `null` clears it, `undefined` (the default, no flag passed)
 carries the previous manifest's pin forward unchanged
@@ -230,27 +230,27 @@ carries the previous manifest's pin forward unchanged
 Registration happens even when local edits left some files `conflicted` (the
 apply itself still ran). The pin gate returns before the install is ever
 attempted: it sits above `runInit`'s own call site
-(cli.ts:917-923#"Repository is pinned at", cli.ts:1015#"const report = runInit({"),
+(cli.ts:929-935#"Repository is pinned at", cli.ts:1027#"const report = runInit({"),
 so nothing runs when it fires. The same is true of every other early return:
-`--pin` and `--unpin` together (cli.ts:832-833#"cannot be used together") or
+`--pin` and `--unpin` together (cli.ts:844-845#"cannot be used together") or
 a malformed `--pin` value
-(cli.ts:838-842#"must be non-empty with no internal whitespace") are usage
+(cli.ts:850-854#"must be non-empty with no internal whitespace") are usage
 errors at exit code 2; an unreadable
-(cli.ts:860#"back it up and repair it, or remove it and run") or absent
-(cli.ts:867#"No operator setup found") operator manifest, and a target
-that is not a directory (cli.ts:89-92#"Target is not a directory"), are
+(cli.ts:872#"back it up and repair it, or remove it and run") or absent
+(cli.ts:879#"No operator setup found") operator manifest, and a target
+that is not a directory (cli.ts:90-93#"Target is not a directory"), are
 precondition failures at exit code 1; none of these install anything either.
 
 Once the install has actually run, registration can still fail without a
 second install attempt. If the operator-manifest lock cannot be acquired,
 the kit is installed in the target but not registered, and the operator is
 told to re-run `apply` to register it
-(cli.ts:1084-1088#"the kit was installed but the target was not registered").
+(cli.ts:1104-1108#"the kit was installed but the target was not registered").
 The same outcome follows if the operator manifest turns unreadable or absent
 between this command's own top-of-run read and this later locked write:
 `applyRegistrationFailureMessage` reports it and the command exits 1 with
 the kit already installed but the target unregistered
-(cli.ts:1099#"applyRegistrationFailureMessage(").
+(cli.ts:1120#"applyRegistrationFailureMessage(").
 
 ## `doctor`: report every registered target's status
 
@@ -258,7 +258,7 @@ the kit already installed but the target unregistered
 each target's status against the operator's defaults; the citation below is
 the plain path, and under `--prune` the same per-target walk runs inside
 the locked read-modify-write described further down
-(cli.ts:1118-1119#"Report each operator-registered target's status",
+(cli.ts:1139-1140#"Report each operator-registered target's status",
 doctor.ts:1082-1084#"state.manifest,").
 The vocabulary is a seven-member union, `TargetStatus`
 (doctor.ts:50#"export type TargetStatus ="): `clean`, `divergent`,
@@ -277,7 +277,7 @@ subset of `TargetReport`'s fields is part of the `--json` contract,
 doctor.ts:169-181#"reason: report.reason,"); the fields outside that
 contract exist only for the human-output printer in `cli.ts`, to render
 detail lines without recomputing values `inspectTarget` already worked out
-(doctor.ts:67-72#"render detail lines without recomputing values"). The contract's optional `knowledgeWarnings` key carries the knowledge-bundle warnings (a configured `path` or `repoRoot` that is not a directory, a malformed manifest `knowledge` entry ignored on read, a non-empty list omitting an existing `docs/okf/`) and is omitted when there is none (doctor.ts:175#"? { knowledgeWarnings: report.knowledgeWarnings }"); the human output prints each one as a `knowledge:` detail line under any status (cli.ts:1325#"knowledge: ${warning}"), and they never change the status or the exit code. The contract's optional `codexWarnings` key (doctor.ts:178#"? { codexWarnings: report.codexWarnings }") likewise carries at most one Codex instruction-budget warning per codex-selecting target, decided without fall-through by the highest config layer that sets `project_doc_max_bytes` (the project config, the user config, or the 32768 default). Each layer's file is parsed whole with `@iarna/toml` (doctor.ts:450#"function readCodexProjectDocMaxBytes"), never line-scanned, and that parser implements TOML 0.5 while Codex reads TOML 1.1, so doctor never claims Codex rejects a file the parser refuses: such a file is reported as a layer whose budget is unknown, with the parser's first message line quoted back (doctor.ts:469#"function parseTomlFirstLine"), Codex noted as possibly loading it, and the AGENTS.md size and the default budget given for context. Only the top-level key counts, a key inside a `[table]` header is a different key. A parsed value is used only when it is an integer from 0 up to 9223372036854775807 (doctor.ts:490#"function decideCodexBudgetValue"): the deciding budget below the file's size (`AGENTS.override.md` when it is a regular file, else `AGENTS.md`) warns that Codex silently truncates it to the budget; the deciding value `0` warns that Codex loads no project instruction file at all; a value Codex cannot use (a string, a boolean, an array, a table, a negative or fractional number) warns that Codex refuses to load the file, naming the reason; and an unknown layer (an unreadable file, or a `BigInt` the parser returns for any integer literal outside the safe JS range, narrowed to 64 bits with the high bits dropped, doctor.ts:499#"outside the range doctor can read exactly") warns that the budget is unknown -- every one of these with no size comparison, and the check assumes Codex trusts the project. Two known mismatches are not detected: an integer-valued float like `65536.0` is indistinguishable from that integer in JavaScript and reads as the budget although Codex rejects it (a test pins it), and a file the TOML 0.5 parser accepts but Codex rejects whole (stricter TOML 1.x rules, a wrong-typed other key) still yields its budget. With profiles, the system layer, managed layers and `-c` session flags not considered, it prints as a `codex:` detail line (cli.ts:1330#"codex: ${warning}") and never changes the status or the exit code either.
+(doctor.ts:67-72#"render detail lines without recomputing values"). The contract's optional `knowledgeWarnings` key carries the knowledge-bundle warnings (a configured `path` or `repoRoot` that is not a directory, a malformed manifest `knowledge` entry ignored on read, a non-empty list omitting an existing `docs/okf/`) and is omitted when there is none (doctor.ts:175#"? { knowledgeWarnings: report.knowledgeWarnings }"); the human output prints each one as a `knowledge:` detail line under any status (cli.ts:1346#"knowledge: ${warning}"), and they never change the status or the exit code. The contract's optional `codexWarnings` key (doctor.ts:178#"? { codexWarnings: report.codexWarnings }") likewise carries at most one Codex instruction-budget warning per codex-selecting target, decided without fall-through by the highest config layer that sets `project_doc_max_bytes` (the project config, the user config, or the 32768 default). Each layer's file is parsed whole with `@iarna/toml` (doctor.ts:450#"function readCodexProjectDocMaxBytes"), never line-scanned, and that parser implements TOML 0.5 while Codex reads TOML 1.1, so doctor never claims Codex rejects a file the parser refuses: such a file is reported as a layer whose budget is unknown, with the parser's first message line quoted back (doctor.ts:469#"function parseTomlFirstLine"), Codex noted as possibly loading it, and the AGENTS.md size and the default budget given for context. Only the top-level key counts, a key inside a `[table]` header is a different key. A parsed value is used only when it is an integer from 0 up to 9223372036854775807 (doctor.ts:490#"function decideCodexBudgetValue"): the deciding budget below the file's size (`AGENTS.override.md` when it is a regular file, else `AGENTS.md`) warns that Codex silently truncates it to the budget; the deciding value `0` warns that Codex loads no project instruction file at all; a value Codex cannot use (a string, a boolean, an array, a table, a negative or fractional number) warns that Codex refuses to load the file, naming the reason; and an unknown layer (an unreadable file, or a `BigInt` the parser returns for any integer literal outside the safe JS range, narrowed to 64 bits with the high bits dropped, doctor.ts:499#"outside the range doctor can read exactly") warns that the budget is unknown -- every one of these with no size comparison, and the check assumes Codex trusts the project. Two known mismatches are not detected: an integer-valued float like `65536.0` is indistinguishable from that integer in JavaScript and reads as the budget although Codex rejects it (a test pins it), and a file the TOML 0.5 parser accepts but Codex rejects whole (stricter TOML 1.x rules, a wrong-typed other key) still yields its budget. With profiles, the system layer, managed layers and `-c` session flags not considered, it prints as a `codex:` detail line (cli.ts:1351#"codex: ${warning}") and never changes the status or the exit code either.
 
 Exit codes: `2` when no operator manifest exists at all (nothing else is
 evaluated), whether the file is simply absent or present-but-unreadable
@@ -289,17 +289,17 @@ acquiring or writing the lock, e.g. `EACCES` in a read-only operator home):
 the manifest is left untouched and `cli.ts`'s own `catch` block prints a
 differently-shaped JSON object with `error: "operator-manifest-locked"` or
 `"operator-manifest-write-failed"` plus a `message` string, carrying no
-`unvalidatedDropped` field at all (cli.ts:1148-1176#"error: doctorError,").
+`unvalidatedDropped` field at all (cli.ts:1169-1197#"error: doctorError,").
 Otherwise: `1` if any remaining target (after an optional prune) is
 `drift`, `missing`, `no-manifest`, or `unverifiable`; else `0`
 (doctor.ts:1091-1099#": 0;"). Outside that thrown-lock-error path, `--json`
 prints the `DoctorReport` as one JSON object with each target projected to
 its `TargetReportJson` subset
-(cli.ts:1207#"targets: report.targets.map(targetReportToJson),"), including the
+(cli.ts:1228#"targets: report.targets.map(targetReportToJson),"), including the
 report-level `unvalidatedDropped`
 (doctor.ts:247#"unvalidatedDropped: number;") and `pruned`
 (doctor.ts:233#"pruned: string[];")
-(cli.ts:1202-1211#"report.error ? { error: report.error }"); within that
+(cli.ts:1223-1232#"report.error ? { error: report.error }"); within that
 object, `error` is set only when no manifest was evaluated, distinguishing
 "never ran `setup`" from "manifest exists but does not parse or validate"
 (doctor.ts:257-262#"(corrupt JSON, or an envelope that does not match this kit)."). That
@@ -312,7 +312,7 @@ registry before reporting, rewriting the whole manifest file in normalized
 form; `unverifiable` targets are never removed by it, since an unreadable
 target might still be perfectly fine and dropping its row on that basis would
 be an unrecoverable guess
-(cli.ts:1127#"remove missing and no-manifest targets from the operator registry",
+(cli.ts:1148#"remove missing and no-manifest targets from the operator registry",
 doctor.ts:888#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([").
 The prune's own re-read, recompute, and write run inside
 `updateOperatorManifest`'s single locked section, the same as every other
@@ -322,21 +322,27 @@ first (one generation; a failed copy aborts with exit 2, manifest unchanged;
 doctor.ts:1027#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
 values and unknown keys get one `warning:` stderr line naming the field path, never the value
 (operator-manifest.ts:804#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
+`setup`, `apply` and `adopt` share that rule through `updateManifestWithBackup`, a wrapper around
+`updateOperatorManifest`: when a rewrite of an existing manifest would drop anything (the drop lines
+plus one count line for unreadable `targets` entries), the same backup is written first
+inside the lock and each line is printed as `warning:` on stderr; a clean rewrite writes no
+backup, and a failed backup throws `OperatorManifestBackupError` before the write
+(operator-manifest.ts:967#"export function updateManifestWithBackup(").
 
 ## `adopt`: register an already-installed target verbatim
 
 `adopt [dir]` registers a repository that already has the kit installed,
 touching nothing in the repository itself
-(cli.ts:1410-1411#"touching nothing in the repository",
-cli.ts:1567-1578#"bootstrapped = !current;", the action's only write call,
+(cli.ts:1431-1432#"touching nothing in the repository",
+cli.ts:1588-1599#"bootstrapped = !current;", the action's only write call,
 targeting the operator manifest and never the target repository). When no
 operator manifest exists yet at all, it bootstraps one from the target's own
 recorded
 settings (harnesses/profile/tiers/models/routing) instead of falling back to the
 shipped defaults `setup` would use
-(cli.ts:1410-1411#"bootstraps the operator manifest from the repository's own recorded settings",
-cli.ts:1366-1373#"models: { ...repoManifest.models },",
-cli.ts:1567-1578#"bootstrapped = !current;"). It then prints the one
+(cli.ts:1431-1432#"bootstraps the operator manifest from the repository's own recorded settings",
+cli.ts:1387-1394#"models: { ...repoManifest.models },",
+cli.ts:1588-1599#"bootstrapped = !current;"). It then prints the one
 target's doctor report and exits with `adoptExitCodeForStatus`'s own
 single-target mapping, a function scoped to `adopt`'s contract
 (doctor.ts:185-186#"single-target exit-code") and not something `doctor`'s
@@ -354,7 +360,7 @@ drives whether the success line is suppressed
 whether the `--json` output carries an `unexpected-target-status` error key
 (doctor.ts:1153-1156#"return adoptExitCodeForStatus(status) === 2"), both
 wired into `adopt`'s own action
-(cli.ts:1649-1650#"const unexpectedStatus = suppressSuccessLine(targetReport.status);").
+(cli.ts:1672-1673#"const unexpectedStatus = suppressSuccessLine(targetReport.status);").
 Every failure `adopt` can report before it has a target report to return
 (not a directory, no repo manifest, a foreign or unreadable repo manifest, a
 repo manifest path that is or lies below a symbolic link, a lock failure) is a usage/precondition error at exit code 2, unlike `apply`

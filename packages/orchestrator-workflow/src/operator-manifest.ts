@@ -886,3 +886,102 @@ export function describeOperatorManifestDrops(rawText: string): string[] {
   }
   return lines;
 }
+
+/** Thrown when the backup that must precede a dropping rewrite could not be
+ * written; the manifest is left as it was. */
+export class OperatorManifestBackupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OperatorManifestBackupError";
+  }
+}
+
+/** What a dropping rewrite reported: the backup path and one line per
+ * dropped value (see {@link describeOperatorManifestDrops}) plus one count
+ * line for raw `targets` entries the reader could not keep. */
+export interface OperatorManifestRewriteNotice {
+  backupPath: string;
+  warnings: string[];
+}
+
+/**
+ * Run inside the operator-manifest lock, just before a rewrite of an
+ * existing manifest that `current` was read from: lists what the normalised
+ * rewrite drops (the drop lines plus one count line for unreadable `targets`
+ * entries) and, only when there is at least one line, backs the previous
+ * file up. Returns `undefined` when nothing is dropped (no backup, an older
+ * backup is left alone). Throws {@link OperatorManifestBackupError} when the
+ * backup cannot be written, so the caller's rewrite never happens.
+ */
+export function backupBeforeDroppingRewriteUnlocked(
+  home: string,
+  current: OperatorManifest,
+): OperatorManifestRewriteNotice | undefined {
+  let rawText: string;
+  try {
+    rawText = readFileSync(join(home, OPERATOR_MANIFEST_FILENAME), "utf8");
+  } catch {
+    return undefined;
+  }
+  const warnings = describeOperatorManifestDrops(rawText);
+  // The reader drops a `targets` entry that fails its shape check without a
+  // trace, so the raw count is compared with what it kept (count only).
+  let rawTargets: unknown;
+  try {
+    rawTargets = (JSON.parse(rawText) as Record<string, unknown>).targets;
+  } catch {
+    rawTargets = undefined;
+  }
+  const dropped = Array.isArray(rawTargets)
+    ? Math.max(0, rawTargets.length - current.targets.length)
+    : 0;
+  if (dropped > 0) {
+    warnings.push(
+      `targets: ${dropped} ${dropped === 1 ? "entry" : "entries"} the reader could not validate, dropped (count only)`,
+    );
+  }
+  if (warnings.length === 0) return undefined;
+  try {
+    return {
+      backupPath: backupOperatorManifestUnlocked(home).backupPath,
+      warnings,
+    };
+  } catch (error) {
+    throw new OperatorManifestBackupError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+/**
+ * {@link updateOperatorManifest} for a command that rewrites an existing
+ * manifest in normalised form (`setup`, `apply`, `adopt`): inside the same
+ * lock, after `mutate` has decided to write and before the write itself,
+ * {@link backupBeforeDroppingRewriteUnlocked} lists what the rewrite drops
+ * and keeps the previous file when it drops anything. The notice comes back
+ * as `rewrite`. A backup that cannot be written throws
+ * {@link OperatorManifestBackupError} out of the lock and nothing is
+ * written. `doctor --prune` does not use this: it backs up and warns on its
+ * own.
+ */
+export function updateManifestWithBackup(
+  home: string,
+  mutate: Parameters<typeof updateOperatorManifest>[1],
+  options?: OperatorManifestLockOptions,
+): ReturnType<typeof updateOperatorManifest> & {
+  rewrite?: OperatorManifestRewriteNotice;
+} {
+  let rewrite: OperatorManifestRewriteNotice | undefined;
+  const result = updateOperatorManifest(
+    home,
+    (current, state) => {
+      const next = mutate(current, state);
+      if (next !== undefined && current !== undefined) {
+        rewrite = backupBeforeDroppingRewriteUnlocked(home, current);
+      }
+      return next;
+    },
+    options,
+  );
+  return rewrite === undefined ? result : { ...result, rewrite };
+}
