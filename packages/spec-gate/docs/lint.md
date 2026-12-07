@@ -427,8 +427,14 @@ overrides before the subcommand (`safe.bareRepository=explicit`,
 `core.fsmonitor=false`, `core.hooksPath` set to the null device and
 `protocol.allow=never`, so that the repository's own configuration starts no
 program and, with git 2.38 or newer, a bare repository is never found by
-walking up), a time limit of 30 seconds and an output cap of
-4 MiB. A git that is stopped by a signal is never an exit status: it is a git
+walking up), a time limit and an output cap of 4 MiB. The time limit is 30
+seconds, or the number of seconds in the environment variable
+`SPEC_GATE_GIT_TIMEOUT` (a whole number from 1 to 3600; any other value stops
+the verb with exit 2 before its first git call). The program is the first
+`git` found at an absolute entry of `PATH` (empty and relative entries are
+skipped), and the child starts in the directory of the running node binary,
+outside the repository, so a file the repository holds can never be what runs;
+the repository is reached through `git -C <absolute path>`. A git that is stopped by a signal is never an exit status: it is a git
 call that could not run (`git-failed`), so a killed ancestry check never reads
 as "not an ancestor". A value from outside goes behind
 `--end-of-options`, and only full commit ids are passed on after they were

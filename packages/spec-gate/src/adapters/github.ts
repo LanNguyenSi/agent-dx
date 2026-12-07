@@ -52,6 +52,7 @@
  * write that fails half way is removed again by `writeSource`.
  */
 import { DEFAULT_SPECS_ROOT } from "../formats/specs-root.js";
+import { withGitTimeoutMs } from "../git/timeout.js";
 import { specsRootAt } from "../lint/git/config.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -575,6 +576,11 @@ export interface GitHubIntakeOptions {
   render?: SectionRenderer | undefined;
 }
 
+/**
+ * The limit of every git call of this run is resolved once, and the calls that
+ * go through the lint's git reads (the spec root at the fetched commit) take
+ * it from the scope set here, so no call of the run has another limit.
+ */
 export async function intakeGithub(
   options: GitHubIntakeOptions,
 ): Promise<IntakeRun> {
@@ -582,6 +588,13 @@ export async function intakeGithub(
     options.gitTimeout,
     options.env ?? process.env,
   );
+  return withGitTimeoutMs(timeoutMs, () => runIntakeGithub(options, timeoutMs));
+}
+
+async function runIntakeGithub(
+  options: GitHubIntakeOptions,
+  timeoutMs: number,
+): Promise<IntakeRun> {
   if (!isSpecId(options.id)) {
     throw new IntakeError(
       "invalid-spec-id",

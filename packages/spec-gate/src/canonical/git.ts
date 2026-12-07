@@ -1,28 +1,25 @@
 /**
  * Reads from a git repository, and nothing else: `rev-parse`, `cat-file`
- * and `ls-tree`. The program is `git`, started with an argument list and no
- * shell, with the overrides of `git-hardening.ts` so that nothing the
+ * and `ls-tree`. The program is `git`, started by the shared git runner
+ * (`../git/runner.ts`) with an argument list and no shell, from outside the
+ * repository, with the overrides of `git-hardening.ts` so that nothing the
  * repository's own configuration names is run. The package never runs
  * anything the repository holds.
  */
-import { spawnSync } from "node:child_process";
 import type { CommandSet, FormatError } from "../formats/index.js";
 import { parseCommandSet } from "../formats/index.js";
 import { COMMIT_RE } from "../formats/validate.js";
+import { MAX_OUTPUT_BYTES, ProcessFailure, runGitSync } from "../git/runner.js";
+import { GitTimeoutSettingError, defaultGitTimeoutMs } from "../git/timeout.js";
 import { DigestError, type DigestErrorCode } from "./errors.js";
 import {
   REPO_LAYOUT_ARGS,
-  applyGitSwitches,
-  gitConfigOverrides,
   gitDirProblem,
   parseRepoLayout,
 } from "./git-hardening.js";
 
 /** The one path in the repository the digest reads, at `commands_ref`. */
 export const COMMANDS_PATH = ".spec-gate/commands.yaml";
-
-const GIT_TIMEOUT_MS = 30_000;
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 interface GitRun {
   status: number;
@@ -31,48 +28,38 @@ interface GitRun {
 }
 
 /**
- * The environment of a git call: the caller's, without any `GIT_*`
- * variable (a leaked `GIT_DIR` would point the call at another
- * repository), plus switches that keep the read local and exact.
+ * One git call at the time limit of the run: `SPEC_GATE_GIT_TIMEOUT`, else
+ * 30 seconds. A git that cannot run, is stopped or does not finish in time
+ * is a `DigestError` `git-failed`; the message names the limit and the
+ * setting, never an argument or a path.
  */
-function gitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith("GIT_")) env[key] = value;
-  }
-  applyGitSwitches(env);
-  return env;
-}
-
 function git(cwd: string, args: string[]): GitRun {
-  const run = spawnSync("git", ["-C", cwd, ...gitConfigOverrides(), ...args], {
-    env: gitEnv(),
-    timeout: GIT_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    maxBuffer: MAX_OUTPUT_BYTES,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (run.error) {
-    const code = (run.error as NodeJS.ErrnoException).code;
+  let timeoutMs: number;
+  try {
+    timeoutMs = defaultGitTimeoutMs();
+  } catch (err) {
+    // Checked before a verb's first call; the same refusal for a caller that
+    // reaches git without that check.
+    if (err instanceof GitTimeoutSettingError) {
+      throw new DigestError("git-failed", err.message);
+    }
+    throw err;
+  }
+  try {
+    const run = runGitSync(cwd, args, { timeoutMs, stderr: "pipe" });
+    return {
+      status: run.status,
+      stdout: run.stdout,
+      stderr: run.stderr.toString("utf8").trim(),
+    };
+  } catch (err) {
+    if (!(err instanceof ProcessFailure)) throw err;
     const why =
-      code === "ENOENT"
-        ? "git is not installed or not on PATH"
-        : code === "ETIMEDOUT"
-          ? `git did not finish within ${GIT_TIMEOUT_MS / 1000} seconds`
-          : code === "ENOBUFS"
-            ? `git wrote more than ${MAX_OUTPUT_BYTES} bytes, which is more than the digest reads`
-            : run.error.message;
+      err.kind === "output"
+        ? `git wrote more than ${MAX_OUTPUT_BYTES} bytes, which is more than the digest reads`
+        : err.message;
     throw new DigestError("git-failed", why);
   }
-  if (run.status === null) {
-    // A signal is not an exit status: it must not read as a refusal.
-    throw new DigestError("git-failed", "git was stopped before it finished");
-  }
-  return {
-    status: run.status,
-    stdout: run.stdout,
-    stderr: run.stderr.toString("utf8").trim(),
-  };
 }
 
 function firstLine(text: string): string {

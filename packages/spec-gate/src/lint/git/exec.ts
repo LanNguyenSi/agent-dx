@@ -1,17 +1,24 @@
 /**
- * The one place the lint starts `git`: argument list, no shell, a scrubbed
- * environment, a timeout and an output cap. The caller gets the exit status
- * and stdout; git's stderr, the argument list and every path stay inside
- * this file, so no message built from a failure can leak them.
+ * The one place the lint starts `git`: it hands the call to the shared git
+ * runner (`../../git/runner.ts`: an absolute git from `PATH`, a child that
+ * starts outside the repository, a scrubbed environment, a timeout and an
+ * output cap) and maps what comes back to `LintGitError`. The caller gets the
+ * exit status and stdout; git's stderr, the argument list and every path stay
+ * out of the messages built from a failure.
  */
-import { spawnSync } from "node:child_process";
 import {
-  applyGitSwitches,
-  gitConfigOverrides,
-} from "../../canonical/git-hardening.js";
+  GIT_TIMEOUT_MS,
+  GitTimeoutSettingError,
+  defaultGitTimeoutMs,
+} from "../../git/timeout.js";
+import {
+  MAX_OUTPUT_BYTES,
+  ProcessFailure,
+  gitEnv as runnerGitEnv,
+  runGitSync,
+} from "../../git/runner.js";
 
-export const GIT_TIMEOUT_MS = 30_000;
-export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+export { GIT_TIMEOUT_MS, MAX_OUTPUT_BYTES };
 
 export type LintGitCode =
   | "git-failed"
@@ -47,12 +54,7 @@ export class LintGitError extends Error {
  * refs, no lazy fetch, no grafts).
  */
 export function gitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith("GIT_")) env[key] = value;
-  }
-  applyGitSwitches(env);
-  return env;
+  return runnerGitEnv();
 }
 
 export interface GitRun {
@@ -61,42 +63,51 @@ export interface GitRun {
 }
 
 /**
- * Runs `git -C <cwd> <config overrides> <args>`; `timeoutMs` is the default
- * except in a test that proves the time limit. A git that cannot start, does
- * not finish in time, is stopped by a signal or writes more than the cap is
- * a `LintGitError`; a non-zero exit is not: the caller decides what an exit
- * status means for its question. A signal never becomes an exit status: a
- * killed `merge-base --is-ancestor` must not read as "not an ancestor".
+ * Runs `git -C <cwd> <config overrides> <args>`; `timeoutMs` is
+ * `SPEC_GATE_GIT_TIMEOUT` or 30 seconds unless a test that proves the time
+ * limit passes one. A git that cannot start, does not finish in time, is
+ * stopped by a signal or writes more than the cap is a `LintGitError`; a
+ * non-zero exit is not: the caller decides what an exit status means for its
+ * question. A signal never becomes an exit status: a killed `merge-base
+ * --is-ancestor` must not read as "not an ancestor".
  */
 export function runGit(
   cwd: string,
   args: readonly string[],
-  timeoutMs: number = GIT_TIMEOUT_MS,
+  timeoutMs?: number,
 ): GitRun {
-  const run = spawnSync("git", ["-C", cwd, ...gitConfigOverrides(), ...args], {
-    env: gitEnv(),
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    maxBuffer: MAX_OUTPUT_BYTES,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  if (run.error) {
-    const code = (run.error as NodeJS.ErrnoException).code;
-    if (code === "ENOBUFS") {
+  let limit: number;
+  try {
+    limit = timeoutMs ?? defaultGitTimeoutMs();
+  } catch (err) {
+    // The setting is checked before a verb's first call; this is the same
+    // refusal for a caller that reaches git without that check.
+    if (err instanceof GitTimeoutSettingError) {
+      throw new LintGitError("git-failed", err.message);
+    }
+    throw err;
+  }
+  try {
+    const run = runGitSync(cwd, args, { timeoutMs: limit });
+    return { status: run.status, stdout: run.stdout };
+  } catch (err) {
+    if (!(err instanceof ProcessFailure)) throw err;
+    if (err.kind === "output") {
       throw new LintGitError(
         "output-too-large",
         "git wrote more than the lint reads",
       );
+    }
+    if (err.kind === "timeout" || err.kind === "signal") {
+      // fixed text: a timeout names the limit and the knob, never an
+      // argument or a path
+      throw new LintGitError("git-failed", err.message);
     }
     throw new LintGitError(
       "git-failed",
       "git could not be run or did not finish in time",
     );
   }
-  if (run.status === null) {
-    throw new LintGitError("git-failed", "git was stopped before it finished");
-  }
-  return { status: run.status, stdout: run.stdout };
 }
 
 /** What `git check-ignore` says about one path of the repository. */

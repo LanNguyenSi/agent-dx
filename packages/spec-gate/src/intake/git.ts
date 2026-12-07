@@ -1,26 +1,37 @@
 /**
  * The git calls of intake: argv only, never a shell, a scrubbed environment,
  * stdin ignored, `-C <repoDir>`, each call in its own process group with a
- * timeout that kills the whole group. No message built here carries an argv,
+ * timeout that kills the whole group. The calls go through the shared git
+ * runner (`../git/runner.ts`), which finds an absolute git on `PATH` and
+ * starts it outside the repository. No message built here carries an argv,
  * git's own stderr or a URL: a configured remote URL can hold credentials.
  */
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import {
-  applyGitSwitches,
-  gitConfigOverrides,
-} from "../canonical/git-hardening.js";
+  INTAKE_TIMEOUT_HINT,
+  ProcessFailure,
+  gitEnv as runnerGitEnv,
+  runGitAsync,
+  runProcess,
+  type ProcessRun,
+} from "../git/runner.js";
 import { IntakeError } from "./errors.js";
 import { DEFAULT_GIT_TIMEOUT_SECONDS } from "./timeout.js";
+
+export { ProcessFailure, runProcess };
+export type {
+  ProcessFailureKind,
+  ProcessOptions,
+  ProcessRun,
+} from "../git/runner.js";
 
 /**
  * The default timeout of a `git` call, in milliseconds; a run can set another
  * one with `--git-timeout` or `SPEC_GATE_GIT_TIMEOUT` (see `timeout.ts`).
  */
 export const GIT_TIMEOUT_MS = DEFAULT_GIT_TIMEOUT_SECONDS * 1000;
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 /**
  * The environment of a git call: the caller's, without any `GIT_*` variable
@@ -32,133 +43,7 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export function gitEnv(
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(base)) {
-    if (!key.startsWith("GIT_")) env[key] = value;
-  }
-  applyGitSwitches(env, { fetching: true });
-  return env;
-}
-
-export type ProcessFailureKind = "spawn" | "timeout" | "output" | "signal";
-
-/** A process that could not run to completion; `kind` says why. */
-export class ProcessFailure extends Error {
-  readonly kind: ProcessFailureKind;
-  constructor(kind: ProcessFailureKind, message: string) {
-    super(message);
-    this.kind = kind;
-    this.name = "ProcessFailure";
-  }
-}
-
-export interface ProcessRun {
-  status: number;
-  stdout: string;
-}
-
-export interface ProcessOptions {
-  env: NodeJS.ProcessEnv;
-  timeoutMs: number;
-  maxOutputBytes?: number;
-}
-
-function killGroup(pid: number | undefined): void {
-  if (pid === undefined) return;
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-/**
- * Runs `program` with an argument list and no shell, stdin ignored, in a
- * process group of its own. On a timeout or an oversized output the whole
- * group gets SIGKILL, so a grandchild cannot outlive the call. stderr is
- * drained and dropped.
- */
-export function runProcess(
-  program: string,
-  args: readonly string[],
-  options: ProcessOptions,
-): Promise<ProcessRun> {
-  const maxBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, [...args], {
-      env: options.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let settled = false;
-    const settle = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-    const timer = setTimeout(() => {
-      killGroup(child.pid);
-      settle(() =>
-        reject(
-          new ProcessFailure(
-            "timeout",
-            `${program} did not finish within ${options.timeoutMs / 1000} seconds`,
-          ),
-        ),
-      );
-    }, options.timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > maxBytes) {
-        killGroup(child.pid);
-        settle(() =>
-          reject(
-            new ProcessFailure("output", `${program} printed too much output`),
-          ),
-        );
-        return;
-      }
-      chunks.push(chunk);
-    });
-    child.stderr.on("data", () => {});
-    child.on("error", (err: NodeJS.ErrnoException) => {
-      settle(() =>
-        reject(
-          new ProcessFailure(
-            "spawn",
-            err.code === "ENOENT"
-              ? `${program} is not installed or not on PATH`
-              : `${program} could not be started (${err.code ?? "unknown error"})`,
-          ),
-        ),
-      );
-    });
-    child.on("close", (code) => {
-      settle(() => {
-        if (code === null) {
-          // A signal is not an exit status: it must not read as a refusal.
-          reject(
-            new ProcessFailure(
-              "signal",
-              `${program} was stopped before it finished`,
-            ),
-          );
-          return;
-        }
-        resolve({
-          status: code,
-          stdout: Buffer.concat(chunks).toString("utf8"),
-        });
-      });
-    });
-  });
+  return runnerGitEnv({ fetching: true, base });
 }
 
 /**
@@ -173,10 +58,10 @@ function runGitWithin(
   args: readonly string[],
   timeoutMs: number,
 ): Promise<ProcessRun> {
-  const overrides = gitConfigOverrides({ fetching: true });
-  return runProcess("git", ["-C", repoDir, ...overrides, ...args], {
-    env: gitEnv(),
+  return runGitAsync(repoDir, args, {
     timeoutMs,
+    fetching: true,
+    timeoutHint: INTAKE_TIMEOUT_HINT,
   });
 }
 
