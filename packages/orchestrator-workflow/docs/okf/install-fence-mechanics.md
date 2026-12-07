@@ -254,12 +254,12 @@ selection is relaxed to allow an empty one, now that `[]` is a supported
 state. Since agent-tasks 8602a952, `apply` sets `previousIsRecordedManifest`
 too, from whether the target actually has its own repo manifest rather than
 from whether its synthetic `previous` is defined (it always is:
-`Boolean(repoManifest)`, cli.ts:989#"Boolean(repoManifest),"),
+`Boolean(repoManifest)`, cli.ts:1000#"Boolean(repoManifest),"),
 and its synthetic "operator defaults as floor" `previous` object
 (`buildApplyPrevious`, see
 [operator-install-and-registry.md](operator-install-and-registry.md)) now
 carries that repo manifest's own `harnessesRecordedEmpty` straight through
-(cli.ts:723#"harnessesRecordedEmpty: repoManifest?.harnessesRecordedEmpty,"),
+(cli.ts:734#"harnessesRecordedEmpty: repoManifest?.harnessesRecordedEmpty,"),
 so the same stickiness gate now fires for `apply` too: a target `apply`-installed
 as templates-only (a real recorded `harnesses: []`) stays that way on a
 flagless, non-interactive `apply` re-run, even when the operator manifest's
