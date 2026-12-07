@@ -396,7 +396,7 @@ describe("a git that does not finish in time", () => {
     expect(message).toContain("--git-timeout");
   });
 
-  it("the intake runner keeps its default limit of 15 seconds and names both settings", async () => {
+  it("the intake runner names both settings when a call runs past a limit", async () => {
     const { repo } = await plainHistory();
     const shim = recordingShim();
     pathFirst(shim.dir);
@@ -414,5 +414,37 @@ describe("a git that does not finish in time", () => {
     expect(message).toContain("--git-timeout");
     expect(message).toContain("SPEC_GATE_GIT_TIMEOUT");
     expect(message).not.toContain(repo.dir);
+  });
+});
+
+describe("git's stderr", () => {
+  it("is returned with stderr: 'pipe' and left out by default", async () => {
+    const { repo } = await plainHistory();
+    // a call that fails and says why
+    const args = ["rev-parse", "--verify", "no-such-ref-name"];
+    process.env["LC_ALL"] = "C";
+    const piped = runGitSync(repo.dir, args, {
+      timeoutMs: 20_000,
+      stderr: "pipe",
+    });
+    expect(piped.status).not.toBe(0);
+    expect(piped.stderr.toString("utf8").length).toBeGreaterThan(0);
+    const dropped = runGitSync(repo.dir, args, { timeoutMs: 20_000 });
+    expect(dropped.status).toBe(piped.status);
+    expect(dropped.stderr.length).toBe(0);
+  });
+
+  it("is what a digest refusal quotes: a directory that is no repository carries git's reason", () => {
+    process.env["LC_ALL"] = "C";
+    const dir = scratch();
+    let caught: unknown;
+    try {
+      repoToplevel(dir);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DigestError);
+    expect((caught as DigestError).code).toBe("repo-not-found");
+    expect((caught as DigestError).message).toContain("not a git repository");
   });
 });
