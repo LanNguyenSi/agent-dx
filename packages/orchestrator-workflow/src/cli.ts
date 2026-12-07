@@ -34,6 +34,7 @@ import {
 import type { HarnessRouting } from "./routing.js";
 import {
   OPERATOR_MANIFEST_FILENAME,
+  OperatorManifestBackupError,
   OperatorManifestLockTimeoutError,
   applyRegistrationFailureMessage,
   createOperatorManifest,
@@ -513,7 +514,7 @@ program
           return manifest;
         });
       } catch (error) {
-        if (!isOperatorManifestBackupError(error)) throw error;
+        if (!(error instanceof OperatorManifestBackupError)) throw error;
         process.stderr.write(
           `Could not update the operator manifest at ${join(home, OPERATOR_MANIFEST_FILENAME)}: ${error.message}; nothing was changed.\n`,
         );
@@ -1093,7 +1094,7 @@ program
           return upserted.manifest;
         });
       } catch (error) {
-        if (isOperatorManifestBackupError(error)) {
+        if (error instanceof OperatorManifestBackupError) {
           console.error(
             `Could not update the operator manifest at ${join(home, "manifest.json")}: ${error.message}; the kit was installed into ${targetDir} but the target was not registered. Fix the backup path and re-run \`apply\` to register it.`,
           );
@@ -1957,10 +1958,4 @@ function reportOperatorManifestRewrite(
   console.error(
     `backup: the previous operator manifest was saved to ${rewrite.backupPath}; copy it over ${join(home, OPERATOR_MANIFEST_FILENAME)} to undo the rewrite`,
   );
-}
-
-/** `true` for the error `updateManifestWithBackup` throws when the backup
- * that must precede a dropping rewrite could not be written. */
-function isOperatorManifestBackupError(error: unknown): error is Error {
-  return error instanceof Error && error.name === "OperatorManifestBackupError";
 }

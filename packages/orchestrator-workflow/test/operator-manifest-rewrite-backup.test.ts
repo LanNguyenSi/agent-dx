@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -31,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  chmodSync(home, 0o755);
   rmSync(home, { recursive: true, force: true });
   rmSync(target, { recursive: true, force: true });
 });
@@ -246,5 +248,44 @@ describe("no-write cases", () => {
       "warning: mysteryTop: unknown top-level key, dropped",
     ]);
     expect(existsSync(backupPath())).toBe(true);
+  });
+});
+
+const isRoot = process.getuid ? process.getuid() === 0 : false;
+
+describe.skipIf(isRoot).each(COMMANDS)(
+  "%s failing to write the manifest for a reason other than the backup",
+  (command) => {
+    it("does not take the backup-failure path", () => {
+      const base = prepare(command);
+      const clean = writeJson(manifestPath(), base);
+      chmodSync(home, 0o555);
+
+      const result = runCommand(command);
+      chmodSync(home, 0o755);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).not.toContain("could not write the backup");
+      expect(result.stderr).not.toContain("nothing was changed");
+      expect(result.stderr).not.toContain("Fix the backup path");
+      expect(existsSync(backupPath())).toBe(false);
+      expect(readFileSync(manifestPath(), "utf8")).toBe(clean);
+    });
+  },
+);
+
+describe("adopt --json when the backup cannot be written", () => {
+  it("prints one JSON error object on stdout and exits 2", () => {
+    const base = prepare("adopt");
+    const junk = writeJson(manifestPath(), { ...base, mysteryTop: 1 });
+    mkdirSync(backupPath());
+
+    const result = cli("adopt", target, "--json");
+    expect(result.status).toBe(2);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.error).toBe("operator-manifest-write-failed");
+    expect(parsed.exitCode).toBe(2);
+    expect(parsed.message).toContain("could not write the backup");
+    expect(readFileSync(manifestPath(), "utf8")).toBe(junk);
   });
 });
