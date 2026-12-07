@@ -25,6 +25,7 @@ const JSON_EXT_ROOT = path.join(FIXTURES_DIR, "prose-line-references-json-ext");
 const PRISMA_EXT_ROOT = path.join(FIXTURES_DIR, "prose-line-references-prisma");
 const GO_EXT_ROOT = path.join(FIXTURES_DIR, "prose-line-references-go");
 const TSX_EXT_ROOT = path.join(FIXTURES_DIR, "prose-line-references-tsx");
+const PHP_EXT_ROOT = path.join(FIXTURES_DIR, "prose-line-references-php");
 const BINDER_ROOT = path.join(FIXTURES_DIR, "prose-line-references-binder");
 const RANGES_ROOT = path.join(FIXTURES_DIR, "prose-line-references-ranges");
 const RESERVED_ROOT = path.join(FIXTURES_DIR, "prose-line-references-reserved");
@@ -68,6 +69,10 @@ function loadGoExt() {
 
 function loadTsxExt() {
   return loadFixture("prose-line-references-tsx/docs/okf", TSX_EXT_ROOT);
+}
+
+function loadPhpExt() {
+  return loadFixture("prose-line-references-php/docs/okf", PHP_EXT_ROOT);
 }
 
 function loadBinder() {
@@ -300,6 +305,61 @@ describe("prose-line-references", () => {
     // mention-bound finding in the fixture is the `.tsx` sentence's
     // out-of-bounds from the test above, so exactly these two exist.
     expect(findings).toHaveLength(2);
+  });
+
+  // The six PHP-family entries in FILE_MENTION_RE's extension alternation
+  // (`php` and Drupal's `module`, `install`, `inc`, `theme`, `profile`) must
+  // stay in step with CITATION_RE (see the comment at its definition): each
+  // one resolves to its real file, so an out-of-range prose line reference
+  // written next to it is drifted `out-of-bounds`, not an `unresolvable`
+  // notice for a mention the rule refused to see.
+  it("a PHP and Drupal-extension file mention resolves and its drifted line reference is reported out-of-bounds", () => {
+    const ctx = loadPhpExt();
+    ctx.proseLineReferences = { strict: false };
+    const findings = proseLineReferencesRule.run(ctx);
+    const oob = findingsFor("out-of-bounds", findings);
+    expect(oob).toHaveLength(6);
+    for (const bound of [
+      "web/modules/custom/mymodule/src/Example.php",
+      "web/modules/custom/mymodule/mymodule.module",
+      "web/modules/custom/mymodule/mymodule.install",
+      "web/modules/custom/mymodule/mymodule.inc",
+      "web/themes/custom/mytheme/mytheme.theme",
+      "web/themes/custom/mytheme/mytheme.profile",
+    ]) {
+      expect(
+        oob.some((f) => f.message.includes(`bound to \`${bound}\``)),
+        `expected an out-of-bounds bound to ${bound}`,
+      ).toBe(true);
+    }
+    expect(oob.every((f) => f.severity === "warning")).toBe(true);
+  });
+
+  // Each of these three is an extension this rule knows nothing about that
+  // starts with a recognised one, exactly the shape the `(?!\w)` lookahead
+  // exists to refuse: `.phpt` must not bind to the neighbouring `Example.php`
+  // (as `.phpx` never does either), a real Drupal `.themes` file must not
+  // bind to `.theme`, and `mymodule.include` must not bind to
+  // `mymodule.inc`. `.twig` is out of scope on purpose, so it stays
+  // unbound too. None of them may produce a mention-bound finding.
+  it("a `.phpt`, `.themes`, `.include` or `.twig` mention is never truncated to a recognised extension: each line reference stays unresolvable", () => {
+    const ctx = loadPhpExt();
+    ctx.proseLineReferences = { strict: false };
+    const findings = proseLineReferencesRule.run(ctx);
+    const unresolvable = findingsFor("unresolvable", findings);
+    expect(unresolvable).toHaveLength(4);
+    expect(unresolvable.every((f) => f.severity === "notice")).toBe(true);
+    for (const docLine of [20, 22, 24, 26]) {
+      expect(
+        unresolvable.some((f) => f.message.includes(`(doc line ${docLine})`)),
+        `expected an unresolvable reference on doc line ${docLine}`,
+      ).toBe(true);
+    }
+    // A truncated match would bind one of these to the real file next door
+    // and report it out-of-bounds instead; the six legitimate bindings are
+    // the only mention-bound findings this fixture has.
+    expect(findingsFor("out-of-bounds", findings)).toHaveLength(6);
+    expect(findings).toHaveLength(10);
   });
 
   // -- binding-rule discrimination (nearest-in-sentence vs. paragraph
