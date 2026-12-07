@@ -23,6 +23,8 @@ import type {
 } from "./operator-manifest.js";
 import {
   OPERATOR_MANIFEST_FILENAME,
+  backupOperatorManifestUnlocked,
+  describeOperatorManifestDrops,
   operatorManifestState,
   updateOperatorManifest,
 } from "./operator-manifest.js";
@@ -243,6 +245,15 @@ export interface DoctorReport {
    * unvalidatable raw entry to report).
    */
   unvalidatedDropped: number;
+  /**
+   * Set only when `--prune` rewrote the file: one line per value the
+   * normalised rewrite dropped or degraded (field path and what happened,
+   * never the raw value), and the path of the `.bak` copy of the file as it
+   * was before the rewrite. Not part of the `--json` object; `cli.ts` prints
+   * them on stderr.
+   */
+  pruneWarnings?: string[];
+  backupPath?: string;
   /**
    * Set only when no operator manifest was evaluated; `targets` is then
    * `[]`. `no-operator-manifest`: no file exists at
@@ -974,6 +985,8 @@ export function runDoctor(
 
   const pruned: string[] = [];
   let unvalidatedDropped = 0;
+  let pruneWarnings: string[] | undefined;
+  let backupPath: string | undefined;
   let targets: TargetReport[];
 
   if (options.prune) {
@@ -1007,6 +1020,13 @@ export function runDoctor(
         if (pruned.length === 0) {
           return undefined;
         }
+
+        // Back up the exact bytes about to be replaced, inside the lock and
+        // before the rewrite. A failure throws out of `mutate`, so the
+        // manifest is left untouched and `cli.ts` reports exit 2.
+        const backup = backupOperatorManifestUnlocked(home);
+        backupPath = backup.backupPath;
+        pruneWarnings = describeOperatorManifestDrops(backup.rawText);
 
         const rawTargetCount = countRawTargets(home);
         if (rawTargetCount !== null) {
@@ -1085,6 +1105,34 @@ export function runDoctor(
     pruned,
     exitCode,
     unvalidatedDropped,
+    ...(backupPath !== undefined ? { backupPath } : {}),
+    ...(pruneWarnings !== undefined ? { pruneWarnings } : {}),
+  };
+}
+
+/** The environment variable that shrinks `--prune`'s lock-acquire timeout in tests. */
+export const DOCTOR_TEST_LOCK_TIMEOUT_ENV = "OW_DOCTOR_TEST_LOCK_TIMEOUT_MS";
+
+/**
+ * Resolves `--prune`'s lock options from the raw value of
+ * {@link DOCTOR_TEST_LOCK_TIMEOUT_ENV}. Read only with `--prune`: without
+ * it nothing is read and nothing is warned. Unset: the production default
+ * (`lockOptions` undefined). Set: accepted only as plain decimal digits
+ * without a leading zero giving a safe integer of at least 1; anything else
+ * (empty, non-numeric, `0`, negative, `Infinity`, fractional, padded) is
+ * ignored with a warning that names the variable, not the value, and the
+ * production default applies.
+ */
+export function resolveDoctorLockOptions(
+  value: string | undefined,
+  prune: boolean | undefined,
+): { lockOptions?: OperatorManifestLockOptions; warning?: string } {
+  if (!prune || value === undefined) return {};
+  if (/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) {
+    return { lockOptions: { timeoutMs: Number(value), pollMs: 10 } };
+  }
+  return {
+    warning: `${DOCTOR_TEST_LOCK_TIMEOUT_ENV} is not a positive whole number of milliseconds; ignored, the default lock timeout applies`,
   };
 }
 

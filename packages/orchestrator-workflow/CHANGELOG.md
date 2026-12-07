@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `doctor --prune` now copies the operator manifest to `manifest.json.bak`
+  (one generation, written atomically inside the lock before the rewrite) and
+  stops with exit 2, leaving the file unchanged, when that copy cannot be
+  written. It also prints one stderr `warning:` line per value the rewrite
+  drops or resets (invalid or non-string model, unknown harness, invalid
+  profile, non-boolean tiers, unknown `defaults` or top-level key), naming
+  the field path and never the value; `--json` stdout is unchanged.
+- `OW_DOCTOR_TEST_LOCK_TIMEOUT_MS` is validated: only a positive whole number
+  of milliseconds without leading zeros is used. Any other value (empty,
+  non-numeric, `0`, negative, `Infinity`, fractional, padded) is ignored with
+  a stderr warning that names the variable, and the default lock timeout
+  applies instead of an infinite or immediate one.
+
 ## [0.56.1] - 2026-12-06
 
 ### Fixed
