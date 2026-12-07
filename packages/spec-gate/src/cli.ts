@@ -14,6 +14,7 @@ import {
   describeDigestError,
   digestExitCode,
 } from "./canonical/index.js";
+import { GitTimeoutSettingError, defaultGitTimeoutMs } from "./git/timeout.js";
 import { IntakeError } from "./intake/index.js";
 import { runInitCommand } from "./init/verb.js";
 import { ACKS_FILE, lintSpecDir, writeAck } from "./lint/index.js";
@@ -56,6 +57,35 @@ program
     outputError: (text, write) => write(maskOptionValues(text)),
   })
   .allowExcessArguments(false);
+
+// The verbs that can start git. They read the time limit of a git call from
+// SPEC_GATE_GIT_TIMEOUT (30 seconds without it); a value that is refused stops
+// the verb here, before its first git call, with exit 2 and a message that
+// names the setting and not its value. The two intake verbs resolve the limit
+// themselves, because they have the flag `--git-timeout` as well.
+const GIT_VERBS: ReadonlySet<string> = new Set([
+  "digest",
+  "lint",
+  "propose",
+  "bind",
+  "answer",
+  "repo-check",
+  "export",
+  "closure",
+  "drift",
+  "approve-check",
+]);
+
+program.hook("preAction", (_program, action) => {
+  if (action.parent !== program || !GIT_VERBS.has(action.name())) return;
+  try {
+    defaultGitTimeoutMs(process.env);
+  } catch (err) {
+    if (!(err instanceof GitTimeoutSettingError)) throw err;
+    process.stderr.write(`spec-gate: ${err.message}\n`);
+    throw new CommanderError(2, "spec-gate.badGitTimeout", err.message);
+  }
+});
 
 function collectPath(value: string, previous: string[]): string[] {
   return [...previous, value];
@@ -1168,7 +1198,8 @@ try {
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.
   if (err instanceof CommanderError) {
-    // commander has already written the usage message to stderr.
+    // commander has already written the usage message to stderr, and the
+    // git-timeout check above its own line.
     process.exitCode = err.exitCode === 0 ? 0 : 2;
   } else {
     // An unexpected exception is never silent: name it, then exit 2.

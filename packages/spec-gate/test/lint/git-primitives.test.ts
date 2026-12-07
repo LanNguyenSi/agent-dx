@@ -638,7 +638,7 @@ describe("git runs scrubbed, bounded and silent", () => {
     ]);
   });
 
-  it("a git that does not finish in time is git-failed, and the message names no argument or path", async () => {
+  it("a git that does not finish in time is git-failed, and the message names the limit and the setting, never an argument or a path", async () => {
     const { repo } = await plainHistory();
     shim();
     process.env["SHIM_SLEEP"] = "10";
@@ -651,7 +651,12 @@ describe("git runs scrubbed, bounded and silent", () => {
     }
     expect(caught).toBeInstanceOf(LintGitError);
     expect((caught as LintGitError).code).toBe("git-failed");
-    expect((caught as LintGitError).message).not.toContain(repo.dir);
+    const message = (caught as LintGitError).message;
+    // the message names the limit and the setting, and nothing else
+    expect(message).toContain("0.3 seconds");
+    expect(message).toContain("SPEC_GATE_GIT_TIMEOUT");
+    expect(message).not.toContain(repo.dir);
+    expect(message).not.toContain("rev-parse");
     expect(Date.now() - started).toBeLessThan(5000);
     expect(GIT_TIMEOUT_MS).toBe(30_000);
   });

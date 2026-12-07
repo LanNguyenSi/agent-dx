@@ -218,8 +218,10 @@ fetches the full ref `refs/heads/<branch>` only, so a tag of the same
 name is never picked; it writes no local ref, fetches no tag, prunes nothing,
 reads the commit id from the one line `FETCH_HEAD` holds and peels it to a
 commit. Every git call runs without a shell, without any `GIT_*` variable of
-the caller, without a terminal prompt and with a timeout that kills the whole
-process group. The timeout is 15 seconds per git call by default;
+the caller, without a terminal prompt, from an absolute `git` found on `PATH`
+and in a directory outside the repository (see [the git calls of every
+verb](commands.md#the-git-calls-of-every-verb)), and with a timeout that kills
+the whole process group. The timeout is 15 seconds per git call by default;
 `--git-timeout <seconds>` or the environment variable `SPEC_GATE_GIT_TIMEOUT`
 sets it for every git call of the run, to a whole number of seconds from 1 to
 3600 in plain decimal digits (no sign, fraction, exponent, space or leading

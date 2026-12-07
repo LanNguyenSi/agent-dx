@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SPEC_GATE_GIT_TIMEOUT` now sets the limit of every git call of every verb
+  that starts git, not only of `intake file` and `intake github`. The default
+  stays 30 seconds for those verbs and 15 seconds for the two intake verbs, and
+  `--git-timeout` still wins over the variable on the intake verbs. Upgrade
+  note: a value that is set but empty or out of range (anything but a whole
+  number of seconds from 1 to 3600 in plain decimal digits) used to be ignored
+  by the other verbs and now stops them with exit 2 before their first git
+  call, with a message that names `SPEC_GATE_GIT_TIMEOUT` and not the value. A
+  git call that runs past its limit now says in its message which limit it was
+  and which setting changes it.
+
+### Security
+
+- A git child no longer starts in the scanned repository and no longer finds
+  its program by the name `git` alone. Every git call of the lint, the digest
+  and intake goes through one runner that resolves an absolute `git` from
+  `PATH` itself (an empty or relative `PATH` entry is skipped, and on Windows
+  only fully qualified entries count), starts the child in the directory of the
+  node binary and points git at the repository with `-C <absolute path>`. A
+  repository that ships an executable named `git` can therefore no longer have
+  it run, neither on Windows, where the current directory is searched first,
+  nor on a system whose `PATH` has an empty or `.` entry.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

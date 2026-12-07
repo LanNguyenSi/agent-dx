@@ -43,6 +43,7 @@ import {
   MAX_SPEC_ID_LENGTH,
   splitSourceLines,
 } from "../formats/index.js";
+import { withGitTimeoutMs } from "../git/timeout.js";
 import { specsRootAt } from "../lint/git/config.js";
 import { specsRootInWorkTree } from "../lint/work-tree-root.js";
 import {
@@ -244,6 +245,11 @@ export interface IntakeRun {
   exitCode: number;
 }
 
+/**
+ * The limit of every git call of this run is resolved once, and the calls that
+ * go through the lint's git reads (the spec root at the fetched commit) take
+ * it from the scope set here, so no call of the run has another limit.
+ */
 export async function intakeFile(
   options: FileIntakeOptions,
 ): Promise<IntakeRun> {
@@ -251,6 +257,13 @@ export async function intakeFile(
     options.gitTimeout,
     options.env ?? process.env,
   );
+  return withGitTimeoutMs(timeoutMs, () => runIntakeFile(options, timeoutMs));
+}
+
+async function runIntakeFile(
+  options: FileIntakeOptions,
+  timeoutMs: number,
+): Promise<IntakeRun> {
   if (!isSpecId(options.id)) {
     throw new IntakeError(
       "invalid-spec-id",
