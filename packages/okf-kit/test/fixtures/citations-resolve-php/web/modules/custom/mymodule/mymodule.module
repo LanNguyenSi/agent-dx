@@ -1,0 +1,9 @@
+<?php
+
+/**
+ * Implements hook_help().
+ */
+function mymodule_help($route_name) {
+  // needle in mymodule_help
+  return '';
+}

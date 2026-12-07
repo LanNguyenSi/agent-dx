@@ -694,8 +694,18 @@ function checkAnchor(
 // Exported so `prose-line-references` (see src/rules/prose-line-references.ts)
 // can exclude a real citations-resolve citation span from its own
 // extraction, rather than re-deriving this grammar itself.
+// The extension alternation carries the PHP-family targets: `php` plus
+// Drupal's own module-file extensions (`module`, `install`,
+// `inc`, `theme`, `profile`). No pair of extensions in this list is a
+// prefix of another (`inc` and `install` diverge at the third letter,
+// `theme` is not a prefix of anything here -- a real Drupal `.themes` file
+// is a different, unrecognised extension), so the alternation order is
+// free; the required `:` after the group is what forces backtracking past
+// a shorter match anyway, and a longer unknown extension (`foo.phpx`,
+// `foo.twig`) matches nothing here and is picked up by the
+// `extension-unrecognised` scan below.
 export const CITATION_RE =
-  /([\w./-]+\.(?:ts|js|mjs|md|yml|yaml|json|prisma|go|tsx)):(\d+)(?:-(\d+))?(?:#(\[?\w(?:[\w.-]*\w)?\]?|"[^"\n`]*"))?/g;
+  /([\w./-]+\.(?:ts|js|mjs|md|yml|yaml|json|prisma|go|tsx|php|module|install|inc|theme|profile)):(\d+)(?:-(\d+))?(?:#(\[?\w(?:[\w.-]*\w)?\]?|"[^"\n`]*"))?/g;
 
 /**
  * Heading-section citations. A CHANGELOG.md that grows by insertion at the
@@ -786,6 +796,9 @@ const HEADING_SECTION_MALFORMED_RE = /`([\w./-]+):#([^`\n]*)`/g;
 const CONT_COLON_RE = /`:(\d+)(?:-(\d+))?`/g;
 const CONT_DASH_RE = /[-–]`(\d+)`/g;
 const CONT_PAREN_RE = /\(`(\d+)`\)/g;
+// PHP-family targets are members too: a PHP block closes on `}`, so a lone
+// `}`/`)`/`]` start line is the same drift signature there as in the
+// brace-family languages already listed.
 const CLOSING_ONLY_EXTS = new Set([
   "ts",
   "js",
@@ -796,6 +809,12 @@ const CLOSING_ONLY_EXTS = new Set([
   "prisma",
   "go",
   "tsx",
+  "php",
+  "module",
+  "install",
+  "inc",
+  "theme",
+  "profile",
 ]);
 // `}`-family closing tokens (an optional trailing `,`/`;`), plus the
 // JSX/TSX closing-only tokens `/>`, `</>`, `</div>`-style named closers and
@@ -828,6 +847,12 @@ const RECOGNISED_EXTS = new Set([
   "prisma",
   "go",
   "tsx",
+  "php",
+  "module",
+  "install",
+  "inc",
+  "theme",
+  "profile",
 ]);
 /**
  * `extension-unrecognised` (notice): a backtick-delimited
@@ -943,8 +968,13 @@ const SHORT_FORM_COLON_RE = /:(\d+)-(\d+)/g;
 // equivalents) must start on a describe(/it( head line and end on its
 // matching closing `});` line; a Go `_test.go` target is held to Go's own
 // head and closing grammar instead (GO_TEST_HEAD_LINE_RE /
-// GO_TEST_CLOSING_LINE_RE below). The file kind picks the grammar; every
-// use of one grammar is selected by isGoTestFile (see there).
+// GO_TEST_CLOSING_LINE_RE below), and a PHPUnit/Drupal `*Test.php` target
+// to PHP's (PHP_TEST_FILE_RE / PHP_TEST_HEAD_LINE_RE /
+// PHP_TEST_CLOSING_LINE_RE below). The file kind picks the grammar; every
+// use of one grammar is selected by isGoTestFile / isPhpTestFile (see
+// there), and isTestFile is TEST_FILE_RE's two kinds plus PHP's (the PHP
+// naming convention is a case-sensitive suffix, so it lives in its own
+// regex rather than in this case-insensitive one).
 const TEST_FILE_RE = /(\.(test|spec)\.(ts|js|mjs|tsx)|_test\.go)$/i;
 const TEST_HEAD_LINE_RE = /^\s*(?:describe|it)\s*\(/;
 const TEST_CLOSING_LINE_RE = /^\s*\}\)\s*;\s*$/;
@@ -980,6 +1010,30 @@ const GO_TEST_CLOSING_LINE_RE = /^\}$/;
 // not heads) and its closing `})`.
 const GO_SUBTEST_HEAD_LINE_RE = /^\s*\w+\.Run\(.*\bfunc\s*\(/;
 const GO_SUBTEST_CLOSING_LINE_RE = /^\}\)$/;
+// The PHP half of the same check: PHPUnit's (and therefore Drupal's) test
+// naming convention is a class file named after the class, `<Name>Test.php`,
+// so the suffix is matched CASE-SENSITIVELY -- `FooTest.php` is a test file,
+// `foo.test.php`/`xtest.php` is the convention's own negative control (the
+// convention is a capital `Test` on a class name, not the word anywhere in
+// the filename). Its test blocks are the class's own test methods: a
+// method head line, in any indent (a method is always indented inside its
+// class), whose optional modifiers (in any order: `public`, `protected`,
+// `private`, `static`, `final`, `abstract`; a `readonly` modifier does not
+// exist on methods) precede `function`, and whose name starts at `test`
+// exactly -- PHPUnit discovers every `test*` method, so `testFoo`,
+// `test_foo` and even bare `test()` are heads while `setUp()`,
+// `tearDown()` and a `providerTestFoo()` data provider are not. Each
+// alternative of the modifier group must consume its own `\s+`, and no two
+// share a first letter, so the `*` repetition cannot backtrack
+// combinatorially.
+// A PHP method is brace-shaped and closes on a line that is exactly `}` once
+// trimmed -- the same closing line Go's functions use, and the same lexical
+// approximation of "the range is a whole block": an indented nested `}`
+// (closing an `if`/`foreach` inside the method) counts as a close.
+const PHP_TEST_FILE_RE = /Test\.php$/;
+const PHP_TEST_HEAD_LINE_RE =
+  /^\s*(?:(?:final|abstract|public|protected|private|static)\s+)*function\s+test\w*\s*\(/;
+const PHP_TEST_CLOSING_LINE_RE = /^\}$/;
 // Block-head detection for test-range-straddles-block (see the doc block
 // above and checkTestRangeStraddle below): a wider set of head shapes than
 // TEST_HEAD_LINE_RE (which stays short-form-only, unchanged, via
@@ -989,7 +1043,9 @@ const GO_SUBTEST_CLOSING_LINE_RE = /^\}\)$/;
 // measured against. A `_test.go` target gets GO_TEST_BLOCK_HEAD_RE instead
 // (a Go file has no describe/it/test heads; the Go straddle grammar is the
 // Go head grammar -- both the func/suite-method heads and the
-// `<ident>.Run(..., func(` subtest heads the boundary check knows).
+// `<ident>.Run(..., func(` subtest heads the boundary check knows), and a
+// `*Test.php` target PHP_TEST_HEAD_LINE_RE (see its own comment above for
+// why that one needs no wider straddle variant).
 const TEST_BLOCK_HEAD_RE =
   /^\s*(?:describe|it|test)(?:\.(?:only|skip|each))?\s*\(/;
 // The Go straddle head set: the union of the two Go head shapes above, with
@@ -1002,6 +1058,12 @@ const TEST_BLOCK_HEAD_RE =
 // than the range's start is skipped by checkTestRangeStraddle's indent rule.
 const GO_TEST_BLOCK_HEAD_RE =
   /^(?:func\s+(?:\(\w+\s+\*?\w+\)\s+)?(?:Test|Benchmark|Fuzz|Example)\w*\(|\s*\w+\.Run\(.*\bfunc\s*\()/;
+// The PHP straddle head set is PHP_TEST_HEAD_LINE_RE itself (no second
+// regex): a PHPUnit test class has one block shape, its test methods, and
+// the straddle question ("did the range run past this method into a sibling
+// method's head?") is answered by the same line shape the boundary check
+// calls a head, at any indent -- the sibling-versus-nested decision is
+// checkTestRangeStraddle's indent rule, not a wider head set.
 // Markdown block-boundary check (see checkRangeBoundary): a range boundary
 // line that is nothing but a bracket (open or close), optionally with a
 // trailing `,`/`;`, is always a drift signal. A code-fence delimiter is
@@ -1517,10 +1579,12 @@ function checkFullTarget(
   const problems: Problem[] = [];
   // test-range-straddles-block, opt-in only (see "Anchor strictness
   // (opt-in)" above and checkTestRangeStraddle): a full citation's own
-  // range into a .test./.spec. target (.ts, .js, .mjs) or a Go _test.go
-  // target must not cross into another block's head after its own first
+  // range into a .test./.spec. target (.ts, .js, .mjs), a Go _test.go
+  // target or a PHP *Test.php target must not cross into another block's
+  // head after its own first
   // line, against the grammar the file kind selects (GO_TEST_BLOCK_HEAD_RE
-  // for Go, TEST_BLOCK_HEAD_RE otherwise). Deliberately
+  // for Go, PHP_TEST_HEAD_LINE_RE for PHP, TEST_BLOCK_HEAD_RE otherwise).
+  // Deliberately
   // scoped to test-file targets only (isTestFile), not also a markdown
   // branch: a
   // full citation into a markdown target legitimately cites a couple of
@@ -1535,7 +1599,11 @@ function checkFullTarget(
       startLine,
       endLine,
       lines,
-      isGoTestFile(citedPath) ? GO_TEST_BLOCK_HEAD_RE : TEST_BLOCK_HEAD_RE,
+      isGoTestFile(citedPath)
+        ? GO_TEST_BLOCK_HEAD_RE
+        : isPhpTestFile(citedPath)
+          ? PHP_TEST_HEAD_LINE_RE
+          : TEST_BLOCK_HEAD_RE,
     );
     if (straddle) problems.push(straddle);
   }
@@ -1811,7 +1879,7 @@ function checkRangeBoundOnly(
 }
 
 function isTestFile(citedPath: string): boolean {
-  return TEST_FILE_RE.test(citedPath);
+  return TEST_FILE_RE.test(citedPath) || PHP_TEST_FILE_RE.test(citedPath);
 }
 
 /**
@@ -1822,6 +1890,19 @@ function isTestFile(citedPath: string): boolean {
  */
 function isGoTestFile(citedPath: string): boolean {
   return GO_TEST_FILE_RE.test(citedPath);
+}
+
+/**
+ * True for a PHPUnit/Drupal test target (`*Test.php`, the part of isTestFile
+ * TEST_FILE_RE does not carry because its convention is case-sensitive):
+ * selects the PHP method-head/`}` grammar over the JS/TS describe/it one
+ * everywhere the test-file grammar is applied (checkRangeBoundary,
+ * checkFullTarget's straddle call). Mutually exclusive with isGoTestFile by
+ * construction (a path cannot end in both `_test.go` and `Test.php`), which
+ * is why the selection sites can test Go first and PHP second.
+ */
+function isPhpTestFile(citedPath: string): boolean {
+  return !isGoTestFile(citedPath) && PHP_TEST_FILE_RE.test(citedPath);
 }
 
 /**
@@ -1895,7 +1976,11 @@ function isMatchingFenceClosingLine(
  * paired to that head kind: exactly
  * `}` once trimmed for a function head, exactly `})` once trimmed for a
  * subtest (see GO_TEST_HEAD_LINE_RE / GO_SUBTEST_HEAD_LINE_RE and
- * GO_TEST_CLOSING_LINE_RE / GO_SUBTEST_CLOSING_LINE_RE). Severity split, by evidence
+ * GO_TEST_CLOSING_LINE_RE / GO_SUBTEST_CLOSING_LINE_RE). A PHP `*Test.php`
+ * target gets PHP's own grammar instead: a `function testXxx(`-style method
+ * head (its optional modifiers in any order) and exactly `}` once trimmed as
+ * its closing line (see PHP_TEST_HEAD_LINE_RE / PHP_TEST_CLOSING_LINE_RE).
+ * Severity split, by evidence
  * strength: a wrong START line is a
  * *warning* (`test-range-start-not-head`) -- the range beginning somewhere
  * other than a block head is strong drift evidence. A range whose start IS
@@ -1931,42 +2016,53 @@ function checkRangeBoundary(
 ): Problem | null {
   if (isTestFile(citedPath)) {
     // The file kind picks the grammar: Go's `_test.go` targets are held to
-    // the Go func/suite-method head and `t.Run(` subtest grammar, everything
+    // the Go func/suite-method head and `t.Run(` subtest grammar, PHP's
+    // `*Test.php` targets to the PHP method head and `}` grammar, everything
     // else (the describe/it-shaped targets TEST_FILE_RE also matches) to the
-    // JS/TS one -- unchanged from before the Go grammar existed.
+    // JS/TS one -- unchanged from before the Go and PHP grammars existed.
     const goTarget = isGoTestFile(citedPath);
+    const phpTarget = isPhpTestFile(citedPath);
     const startText = lines[startLine - 1] ?? "";
     // Which Go head kind matched decides the closing line the range must end
     // on: a function (plain test function or suite method) closes on `}`, a
     // `t.Run(` subtest on `})`. Pairing the closer to the head kind is what
     // keeps a subtest ended on a plain `}` (or a function ended on `})`) a
-    // drift signal rather than silently accepted.
+    // drift signal rather than silently accepted. PHP has one head kind only
+    // (a method), closing on `}` like a Go function.
     const startIsGoSubtest =
       goTarget && GO_SUBTEST_HEAD_LINE_RE.test(startText);
-    const startIsHead = goTarget
-      ? startIsGoSubtest || GO_TEST_HEAD_LINE_RE.test(startText)
-      : TEST_HEAD_LINE_RE.test(startText);
+    const startIsHead = phpTarget
+      ? PHP_TEST_HEAD_LINE_RE.test(startText)
+      : goTarget
+        ? startIsGoSubtest || GO_TEST_HEAD_LINE_RE.test(startText)
+        : TEST_HEAD_LINE_RE.test(startText);
     if (!startIsHead) {
       return {
         rule: "test-range-start-not-head",
-        message: goTarget
-          ? `range start is not a "func TestXxx(", suite-method or "t.Run(" head line ("${startText.trim()}")`
-          : `range start is not a "describe(" or "it(" head line ("${startText.trim()}")`,
+        message: phpTarget
+          ? `range start is not a "function testXxx(" method head line ("${startText.trim()}")`
+          : goTarget
+            ? `range start is not a "func TestXxx(", suite-method or "t.Run(" head line ("${startText.trim()}")`
+            : `range start is not a "describe(" or "it(" head line ("${startText.trim()}")`,
       };
     }
     const endText = lines[endLine - 1] ?? "";
-    const goEndTrim = endText.trim();
-    const endIsClosing = goTarget
-      ? startIsGoSubtest
-        ? GO_SUBTEST_CLOSING_LINE_RE.test(goEndTrim)
-        : GO_TEST_CLOSING_LINE_RE.test(goEndTrim)
-      : TEST_CLOSING_LINE_RE.test(endText);
+    const endTrim = endText.trim();
+    const endIsClosing = phpTarget
+      ? PHP_TEST_CLOSING_LINE_RE.test(endTrim)
+      : goTarget
+        ? startIsGoSubtest
+          ? GO_SUBTEST_CLOSING_LINE_RE.test(endTrim)
+          : GO_TEST_CLOSING_LINE_RE.test(endTrim)
+        : TEST_CLOSING_LINE_RE.test(endText);
     if (!endIsClosing) {
       return {
         rule: "test-range-end-not-closing",
-        message: goTarget
-          ? `range end is not a closing "${startIsGoSubtest ? "})" : "}"}" line ("${goEndTrim}")`
-          : `range end is not a matching closing "});" line ("${endText.trim()}")`,
+        message: phpTarget
+          ? `range end is not a closing "}" line ("${endTrim}")`
+          : goTarget
+            ? `range end is not a closing "${startIsGoSubtest ? "})" : "}"}" line ("${endTrim}")`
+            : `range end is not a matching closing "});" line ("${endText.trim()}")`,
         severity: "notice",
       };
     }
@@ -2030,7 +2126,8 @@ function leadingWhitespaceWidth(text: string): number {
  * first line (`startLine`
  * itself is never checked -- see that doc block for why) against
  * `headRe` (TEST_BLOCK_HEAD_RE for JS/TS test targets, GO_TEST_BLOCK_HEAD_RE
- * for `_test.go` ones, selected by the caller via isGoTestFile); the first
+ * for `_test.go` ones, PHP_TEST_HEAD_LINE_RE for `*Test.php` ones, selected
+ * by the caller via isGoTestFile/isPhpTestFile); the first
  * hit (in document order) is reported,
  * matching this file's "one problem per citation" pattern. A block-head
  * line indented STRICTLY DEEPER than the range's own start line is a
@@ -3590,7 +3687,7 @@ export function collectResolvedCitations(
 export const citationsResolveRule: Rule = {
   id: RULE_ID,
   description:
-    "`path:N`/`path:N-M` citations (recognised target extensions: .ts, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go, .tsx; and their `:N`, -`M`/–`M`, (`N`) continuations), and backtick-delimited `` `path:#heading` `` heading-section citations (`.md` targets only), must resolve to a real target file and land on real, non-blank content. A backtick-delimited `` `path.ext:N` ``/`` `path.ext:N-M` `` whose extension is not recognised (directory-qualified path in any form; a directory-less one in the range or anchored form, except a `host.tld:port-range` look-alike) is reported as an `extension-unrecognised` `notice` saying the citation is not checked; a malformed `#anchor` on such a citation is reported the same way; bare prose, URLs, the bare directory-less single number and `host:port` shapes are never collected. Under spec v0.2 the backticked line numbers or ranges (`N`, `N-M`, `L42-57`) in a footnote definition are also checked against the file named by that footnote's `sources` entry. Mechanical only: does not verify the cited line is semantically correct.",
+    "`path:N`/`path:N-M` citations (recognised target extensions: .ts, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go, .tsx, .php and the Drupal module-file extensions .module, .install, .inc, .theme, .profile; and their `:N`, -`M`/–`M`, (`N`) continuations), and backtick-delimited `` `path:#heading` `` heading-section citations (`.md` targets only), must resolve to a real target file and land on real, non-blank content. A backtick-delimited `` `path.ext:N` ``/`` `path.ext:N-M` `` whose extension is not recognised (`` `.twig` `` included: it is deliberately out of scope) (directory-qualified path in any form; a directory-less one in the range or anchored form, except a `host.tld:port-range` look-alike) is reported as an `extension-unrecognised` `notice` saying the citation is not checked; a malformed `#anchor` on such a citation is reported the same way; bare prose, URLs, the bare directory-less single number and `host:port` shapes are never collected. Under spec v0.2 the backticked line numbers or ranges (`N`, `N-M`, `L42-57`) in a footnote definition are also checked against the file named by that footnote's `sources` entry. Mechanical only: does not verify the cited line is semantically correct.",
   run(ctx) {
     if (!ctx.repoRoot) {
       // Never silently skip: mirrors sources-fresh's posture so a "clean"

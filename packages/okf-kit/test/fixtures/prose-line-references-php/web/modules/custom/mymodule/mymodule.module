@@ -1,0 +1,8 @@
+<?php
+
+/**
+ * Implements hook_help().
+ */
+function mymodule_help($route_name) {
+  return '';
+}

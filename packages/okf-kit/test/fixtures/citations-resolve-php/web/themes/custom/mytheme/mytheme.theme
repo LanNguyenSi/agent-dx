@@ -1,0 +1,9 @@
+<?php
+
+/**
+ * Implements hook_preprocess_page().
+ */
+function mytheme_preprocess_page(&$variables) {
+  // needle in mytheme_preprocess_page
+  $variables['footer'] = '';
+}

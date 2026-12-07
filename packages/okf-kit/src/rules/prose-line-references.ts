@@ -162,9 +162,15 @@ const RULE_ID = "prose-line-references";
 // silently match as the truncated `foo.ts` (`ts` is a prefix of `tsx` too)
 // -- `(?!\w)` rejects all such truncated matches outright, so the engine
 // backtracks to the real extension instead (or, with no real extension to
-// backtrack to, does not match).
+// backtrack to, does not match). The PHP-family entries added alongside
+// CITATION_RE's (`php` and Drupal's `module`, `install`, `inc`, `theme`,
+// `profile`) are exactly where that guard pays off: no two entries here are
+// prefixes of one another, but real extension-like names on disk are, so
+// `foo.phpt`, `foo.include` and a Drupal `foo.themes` file must all fail to
+// match rather than bind to a truncated `foo.php`, `foo.inc` or `foo.theme`
+// -- and `.twig` is out of scope, so `foo.twig` matches nothing either.
 const FILE_MENTION_RE =
-  /[\w./-]+\.(?:ts|js|mjs|md|yml|yaml|json|prisma|go|tsx)(?!\w)/g;
+  /[\w./-]+\.(?:ts|js|mjs|md|yml|yaml|json|prisma|go|tsx|php|module|install|inc|theme|profile)(?!\w)/g;
 
 // "line N" / "lines N-M" / "lines N-M" (en-/em-dash) / "lines N to M".
 // Deliberately requires the literal keyword right before the digits -- see

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `citations-resolve` and `prose-line-references` now recognise `.php`
+  and the five Drupal module-file extensions `.module`, `.install`,
+  `.inc`, `.theme` and `.profile` among their citation target
+  extensions, the way `.go` and `.tsx` joined them: a
+  `` `path:N` ``/`` `path:N-M` `` citation into such a file is collected
+  and checked like the same citation into `.ts`, a `foo.php` file mention
+  binds a prose line reference the same way, and the longer look-alikes
+  are still refused rather than truncated: `foo.phpt` is not matched as
+  `foo.php`, `foo.include` not as `foo.inc`, a Drupal `foo.themes` file
+  not as `foo.theme`, and `foo.twig` stays out of scope as an
+  `extension-unrecognised` notice. These extensions are closing-brace
+  targets too (a PHP block closes on `}`), and `*Test.php` joined the
+  test-file naming convention, held to PHP's own grammar: a
+  `function testXxx(`-style method head (optional modifiers in any
+  order) closing on a line that is exactly `}` once trimmed, with the
+  opt-in `test-range-straddles-block` check selecting the same grammar
+  (#652).
+
 ## [0.24.0] - 2026-12-06
 
 ### Security

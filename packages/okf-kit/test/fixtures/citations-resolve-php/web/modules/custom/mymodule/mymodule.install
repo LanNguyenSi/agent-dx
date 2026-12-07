@@ -1,0 +1,9 @@
+<?php
+
+/**
+ * Implements hook_install().
+ */
+function mymodule_install() {
+  // needle in mymodule_install
+  \Drupal::state()->set('mymodule.installed', TRUE);
+}
