@@ -51,7 +51,7 @@ npx spec-gate --version
 ```
 
 ```
-0.2.0
+<version>
 ```
 
 Install the skill and the three role files for Claude Code (`--harness` also
@@ -62,7 +62,7 @@ npx spec-gate init
 ```
 
 ```
-{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"},{"path":".claude/agents/spec-gate-cold-reader.md","harness":"claude","status":"written"}, ...],"gate_version":"0.2.0"}
+{"schema":"spec-gate-init/1","ok":true,"status":"written","targets":[{"path":".claude/skills/spec-gate/SKILL.md","harness":"claude","status":"written"},{"path":".claude/agents/spec-gate-cold-reader.md","harness":"claude","status":"written"}, ...],"gate_version":"<version>"}
 ```
 
 Write the request into a file and take it in as a spec:
@@ -73,7 +73,7 @@ npx spec-gate status specs/quiet-flag
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"0.2.0"}
+{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"<version>"}
 ```
 
 `intake` prints nothing and exits 0; it created `specs/quiet-flag/source/` with
@@ -81,7 +81,8 @@ the request and its base commit. The two `input-missing` errors say that
 `spec.md` and `testplan.yaml` do not exist yet: they are written by the
 translator role, which you start by asking your agent to follow the installed
 `spec-gate` skill. Every JSON report line ends with `gate_version`, the
-version of the spec-gate that wrote it.
+version of the spec-gate that wrote it; the blocks above write it as
+`<version>`, the placeholder the docs use for it.
 
 ## A worked example
 

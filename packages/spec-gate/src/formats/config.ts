@@ -7,7 +7,7 @@
  *   warn_above: 7        # default 7
  * approvers: [alice, bob]
  * agent_identities: [spec-bot]
- * signing_keys: []
+ * signing_keys: []          # reserved: parsed, validated, never read
  * review_enforcement: require   # or report; default require
  * approval: required            # or none; default required
  * specs_root: specs             # a repository path; default specs
@@ -62,7 +62,11 @@ export interface SpecGateConfig {
   approvers: string[];
   /** Accounts an agent works under; never valid approvers. */
   agent_identities: string[];
-  /** Signing keys accepted by the file adapter. */
+  /**
+   * Reserved and not evaluated: the parser accepts a list of distinct
+   * non-empty strings here and no check reads it, so writing keys into it
+   * enables no signature check.
+   */
   signing_keys: string[];
   /** Whether an enforcement the host cannot read fails the approval check or is reported. */
   review_enforcement: ReviewEnforcementLevel;
