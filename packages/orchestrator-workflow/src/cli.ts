@@ -52,9 +52,11 @@ import type { UninstallReport } from "./uninstall.js";
 import { runUninstall } from "./uninstall.js";
 import { SymlinkRefusedError } from "./target-fs.js";
 import {
+  DOCTOR_TEST_LOCK_TIMEOUT_ENV,
   adoptExitCodeForStatus,
   adoptJsonExtras,
   inspectTarget,
+  resolveDoctorLockOptions,
   runDoctor,
   statOrClassify,
   suppressSuccessLine,
@@ -1122,7 +1124,7 @@ program
   )
   .option(
     "--prune",
-    "remove missing and no-manifest targets from the operator registry before reporting (this includes targets on a removable or network mount that is not mounted right now; restore one with `adopt <dir>`); rewrites the whole manifest file in its normalized form (a hand-edited or legacy entry that readOperatorManifest could not parse is dropped from the file, not just left alone)",
+    "remove missing and no-manifest targets from the operator registry before reporting (this includes targets on a removable or network mount that is not mounted right now; restore one with `adopt <dir>`); rewrites the whole manifest file in its normalized form (a hand-edited or legacy entry that readOperatorManifest could not parse is dropped from the file, not just left alone); before a rewrite the previous file is copied to manifest.json.bak in the operator home (one generation, replaced by the next prune) and every dropped or reset value is named in a warning line on stderr",
   )
   .action(async (opts: { json?: boolean; prune?: boolean }) => {
     const home = resolveOperatorHome();
@@ -1133,11 +1135,14 @@ program
     // `DEFAULT_LOCK_TIMEOUT_MS`. Unset in every real invocation, and
     // effective only when `--prune` is also passed (only `--prune` ever
     // takes the operator-manifest lock).
-    const testLockTimeoutMs = process.env.OW_DOCTOR_TEST_LOCK_TIMEOUT_MS;
-    const lockOptions =
-      opts.prune && testLockTimeoutMs
-        ? { timeoutMs: Number(testLockTimeoutMs), pollMs: 10 }
-        : undefined;
+    // A value that is not a positive whole number is ignored with a warning
+    // on stderr and the production default applies.
+    const { lockOptions, warning: lockTimeoutWarning } =
+      resolveDoctorLockOptions(
+        process.env[DOCTOR_TEST_LOCK_TIMEOUT_ENV],
+        opts.prune,
+      );
+    if (lockTimeoutWarning) console.error(`warning: ${lockTimeoutWarning}`);
 
     let report: DoctorReport;
     try {
@@ -1181,6 +1186,17 @@ program
       }
       process.exitCode = 2;
       return;
+    }
+
+    // Prune side effects go to stderr in both output modes, so `--json`
+    // stdout stays one object.
+    for (const line of report.pruneWarnings ?? []) {
+      console.error(`warning: ${line}`);
+    }
+    if (report.backupPath !== undefined) {
+      console.error(
+        `backup: the previous operator manifest was saved to ${report.backupPath}; copy it over ${join(report.operatorHome, OPERATOR_MANIFEST_FILENAME)} to undo the prune`,
+      );
     }
 
     if (opts.json) {

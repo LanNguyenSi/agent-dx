@@ -732,3 +732,157 @@ export function upsertOperatorTarget(
     alreadyRegistered,
   };
 }
+
+export const OPERATOR_MANIFEST_BACKUP_FILENAME = `${OPERATOR_MANIFEST_FILENAME}.bak`;
+
+/**
+ * Copies the current raw bytes of `<home>/manifest.json` to
+ * `<home>/manifest.json.bak` (one generation: the next backup replaces it)
+ * and returns the backup path together with the text that was copied. The
+ * copy lands in a temporary sibling first and is renamed over the backup
+ * path, so a reader never sees a half-written backup. Throws on any failure
+ * (unreadable manifest, read-only home, a directory at the backup path), so
+ * a caller that must not rewrite without a backup simply lets it propagate.
+ * Not exported through any write path of its own: callers run it inside the
+ * operator-manifest lock, before the rewrite.
+ */
+export function backupOperatorManifestUnlocked(home: string): {
+  backupPath: string;
+  rawText: string;
+} {
+  const path = join(home, OPERATOR_MANIFEST_FILENAME);
+  const backupPath = join(home, OPERATOR_MANIFEST_BACKUP_FILENAME);
+  const bytes = readFileSync(path);
+  const tmpPath = join(
+    home,
+    `${OPERATOR_MANIFEST_BACKUP_FILENAME}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  try {
+    writeFileSync(tmpPath, bytes);
+    renameSync(tmpPath, backupPath);
+  } catch (error) {
+    rmSync(tmpPath, { force: true });
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`could not write the backup ${backupPath}: ${reason}`);
+  }
+  return { backupPath, rawText: bytes.toString("utf8") };
+}
+
+const KNOWN_TOP_LEVEL_KEYS = new Set([
+  "kit",
+  "schemaVersion",
+  "defaults",
+  "targets",
+  "createdAt",
+  "updatedAt",
+]);
+const KNOWN_DEFAULTS_KEYS = new Set([
+  "harnesses",
+  "profile",
+  "tiers",
+  "models",
+  "routing",
+  "opencodeModels",
+  "opencodeClassModels",
+]);
+
+/** Keeps a user-controlled key name printable and short in a warning line. */
+function safeKey(key: string): string {
+  const cleaned = key.replace(/[^A-Za-z0-9_.-]/g, "?");
+  return cleaned.length > 40 ? `${cleaned.slice(0, 40)}...` : cleaned;
+}
+
+/**
+ * Compares the raw JSON text of an operator manifest with what
+ * {@link readOperatorManifest} keeps of it, and returns one line per value
+ * the normalised rewrite drops or degrades: harness entries, per-role
+ * models, profile, tiers, unknown `defaults` keys and unknown top-level
+ * keys (plus a few wholesale shape cases). Each line names the field path
+ * and what happened, never the raw value. Mirrors the reader's rules; it
+ * does not change them. Returns `[]` for text that is not a JSON object.
+ */
+export function describeOperatorManifestDrops(rawText: string): string[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return [];
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  const top = raw as Record<string, unknown>;
+  const lines: string[] = [];
+
+  for (const key of Object.keys(top)) {
+    if (!KNOWN_TOP_LEVEL_KEYS.has(key)) {
+      lines.push(`${safeKey(key)}: unknown top-level key, dropped`);
+    }
+  }
+  for (const key of ["createdAt", "updatedAt"] as const) {
+    if (key in top && typeof top[key] !== "string") {
+      lines.push(`${key}: not a string, replaced by an empty value`);
+    }
+  }
+  if ("targets" in top && !Array.isArray(top.targets)) {
+    lines.push("targets: not an array, replaced by an empty list");
+  }
+
+  if (!("defaults" in top)) return lines;
+  if (typeof top.defaults !== "object" || top.defaults === null) {
+    lines.push("defaults: not an object, replaced by the default values");
+    return lines;
+  }
+  const defaults = top.defaults as Record<string, unknown>;
+
+  for (const key of Object.keys(defaults)) {
+    if (!KNOWN_DEFAULTS_KEYS.has(key)) {
+      lines.push(`defaults.${safeKey(key)}: unknown key, dropped`);
+    }
+  }
+
+  if ("harnesses" in defaults) {
+    if (!Array.isArray(defaults.harnesses)) {
+      lines.push("defaults.harnesses: not an array, replaced by an empty list");
+    } else {
+      defaults.harnesses.forEach((value: unknown, index: number) => {
+        if (!(HARNESSES as string[]).includes(value as string)) {
+          lines.push(`defaults.harnesses[${index}]: unknown harness, dropped`);
+        }
+      });
+    }
+  }
+
+  if ("models" in defaults) {
+    const models = defaults.models;
+    if (typeof models !== "object" || models === null) {
+      lines.push("defaults.models: not an object, dropped");
+    } else {
+      for (const key of Object.keys(models)) {
+        const value = (models as Record<string, unknown>)[key];
+        if (!(ROLES as readonly string[]).includes(key)) {
+          lines.push(`defaults.models.${safeKey(key)}: unknown role, dropped`);
+        } else if (typeof value !== "string") {
+          lines.push(`defaults.models.${key}: not a string, dropped`);
+        } else {
+          try {
+            assertValidModelId(value);
+          } catch {
+            lines.push(`defaults.models.${key}: not a valid model id, dropped`);
+          }
+        }
+      }
+    }
+  }
+
+  if (
+    "profile" in defaults &&
+    !(typeof defaults.profile === "string" && isProfile(defaults.profile))
+  ) {
+    lines.push(
+      `defaults.profile: not a valid profile, replaced by "${DEFAULT_PROFILE}"`,
+    );
+  }
+  if ("tiers" in defaults && typeof defaults.tiers !== "boolean") {
+    lines.push("defaults.tiers: not a boolean, replaced by false");
+  }
+  return lines;
+}

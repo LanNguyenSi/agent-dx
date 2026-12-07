@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
+  existsSync,
   mkdirSync,
+  readdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -15,13 +18,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { PACKAGE_VERSION } from "../src/assets.js";
-import { runDoctor } from "../src/doctor.js";
+import { resolveDoctorLockOptions, runDoctor } from "../src/doctor.js";
 import { readInstalledManifest, runInit } from "../src/init.js";
 import { DEFAULT_MODELS } from "../src/models.js";
 import type { Profile } from "../src/models.js";
 import {
   OPERATOR_HOME_ENV,
   createOperatorManifest,
+  readOperatorManifest,
   updateOperatorManifest,
   upsertOperatorTarget,
 } from "../src/operator-manifest.js";
@@ -2074,5 +2078,276 @@ describe("runDoctor: Codex instruction-budget warnings", () => {
     const report = runDoctor(home, codexRun());
     expect(report.targets[0].codexWarnings).toBeUndefined();
     expect(report.exitCode).toBe(0);
+  });
+});
+
+/** Seeds the raw operator manifest file with extra raw fields, bypassing the
+ * normalising writer, so a prune has something to drop. */
+function patchRawManifest(
+  defaultsPatch: Record<string, unknown>,
+  topPatch: Record<string, unknown> = {},
+): void {
+  const path = join(home, "manifest.json");
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  const next = {
+    ...raw,
+    ...topPatch,
+    defaults: { ...raw.defaults, ...defaultsPatch },
+  };
+  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+}
+
+/** Registers a clean and a soon-missing repo, deletes the latter, returns it. */
+function seedPrunable(): string {
+  const cleanRepo = makeRepo();
+  const missingRepo = makeRepo();
+  registerHome(defaults(), [cleanRepo, missingRepo]);
+  rmSync(missingRepo, { recursive: true, force: true });
+  return missingRepo;
+}
+
+function warningLines(stderr: string): string[] {
+  return stderr.split("\n").filter((line) => line.startsWith("warning:"));
+}
+
+describe("--prune: backup of the operator manifest", () => {
+  const backupPath = () => join(home, "manifest.json.bak");
+
+  it("a prune that removes a target leaves a byte-identical backup and rewrites the manifest", () => {
+    seedPrunable();
+    const before = readFileSync(join(home, "manifest.json"));
+    const result = runCli("--prune");
+    expect(result.status).toBe(0);
+    expect(readFileSync(backupPath()).equals(before)).toBe(true);
+    expect(readFileSync(join(home, "manifest.json")).equals(before)).toBe(
+      false,
+    );
+    expect(result.stderr).toContain(`backup: the previous operator manifest`);
+    expect(result.stderr).toContain(backupPath());
+  });
+
+  it("a second prune replaces the backup (one generation)", () => {
+    seedPrunable();
+    runCli("--prune");
+    const firstBackup = readFileSync(backupPath(), "utf8");
+    const another = makeRepo();
+    const reg = JSON.parse(readFileSync(join(home, "manifest.json"), "utf8"));
+    registerHome(defaults(), [
+      another,
+      ...reg.targets.map((t: { path: string }) => t.path),
+    ]);
+    rmSync(another, { recursive: true, force: true });
+    const before = readFileSync(join(home, "manifest.json"));
+    expect(runCli("--prune").status).toBe(0);
+    const secondBackup = readFileSync(backupPath());
+    expect(secondBackup.equals(before)).toBe(true);
+    expect(secondBackup.toString("utf8")).not.toBe(firstBackup);
+  });
+
+  it("a prune that removes nothing writes no backup and leaves the file untouched", () => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    patchRawManifest({ extraKey: "x" });
+    const before = readFileSync(join(home, "manifest.json"));
+    const result = runCli("--prune");
+    expect(result.status).toBe(0);
+    expect(existsSync(backupPath())).toBe(false);
+    expect(readFileSync(join(home, "manifest.json")).equals(before)).toBe(true);
+    expect(result.stderr).not.toContain("backup:");
+    expect(warningLines(result.stderr)).toEqual([]);
+  });
+
+  it("a backup that cannot be written leaves the manifest unchanged and exits 2", () => {
+    seedPrunable();
+    mkdirSync(backupPath());
+    writeFileSync(join(backupPath(), "keep"), "x", "utf8");
+    const before = readFileSync(join(home, "manifest.json"));
+    const result = runCli("--prune", "--json");
+    expect(result.status).toBe(2);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.error).toBe("operator-manifest-write-failed");
+    expect(parsed.message).toContain("backup");
+    expect(readFileSync(join(home, "manifest.json")).equals(before)).toBe(true);
+    expect(readdirSync(home).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("restoring the backup brings back the pruned target and the dropped field", () => {
+    const missingRepo = seedPrunable();
+    patchRawManifest({ models: { reviewer: "not a valid id!" } });
+    const beforeManifest = readOperatorManifest(home);
+    const beforeRaw = readFileSync(join(home, "manifest.json"), "utf8");
+    expect(beforeManifest?.targets.map((t) => t.path)).toContain(missingRepo);
+
+    expect(runCli("--prune").status).toBe(0);
+    const afterRaw = JSON.parse(
+      readFileSync(join(home, "manifest.json"), "utf8"),
+    );
+    expect(afterRaw.targets.map((t: { path: string }) => t.path)).not.toContain(
+      missingRepo,
+    );
+
+    copyFileSync(backupPath(), join(home, "manifest.json"));
+    expect(readFileSync(join(home, "manifest.json"), "utf8")).toBe(beforeRaw);
+    expect(readOperatorManifest(home)).toEqual(beforeManifest);
+    const doctor = JSON.parse(runCli("--json").stdout);
+    expect(doctor.targets.map((t: { path: string }) => t.path)).toContain(
+      missingRepo,
+    );
+    expect(
+      JSON.parse(readFileSync(join(home, "manifest.json"), "utf8")).defaults
+        .models.reviewer,
+    ).toBe("not a valid id!");
+  });
+});
+
+describe("--prune: warnings for values the rewrite drops", () => {
+  const RAW = "SECRETRAWVALUE";
+  const cases: [
+    string,
+    Record<string, unknown>,
+    Record<string, unknown>,
+    string,
+  ][] = [
+    [
+      "invalid model id",
+      { models: { reviewer: `${RAW} bad id` } },
+      {},
+      "defaults.models.reviewer",
+    ],
+    [
+      "non-string model",
+      { models: { reviewer: 42 } },
+      {},
+      "defaults.models.reviewer",
+    ],
+    [
+      "unknown harness",
+      { harnesses: ["claude", RAW] },
+      {},
+      "defaults.harnesses[1]",
+    ],
+    ["invalid profile", { profile: RAW }, {}, "defaults.profile"],
+    ["non-boolean tiers", { tiers: RAW }, {}, "defaults.tiers"],
+    ["unknown defaults key", { extraKey: RAW }, {}, "defaults.extraKey"],
+    ["unknown top-level key", {}, { extraTop: RAW }, "extraTop"],
+  ];
+
+  for (const [name, defaultsPatch, topPatch, fieldPath] of cases) {
+    it(`${name}: exactly one stderr warning naming ${fieldPath}, never the raw value`, () => {
+      seedPrunable();
+      patchRawManifest(defaultsPatch, topPatch);
+      const result = runCli("--prune");
+      expect(result.status).toBe(0);
+      const lines = warningLines(result.stderr);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(fieldPath);
+      expect(result.stderr).not.toContain(RAW);
+      expect(result.stdout).not.toContain(RAW);
+    });
+  }
+
+  it("with --json the warning goes to stderr and stdout is the unchanged object", () => {
+    const missingRepo = seedPrunable();
+    patchRawManifest({ models: { reviewer: 42 } });
+    const result = runCli("--prune", "--json");
+    expect(warningLines(result.stderr)).toHaveLength(1);
+    const parsed = JSON.parse(result.stdout);
+    expect(Object.keys(parsed).sort()).toEqual(
+      [
+        "operatorHome",
+        "operatorVersion",
+        "targets",
+        "pruned",
+        "exitCode",
+        "unvalidatedDropped",
+      ].sort(),
+    );
+    expect(parsed.pruned).toEqual([missingRepo]);
+  });
+
+  it("a manifest with nothing to drop prints no warning line", () => {
+    seedPrunable();
+    const result = runCli("--prune");
+    expect(result.status).toBe(0);
+    expect(warningLines(result.stderr)).toEqual([]);
+  });
+
+  it("control characters in an unknown key never reach the warning line", () => {
+    seedPrunable();
+    patchRawManifest({ "bad\nwarning: forged": 1 });
+    const result = runCli("--prune");
+    expect(warningLines(result.stderr)).toHaveLength(1);
+    expect(result.stderr).not.toContain("bad\n");
+  });
+
+  it("a non-prune run prints no warning and writes no backup", () => {
+    seedPrunable();
+    patchRawManifest({ profile: RAW });
+    const result = runCli();
+    expect(warningLines(result.stderr)).toEqual([]);
+    expect(existsSync(join(home, "manifest.json.bak"))).toBe(false);
+  });
+});
+
+describe("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS", () => {
+  const ignored = ["", "abc", "0", "-5", "Infinity", "1.5", " 200", "0200"];
+
+  it("unset: the production default is used and nothing is warned", () => {
+    expect(resolveDoctorLockOptions(undefined, true)).toEqual({});
+  });
+
+  for (const value of ignored) {
+    it(`${JSON.stringify(value)}: ignored with one warning, default used`, () => {
+      const resolved = resolveDoctorLockOptions(value, true);
+      expect(resolved.lockOptions).toBeUndefined();
+      expect(resolved.warning).toContain("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS");
+
+      const missing = seedPrunable();
+      const result = runCliWithEnv(
+        { OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: value },
+        "--prune",
+      );
+      expect(result.status).toBe(0);
+      const lines = warningLines(result.stderr);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS");
+      if (value.length > 0) expect(lines[0]).not.toContain(value);
+      expect(result.stdout).toContain(missing);
+    });
+  }
+
+  it('"200": accepted, passed to the lock, no warning, a held lock times out', () => {
+    expect(resolveDoctorLockOptions("200", true)).toEqual({
+      lockOptions: { timeoutMs: 200, pollMs: 10 },
+    });
+    seedPrunable();
+    const lockPath = join(home, ".manifest.lock");
+    mkdirSync(lockPath);
+    writeFileSync(join(lockPath, "owner"), "other-process", "utf8");
+    try {
+      const result = runCliWithEnv(
+        { OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: "200" },
+        "--prune",
+        "--json",
+      );
+      expect(result.status).toBe(2);
+      expect(JSON.parse(result.stdout).error).toBe("operator-manifest-locked");
+      expect(warningLines(result.stderr)).toEqual([]);
+    } finally {
+      rmSync(lockPath, { recursive: true, force: true });
+    }
+  });
+
+  it("an unsafe integer is ignored", () => {
+    expect(
+      resolveDoctorLockOptions("99999999999999999999", true).lockOptions,
+    ).toBeUndefined();
+  });
+
+  it("without --prune the variable is not read and nothing is warned", () => {
+    expect(resolveDoctorLockOptions("abc", false)).toEqual({});
+    seedPrunable();
+    const result = runCliWithEnv({ OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: "abc" });
+    expect(warningLines(result.stderr)).toEqual([]);
   });
 });

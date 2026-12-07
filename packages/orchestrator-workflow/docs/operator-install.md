@@ -123,6 +123,20 @@ has no manifest). Do not schedule `--prune` while targets live on such a
 mount. After a non-empty prune the human output prints a restore hint after the pruned list;
 `orchestrator-workflow adopt <dir>` restores a pruned entry once the target is
 available again. The `--json` output is unchanged.
+Before a prune rewrites the file, the previous bytes are copied to
+`manifest.json.bak` in the operator home (one generation: the next prune
+replaces it; a prune that removes nothing writes none). If that copy cannot
+be written the prune stops with exit `2` and the manifest is left as it was.
+To undo a prune, copy the backup over `manifest.json`. The rewrite also drops
+or resets values the normalized form does not keep (an invalid or non-string
+model id, an unknown harness, an invalid `profile`, a non-boolean `tiers`,
+unknown keys under `defaults` or at the top level); each is named on stderr
+as one `warning:` line with its field path (for example
+`defaults.models.reviewer`) and never its value, in `--json` mode too, where
+stdout stays one object. The test-only variable
+`OW_DOCTOR_TEST_LOCK_TIMEOUT_MS` is read only with `--prune` and accepts only
+a positive whole number of milliseconds without leading zeros; any other
+value is ignored with a stderr warning and the default lock timeout applies.
 For a legacy opencode leaf without a recorded provider-qualified model id,
 doctor reports `Routing comparison incomplete` and includes
 `routingComparisonGaps` in JSON instead of declaring a false routing
