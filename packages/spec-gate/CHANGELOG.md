@@ -20,6 +20,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   git call that runs past its limit now says in its message which limit it was
   and which setting changes it.
 
+### Docs
+
+- `docs/formats.md` and the comments in `src/formats/config.ts` now say what
+  `signing_keys` does: the key is reserved and not evaluated. `config.yaml`
+  keeps accepting it and validating it as a list of distinct non-empty strings
+  (an entry may contain spaces, so a fingerprint line is accepted), and nothing
+  in spec-gate reads the list, so writing keys into it enables no signature
+  check and an empty list skips none; the parser and the validator are
+  unchanged. The same page pair is corrected on versions: the quickstart of
+  `README.md` and the pasted report lines of `docs/example.md` write
+  `gate_version`, and the `--version` output, as `<version>`, the placeholder
+  `docs/init.md` already uses, so an example names no release older than the
+  installed one. `docs/init.md` and the release notes are untouched, and
+  `test/example.test.ts` already normalises `gate_version` before it compares
+  the page with the CLI.
+
 ### Security
 
 - A git child no longer starts in the scanned repository and no longer finds

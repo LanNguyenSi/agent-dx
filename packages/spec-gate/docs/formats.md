@@ -812,18 +812,28 @@ questions:
   warn_above: 7
 approvers: [alice, bob]
 agent_identities: [spec-bot]
-signing_keys: []
+signing_keys: []  # reserved: parsed, validated, never read
 review_enforcement: require
 approval: required
 specs_root: specs
 ```
 
 Every key is optional. Defaults: `questions.warn_above` is 7, the three lists
-are empty, `review_enforcement` is `require`, `approval` is `required`,
-`specs_root` is `specs`. An
-empty file is an error; write `{}` to accept every default.
+are empty (`signing_keys` is reserved: it is parsed and validated but never
+read, so its default and its value change nothing), `review_enforcement` is
+`require`, `approval` is `required`, `specs_root` is `specs`. An empty file is
+an error; write `{}` to accept every default.
 A person who is both an approver and an agent identity is not a parse error;
 the approval check reports it.
+
+`signing_keys` is reserved and not evaluated. The parser accepts the key and
+validates its value as a list of distinct non-empty strings; unlike an
+`approvers` or `agent_identities` entry, an entry here may contain spaces, so
+a fingerprint line is accepted. Nothing else in spec-gate reads the list: no
+check consults it, so writing keys into it enables no signature check and an
+empty list skips no check. A value that is no list, an entry that is no string
+or is empty, and a repeated entry are errors, as they are for the other two
+lists.
 
 `review_enforcement` is `require` or `report`. It says what condition 6 of
 the approval check does with a review enforcement the host cannot read:
