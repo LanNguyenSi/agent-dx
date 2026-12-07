@@ -139,36 +139,26 @@ Two `code-slop` rules analyse symbols across all files in the scan root rather t
 
 ### Enabling the corpus pre-pass
 
-Three equivalent switches, use whichever fits your workflow:
+Three switches are needed together, and the pre-pass is only one of them:
 
-**Environment variable** (one-off or CI step):
+1. the corpus pre-pass, which builds the cross-file index the two rules read (`SLOP_CORPUS=1`, `corpus: true`, or `corpusEnabled: true`);
+2. the `code-slop` pack, which is off by default (`packs: { code-slop: true }` in the config, or `--pack code-slop` on the CLI);
+3. the two rules themselves, each `enabledByDefault: false`, via the `rules` key.
+
+Switching on the pre-pass alone is not enough: the index is built, the pack stays off, both rules stay off, and the run reports nothing, which is indistinguishable from a clean codebase. The pre-pass itself has three equivalent forms, use whichever fits your workflow, but pair it with the other two switches:
+
+**Environment variable** (one-off or CI step), with the pack named on the command line and the two rules coming from the config:
 
 ```sh
-SLOP_CORPUS=1 slop-detector check src/
+SLOP_CORPUS=1 slop-detector check src/ --pack code-slop --config slop.config.yml
 ```
 
-**Config file** (`slop.config.yml`):
+**Config file** (`slop.config.yml`), which carries all three switches so the command needs nothing but the config, here `slop-detector check src/ --config slop.config.yml`:
 
 ```yaml
 corpus: true
-```
-
-**Programmatic API** (`CheckOptions`):
-
-The package is not on npm (the registry name belongs to an unrelated package), so `slop-detector` resolves only after you install it from a local build, for example `npm install <path-to-agent-dx>/packages/slop-detector` after `npm run build` there.
-
-```ts
-import { checkFiles } from "slop-detector";
-checkFiles(files, { packs, config, corpusEnabled: true });
-```
-
-### Opting individual rules in
-
-Because both rules are `enabledByDefault: false` you must also enable them via the `rules` key:
-
-```yaml
-# slop.config.yml
-corpus: true # enable the pre-pass
+packs:
+  code-slop: true
 
 rules:
   code-slop/unused-export:
@@ -177,15 +167,62 @@ rules:
     enabled: true
 ```
 
+**Programmatic API** (`CheckOptions`):
+
+The package is not on npm (the registry name belongs to an unrelated package), so `slop-detector` resolves only after you install it from a local build, for example `npm install <path-to-agent-dx>/packages/slop-detector` after `npm run build` there.
+
+```ts
+import { allPacks, checkFiles, mergeConfig } from "slop-detector";
+
+// `mergeConfig` fills in the defaults, so this names only the three switches.
+const config = mergeConfig({
+  corpus: true,
+  packs: { "code-slop": true },
+  rules: {
+    "code-slop/unused-export": { enabled: true },
+    "code-slop/single-callsite-helper": { enabled: true },
+  },
+});
+checkFiles(files, { packs: allPacks, config, corpusEnabled: true });
+```
+
+### Opting individual rules in
+
+Because both rules are `enabledByDefault: false` you must also enable them via the `rules` key, alongside the pre-pass switch and the pack:
+
+```yaml
+# slop.config.yml
+corpus: true # enable the pre-pass
+packs:
+  code-slop: true # the pack is off by default
+
+rules:
+  code-slop/unused-export:
+    enabled: true
+  code-slop/single-callsite-helper:
+    enabled: true
+```
+
+A `rules` entry alone changes nothing either: the rule is enabled inside a pack that the engine skips. `--pack code-slop` is the exception to the pack switch: a pack named on the command line runs even when the config leaves it off, and each rule's own `enabled` entry still decides whether it fires.
+
 ### Marking a src barrel as an entrypoint
 
-`package.json` `main`/`bin`/`exports` fields typically point at compiled output (`dist/index.js`). When the scan targets `src/`, those paths don't resolve to any file in the scan root, so the real `src/` public-API barrel is never recognised as an entrypoint and its re-exports get flagged as unused. Use `entrypointGlobs` to mark it explicitly:
+`package.json` `main`/`bin`/`exports` fields typically point at compiled output (`dist/index.js`). When the scan targets `src/`, those paths don't resolve to any file in the scan root, so the real `src/` public-API barrel is never recognised as an entrypoint and its re-exports get flagged as unused. Use `entrypointGlobs` to mark it explicitly. That entry is the only addition below; the pre-pass switch, the pack and the two rule entries are still required:
 
 ```yaml
 # slop.config.yml
 corpus: true
+packs:
+  code-slop: true
+
 entrypointGlobs:
   - "src/index.ts"
+
+rules:
+  code-slop/unused-export:
+    enabled: true
+  code-slop/single-callsite-helper:
+    enabled: true
 ```
 
 Patterns are matched against each scanned file's path relative to the anchor described in [Path pattern anchor](#path-pattern-anchor); a bare `checkFiles([...])` call with no `scanRoot` option falls back the same way, to the nearest directory containing a `package.json`, and failing that, `process.cwd()`. A pattern must not start with `/`: that can never match a relative path and is rejected at config-load time. A pattern that matches zero scanned files (a typo, or the wrong root assumption) doesn't fail silently: `checkFiles`'s returned `CheckSummary.warnings` names it. There's no equivalent guard against an _overly broad_ pattern, though: `entrypointGlobs: ["**"]` is valid config that silently exempts every file and reduces both rules to zero output; treat a broad barrel pattern as suspicious paired with the two rules producing nothing.

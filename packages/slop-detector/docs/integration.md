@@ -123,9 +123,13 @@ lint-staged appends the staged file paths to the command; `check` accepts severa
 ```yaml
 - name: Slop check
   run: |
-    (cd packages/slop-detector && npm install && npm run build)
+    (cd packages/slop-detector && npm ci --no-audit --no-fund && npm run build)
     node packages/slop-detector/dist/cli.js check . --format json > slop-report.json
 ```
+
+Install from the lockfile (`npm ci --no-audit --no-fund`): the package's `package-lock.json` is committed, so a clean install fails loudly when the lockfile and `package.json` disagree instead of quietly resolving different versions. The composite action installs the same way.
+
+Give the job a `timeout-minutes` value. When you use the composite action you cannot bound its install and build steps from the outside, because a composite step accepts no `timeout-minutes`; the job's value is the only bound those steps get. The reusable workflow sets its own with `timeout-minutes: 5` on the job.
 
 For annotated pull request checks, use the composite action (see [GitHub Action](../README.md#github-action)). With `changed-files-only`, the action never follows a changed symbolic link or reads a file whose real path leaves the workspace; each such entry is named in an annotation instead. To run workflow-slop in another repository as its own job, use the reusable workflow (see [Use from another repo](workflow-slop.md#use-from-another-repo)).
 
