@@ -253,7 +253,9 @@ line); templates, skills, and subagent definitions are kit-owned and
 conflict-checked by file hash; `.ai/workflow/manifest.json` is the kit's
 state file. `apply` installs through the same path and is subject to the
 same rules, refreshing this target's entry in the operator manifest on
-every run. See [Install reference](docs/install-reference.md) for the
+every run that the [kit-version pin](docs/operator-install.md) does not
+skip (a target pinned to a different version is skipped before its entry
+is touched). See [Install reference](docs/install-reference.md) for the
 exact per-file ownership rules.
 
 The installer never reads, writes, or removes through a symbolic link in the

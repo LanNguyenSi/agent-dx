@@ -10519,3 +10519,95 @@ describe("briefing validator constants match the input contract and the Narrow r
     expect((sentence as RegExpMatchArray)[1]).toBe(expected);
   });
 });
+
+/**
+ * The run templates are shipped with comment pointers that tell a reader where
+ * a rule actually lives. The review-round escalation budget and the reviewer
+ * output contract's reproduction/recurrence fields are not in SKILL.md; they
+ * live in the skill's `references/review-and-recovery.md` and
+ * `references/evidence-and-probes.md`. These checks guard the shipped
+ * templates so every `references/<file>.md` pointer names a file that ships
+ * under `assets/skill/references/`, the named heading or workflow step exists
+ * there, and none of these three rules is attributed back to SKILL.md.
+ */
+describe("run templates point their rule pointers at shipped skill references, not at SKILL.md", () => {
+  const templatesDir = `${PACKAGE_DIR}/assets/templates`;
+  const referencesDir = `${PACKAGE_DIR}/assets/skill/references`;
+  const skillDir = `${PACKAGE_DIR}/assets/skill`;
+
+  const templateNames = readdirSync(templatesDir)
+    .filter((f) => f.endsWith(".md"))
+    .sort();
+
+  const referencePointerRe = /references\/([A-Za-z0-9._-]+\.md)/g;
+
+  it("the templates directory is non-empty (guards the scans below against a vacuous pass)", () => {
+    expect(templateNames.length).toBeGreaterThan(0);
+  });
+
+  it("every references/<file>.md pointer in a template names a file that ships under assets/skill/references", () => {
+    let pointerTotal = 0;
+    for (const name of templateNames) {
+      const body = readFileSync(`${templatesDir}/${name}`, "utf8");
+      const targets = [...body.matchAll(referencePointerRe)].map((m) => m[1]);
+      pointerTotal += targets.length;
+      for (const target of targets) {
+        expect(
+          existsSync(`${referencesDir}/${target}`),
+          `${name} points at references/${target}, which is not shipped under assets/skill/references/`,
+        ).toBe(true);
+      }
+    }
+    expect(pointerTotal).toBeGreaterThan(0);
+  });
+
+  it("no shipped template attributes the escalation budget or the reviewer contract to SKILL.md", () => {
+    for (const name of templateNames) {
+      const body = readFileSync(`${templatesDir}/${name}`, "utf8");
+      expect(
+        body,
+        `${name} still names SKILL.md as the home of a rule that lives in a reference file`,
+      ).not.toContain("SKILL.md");
+    }
+  });
+
+  it("03-decisions.md points its escalation-budget row at review-and-recovery.md's shipped heading", () => {
+    const decisions = readFileSync(`${templatesDir}/03-decisions.md`, "utf8");
+    expect(decisions).toContain(
+      "the Review-round escalation budget in the skill's `references/review-and-recovery.md`",
+    );
+    const recovery = readFileSync(
+      `${referencesDir}/review-and-recovery.md`,
+      "utf8",
+    );
+    expect(recovery).toMatch(/^## Review-round escalation budget$/m);
+  });
+
+  it("05-review-findings.md points its reproduction and recurrence notes at the shipped reference file and heading", () => {
+    const review = readFileSync(
+      `${templatesDir}/05-review-findings.md`,
+      "utf8",
+    );
+    expect(review).toContain(
+      "`reproduction` field (the skill's `references/evidence-and-probes.md`, workflow step 7)",
+    );
+    expect(review).toContain(
+      "trigger (the skill's `references/review-and-recovery.md`, Review-round escalation budget)",
+    );
+    const evidence = readFileSync(
+      `${referencesDir}/evidence-and-probes.md`,
+      "utf8",
+    );
+    expect(evidence).toMatch(/^7\. \*\*Delegate review\.\*\*/m);
+    const recovery = readFileSync(
+      `${referencesDir}/review-and-recovery.md`,
+      "utf8",
+    );
+    expect(recovery).toMatch(/^## Review-round escalation budget$/m);
+  });
+
+  it("SKILL.md does not itself carry the escalation-budget heading the templates now cite (the reason the pointer moved)", () => {
+    const skill = readFileSync(`${skillDir}/SKILL.md`, "utf8");
+    expect(skill).not.toMatch(/^## Review-round escalation budget$/m);
+  });
+});
