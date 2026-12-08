@@ -1713,7 +1713,7 @@ class GitTimeoutError extends Error {
 // at least one group is live, so a caller that embeds this module keeps its
 // own signal behaviour in between.
 const liveGroups = new Set();
-const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+const INTERRUPT_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
 const signalListeners = new Map();
 const CAN_KILL_GROUP = process.platform !== "win32";
 
@@ -1731,12 +1731,20 @@ function killGroup(child) {
 
 function trackGroup(child) {
   if (liveGroups.size === 0) {
-    for (const [signal, code] of Object.entries(SIGNAL_EXIT_CODES)) {
+    for (const signal of INTERRUPT_SIGNALS) {
       const listener = () => {
         for (const live of liveGroups) {
           killGroup(live);
         }
-        process.exit(code);
+        // Remove every handler, then end by the same signal so that a parent
+        // shell sees a signal death (128 + n) and its loop stops. Another
+        // listener of this signal (an embedding caller) has already been
+        // called for this delivery, so the signal is only re-raised when
+        // none is left: Node's default disposition then ends the process.
+        removeSignalListeners();
+        if (process.listenerCount(signal) === 0) {
+          process.kill(process.pid, signal);
+        }
       };
       signalListeners.set(signal, listener);
       process.on(signal, listener);
@@ -1748,11 +1756,15 @@ function trackGroup(child) {
 function untrackGroup(child) {
   liveGroups.delete(child);
   if (liveGroups.size === 0) {
-    for (const [signal, listener] of signalListeners) {
-      process.removeListener(signal, listener);
-    }
-    signalListeners.clear();
+    removeSignalListeners();
   }
+}
+
+function removeSignalListeners() {
+  for (const [signal, listener] of signalListeners) {
+    process.removeListener(signal, listener);
+  }
+  signalListeners.clear();
 }
 
 // extraOptions.timeoutMs (above 0): the call runs in a process group of its
