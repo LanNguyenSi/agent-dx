@@ -99,15 +99,47 @@ function advanceRemote(repo) {
 // pidFiles: files a stand-in program writes its pid to. They are registered
 // when the fixture is made, so a case that fails before it reads the pid still
 // has its stand-in killed.
-const cleanup = { pids: [], pidFiles: [], servers: [], sockets: [] };
+// groups: the process group of every stand-in, taken while it runs. A fetch
+// that a case leaves behind lives in a group of its own with its stand-in, so
+// the whole group is killed, not only the pid the stand-in wrote.
+const cleanup = { pids: [], pidFiles: [], groups: new Set(), servers: [], sockets: [] };
+
+// The process group of a live pid, or null. Never the group of this process:
+// a kill of that would end the test run itself.
+function groupOf(pid) {
+  try {
+    const own = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" });
+    const text = execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" });
+    const group = /^\s*(\d+)\s*$/.test(text) ? Number(text) : null;
+    return group && group !== Number(own) ? group : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function trackStandIn(pid) {
+  cleanup.pids.push(pid);
+  const group = groupOf(pid);
+  if (group) {
+    cleanup.groups.add(group);
+  }
+}
 
 afterEach(async () => {
   for (const pidFile of cleanup.pidFiles.splice(0)) {
     const pid = readPid(pidFile);
     if (pid) {
-      cleanup.pids.push(pid);
+      trackStandIn(pid);
     }
   }
+  for (const group of cleanup.groups) {
+    try {
+      process.kill(-group, "SIGKILL");
+    } catch (error) {
+      // already gone
+    }
+  }
+  cleanup.groups.clear();
   for (const pid of cleanup.pids.splice(0)) {
     try {
       process.kill(pid, "SIGKILL");
@@ -154,7 +186,7 @@ function hangViaSilentServer(repo, server) {
 function hangViaUploadPack(root, repo) {
   const pidFile = path.join(root, `${path.basename(repo.repoPath)}.pid`);
   const script = path.join(root, `${path.basename(repo.repoPath)}-uploadpack.sh`);
-  fs.writeFileSync(script, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 300\n`, "utf8");
+  fs.writeFileSync(script, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`, "utf8");
   fs.chmodSync(script, 0o755);
   git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
   cleanup.pidFiles.push(pidFile);
@@ -177,7 +209,7 @@ function hangWithPipeHolder(root, repo) {
       'const { spawn } = require("node:child_process");',
       'const fs = require("node:fs");',
       `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
-      'const holder = spawn("sleep", ["300"], { detached: true, stdio: "inherit" });',
+      'const holder = spawn("sleep", ["60"], { detached: true, stdio: "inherit" });',
       `fs.writeFileSync(${JSON.stringify(holderPidFile)}, String(holder.pid));`,
       "setInterval(() => {}, 1000);",
       ""
@@ -203,7 +235,7 @@ function readPid(pidFile) {
 async function waitForPid(pidFile) {
   const pid = await until(() => readPid(pidFile));
   assert.ok(pid > 0, "the stand-in program did not start");
-  cleanup.pids.push(pid);
+  trackStandIn(pid);
   return pid;
 }
 
@@ -766,6 +798,12 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     } finally {
       killSpy.mockRestore();
       process.off(signal, callerListener);
+      // After a failed step the second fetch may be live with a stand-in that
+      // has not written its pid yet. Wait for it, so that the cleanup after
+      // the case finds the pid and kills the whole group.
+      if (secondPending) {
+        await until(() => readPid(secondStand.pidFile), 5000);
+      }
       const holderPid = readPid(firstStand.holderPidFile);
       if (holderPid) {
         try {
