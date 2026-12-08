@@ -1736,6 +1736,10 @@ function trackGroup(child) {
         for (const live of liveGroups) {
           killGroup(live);
         }
+        // The killed children are only dropped when they close. Until then
+        // a limited fetch started by an embedding caller must see an empty
+        // set, so that it installs the handlers again.
+        liveGroups.clear();
         // Remove every handler, then end by the same signal so that a parent
         // shell sees a signal death (128 + n) and its loop stops. Another
         // listener of this signal (an embedding caller) has already been
