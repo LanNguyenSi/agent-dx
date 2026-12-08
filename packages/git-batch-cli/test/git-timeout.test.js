@@ -656,6 +656,62 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   });
 }
 
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  test(`${signal}: a limited fetch started before the stopped groups have closed is guarded again`, async () => {
+    const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const before = names.map((name) => process.listenerCount(name));
+    const base = before[names.indexOf(signal)];
+    const root = tmp("git-batch-timeout-window-");
+    const first = setupClonedRepo(root, "a-first");
+    const second = setupClonedRepo(root, "b-second");
+    const firstStand = hangViaUploadPack(root, first);
+    const secondStand = hangViaUploadPack(root, second);
+    let delivered = 0;
+    let secondPending = null;
+    let countAtStart = null;
+    const callerListener = () => {
+      delivered += 1;
+      if (delivered > 1) {
+        return;
+      }
+      // A microtask runs after every listener of this delivery (git-batch's
+      // handler has killed the first group by then) and before any I/O, so
+      // the first child's close event cannot have arrived: the first group
+      // is still in the live set when the second fetch starts.
+      queueMicrotask(() => {
+        secondPending = runGitAsync(second.repoPath, ["fetch", "--quiet"], { timeoutMs: 60000 });
+        secondPending.catch(() => {});
+        countAtStart = process.listenerCount(signal);
+      });
+    };
+    // installed before the fetch starts: a real signal never reaches this
+    // process without a listener
+    process.on(signal, callerListener);
+    let secondDelivered = null;
+    try {
+      const firstPending = runGitAsync(first.repoPath, ["fetch", "--quiet"], { timeoutMs: 60000 });
+      firstPending.catch(() => {});
+      const firstPid = await waitForPid(firstStand.pidFile);
+      process.kill(process.pid, signal);
+      assert.ok(await until(() => delivered === 1), "the first signal reaches the caller");
+      assert.ok(secondPending, "the second fetch started in the window");
+      // caller's listener and git-batch's own, installed again at once
+      assert.equal(countAtStart, base + 2);
+      assert.ok(await until(() => !alive(firstPid)), "the first stand-in program must be gone");
+      const secondPid = await waitForPid(secondStand.pidFile);
+      process.kill(process.pid, signal);
+      assert.ok(await until(() => !alive(secondPid)), "the second stand-in program must be gone");
+      await secondPending.catch(() => {});
+      await sleep(200);
+      secondDelivered = delivered;
+    } finally {
+      process.off(signal, callerListener);
+    }
+    assert.equal(secondDelivered, 2);
+    assert.deepEqual(names.map((name) => process.listenerCount(name)), before);
+  });
+}
+
 test("a run without a time limit keeps git in the group of git-batch", async () => {
   const root = tmp("git-batch-timeout-nogroup-");
   const hang = setupClonedRepo(root, "a-hang");
