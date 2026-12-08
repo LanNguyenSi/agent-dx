@@ -210,9 +210,10 @@ program and, with git 2.38 or newer, a bare repository is never found by
 walking up from the spec directory. A git call that is stopped
 by a signal is a `git-failed` error, never an exit status. A git call that runs
 past its limit of 30 seconds (or of `SPEC_GATE_GIT_TIMEOUT`, a whole number of
-seconds from 1 to 3600; any other value stops the command with exit 2 before
-its first git call) is a `git-failed` error whose message names the limit and
-the setting. The program is the first `git` at an absolute entry of `PATH`,
+seconds from 1 to 3600; not in 0.3.0: there only the intake verbs read it; any
+other value stops the command with exit 2 before its first git call) is a
+`git-failed` error whose message names the limit and the setting. The program
+is the first `git` at an absolute entry of `PATH`,
 started outside the repository (see [commands.md](commands.md#the-git-calls-of-every-verb)).
 
 The repository check. Git looks for the repository from `<spec-dir>` upwards,

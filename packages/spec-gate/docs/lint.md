@@ -429,8 +429,9 @@ overrides before the subcommand (`safe.bareRepository=explicit`,
 program and, with git 2.38 or newer, a bare repository is never found by
 walking up), a time limit and an output cap of 4 MiB. The time limit is 30
 seconds, or the number of seconds in the environment variable
-`SPEC_GATE_GIT_TIMEOUT` (a whole number from 1 to 3600; any other value stops
-the verb with exit 2 before its first git call). The program is the first
+`SPEC_GATE_GIT_TIMEOUT` (a whole number from 1 to 3600; not in 0.3.0: there
+only the intake verbs read it; any other value stops the verb with exit 2
+before its first git call). The program is the first
 `git` found at an absolute entry of `PATH` (empty and relative entries are
 skipped), and the child starts in the directory of the running node binary,
 outside the repository, so a file the repository holds can never be what runs;

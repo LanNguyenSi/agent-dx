@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed one. `docs/init.md` and the release notes are untouched, and
   `test/example.test.ts` already normalises `gate_version` before it compares
   the page with the CLI.
+- The 0.3.0 release note for `intake github` claimed it writes under the default spec root `specs/` only and does not read `specs_root` yet; that note was corrected to the shipped behaviour: it writes under the `specs_root` of the fetched commit, as `intake file` does. Nothing changed but the note.
 
 ### Security
 
@@ -98,8 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sets them, `--branch <name>` included. `<issue>`
   is `<owner>/<name>#<number>`, or the number alone with `--github-repo
   <owner/name>`; a number that is a pull request is refused. It writes under the
-  default spec root `specs/` only and does not read `specs_root` yet. Every request it
-  makes is a `GET` and one that is not is refused before it leaves; it follows no
+  `specs_root` of the fetched commit, as `intake file` does (see Fixed below).
+  Every request it makes is a `GET` and one that is not is refused before it
+  leaves; it follows no
   redirect, caps a response at 4 MiB and the comment list at 100 per page for at
   most 30 pages, and the token comes from `GITHUB_TOKEN` only: no option takes
   it, an empty value reads unauthenticated with no `Authorization` header, and
