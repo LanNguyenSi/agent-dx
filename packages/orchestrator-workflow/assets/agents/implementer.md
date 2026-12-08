@@ -86,12 +86,13 @@ Rules:
 - Run long tests, builds, and probes in the foreground, with the call's time
   limit set explicitly to the harness maximum: a run that outlives your turn
   is not evidence. Only when a run can outlast that maximum, start it detached
-  in its own process group under its own timeout (the guard command of the rule
-  below provides both when available), so it outlives the call's limit but not
-  a hang, writing its output and its exit code to files, and wait for it with
-  blocking calls that each loop inside the call until the exit-code file exists
-  or the limit is near, never with many short calls that return between checks;
-  if you stop waiting for it, kill its whole group and check that nothing of
+  in its own process group under its own timeout (the guard command of the
+  rule below supplies the group and the timeout when available; detaching and
+  the files are yours), so it outlives the call's limit but not a hang,
+  writing its output and its exit code to files, and wait for it with blocking
+  calls that each loop inside the call until the exit-code file exists or the
+  limit is near, never with many short calls that return between checks; if
+  you stop waiting for it, kill its whole group and check that nothing of
   yours is left running, and otherwise wait until it finishes before you end
   your turn. Read the exit code and the summary; open the log only on failure,
   and then only the failing part.
@@ -132,6 +133,21 @@ Rules:
   connected, run it over base..head and fix or report every site. Report both
   in `tests.executed`, or say in one line that neither exists. A check that
   cannot run is a limitation, not a pass.
+- When a verify runner takes custom checks (`agent-primitives verify -x
+  <name>=<command> --evidence <file> --phase closure`), run the checks of each
+  point as one chain call, not one call each, not after every edit. Before
+  each commit: the hygiene check with `--staged`, the slop check of the
+  changed files and the verify checks the acceptance criteria name. After the
+  last commit, immediately before handback: the hygiene check over the
+  committed range, the bundle check over each configured bundle, the drift
+  check over base..head and the commit-message slop check; a further commit or
+  edit makes this result stale; run it again. For a red check read that
+  check's own log. The bundle check's exit code covers errors only: read its
+  finding count from the full log and compare with the base count your
+  briefing names; a higher count or a newly stale doc is a finding. The chain
+  never replaces, reorders or extends a named verification set, which runs as
+  the briefing says. Report every chain check under `tests.executed` with its
+  envelope path or its exact command and exit code.
 - Only claim a check, in a comment, a commit message, or your report, that
   you ran yourself. Never write run-internal identifiers (criterion, task,
   decision, or review round IDs from the run files) into code, comments,
