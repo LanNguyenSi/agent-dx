@@ -1,9 +1,16 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { readAsset as readRawAsset } from "../src/assets.js";
 
 const readAsset = (path: string) => readRawAsset(path);
 const unwrap = (text: string) => text.replace(/\s+/g, " ");
+const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
+const readPackageDoc = (path: string) =>
+  readFileSync(resolvePath(PACKAGE_DIR, path), "utf8");
 
 const SPEC_MARKER = "<!-- spec: ref = none -->";
 const SPEC_MARKER_BOUND =
@@ -277,6 +284,140 @@ describe("the red-first evidence and merge facts below the closure section", () 
     );
     expect(closureSection).toContain(
       "which role writes that test-only commit is not decided here",
+    );
+  });
+});
+
+/**
+ * Three restating clauses of the definition site carry rules that no other
+ * pin reached: the digest equality the reviewer compares at the head, the
+ * difference between the `--default-ref` placeholder and the marker's `ref`,
+ * and the closed set of three touch points. Each is pinned as a whole clause,
+ * unwrapped, so a reworded clause fails the pin instead of sliding past a
+ * single-word grep.
+ */
+describe("the definition site's digest, ref, and touch-point clauses", () => {
+  const specHandover = unwrap(readAsset("skill/references/spec-handover.md"));
+
+  it("requires the digest printed at the head to equal the marker's digest", () => {
+    expect(specHandover).toContain(
+      "It runs the spec tool's final lint and its digest at the head: the final lint must report no error, and the digest it prints must equal the marker's digest.",
+    );
+  });
+
+  it("keeps the placeholder distinct from the marker's ref, which names a spec directory and commit", () => {
+    expect(specHandover).toContain(
+      "not the marker's `ref`, which is `<spec-dir>@<commit>` and names which spec directory and commit to check",
+    );
+  });
+
+  it("adds no fourth touch point beside the three this file defines", () => {
+    expect(specHandover).toContain(
+      "The kit adds no fourth touch point beside the three this file defines: the marker binds the spec, the interrupt reports a wrong spec, and the reviewer's spec duty proves the head",
+    );
+  });
+});
+
+/**
+ * The two human docs of the package restate the spec handover in short and
+ * point at the one definition site: README.md's and docs/run-contracts.md's
+ * `Spec handover` sections each carry a relative link that resolves on disk,
+ * name the `interrupt_reason` field and the `spec` marker by the reference's
+ * spelling, and restate the marker, the interrupt, the reviewer duty and the
+ * closure rule as whole clauses. The docs are read from the package, not from
+ * the asset root.
+ */
+describe("the human docs restate the handover and link the definition site", () => {
+  const MARKER_CLAUSE =
+    "`<!-- spec: ref = none -->` binds nothing, and the bound form `<!-- spec: ref = <spec-dir>@<commit>, digest = sha256:<hex> -->` names the spec directory, the commit the spec is read at, and the digest of the spec's normative layer at that commit";
+  const INTERRUPT_CLAUSE =
+    "`interrupt_reason` set to one of `contradicts-acceptance`, `unsolvable`, or `too-many-open-questions`";
+  const INTERRUPT_CLAUSE_CONTRACTS =
+    "`interrupt_reason`, which is `none` on every other return and one of `contradicts-acceptance`, `unsolvable`, or `too-many-open-questions` together with `status: blocked`";
+  const REVIEWER_CLAUSE =
+    "a final-lint error, a digest other than the marker's, or a spec check that could not run is a high finding that blocks acceptance";
+  const REVIEWER_CLAUSE_CONTRACTS =
+    "The reviewer's spec findings (a final-lint error at the head, a digest other than the marker's, a spec check that could not run) use the existing finding fields";
+  const CLOSURE_CLAUSE = "Closing the bound spec stays the spec tool's";
+  const CLOSURE_CLAUSE_CONTRACTS =
+    "closing the bound spec stays the spec tool's";
+
+  const docs = [
+    {
+      name: "README.md",
+      text: readPackageDoc("README.md"),
+      dir: "",
+      link: "assets/skill/references/spec-handover.md",
+      markerClause: MARKER_CLAUSE,
+      interruptClause: INTERRUPT_CLAUSE,
+      reviewerClause: REVIEWER_CLAUSE,
+      closureClause: CLOSURE_CLAUSE,
+    },
+    {
+      name: "docs/run-contracts.md",
+      text: readPackageDoc("docs/run-contracts.md"),
+      dir: "docs",
+      link: "../assets/skill/references/spec-handover.md",
+      markerClause: "a bound `spec` marker",
+      interruptClause: INTERRUPT_CLAUSE_CONTRACTS,
+      reviewerClause: REVIEWER_CLAUSE_CONTRACTS,
+      closureClause: CLOSURE_CLAUSE_CONTRACTS,
+    },
+  ];
+
+  /** The doc's own Spec handover section, up to the next level-2 heading. */
+  const sectionOf = (text: string): string => {
+    expect(text, "no Spec handover section").toContain("\n## Spec handover\n");
+    const rest = text.slice(text.indexOf("## Spec handover"));
+    const next = rest.indexOf("\n## ");
+    return unwrap(rest.slice(0, next === -1 ? rest.length : next));
+  };
+
+  for (const {
+    name,
+    text,
+    dir,
+    link,
+    markerClause,
+    interruptClause,
+    reviewerClause,
+    closureClause,
+  } of docs) {
+    it(`${name} links the definition site with a relative link that resolves`, () => {
+      expect(text).toContain(`[\`spec-handover.md\`](${link})`);
+      expect(
+        existsSync(resolvePath(PACKAGE_DIR, dir, link)),
+        `the ${link} link target is missing`,
+      ).toBe(true);
+    });
+
+    it(`${name} names the interrupt_reason field and the spec marker in its section`, () => {
+      const section = sectionOf(text);
+      expect(section).toContain("`interrupt_reason`");
+      expect(section).toContain("`spec` marker");
+    });
+
+    it(`${name} restates the marker, the interrupt, the reviewer duty and closure as whole clauses`, () => {
+      const section = sectionOf(text);
+      expect(section).toContain(markerClause);
+      expect(section).toContain(interruptClause);
+      expect(section).toContain(reviewerClause);
+      expect(section).toContain(closureClause);
+    });
+  }
+
+  it("docs/run-contracts.md says the spec rows arrive from the export as data", () => {
+    expect(sectionOf(docs[1].text)).toContain(
+      "Its `acceptance_criteria` and its test-plan rows arrive as data from the spec tool's export, which the orchestrator briefs the task slicer with, so the acceptance-criteria contract above applies to them unchanged",
+    );
+  });
+
+  it("places the README section inside the Run modes to Operator-level install gap", () => {
+    const readme = docs[0].text;
+    const specHandover = readme.indexOf("## Spec handover");
+    expect(specHandover).toBeGreaterThan(readme.indexOf("## Run modes"));
+    expect(specHandover).toBeLessThan(
+      readme.indexOf("## Operator-level install"),
     );
   });
 });

@@ -230,6 +230,30 @@ requires are stated once, in the Run mode section of the installed skill
 reference
 [`run-state-and-harness.md`](assets/skill/references/run-state-and-harness.md).
 
+## Spec handover
+
+A run can bind itself to one approved spec with the `spec` marker in
+`00-goal.md`: the shipped default line `<!-- spec: ref = none -->` binds
+nothing, and the bound form
+`<!-- spec: ref = <spec-dir>@<commit>, digest = sha256:<hex> -->` names the
+spec directory, the commit the spec is read at, and the digest of the spec's
+normative layer at that commit. One spec per run, and no task of the run edits
+the bound spec's normative files. When the spec itself is the problem the
+implementer stops and returns `status: blocked` with `interrupt_reason` set to
+one of `contradicts-acceptance`, `unsolvable`, or `too-many-open-questions`
+(the field is `none` on every other return); the orchestrator stops the run's
+remaining spec-bound tasks, records the reason as a row in `03-decisions.md`,
+and hands it to the operator. The reviewer checks the spec state at the head of
+the delta instead of trusting the implementer's account: it runs the spec
+tool's final lint and its digest at the head, and a final-lint error, a digest
+other than the marker's, or a spec check that could not run is a high finding
+that blocks acceptance. Closing the bound spec stays the spec tool's: the
+orchestrator runs that tool's final approval check at the head and records its
+output in `06-handoff.md` as recorded evidence. The marker grammar, the
+`interrupt_reason` vocabulary, and the reviewer's spec duty are defined once,
+in the installed skill reference
+[`spec-handover.md`](assets/skill/references/spec-handover.md).
+
 ## Operator-level install
 
 An operator who maintains many repositories can set defaults once with
