@@ -3616,6 +3616,8 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
       92,
       94,
     ],
+    ["#[Test] with a blank line before the head", 155, 157],
+    ["an attribute whose string argument holds a `]`", 160, 162],
   ])(
     "a short-form range over a whole method marked by %s is clean",
     (_label, from, to) => {
@@ -3637,6 +3639,10 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     ["a marker separated by a property line", 138, 140],
     ["a multi-line attribute (documented limit)", 144, 146],
     ["a Test name nested inside another attribute's arguments", 149, 151],
+    ["a look-alike #[SmokeTest] attribute", 165, 167],
+    ["a one-line #[Test] property directly above", 170, 172],
+    ["a # @test line comment", 175, 177],
+    ["a one-line #[Test] constant directly above", 180, 182],
   ])(
     "a method with %s is not a head: a short-form range on its function line is test-range-start-not-head",
     (_label, from, to) => {
@@ -3687,6 +3693,17 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     // head too: a range from one marked method into the next straddles.
     expect(straddle(`${TEST_FILE}:57-62`)).toBe(1);
     expect(straddle(`${TEST_FILE}:57-59`)).toBe(0);
+    // A range may begin on the marker lines of its own method: the head it
+    // contains is its own, not another block's.
+    expect(straddle(`${TEST_FILE}:56-59`)).toBe(0);
+    expect(straddle(`${TEST_FILE}:79-86`)).toBe(0);
+    expect(straddle(`${TEST_FILE}:153-157`)).toBe(0);
+    // A class-level range spanning every marked method.
+    expect(straddle(`${TEST_FILE}:8-184`)).toBe(0);
+    // Starting on the marker lines of one marked method and running into
+    // the next marked method still straddles.
+    expect(straddle(`${TEST_FILE}:56-62`)).toBe(1);
+    expect(straddle(`${TEST_FILE}:79-94`)).toBe(1);
   });
 
   it("under --require-anchors a .php anchor on the range's last content line is clean", () => {
@@ -3698,8 +3715,8 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
 
   it("the fixture doc produces exactly the expected findings, no extras", () => {
     const findings = citationsResolveRule.run(loadPhp());
-    expect(findings).toHaveLength(39);
-    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(29);
+    expect(findings).toHaveLength(43);
+    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(33);
     expect(findings.filter((f) => f.severity === "notice")).toHaveLength(10);
   });
 });

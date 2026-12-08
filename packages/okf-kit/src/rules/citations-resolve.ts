@@ -1028,7 +1028,11 @@ const GO_SUBTEST_CLOSING_LINE_RE = /^\}\)$/;
 // (`#[Test]`, optionally qualified, alone or in a list, on the `function`
 // line or on a one-line attribute line above it) or an `@test` tag in the
 // docblock above. The head line is always the `function` line, never the
-// attribute or docblock line above it. Each
+// attribute or docblock line above it. Not followed, so a marker in one
+// is not seen: a multi-line attribute group, an attribute line with a
+// trailing `//` or `#` comment, a `]` inside a string of a same-line
+// attribute, a one-line `/** @test */` before the `function` on the same
+// line, and a docblock whose body lines do not start with `*`. Each
 // alternative of the modifier group must consume its own `\s+`, and no two
 // share a first letter, so the `*` repetition cannot backtrack
 // combinatorially.
@@ -1135,6 +1139,36 @@ function isPhpTestHead(lines: string[], index: number): boolean {
     return false;
   }
   return false;
+}
+/**
+ * Index of the topmost line of the marker prefix of the method head at
+ * `lines[index]`: the one-line attribute lines and docblocks the upward walk
+ * of isPhpTestHead accepts directly above the head, blank lines between them
+ * included. A head with no such line returns `index` itself. A range that
+ * starts on one of these lines starts inside its own method's head, so it is
+ * not a straddle into that head (see checkFullTarget).
+ */
+function phpHeadPrefixTop(lines: string[], index: number): number {
+  let top = index;
+  for (let j = index - 1; j >= 0; j--) {
+    const t = (lines[j] ?? "").trim();
+    if (t === "") continue;
+    if (PHP_ATTRIBUTE_LINE_RE.test(t)) {
+      top = j;
+      continue;
+    }
+    if (!t.endsWith("*/")) break;
+    let k = j;
+    for (; k >= 0; k--) {
+      const d = (lines[k] ?? "").trim();
+      if (d.startsWith("/*")) break;
+      if (!d.startsWith("*")) return top;
+    }
+    if (k < 0 || !(lines[k] ?? "").trim().startsWith("/**")) return top;
+    top = k;
+    j = k;
+  }
+  return top;
 }
 // Block-head detection for test-range-straddles-block (see the doc block
 // above and checkTestRangeStraddle below): a wider set of head shapes than
@@ -1703,7 +1737,12 @@ function checkFullTarget(
       endLine,
       lines,
       isPhpTestFile(citedPath)
-        ? isPhpTestHead
+        ? // A range that starts on the attribute or docblock lines of a
+          // head (its own marker prefix) starts inside that method, so the
+          // head is not a straddle; a range from an earlier method into it
+          // still is.
+          (ls, i) =>
+            isPhpTestHead(ls, i) && phpHeadPrefixTop(ls, i) > startLine - 1
         : (ls, i) =>
             (isGoTestFile(citedPath)
               ? GO_TEST_BLOCK_HEAD_RE

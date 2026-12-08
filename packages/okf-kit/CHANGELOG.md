@@ -35,10 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line above it) or an `@test` docblock tag (only one-line attribute
   lines, docblock lines and blank lines may sit between the marker and
   the method). The head line is the `function` line, so a range starting
-  on the attribute or docblock line is still reported as drift, and a
-  marker above a multi-line attribute group is not seen (a documented
-  limit); `#[TestDox]`, `#[TestWith]`, `#[Depends]`, `@testdox` and
-  comment look-alikes are not markers (#652).
+  on the attribute or docblock line is still reported as drift for a
+  short-form range, while a full range under `--require-anchors` may
+  begin on the marker lines of its own method without a straddle.
+  Not recognised, so a marker in one is not seen: a multi-line attribute
+  group, an attribute line with a trailing `//` or `#` comment, a `]`
+  inside a string of a same-line attribute, a one-line `/** @test */`
+  before `public function` on the same line, and a docblock whose body
+  lines do not start with `*`. `#[TestDox]`, `#[TestWith]`,
+  `#[Depends]`, `@testdox` and comment look-alikes are not markers
+  (#652).
 
 ## [0.24.0] - 2026-12-06
 

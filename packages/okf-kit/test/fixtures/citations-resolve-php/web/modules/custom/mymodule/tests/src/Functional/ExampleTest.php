@@ -150,4 +150,35 @@ class ExampleTest {
     $this->assertSame('hello', 'hello');
   }
 
+  #[Test]
+
+  public function blankAfterMarker(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  #[TestDox('a]b'), Test]
+  public function bracketInString(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  #[SmokeTest]
+  public function lookAlikeAttribute(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  #[Test] private int $y = 0;
+  public function afterOneLineProperty(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  # @test
+  public function hashComment(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
+  #[Test] const X = 1;
+  public function afterConstant(): void {
+    $this->assertSame('hello', 'hello');
+  }
+
 }
