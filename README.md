@@ -75,7 +75,7 @@ Requires Node.js >= 20; friction-log requires Node.js >= 22. CI runs on Node 22.
 Try one of the published CLIs directly:
 
 ```bash
-npx orchestrator-workflow@0.56.1 init
+npx orchestrator-workflow@0.57.0 init
 npx okf-kit@0.24.0 check path/to/bundle
 ```
 
