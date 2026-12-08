@@ -56,6 +56,33 @@ describe("maskOptionValues", () => {
     );
   });
 
+  it("masks the value when the option name holds a line break, with and without a suggestion", () => {
+    expect(maskOptionValues("error: unknown option '--na\nme=SECRET'\n")).toBe(
+      `error: unknown option '--na\nme=${REDACTED}'\n`,
+    );
+    expect(
+      maskOptionValues(
+        "error: unknown option '--na\nme=SECRET'\n(Did you mean --name?)\n",
+      ),
+    ).toBe(
+      `error: unknown option '--na\nme=${REDACTED}'\n(Did you mean --name?)\n`,
+    );
+  });
+
+  it("leaves an unknown option whose name holds a line break but carries no value unchanged", () => {
+    const line = "error: unknown option '--na\nme'\n";
+    expect(maskOptionValues(line)).toBe(line);
+    const withSuggestion =
+      "error: unknown option '--na\nme'\n(Did you mean --name?)\n";
+    expect(maskOptionValues(withSuggestion)).toBe(withSuggestion);
+  });
+
+  it("masks what follows a dash whose letter position holds a line break", () => {
+    expect(maskOptionValues("error: unknown option '-\nSECRET'\n")).toBe(
+      `error: unknown option '-\n${REDACTED}'\n`,
+    );
+  });
+
   it("masks a value that holds a quote followed by a suggestion-like line", () => {
     expect(
       maskOptionValues(
@@ -70,6 +97,9 @@ describe("maskOptionValues", () => {
     const withSuggestion =
       "error: unknown option '--proflie'\n(Did you mean --profile?)\n";
     expect(maskOptionValues(withSuggestion)).toBe(withSuggestion);
+    const suggestionWithEquals =
+      "error: unknown option '--nope'\n(Did you mean --a=b?)\n";
+    expect(maskOptionValues(suggestionWithEquals)).toBe(suggestionWithEquals);
   });
 
   it("masks a refused value of a known option, from the command line and from the environment", () => {
