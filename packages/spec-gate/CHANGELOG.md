@@ -48,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repository that ships an executable named `git` can therefore no longer have
   it run, neither on Windows, where the current directory is searched first,
   nor on a system whose `PATH` has an empty or `.` entry.
+- The parser error masking of an unknown option's value no longer lets a
+  value through when the option name holds a line break. The name is kept as
+  given, line break included, and the value is masked: an argument like
+  `--na<line break>me=SECRET` is reported as `--na<line break>me=<redacted>`,
+  and the short form `-<line break>SECRET` as `-<line break><redacted>`. The
+  masked output shape is otherwise unchanged: a name that holds a line break
+  but carries no value still comes back as it is. Tests:
+  `test/cli-output.test.ts`, `test/cli.test.ts`.
 
 ## [0.3.0] - 2026-12-04
 
