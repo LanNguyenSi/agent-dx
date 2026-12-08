@@ -73,6 +73,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It reads the exit code and the summary and opens the log only on failure.
   The rule stays tool-agnostic: no harness or product name, no durations, no
   measurement figures. Tests: `test/implementer-wait-rule.test.ts`.
+- The implementer prompt gained a closure-chain rule: when a verify runner
+  takes custom checks (`agent-primitives verify -c <checks> -x
+  <name>=<command> --evidence <file> --phase closure`), the checks of each of
+  two points run as one chain call instead of one call each. The first point,
+  before each commit, chains the hygiene check with `--staged`, the slop
+  check of the changed files and the verify checks the acceptance criteria
+  name. The second point, after the last commit and immediately before
+  handback, or after the last edit with the hygiene check over the worktree
+  when you do not commit, chains the hygiene check over the committed range,
+  the bundle check over each configured bundle, the drift check over
+  base..head and the commit-message slop check over every commit of
+  base..head, and runs again when a further commit or edit makes its result
+  stale. A red check reads that check's own log, and because the bundle
+  check's exit code covers errors only, its finding count is read from the
+  full log and compared with the base count the briefing names. The chain
+  never replaces, reorders or extends a named verification set, covering
+  only the checks outside it, and every chain check is reported under
+  `tests.executed`. The rule stays tool-agnostic: no harness or product name,
+  no durations. Tests: `test/implementer-closure-chain.test.ts`.
 
 ## [0.56.1] - 2026-12-06
 
