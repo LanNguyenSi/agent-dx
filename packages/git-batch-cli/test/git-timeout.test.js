@@ -161,6 +161,36 @@ function hangViaUploadPack(root, repo) {
   return { pidFile, server: null };
 }
 
+// Like hangViaUploadPack, but the stand-in leaves a holder in a group of its
+// own that keeps git's output pipes open. A kill of the fetch's group cannot
+// reach the holder, so the fetch's child does not close until the holder is
+// ended: a window of any length, not a race against the close event.
+function hangWithPipeHolder(root, repo) {
+  const name = path.basename(repo.repoPath);
+  const pidFile = path.join(root, `${name}.pid`);
+  const holderPidFile = path.join(root, `${name}-holder.pid`);
+  const holderScript = path.join(root, `${name}-holder.js`);
+  const script = path.join(root, `${name}-uploadpack.sh`);
+  fs.writeFileSync(
+    holderScript,
+    [
+      'const { spawn } = require("node:child_process");',
+      'const fs = require("node:fs");',
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      'const holder = spawn("sleep", ["300"], { detached: true, stdio: "inherit" });',
+      `fs.writeFileSync(${JSON.stringify(holderPidFile)}, String(holder.pid));`,
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  fs.writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${holderScript}"\n`, "utf8");
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
+  cleanup.pidFiles.push(pidFile, holderPidFile);
+  return { pidFile, holderPidFile };
+}
+
 function readPid(pidFile) {
   try {
     const text = fs.readFileSync(pidFile, "utf8").trim();
@@ -664,11 +694,26 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const root = tmp("git-batch-timeout-window-");
     const first = setupClonedRepo(root, "a-first");
     const second = setupClonedRepo(root, "b-second");
-    const firstStand = hangViaUploadPack(root, first);
+    const firstStand = hangWithPipeHolder(root, first);
     const secondStand = hangViaUploadPack(root, second);
     let delivered = 0;
     let secondPending = null;
     let countAtStart = null;
+    // Window guarantee: the first stand-in leaves a holder in a group of its
+    // own that keeps git's pipes open, so the first child's close event does
+    // not arrive while the test runs; the flag turns true only when the first
+    // fetch settles, and the test asserts it is still false at every step.
+    let firstSettled = false;
+    let firstSettledAtStart = null;
+    // negative pids that process.kill was asked to signal, in order
+    const groupKills = [];
+    const realKill = process.kill.bind(process);
+    const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
+      if (typeof pid === "number" && pid < 0) {
+        groupKills.push(pid);
+      }
+      return realKill(pid, sig);
+    });
     const callerListener = () => {
       delivered += 1;
       if (delivered > 1) {
@@ -679,6 +724,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       // the first child's close event cannot have arrived: the first group
       // is still in the live set when the second fetch starts.
       queueMicrotask(() => {
+        firstSettledAtStart = firstSettled;
         secondPending = runGitAsync(second.repoPath, ["fetch", "--quiet"], { timeoutMs: 60000 });
         secondPending.catch(() => {});
         countAtStart = process.listenerCount(signal);
@@ -690,22 +736,41 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     let secondDelivered = null;
     try {
       const firstPending = runGitAsync(first.repoPath, ["fetch", "--quiet"], { timeoutMs: 60000 });
-      firstPending.catch(() => {});
+      firstPending.catch(() => {}).finally(() => {
+        firstSettled = true;
+      });
       const firstPid = await waitForPid(firstStand.pidFile);
       process.kill(process.pid, signal);
       assert.ok(await until(() => delivered === 1), "the first signal reaches the caller");
       assert.ok(secondPending, "the second fetch started in the window");
+      assert.equal(firstSettledAtStart, false, "the first child had not closed when the second fetch started");
+      const firstKills = groupKills.splice(0);
+      assert.equal(firstKills.length, 1, "the first delivery stops the one live group");
       // caller's listener and git-batch's own, installed again at once
       assert.equal(countAtStart, base + 2);
       assert.ok(await until(() => !alive(firstPid)), "the first stand-in program must be gone");
+      assert.equal(firstSettled, false, "the first child had still not closed before the second signal");
       const secondPid = await waitForPid(secondStand.pidFile);
       process.kill(process.pid, signal);
       assert.ok(await until(() => !alive(secondPid)), "the second stand-in program must be gone");
+      // the second delivery stops the second fetch's group only, not the
+      // group the first delivery already stopped
+      assert.equal(groupKills.length, 1, `second delivery targeted ${JSON.stringify(groupKills)}`);
+      assert.ok(!firstKills.includes(groupKills[0]), "the stopped first group is not killed again");
       await secondPending.catch(() => {});
       await sleep(200);
       secondDelivered = delivered;
     } finally {
+      killSpy.mockRestore();
       process.off(signal, callerListener);
+      const holderPid = readPid(firstStand.holderPidFile);
+      if (holderPid) {
+        try {
+          process.kill(holderPid, "SIGKILL");
+        } catch (error) {
+          // gone
+        }
+      }
     }
     assert.equal(secondDelivered, 2);
     assert.deepEqual(names.map((name) => process.listenerCount(name)), before);
