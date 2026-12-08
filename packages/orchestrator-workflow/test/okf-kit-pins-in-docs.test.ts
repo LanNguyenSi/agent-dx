@@ -22,7 +22,7 @@ const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 const SHELL_FORM =
   /(?<![\w./-])npx\s+(?:(?:-y|--yes)\s+)*(?:(?:-p|--package)(?:\s+|=)["']?)?["']?okf-kit(@[^\s"'`,()[\]]*)?/g;
 const ARGV_FORM =
-  /"npx"\s*,\s*(?:(?:"-y"|"--yes")\s*,\s*)*(?:"-p"\s*,\s*|"--package"\s*,\s*|"--package=")?"okf-kit(@[^"\s]*)?"/g;
+  /"npx"\s*,\s*(?:(?:"-y"|"--yes")\s*,\s*)*(?:(?:"-p"|"--package")\s*,\s*)?(?:"|"--package=)okf-kit(@[^"\s]*)?"/g;
 
 /** The `@` suffixes that name a fixed release (or a placeholder for one). */
 const ACCEPTED_PIN =
@@ -189,6 +189,38 @@ describe("the npx-form okf-kit matcher", () => {
         { file: "fixture.md", line: 1, pin: "", form: "argv" },
       ]);
     }
+  });
+
+  it("reports the one-element --package= argv form, pinned and unpinned", () => {
+    expect(
+      findSites(
+        '["npx", "--package=okf-kit", "okf-kit", "check"]',
+        "fixture.md",
+      ),
+    ).toEqual([{ file: "fixture.md", line: 1, pin: "", form: "argv" }]);
+    expect(
+      findSites(
+        '["npx", "--package=okf-kit@0.24.0", "okf-kit", "check"]',
+        "fixture.md",
+      ),
+    ).toEqual([{ file: "fixture.md", line: 1, pin: "@0.24.0", form: "argv" }]);
+    expect(
+      findSites(
+        '["npx", "-y", "--package=okf-kit@0.24.0", "okf-kit"]',
+        "fixture.md",
+      ),
+    ).toEqual([{ file: "fixture.md", line: 1, pin: "@0.24.0", form: "argv" }]);
+    expect("@0.24.0").toMatch(ACCEPTED_PIN);
+    expect("").not.toMatch(ACCEPTED_PIN);
+  });
+
+  it("reports repeated -y/--yes flags as one site in both forms", () => {
+    expect(findSites("npx -y --yes okf-kit check", "fixture.md")).toEqual([
+      { file: "fixture.md", line: 1, pin: "", form: "shell" },
+    ]);
+    expect(
+      findSites('["npx", "-y", "--yes", "okf-kit", "check"]', "fixture.md"),
+    ).toEqual([{ file: "fixture.md", line: 1, pin: "", form: "argv" }]);
   });
 
   it("new --yes and -p fixtures of both forms fail the pin requirement", () => {
