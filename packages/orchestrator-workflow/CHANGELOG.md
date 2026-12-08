@@ -59,6 +59,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manifest unchanged. A rewrite that drops nothing writes no backup and prints
   no warning; `adopt --json` stdout is unchanged.
 
+### Changed
+
+- The implementer prompt's run-waiting rule now states the foreground rule
+  together with setting a call's time limit to the harness maximum, and, only
+  when a run can outlast that maximum, tells the implementer to start the run
+  so it survives the call's limit with its output and its exit code written to
+  files and to wait with blocking calls that each loop inside the call until
+  the exit-code file exists or the limit is near, rather than with many short
+  calls that return between checks; it then reads the exit code and the summary
+  and opens the log only on failure, and then only the failing part. The rule
+  stays tool-agnostic: no harness or product name, no durations, no measurement
+  figures. Tests: `test/implementer-wait-rule.test.ts`.
+
 ## [0.56.1] - 2026-12-06
 
 ### Fixed

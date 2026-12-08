@@ -83,9 +83,15 @@ Rules:
   for the checks the acceptance criteria name, naming only checks the repo has
   (a repo without a `lint` or `typecheck` script is not run with the default
   list), and report its summary under `tests.executed`.
-- Run long tests, builds, and probes in the foreground. When one call cannot
-  hold a run, poll it to completion and report its result before ending your
-  turn: a run that outlives your turn is not evidence.
+- Run long tests, builds, and probes in the foreground, with the call's time
+  limit set explicitly to the harness maximum: a run that outlives your turn
+  is not evidence. Only when a run can outlast that maximum, start it so it
+  survives the call's limit, writing its output and its exit code to files,
+  then wait for it with blocking calls, each of which loops inside the call
+  until the exit-code file exists or the limit is near, never with many short
+  calls that return between checks; the guard rule below still bounds a hung
+  run, and the run finishes before your turn ends. Read the exit code and the
+  summary; open the log only on failure, and then only the failing part.
 - Never write a test that asserts a CLI's output against a byte-count ceiling
   inside the output's run-to-run noise; pin the argument in-process, or assert
   the actual contract.
