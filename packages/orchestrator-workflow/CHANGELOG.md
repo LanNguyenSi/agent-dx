@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When a rewrite of the operator manifest drops an invalid stored
+  `defaults.profile` or `defaults.tiers`, its warning line now names the
+  value the rewrite writes instead of the reader default: `setup --yes
+  --profile minimal` over a manifest whose stored profile is not a profile
+  prints `warning: defaults.profile: not a valid profile, replaced by
+  "minimal"` and writes `profile: "minimal"`, and `setup --yes --tiers` over
+  a non-boolean stored `tiers` prints `replaced by true`. `apply` and
+  `adopt` write the reader-normalised defaults, so their lines still read
+  `replaced by "full"` / `replaced by false`, as does `doctor --prune`,
+  which writes nothing. The invalid stored value is still never named, and
+  the backup is still taken. `describeOperatorManifestDrops` and
+  `backupBeforeDroppingRewriteUnlocked` gained an optional written
+  `defaults`; `updateManifestWithBackup` passes the manifest it is about to
+  write. Tests: `test/operator-manifest-rewrite-backup.test.ts`,
+  `test/operator-manifest.test.ts`.
 - `doctor --prune` now copies the operator manifest to `manifest.json.bak`
   (one generation, written atomically inside the lock before the rewrite) and
   stops with exit 2, leaving the file unchanged, when that copy cannot be

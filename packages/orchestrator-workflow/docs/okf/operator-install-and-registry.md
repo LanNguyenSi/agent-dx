@@ -130,7 +130,7 @@ operator-manifest.ts:350-354#"return postAgeMs !== undefined && postAgeMs > stal
 a lock that turns out fresh on that second check is handed back to its real
 owner instead of destroyed. The 40-second timeout is deliberately kept above
 the 30-second staleness window, and pinned as such by a dedicated test
-(test/operator-manifest.test.ts:611-618#"expect(DEFAULT_LOCK_TIMEOUT_MS).toBeGreaterThan(DEFAULT_LOCK_STALE_MS);"):
+(test/operator-manifest.test.ts:612-619#"expect(DEFAULT_LOCK_TIMEOUT_MS).toBeGreaterThan(DEFAULT_LOCK_STALE_MS);"):
 a waiter that starts anywhere from 0ms up to the staleness window after a
 killed holder left its lock behind must still be alive, polling, when that
 lock crosses the staleness threshold, rather than timing out first.
@@ -321,13 +321,13 @@ Inside that locked section `--prune` copies the current file to `manifest.json.b
 first (one generation; a failed copy aborts with exit 2, manifest unchanged;
 doctor.ts:1027#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
 values and unknown keys get one `warning:` stderr line naming the field path, never the value
-(operator-manifest.ts:804#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
+(operator-manifest.ts:809#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
 `setup`, `apply` and `adopt` share that rule through `updateManifestWithBackup`, a wrapper around
 `updateOperatorManifest`: when a rewrite of an existing manifest would drop anything (the drop lines
 plus one count line for unreadable `targets` entries), the same backup is written first
 inside the lock and each line is printed as `warning:` on stderr; a clean rewrite writes no
 backup, and a failed backup throws `OperatorManifestBackupError` before the write
-(operator-manifest.ts:967#"export function updateManifestWithBackup(").
+(operator-manifest.ts:982#"export function updateManifestWithBackup(").
 
 ## `adopt`: register an already-installed target verbatim
 

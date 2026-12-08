@@ -201,6 +201,128 @@ describe.each(COMMANDS)("%s rewriting the operator manifest", (command) => {
   });
 });
 
+/** The two drop lines that name a value keep a secret-shaped raw value out
+ * of the message while still naming what the rewrite wrote. */
+const BAD_PROFILE = "secret-stored-profile";
+const BAD_TIERS = "secret-stored-tiers";
+
+/** Overwrites the stored manifest with one whose `defaults.profile` is not a
+ * profile and whose `defaults.tiers` is not a boolean, and returns its text
+ * (what the backup must hold byte-identically). */
+function corruptProfileAndTiers(
+  base: Record<string, unknown>,
+  which: "profile" | "tiers" | "both",
+): string {
+  const defaults = base.defaults as Record<string, unknown>;
+  const corrupted: Record<string, unknown> = { ...defaults };
+  if (which !== "tiers") corrupted.profile = BAD_PROFILE;
+  if (which !== "profile") corrupted.tiers = BAD_TIERS;
+  return writeJson(manifestPath(), { ...base, defaults: corrupted });
+}
+
+describe("setup with a flag over an invalid stored profile or tiers", () => {
+  it("names the profile the flag writes, not the reader default, and writes it", () => {
+    const base = prepare("setup");
+    const junk = corruptProfileAndTiers(base, "profile");
+
+    const result = cli("setup", "--yes", "--profile", "minimal");
+    expect(result.status, result.stderr).toBe(0);
+
+    expect(warningLines(result.stderr)).toEqual([
+      'warning: defaults.profile: not a valid profile, replaced by "minimal"',
+    ]);
+    expect(result.stderr).not.toContain(BAD_PROFILE);
+    expect(result.stderr).not.toContain('"full"');
+    expect(result.stdout).toContain("Profile: minimal");
+    expect(readFileSync(backupPath(), "utf8")).toBe(junk);
+    const rewritten = JSON.parse(readFileSync(manifestPath(), "utf8"));
+    expect(rewritten.defaults.profile).toBe("minimal");
+  });
+
+  it("names the tiers value the flag writes, not the reader default, and writes it", () => {
+    const base = prepare("setup");
+    const junk = corruptProfileAndTiers(base, "tiers");
+
+    const result = cli("setup", "--yes", "--tiers");
+    expect(result.status, result.stderr).toBe(0);
+
+    expect(warningLines(result.stderr)).toEqual([
+      "warning: defaults.tiers: not a boolean, replaced by true",
+    ]);
+    expect(result.stderr).not.toContain(BAD_TIERS);
+    expect(readFileSync(backupPath(), "utf8")).toBe(junk);
+    const rewritten = JSON.parse(readFileSync(manifestPath(), "utf8"));
+    expect(rewritten.defaults.tiers).toBe(true);
+  });
+
+  it("names both written values when both stored defaults are invalid", () => {
+    const base = prepare("setup");
+    const junk = corruptProfileAndTiers(base, "both");
+
+    const result = cli("setup", "--yes", "--profile", "minimal", "--tiers");
+    expect(result.status, result.stderr).toBe(0);
+
+    expect(warningLines(result.stderr)).toEqual([
+      'warning: defaults.profile: not a valid profile, replaced by "minimal"',
+      "warning: defaults.tiers: not a boolean, replaced by true",
+    ]);
+    expect(result.stderr).not.toContain(BAD_PROFILE);
+    expect(result.stderr).not.toContain(BAD_TIERS);
+    expect(readFileSync(backupPath(), "utf8")).toBe(junk);
+    const rewritten = JSON.parse(readFileSync(manifestPath(), "utf8"));
+    expect(rewritten.defaults.profile).toBe("minimal");
+    expect(rewritten.defaults.tiers).toBe(true);
+  });
+
+  it("writes nothing and warns about nothing when the flag equals the reader default", () => {
+    const base = prepare("setup");
+    const junk = corruptProfileAndTiers(base, "both");
+
+    const result = cli("setup", "--yes", "--profile", "full");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Unchanged.");
+    expect(warningLines(result.stderr)).toEqual([]);
+    expect(existsSync(backupPath())).toBe(false);
+    expect(readFileSync(manifestPath(), "utf8")).toBe(junk);
+  });
+
+  it("writes nothing and warns about nothing without a flag over an invalid stored profile", () => {
+    const base = prepare("setup");
+    const junk = corruptProfileAndTiers(base, "profile");
+
+    const result = cli("setup", "--yes");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Unchanged.");
+    expect(warningLines(result.stderr)).toEqual([]);
+    expect(existsSync(backupPath())).toBe(false);
+    expect(readFileSync(manifestPath(), "utf8")).toBe(junk);
+  });
+});
+
+describe.each(["apply", "adopt"] as const)(
+  "%s rewriting an invalid stored profile and tiers",
+  (command) => {
+    it("names the reader defaults it writes, unchanged from before the flag rephrasing", () => {
+      const base = prepare(command);
+      const junk = corruptProfileAndTiers(base, "both");
+
+      const result = runCommand(command);
+      expect(result.status, result.stderr).toBe(0);
+
+      expect(warningLines(result.stderr)).toEqual([
+        'warning: defaults.profile: not a valid profile, replaced by "full"',
+        "warning: defaults.tiers: not a boolean, replaced by false",
+      ]);
+      expect(result.stderr).not.toContain(BAD_PROFILE);
+      expect(result.stderr).not.toContain(BAD_TIERS);
+      expect(readFileSync(backupPath(), "utf8")).toBe(junk);
+      const rewritten = JSON.parse(readFileSync(manifestPath(), "utf8"));
+      expect(rewritten.defaults.profile).toBe("full");
+      expect(rewritten.defaults.tiers).toBe(false);
+    });
+  },
+);
+
 describe("no-write cases", () => {
   it("setup with unchanged defaults over a manifest carrying junk warns about nothing and writes nothing", () => {
     const base = prepare("setup");
