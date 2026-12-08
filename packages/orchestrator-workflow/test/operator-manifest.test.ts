@@ -26,6 +26,7 @@ import {
   OperatorManifestLockTimeoutError,
   applyRegistrationFailureMessage,
   createOperatorManifest,
+  describeOperatorManifestDrops,
   operatorManifestState,
   readOperatorManifest,
   resolveOperatorHome,
@@ -1181,5 +1182,80 @@ describe("readOperatorManifest: model ids with internal whitespace or control ch
     expect(readOperatorManifest(home)?.defaults.models).toEqual({
       implementer: "sonnet",
     });
+  });
+});
+
+describe("describeOperatorManifestDrops: written defaults in the profile and tiers lines", () => {
+  const BAD_PROFILE = "secret-stored-profile";
+  const BAD_TIERS = "secret-stored-tiers";
+
+  function rawText(defaults: Record<string, unknown>): string {
+    return JSON.stringify({
+      kit: "orchestrator-workflow",
+      schemaVersion: 1,
+      defaults: { harnesses: ["claude"], models: {}, ...defaults },
+      targets: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+  }
+
+  const invalid = rawText({ profile: BAD_PROFILE, tiers: BAD_TIERS });
+
+  it("names the reader defaults when no written defaults are given, as doctor --prune needs", () => {
+    expect(describeOperatorManifestDrops(invalid)).toEqual([
+      'defaults.profile: not a valid profile, replaced by "full"',
+      "defaults.tiers: not a boolean, replaced by false",
+    ]);
+  });
+
+  it("names both written values when both are given", () => {
+    expect(
+      describeOperatorManifestDrops(invalid, {
+        profile: "minimal",
+        tiers: true,
+      }),
+    ).toEqual([
+      'defaults.profile: not a valid profile, replaced by "minimal"',
+      "defaults.tiers: not a boolean, replaced by true",
+    ]);
+  });
+
+  it("falls back to the reader default for the key the written defaults omit", () => {
+    expect(
+      describeOperatorManifestDrops(invalid, { profile: "minimal" }),
+    ).toEqual([
+      'defaults.profile: not a valid profile, replaced by "minimal"',
+      "defaults.tiers: not a boolean, replaced by false",
+    ]);
+    expect(describeOperatorManifestDrops(invalid, { tiers: true })).toEqual([
+      'defaults.profile: not a valid profile, replaced by "full"',
+      "defaults.tiers: not a boolean, replaced by true",
+    ]);
+    expect(
+      describeOperatorManifestDrops(invalid, { profile: undefined }),
+    ).toEqual([
+      'defaults.profile: not a valid profile, replaced by "full"',
+      "defaults.tiers: not a boolean, replaced by false",
+    ]);
+  });
+
+  it("names no value at all when the stored profile and tiers are valid", () => {
+    const valid = rawText({ profile: "minimal", tiers: true });
+    expect(describeOperatorManifestDrops(valid)).toEqual([]);
+    expect(describeOperatorManifestDrops(valid, { tiers: false })).toEqual([]);
+  });
+
+  it("never names the stored invalid values, with or without written defaults", () => {
+    for (const lines of [
+      describeOperatorManifestDrops(invalid),
+      describeOperatorManifestDrops(invalid, {
+        profile: "minimal",
+        tiers: true,
+      }),
+    ]) {
+      expect(lines.join("\n")).not.toContain(BAD_PROFILE);
+      expect(lines.join("\n")).not.toContain(BAD_TIERS);
+    }
   });
 });

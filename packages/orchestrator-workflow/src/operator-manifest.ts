@@ -800,8 +800,16 @@ function safeKey(key: string): string {
  * keys (plus a few wholesale shape cases). Each line names the field path
  * and what happened, never the raw value. Mirrors the reader's rules; it
  * does not change them. Returns `[]` for text that is not a JSON object.
+ * `written` optionally names the `defaults.profile`/`defaults.tiers` the
+ * caller is about to write (see {@link updateManifestWithBackup}): those two
+ * lines then name that value, not the reader default, so a rewrite caused by
+ * a flag says what the file will hold. Without it they name the reader
+ * defaults, as `doctor --prune` (which writes nothing) needs.
  */
-export function describeOperatorManifestDrops(rawText: string): string[] {
+export function describeOperatorManifestDrops(
+  rawText: string,
+  written?: { profile?: Profile; tiers?: boolean },
+): string[] {
   let raw: unknown;
   try {
     raw = JSON.parse(rawText);
@@ -878,11 +886,13 @@ export function describeOperatorManifestDrops(rawText: string): string[] {
     !(typeof defaults.profile === "string" && isProfile(defaults.profile))
   ) {
     lines.push(
-      `defaults.profile: not a valid profile, replaced by "${DEFAULT_PROFILE}"`,
+      `defaults.profile: not a valid profile, replaced by "${written?.profile ?? DEFAULT_PROFILE}"`,
     );
   }
   if ("tiers" in defaults && typeof defaults.tiers !== "boolean") {
-    lines.push("defaults.tiers: not a boolean, replaced by false");
+    lines.push(
+      `defaults.tiers: not a boolean, replaced by ${written?.tiers ?? false}`,
+    );
   }
   return lines;
 }
@@ -912,10 +922,13 @@ export interface OperatorManifestRewriteNotice {
  * file up. Returns `undefined` when nothing is dropped (no backup, an older
  * backup is left alone). Throws {@link OperatorManifestBackupError} when the
  * backup cannot be written, so the caller's rewrite never happens.
+ * `written` (the `defaults` the caller is about to write) only rephrases the
+ * `profile` and `tiers` lines; see {@link describeOperatorManifestDrops}.
  */
 export function backupBeforeDroppingRewriteUnlocked(
   home: string,
   current: OperatorManifest,
+  written?: { profile?: Profile; tiers?: boolean },
 ): OperatorManifestRewriteNotice | undefined {
   let rawText: string;
   try {
@@ -923,7 +936,7 @@ export function backupBeforeDroppingRewriteUnlocked(
   } catch {
     return undefined;
   }
-  const warnings = describeOperatorManifestDrops(rawText);
+  const warnings = describeOperatorManifestDrops(rawText, written);
   // The reader drops a `targets` entry that fails its shape check without a
   // trace, so the raw count is compared with what it kept (count only).
   let rawTargets: unknown;
@@ -962,7 +975,9 @@ export function backupBeforeDroppingRewriteUnlocked(
  * as `rewrite`. A backup that cannot be written throws
  * {@link OperatorManifestBackupError} out of the lock and nothing is
  * written. `doctor --prune` does not use this: it backs up and warns on its
- * own.
+ * own. The `defaults` of the manifest about to be written are passed as
+ * `written`, so the `profile` and `tiers` lines name what the file will
+ * hold; for `apply` and `adopt` those are the reader defaults anyway.
  */
 export function updateManifestWithBackup(
   home: string,
@@ -977,7 +992,10 @@ export function updateManifestWithBackup(
     (current, state) => {
       const next = mutate(current, state);
       if (next !== undefined && current !== undefined) {
-        rewrite = backupBeforeDroppingRewriteUnlocked(home, current);
+        rewrite = backupBeforeDroppingRewriteUnlocked(home, current, {
+          profile: next.defaults.profile,
+          tiers: next.defaults.tiers,
+        });
       }
       return next;
     },
