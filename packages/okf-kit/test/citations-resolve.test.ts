@@ -3703,6 +3703,10 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     // Starting on the marker lines of one marked method and running into
     // the next marked method still straddles.
     expect(straddle(`${TEST_FILE}:56-62`)).toBe(1);
+    // A range beginning on the line directly above a marked method's
+    // attribute line (a property line) straddles into it.
+    expect(straddle(`${TEST_FILE}:183-187`)).toBe(1);
+    expect(straddle(`${TEST_FILE}:184-187`)).toBe(0);
     expect(straddle(`${TEST_FILE}:79-94`)).toBe(1);
   });
 

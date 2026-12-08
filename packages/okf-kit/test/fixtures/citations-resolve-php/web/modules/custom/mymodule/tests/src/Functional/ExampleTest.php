@@ -180,5 +180,10 @@ class ExampleTest {
   public function afterConstant(): void {
     $this->assertSame('hello', 'hello');
   }
+  private int $z = 0;
+  #[Test]
+  public function adjacentMarked(): void {
+    $this->assertSame('hello', 'hello');
+  }
 
 }

@@ -46,7 +46,7 @@ PHPUnit test files get PHP's own head and closing grammar, held to the whole-blo
 
 A non-test `.php` target is never held to that grammar, so a short-form range starting on an ordinary method head is clean: `web/modules/custom/mymodule/src/Example.php:13-16`, and :13-16.
 
-Under `--require-anchors` a full range running from one test method into the next straddles a block: `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-21`, while the whole-method `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-19` and the class-level range `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:8-26` (every method head inside it is nested deeper than its start line) do not.
+Under `--require-anchors` a full range running from one test method into the next straddles a block: `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-21`, and so does a range beginning on the line directly above a marked method's attribute line, `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:183-187`, while the whole-method `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:17-19` and the class-level range `web/modules/custom/mymodule/tests/src/Functional/ExampleTest.php:8-26` (every method head inside it is nested deeper than its start line) do not.
 
 Each Drupal module-file extension is a closing-brace target too, so a citation of one starting on its lone closing `}` line is flagged, exactly like the `.php` one above: `web/modules/custom/mymodule/mymodule.module:9`, `web/modules/custom/mymodule/mymodule.install:9`, `web/modules/custom/mymodule/mymodule.inc:9`, `web/themes/custom/mytheme/mytheme.theme:9`, `web/themes/custom/mytheme/mytheme.profile:9`.
 
