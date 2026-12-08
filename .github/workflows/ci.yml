@@ -202,7 +202,9 @@ jobs:
         # five opt-in rules: anchor-required, anchor-required-continuation,
         # anchor-not-on-last-line, anchor-not-unique-in-range, and
         # test-range-straddles-block (see the "Anchor-citation guard" step
-        # further down).
+        # further down). The script also exports the pin it derives from the
+        # install command as OKF_KIT_PIN, before any branch below, for the
+        # "Assert CLI version equals the pin" step.
         #
         # Probe the pin with `npm view okf-kit@<pin> version` first:
         # published, install exactly as before, no drift. If that probe
@@ -226,6 +228,7 @@ jobs:
         run: |
           install_cmd=(npm install -g okf-kit@0.24.0 --no-audit --no-fund)
           pin="${install_cmd[3]#*okf-kit@}"
+          echo "OKF_KIT_PIN=${pin}" >> "${GITHUB_ENV}"
 
           view_out="$(mktemp)"
           view_err="$(mktemp)"
@@ -310,11 +313,22 @@ jobs:
             exit 1
           fi
 
-      - name: Assert CLI is alive (output, not exit code)
+      - name: Assert CLI version equals the pin
         shell: bash
         run: |
           v="$(okf-kit --version)"
-          test -n "$v"
+          if [ -z "${v}" ]; then
+            echo "::error title=okf-kit pin assert::okf-kit --version printed no output: the CLI on PATH is a silent no-op, not the pinned okf-kit"
+            exit 1
+          fi
+          if [ "${v}" != "${OKF_KIT_PIN:-}" ]; then
+            if [ -z "${OKF_KIT_PIN:-}" ]; then
+              echo "::error title=okf-kit pin assert::OKF_KIT_PIN is unset: the Install step did not export the pin, so the okf-kit on PATH (printing ${v}) cannot be verified"
+            else
+              echo "::error title=okf-kit pin assert::okf-kit on PATH reports ${v}, expected the pinned ${OKF_KIT_PIN}: the installed CLI is not the version this job pins"
+            fi
+            exit 1
+          fi
           echo "okf-kit ${v}"
 
       - name: Self-test the anchor-finding filter against a deliberately drifted fixture

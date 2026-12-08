@@ -3,7 +3,7 @@ type: invariant
 title: Review gate and waiver semantics
 description: Review is never skipped; the severity ladder, waiver rules, and the Decision-column vocabulary that gate acceptance across policy, skill, and templates.
 tags: [review-gate, waivers, severity-ladder, decision-legend, misfire-rule]
-timestamp: 2026-12-08T10:47:30Z
+timestamp: 2026-12-08T14:03:01Z
 sources:
   - packages/orchestrator-workflow/assets/agents-md-section.md
   - packages/orchestrator-workflow/assets/agents/reviewer.md
@@ -264,7 +264,7 @@ line outside a test case keeps the round there too
 `review-and-recovery.md:346#"when any round of the task was given the"`;
 `review-and-recovery.md:351#"such a task goes through a reviewer round. On such a task the test class is"`).
 The clauses are pinned as whole sentences
-in `test/docs-consistency.test.ts:9895#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
+in `test/docs-consistency.test.ts:9907#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
 their single site in `test/charter.test.ts:188#"sits only in review-and-recovery.md"`.
 
 ## The Decision legend in 05-review-findings.md
@@ -548,30 +548,30 @@ its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
 paragraph, or list item, and one test compares the section with that
 record, from its heading to the next second-level heading, with line wraps
 and runs of whitespace collapsed
-(`test/docs-consistency.test.ts:10385#"pins the Narrow rounds section as a whole"`).
+(`test/docs-consistency.test.ts:10397#"pins the Narrow rounds section as a whole"`).
 A sentence that is changed, added, removed, or moved inside the section
 fails that test, a rewrap does not, and the failure message tells the
 editor to update the recorded text deliberately and to have that change
 reviewed. The section is the one normative site of these rules under the
 Pinned-prose rule below and part of the safety core's review-gate rule
-(`test/docs-consistency.test.ts:10370#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
+(`test/docs-consistency.test.ts:10382#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
 Every statement of the rules outside the section, in the prompts, the
 detailed workflow, this bundle, or the CHANGELOG, is a copy and carries no
 pin. The constant `NARROW_ROUNDS_CLAIMS` stays as a readable list of ten
 sentences of the section that bound the gate and test adequacy, and its
 test adds that each stands once in the whole file
-(`test/docs-consistency.test.ts:10392#"it.each(NARROW_ROUNDS_CLAIMS)("`);
+(`test/docs-consistency.test.ts:10404#"it.each(NARROW_ROUNDS_CLAIMS)("`);
 the list is not the boundary of the pin. A further test keeps the sentence
 "A time budget neither replaces a review round nor lifts a duty this
 section names as never droppable." out of every other packaged skill and
 agent file
-(`test/docs-consistency.test.ts:10407#"states the sentence at no other site"`).
+(`test/docs-consistency.test.ts:10419#"states the sentence at no other site"`).
 The reviewer prompt states the checkpoint as its own bullet
 (`packages/orchestrator-workflow/assets/agents/reviewer.md:214#"set a time budget, it is a checkpoint"`),
 and the verdict-cap sentence of that bullet is the one sentence with a
 second pinned site, the prompt, because the reviewer acts on the prompt's
 own wording
-(`test/docs-consistency.test.ts:10414#"states the reviewer prompt's verdict cap whole, once"`).
+(`test/docs-consistency.test.ts:10426#"states the reviewer prompt's verdict cap whole, once"`).
 The rule lives in the skill reference and the implementer and reviewer
 prompts; `agents-md-section.md` does not carry it, so it needs no AGENTS.md
 re-install.
