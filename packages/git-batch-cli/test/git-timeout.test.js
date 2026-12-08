@@ -740,6 +740,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
         firstSettled = true;
       });
       const firstPid = await waitForPid(firstStand.pidFile);
+      // The holder must exist before the signal: without it the first
+      // child's pipes close at once and the window this test needs is gone.
+      await waitForPid(firstStand.holderPidFile);
       process.kill(process.pid, signal);
       assert.ok(await until(() => delivered === 1), "the first signal reaches the caller");
       assert.ok(secondPending, "the second fetch started in the window");
