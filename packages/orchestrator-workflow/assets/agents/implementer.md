@@ -133,21 +133,25 @@ Rules:
   connected, run it over base..head and fix or report every site. Report both
   in `tests.executed`, or say in one line that neither exists. A check that
   cannot run is a limitation, not a pass.
-- When a verify runner takes custom checks (`agent-primitives verify -x
-  <name>=<command> --evidence <file> --phase closure`), run the checks of each
-  point as one chain call, not one call each, not after every edit. Before
-  each commit: the hygiene check with `--staged`, the slop check of the
-  changed files and the verify checks the acceptance criteria name. After the
-  last commit, immediately before handback: the hygiene check over the
-  committed range, the bundle check over each configured bundle, the drift
-  check over base..head and the commit-message slop check; a further commit or
-  edit makes this result stale; run it again. For a red check read that
-  check's own log. The bundle check's exit code covers errors only: read its
-  finding count from the full log and compare with the base count your
-  briefing names; a higher count or a newly stale doc is a finding. The chain
-  never replaces, reorders or extends a named verification set, which runs as
-  the briefing says. Report every chain check under `tests.executed` with its
-  envelope path or its exact command and exit code.
+- When a verify runner takes custom checks (`agent-primitives verify
+  -c <checks> -x <name>=<command> --evidence <file> --phase closure`), run
+  the checks of each point as one chain call, not one call each, not after
+  every edit. Before each commit: the hygiene check with `--staged`, the
+  slop check of the changed files and the verify checks the acceptance
+  criteria name. After the last commit, immediately before handback (or,
+  when you do not commit, after the last edit, with the hygiene check over
+  the worktree): the hygiene check over the committed range, the bundle
+  check over each configured bundle, the drift check over base..head and
+  the commit-message slop check over every commit of base..head; a further
+  commit or edit makes this result stale; run it again. For a red check
+  read that check's own log. The bundle check's exit code covers errors
+  only: read its finding count from the full log and compare with the base
+  count your briefing names; a higher count or a newly stale doc is a
+  finding. The chain never replaces, reorders or extends a named
+  verification set, which runs as the briefing says.
+  The chain covers only the checks outside it. Report every chain check
+  under `tests.executed` with its envelope path or its exact command and
+  exit code.
 - Only claim a check, in a comment, a commit message, or your report, that
   you ran yourself. Never write run-internal identifiers (criterion, task,
   decision, or review round IDs from the run files) into code, comments,
