@@ -3247,8 +3247,8 @@ describe("citations-resolve: log.md continuation per-entry scoping", () => {
  * `tests/src/Functional/ExampleTest.php` (setUp, two test methods one of
  * which has a nested `if`, a static data provider, four more test-method
  * heads covering every modifier form plus the modifier-less one, a method
- * closing on `} // end`, and a `#[Test]`-annotated method that is NOT a head
- * -- the documented limit), `src/foo.test.php` (the lower-case name that is
+ * closing on `} // end`, methods marked by `#[Test]` or `@test` in every
+ * accepted form, and the look-alikes that are not markers), `src/foo.test.php` (the lower-case name that is
  * not the `*Test.php` convention) and `docs/okf/sample.md` naming them, the
  * out-of-scope look-alikes and the drifted citations.
  */
@@ -3601,20 +3601,66 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     ).toHaveLength(0);
   });
 
-  // AC5 (documented limit, see docs/citations.md's `test-range-start-not-head`
-  // row and the CHANGELOG): PHPUnit treats a method marked by a `#[Test]`
-  // attribute or an `@test` docblock as a test method whatever it is named,
-  // and this grammar does NOT recognise those heads -- a short-form range over
-  // one reads as drift. Pinned here so recognising them later is a deliberate
-  // change that has to move this test, not an unnoticed behaviour change.
-  it("a method marked with the #[Test] attribute is not a recognised head: documented limit, a short-form range over it is test-range-start-not-head", () => {
+  // A method PHPUnit treats as a test because it is marked (a `Test`
+  // attribute or an `@test` docblock tag) is a head whatever it is named; the
+  // head line is its `function` line.
+  it.each([
+    ["#[Test] on the head line", 52, 54],
+    ["#[Test] on the line above", 57, 59],
+    ["a fully qualified attribute", 62, 64],
+    ["a grouped attribute, Test last", 67, 69],
+    ["#[Test] with a docblock between it and the head", 75, 77],
+    ["an @test docblock", 84, 86],
+    [
+      "an @test docblock with an attribute line between it and the head",
+      92,
+      94,
+    ],
+  ])(
+    "a short-form range over a whole method marked by %s is clean",
+    (_label, from, to) => {
+      const findings = citationsResolveRule.run(loadPhp());
+      expect(
+        phpFindingsFor(findings, `${TEST_FILE}:${from}-${to} (short-form)`),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ["#[TestDox(...)]", 97, 99],
+    ["#[TestWith([...])]", 102, 104],
+    ["#[Depends(...)]", 107, 109],
+    ["#[Group('test')]", 112, 114],
+    ["a // @test line comment", 117, 119],
+    ["an @test in a plain block comment", 124, 126],
+    ["an @testdox tag", 131, 133],
+    ["a marker separated by a property line", 138, 140],
+    ["a multi-line attribute (documented limit)", 144, 146],
+    ["a Test name nested inside another attribute's arguments", 149, 151],
+  ])(
+    "a method with %s is not a head: a short-form range on its function line is test-range-start-not-head",
+    (_label, from, to) => {
+      const findings = citationsResolveRule.run(loadPhp());
+      const f = findingFor(findings, `${TEST_FILE}:${from}-${to} (short-form)`);
+      expect(f).toBeDefined();
+      expect(f?.message).toContain("[test-range-start-not-head]");
+      expect(f?.message).toContain("test-method head line");
+      expect(f?.message).toContain('"function testXxx("');
+      expect(f?.severity).toBe("warning");
+    },
+  );
+
+  it("the head line is the function line: a range starting on the attribute or the docblock line of a marked method is test-range-start-not-head", () => {
     const findings = citationsResolveRule.run(loadPhp());
-    const f = findingFor(findings, `${TEST_FILE}:52-54 (short-form)`);
-    expect(f).toBeDefined();
-    expect(f?.message).toContain("[test-range-start-not-head]");
-    expect(f?.message).toContain('"function testXxx("');
-    expect(f?.message).toContain("#[Test]");
-    expect(f?.severity).toBe("warning");
+    for (const [from, to] of [
+      [56, 59],
+      [79, 86],
+    ] as const) {
+      const f = findingFor(findings, `${TEST_FILE}:${from}-${to} (short-form)`);
+      expect(f, `expected ${from}-${to} to be flagged`).toBeDefined();
+      expect(f?.message).toContain("[test-range-start-not-head]");
+      expect(f?.severity).toBe("warning");
+    }
   });
 
   it("a non-test .php target is never held to the test grammar: its short-form range on an ordinary method head is clean", () => {
@@ -3637,6 +3683,10 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     // The class-level range starts at indent 0, so every method head inside
     // it is nested deeper and skipped.
     expect(straddle(`${TEST_FILE}:8-26`)).toBe(0);
+    // A marked method whose name does not start with `test` is a sibling
+    // head too: a range from one marked method into the next straddles.
+    expect(straddle(`${TEST_FILE}:57-62`)).toBe(1);
+    expect(straddle(`${TEST_FILE}:57-59`)).toBe(0);
   });
 
   it("under --require-anchors a .php anchor on the range's last content line is clean", () => {
@@ -3648,8 +3698,8 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
 
   it("the fixture doc produces exactly the expected findings, no extras", () => {
     const findings = citationsResolveRule.run(loadPhp());
-    expect(findings).toHaveLength(28);
-    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(18);
+    expect(findings).toHaveLength(39);
+    expect(findings.filter((f) => f.severity === "warning")).toHaveLength(29);
     expect(findings.filter((f) => f.severity === "notice")).toHaveLength(10);
   });
 });

@@ -969,7 +969,7 @@ const SHORT_FORM_COLON_RE = /:(\d+)-(\d+)/g;
 // matching closing `});` line; a Go `_test.go` target is held to Go's own
 // head and closing grammar instead (GO_TEST_HEAD_LINE_RE /
 // GO_TEST_CLOSING_LINE_RE below), and a PHPUnit/Drupal `*Test.php` target
-// to PHP's (PHP_TEST_FILE_RE / PHP_TEST_HEAD_LINE_RE /
+// to PHP's (PHP_TEST_FILE_RE / PHP_TEST_HEAD_LINE_RE / isPhpTestHead /
 // PHP_TEST_CLOSING_LINE_RE below). The file kind picks the grammar; every
 // use of one grammar is selected by isGoTestFile / isPhpTestFile (see
 // there), and isTestFile is TEST_FILE_RE's two kinds plus PHP's (the PHP
@@ -1022,7 +1022,13 @@ const GO_SUBTEST_CLOSING_LINE_RE = /^\}\)$/;
 // exist on methods) precede `function`, and whose name starts at `test`
 // exactly -- PHPUnit discovers every `test*` method, so `testFoo`,
 // `test_foo` and even bare `test()` are heads while `setUp()`,
-// `tearDown()` and a `providerTestFoo()` data provider are not. Each
+// `tearDown()` and a `providerTestFoo()` data provider are not. A method
+// with any other name is a head too when PHPUnit treats it as a test
+// because it is marked (see isPhpTestHead below): a `Test` attribute
+// (`#[Test]`, optionally qualified, alone or in a list, on the `function`
+// line or on a one-line attribute line above it) or an `@test` tag in the
+// docblock above. The head line is always the `function` line, never the
+// attribute or docblock line above it. Each
 // alternative of the modifier group must consume its own `\s+`, and no two
 // share a first letter, so the `*` repetition cannot backtrack
 // combinatorially.
@@ -1034,6 +1040,102 @@ const PHP_TEST_FILE_RE = /Test\.php$/;
 const PHP_TEST_HEAD_LINE_RE =
   /^\s*(?:(?:final|abstract|public|protected|private|static)\s+)*function\s+test\w*\s*\(/;
 const PHP_TEST_CLOSING_LINE_RE = /^\}$/;
+// Any PHP method head line (any name), optionally preceded by one-line
+// attribute groups on the same line. Every `#[` group starts at a literal
+// `#[` and is bounded by the next `]`, so the repetition cannot backtrack
+// combinatorially. Only a marked one (isPhpTestHead) counts as a test head.
+const PHP_METHOD_HEAD_LINE_RE =
+  /^\s*(?:#\[[^\]]*\]\s*)*(?:(?:final|abstract|public|protected|private|static)\s+)*function\s+\w+\s*\(/;
+// A one-line attribute line (`#[...]`, possibly several groups) between a
+// marker and the `function` line. A multi-line attribute group is not
+// followed: its first line does not end in `]`, so the upward walk stops.
+const PHP_ATTRIBUTE_LINE_RE = /^#\[.*\]$/;
+// The `@test` docblock tag: followed by whitespace, the comment end or the
+// end of the line, so `@testdox`, `@tests` and `@testWith` are not markers.
+const PHP_DOC_TEST_TAG_RE = /(?:^|[\s*])@test(?=\s|\*\/|$)/;
+// One attribute element that is exactly `Test` (optionally namespace
+// qualified, optionally with empty parentheses).
+const PHP_TEST_ATTRIBUTE_ELEMENT_RE =
+  /^\s*\\?(?:\w+\\)*Test\s*(?:\(\s*\))?\s*$/;
+
+/**
+ * True when `text` holds a `#[...]` attribute group with a top-level element
+ * that is exactly the `Test` attribute: `#[Test]`, `#[\PHPUnit\Framework\
+ * Attributes\Test]`, `#[Test()]`, a list such as `#[DataProvider('p'), Test]`.
+ * String literals are blanked first and elements are split on depth-1 commas
+ * only, so `#[TestDox('x')]`, `#[TestWith([...])]`, `#[Depends('testX')]` and
+ * `#[Group('test')]` are not markers.
+ */
+function phpAttributeMarksTest(text: string): boolean {
+  const s = text.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
+  let i = 0;
+  while (i < s.length) {
+    const open = s.indexOf("#[", i);
+    if (open < 0) break;
+    let depth = 1;
+    let elemStart = open + 2;
+    let j = elemStart;
+    for (; j < s.length; j++) {
+      const c = s[j];
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") {
+        depth--;
+        if (depth === 0) break;
+      } else if (c === "," && depth === 1) {
+        if (PHP_TEST_ATTRIBUTE_ELEMENT_RE.test(s.slice(elemStart, j)))
+          return true;
+        elemStart = j + 1;
+      }
+    }
+    if (PHP_TEST_ATTRIBUTE_ELEMENT_RE.test(s.slice(elemStart, j))) return true;
+    i = j + 1;
+  }
+  return false;
+}
+
+/**
+ * True when the line at `lines[index]` is a PHPUnit test method head: the
+ * `function` line of a `test*` method, or of a method of any name that is
+ * marked as a test by a `Test` attribute on the same line, a `#[Test]`-style
+ * attribute line above, or an `@test` tag in the docblock above. Walking up
+ * from the head, only one-line attribute lines, docblock lines and blank
+ * lines may sit between the marker and the head; any other line (code, a
+ * `//` or `/* *\/` comment, a multi-line attribute) ends the walk without a
+ * marker. The walk is bounded by the file start.
+ */
+function isPhpTestHead(lines: string[], index: number): boolean {
+  const text = lines[index] ?? "";
+  if (PHP_TEST_HEAD_LINE_RE.test(text)) return true;
+  if (!PHP_METHOD_HEAD_LINE_RE.test(text)) return false;
+  const fnAt = text.search(/\bfunction\b/);
+  if (phpAttributeMarksTest(text.slice(0, fnAt))) return true;
+  for (let j = index - 1; j >= 0; j--) {
+    const t = (lines[j] ?? "").trim();
+    if (t === "") continue;
+    if (PHP_ATTRIBUTE_LINE_RE.test(t)) {
+      if (phpAttributeMarksTest(t)) return true;
+      continue;
+    }
+    if (t.endsWith("*/")) {
+      // A docblock, walked up to its opening `/**`; a non-doc comment (or a
+      // `*` line run that never opens) ends the walk.
+      let tagged = false;
+      let k = j;
+      for (; k >= 0; k--) {
+        const d = (lines[k] ?? "").trim();
+        if (PHP_DOC_TEST_TAG_RE.test(d)) tagged = true;
+        if (d.startsWith("/*")) break;
+        if (!d.startsWith("*")) return false;
+      }
+      if (k < 0 || !(lines[k] ?? "").trim().startsWith("/**")) return false;
+      if (tagged) return true;
+      j = k;
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
 // Block-head detection for test-range-straddles-block (see the doc block
 // above and checkTestRangeStraddle below): a wider set of head shapes than
 // TEST_HEAD_LINE_RE (which stays short-form-only, unchanged, via
@@ -1044,8 +1146,8 @@ const PHP_TEST_CLOSING_LINE_RE = /^\}$/;
 // (a Go file has no describe/it/test heads; the Go straddle grammar is the
 // Go head grammar -- both the func/suite-method heads and the
 // `<ident>.Run(..., func(` subtest heads the boundary check knows), and a
-// `*Test.php` target PHP_TEST_HEAD_LINE_RE (see its own comment above for
-// why that one needs no wider straddle variant).
+// `*Test.php` target isPhpTestHead (see its own comment above for why that
+// one needs no wider straddle variant).
 const TEST_BLOCK_HEAD_RE =
   /^\s*(?:describe|it|test)(?:\.(?:only|skip|each))?\s*\(/;
 // The Go straddle head set: the union of the two Go head shapes above, with
@@ -1058,12 +1160,13 @@ const TEST_BLOCK_HEAD_RE =
 // than the range's start is skipped by checkTestRangeStraddle's indent rule.
 const GO_TEST_BLOCK_HEAD_RE =
   /^(?:func\s+(?:\(\w+\s+\*?\w+\)\s+)?(?:Test|Benchmark|Fuzz|Example)\w*\(|\s*\w+\.Run\(.*\bfunc\s*\()/;
-// The PHP straddle head set is PHP_TEST_HEAD_LINE_RE itself (no second
-// regex): a PHPUnit test class has one block shape, its test methods, and
-// the straddle question ("did the range run past this method into a sibling
-// method's head?") is answered by the same line shape the boundary check
-// calls a head, at any indent -- the sibling-versus-nested decision is
-// checkTestRangeStraddle's indent rule, not a wider head set.
+// The PHP straddle head set is isPhpTestHead itself (no second predicate):
+// a PHPUnit test class has one block shape, its test methods (named
+// `test*` or marked `#[Test]`/`@test`), and the straddle question ("did the
+// range run past this method into a sibling method's head?") is answered by
+// the same predicate the boundary check calls a head, at any indent -- the
+// sibling-versus-nested decision is checkTestRangeStraddle's indent rule,
+// not a wider head set.
 // Markdown block-boundary check (see checkRangeBoundary): a range boundary
 // line that is nothing but a bracket (open or close), optionally with a
 // trailing `,`/`;`, is always a drift signal. A code-fence delimiter is
@@ -1583,7 +1686,7 @@ function checkFullTarget(
   // target or a PHP *Test.php target must not cross into another block's
   // head after its own first
   // line, against the grammar the file kind selects (GO_TEST_BLOCK_HEAD_RE
-  // for Go, PHP_TEST_HEAD_LINE_RE for PHP, TEST_BLOCK_HEAD_RE otherwise).
+  // for Go, isPhpTestHead for PHP, TEST_BLOCK_HEAD_RE otherwise).
   // Deliberately
   // scoped to test-file targets only (isTestFile), not also a markdown
   // branch: a
@@ -1599,11 +1702,13 @@ function checkFullTarget(
       startLine,
       endLine,
       lines,
-      isGoTestFile(citedPath)
-        ? GO_TEST_BLOCK_HEAD_RE
-        : isPhpTestFile(citedPath)
-          ? PHP_TEST_HEAD_LINE_RE
-          : TEST_BLOCK_HEAD_RE,
+      isPhpTestFile(citedPath)
+        ? isPhpTestHead
+        : (ls, i) =>
+            (isGoTestFile(citedPath)
+              ? GO_TEST_BLOCK_HEAD_RE
+              : TEST_BLOCK_HEAD_RE
+            ).test(ls[i] ?? ""),
     );
     if (straddle) problems.push(straddle);
   }
@@ -1978,8 +2083,11 @@ function isMatchingFenceClosingLine(
  * subtest (see GO_TEST_HEAD_LINE_RE / GO_SUBTEST_HEAD_LINE_RE and
  * GO_TEST_CLOSING_LINE_RE / GO_SUBTEST_CLOSING_LINE_RE). A PHP `*Test.php`
  * target gets PHP's own grammar instead: a `function testXxx(`-style method
- * head (its optional modifiers in any order) and exactly `}` once trimmed as
- * its closing line (see PHP_TEST_HEAD_LINE_RE / PHP_TEST_CLOSING_LINE_RE).
+ * head (its optional modifiers in any order), or the `function` line of a
+ * method marked `#[Test]` or `@test` whatever its name (the head is the
+ * `function` line, not the attribute or docblock line above it; a
+ * multi-line attribute is not followed), see isPhpTestHead, and exactly `}`
+ * once trimmed as its closing line (see PHP_TEST_CLOSING_LINE_RE).
  * Severity split, by evidence
  * strength: a wrong START line is a
  * *warning* (`test-range-start-not-head`) -- the range beginning somewhere
@@ -2032,7 +2140,7 @@ function checkRangeBoundary(
     const startIsGoSubtest =
       goTarget && GO_SUBTEST_HEAD_LINE_RE.test(startText);
     const startIsHead = phpTarget
-      ? PHP_TEST_HEAD_LINE_RE.test(startText)
+      ? isPhpTestHead(lines, startLine - 1)
       : goTarget
         ? startIsGoSubtest || GO_TEST_HEAD_LINE_RE.test(startText)
         : TEST_HEAD_LINE_RE.test(startText);
@@ -2040,7 +2148,7 @@ function checkRangeBoundary(
       return {
         rule: "test-range-start-not-head",
         message: phpTarget
-          ? `range start is not a "function testXxx(" method head line ("${startText.trim()}")`
+          ? `range start is not a test-method head line (a "function testXxx(" method, or one marked #[Test] or @test; the head is the "function" line) ("${startText.trim()}")`
           : goTarget
             ? `range start is not a "func TestXxx(", suite-method or "t.Run(" head line ("${startText.trim()}")`
             : `range start is not a "describe(" or "it(" head line ("${startText.trim()}")`,
@@ -2125,8 +2233,8 @@ function leadingWhitespaceWidth(text: string): number {
  * EXCEPT the range's own
  * first line (`startLine`
  * itself is never checked -- see that doc block for why) against
- * `headRe` (TEST_BLOCK_HEAD_RE for JS/TS test targets, GO_TEST_BLOCK_HEAD_RE
- * for `_test.go` ones, PHP_TEST_HEAD_LINE_RE for `*Test.php` ones, selected
+ * `isHead` (TEST_BLOCK_HEAD_RE for JS/TS test targets, GO_TEST_BLOCK_HEAD_RE
+ * for `_test.go` ones, isPhpTestHead for `*Test.php` ones, selected
  * by the caller via isGoTestFile/isPhpTestFile); the first
  * hit (in document order) is reported,
  * matching this file's "one problem per citation" pattern. A block-head
@@ -2145,12 +2253,12 @@ function checkTestRangeStraddle(
   startLine: number,
   endLine: number,
   lines: string[],
-  headRe: RegExp,
+  isHead: (lines: string[], index: number) => boolean,
 ): Problem | null {
   const startIndent = leadingWhitespaceWidth(lines[startLine - 1] ?? "");
   for (let i = startLine; i <= endLine - 1 && i < lines.length; i++) {
     const text = lines[i] ?? "";
-    if (!headRe.test(text)) continue;
+    if (!isHead(lines, i)) continue;
     if (leadingWhitespaceWidth(text) > startIndent) continue; // nested block
     return {
       rule: "test-range-straddles-block",
