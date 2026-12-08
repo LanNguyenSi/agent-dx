@@ -4,12 +4,15 @@ import { readAsset } from "../src/assets.js";
 
 // The implementer prompt tells the agent how to wait for a long run. The
 // bullet keeps the foreground rule and the sentence "a run that outlives your
-// turn is not evidence", and adds three tool-agnostic rules: set the call's
-// time limit to the harness maximum; only when a run can outlast it, start it
-// so it survives the call's limit with its output and exit code written to
-// files and wait with blocking calls; read the exit code and the summary and
-// open the log only on failure. The bullet carries no duration and no harness
-// or product name, which the negative case pins.
+// turn is not evidence", and adds tool-agnostic rules: set the call's time
+// limit to the harness maximum; only when a run can outlast it, start it
+// detached in its own process group under its own timeout so it outlives the
+// call's limit but not a hang, with its output and exit code written to files,
+// and wait with blocking calls; if you stop waiting, kill its group and check
+// that nothing of yours is left running; otherwise wait until it finishes
+// before you end your turn; read the exit code and the summary and open the
+// log only on failure. The bullet carries no duration and no harness or
+// product name, which the negative case pins.
 
 const unwrap = (text: string) => text.replace(/\s+/g, " ");
 
@@ -42,27 +45,46 @@ describe("implementer waiting-rule bullet", () => {
     expect(bullet).toContain("a run that outlives your turn is not evidence");
   });
 
-  it("rule (a): a long run sets the call's time limit to the harness maximum", () => {
+  it("sets the call's time limit to the harness maximum", () => {
     expect(waitRuleBullet()).toContain("harness maximum");
   });
 
-  it("rule (b): a longer run survives the limit and is awaited with blocking calls on an exit-code file", () => {
+  it("bounds the detached run itself in its own process group under its own timeout", () => {
+    const bullet = waitRuleBullet();
+    expect(bullet).toContain("process group");
+    expect(bullet).toContain("timeout");
+    expect(bullet).toContain("outlives the call's limit but not a hang");
+  });
+
+  it("kills the whole group and checks for leftovers when you stop waiting", () => {
+    const bullet = waitRuleBullet();
+    expect(bullet).toContain("kill its whole group");
+    expect(bullet).toContain("nothing of yours is left running");
+  });
+
+  it("awaits the run with blocking calls on an exit-code file, never with many short calls", () => {
     const bullet = waitRuleBullet();
     expect(bullet).toContain("blocking");
     expect(bullet).toContain("exit-code file");
+    expect(bullet).toContain("never with many short calls");
   });
 
-  it("rule (c): read the exit code and summary and open the log only on failure", () => {
+  it("waits until the run finishes before you end your turn", () => {
+    expect(waitRuleBullet()).toContain("before you end your turn");
+  });
+
+  it("reads the exit code and summary and opens the log only on failure", () => {
     expect(waitRuleBullet()).toContain("only on failure");
   });
 
   it("carries no duration and no harness or product name (placement rule)", () => {
     const bullet = waitRuleBullet();
     expect(bullet).not.toMatch(
-      /\d+\s*(?:seconds?|secs?|s\b|minutes?|mins?\b)/i,
+      /\d+\s*(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i,
     );
-    for (const name of ["Claude", "Codex", "opencode", "Bash"]) {
-      expect(bullet, `the bullet must not name ${name}`).not.toContain(name);
+    const lowered = bullet.toLowerCase();
+    for (const name of ["claude", "codex", "opencode", "bash"]) {
+      expect(lowered, `the bullet must not name ${name}`).not.toContain(name);
     }
   });
 });
