@@ -2127,6 +2127,21 @@ test("collectRepoStatus reads the branch name from the porcelain listing", () =>
   assert.equal(unbornStatus.branch, "main");
   assert.equal(unbornStatus.detached, false);
 
+  // Unborn branch with an upstream: "## No commits yet on dev.x...origin/main [gone]".
+  const unbornUpstream = path.join(root, "unborn-repo-upstream");
+  fs.mkdirSync(unbornUpstream);
+  git(root, ["init", "-q", "-b", "dev.x", unbornUpstream]);
+  git(unbornUpstream, ["remote", "add", "origin", path.join(root, "nonexistent-remote.git")]);
+  git(unbornUpstream, ["config", "branch.dev.x.remote", "origin"]);
+  git(unbornUpstream, ["config", "branch.dev.x.merge", "refs/heads/main"]);
+  assert.match(
+    git(unbornUpstream, ["status", "--porcelain", "--branch"]),
+    /^## No commits yet on dev\.x\.\.\.origin\/main/
+  );
+  const unbornUpstreamStatus = collectRepoStatus(unbornUpstream);
+  assert.equal(unbornUpstreamStatus.branch, "dev.x");
+  assert.equal(unbornUpstreamStatus.detached, false);
+
   // Ahead of the upstream: "## main...origin/main [ahead 1]".
   const repo = setupClonedRepo(root, "ahead-repo");
   fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
