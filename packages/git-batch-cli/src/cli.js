@@ -1047,7 +1047,8 @@ function parseBranchLine(branchLine) {
 
   const branchText = branchLine.slice(3);
   if (branchText.startsWith("No commits yet on ")) {
-    return { branch: branchText.slice("No commits yet on ".length), detached: false };
+    const unbornBranch = branchText.slice("No commits yet on ".length);
+    return { branch: unbornBranch.split("...")[0], detached: false };
   }
 
   if (branchText.startsWith("HEAD (no branch)")) {
