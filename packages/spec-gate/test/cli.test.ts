@@ -175,6 +175,34 @@ describe("spec-gate CLI", () => {
       expect(run.stderr).not.toContain("<redacted>");
     });
 
+    it.each([
+      ["before a verb", (arg: string) => [arg, "lint", "x"], 1],
+      ["after a verb", (arg: string) => ["lint", arg, "x"], 2],
+    ] as const)(
+      "a line break in the name of an unknown option with a value, %s: exit %i, the name stays as given, the value does not",
+      async (_when, argsFor, code) => {
+        const run = await runCli(argsFor("--na\nme=SECRET"));
+        expect(run.code).toBe(code);
+        expect(run.stdout).toBe("");
+        expect(run.stderr).toContain("unknown option '--na\nme=<redacted>'");
+        expect(run.stderr).not.toContain("SECRET");
+      },
+    );
+
+    it.each([
+      ["before a verb", (arg: string) => [arg, "lint", "x"], 1],
+      ["after a verb", (arg: string) => ["lint", arg, "x"], 2],
+    ] as const)(
+      "a line break in the letter position of a short option with a value, %s: exit %i, the value does not come back",
+      async (_when, argsFor, code) => {
+        const run = await runCli(argsFor("-\nSECRET"));
+        expect(run.code).toBe(code);
+        expect(run.stdout).toBe("");
+        expect(run.stderr).toContain("unknown option '-\n<redacted>'");
+        expect(run.stderr).not.toContain("SECRET");
+      },
+    );
+
     it("a verb without exitOverride (intake) is covered too", async () => {
       const run = await runCli(["intake", "--nope=some-secret-value"]);
       expect(run.code).not.toBe(0);

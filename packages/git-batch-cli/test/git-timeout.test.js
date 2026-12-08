@@ -592,12 +592,8 @@ function runChild(args, { env = {} } = {}) {
   return { child, done };
 }
 
-for (const [signal, exitCode] of [
-  ["SIGINT", 130],
-  ["SIGTERM", 143],
-  ["SIGHUP", 129]
-]) {
-  test(`${signal} to git-batch stops the fetch in progress with everything it started and exits ${exitCode}`, async () => {
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  test(`${signal} to git-batch stops the fetch in progress with everything it started and ends by that signal`, async () => {
     const root = tmp("git-batch-timeout-signal-");
     const hang = setupClonedRepo(root, "a-hang");
     const stand = hangViaUploadPack(root, hang);
@@ -607,10 +603,56 @@ for (const [signal, exitCode] of [
     // longer does for a git in a group of its own
     child.kill(signal);
     const result = await done;
-    assert.equal(result.signal, null, `ended by ${result.signal}`);
-    assert.equal(result.code, exitCode);
+    // a signal death, not an ordinary exit with 128 + n: a parent shell sees
+    // the signal and its loop stops
+    assert.equal(result.signal, signal, `code ${result.code}`);
+    assert.equal(result.code, null);
     const gone = await until(() => !alive(pid));
     assert.ok(gone, "the stand-in program must be gone");
+  });
+
+  test(`${signal} reaches an embedding caller's own listener once and does not end the process`, async () => {
+    const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const before = names.map((name) => process.listenerCount(name));
+    const root = tmp("git-batch-timeout-embedded-");
+    const hang = setupClonedRepo(root, "a-hang");
+    const stand = hangViaUploadPack(root, hang);
+    let delivered = 0;
+    const callerListener = () => {
+      delivered += 1;
+    };
+    // installed before the fetch starts: a real signal never reaches this
+    // process without a listener
+    process.on(signal, callerListener);
+    let during = null;
+    let after = null;
+    try {
+      await inProcess(["fetch", scan(root), "--only", "a-hang", "--json"], {
+        gitRunner: async (repoPath, args, extra) => {
+          const pending = runGitAsync(repoPath, args, extra);
+          during = process.listenerCount(signal);
+          const pid = await waitForPid(stand.pidFile);
+          process.kill(process.pid, signal);
+          const outcome = await pending.catch((error) => error);
+          assert.ok(await until(() => !alive(pid)), "the stand-in program must be gone");
+          after = names.map((name) => process.listenerCount(name));
+          return outcome;
+        }
+      });
+      // the signal is delivered asynchronously: give a wrong re-raise time to
+      // show, then count the caller's deliveries
+      await sleep(200);
+    } finally {
+      process.off(signal, callerListener);
+    }
+    assert.equal(delivered, 1);
+    assert.equal(during, before[names.indexOf(signal)] + 2, "caller's listener and git-batch's own");
+    // git-batch's handlers are gone, the caller's one is the only one left
+    assert.deepEqual(
+      after,
+      before.map((count, index) => (names[index] === signal ? count + 1 : count))
+    );
+    assert.deepEqual(names.map((name) => process.listenerCount(name)), before);
   });
 }
 

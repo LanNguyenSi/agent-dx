@@ -17,20 +17,23 @@ export const REDACTED = "<redacted>";
  * `error: unknown option '--name=value'`, optionally followed by the
  * parser's `(Did you mean ...?)` line. The value runs up to the last quote
  * in front of that suggestion or the end, so a quote inside it does not end
- * the match early.
+ * the match early. The name part may hold a line break: a name typed with a
+ * newline in it is still an unknown option with a value, and the value is
+ * masked all the same.
  */
 const UNKNOWN_LONG_OPTION_WITH_VALUE =
-  /^(error: unknown option '--[^=\n]*=)[\s\S]*('(?:\n\(Did you mean [^\n]*\))?\n?)$/;
+  /^(error: unknown option '--[^=]*=)[\s\S]*('(?:\n\(Did you mean [^\n]*\))?\n?)$/;
 
 /**
  * A short unknown option with something attached: `-tVALUE` or `-t=VALUE`.
  * Whatever follows the letter may be a value or a group of flags, and the
  * parser does not say which, so all of it is masked. The program's own short
  * options are `-h` and `-V`, so nothing useful is hidden. A bare `-t` has
- * nothing after the letter and does not match.
+ * nothing after the letter and does not match. The letter position may hold
+ * a line break, which is masked as part of what follows the initial `-`.
  */
 const UNKNOWN_SHORT_OPTION_WITH_VALUE =
-  /^(error: unknown option '-[^-\n])[\s\S]+('\n?)$/;
+  /^(error: unknown option '-[^-])[\s\S]+('\n?)$/;
 
 /**
  * A value the parser refused for a known option on the command line
