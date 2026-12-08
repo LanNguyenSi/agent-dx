@@ -8341,6 +8341,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
     let binDir = "";
     let repoDir = "";
     let npmLogPath = "";
+    let githubEnvPath = "";
     let execFileSync: typeof import("node:child_process").execFileSync;
 
     beforeAll(async () => {
@@ -8366,6 +8367,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
       repoDir = `${workDir}/repo`;
       mkdirSync(`${repoDir}/packages/okf-kit`, { recursive: true });
       npmLogPath = `${workDir}/npmlog`;
+      githubEnvPath = `${workDir}/github-env`;
 
       const npmStub = [
         "#!/usr/bin/env bash",
@@ -8422,6 +8424,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
     function runInstall(body: string, env: Record<string, string>) {
       try {
         rmSync(npmLogPath, { force: true });
+        rmSync(githubEnvPath, { force: true });
       } catch {
         // no-op: nothing to remove before the first case
       }
@@ -8440,6 +8443,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
               ...process.env,
               PATH: `${binDir}:${process.env.PATH}`,
               NPM_STUB_LOG: npmLogPath,
+              GITHUB_ENV: githubEnvPath,
               ...env,
             },
             encoding: "utf8",
@@ -8461,7 +8465,12 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
             .split("\n")
             .filter((l) => l.length > 0)
         : [];
-      return { status, stdout, stderr, calls };
+      const githubEnv = existsSync(githubEnvPath)
+        ? readFileSync(githubEnvPath, "utf8")
+            .split("\n")
+            .filter((l) => l.length > 0)
+        : [];
+      return { status, stdout, stderr, calls, githubEnv };
     }
 
     it("bash is present on PATH (required to replay the Install okf-kit run: body; the beforeAll above throws otherwise)", () => {
@@ -8482,7 +8491,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
     describe.each(bodies)("%s's run: body", (_label, getBody) => {
       it("published: npm view prints the version -> published-pin, exit 0, installs the pin", () => {
         writePkgVersion(WORKFLOW_PIN);
-        const { status, stdout, calls } = runInstall(getBody(), {
+        const { status, stdout, calls, githubEnv } = runInstall(getBody(), {
           NPM_STUB_PIN: WORKFLOW_PIN,
           NPM_STUB_VIEW_PIN_EXIT: "0",
           NPM_STUB_VIEW_PIN_STDOUT: `${WORKFLOW_PIN}\n`,
@@ -8499,11 +8508,12 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
           `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
         );
         expect(calls.some((c) => c.startsWith("ci "))).toBe(false);
+        expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
       });
 
       it("unpublished, pin equals package.json's version: build-from-tree, exit 0, ci/build/install-from-tree ran", () => {
         writePkgVersion(WORKFLOW_PIN);
-        const { status, stdout, calls } = runInstall(getBody(), {
+        const { status, stdout, calls, githubEnv } = runInstall(getBody(), {
           NPM_STUB_PIN: WORKFLOW_PIN,
           NPM_STUB_VIEW_PIN_EXIT: "1",
           NPM_STUB_VIEW_PIN_STDOUT: "",
@@ -8527,6 +8537,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
               c === `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
           ),
         ).toBe(false);
+        expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
       });
 
       it("unpublished, pin does not equal package.json's version: fails loudly", () => {
@@ -8578,7 +8589,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
 
       it("package-level probe succeeds and the pin IS in the list: treated as published, installs the pin", () => {
         writePkgVersion(WORKFLOW_PIN);
-        const { status, stdout, calls } = runInstall(getBody(), {
+        const { status, stdout, calls, githubEnv } = runInstall(getBody(), {
           NPM_STUB_PIN: WORKFLOW_PIN,
           NPM_STUB_VIEW_PIN_EXIT: "1",
           NPM_STUB_VIEW_PIN_STDOUT: "",
@@ -8598,6 +8609,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
           `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
         );
         expect(calls.some((c) => c.startsWith("ci "))).toBe(false);
+        expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
       });
 
       it("npm view exits 0 with empty stdout: fails loudly, never exits 0", () => {

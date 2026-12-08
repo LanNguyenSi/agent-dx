@@ -63,9 +63,12 @@ jobs:
 
       - name: Install okf-kit (exact pin, unpublished-pin fallback)
         # Exact pin: okf-kit@0.3.0 on npm is a deprecated silent no-op
-        # (exit 0, no output). The output assertion below exists to catch
+        # (exit 0, no output). The version assertion below exists to catch
         # any regression of that failure mode: never assert on exit code
-        # alone here.
+        # alone here. The script exports the pin it derives from the install
+        # command as OKF_KIT_PIN, before any branch below, so the assertion
+        # compares the CLI on PATH with the pin this step was asked to
+        # install.
         #
         # Probe the pin with `npm view okf-kit@<pin> version` first:
         # published, install exactly as before, no drift. If that probe
@@ -92,6 +95,7 @@ jobs:
         run: |
           install_cmd=(npm install -g okf-kit@0.24.0 --no-audit --no-fund)
           pin="${install_cmd[3]#*okf-kit@}"
+          echo "OKF_KIT_PIN=${pin}" >> "${GITHUB_ENV}"
 
           view_out="$(mktemp)"
           view_err="$(mktemp)"
@@ -176,11 +180,22 @@ jobs:
             exit 1
           fi
 
-      - name: Assert CLI is alive (output, not exit code)
+      - name: Assert CLI version equals the pin
         shell: bash
         run: |
           v="$(okf-kit --version)"
-          test -n "$v"
+          if [ -z "${v}" ]; then
+            echo "::error title=okf-kit pin assert::okf-kit --version printed no output: the CLI on PATH is a silent no-op, not the pinned okf-kit"
+            exit 1
+          fi
+          if [ "${v}" != "${OKF_KIT_PIN:-}" ]; then
+            if [ -z "${OKF_KIT_PIN:-}" ]; then
+              echo "::error title=okf-kit pin assert::OKF_KIT_PIN is unset: the Install step did not export the pin, so the okf-kit on PATH (printing ${v}) cannot be verified"
+            else
+              echo "::error title=okf-kit pin assert::okf-kit on PATH reports ${v}, expected the pinned ${OKF_KIT_PIN}: the installed CLI is not the version this job pins"
+            fi
+            exit 1
+          fi
           echo "okf-kit ${v}"
 
       - name: Check bundle (warn-only)
