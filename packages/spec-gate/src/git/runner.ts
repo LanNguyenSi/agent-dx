@@ -31,7 +31,11 @@ import {
   applyGitSwitches,
   gitConfigOverrides,
 } from "../canonical/git-hardening.js";
-import { resolveGitExecutable } from "./resolve-git.js";
+import {
+  pathListSeparator,
+  resolveGitExecutable,
+  usablePathEntries,
+} from "./resolve-git.js";
 
 export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
@@ -55,13 +59,43 @@ export class ProcessFailure extends Error {
  * `GIT_*` variable, plus the switches that keep the call non-interactive and
  * exact (no replace refs, no lazy fetch, no grafts). `fetching` leaves the
  * transports to the configuration; it is the intake step only.
+ *
+ * A `PATH` the child gets keeps only the entries {@link usablePathEntries}
+ * accepts (absolute on POSIX, fully qualified on win32), the same rule that
+ * finds the `git` program itself. git looks a helper it starts (such as `ssh`
+ * during a fetch) up on `PATH`, and it runs inside the scanned repository
+ * because of the runner's `-C`, so an empty, `.` or other relative `PATH`
+ * entry would let a helper the repository ships run. An unset `PATH` stays
+ * unset; one with no usable entry is removed, because git turns an empty
+ * `PATH` into a list with an empty entry, which searches the current
+ * directory (the scanned repository), while an absent one makes git use its
+ * absolute default search path, which it also passes to the helpers and
+ * shells it starts. On win32 every
+ * spelling of the variable (`PATH`, `Path`, `path`) is filtered, on POSIX only
+ * `PATH`. `platform` (default the running one) is a test seam.
  */
 export function gitEnv(
-  options: { fetching?: boolean; base?: NodeJS.ProcessEnv } = {},
+  options: {
+    fetching?: boolean;
+    base?: NodeJS.ProcessEnv;
+    platform?: string;
+  } = {},
 ): NodeJS.ProcessEnv {
+  const platform = options.platform ?? process.platform;
+  const separator = pathListSeparator(platform);
+  const isPathKey = (key: string): boolean =>
+    platform === "win32" ? key.toLowerCase() === "path" : key === "PATH";
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(options.base ?? process.env)) {
-    if (!key.startsWith("GIT_")) env[key] = value;
+    if (key.startsWith("GIT_")) continue;
+    if (isPathKey(key)) {
+      if (value !== undefined) {
+        const usable = usablePathEntries(value, platform);
+        if (usable.length > 0) env[key] = usable.join(separator);
+      }
+      continue;
+    }
+    env[key] = value;
   }
   applyGitSwitches(env, options.fetching === true ? { fetching: true } : {});
   return env;

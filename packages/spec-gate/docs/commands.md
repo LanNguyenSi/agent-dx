@@ -32,6 +32,21 @@ command was run from, and reaches the repository through `git -C <absolute
 path>` (a relative `--repo` is resolved against the current directory first).
 A repository that ships a file named `git` therefore cannot have it run.
 
+The same rule holds for the helpers git starts from `PATH`, such as `ssh`
+during an intake fetch. The `PATH` the child is given keeps only the entries
+that find the `git` program itself (absolute on POSIX, fully qualified on
+Windows), joined with `:` or `;`; an empty entry, `.` and any other relative
+entry are dropped, an unset `PATH` stays unset, and one with no usable entry
+has the variable removed (git then uses its own absolute default search path,
+never the current directory; an empty `PATH` would search it). git starts a
+helper inside the scanned repository, because it runs there through the `-C` above, so a
+helper the repository ships can no longer be reached through a relative `PATH`
+entry. Upgrade note: a caller that relied on a relative `PATH` entry to give
+git a helper (a credential helper, a wrapper) must now place that helper at an
+absolute `PATH` entry, or configure it with an absolute path (for example
+`core.sshCommand` in the user's global configuration naming the full path); a
+relative entry no longer reaches the git child.
+
 Each git call times out after 30 seconds, after 15 seconds for the two intake
 verbs. The environment variable `SPEC_GATE_GIT_TIMEOUT` sets the limit of every
 git call of every one of these verbs (not in 0.3.0: there only the intake verbs
