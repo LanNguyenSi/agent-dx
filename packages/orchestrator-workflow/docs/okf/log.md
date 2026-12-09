@@ -1,5 +1,6 @@
 # Bundle log
 
+- 2026-12-09T09:31:20Z, implementer wait and closure-chain wording: `assets/agents/implementer.md` names the stop triggers for a long run (the call's limit is near and the run cannot finish within the turn, or its log shows no progress) and says a passed time-budget checkpoint is not one; the closure chain reports the drift and commit-message checks as not applicable when base..head holds no commit, and covers only the checks outside the briefing's verification set. Lines after the wait bullet moved; `okf-kit repoint --include-log` re-pointed the `implementer.md` citations here and in `subagent-contracts-superset.md`. Re-stamp of `subagent-contracts-superset.md` (its claims about the contracts and the time-budget checkpoint re-verified unchanged; also clears the STALE lines from the T9 co-commit of `CHANGELOG.md` and `test/docs-consistency.test.ts`).
 - 2026-12-09T07:55:53Z, implementer slop bullet: `assets/agents/implementer.md` now passes `--config` to both slop-detector shapes, checks the draft commit message from a file outside the worktree and commits it with `git commit -F` (the bullet grew by 6 lines; later implementer.md citations and the CHANGELOG citations of log.md were re-pointed with `okf-kit repoint --include-log`), and `test/docs-consistency.test.ts` pins the two new shapes in place. Re-stamp of `model-preselection.md`, `review-gate-and-waivers.md`, `run-state-lifecycle-and-markers.md` and `subagent-contracts-superset.md`: the slop-detector claim in subagent-contracts-superset.md was re-verified against the new bullet, the README source changed only in its npx version pins (no claim cites them); no other claim changed.
 - 2026-12-08T17:40:52Z, orchestrator-workflow 0.57.0 release: CHANGELOG gained the 0.57.0 heading (later lines moved by 2; the log.md CHANGELOG line citations were re-pointed by 2) and the npx pins in README.md, INSTALL-AGENT.md, docs/install-reference.md and docs/model-routing-reference.md moved from 0.56.1 to 0.57.0; install-fence-mechanics, model-preselection, review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset were re-verified (none of their claims names a version) and re-stamped. Only timestamps, line numbers and version pins changed.
 - 2026-12-08T17:29:57Z, implementer closure chain: `assets/agents/implementer.md` gained a 19-line bullet after the bundle-check and drift bullet (the checks of each point, before each commit and after the last commit or, without a commit, after the last edit, run as one chain call when the verify runner takes custom checks; the commit-message slop check covers every commit of base..head; red check reads its own log; bundle finding count against the base count; the chain covers only the checks outside a named verification set), and the waiting bullet's guard parenthetical grew by one line, so the subagent-contracts-superset.md citations into implementer.md below them were re-pointed by 1 and 20, and CHANGELOG.md gained a 19-line Unreleased bullet, so the log.md CHANGELOG and implementer.md line citations were re-pointed. subagent-contracts-superset re-verified: its hygiene paragraph (staged before every commit, the committed range before returning) and its bundle and drift claims stay true, the chain changes how the checks are invoked, not which run; review-gate-and-waivers (the checks a time budget never drops) and run-state-lifecycle-and-markers make no claim about the invocation, and their CHANGELOG citations are heading-anchored. Only timestamps and line numbers changed.
@@ -3290,7 +3291,7 @@
   violated | not_applicable` now, not just `met | violated`, since a
   `not_applicable` probe (the mutant could not be applied, so no `result`
   was measured) has nothing for `met`/`violated` to report
-  (`implementer.md:199#"expectation: met | violated | not_applicable"`,
+  (`implementer.md:204#"expectation: met | violated | not_applicable"`,
   `packages/orchestrator-workflow/assets/skill/references/contracts.md:158#"expectation: met | violated | not_applicable"`).
   The two `not_applicable` verdicts that used to share one bare label
   (a probe with no reapplicable definition, not a regression, versus a
@@ -3306,8 +3307,8 @@
   agent-primitives flag name); both copies now say "matched what the
   probe was expected to do", tool-agnostic like the rest of the prompt
   (the flag pointer stays only in `CHANGELOG.md`'s own prose)
-  (`implementer.md:246#"needs a measured"`,
-  `packages/orchestrator-workflow/assets/agents/implementer.md:246#"needs a measured"`). The verify/mutation-
+  (`implementer.md:251#"needs a measured"`,
+  `packages/orchestrator-workflow/assets/agents/implementer.md:251#"needs a measured"`). The verify/mutation-
   probe-runner bullet (`implementer.md` only, no SKILL.md mirror) now
   says where the definition fields come from when a runner reports a
   probe's mutant record separately from its result fields
@@ -3439,8 +3440,8 @@
   implementer.md): a replayed probe whose `expectation` is now `violated`,
   or which can no longer be applied, is the regression signal; `result`
   alone is not
-  (`implementer.md:246#"needs a measured"`,
-  `packages/orchestrator-workflow/assets/agents/implementer.md:239#"are the exact text swapped there"`). The
+  (`implementer.md:251#"needs a measured"`,
+  `packages/orchestrator-workflow/assets/agents/implementer.md:244#"are the exact text swapped there"`). The
   `04-implementation-summary.md` template's Mutation Probes table gained
   matching columns
   (`assets/templates/04-implementation-summary.md:53#"| Round | Mutant | File | Anchor | Before | After | Verified Applied Via | Result | Expectation | Reason | Restored Verified | Replayed |"`).
@@ -3464,7 +3465,7 @@
   file (`CHANGELOG.md`'s own 17-line `[Unreleased]` insertion, the one
   live anchored citation into it above); a small number of citations
   landing on a line whose own text changed were re-anchored by hand
-  rather than only re-numbered (`packages/orchestrator-workflow/assets/agents/implementer.md:253#"When the assignment names no mutation probes, return"`,
+  rather than only re-numbered (`packages/orchestrator-workflow/assets/agents/implementer.md:258#"When the assignment names no mutation probes, return"`,
   `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:86#"A replayed probe whose"`,
   `implementer.md:56#"replayed probe whose"`). Two pre-existing
   numeric-only (no string anchor) citations into `implementer.md` in an
