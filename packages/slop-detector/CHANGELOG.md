@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 
-- The README states that `v1` now points at the 0.10.0 release commit and moves with later releases.
+- The README states that `v1` now points at the release commit of the current version and moves with later releases.
 - Four copied examples now work as written. The cross-file rules docs say that the corpus pre-pass switch, the `code-slop` pack and the two `rules` entries are needed together, since the pre-pass alone leaves both rules off and reports nothing, and each example now shows a complete command. The install and CI snippets run `npm ci --no-audit --no-fund` where they said `npm install`. The README's pre-commit line pipes into the built CLI by path, because `xargs` execs the command itself and never sees a shell alias. The action docs tell consumers to set `timeout-minutes` on the job, because the action's own install and build steps cannot carry one.
 - The 0.9.0 entry that introduced the `workflow-guard.yml` reusable workflow listed "needs no caller-side Node setup" as a reason it was chosen over the composite action. The composite action sets up Node itself (`actions/setup-node` in `action/action.yml`), so that reason does not distinguish the two: the difference is the dedicated job, the `contents: read` scope and the pin check against `job.workflow_sha`. The released 0.9.0 text is left exactly as it was.
 
