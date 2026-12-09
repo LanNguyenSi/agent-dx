@@ -68,8 +68,9 @@ export class ProcessFailure extends Error {
  * entry would let a helper the repository ships run. An unset `PATH` stays
  * unset; one with no usable entry is removed, because git turns an empty
  * `PATH` into a list with an empty entry, which searches the current
- * directory (the scanned repository), while an absent one makes git and the
- * shell use their absolute default search path. On win32 every
+ * directory (the scanned repository), while an absent one makes git use its
+ * absolute default search path, which it also passes to the helpers and
+ * shells it starts. On win32 every
  * spelling of the variable (`PATH`, `Path`, `path`) is filtered, on POSIX only
  * `PATH`. `platform` (default the running one) is a test seam.
  */

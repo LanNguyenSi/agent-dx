@@ -38,8 +38,8 @@ that find the `git` program itself (absolute on POSIX, fully qualified on
 Windows), joined with `:` or `;`; an empty entry, `.` and any other relative
 entry are dropped, an unset `PATH` stays unset, and one with no usable entry
 has the variable removed (git then uses its own absolute default search path,
-never the current directory; an empty `PATH` would search it). git starts a helper inside
-the scanned repository, because it runs there through the `-C` above, so a
+never the current directory; an empty `PATH` would search it). git starts a
+helper inside the scanned repository, because it runs there through the `-C` above, so a
 helper the repository ships can no longer be reached through a relative `PATH`
 entry. Upgrade note: a caller that relied on a relative `PATH` entry to give
 git a helper (a credential helper, a wrapper) must now place that helper at an
