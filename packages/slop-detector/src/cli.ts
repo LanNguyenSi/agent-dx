@@ -77,7 +77,7 @@ program.configureOutput({
     ),
 });
 
-// `check`'s argv shape (`[paths...]`, `--pack`, `--stdin-path`) is
+// `check`'s argv shape (`[paths...]`, `--pack`, `--config`, `--stdin-path`) is
 // prescribed verbatim by orchestrator-workflow's installed implementer
 // prompt (`packages/orchestrator-workflow/assets/agents/implementer.md`,
 // its pre-return review-slop bullet), so it is a published interface, not
