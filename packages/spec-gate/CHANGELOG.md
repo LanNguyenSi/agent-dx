@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Changed
 
 - `SPEC_GATE_GIT_TIMEOUT` now sets the limit of every git call of every verb

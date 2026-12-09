@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-09
+
 ### Fixed
 
 - Three `--help` texts now describe what the commands actually do. `init --yes` no longer calls `markdown-file` the fallback: without `--sink` it takes the sink the detection suggests (`agent-tasks` when `AGENT_TASKS_TOKEN` is set, else `linear` when `LINEAR_API_KEY` is set, else `github-issues` when `gh` is on PATH, else `markdown-file`). `scan --silent` no longer promises that it never throws and always exits 0: it now says that a scan error prints one line to stderr and exits 0, while an unsupported Node version or an invalid option still exits 1. `update` reads "Update a friction's status." instead of naming a milestone. No behaviour or exit code changed.
