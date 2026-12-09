@@ -3,7 +3,7 @@ type: module
 title: Install fence mechanics
 description: How orchestrator-workflow's installer writes, fences, updates, and removes its surface in a target repo.
 tags: [installer, marker-fence, manifest, agents-md, harness-adapters, uninstall]
-timestamp: 2026-12-08T17:40:52Z
+timestamp: 2026-12-09T13:31:56Z
 sources:
   - packages/orchestrator-workflow/src/init.ts
   - packages/orchestrator-workflow/src/codex.ts
@@ -179,7 +179,7 @@ for a fully clean removal, same as the profile-downgrade case.
 `INSTALL-AGENT.md` documents the same automated write surface. Its
 registry-unavailable manual fallback stays narrower: it does not reproduce
 tier variants or Codex TOML generation, so manual Codex use falls back to the
-installed skill's inline sequential contracts until the CLI is available.
+installed skill's inline sequential contracts until the CLI is available; the reviewer is the exception and runs inline only with the operator's agreement for that review, recorded as a waiver.
 
 ## `--harness none` (templates-only mode)
 

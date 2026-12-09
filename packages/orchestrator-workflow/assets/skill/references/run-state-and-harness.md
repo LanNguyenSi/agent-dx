@@ -197,8 +197,15 @@ marker's shape.
   and reasoning effort but has no named selector, read that TOML and pass its
   model, effort, `developer_instructions`, and the narrow task contract to a
   fresh task-local spawn; do not assume a full-history spawn can override the
-  model. When native spawning is unavailable, run the role inline and
-  sequentially with the same contract. Their exact routing remains pinned in
+  model. When native spawning is unavailable, run every role except the
+  reviewer inline and sequentially with the same contract. Without native
+  spawning, the reviewer role runs inline, under the same contract, only with
+  the operator's agreement for that review, recorded as a waiver in
+  `03-decisions.md` and so listed under Accepted Waivers in `06-handoff.md`;
+  without that agreement the review is held and the orchestrator asks the
+  operator. A spawn that fails because its model is not offered is a different
+  case: the Unavailable model section of [review and recovery](review-and-recovery.md)
+  governs it and allows no inline run. The roles' exact routing remains pinned in
   the installed definitions in every case. Explorer and advisor request a
   read-only sandbox; if an explicit spawn cannot accept a sandbox override,
   they inherit the caller's sandbox and their prompt is the remaining edit

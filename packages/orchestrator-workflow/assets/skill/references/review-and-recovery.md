@@ -52,10 +52,13 @@ before applying the misfire rule's resume: the same definition is not retried
 against a model that is not offered.
 
 For every role there is one way to continue without the operator: re-resolve
-the routing against a fresh model catalog when the operator has already agreed
-to a substitution. The orchestrator does not pick another installed variant of
-the role on its own because a model is unavailable, a stronger one included:
-which leaf does the work instead is the operator's decision.
+the routing against a fresh model catalog when the operator's earlier agreement
+to a substitution covers this unavailable model and the leaf the re-resolve
+yields; a general earlier agreement, or one that covers another model or
+another leaf, does not license the re-resolve. The orchestrator does not pick
+another installed variant of the role, or a model set at spawn time, on its
+own because a model is unavailable, a stronger one included: which leaf or
+model does the work instead is the operator's decision.
 
 Otherwise the work is held and the orchestrator asks the operator. No role is
 moved to a weaker leaf, and no role is run inline by the orchestrator, because

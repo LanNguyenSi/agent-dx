@@ -175,10 +175,10 @@ function phraseBoundedSlice(
  *      review method class mapping, delegation-and-tiers.md.
  *   4. The reviewer's read-only rule. Site: assets/agents/reviewer.md.
  *
- * Part of rule 3, pinned at review-and-recovery.md: the unavailable-model
- * rule (who reviews when a routed model is not offered; see its describe) and
- * the Narrow rounds section as a whole (NARROW_ROUNDS_SECTION, whose comment
- * names the one sentence pinned at a second site, the reviewer's verdict cap).
+ * Part of rule 3: at review-and-recovery.md the unavailable-model rule (who
+ * reviews when a routed model is not offered) and the Narrow rounds section
+ * (NARROW_ROUNDS_SECTION; its comment names the one sentence with a second
+ * site); at run-state-and-harness.md the inline reviewer exception.
  *
  * Rule 1 also lives in runbook-selection.test.ts. charter.test.ts rejects a
  * second copy of a pinned sentence in the charter, SKILL.md, or a reference.
@@ -3287,8 +3287,8 @@ describe("safety core: the unavailable-model rule is pinned at the review and re
     text.split(needle).length - 1;
 
   const sentencesPinned = [
-    "For every role there is one way to continue without the operator: re-resolve the routing against a fresh model catalog when the operator has already agreed to a substitution.",
-    "The orchestrator does not pick another installed variant of the role on its own because a model is unavailable, a stronger one included: which leaf does the work instead is the operator's decision.",
+    "For every role there is one way to continue without the operator: re-resolve the routing against a fresh model catalog when the operator's earlier agreement to a substitution covers this unavailable model and the leaf the re-resolve yields; a general earlier agreement, or one that covers another model or another leaf, does not license the re-resolve.",
+    "The orchestrator does not pick another installed variant of the role, or a model set at spawn time, on its own because a model is unavailable, a stronger one included: which leaf or model does the work instead is the operator's decision.",
     "No role is moved to a weaker leaf, and no role is run inline by the orchestrator, because its model is unavailable: an environment fault does not lower a tier the tier rules chose, and it does not turn an independent review into a self-review.",
     "Otherwise the work is held and the orchestrator asks the operator.",
   ];
@@ -3302,6 +3302,58 @@ describe("safety core: the unavailable-model rule is pinned at the review and re
       });
     });
   }
+});
+
+/**
+ * Safety core, rule 3 (continued): a harness without native spawning runs
+ * every role inline except the reviewer. An inline review is a self-review,
+ * so it needs the operator's agreement for that one review, recorded as a
+ * waiver; without it the review is held. The exception is pinned whole at one
+ * site, the run state and harness reference. The list of other sites is read
+ * from the files (every other skill reference, SKILL.md, the charter section
+ * and every agent prompt), so a copy added to any of them fails here.
+ */
+describe("safety core: the inline reviewer exception is pinned at the run state and harness reference", () => {
+  const harness = unwrap(
+    readRawAsset("skill/references/run-state-and-harness.md"),
+  );
+  const otherSites = [
+    "skill/SKILL.md",
+    "agents-md-section.md",
+    ...readdirSync(`${PACKAGE_DIR}/assets/skill/references`)
+      .filter((name) => name !== "run-state-and-harness.md")
+      .map((name) => `skill/references/${name}`),
+    ...readdirSync(`${PACKAGE_DIR}/assets/agents`).map(
+      (name) => `agents/${name}`,
+    ),
+  ];
+  const others = otherSites.map((site) => unwrap(readRawAsset(site)));
+  const countIn = (text: string, needle: string): number =>
+    text.split(needle).length - 1;
+
+  const reviewerException =
+    "Without native spawning, the reviewer role runs inline, under the same contract, only with the operator's agreement for that review, recorded as a waiver in `03-decisions.md` and so listed under Accepted Waivers in `06-handoff.md`; without that agreement the review is held and the orchestrator asks the operator.";
+
+  it("states the reviewer exception once at the reference and at no other site", () => {
+    expect(countIn(harness, reviewerException)).toBe(1);
+    expect(otherSites.length).toBeGreaterThan(10);
+    expect(otherSites).toContain("skill/references/review-and-recovery.md");
+    others.forEach((other, i) => {
+      expect(other, otherSites[i]).not.toContain(reviewerException);
+    });
+  });
+
+  it("the inline fallback of the other roles excludes the reviewer", () => {
+    expect(
+      countIn(
+        harness,
+        "When native spawning is unavailable, run every role except the reviewer inline and sequentially with the same contract.",
+      ),
+    ).toBe(1);
+    expect(harness).not.toContain(
+      "run the role inline and sequentially with the same contract",
+    );
+  });
 });
 
 /**
