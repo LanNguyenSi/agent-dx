@@ -339,7 +339,16 @@ describe("the generator script", { timeout: 120_000 }, () => {
     const ledger = shipped();
     ledger.entries.at(-1)!.version = "0.9.0";
     fs.writeFileSync(file, JSON.stringify(ledger));
-    const r = await run(["--version", "0.3.1", "--file", file]);
+    // The release being prepared: any version above the package version
+    // (the script refuses one at or below it), so the test holds after a bump.
+    const pkgVersion = (
+      JSON.parse(
+        fs.readFileSync(path.join(PKG_DIR, "package.json"), "utf8"),
+      ) as { version: string }
+    ).version;
+    const [major, minor, patch] = pkgVersion.split(".").map(Number);
+    const next = `${major}.${minor}.${patch + 1}`;
+    const r = await run(["--version", next, "--file", file]);
     expect(r.code).toBe(0);
     expect(shipped().entries.at(-1)!.version).toBe("0.3.0");
     const written = parseLedger(fs.readFileSync(file, "utf8"));
@@ -347,7 +356,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
       "0.1.0",
       "0.1.2",
       "0.2.0",
-      "0.3.1",
+      next,
     ]);
   });
 
