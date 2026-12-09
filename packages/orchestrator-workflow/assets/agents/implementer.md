@@ -113,12 +113,14 @@ Rules:
   `node packages/slop-detector/dist/cli.js`), run `slop-detector check
   <changed file> [<changed file> ...] --pack review-slop [--config <repo
   config>]`. Check the draft commit message before committing, not the
-  previous one: write it to a file, run `slop-detector check --stdin-path
-  COMMIT_MSG --pack review-slop [--config <repo config>] < <message file>`,
-  then commit with `git commit -F <message file>`. Pass `--config` with the
-  repository's slop config when it has one (for example `slop.config.yml` at
-  its root), leave it out when it has none. Fix every block-level finding, or
-  add a legitimate match to `review.allow` in that config. Exit `2` is a
+  previous one: write it to a file outside the worktree (for example in your
+  scratch directory), run `slop-detector check --stdin-path COMMIT_MSG --pack
+  review-slop [--config <repo config>] < <message file>`, then commit with
+  `git commit -F <message file>`. Pass `--config` with the repository's slop
+  config when it has one (for example `slop.config.yml` at its root), leave it
+  out when it has none. Fix every block-level finding, or add a legitimate
+  match to `review.allow` in the repository's slop config; with no config, fix
+  the text or report the match as a risk. Exit `2` is a
   usage error, not a clean check. A return that skipped this check on a diff
   with block-level findings is a misfire, not evidence.
 - Make an exact-text edit from a shell through `agent-primitives patch`
