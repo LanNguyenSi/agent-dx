@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (written to a file, read from stdin, committed with `git commit -F`) instead
   of the previous commit's message. The two pinned argv shapes in the
   docs-consistency test and in slop-detector's CLI test follow.
+- Safety-core wording in two skill references; the CLI behaves as before.
+  `review-and-recovery.md`, section "Unavailable model": a re-resolve against
+  a fresh model catalog continues without the operator only when the
+  operator's earlier agreement to a substitution covers the unavailable model
+  and the leaf the re-resolve yields (a general earlier agreement does not),
+  and the orchestrator picks neither another installed variant nor a model set
+  at spawn time on its own. `run-state-and-harness.md`, Harness notes: without
+  native spawning every role except the reviewer runs inline and sequentially;
+  the reviewer role runs inline only with the operator's agreement for that
+  review, recorded as a waiver in `03-decisions.md`, and the review is held
+  without it. `docs/model-routing-reference.md` and `INSTALL-AGENT.md` state
+  the same exception. The docs-consistency test pins the two reworded
+  sentences and the new one.
 
 ## [0.57.0] - 2026-12-08
 

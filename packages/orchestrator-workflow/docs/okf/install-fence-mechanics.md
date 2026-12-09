@@ -179,7 +179,7 @@ for a fully clean removal, same as the profile-downgrade case.
 `INSTALL-AGENT.md` documents the same automated write surface. Its
 registry-unavailable manual fallback stays narrower: it does not reproduce
 tier variants or Codex TOML generation, so manual Codex use falls back to the
-installed skill's inline sequential contracts until the CLI is available.
+installed skill's inline sequential contracts until the CLI is available; the reviewer is the exception and runs inline only with the operator's agreement for that review, recorded as a waiver.
 
 ## `--harness none` (templates-only mode)
 

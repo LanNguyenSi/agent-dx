@@ -520,12 +520,12 @@ scoped to `reviewer.md`'s output-contract yaml block checks that it gains no
 `replayed` field, sliced from the output-contract heading rather than the
 first yaml fence in the file so an earlier decoy fence cannot be mistaken for
 it
-(`test/docs-consistency.test.ts:3352#"outputContractBlock).not.toContain"`); and a further pin
+(`test/docs-consistency.test.ts:3404#"outputContractBlock).not.toContain"`); and a further pin
 locks the eleven `mutation_probes` sub-fields to their fixed order in both
 copies (grown from five at this rule's own introduction to ten, then to
 eleven, under task 06330af2, see Mutation probe definition fields and
 expectation split below)
-(`test/docs-consistency.test.ts:3355#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`).
+(`test/docs-consistency.test.ts:3407#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`).
 
 Narrow rounds scope the replay to the delta. A fix round limited to named
 findings of the last review still gets every earlier probe named by its
@@ -534,7 +534,7 @@ touches the mutant file, the test file that killed it, a file importing or
 imported by either, a file either one reads at run time, or a fixture,
 configuration, or build step they share, and always in doubt or when the
 killing test file is not recorded
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:152#"is not recorded is replayed."`).
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:155#"is not recorded is replayed."`).
 No contract field holds the killing test file: it is the file or files of
 the failing tests that the runner's verdict, the return's `tests.executed`
 entry, or the probe's plan or result reference names, the orchestrator
@@ -542,13 +542,13 @@ records the artifact naming them as the probe's result reference in the
 Optional Probe Plan and Result Index of `04-implementation-summary.md` (the
 Mutation Probes table has no cell for it and gains none), and the narrow
 briefing names them beside each earlier probe's definition
-(`review-and-recovery.md:159#"The killing test file of a probe is the file or files of the failing tests the"`).
+(`review-and-recovery.md:162#"The killing test file of a probe is the file or files of the failing tests the"`).
 A probe left out this way is reported as `not_applicable` with `replayed:
 true` and the reason `outside the round's delta`, which is a skipped replay
 and not a regression; the orchestrator compares the skipped probes with the
 returned diff, records them in `03-decisions.md`, and names them as skipped
 in the reviewer briefing
-(`review-and-recovery.md:170#"that is a skipped replay, not a regression."`).
+(`review-and-recovery.md:173#"that is a skipped replay, not a regression."`).
 The output contract gained no field for this: a skipped replay reuses
 `result: not_applicable`, `reason`, and `replayed`. Step 6 and step 7 point
 to that section instead of restating it
@@ -653,7 +653,7 @@ a dedicated pin on the `reason` requiredness rule
 (`test/docs-consistency.test.ts:862#"is required when result is not_applicable, and on a killed item"`),
 a fixed-order pin locking all eleven sub-fields to their exact order in
 both copies
-(`test/docs-consistency.test.ts:3355#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`),
+(`test/docs-consistency.test.ts:3407#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`),
 and a template agreement pin that derives the
 `04-implementation-summary.md` Mutation Probes table's columns and the
 `mutation_probes` contract's sub-field list programmatically and asserts
@@ -718,7 +718,7 @@ spawn, and names split or redesign in `03-decisions.md`
 (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:336#"Halt at the first"`);
 the Round-2 halt rule's own cross-reference to step 8 states the identical
 scope
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:81#"Step 8 of the detailed workflow states the operational"`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:84#"Step 8 of the detailed workflow states the operational"`),
 no test pins either site's wording.
 Full treatment of the Round-2 halt rule and the escalation budget it
 feeds is out of this doc's lane; see
@@ -899,7 +899,7 @@ unnamed-method default in `reviewer.md` carries no sentence pin. The class
 list and the rules under it, including the
 never-`adversarial`-on-`-medium` constraint, are pinned as whole sentences at
 their one site in the delegation and tiers reference
-(`test/docs-consistency.test.ts:10053#"safety core: the review method and tier class list stays pinned"`),
+(`test/docs-consistency.test.ts:10105#"safety core: the review method and tier class list stays pinned"`),
 and `test/charter.test.ts` pins that the class mapping appears at that site only
 (`test/charter.test.ts:215#"the review method and tier class mapping is normative once"`).
 

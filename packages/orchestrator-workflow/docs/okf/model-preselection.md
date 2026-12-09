@@ -179,7 +179,7 @@ below.
   is capability-aware: use a native named selector when exposed; otherwise
 read the installed TOML and pass its model, effort, instructions, and task
 contract to an explicit task-local spawn; fall back to inline sequential
-execution only when spawning is unavailable. A spawn surface without a sandbox
+execution only when spawning is unavailable, and for the reviewer only with the operator's agreement for that review, recorded as a waiver (the review is held without it). A spawn surface without a sandbox
 override leaves explorer/advisor under the caller's sandbox, with their prompt
 as the edit guard. Only the orchestrator delegates.
 
@@ -582,7 +582,7 @@ can place the run templates, fenced policy, skill, and legacy Claude/opencode
 agent files, but it does not duplicate the installer's tier composition or
 Codex TOML serializer. A manual Codex install therefore uses the installed
 skill with inline sequential role contracts until the CLI can generate and
-validate native definitions.
+validate native definitions; the reviewer is the exception and runs inline only with the operator's agreement for that review, recorded as a waiver.
 
 ## Orchestrator-runs-on-session-model policy
 

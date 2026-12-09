@@ -207,9 +207,13 @@ steps in the repository you were asked to install into.
    for in step 2; tell the operator tier variants require the automated
    installer (step 3). It also cannot safely reproduce native Codex TOML from
    the Markdown assets without duplicating the installer's serializer. For a
-   Codex manual fallback, install the shared skill only and state that roles
-   must run inline and sequentially until the automated CLI can generate
-   `.codex/agents/*.toml`.
+   Codex manual fallback, install the shared skill only and state the
+   inline/sequential role fallback that applies until the automated CLI can
+   generate `.codex/agents/*.toml`: every role except the reviewer runs inline
+   and sequentially, and a review runs inline only with the operator's
+   agreement for that review, recorded as a waiver; without it the review is
+   held (the installed skill reference `run-state-and-harness.md`, Harness
+   notes).
 
    Before writing any skill core manually, check its destination and every
    required `references/*.md` destination for local conflicts. If any conflict
