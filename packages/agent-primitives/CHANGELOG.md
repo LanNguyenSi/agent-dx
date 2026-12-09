@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The dev toolchain needs no `minimatch` override any more.** The scoped `minimatch` overrides under `eslint` and `@eslint/config-array` are removed, and with them the now empty `overrides` block: `eslint` 10.16.0 and `@eslint/config-array` 0.23.7 ask for `minimatch` `^11.0.5` themselves and resolve 11.0.10, the version the overrides asked for, so `package-lock.json` is unchanged and the tree still holds exactly one `minimatch`. `package.json` only, dev toolchain: no dependency range, no source file and nothing the package ships changed.
+
 ## [0.25.1] - 2026-12-06
 
 ### Fixed

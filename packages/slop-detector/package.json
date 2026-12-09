@@ -64,17 +64,6 @@
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   },
-  "overrides": {
-    "@eslint/config-array": {
-      "minimatch": "^11.0.8"
-    },
-    "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.8"
-    },
-    "eslint": {
-      "minimatch": "^11.0.8"
-    }
-  },
   "engines": {
     "node": ">=20"
   }
