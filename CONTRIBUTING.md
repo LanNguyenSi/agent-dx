@@ -82,8 +82,10 @@ token without the admin role cannot start a publish run. The publish job of
 can still start a publish run by dispatching the workflow for an existing
 tag, from a branch whose copy of the workflow they may have edited; the
 "Verify tagged commit is on master" step stops a side-branch tag only while
-the workflow on that ref is unmodified. A protected environment bound in
-the npm Trusted Publisher entry would close that path.
+the workflow on that ref is unmodified. An environment with protection
+rules (required reviewers or a deployment ref policy), declared by the
+publish job and bound in the npm Trusted Publisher entry, would close that
+path.
 
 The diagram below shows the tag-driven publish path next to the operator
 workflows that write to the registry with the repository token, where each

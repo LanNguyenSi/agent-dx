@@ -160,8 +160,10 @@ jobs:
   # packages/orchestrator-workflow/docs/okf/log.md for the rule contract,
   # the anchor count, and the residual gap this does not close. Note:
   # this job's check is required by the default-branch ruleset, so
-  # "fails the build" blocks the merge. If packages/orchestrator-workflow/docs/okf is
-  # ever moved or renamed, update BUNDLE_PATH below in the same PR.
+  # "fails the build" blocks the merge for everyone except repository
+  # admins, who can bypass the ruleset. If
+  # packages/orchestrator-workflow/docs/okf is ever moved or renamed,
+  # update BUNDLE_PATH below in the same PR.
   okf-anchor-guard:
     name: OKF bundle anchor guard
     runs-on: ubuntu-latest
