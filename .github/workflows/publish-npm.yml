@@ -129,12 +129,15 @@ jobs:
         # Runs before any repository code executes (npm ci, build, test).
         # It stops an accidental or unmodified side-branch tag from
         # publishing. It is not a boundary against someone with write access
-        # who edits this workflow on the tagged ref; what would close that
-        # gap is a tag ruleset or a protected environment bound in the npm
-        # Trusted Publisher entry, and this repository configures neither
-        # (see CONTRIBUTING.md). HEAD is the commit the tag resolves to
-        # (checkout ref above), for the push and the workflow_dispatch path
-        # alike. Master is fetched explicitly rather than trusting what the
+        # who edits this workflow on the ref it runs from. The tag ruleset
+        # limits creating and moving release tags to repository admins;
+        # a workflow_dispatch from a branch is not covered by it. Only an
+        # environment with protection rules (required reviewers or a
+        # deployment ref policy), declared by the publish job and bound in
+        # the npm Trusted Publisher entry, would close that path (not
+        # configured; see CONTRIBUTING.md). HEAD is the commit the tag
+        # resolves to (checkout ref above), for the push and the
+        # workflow_dispatch path alike. Master is fetched explicitly rather than trusting what the
         # checkout happened to bring.
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master

@@ -70,15 +70,22 @@ instead.
 
 **What the repository settings enforce:** changes reach master only
 through a pull request: the default-branch ruleset requires a pull
-request, blocks force pushes and branch deletion, and can be bypassed
-by repository admins. No status check is required, so a red CI run
-does not block a merge. There is no tag ruleset and the publish job of
-`publish-npm.yml` has no protected environment, so anyone with write
-access can start a publish run, by pushing a tag that matches a published
-package's tag pattern or by dispatching the workflow for an existing tag;
-the "Verify tagged commit is on master" step in that workflow stops a
-side-branch tag only while the workflow on that tag is unmodified, so
-someone with write access who edits it there is not stopped.
+request, blocks force pushes and branch deletion, and requires the CI
+checks to pass (every `ci (<package>)` matrix job and the repository-wide
+guard and lint jobs of `ci.yml`, without requiring the branch to be up to
+date); repository admins can bypass it. The warn-only `okf-staleness` check
+is deliberately not required. A tag ruleset restricts creating, moving and
+deleting tags that match a published package's tag pattern, and
+`slop-detector/v*`, to repository admins, so a push from an account or
+token without the admin role cannot start a publish run. The publish job of
+`publish-npm.yml` has no protected environment, so anyone with write access
+can still start a publish run by dispatching the workflow for an existing
+tag, from a branch whose copy of the workflow they may have edited; the
+"Verify tagged commit is on master" step stops a side-branch tag only while
+the workflow on that ref is unmodified. An environment with protection
+rules (required reviewers or a deployment ref policy), declared by the
+publish job and bound in the npm Trusted Publisher entry, would close that
+path.
 
 The diagram below shows the tag-driven publish path next to the operator
 workflows that write to the registry with the repository token, where each
@@ -120,7 +127,8 @@ Every package that `publish-npm.yml` publishes is released the same way:
 3. `node scripts/check-release-changelogs.mjs --base origin/master` from the
    repo root and confirm it exits 0.
 4. Open the PR and squash merge.
-5. Push one annotated tag `<package>/v<new-version>` per `git push`, pointing
+5. Push one annotated tag `<package>/v<new-version>` per `git push`, as a
+   repository admin (the tag ruleset declines the push otherwise), pointing
    at the squash-merged commit on master; a tag on a commit that is not on
    master fails the publish job before `npm ci`. GitHub
    turns a multi-tag push into one push event, and `publish-npm.yml` then
@@ -180,6 +188,10 @@ change:
   file, or the root README;
 - a Trusted Publisher entry for the package on npmjs.com that points at
   `publish-npm.yml`;
+- its tag pattern in the repository's release-tag ruleset, and its
+  `ci (<package>)` check in the default-branch ruleset's required checks
+  (both are repository settings an admin changes; `lint-format-matrix`
+  checks the CI matrix, not the ruleset);
 - a `LICENSE` byte-equal to the repo root `LICENSE`
   (`scripts/check-package-licenses.mjs`);
 - for a package with a `CHANGELOG.md`, its name in
