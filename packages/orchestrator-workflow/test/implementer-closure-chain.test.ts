@@ -12,8 +12,11 @@ import { readAsset } from "../src/assets.js";
 // reading a red check's own log, the bundle finding-count comparison against
 // the base count the briefing names, the rule that the chain never replaces,
 // reorders or extends a named verification set and covers only the checks
-// outside it, and the `tests.executed` reporting. The bullet carries no
-// duration and no harness or product name, which the negative case pins.
+// outside that set, and the `tests.executed` reporting. Without a commit the
+// hygiene check runs over the worktree instead of the committed range and the
+// range checks are reported as not applicable, not as passes. The bullet
+// carries no duration and no harness or product name, which the negative case
+// pins.
 
 const unwrap = (text: string) => text.replace(/\s+/g, " ");
 
@@ -107,6 +110,16 @@ describe("implementer closure-chain bullet", () => {
     expect(point).toContain("hygiene check over the worktree");
   });
 
+  it("reports the range checks as not applicable when base..head holds no commit, not as passes", () => {
+    const point = secondPoint();
+    expect(point).toContain("instead of the committed range");
+    expect(point).toContain("When base..head holds no commit");
+    expect(point).toContain(
+      "report the drift check and the commit-message check as not applicable",
+    );
+    expect(point).toContain("not as passes");
+  });
+
   it("keeps the second point's checks out of the first point", () => {
     const point = firstPoint();
     expect(point).not.toContain("bundle check");
@@ -140,7 +153,7 @@ describe("implementer closure-chain bullet", () => {
       "never replaces, reorders or extends a named verification set",
     );
     expect(bullet).toContain("runs as the briefing says");
-    expect(bullet).toContain("covers only the checks outside");
+    expect(bullet).toContain("covers only the checks outside that set");
   });
 
   it("reports every chain check under tests.executed with the envelope or the command and exit code", () => {

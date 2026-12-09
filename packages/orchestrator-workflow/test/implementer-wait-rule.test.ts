@@ -8,7 +8,10 @@ import { readAsset } from "../src/assets.js";
 // limit to the harness maximum; only when a run can outlast it, start it
 // detached in its own process group under its own timeout so it outlives the
 // call's limit but not a hang, with its output and exit code written to files,
-// and wait with blocking calls; if you stop waiting, kill its group and check
+// and wait with blocking calls; if you stop waiting, which the bullet's
+// triggers name (the call's limit is near and the run cannot finish within
+// your turn, a time-budget checkpoint of the assignment's `constraints` has
+// passed, or the run's log shows no progress), kill its group and check
 // that nothing of yours is left running; otherwise wait until it finishes
 // before you end your turn; read the exit code and the summary and open the
 // log only on failure. The bullet carries no duration and no harness or
@@ -60,6 +63,16 @@ describe("implementer waiting-rule bullet", () => {
     const bullet = waitRuleBullet();
     expect(bullet).toContain("kill its whole group");
     expect(bullet).toContain("nothing of yours is left running");
+  });
+
+  it("names when to stop waiting: the limit is near, a passed time budget, or no progress", () => {
+    const bullet = waitRuleBullet();
+    expect(bullet).toContain("if you stop waiting for it");
+    expect(bullet).toContain("cannot finish within your turn");
+    expect(bullet).toContain(
+      "a time-budget checkpoint set by your assignment's `constraints` has passed",
+    );
+    expect(bullet).toContain("the run's log shows no progress");
   });
 
   it("awaits the run with blocking calls on an exit-code file, never with many short calls", () => {
