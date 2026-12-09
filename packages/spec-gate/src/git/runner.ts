@@ -66,7 +66,10 @@ export class ProcessFailure extends Error {
  * during a fetch) up on `PATH`, and it runs inside the scanned repository
  * because of the runner's `-C`, so an empty, `.` or other relative `PATH`
  * entry would let a helper the repository ships run. An unset `PATH` stays
- * unset; one with no usable entry becomes the empty string. On win32 every
+ * unset; one with no usable entry is removed, because git turns an empty
+ * `PATH` into a list with an empty entry, which searches the current
+ * directory (the scanned repository), while an absent one makes git and the
+ * shell use their absolute default search path. On win32 every
  * spelling of the variable (`PATH`, `Path`, `path`) is filtered, on POSIX only
  * `PATH`. `platform` (default the running one) is a test seam.
  */
@@ -86,7 +89,8 @@ export function gitEnv(
     if (key.startsWith("GIT_")) continue;
     if (isPathKey(key)) {
       if (value !== undefined) {
-        env[key] = usablePathEntries(value, platform).join(separator);
+        const usable = usablePathEntries(value, platform);
+        if (usable.length > 0) env[key] = usable.join(separator);
       }
       continue;
     }

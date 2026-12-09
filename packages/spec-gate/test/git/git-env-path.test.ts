@@ -137,6 +137,13 @@ describe("usablePathEntries (the PATH rule the git child shares with the lookup)
     ).toEqual(["C:\\x", "\\\\server\\share\\x", "C:\\y"]);
   });
 
+  it("win32 trims whitespace around an entry", () => {
+    expect(usablePathEntries(" C:\\x ;D:\\y", "win32")).toEqual([
+      "C:\\x",
+      "D:\\y",
+    ]);
+  });
+
   it("pathListSeparator is ';' on win32 and ':' elsewhere", () => {
     expect(pathListSeparator("win32")).toBe(";");
     expect(pathListSeparator("linux")).toBe(":");
@@ -157,10 +164,24 @@ describe("gitEnv filters the PATH it gives git", () => {
     ).toBe("/bin");
   });
 
-  it("POSIX turns a PATH with no usable entry into the empty string", () => {
-    expect(gitEnv({ platform: "linux", base: { PATH: ".:bin" } })["PATH"]).toBe(
-      "",
-    );
+  it("POSIX removes the PATH key when no usable entry is left", () => {
+    const env = gitEnv({ platform: "linux", base: { PATH: ".:bin:" } });
+    expect("PATH" in env).toBe(false);
+  });
+
+  it("win32 removes every PATH spelling when no usable entry is left", () => {
+    const env = gitEnv({
+      platform: "win32",
+      base: { Path: ".;bin", PATH: "" },
+    });
+    expect("Path" in env).toBe(false);
+    expect("PATH" in env).toBe(false);
+  });
+
+  it("win32 keeps two entries, joined with ';'", () => {
+    expect(
+      gitEnv({ platform: "win32", base: { Path: "C:\\a;.;D:\\b" } })["Path"],
+    ).toBe("C:\\a;D:\\b");
   });
 
   it("leaves an unset PATH unset", () => {
@@ -231,6 +252,22 @@ describe("an intake fetch resolves ssh only from the kept PATH entries", () => {
       },
     );
   }
+
+  it.skipIf(process.platform === "win32")(
+    "a PATH with only relative entries does not run an ssh planted in the repository",
+    async () => {
+      const { repo, marker } = await fixture();
+      planting(repo, "ssh", marker);
+      const env = gitEnv({ base: { PATH: ".:bin:" }, fetching: true });
+      await execFileAsync(realGit, ["-C", repo, "fetch", "origin", "main"], {
+        cwd: repo,
+        env,
+        timeout: 30_000,
+        killSignal: "SIGKILL",
+      }).catch(() => undefined);
+      expect(fs.existsSync(marker)).toBe(false);
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "an absolute PATH entry that holds an ssh still resolves that helper",

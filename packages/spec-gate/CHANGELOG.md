@@ -51,15 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A git child now gets a `PATH` of usable entries only, so a helper it starts
   from `PATH` (such as `ssh` during an intake fetch, which git runs inside the
   scanned repository because of the `-C` above) can no longer be reached from
-  that repository. The child's `PATH` keeps only the entries that find the
+  that repository through a relative `PATH` entry. The child's `PATH` keeps only the entries that find the
   `git` program itself (absolute on POSIX, fully qualified on Windows), joined
   with `:` or `;`: an empty entry, `.` and any other relative entry are
-  dropped, an unset `PATH` stays unset, and one with no usable entry becomes
-  the empty string. Upgrade note: a caller that relied on a relative `PATH`
+  dropped, an unset `PATH` stays unset, and one with no usable entry has the
+  variable removed (an empty `PATH` would make git search the current
+  directory). Upgrade note: a caller that relied on a relative `PATH`
   entry to give git a helper (a credential helper, a wrapper) must now place
-  that helper at an absolute `PATH` entry, or reach it through repository
-  configuration such as `core.sshCommand` (which names a full path); a relative
-  entry no longer reaches the git child. Tests:
+  that helper at an absolute `PATH` entry, or configure it with an absolute
+  path (for example `core.sshCommand` in the user's global configuration naming
+  the full path); a relative entry no longer reaches the git child. Tests:
   `test/git/git-env-path.test.ts`.
 - The parser error masking of an unknown option's value no longer lets a
   value through when the option name holds a line break. The name is kept as
@@ -91,7 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the gap `approval-disabled` and exits 1; `export --format ow` starts
   its briefing with the comment line `# not approved (approval: none): ...`,
   and `closure` adds `approval: "none"` to its report and prints `spec-gate:
-  closure: not approved (approval: none)` on stderr, without changing a row,
+closure: not approved (approval: none)` on stderr, without changing a row,
   `ok` or its exit code. Neither verb is gated on an approval. Both keys are
   read at the tip of the default branch only (`export` and `closure`: at the
   `--default-ref` commit); a value outside the list makes the file invalid
@@ -100,7 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two new gap codes, the `spec-gate-closure/1` report an optional `approval`
   field, and a reader of the `ow` briefing must accept a leading YAML comment
   line. `spec-gate init --github-repo <owner/name> --branch <name> [--api-url
-  <url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
+<url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
   is enforced on that branch (a branch-level read of the two sources condition
   6 reads, without a pull request) and adds a `proposal` to its
   `spec-gate-init/1` report: `require` when the host enforces the review or
@@ -119,7 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per section), and `base_commit` and `commands_ref` are set as `intake file`
   sets them, `--branch <name>` included. `<issue>`
   is `<owner>/<name>#<number>`, or the number alone with `--github-repo
-  <owner/name>`; a number that is a pull request is refused. It writes under the
+<owner/name>`; a number that is a pull request is refused. It writes under the
   `specs_root` of the fetched commit, as `intake file` does (see Fixed below).
   Every request it makes is a `GET` and one that is not is refused before it
   leaves; it follows no
