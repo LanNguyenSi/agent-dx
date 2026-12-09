@@ -259,7 +259,10 @@ program
       ...SCANNER_CHOICES,
     ]),
   )
-  .option("--silent", "Never throw, exit 0 always (Stop-hook mode)")
+  .option(
+    "--silent",
+    "On a scan error print one line to stderr and exit 0 (Stop-hook mode); an unsupported Node version or an invalid option still exits 1",
+  )
   .option(
     "--stdin-payload",
     "Read a JSON Stop-hook payload from stdin to derive session+transcript",
@@ -349,9 +352,7 @@ program
 
 program
   .command("update <frictionId>")
-  .description(
-    "Update a friction (status only in M2; more fields in later milestones).",
-  )
+  .description("Update a friction's status.")
   .addOption(
     new Option("--status <status>", "New status")
       .choices([...STATUS_CHOICES])
@@ -574,7 +575,7 @@ program
   )
   .option(
     "-y, --yes",
-    "Non-interactive; use --sink (or markdown-file fallback) and skip Stop-hook offer",
+    "Non-interactive; uses --sink, else the detected sink (agent-tasks token, Linear key, gh on PATH, else markdown-file), and skips the Stop-hook offer",
   )
   .option(
     "--install-stop-hook",
