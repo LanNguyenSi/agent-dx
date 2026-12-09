@@ -514,10 +514,10 @@ instructions, and narrow task contract into a fresh task-local spawn. A
 full-history spawn may not permit a model override. If that explicit spawn
 cannot accept a sandbox override, explorer and advisor inherit the caller's
 sandbox and their prompt is the edit guard. When native spawning is
-unavailable, run the same contract inline and sequentially for every role
-except the reviewer: an inline review needs the operator's agreement for that
-review, recorded as a waiver, and is held without it (the installed skill
-reference `run-state-and-harness.md`, Harness notes). The orchestrator
+unavailable, run the same contract inline and sequentially for every role except
+the reviewer: an inline review, under the same contract, needs the operator's
+agreement for that review, recorded as a waiver, and is held without it (the
+installed skill reference `run-state-and-harness.md`, Harness notes). The orchestrator
 alone spawns agents. In particular, it must not choose `implementer-low` when
 the task requires a test, typecheck, lint, build, or named mutation probe.
 

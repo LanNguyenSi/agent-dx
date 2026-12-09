@@ -175,10 +175,10 @@ function phraseBoundedSlice(
  *      review method class mapping, delegation-and-tiers.md.
  *   4. The reviewer's read-only rule. Site: assets/agents/reviewer.md.
  *
- * Part of rule 3, pinned at review-and-recovery.md: the unavailable-model
- * rule (who reviews when a routed model is not offered; see its describe) and
- * the Narrow rounds section as a whole (NARROW_ROUNDS_SECTION, whose comment
- * names the one sentence pinned at a second site, the reviewer's verdict cap).
+ * Part of rule 3: at review-and-recovery.md the unavailable-model rule (who
+ * reviews when a routed model is not offered) and the Narrow rounds section
+ * (NARROW_ROUNDS_SECTION; its comment names the one sentence with a second
+ * site); at run-state-and-harness.md the inline reviewer exception.
  *
  * Rule 1 also lives in runbook-selection.test.ts. charter.test.ts rejects a
  * second copy of a pinned sentence in the charter, SKILL.md, or a reference.
@@ -3332,7 +3332,7 @@ describe("safety core: the inline reviewer exception is pinned at the run state 
     text.split(needle).length - 1;
 
   const reviewerException =
-    "Without native spawning, the reviewer role runs inline only with the operator's agreement for that review, recorded as a waiver in `03-decisions.md` and so listed under Accepted Waivers in `06-handoff.md`; without that agreement the review is held and the orchestrator asks the operator.";
+    "Without native spawning, the reviewer role runs inline, under the same contract, only with the operator's agreement for that review, recorded as a waiver in `03-decisions.md` and so listed under Accepted Waivers in `06-handoff.md`; without that agreement the review is held and the orchestrator asks the operator.";
 
   it("states the reviewer exception once at the reference and at no other site", () => {
     expect(countIn(harness, reviewerException)).toBe(1);
