@@ -69,6 +69,46 @@ export function isUsableFile(file: string, platform: string): boolean {
   }
 }
 
+/** The character that separates the entries of a `PATH` value here. */
+export function pathListSeparator(platform: string): string {
+  return platform === "win32" ? ";" : ":";
+}
+
+/**
+ * The entries of a raw `PATH` value that a program lookup may use, in order
+ * and without the separator; the one rule behind both {@link
+ * resolveGitExecutable} and the `PATH` a git child is given (`gitEnv`). A
+ * lookup that reads such a `PATH` for a helper git starts (such as `ssh`)
+ * therefore never reaches a directory through an entry that depends on the
+ * current directory.
+ *
+ * - POSIX: an entry counts only when it is non-empty and absolute.
+ * - win32: each entry is trimmed, surrounding double quotes are stripped, and
+ *   only a fully qualified entry counts.
+ */
+export function usablePathEntries(
+  pathEnv: string | undefined,
+  platform: string = process.platform,
+): string[] {
+  const kept: string[] = [];
+  if (platform === "win32") {
+    for (const rawEntry of (pathEnv ?? "").split(";")) {
+      let entry = rawEntry.trim();
+      if (entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"')) {
+        entry = entry.slice(1, -1);
+      }
+      if (entry.length === 0 || !isFullyQualifiedWin32(entry)) continue;
+      kept.push(entry);
+    }
+    return kept;
+  }
+  for (const entry of (pathEnv ?? "").split(":")) {
+    if (entry === "" || !path.posix.isAbsolute(entry)) continue;
+    kept.push(entry);
+  }
+  return kept;
+}
+
 /**
  * The absolute path of the first `git` on `PATH`, or `null` when there is
  * none.
@@ -95,12 +135,7 @@ export function resolveGitExecutable(
     const pathExt =
       "pathExt" in options ? options.pathExt : process.env["PATHEXT"];
     const extensions = spawnableExtensions(pathExt);
-    for (const rawEntry of (pathEnv ?? "").split(";")) {
-      let entry = rawEntry.trim();
-      if (entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"')) {
-        entry = entry.slice(1, -1);
-      }
-      if (entry.length === 0 || !isFullyQualifiedWin32(entry)) continue;
+    for (const entry of usablePathEntries(pathEnv, platform)) {
       const dir = entry.replace(/[\\/]+$/, "");
       for (const ext of extensions) {
         const candidate = `${dir}\\git${ext}`;
@@ -110,8 +145,7 @@ export function resolveGitExecutable(
     return null;
   }
 
-  for (const entry of (pathEnv ?? "").split(":")) {
-    if (entry === "" || !path.posix.isAbsolute(entry)) continue;
+  for (const entry of usablePathEntries(pathEnv, platform)) {
     const candidate = `${entry.replace(/\/+$/, "")}/git`;
     if (usable(candidate)) return candidate;
   }

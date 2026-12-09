@@ -48,6 +48,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repository that ships an executable named `git` can therefore no longer have
   it run, neither on Windows, where the current directory is searched first,
   nor on a system whose `PATH` has an empty or `.` entry.
+- A git child now gets a `PATH` of usable entries only, so a helper it starts
+  from `PATH` (such as `ssh` during an intake fetch, which git runs inside the
+  scanned repository because of the `-C` above) can no longer be reached from
+  that repository. The child's `PATH` keeps only the entries that find the
+  `git` program itself (absolute on POSIX, fully qualified on Windows), joined
+  with `:` or `;`: an empty entry, `.` and any other relative entry are
+  dropped, an unset `PATH` stays unset, and one with no usable entry becomes
+  the empty string. Upgrade note: a caller that relied on a relative `PATH`
+  entry to give git a helper (a credential helper, a wrapper) must now place
+  that helper at an absolute `PATH` entry, or reach it through repository
+  configuration such as `core.sshCommand` (which names a full path); a relative
+  entry no longer reaches the git child. Tests:
+  `test/git/git-env-path.test.ts`.
 - The parser error masking of an unknown option's value no longer lets a
   value through when the option name holds a line break. The name is kept as
   given, line break included, and the value is masked: an argument like
