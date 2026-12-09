@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The implementer prompt's pre-return slop check passes the repository's slop
+  config (`--config <repo config>`) when the repository has one, so a check
+  run from the repository root applies the repository's own pack and allow
+  settings instead of the defaults, and it checks the draft commit message
+  (written to a file, read from stdin, committed with `git commit -F`) instead
+  of the previous commit's message. The two pinned argv shapes in the
+  docs-consistency test and in slop-detector's CLI test follow.
+
 ## [0.57.0] - 2026-12-08
 
 ### Fixed

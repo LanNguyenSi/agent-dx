@@ -111,12 +111,18 @@ Rules:
   them, report that as an open question.
 - Before committing, when slop-detector is available (on PATH, or vendored as
   `node packages/slop-detector/dist/cli.js`), run `slop-detector check
-  <changed file> [<changed file> ...] --pack review-slop` and `git log -1
-  --format=%B | slop-detector check --stdin-path COMMIT_MSG --pack
-  review-slop`. Fix every block-level finding, or add a legitimate match to
-  `review.allow` in slop.config.yml. Exit `2` is a usage error, not a clean
-  check. A return that skipped this check on a diff with block-level findings
-  is a misfire, not evidence.
+  <changed file> [<changed file> ...] --pack review-slop [--config <repo
+  config>]`. Check the draft commit message before committing, not the
+  previous one: write it to a file outside the worktree (for example in your
+  scratch directory), run `slop-detector check --stdin-path COMMIT_MSG --pack
+  review-slop [--config <repo config>] < <message file>`, then commit with
+  `git commit -F <message file>`. Pass `--config` with the repository's slop
+  config when it has one (for example `slop.config.yml` at its root), leave it
+  out when it has none. Fix every block-level finding, or add a legitimate
+  match to `review.allow` in the repository's slop config; with no config, fix
+  the text or report the match as a risk. Exit `2` is a
+  usage error, not a clean check. A return that skipped this check on a diff
+  with block-level findings is a misfire, not evidence.
 - Make an exact-text edit from a shell through `agent-primitives patch`
   (`--plan` JSON or `--file/--old/--new`): every edit is verified before any
   file is written, all or nothing, and `--dry-run` shows the diff without

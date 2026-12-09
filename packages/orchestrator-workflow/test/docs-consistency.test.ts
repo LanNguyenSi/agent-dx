@@ -1462,13 +1462,13 @@ describe("the implementer prompt prescribes the two slop-detector argv shapes th
 
   it("names the changed-files shape", () => {
     expect(implementerMd).toContain(
-      "`slop-detector check <changed file> [<changed file> ...] --pack review-slop`",
+      "`slop-detector check <changed file> [<changed file> ...] --pack review-slop [--config <repo config>]`",
     );
   });
 
-  it("names the piped commit-message shape", () => {
+  it("names the draft commit-message shape", () => {
     expect(implementerMd).toContain(
-      "`git log -1 --format=%B | slop-detector check --stdin-path COMMIT_MSG --pack review-slop`",
+      "`slop-detector check --stdin-path COMMIT_MSG --pack review-slop [--config <repo config>] < <message file>`",
     );
   });
 

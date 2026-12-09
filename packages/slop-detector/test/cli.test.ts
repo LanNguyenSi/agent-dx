@@ -29,27 +29,42 @@ const STRESS_TIMEOUT_MS = 180_000;
 
 function runCli(
   args: string[],
-  opts: { input?: string; stdinFromDevNull?: boolean } = {},
+  opts: {
+    input?: string;
+    stdinFromDevNull?: boolean;
+    stdinFromFile?: string;
+  } = {},
 ): { stdout: string; stderr: string; status: number | null } {
   // `stdinFromDevNull` is the `< /dev/null` shape: `stdio: "ignore"` on fd 0
   // is exactly that redirect, and it is NOT the same as an empty pipe
   // (`input: ""`), which is why both are pinned separately below.
-  const result = spawnSync(
-    process.execPath,
-    ["--import", "tsx", cliEntry, ...args],
-    {
-      cwd: packageRoot,
-      encoding: "utf8",
-      ...(opts.stdinFromDevNull
-        ? { stdio: ["ignore", "pipe", "pipe"] as const }
-        : { input: opts.input ?? "" }),
-    },
-  );
-  return {
-    stdout: result.stdout,
-    stderr: result.stderr,
-    status: result.status,
-  };
+  // `stdinFromFile` is the `< <file>` shape: fd 0 is the opened file itself.
+  const fileFd =
+    opts.stdinFromFile === undefined
+      ? undefined
+      : fs.openSync(opts.stdinFromFile, "r");
+  try {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", cliEntry, ...args],
+      {
+        cwd: packageRoot,
+        encoding: "utf8",
+        ...(fileFd !== undefined
+          ? { stdio: [fileFd, "pipe", "pipe"] as const }
+          : opts.stdinFromDevNull
+            ? { stdio: ["ignore", "pipe", "pipe"] as const }
+            : { input: opts.input ?? "" }),
+      },
+    );
+    return {
+      stdout: result.stdout,
+      stderr: result.stderr,
+      status: result.status,
+    };
+  } finally {
+    if (fileFd !== undefined) fs.closeSync(fileFd);
+  }
 }
 
 /**
@@ -373,12 +388,23 @@ describe("cli check with nothing piped in on stdin", () => {
   });
 });
 
-// The two argv shapes `orchestrator-workflow`'s installed implementer prompt
+// The argv shapes `orchestrator-workflow`'s installed implementer prompt
 // (`assets/agents/implementer.md`, its pre-return review-slop bullet)
 // prescribes verbatim, run here end to end so a change to this CLI's arity or
 // flags fails a test in this package instead of only leaving that prompt
-// stale in another one.
+// stale in another one. The prompt passes `--config <repo config>` when the
+// repository has a slop config and leaves it out otherwise, so both forms of
+// each shape run here.
 describe("the argv shapes the orchestrator-workflow implementer prompt prescribes", () => {
+  const allowConfig = (allow: string[]): string => {
+    const cfg = path.join(tmp, "repo-slop.config.yml");
+    fs.writeFileSync(
+      cfg,
+      `review:\n  allow:\n${allow.map((a) => `    - "${a}"\n`).join("")}`,
+    );
+    return cfg;
+  };
+
   it("`check <changed file> [<changed file> ...] --pack review-slop` scans every named file", () => {
     const changed = ["one.md", "two.md", "three.ts"];
     fs.writeFileSync(path.join(tmp, "one.md"), "Fixed per finding F5 above.\n");
@@ -400,19 +426,61 @@ describe("the argv shapes the orchestrator-workflow implementer prompt prescribe
     expect(status).toBe(1);
   });
 
-  it("`git log -1 --format=%B | check --stdin-path COMMIT_MSG --pack review-slop` scans the piped message", () => {
+  it("`check <changed file> --pack review-slop --config <repo config>` reads the config: its review.allow clears the finding the bare shape reports", () => {
+    const changed = path.join(tmp, "one.md");
+    fs.writeFileSync(changed, "Fixed per finding F5 above.\n");
+    const bare = runCli(["check", changed, "--pack", "review-slop"]);
+    expect(bare.stdout).toContain("F5");
+    expect(bare.status).toBe(1);
+
+    const withConfig = runCli([
+      "check",
+      changed,
+      "--pack",
+      "review-slop",
+      "--config",
+      allowConfig(["F5"]),
+    ]);
+    expect(withConfig.stdout).not.toContain("F5");
+    expect(withConfig.status).toBe(0);
+  });
+
+  it("`check --stdin-path COMMIT_MSG --pack review-slop < <message file>` scans the draft message read from a file", () => {
+    const message = path.join(tmp, "msg.txt");
+    fs.writeFileSync(
+      message,
+      "fix(pack): address F1 and F2a\n\nCarried over from review round 2.\n",
+    );
     const { stdout, status } = runCli(
       ["check", "--stdin-path", "COMMIT_MSG", "--pack", "review-slop"],
-      {
-        input:
-          "fix(pack): address F1 and F2a\n\nCarried over from review round 2.\n",
-      },
+      { stdinFromFile: message },
     );
     expect(stdout).toMatch(/^COMMIT_MSG$/m);
     expect(stdout).toMatch(/1 files scanned/);
     expect(stdout).toContain("F1");
     expect(stdout).toContain("round 2");
     expect(status).toBe(1);
+  });
+
+  it("`check --stdin-path COMMIT_MSG --pack review-slop --config <repo config> < <message file>` reads the config: its review.allow clears the finding the bare shape reports", () => {
+    const message = path.join(tmp, "msg.txt");
+    fs.writeFileSync(message, "fix(pack): address F1\n");
+    const args = [
+      "check",
+      "--stdin-path",
+      "COMMIT_MSG",
+      "--pack",
+      "review-slop",
+    ];
+    const bare = runCli(args, { stdinFromFile: message });
+    expect(bare.stdout).toContain("F1");
+    expect(bare.status).toBe(1);
+
+    const withConfig = runCli([...args, "--config", allowConfig(["F1"])], {
+      stdinFromFile: message,
+    });
+    expect(withConfig.stdout).not.toContain("F1");
+    expect(withConfig.status).toBe(0);
   });
 });
 

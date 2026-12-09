@@ -104,7 +104,7 @@ npm run format:check
 
 This repository also runs a dedicated `review-guard` CI job: it builds this package and runs `node packages/slop-detector/dist/cli.js check . --pack review-slop --config slop.config.yml` against the whole repository.
 
-The `check` argument shape (`[paths...]`, `--pack`, `--stdin-path`) and the exit-code meanings are used verbatim by orchestrator-workflow's implementer prompt and pinned by `test/cli.test.ts`; change them only together with that prompt.
+The `check` argument shape (`[paths...]`, `--pack`, `--config`, `--stdin-path`) and the exit-code meanings are used verbatim by orchestrator-workflow's implementer prompt and pinned by `test/cli.test.ts`; change them only together with that prompt.
 
 ## License
 
