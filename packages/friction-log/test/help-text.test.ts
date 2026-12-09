@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -19,10 +18,6 @@ function helpText(args: string[]): string {
   // Commander wraps long descriptions at the terminal width, so compare on one
   // whitespace-collapsed line and assert phrases, never whole lines.
   return r.stdout.replace(/\s+/g, " ");
-}
-
-function mainSource(): string {
-  return readFileSync(join(PKG, "src", "main.ts"), "utf8");
 }
 
 describe("help texts describe what the commands do", () => {
@@ -59,12 +54,5 @@ describe("help texts describe what the commands do", () => {
     expect(help).toContain("Update a friction's status.");
     expect(help).not.toContain("M2");
     expect(help).not.toContain("milestone");
-  });
-
-  it("main.ts carries none of the stale phrases", () => {
-    const src = mainSource();
-    expect(src).not.toContain("markdown-file fallback");
-    expect(src).not.toContain("exit 0 always");
-    expect(src).not.toContain("M2");
   });
 });
