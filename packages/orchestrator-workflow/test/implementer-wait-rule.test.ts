@@ -10,9 +10,10 @@ import { readAsset } from "../src/assets.js";
 // call's limit but not a hang, with its output and exit code written to files,
 // and wait with blocking calls; if you stop waiting, which the bullet's
 // triggers name (the call's limit is near and the run cannot finish within
-// your turn, a time-budget checkpoint of the assignment's `constraints` has
-// passed, or the run's log shows no progress), kill its group and check
-// that nothing of yours is left running; otherwise wait until it finishes
+// your turn, or the run's log shows no progress), kill its group and check
+// that nothing of yours is left running, and a passed time-budget checkpoint
+// is named there as no such trigger, pointing at the time-budget rule above,
+// which lets a running check finish; otherwise wait until it finishes
 // before you end your turn; read the exit code and the summary and open the
 // log only on failure. The bullet carries no duration and no harness or
 // product name, which the negative case pins.
@@ -65,14 +66,24 @@ describe("implementer waiting-rule bullet", () => {
     expect(bullet).toContain("nothing of yours is left running");
   });
 
-  it("names when to stop waiting: the limit is near, a passed time budget, or no progress", () => {
+  it("keeps a passed time-budget checkpoint out of the stop triggers, pointing at the time-budget rule", () => {
+    const bullet = waitRuleBullet();
+    expect(bullet).toContain(
+      "A passed time-budget checkpoint is not a trigger to stop waiting: the time-budget rule above lets a running check finish",
+    );
+  });
+
+  it("names when to stop waiting: the call's limit is near, or the run's log shows no progress", () => {
     const bullet = waitRuleBullet();
     expect(bullet).toContain("if you stop waiting for it");
+    expect(bullet).toContain("the call's limit is near");
     expect(bullet).toContain("cannot finish within your turn");
-    expect(bullet).toContain(
-      "a time-budget checkpoint set by your assignment's `constraints` has passed",
+    expect(bullet).toContain("or the run's log shows no progress");
+    const start = bullet.indexOf("(the call's limit");
+    expect(start, "the stop-trigger list is missing").toBeGreaterThanOrEqual(0);
+    expect(bullet.slice(start, bullet.indexOf(")", start))).not.toContain(
+      "time-budget",
     );
-    expect(bullet).toContain("the run's log shows no progress");
   });
 
   it("awaits the run with blocking calls on an exit-code file, never with many short calls", () => {

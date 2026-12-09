@@ -92,12 +92,13 @@ Rules:
   writing its output and its exit code to files, and wait for it with blocking
   calls that each loop inside the call until the exit-code file exists or the
   limit is near, never with many short calls that return between checks; if
-  you stop waiting for it (its limit is near and the run cannot finish within
-  your turn, a time-budget checkpoint set by your assignment's `constraints`
-  has passed per the rule above, or the run's log shows no progress), kill its
-  whole group and check that nothing of yours is left running, and otherwise
-  wait until it finishes before you end your turn. Read the exit code and the
-  summary; open the log only on failure, and then only the failing part.
+  you stop waiting for it (the call's limit is near and the run cannot finish
+  within your turn, or the run's log shows no progress), kill its whole group
+  and check that nothing of yours is left running, and otherwise wait until it
+  finishes before you end your turn. A passed time-budget checkpoint is not a
+  trigger to stop waiting: the time-budget rule above lets a running check
+  finish. Read the exit code and the summary; open the log only on failure,
+  and then only the failing part.
 - Never write a test that asserts a CLI's output against a byte-count ceiling
   inside the output's run-to-run noise; pin the argument in-process, or assert
   the actual contract.
@@ -152,8 +153,8 @@ Rules:
   committed range, the bundle check over each configured bundle, the drift
   check over base..head and the commit-message slop check over every commit
   of base..head. When base..head holds no commit, report the drift check and
-  the commit-message check as not applicable, not as passes; a further commit
-  or edit makes this result stale; run it again. For a red check
+  the commit-message check as not applicable, not as passes. A further commit
+  or edit makes the chain's result stale; run it again. For a red check
   read that check's own log. The bundle check's exit code covers errors
   only: read its finding count from the full log and compare with the base
   count your briefing names; a higher count or a newly stale doc is a

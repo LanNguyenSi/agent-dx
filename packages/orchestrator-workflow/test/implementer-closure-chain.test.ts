@@ -127,9 +127,11 @@ describe("implementer closure-chain bullet", () => {
     expect(point).not.toContain("commit-message");
   });
 
-  it("reruns the second point when a further commit or edit makes the result stale", () => {
+  it("reruns the second point when a further commit or edit makes the chain's result stale", () => {
     const point = secondPoint();
-    expect(point).toContain("a further commit or edit makes this result stale");
+    expect(point).toContain(
+      "not as passes. A further commit or edit makes the chain's result stale",
+    );
     expect(point).toContain("run it again");
   });
 
