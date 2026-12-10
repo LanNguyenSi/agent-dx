@@ -2,11 +2,12 @@
 
 These rules apply only to a briefing that carries them. The orchestrator copies
 this reference, unedited and with its heading, into every slicer, implementer
-and reviewer briefing, after the briefing's YAML block. In run mode `single`,
-where no such briefing exists, the orchestrator applies the rules to its own
-slicing, implementation and review. The safety core below is the one the
-repository declares, which includes the four areas that
-[delegation and tiers](delegation-and-tiers.md) names.
+and reviewer briefing, after the briefing's YAML block. In run mode `single`
+the orchestrator applies T0 to T5 directly to its own slicing and
+implementation; the reviewer briefing still carries the block, and T6 is for
+the mandatory reviewer. The safety core is the one the repository declares:
+the trust boundary including runbook authority, outward actions, the review
+gate, the reviewer read-only rule, and whatever else the repository declares.
 
 Slicer and brief (T0): An acceptance criterion names behaviour, not one test
 per clause. Write `suggested_tests` as the behaviours to cover. For an
@@ -27,8 +28,8 @@ Implementer (T1-T5):
   regression. If one exists, add a row to it or add nothing. Extend the
   existing file and harness; a new test file needs a one-line reason. Each
   input combination is one table row, not one test function. A test that pins
-  prose follows the pinned-prose rule in
-  [review and recovery](review-and-recovery.md), not this rule.
+  prose follows the Pinned-prose changes section of the
+  review-and-recovery reference, not this rule.
 - T4 No test-only exports, flags or wrappers in production code. Allowed: a
   documented injection point for an environment dependency (clock,
   environment, platform, file system, process runner, paths), and the test-only

@@ -110,18 +110,20 @@ describe("packaged skill references", () => {
           sha256(sourceReference(reference)),
         );
       }
-    }
-  });
-
-  it("ships the test rules T0 to T6 as a reference for every harness", () => {
-    initAll();
-    for (const skillDir of skillDirs) {
-      const installed = readFileSync(
+      const installedRules = readFileSync(
         join(target, skillDir, "references", "test-rules.md"),
         "utf8",
       );
-      for (const id of ["T0", "T1", "T2", "T3", "T4", "T5", "T6"]) {
-        expect(installed).toContain(id);
+      for (const label of [
+        /\(T0\):/,
+        /^- T1 /m,
+        /^- T2 /m,
+        /^- T3 /m,
+        /^- T4 /m,
+        /^- T5 /m,
+        /\(T6\):/,
+      ]) {
+        expect(installedRules).toMatch(label);
       }
     }
   });
