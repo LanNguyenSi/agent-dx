@@ -40,6 +40,8 @@ whenever one exists. -->
 
 **Suggested Tests**
 
+Write the tests below as behaviours to cover (test rules T0).
+
 - <!-- test -->
 
 **Allowed Changes**

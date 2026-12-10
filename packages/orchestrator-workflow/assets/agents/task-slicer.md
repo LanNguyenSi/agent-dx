@@ -27,6 +27,8 @@ Rules:
   forbidden changes, dependencies, and risk. Allowed changes and forbidden changes are scope
   boundaries for the task — which files or areas the implementer may touch
   and must not touch — not implementation instructions.
+- When the briefing carries the test rules (T0), follow them for acceptance
+  criteria and suggested tests.
 - Name a `verification_set` (a non-empty `verification_set.reference`, as
   evidence-and-probes.md's Verification sets section defines) in an implementer
   or reviewer briefing only when the repository has a resolved verification

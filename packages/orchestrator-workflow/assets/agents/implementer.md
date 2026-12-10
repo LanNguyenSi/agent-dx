@@ -33,6 +33,8 @@ Rules:
 - Add or update tests where appropriate. Run the tests you touched and report
   the result honestly; if you could not run them, say why. Cite a coverage
   gate by its threshold and pass/fail counts, not a run-specific percentage.
+  When the briefing carries the test rules (T1 to T5), follow them, and state
+  per new test or table the regression it catches in `tests.added_or_updated`.
 - When your briefing names a `verification_set` (a non-empty
   `verification_set.reference`), it also carries that set's rules: follow them,
   and report a named set that arrives without them as an open question instead
