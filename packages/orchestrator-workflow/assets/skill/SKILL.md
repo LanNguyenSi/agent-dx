@@ -47,6 +47,9 @@ role definitions where available rather than improvising prompts.
 - **Delegate a diff that touches workflow or action files:** also copy
   [GitHub Actions replay rules](references/github-actions-replay.md) into the
   implementer and reviewer briefings, as the detailed workflow says.
+- **Slice a task, or brief an implementer or reviewer:** also copy
+  [test rules](references/test-rules.md) into that briefing, as the detailed
+  workflow says.
 - **Run a knowledge-bundle check in CI or before a commit:** read
   [bundle gate in CI](references/bundle-gate-in-ci.md).
 - **Before any outward action; select runbooks; judge a runbook, pin, or other

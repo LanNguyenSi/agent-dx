@@ -91,6 +91,7 @@ describe("packaged skill references", () => {
       "review-and-recovery.md",
       "run-state-and-harness.md",
       "spec-handover.md",
+      "test-rules.md",
       "trust-and-outward.md",
       "verification-set-rules.md",
     ]);
@@ -108,6 +109,19 @@ describe("packaged skill references", () => {
         expect(manifest.files[relativePath]).toBe(
           sha256(sourceReference(reference)),
         );
+      }
+    }
+  });
+
+  it("ships the test rules T0 to T6 as a reference for every harness", () => {
+    initAll();
+    for (const skillDir of skillDirs) {
+      const installed = readFileSync(
+        join(target, skillDir, "references", "test-rules.md"),
+        "utf8",
+      );
+      for (const id of ["T0", "T1", "T2", "T3", "T4", "T5", "T6"]) {
+        expect(installed).toContain(id);
       }
     }
   });
