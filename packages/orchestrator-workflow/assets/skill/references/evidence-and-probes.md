@@ -243,8 +243,8 @@ directory and the subagents.
    [delegation and tiers](delegation-and-tiers.md) says; every briefing names
    one, and that file maps each change class to its method and tier.
    Copy the [test rules](test-rules.md), unedited and with their heading, into
-   the reviewer briefing too; in run mode `single` the orchestrator applies
-   their reviewer part to its own review.
+   the reviewer briefing too, in every run mode including `single`, where the
+   reviewer is still mandatory.
    For a change whose acceptance rests on tests that pin documentation wording,
    write the briefing as the Pinned-prose changes section of [review and
    recovery](review-and-recovery.md) requires.
