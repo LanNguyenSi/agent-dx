@@ -40,6 +40,8 @@ whenever one exists. -->
 
 **Suggested Tests**
 
+When the briefing carries the test rules (T0), follow them here.
+
 - <!-- test -->
 
 **Allowed Changes**

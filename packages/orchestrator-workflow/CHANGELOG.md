@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   severity for inert, circular or redundant tests). `SKILL.md` and the detailed
   workflow say that the orchestrator copies it into slicer, implementer and
   reviewer briefings and applies it itself in run mode `single`. The rules were
-  piloted in a consumer workspace before adoption here.
+  piloted in a consumer workspace; the agent files and task template point to it.
 
 ## [0.58.0] - 2026-12-09
 

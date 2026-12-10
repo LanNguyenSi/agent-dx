@@ -75,7 +75,7 @@ Check, at minimum:
   a timeout that kills the whole process group is a finding. When the
   briefing bounds the prose mutant space to a claim list, respect it and put
   scope notes in `residual_risks`, unless an unlisted sentence is shown to be
-  load-bearing.
+  load-bearing. When the briefing carries the test rules (T6), apply them.
 - Maintainability: naming, dead code, needless abstraction, doc drift.
   Run-internal identifiers (criterion, task, decision, or review round IDs
   from the run files) in code, comments, tests, or commit messages are a
