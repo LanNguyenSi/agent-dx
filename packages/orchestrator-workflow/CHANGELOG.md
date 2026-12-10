@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Skill reference `test-rules.md`, the single normative place for test-writing
+  rules T0 to T6 (behaviour-level acceptance criteria and suggested tests,
+  assertions on what a caller observes, testing through the production entry,
+  extending existing tests before adding new ones, no test-only production
+  code, naming the regression each new test catches, and the reviewer's
+  severity for inert, circular or redundant tests). `SKILL.md` and the detailed
+  workflow say that the orchestrator copies it into slicer, implementer and
+  reviewer briefings and applies it itself in run mode `single`. The rules were
+  piloted in a consumer workspace before adoption here.
+
 ## [0.58.0] - 2026-12-09
 
 ### Changed

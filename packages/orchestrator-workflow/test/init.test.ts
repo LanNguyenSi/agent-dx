@@ -1293,8 +1293,8 @@ describe("templates-only mode (harnesses: [])", () => {
     const claudeFilesBefore = [...snapshot(target).keys()]
       .map((p) => p.slice(target.length + 1))
       .filter((p) => p.startsWith(".claude" + sep));
-    // SKILL.md, 10 shipped references, and the 5 default-profile role files.
-    expect(claudeFilesBefore.length).toBe(16);
+    // SKILL.md, 11 shipped references, and the 5 default-profile role files.
+    expect(claudeFilesBefore.length).toBe(17);
 
     const report = runInit({
       targetDir: target,

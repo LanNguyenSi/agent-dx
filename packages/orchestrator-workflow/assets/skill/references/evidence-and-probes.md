@@ -44,7 +44,9 @@ directory and the subagents.
    unit) by default, not bundled with a lower-risk sibling task whose
    shipping should not wait on it. Under a `minimal` profile there is no
    task-slicer subagent to delegate to; slice the tasks inline yourself with
-   the same contract.
+   the same contract. Copy the [test rules](test-rules.md), unedited and with
+   their heading, into the slicer briefing, and in the inline case apply them
+   yourself.
    For every identifier, config value, build context, or documented command
    the task will change, enumerate every file and doc site that references it
    in `relevant_files` or `relevant_docs`, with an annotation for a site the
@@ -63,7 +65,10 @@ directory and the subagents.
    `verification_set`, the Verification sets section below says how its rules
    are carried. Pick the implementer tier as
    [delegation and tiers](delegation-and-tiers.md) says, including its
-   `implementer-low` exclusion. When a
+   `implementer-low` exclusion. Copy the [test
+   rules](test-rules.md), unedited and with their heading, into every
+   implementer briefing after its YAML block; in run mode `single` the
+   orchestrator applies them itself when it implements. When a
    task's acceptance rests on a test that must fail without the change, name
    the mutation probes to run in the task assignment; the implementer reports
    each one in the output contract's `mutation_probes` field (apply the mutant
@@ -237,6 +242,9 @@ directory and the subagents.
    `review_method` in the briefing, as
    [delegation and tiers](delegation-and-tiers.md) says; every briefing names
    one, and that file maps each change class to its method and tier.
+   Copy the [test rules](test-rules.md), unedited and with their heading, into
+   the reviewer briefing too, in every run mode including `single`, where the
+   reviewer is still mandatory.
    For a change whose acceptance rests on tests that pin documentation wording,
    write the briefing as the Pinned-prose changes section of [review and
    recovery](review-and-recovery.md) requires.
