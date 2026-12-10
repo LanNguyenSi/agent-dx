@@ -40,7 +40,7 @@ whenever one exists. -->
 
 **Suggested Tests**
 
-When the briefing carries the test rules (T0), follow them here.
+Write the tests below as behaviours to cover (test rules T0).
 
 - <!-- test -->
 
