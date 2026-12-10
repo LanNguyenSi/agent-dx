@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-10
+
 ### Added
 
 - Skill reference `test-rules.md`, the single normative place for test-writing
