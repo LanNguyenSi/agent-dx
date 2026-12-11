@@ -56,9 +56,10 @@ which is mutable. For a stable audit, pin the URL to a commit SHA instead
 5. **Verify and report back**: describe the applied routing, prior routing
    rollback input, installed profile and variants, and the supported dispatch
    path (named selection, explicit model/effort spawn from the installed TOML,
-   or inline/sequential fallback). Include checks run, unknown capability or
-   entitlement gaps, and conflicts left in place. The workflow never opens a
-   GUI or changes fleet or global harness configuration.
+   or inline/sequential fallback for every role except the reviewer). Include
+   checks run, unknown capability or entitlement gaps, and conflicts left in
+   place. The workflow never opens a GUI or changes fleet or global harness
+   configuration.
 
 ### Write surface
 
@@ -250,7 +251,10 @@ steps in the repository you were asked to install into.
    - Codex: `.agents/skills/orchestrator-workflow/SKILL.md` and the same
      `references/*.md` files.
      Do not hand-author `.codex/agents/*.toml`; report the native-agent
-     limitation above and use the inline/sequential role fallback.
+     limitation above and use the inline/sequential role fallback. The
+     reviewer is never part of that fallback: a review runs inline only under
+     the exception in the Harness notes of the installed
+     `run-state-and-harness.md`.
    - opencode: `.opencode/skills/orchestrator-workflow/SKILL.md` from
      `assets/skill/SKILL.md`, plus matching `references/*.md`, unchanged.
      For each role in the chosen profile (same set as Claude Code above),

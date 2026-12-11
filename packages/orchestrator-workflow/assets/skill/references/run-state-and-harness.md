@@ -58,8 +58,10 @@ implementer, reviewer, and advisor roles are installed as named subagents
 `.opencode/agents/`) with preselected models and pinned effort.
 Only the roles this install's profile carries exist as named subagents (see
 `profile` in `.ai/workflow/manifest.json`); run any missing role inline with
-the same contract. Spawn the installed roles instead of improvising role
-prompts. Extended role prompts live in
+the same contract. The reviewer is never a missing role: a review runs inline
+only under the inline review exception in the Harness notes.
+Spawn the installed roles instead of improvising role prompts.
+Extended role prompts live in
 the [agentic-coding-playbook skills](https://github.com/LanNguyenSi/agent-dx/tree/master/packages/agentic-coding-playbook/skills).
 
 ## Run state
@@ -186,8 +188,10 @@ marker's shape.
   whichever roles this install's profile carries (explorer, task-slicer,
   implementer, reviewer, advisor under `full`; implementer and reviewer only
   under `minimal`) via the native subagent mechanism; run any missing role
-  inline with the same contract. The `.ai/run` pointer rule from Run state
-  applies unchanged.
+  inline with the same contract. The reviewer is never a missing role here
+  either: a review runs inline only under the exception stated in the OpenAI
+  Codex note below, which holds for every harness. The `.ai/run` pointer rule
+  from Run state applies unchanged.
 - **opencode**: invoke the installed `.opencode/agents/` subagents the same
   way (`mode: subagent`); the same profile scoping applies. The `.ai/run`
   pointer rule from Run state applies unchanged.
