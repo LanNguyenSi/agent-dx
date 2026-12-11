@@ -3354,6 +3354,20 @@ describe("safety core: the inline reviewer exception is pinned at the run state 
       "run the role inline and sequentially with the same contract",
     );
   });
+
+  const neverMissingRoleClauses = [
+    "The reviewer is never a missing role: a review runs inline only under the inline review exception in the Harness notes.",
+    "The reviewer is never a missing role here either: a review runs inline only under the exception stated in the OpenAI Codex note below.",
+  ];
+
+  for (const clause of neverMissingRoleClauses) {
+    it(`pins the never-a-missing-role clause once at the reference and nowhere else: ${clause.slice(0, 46)}`, () => {
+      expect(countIn(harness, clause)).toBe(1);
+      others.forEach((other, i) => {
+        expect(other, otherSites[i]).not.toContain(clause);
+      });
+    });
+  }
 });
 
 /**
@@ -5813,7 +5827,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 57,
     end: 57,
     anchorKey: "42832de5",
-    paragraphLine: 315,
+    paragraphLine: 323,
     uncitedLines: [91],
     claim:
       'line 57 cites the `00-goal.md carries the run-base marker line byte-exactly, w…` test (`"<!-- solution-acceptance: run-base = TODO -->",`); uncited 91 is instead line 91 in the `the keyed run-base placeholder line sits directly below the…` test (`line.includes("<!-- solution-acceptance: run-base = TODO -->"),`), a different site the citing sentence never names.',

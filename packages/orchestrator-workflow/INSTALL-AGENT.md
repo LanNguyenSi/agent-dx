@@ -250,7 +250,10 @@ steps in the repository you were asked to install into.
    - Codex: `.agents/skills/orchestrator-workflow/SKILL.md` and the same
      `references/*.md` files.
      Do not hand-author `.codex/agents/*.toml`; report the native-agent
-     limitation above and use the inline/sequential role fallback.
+     limitation above and use the inline/sequential role fallback. The
+     reviewer is never part of that fallback: a review runs inline only under
+     the exception in the Harness notes of the installed
+     `run-state-and-harness.md`.
    - opencode: `.opencode/skills/orchestrator-workflow/SKILL.md` from
      `assets/skill/SKILL.md`, plus matching `references/*.md`, unchanged.
      For each role in the chosen profile (same set as Claude Code above),

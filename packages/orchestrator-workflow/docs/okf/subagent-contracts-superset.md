@@ -40,7 +40,7 @@ The canonical role list is code, not just prose: `ROLES` at
 `packages/orchestrator-workflow/src/models.ts:4#"export const ROLES: Role[] = ["` (`Role` type at `packages/orchestrator-workflow/src/models.ts:1#"export type Role ="`)
 = `explorer, task-slicer, implementer, reviewer, advisor` (five since
 0.21.0, four before it), narratively mirrored at
-`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:63#"the [agentic-coding-playbook"` (`## Roles`).
+`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:65#"the [agentic-coding-playbook"` (`## Roles`).
 The advisor role is qualitatively different from the other four: it is
 escalation-only, spawned only at defined triggers rather than at a fixed
 point in every run, and installed only under the `full` profile, never
@@ -72,7 +72,7 @@ Where the harness supports subagent definitions, `SKILL.md` tells the
 orchestrator to spawn the installed prompts under
 `packages/orchestrator-workflow/assets/agents/{explorer,task-slicer,implementer,reviewer,advisor}.md`
 instead of improvising role text
-(`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:63#"the [agentic-coding-playbook"`). Per-role
+(`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:65#"the [agentic-coding-playbook"`). Per-role
 default models (`DEFAULT_MODELS`,
 `packages/orchestrator-workflow/src/models.ts:298-303#"as Record<Role, string>;"`) are out of this doc's
 lane; see [model-preselection.md](model-preselection.md).
@@ -342,7 +342,7 @@ observed for, the recorded incident count, and the separate watchdog-stall
 incident's outcome. The watchdog-stall exception itself was reworded the
 same way, dropping "in the one measured incident of that class, it stalled
 a second time" down to just the outcome (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:35#"explicitly constrained respawn produced a"`), since the
-incident count is now evidence rather than rule text too. `packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:132#"gate's documentation (grounding-mcp) for the full"`
+incident count is now evidence rather than rule text too. `packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:134#"gate's documentation (grounding-mcp) for the full"`
 (the run-state paragraph, out of this section but touched by the same
 placement pass) similarly drops a pinned `grounding-mcp 0.6.0` version
 number in favor of "the consuming gate's documentation (grounding-mcp)".
@@ -520,12 +520,12 @@ scoped to `reviewer.md`'s output-contract yaml block checks that it gains no
 `replayed` field, sliced from the output-contract heading rather than the
 first yaml fence in the file so an earlier decoy fence cannot be mistaken for
 it
-(`test/docs-consistency.test.ts:3404#"outputContractBlock).not.toContain"`); and a further pin
+(`test/docs-consistency.test.ts:3418#"outputContractBlock).not.toContain"`); and a further pin
 locks the eleven `mutation_probes` sub-fields to their fixed order in both
 copies (grown from five at this rule's own introduction to ten, then to
 eleven, under task 06330af2, see Mutation probe definition fields and
 expectation split below)
-(`test/docs-consistency.test.ts:3407#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`).
+(`test/docs-consistency.test.ts:3421#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`).
 
 Narrow rounds scope the replay to the delta. A fix round limited to named
 findings of the last review still gets every earlier probe named by its
@@ -653,7 +653,7 @@ a dedicated pin on the `reason` requiredness rule
 (`test/docs-consistency.test.ts:862#"is required when result is not_applicable, and on a killed item"`),
 a fixed-order pin locking all eleven sub-fields to their exact order in
 both copies
-(`test/docs-consistency.test.ts:3407#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`),
+(`test/docs-consistency.test.ts:3421#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`),
 and a template agreement pin that derives the
 `04-implementation-summary.md` Mutation Probes table's columns and the
 `mutation_probes` contract's sub-field list programmatically and asserts
@@ -899,7 +899,7 @@ unnamed-method default in `reviewer.md` carries no sentence pin. The class
 list and the rules under it, including the
 never-`adversarial`-on-`-medium` constraint, are pinned as whole sentences at
 their one site in the delegation and tiers reference
-(`test/docs-consistency.test.ts:10105#"safety core: the review method and tier class list stays pinned"`),
+(`test/docs-consistency.test.ts:10119#"safety core: the review method and tier class list stays pinned"`),
 and `test/charter.test.ts` pins that the class mapping appears at that site only
 (`test/charter.test.ts:215#"the review method and tier class mapping is normative once"`).
 

@@ -136,9 +136,17 @@ below.
 - Summarized in `06-handoff.md`'s Accepted Waivers section
   (`agents-md-section.md:40#"the Accepted Waivers section of"`), instructed to "Mirror
   03-decisions.md"
-  (`packages/orchestrator-workflow/assets/templates/06-handoff.md:21#"<!-- Waived high/critical reviewer findings, or none. Mirror 03-decisions.md. -->"`) via a
+  (`packages/orchestrator-workflow/assets/templates/06-handoff.md:21#"<!-- Waived high/critical reviewer findings, or an inline review run under the Harness notes exception, or none.") via a
   `Finding | Severity | Rationale | Approved By` table
   (`06-handoff.md:19-25#"| <!-- finding --> | high/critical | <!-- rationale --> | operator/orchestrator |"`).
+- Inline review: a review run inline under the Harness notes exception is
+  itself a waiver, authorized by the operator's agreement for that review,
+  recorded in `03-decisions.md` and listed under Accepted Waivers in
+  `06-handoff.md`, with `Finding` naming the delta the review covered and
+  `Severity` `n/a`
+  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:206#"spawning, the reviewer role runs inline"`);
+  the reviewer is never a missing role that could be run inline without that
+  agreement.
 
 ## Docs-only closing delta
 
@@ -264,7 +272,7 @@ line outside a test case keeps the round there too
 `review-and-recovery.md:349#"when any round of the task was given the"`;
 `review-and-recovery.md:354#"such a task goes through a reviewer round. On such a task the test class is"`).
 The clauses are pinned as whole sentences
-in `test/docs-consistency.test.ts:9959#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
+in `test/docs-consistency.test.ts:9973#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
 their single site in `test/charter.test.ts:188#"sits only in review-and-recovery.md"`.
 
 ## The Decision legend in 05-review-findings.md
@@ -548,30 +556,30 @@ its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
 paragraph, or list item, and one test compares the section with that
 record, from its heading to the next second-level heading, with line wraps
 and runs of whitespace collapsed
-(`test/docs-consistency.test.ts:10449#"pins the Narrow rounds section as a whole"`).
+(`test/docs-consistency.test.ts:10463#"pins the Narrow rounds section as a whole"`).
 A sentence that is changed, added, removed, or moved inside the section
 fails that test, a rewrap does not, and the failure message tells the
 editor to update the recorded text deliberately and to have that change
 reviewed. The section is the one normative site of these rules under the
 Pinned-prose rule below and part of the safety core's review-gate rule
-(`test/docs-consistency.test.ts:10434#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
+(`test/docs-consistency.test.ts:10448#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
 Every statement of the rules outside the section, in the prompts, the
 detailed workflow, this bundle, or the CHANGELOG, is a copy and carries no
 pin. The constant `NARROW_ROUNDS_CLAIMS` stays as a readable list of ten
 sentences of the section that bound the gate and test adequacy, and its
 test adds that each stands once in the whole file
-(`test/docs-consistency.test.ts:10456#"it.each(NARROW_ROUNDS_CLAIMS)("`);
+(`test/docs-consistency.test.ts:10470#"it.each(NARROW_ROUNDS_CLAIMS)("`);
 the list is not the boundary of the pin. A further test keeps the sentence
 "A time budget neither replaces a review round nor lifts a duty this
 section names as never droppable." out of every other packaged skill and
 agent file
-(`test/docs-consistency.test.ts:10471#"states the sentence at no other site"`).
+(`test/docs-consistency.test.ts:10485#"states the sentence at no other site"`).
 The reviewer prompt states the checkpoint as its own bullet
 (`packages/orchestrator-workflow/assets/agents/reviewer.md:214#"set a time budget, it is a checkpoint"`),
 and the verdict-cap sentence of that bullet is the one sentence with a
 second pinned site, the prompt, because the reviewer acts on the prompt's
 own wording
-(`test/docs-consistency.test.ts:10478#"states the reviewer prompt's verdict cap whole, once"`).
+(`test/docs-consistency.test.ts:10492#"states the reviewer prompt's verdict cap whole, once"`).
 The rule lives in the skill reference and the implementer and reviewer
 prompts; `agents-md-section.md` does not carry it, so it needs no AGENTS.md
 re-install.
