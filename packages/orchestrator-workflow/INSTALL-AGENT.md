@@ -56,9 +56,10 @@ which is mutable. For a stable audit, pin the URL to a commit SHA instead
 5. **Verify and report back**: describe the applied routing, prior routing
    rollback input, installed profile and variants, and the supported dispatch
    path (named selection, explicit model/effort spawn from the installed TOML,
-   or inline/sequential fallback). Include checks run, unknown capability or
-   entitlement gaps, and conflicts left in place. The workflow never opens a
-   GUI or changes fleet or global harness configuration.
+   or inline/sequential fallback for every role except the reviewer). Include
+   checks run, unknown capability or entitlement gaps, and conflicts left in
+   place. The workflow never opens a GUI or changes fleet or global harness
+   configuration.
 
 ### Write surface
 

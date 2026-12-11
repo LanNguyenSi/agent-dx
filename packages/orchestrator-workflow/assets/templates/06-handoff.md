@@ -18,7 +18,7 @@
 
 ## Accepted Waivers
 
-<!-- Waived high/critical reviewer findings, or an inline review run under the Harness notes exception, or none. Mirror 03-decisions.md. In an inline review row, Finding names the delta that review covered and Severity is n/a: the row waives the independent reviewer itself, not a finding. -->
+<!-- Waived high/critical reviewer findings, or an inline review run under the Harness notes exception, or none. Mirror 03-decisions.md. In an inline review row, Finding names the delta that review covered, Severity is n/a and Approved By is the operator: the row waives the independent reviewer itself, not a finding. -->
 
 | Finding | Severity | Rationale | Approved By |
 |---|---|---|---|

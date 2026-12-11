@@ -190,8 +190,8 @@ marker's shape.
   under `minimal`) via the native subagent mechanism; run any missing role
   inline with the same contract. The reviewer is never a missing role here
   either: a review runs inline only under the exception stated in the OpenAI
-  Codex note below. The `.ai/run` pointer rule from Run state
-  applies unchanged.
+  Codex note below, which holds for every harness. The `.ai/run` pointer rule
+  from Run state applies unchanged.
 - **opencode**: invoke the installed `.opencode/agents/` subagents the same
   way (`mode: subagent`); the same profile scoping applies. The `.ai/run`
   pointer rule from Run state applies unchanged.

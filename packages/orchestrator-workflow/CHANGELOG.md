@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Accepted Waivers comment in the `06-handoff.md` template now covers an
   inline review run under the Harness notes exception and states what that
-  row's `Finding` and `Severity` cells hold. The Waiver rules in the bundle
+  row's `Finding`, `Severity` and `Approved By` cells hold. The Waiver rules in the bundle
   gained a matching sentence, and the two "run any missing role inline"
   sentences in the run state and harness reference, plus the manual-install
   inline/sequential fallback in `INSTALL-AGENT.md`, now state that the

@@ -29,7 +29,7 @@ One unit of work lives in `.ai/runs/YYYY-MM-DD-<slug>/`, seven files
 `00-goal.md` through `06-handoff.md` (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:78#"  05-review-findings.md").
 The orchestrator creates it by copying `.ai/workflow/templates/`
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:83-84#"the files as the run progresses. The newest run"; packages/orchestrator-workflow/README.md:130#"one directory per unit of work, newest = active";
-packages/orchestrator-workflow/INSTALL-AGENT.md:67-68#"(new files)."; packages/orchestrator-workflow/INSTALL-AGENT.md:191-196#"instead: it sources its defaults from the operator"). The newest run
+packages/orchestrator-workflow/INSTALL-AGENT.md:68-69#"(new files)."; packages/orchestrator-workflow/INSTALL-AGENT.md:192-197#"instead: it sources its defaults from the operator"). The newest run
 directory is the active one unless a `.ai/run` pointer names one
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:84-85#"pointer names one (see below);", see the pointer section below); older
 directories are the auditable history and
@@ -163,8 +163,8 @@ sha. Unlike the pointer, this marker line is written into a
 tracked run file, not gitignored: the README and the manual-install doc both
 note the pointer is machine-local and add it to `.gitignore`
 (packages/orchestrator-workflow/README.md:136#"it to the repository's";
-packages/orchestrator-workflow/INSTALL-AGENT.md:68-71#"repository's";
-packages/orchestrator-workflow/INSTALL-AGENT.md:225-227#"repository's").
+packages/orchestrator-workflow/INSTALL-AGENT.md:69-72#"repository's";
+packages/orchestrator-workflow/INSTALL-AGENT.md:226-228#"repository's").
 
 The template-markers.test.ts property test that checks the shipped keyed
 line against the consumer's shape no longer mirrors a tightened subset of

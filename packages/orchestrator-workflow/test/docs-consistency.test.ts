@@ -3357,7 +3357,7 @@ describe("safety core: the inline reviewer exception is pinned at the run state 
 
   const neverMissingRoleClauses = [
     "The reviewer is never a missing role: a review runs inline only under the inline review exception in the Harness notes.",
-    "The reviewer is never a missing role here either: a review runs inline only under the exception stated in the OpenAI Codex note below.",
+    "The reviewer is never a missing role here either: a review runs inline only under the exception stated in the OpenAI Codex note below, which holds for every harness.",
   ];
 
   for (const clause of neverMissingRoleClauses) {
@@ -3368,6 +3368,21 @@ describe("safety core: the inline reviewer exception is pinned at the run state 
       });
     });
   }
+
+  it("the manual install fallback and the handoff template carry the reviewer exception", () => {
+    const installAgent = unwrap(
+      readFileSync(`${PACKAGE_DIR}/INSTALL-AGENT.md`, "utf8"),
+    );
+    expect(installAgent).toContain(
+      "The reviewer is never part of that fallback: a review runs inline only under the exception in the Harness notes",
+    );
+    expect(installAgent).toContain(
+      "or inline/sequential fallback for every role except the reviewer)",
+    );
+    expect(unwrap(readRawAsset("templates/06-handoff.md"))).toContain(
+      "In an inline review row, Finding names the delta that review covered, Severity is n/a and Approved By is the operator",
+    );
+  });
 });
 
 /**
