@@ -546,6 +546,30 @@ else {
     assert.ok(r.out.includes('local timeout'), r.out);
   });
 
+  test('git ls-tree failing on the base side -> unclassified, never an empty base', () => {
+    // A git on PATH that fails `ls-tree` and passes every other call to the real git.
+    const realGit = process.env.PATH.split(path.delimiter)
+      .map((dir) => path.join(dir, 'git'))
+      .find((file) => fs.existsSync(file));
+    const gitBin = path.join(SCRATCH, 'gitbin');
+    fs.mkdirSync(gitBin);
+    fs.writeFileSync(
+      path.join(gitBin, 'git'),
+      `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('ls-tree')) { process.stderr.write('fatal: simulated ls-tree failure\\n'); process.exit(128); }
+const r = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(r.status === null ? 1 : r.status);
+`,
+      { mode: 0o755 },
+    );
+    const { status, out } = run('hit', { PATH: `${gitBin}${path.delimiter}${env.PATH}` });
+    assert.equal(status, 3, out);
+    assert.ok(out.includes('git could not look it up'), out);
+    assert.ok(!out.includes('empty base'), out);
+  });
+
   test('base commit not present in the checkout -> unclassified', () => {
     const { status, out } = run('clean', {}, 'a'.repeat(40));
     assert.equal(status, 3, out);
