@@ -12,6 +12,7 @@ import {
   isRelContained,
   resolveDeepestExisting,
   resolveDeepestExistingLenient,
+  testCommandCwdEscape,
   UnresolvablePathError,
 } from "../src/probe/containment.js";
 
@@ -1336,4 +1337,368 @@ describe("resolveDeepestExisting(): the kernel's answer agrees with the placemen
       expect(resolveDeepestExistingLenient(spelling)).toBe(spelling);
     }
   });
+});
+
+describe("testCommandCwdEscape()", () => {
+  /** One tree per row: `root` is the containment root, `cwd` the
+   * directory the command starts in (the invocation cwd), and anything
+   * under `base` but not under `root` is outside the repository.
+   * `root/pkg` exists so a relative `..` has somewhere to climb from,
+   * and `root/link` is a symlink to `<base>/deep/sub`, so a `..` can be
+   * applied through a symlinked component. */
+  function makeTree(): {
+    base: string;
+    root: string;
+    cwd: string;
+    outsideCwd: string;
+    outside: string;
+    link: string;
+    file: string;
+  } {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "agent-primitives-testcwd-unit-")),
+    );
+    tmpDirs.push(base);
+    const root = path.join(base, "repo");
+    const cwd = path.join(root, "pkg");
+    const outside = path.join(base, "copy");
+    const deep = path.join(base, "deep/sub");
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.mkdirSync(path.join(deep, "inner"), { recursive: true });
+    const link = path.join(root, "link");
+    fs.symlinkSync(deep, link);
+    const file = path.join(base, "not-a-directory");
+    fs.writeFileSync(file, "x\n");
+    // Two further targets a few rows name, created here so every row can
+    // use them: the sibling whose name merely starts with `copy`, and the
+    // directory whose name carries a space.
+    fs.mkdirSync(path.join(base, "copyrc"), { recursive: true });
+    fs.mkdirSync(path.join(base, "my copy"), { recursive: true });
+    // Directories whose NAMES are what this rule refuses to read as
+    // paths. They sit below `outsideCwd`, which is outside the root, so a
+    // rule that read them as ordinary relative targets would report an
+    // escape and the rows that name them would fail.
+    fs.mkdirSync(path.join(deep, "~"), { recursive: true });
+    fs.mkdirSync(path.join(deep, "$HOME"), { recursive: true });
+    fs.mkdirSync(path.join(deep, "x"), { recursive: true });
+    // Literal names a reader must NOT turn into something else, each in
+    // the directory a row starts from (`deep`, outside the root) or beside
+    // the root: `-` (what `cd -` names is the shell's previous directory),
+    // `~/sub` (what `cd ~/sub` names is under the shell's home), a name
+    // made of backticks, a name with quotes inside it, and names with a
+    // literal backslash (where a backslash inside double quotes is NOT an
+    // escape, unlike outside quotes).
+    fs.mkdirSync(path.join(deep, "-"), { recursive: true });
+    fs.mkdirSync(path.join(deep, "~", "sub"), { recursive: true });
+    fs.mkdirSync(path.join(deep, "`sub`"), { recursive: true });
+    fs.mkdirSync(path.join(base, 're"p"o'), { recursive: true });
+    fs.mkdirSync(path.join(base, "my\\ copy"), { recursive: true });
+    return { base, root, cwd, outsideCwd: deep, outside, link, file };
+  }
+
+  interface Row {
+    name: string;
+    /** The command, spelled against the tree. */
+    command: (t: ReturnType<typeof makeTree>) => string;
+    /** Which directory the command starts in; the root unless given.
+     * `outside` starts it outside the root, for the rows whose target is
+     * only interesting when it could be found at all. */
+    from?: "pkg" | "outside";
+    /** Expected target for a row this rule reports; absent for a row it
+     * leaves alone. */
+    target?: (t: ReturnType<typeof makeTree>) => string;
+    /** Expected `asSpelled`, where it differs from the target's spelling. */
+    asSpelled?: (t: ReturnType<typeof makeTree>) => string;
+  }
+
+  const rows: Row[] = [
+    {
+      name: "an absolute cd into a directory outside the root",
+      command: (t) => `cd ${t.outside} && npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target with a trailing separator",
+      command: (t) => `cd ${t.outside}/ && npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target with a doubled separator",
+      command: (t) => `cd ${t.base}//copy && npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target with nothing but a newline after it",
+      command: (t) => `cd ${t.outside}\nnpm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target terminated by `;`",
+      command: (t) => `cd ${t.outside};npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target with the command preceded by whitespace",
+      command: (t) => ` \n cd  ${t.outside}   && npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "the same target single-quoted with a space in its name",
+      command: (t) => `cd '${t.base}/my copy' && npm test`,
+      target: (t) => path.join(t.base, "my copy"),
+    },
+    {
+      name: "the same target double-quoted",
+      command: (t) => `cd "${t.base}/my copy" && npm test`,
+      target: (t) => path.join(t.base, "my copy"),
+    },
+    {
+      name: "the same target with the space backslash-escaped",
+      command: (t) => `cd ${path.join(t.base, "my\\ copy")} && npm test`,
+      target: (t) => path.join(t.base, "my copy"),
+      asSpelled: (t) => path.join(t.base, "my copy"),
+    },
+    {
+      // POSIX removes a backslash inside double quotes only before `$`,
+      // backtick, `"`, `\` and a newline. Before a space it stays, so the
+      // target is the directory literally named `my\ copy`, not `my copy`
+      // (which also exists, so a reader that removed it would land there).
+      name: "a backslash inside double quotes before an ordinary character stays literal",
+      command: (t) => `cd "${t.base}/my\\ copy" && npm test`,
+      target: (t) => path.join(t.base, "my\\ copy"),
+      asSpelled: (t) => path.join(t.base, "my\\ copy"),
+    },
+    {
+      // Unquoted, the shell drops the backslash before ANY character, so
+      // `\c` is `c` and the target is `copy`, an escape. A reader that
+      // kept the backslash before an ordinary character would look for a
+      // directory named `\copy`, find none and let the escape through.
+      name: "an unquoted backslash before an ordinary character is removed",
+      command: (t) => `cd ${t.base}/\\copy && npm test`,
+      target: (t) => t.outside,
+      asSpelled: (t) => path.join(t.base, "copy"),
+    },
+    {
+      name: "a relative cd that climbs out of the root",
+      command: () => "cd ../../copy && npm test",
+      from: "pkg",
+      target: (t) => t.outside,
+    },
+    {
+      name: "a cd into a symlink inside the root that points outside it",
+      command: (t) => `cd ${t.link} && npm test`,
+      target: (t) => path.join(t.base, "deep/sub"),
+    },
+    {
+      name: "a `..` applied through a symlinked component: `link/..` climbs from where the link points, not from where it sits",
+      command: () => "cd link/.. && npm test",
+      target: (t) => path.join(t.base, "deep"),
+    },
+    {
+      name: "a cd into the sibling `<copy>rc`, so no name-prefix reading of the target can let it through",
+      command: (t) => `cd ${t.outside}rc && npm test`,
+      target: (t) => path.join(t.base, "copyrc"),
+    },
+    {
+      name: "a `..` that leaves the root when the command starts at the root",
+      command: () => "cd .. && npm test",
+      target: (t) => t.base,
+    },
+    {
+      name: "a cd whose path walks out and back in through a `.` component",
+      command: (t) => `cd ${t.base}/./copy && npm test`,
+      target: (t) => t.outside,
+    },
+    {
+      name: "a cd into a directory inside the root (the positive control)",
+      command: (t) => `cd ${t.cwd} && npm test`,
+    },
+    {
+      name: "a cd to the root itself",
+      command: (t) => `cd ${t.root} && npm test`,
+    },
+    {
+      name: "a relative cd that stays inside the root",
+      command: () => "cd .. && npm test",
+      from: "pkg",
+    },
+    {
+      name: "a cd to the current directory",
+      command: () => "cd . && npm test",
+    },
+    {
+      name: "a cd whose target does not exist",
+      command: (t) => `cd ${t.base}/nope && npm test`,
+    },
+    {
+      name: "a cd whose target is a file",
+      command: (t) => `cd ${t.file} && npm test`,
+    },
+    {
+      name: "a cd that is not the first command",
+      command: (t) => `npm test && cd ${t.outside}`,
+    },
+    {
+      name: "a command that is not `cd`",
+      command: (t) => `cdx ${t.outside} && npm test`,
+    },
+    {
+      // `<outsideCwd>/x` is a real directory outside the root, so a
+      // reader that took the target from just after the two letters `cd`
+      // would find the word `x` and report an escape. `cdx` is not `cd`:
+      // the two letters have to be the whole command word.
+      name: "a first word that starts with `cd`, when the text after those letters names a real directory outside the root",
+      command: () => "cdx copy && npm test",
+      from: "outside",
+    },
+    {
+      name: "a capital `Cd`, which is not the shell's builtin",
+      command: (t) => `Cd ${t.outside} && npm test`,
+    },
+    {
+      name: "a bare cd, whose target is the shell's own home directory",
+      command: () => "cd && npm test",
+    },
+    {
+      name: "a `cd -`, whose target is the shell's previous directory",
+      command: () => "cd - && npm test",
+    },
+    {
+      name: "a `cd` followed by a `;` and no target",
+      command: () => "cd;npm test",
+    },
+    {
+      name: "a `cd -` when a directory named `-` really does sit in the command's own directory",
+      command: () => "cd - && npm test",
+      from: "outside",
+    },
+    {
+      name: "a cd to ~/sub when a directory `~/sub` really does sit under the command's own directory",
+      command: () => "cd ~/sub && npm test",
+      from: "outside",
+    },
+    {
+      name: "a quoted cd target spelling a command substitution in backticks when a directory of exactly that name exists",
+      command: () => "cd '`sub`' && npm test",
+      from: "outside",
+    },
+    {
+      name: "a cd to ~, which this rule does not expand",
+      command: () => "cd ~ && npm test",
+    },
+    {
+      name: "a cd to ~/sub, which this rule does not expand",
+      command: () => "cd ~/sub && npm test",
+    },
+    {
+      name: "a cd whose target spells a parameter expansion",
+      command: () => 'cd "$REPO/copy" && npm test',
+    },
+    {
+      // Both of these start OUTSIDE the root, and a directory of exactly
+      // that literal name exists in the command's own directory: a rule
+      // that read `~` or `$HOME` as an ordinary relative target would
+      // find it and report an escape. It does not, so `cd ~` stays the
+      // shell's business.
+      name: "a cd to ~ when a directory named `~` really does sit in the command's own directory",
+      command: () => "cd ~ && npm test",
+      from: "outside",
+    },
+    {
+      name: "a cd to $HOME when a directory named `$HOME` really does sit in the command's own directory",
+      command: () => "cd $HOME && npm test",
+      from: "outside",
+    },
+    {
+      // The command's own directory is outside the root here, so a rule
+      // that read an absent target as "the invocation cwd" would report
+      // this as an escape. There is no target to judge, which is the
+      // answer whatever the invocation cwd happens to be.
+      name: "a bare cd starting in a directory that is itself outside the root",
+      command: () => "cd && npm test",
+      from: "outside",
+    },
+    {
+      name: "a cd whose target spells a command substitution",
+      command: () => "cd $(pwd)/copy && npm test",
+    },
+    {
+      // A directory literally named `re"p"o` exists, so a reader that
+      // took the spliced word as that literal name would report an escape.
+      name: "a cd whose target splices a quote into a bare word, when a directory with those literal quotes in its name exists",
+      command: (t) => `cd ${t.base}/re"p"o && npm test`,
+    },
+    {
+      name: "a cd whose target glues text onto a closing quote",
+      command: (t) => `cd '${t.base}/copy'rc && npm test`,
+    },
+    {
+      name: "a cd whose target never closes its quote",
+      command: (t) => `cd '${t.outside} && npm test`,
+    },
+    {
+      name: "a cd to the empty string, which is no directory at all",
+      command: () => 'cd "" && npm test',
+    },
+  ];
+
+  it.each(rows)("$name", (row) => {
+    const t = makeTree();
+    const cwd =
+      row.from === "pkg"
+        ? t.cwd
+        : row.from === "outside"
+          ? t.outsideCwd
+          : t.root;
+    const escape = testCommandCwdEscape(
+      row.command(t),
+      cwd,
+      resolveDeepestExisting(t.root),
+    );
+    if (row.target === undefined) {
+      expect(escape).toBeUndefined();
+      return;
+    }
+    expect(escape?.target).toBe(resolveDeepestExisting(row.target(t)));
+    if (row.asSpelled !== undefined) {
+      expect(escape?.asSpelled).toBe(row.asSpelled(t));
+    }
+  });
+
+  // Measured, not assumed: whether this temp volume treats a differently
+  // cased spelling of a directory as the same directory.
+  const caseInsensitive = (() => {
+    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ap-case-probe-"));
+    tmpDirs.push(probeDir);
+    const lower = path.join(probeDir, "case-probe-dir");
+    fs.mkdirSync(lower);
+    return fs.existsSync(path.join(probeDir, "CASE-PROBE-DIR"));
+  })();
+  // Skipped on a case-sensitive volume (Linux CI): there `REPO` names
+  // nothing, so the case-insensitive placement has nothing to place.
+  (caseInsensitive ? it : it.skip)(
+    "the same repository spelled in another case is inside, and an escape is reported in the stored case (case-insensitive volume only)",
+    () => {
+      const t = makeTree();
+      const realRoot = resolveDeepestExisting(t.root);
+      const sameRepo = path.join(t.base, "REPO", "pkg");
+      expect(
+        testCommandCwdEscape(`cd ${sameRepo} && npm test`, t.root, realRoot),
+      ).toBeUndefined();
+      const other = testCommandCwdEscape(
+        `cd ${path.join(t.base, "COPY")} && npm test`,
+        t.root,
+        realRoot,
+      );
+      expect(other?.target).toBe(resolveDeepestExisting(t.outside));
+      // The containment root itself arrives in another case (a caller
+      // that typed `--cwd <parent>/REPO`): a cd into the stored spelling
+      // of the same repository is still inside.
+      const miscasedRoot = resolveDeepestExisting(path.join(t.base, "REPO"));
+      expect(
+        testCommandCwdEscape(`cd ${t.cwd} && npm test`, t.root, miscasedRoot),
+      ).toBeUndefined();
+    },
+  );
 });
