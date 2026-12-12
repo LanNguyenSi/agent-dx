@@ -1,0 +1,255 @@
+name: audit-diff
+
+# Reusable gate that fails a pull request when it ADDS an npm advisory the
+# base branch does not have, at any severity. A dependency-update tool that
+# regenerates lockfiles under a release-age cooldown can re-resolve a
+# transitive package to an older, vulnerable version; a severity threshold
+# misses that for low advisories, and cannot be lowered while residual
+# advisories remain. This gate compares only the advisory sets of the two
+# trees: a residual advisory present on both sides never fails it.
+#
+# For every directory in `directories` it runs `npm audit --package-lock-only
+# --json` on the head tree (the pull request's checkout) and on the base tree
+# (the first parent of the checked-out pull_request merge commit, read with
+# `git show` into a separate temp directory, never checked out over the head
+# tree; a differing `github.event.pull_request.base.sha` only warns), and hands both
+# reports to `.github/scripts/audit-diff.mjs`. Advisories are identified by
+# (package name, GHSA id). The script's exit code is the job's: 0 no new
+# advisory, 1 new advisory, 2 outage of the audit endpoint (retry later), 3
+# unclassified (read the log). On any event other than `pull_request` the job
+# prints a notice (a warning for pull_request_target and merge_group) and
+# succeeds. `.npmrc` is not copied to the audited trees,
+# so both sides use the default registry.
+#
+# Form: a reusable workflow, same as workflow-guard. A called workflow does
+# not fetch its own repository, so it checks out agent-dx itself, at exactly
+# the commit it was called at (`job.workflow_repository` at
+# `job.workflow_sha`), sparse to the script. The caller pins the commit once,
+# in `uses:`. The optional `ref` input is a consistency assertion: when given,
+# the job compares it with `job.workflow_sha`, so a drifted pin is a hard
+# failure. When `ref` is omitted, the job refuses a `uses:` that is not
+# pinned to a full 40-hex SHA (it asserts `job.workflow_ref` is
+# `<job.workflow_repository>/.github/workflows/<file>@<job.workflow_sha>`),
+# so a branch-pinned `uses:` cannot silently run the branch head.
+#
+# Contexts used, all documented in GitHub's "Contexts" reference
+# (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts):
+# `inputs` (workflow_call inputs), `github.event_name`,
+# `github.event.pull_request.base.sha`, `job.workflow_repository`,
+# `job.workflow_ref` and `job.workflow_sha` (not available on GitHub
+# Enterprise Server). Reusable workflow semantics:
+# https://docs.github.com/en/actions/sharing-automations/reusing-workflows
+#
+# Caller usage (pin a 40-hex commit in `uses:`, never a branch; take the SHA
+# from a merge commit on agent-dx's default branch, not an open PR or a fork;
+# the caller's own `on:` must include `pull_request`):
+#
+#   on:
+#     pull_request:
+#
+#   jobs:
+#     audit-diff:
+#       permissions:
+#         contents: read
+#       uses: LanNguyenSi/agent-dx/.github/workflows/audit-diff.yml@<40-hex-sha>
+#       with:
+#         directories: |      # optional, lockfile directories, default "."
+#           .
+#           apps/web
+#
+# Every `${{ }}` that reaches a shell goes through `env:`. The caller's
+# repository content is data: only package.json and package-lock.json are
+# copied out of it, and the caller's checkout is kept apart from the tool
+# checkout so the audit never runs agent-dx's own files as the caller's.
+# Everything the script prints from npm's reports or stderr is sanitised, so
+# registry-influenced text cannot forge a workflow command.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Optional consistency assertion. When set, a full 40-character lowercase hex commit SHA of agent-dx that must equal the SHA in the caller's `uses:` pin. When omitted, the `uses:` pin itself must be a full 40-hex SHA.
+        type: string
+        required: false
+        default: ""
+      directories:
+        description: Newline-separated directories holding a package-lock.json, relative to the caller repository root. A directory whose lockfile is new in the pull request is compared against an empty base.
+        type: string
+        required: false
+        default: "."
+      node-version:
+        description: Node version for actions/setup-node. npm's own version comes with it.
+        type: string
+        required: false
+        default: "24"
+
+permissions:
+  contents: read
+
+jobs:
+  audit-diff:
+    name: audit-diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Runs before any checkout or install, so a bad ref never reaches
+      # `actions/checkout`. The tool checkout below uses only
+      # job.workflow_repository and job.workflow_sha, both validated here.
+      - name: Validate ref and node-version inputs
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_NODE_VERSION: ${{ inputs.node-version }}
+          PINNED_SHA: ${{ job.workflow_sha }}
+          PINNED_REPO: ${{ job.workflow_repository }}
+          PINNED_REF: ${{ job.workflow_ref }}
+        run: |
+          echo "audit-diff: workflow_ref=$PINNED_REF workflow_repository=$PINNED_REPO workflow_sha=$PINNED_SHA"
+          if [ -z "$PINNED_SHA" ]; then
+            echo "::error::audit-diff: the SHA of this workflow file (job.workflow_sha) is empty, so the pin cannot be verified."
+            exit 1
+          fi
+          if ! [[ "$PINNED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::audit-diff: job.workflow_sha is not a 40-character lowercase hex commit SHA."
+            exit 1
+          fi
+          if ! [[ "$PINNED_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::audit-diff: job.workflow_repository is empty or not an owner/name pair."
+            exit 1
+          fi
+          if [ -n "$INPUT_REF" ]; then
+            if ! [[ "$INPUT_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::audit-diff: input 'ref' must be a full 40-character lowercase hex commit SHA of agent-dx (a branch or tag name is refused)."
+              exit 1
+            fi
+            if [ "$INPUT_REF" != "$PINNED_SHA" ]; then
+              echo "::error::audit-diff: input 'ref' does not equal the commit this workflow was called at. Pin the same 40-hex SHA in 'uses:' and in 'with: ref:', or omit 'ref'."
+              exit 1
+            fi
+          else
+            # job.workflow_ref must be exactly <repo>/.github/workflows/<file>@<sha>:
+            # same repository as the checkout, one '@', and the part after it
+            # equal to job.workflow_sha (a branch or tag pin never matches).
+            pinned_prefix="$PINNED_REPO/.github/workflows/"
+            pinned_rest="${PINNED_REF#"$pinned_prefix"}"
+            if [ "$pinned_rest" = "$PINNED_REF" ] \
+              || ! [[ "$pinned_rest" =~ ^[A-Za-z0-9._-]+@([0-9a-f]{40})$ ]] \
+              || [ "${BASH_REMATCH[1]}" != "$PINNED_SHA" ]; then
+              echo "::error::audit-diff: this workflow was not called with a full 40-hex commit SHA in 'uses:' that matches the checked-out commit (a branch or tag pin is refused). Pin 'uses:' to a SHA."
+              exit 1
+            fi
+          fi
+          if ! [[ "$INPUT_NODE_VERSION" =~ ^[A-Za-z0-9._*-]+$ ]]; then
+            echo "::error::audit-diff: input 'node-version' must be a plain version string such as 24 or 24.24.0."
+            exit 1
+          fi
+
+      - name: Skip outside pull requests
+        if: github.event_name != 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # A caller that wires this gate to an event it does not support
+          # (pull_request_target, merge_group) has no gate at all: say so as
+          # a warning, not as a notice.
+          level=notice
+          case "$EVENT_NAME" in
+            pull_request_target | merge_group) level=warning ;;
+          esac
+          echo "::$level::audit-diff compares a pull request with its base branch and only runs on the pull_request event; this run is '$EVENT_NAME', so no comparison happened and this job is NOT a gate for it."
+
+      # Depth 2 fetches the two parents of the pull_request merge commit that
+      # this checkout lands on; the next step relies on exactly that.
+      - name: Check out the caller repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: caller
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check out audit-diff at the pinned commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Set up Node
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      # The base is the first parent of the checked-out merge commit, not the
+      # event's base.sha: the first parent is the tree the pull request is
+      # merged into and is always present in a depth-2 checkout. Guaranteed
+      # after this step: HEAD has exactly two parents (else the job fails with
+      # exit 3) and `steps.base.outputs.sha` is the 40-hex first parent. A
+      # differing event base.sha only produces a warning.
+      - name: Resolve the base commit
+        id: base
+        if: github.event_name == 'pull_request'
+        working-directory: caller
+        env:
+          AUDIT_DIFF_SCRIPT: ${{ github.workspace }}/tools/.github/scripts/audit-diff.mjs
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node "$AUDIT_DIFF_SCRIPT" resolve-base --caller . --event-base-sha "$EVENT_BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Compare npm advisories of the base and head trees
+        if: github.event_name == 'pull_request'
+        # Per-step bound so a hanging audit endpoint cannot eat the whole job
+        # budget; each `npm audit` inside the script has its own 60 second
+        # timeout, so a hang surfaces as an outage (exit 2).
+        timeout-minutes: 12
+        working-directory: caller
+        env:
+          AUDIT_DIFF_SCRIPT: ${{ github.workspace }}/tools/.github/scripts/audit-diff.mjs
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          DIRECTORIES: ${{ inputs.directories }}
+        run: |
+          set -o pipefail
+          LOG="$(mktemp)"
+          trap 'rm -f "$LOG"' EXIT
+          # The script's exit code (0 no new advisory, 1 new advisory, 2
+          # outage, 3 unclassified) is the step's exit code, with two
+          # guards. A node failure that is not the script's own verdict (a
+          # missing script path, a crash before the script's handler, a kill
+          # signal) also exits 1 or higher, and 1 would read as NEW ADVISORY:
+          # so exit 1 only counts together with the NEW ADVISORY verdict line,
+          # and exit 0 only together with a NO NEW ADVISORY line. Anything else
+          # is UNCLASSIFIED (3). The status is captured inside a `set +e`
+          # guard so the pipe to tee cannot end the step early under -e.
+          set +e
+          node "$AUDIT_DIFF_SCRIPT" run --caller . --base-sha "$BASE_SHA" --directories "$DIRECTORIES" | tee "$LOG"
+          STATUS="${PIPESTATUS[0]}"
+          set -e
+          case "$STATUS" in
+            0)
+              if ! grep -q '^audit-diff: .*: NO NEW ADVISORY: ' "$LOG"; then
+                echo "::error::audit-diff: the script exited 0 without printing a 'NO NEW ADVISORY' verdict line; treating as UNCLASSIFIED"
+                exit 3
+              fi
+              ;;
+            1)
+              if ! grep -q '^::error::audit-diff: .*: NEW ADVISORY: ' "$LOG"; then
+                echo "::error::audit-diff: the script exited 1 without printing a 'NEW ADVISORY' verdict line (script missing or crashed); treating as UNCLASSIFIED"
+                exit 3
+              fi
+              exit 1
+              ;;
+            2 | 3)
+              exit "$STATUS"
+              ;;
+            *)
+              echo "::error::audit-diff: the script exited with status $STATUS, which is not one of its outcomes; treating as UNCLASSIFIED"
+              exit 3
+              ;;
+          esac

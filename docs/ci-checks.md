@@ -24,6 +24,9 @@ against one pack and config:
 - `OKF bundle prose guard` checks
   `packages/orchestrator-workflow/docs/okf` with the `prose-slop` pack: it
   blocks em dashes and hedging openers in that knowledge bundle.
+- `audit-diff script` runs the `node --test` suite of
+  `.github/scripts/audit-diff.mjs`, the comparison script behind the
+  reusable `audit-diff` workflow (see below).
 
 The root [`slop.config.yml`](../slop.config.yml) holds the placement and
 review configuration, including which paths (the maintained OKF evidence
@@ -44,3 +47,14 @@ pinned to a full commit SHA in `uses:`, or run any pack inside its own job
 with the composite action `packages/slop-detector/action`. See
 [Use from another repo](../packages/slop-detector/docs/workflow-slop.md#use-from-another-repo)
 and the [slop-detector README](../packages/slop-detector/README.md).
+
+The reusable workflow `.github/workflows/audit-diff.yml` is a pull-request
+gate for lockfile changes: it fails when the head tree carries an npm
+advisory (package plus GHSA id) that the base commit does not have, at any
+severity, so a dependency-update tool that re-resolves a patched transitive
+package to an older vulnerable version is caught even where a severity
+threshold would pass. Advisories present on both sides never fail it. It is
+called the same way as `workflow-guard` (full commit SHA in `uses:`), takes
+the lockfile directories as the `directories` input, and its header comment
+shows the caller usage and the four exit outcomes (no new advisory, new
+advisory, outage, unclassified).
