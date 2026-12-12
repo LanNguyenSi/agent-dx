@@ -18,9 +18,12 @@ import {
   escapingRootMentions,
   isPathContained,
   ISOLATION_ESCAPE_CHANNEL_LABEL,
-  ISOLATION_ESCAPE_FIX_HINT,
   ISOLATION_ESCAPE_ENV_FIX_HINT,
+  ISOLATION_ESCAPE_FIX_HINT,
   resolveDeepestExisting,
+  TEST_CWD_FIX_HINT,
+  testCommandCwdEscape,
+  type TestCwdEscape,
 } from "./containment.js";
 import type { WorktreeSyncSuccess } from "./isolation.js";
 import { linkRelPath, type LinkCandidate } from "./link-policy.js";
@@ -672,6 +675,76 @@ export async function openRunSetup(
           `which "-i worktree" never mutates, so the run would exercise ` +
           `the real tree instead of the isolated copy, matched as: ` +
           `${named.join(", ")}. ${hints.join(" ")}`,
+      );
+    }
+  }
+
+  // A test command that BEGINS by `cd`-ing out of the tree this run
+  // mutates, refused beside the escape scan above rather than in place
+  // of it. Each `-t` invocation starts from this run's own cwd, but a
+  // leading `cd <dir>` moves it somewhere else for the rest of that
+  // invocation, and if that somewhere is another copy of the project the
+  // suite runs against an unmutated tree while the mutant sits untouched
+  // in the one this run opened -- every mutant then reads as `survived`,
+  // whatever it does. Same wrong verdict as the escape scan, and the
+  // same shape of answer (refuse, do not warn, so no verdict is ever
+  // issued without this message), but the scan cannot see it: that rule
+  // refuses a command spelling the ROOT out under `-i worktree`, while
+  // this one refuses a command leaving the tree, under either mode
+  // (`-i inplace` has no copy to escape back into, but it has plenty of
+  // copies to escape INTO, which is the scenario here). The invocation
+  // `cwd` is what a relative `cd` is resolved against, and an explicit
+  // cwd field (`--cwd`) moves the run and the tree it mutates together
+  // -- the containment root is found by walking up from it, so the cwd
+  // itself cannot name an unmutated tree. What leaves the tree is a
+  // `cd` inside the command, and that is what this refuses.
+  //
+  // The test command only, not `--pre`, and only its leading `cd`:
+  // `--pre` runs in an invocation of its own, so its own `cd` cannot
+  // move the test command's cwd (what the escape scan above refuses a
+  // `--pre` for is that command exercising the real tree, not a cwd it
+  // hands on), and nothing here parses a shell command
+  // (`containment.ts`'s `leadingCdTarget` reads the one word, and
+  // `testCommandCwdEscape` states what it leaves as a residual). Skipped
+  // under `--allow-outside`, where the target -- and with it the tree
+  // the tests are meant to run in -- was allowed outside this root by
+  // the caller's own choice.
+  if (!allowOutside) {
+    const cwdEscapes: {
+      channel: string;
+      escape: TestCwdEscape;
+    }[] = [];
+    const commands: { command: string; label: string }[] = [
+      {
+        command: input.testCommand,
+        label:
+          input.testCommandLabel ?? ISOLATION_ESCAPE_CHANNEL_LABEL.testCommand,
+      },
+      ...(input.extraTestCommands ?? []),
+    ];
+    for (const entry of commands) {
+      const escape = testCommandCwdEscape(entry.command, cwd, realRoot);
+      if (escape !== undefined) {
+        cwdEscapes.push({ channel: entry.label, escape });
+      }
+    }
+    if (cwdEscapes.length > 0) {
+      const named = cwdEscapes.map(
+        (e) =>
+          `${e.channel} begins with \`cd ${e.escape.asSpelled}\` (which ` +
+          `resolves to ${e.escape.target}, outside this run's containment ` +
+          `root ${realRoot})`,
+      );
+      const what =
+        effectiveIsolation === "worktree"
+          ? "the isolated copy this run mutates"
+          : "the working tree this run mutates";
+      return refuse(
+        "usage_error",
+        "test_command_escapes_isolation",
+        `${named.join(" and ")}, so the run would test a copy the mutant ` +
+          `never reaches instead of ${what} and report every mutant as ` +
+          `"survived". ${TEST_CWD_FIX_HINT}`,
       );
     }
   }

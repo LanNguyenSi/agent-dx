@@ -93,7 +93,8 @@ paths cannot be listed (`inconclusive`). `openRunSetup`
 (`src/probe/setup.ts`) then refuses two `-i worktree` shapes, both a
 `usage_error`: `--allow-outside` (`worktree_allow_outside_unsupported`)
 and a test command, `--pre` or `--env` value that names the real
-repository root (`test_command_escapes_isolation`). It then checks
+repository root, or, under either mode, a test command that begins by `cd`-ing
+out of the tree it mutates (`test_command_escapes_isolation`). It then checks
 containment (`file_outside_root`), takes the lock
 (`probe_in_progress`, `lock_unavailable`), recovers or refuses a stale
 in-flight marker (`stale_probe_marker`), prepares the worktree copy under
@@ -104,7 +105,7 @@ the mutant in a dry run (`mutant_not_applicable`).
 flowchart TD
   A["Option shape, defaults file,<br/>link sources, -p listing"] -->|refused| U["usage_error, or inconclusive<br/>for a link or -p listing"]
   A --> S["openRunSetup (setup.ts)"]
-  S --> I{"-i worktree with<br/>--allow-outside, or a<br/>command naming the root?"}
+  S --> I{"-i worktree with<br/>--allow-outside, a command<br/>naming the root, or a<br/>leading cd out of the tree?"}
   I -->|yes| R0["worktree_allow_outside_unsupported or<br/>test_command_escapes_isolation"]
   I -->|"no, or -i inplace"| C{"Every target inside<br/>the containment root?"}
   C -->|no| R1["file_outside_root"]
@@ -524,8 +525,9 @@ inside the path (`<root>//pkg`, `<root>/./pkg`, a backslash-escaped
 separator `<parent>\/<base>/pkg`, which the shell reads as a plain
 `/`, and a line continuation `<parent>\`+newline+`/<base>/pkg`, which
 the shell deletes) is tolerated because it names the same directory. A
-path outside the root never spells the root, so nothing outside the
-root is ever flagged. It is not a proof that a command stays inside
+path outside the root never spells the root, so this scan never flags
+a path outside the root (a leading `cd` out of the tree is the separate
+rule described after the residual list below). It is not a proof that a command stays inside
 the copy: a command that reaches the root WITHOUT spelling it
 literally is a residual, and the residuals known today are listed at
 the end of this section. The root is matched under two spellings (its
@@ -760,6 +762,36 @@ quote inside the path) falls outside what the two spellings cover. Each
 of these reaches the real tree with `-i worktree` and is NOT refused, so
 a run whose command is built that way still needs `-i inplace` (or a
 relative command) to be trustworthy.
+
+A second, separate rule shares the reason `test_command_escapes_isolation`
+and runs under BOTH isolation modes: a test command that BEGINS by `cd`-ing
+into a directory outside the tree the run mutates. Such a run tests a copy
+the mutant never reaches while the mutant sits in the tree the run opened,
+so every mutant would read `survived`. The rule looks at the first word of
+the command only, no other shell parsing: when it is `cd` and the one word
+after it (read as a plain path, its own quotes and backslash escapes
+removed the way the shell removes them) names an EXISTING DIRECTORY that,
+placed physically (symlinks resolved, a `..` applied where the components
+before it point, the filesystem's own case on a case-insensitive volume),
+lies outside the containment root, the run is refused before the lock or
+any baseline (`usage_error`, exit `2`), naming the channel, the target as
+spelled and where it resolves. It judges the `-t` command, a plan's
+top-level `test`, and each `plan.mutants[n].test`. A `cd` into a
+subdirectory of the root (or the root itself) is unaffected. Carve-outs:
+`--pre` is never read by this rule (it runs in its own invocation, so its
+`cd` cannot move the test command's cwd), and `--allow-outside` skips it
+like the other containment checks, with the run then reporting `survived`
+against the unmutated copy. The fix is to keep the `cd` inside the tree, or
+to pass the directory as `--cwd`, which moves the root and the mutation
+together.
+
+Residuals, in the same open-list spirit as above: a bare `cd`, `cd -`, a
+`~` target (never expanded), a `$` or backtick expansion, a word with a
+quote spliced into it, an unterminated quote, a `cd` that is not the
+command's first word, a target that is not an existing directory (its
+`cd` fails and the baseline goes red instead), the option forms `cd -P
+<dir>`, `cd -L <dir>` and `cd -- <dir>`, and a subshell `(cd <dir> &&
+...)` are not read and are not refused.
 
 `-i worktree` needs git 2.35 or newer: the sync relies on `git apply
 --allow-empty`, which an older git rejects, so the run ends in
@@ -3021,7 +3053,7 @@ above.
 | `reason` | `mutant` | `mutation_probe` | When it fires |
 | --- | --- | --- | --- |
 | `worktree_allow_outside_unsupported` | absent | absent | `--allow-outside` combined with `--isolation worktree`; refused before containment is even checked |
-| `test_command_escapes_isolation` | absent | absent | `-i worktree`'s test command, `--pre`, or an `--env` value spells the real repository root out literally, in a form the scan models (any quoting, escaping, `=`-form, wrapper, separator noise such as `//`, `/./` or an escaped `\/`, an ANSI-C `$'...'` escape decoding to a separator, and any casing on a case-insensitive filesystem), which the isolated copy never receives -- unless the mention resolves under a `--log-dir` strictly inside the repository, which the isolated copy does |
+| `test_command_escapes_isolation` | absent | absent | `-i worktree`'s test command, `--pre`, or an `--env` value spells the real repository root out literally, in a form the scan models (any quoting, escaping, `=`-form, wrapper, separator noise such as `//`, `/./` or an escaped `\/`, an ANSI-C `$'...'` escape decoding to a separator, and any casing on a case-insensitive filesystem), which the isolated copy never receives -- unless the mention resolves under a `--log-dir` strictly inside the repository, which the isolated copy does; or, under either isolation mode, the test command (`-t`, a plan's `test`, or `plan.mutants[n].test`) begins with a `cd` into an existing directory outside the containment root |
 | `file_outside_root` | absent | absent | `--file` (or a `--link`) resolves outside the containment root |
 | `probe_in_progress` | absent | absent | the repository- or file-scoped lock is already held by another run |
 | `lock_unavailable` | absent | absent | the lock directory itself could not be acquired (an unwritable lock dir, an ancestor owned by another user) |

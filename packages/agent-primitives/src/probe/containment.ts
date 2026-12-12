@@ -1596,3 +1596,225 @@ export const ISOLATION_ESCAPE_ENV_FIX_HINT =
   "copy), or pass --isolation inplace. A cache or output directory " +
   "under the root (--env CACHE_DIR=<root>/.cache) is refused by the " +
   "same rule and takes the same two fixes.";
+
+/** The remedy text of the leading-`cd` refusal for the two isolation
+ * modes: what a caller does about a test command that starts by leaving
+ * the tree the run mutates. Exported only because `setup.ts` builds the
+ * refusal message from it; the CLI-level tests pin the message. */
+export const TEST_CWD_FIX_HINT =
+  "Keep the test command (and any `cd` it begins with) inside the tree " +
+  "this run mutates: a `cd` into a subdirectory of it is unaffected. A " +
+  "run that has to start elsewhere passes that directory as the " +
+  "invocation cwd (--cwd), so the run and the mutation move together.";
+
+/** What `testCommandCwdEscape` reports for one escaped command: the `cd`
+ * target as one word with the command's own quotes and backslash escapes
+ * removed (the directory the shell would change to, spelled as the
+ * command spelled it), and where that directory physically lands. */
+export interface TestCwdEscape {
+  asSpelled: string;
+  target: string;
+}
+
+/** `p` in the case the filesystem stores it (`realpath(3)`), or `p`
+ * itself when it cannot be placed. */
+function canonicalCase(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+/** Characters that end an unquoted shell word. Provenance: the POSIX
+ * shell's operator set (`|`, `&`, `;`, `<`, `>`, `(`, `)`) plus
+ * whitespace; a backtick is included so an unbalanced command
+ * substitution cannot contribute the token, and `$` is deliberately
+ * NOT one (it starts an expansion INSIDE a word, which the target
+ * reader below refuses on instead of splitting the word). */
+const WORD_ENDERS = " \t\n\r|&;<>(`";
+
+/** The only characters a backslash escapes INSIDE double quotes (POSIX):
+ * `$`, backtick, `"` and `\`. In front of anything else the backslash
+ * stays literal there. (A backslash+newline pair is deleted, handled
+ * apart.) */
+const DOUBLE_QUOTE_ESCAPABLE = '\\"`$';
+
+/**
+ * The `cd` target a test command begins with, as a plain string: `""`
+ * for a command that does not begin with a `cd` into a target this
+ * reader models, the target otherwise (quotes and backslash escapes
+ * removed the way the shell removes them). No general shell parsing, by
+ * decision: only the FIRST command of the string is looked at, so a `cd`
+ * anywhere else (`npm ci && cd ../other && npm test`) is not seen, and
+ * `--pre` is never handed to this reader at all (it runs in its own
+ * invocation, so its own `cd` cannot move the test command's cwd).
+ *
+ * A target is read as one word, in exactly the two shapes a path is
+ * written in: one unquoted run (backslashes removed before the
+ * characters they escape, a `\`+newline pair deleted as the shell
+ * deletes it) or one quoted run. `""` is what every other shape gives:
+ * a word that splices a quote into a bare run (`/x/re"p"o`) or glues a
+ * quoted run to further text, an unterminated quote, a bare `cd` (no
+ * target: the shell's own `$PWD`, which nothing here can know), or `cd -`
+ * (the shell's previous directory, same reason). Also undetected, by the same
+ * "plain path only" decision: `cd -P <dir>`, `cd -L <dir>` and
+ * `cd -- <dir>` (an option word is read as the target, which names no
+ * directory), and a subshell `(cd <dir> && ...)` (the command does not
+ * begin with `cd`). The caller adds the
+ * `~`, `$` and backtick refusals. Each is a residual of this reader, and
+ * the refusals it does make are made on targets a human typed as a plain
+ * path -- which is the shape the wrong verdict is caused by.
+ */
+function leadingCdTarget(command: string): string {
+  const start = command.search(/\S/);
+  if (start === -1 || !command.startsWith("cd", start)) return "";
+  const afterCd = command[start + 2];
+  if (afterCd !== undefined && !WORD_ENDERS.includes(afterCd)) return "";
+  const rest = command.slice(start + 2);
+  const offset = rest.search(/\S/);
+  if (offset === -1) return "";
+  const at = start + 2 + offset;
+  const opener = command[at];
+  if (opener === "'" || opener === '"') return quotedWord(command, at, opener);
+  return unquotedWord(command, at);
+}
+
+/** The word quoted by the `opener` at `index`: its contents, with a
+ * backslash inside double quotes handled the way the shell handles it
+ * there (removed before `$`, backtick, `"`, `\` and a newline, which it
+ * escapes, and kept before anything else; a single quote suspends
+ * backslash processing entirely). `""` when the quote never closes or
+ * when non-whitespace text is glued onto the closing quote or onto a
+ * further backslash escape: a word built from more than one quoted or
+ * escaped run is not modelled. */
+function quotedWord(command: string, index: number, opener: string): string {
+  let body = "";
+  let i = index + 1;
+  while (i < command.length) {
+    const ch = command[i];
+    if (opener === '"' && ch === "\\") {
+      const next = command[i + 1];
+      if (next === undefined) return "";
+      if (next !== "\n") {
+        body += DOUBLE_QUOTE_ESCAPABLE.includes(next) ? next : `\\${next}`;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === opener) {
+      const after = command[i + 1];
+      return after === undefined || WORD_ENDERS.includes(after) ? body : "";
+    }
+    body += ch;
+    i++;
+  }
+  return "";
+}
+
+/** The unquoted word starting at `index`, with every backslash removed
+ * and the character after it kept literally (the POSIX rule outside
+ * quotes: the backslash is dropped before ANY character, a
+ * backslash+newline pair is deleted outright). `""` when a quote opens
+ * inside the word (a spliced word, which the shell joins and this reader
+ * does not), or `cd -`, which names the shell's previous directory. */
+function unquotedWord(command: string, index: number): string {
+  let word = "";
+  let i = index;
+  while (i < command.length) {
+    const ch = command[i];
+    if (ch === "\\") {
+      const next = command[i + 1];
+      if (next === undefined) break;
+      if (next !== "\n") word += next;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') return "";
+    if (WORD_ENDERS.includes(ch)) break;
+    word += ch;
+    i++;
+  }
+  return word === "-" ? "" : word;
+}
+
+/**
+ * Whether a test command would run OUTSIDE the tree the run mutates,
+ * because it begins by `cd`-ing there (see `leadingCdTarget` for what
+ * "begins with a `cd`" covers and what it leaves as a residual).
+ * `undefined` when there is nothing to report: the command has no
+ * leading `cd` the reader models, its target spells an expansion, the
+ * target lands inside `realRoot` (the positive control: `cd` into a
+ * subdirectory of the same repository, the invocation cwd itself and
+ * `cd` to the root are all inside it), or the target is no directory
+ * the tests could run in.
+ *
+ * That last case is a real branch, not an oversight. A target that is
+ * not an existing directory cannot exercise a tree at all: the shell's
+ * own `cd` fails, `&&` short-circuits, and the run ends in a red
+ * baseline instead of a verdict. So a typoed or miscased path stays out
+ * of this refusal (a miscased spelling of the root on a case-sensitive
+ * volume names nothing, and the exact-spelling scan above deliberately
+ * does not match one either), and only a directory that genuinely
+ * exists outside the root -- the one shape that turns the mutation into
+ * a no-op while a verdict is still issued -- is refused.
+ *
+ * The placement is physical (`resolveDeepestExisting`, the one resolver
+ * every containment decision here goes through, so both sides of the
+ * comparison are placed the same way), and the relative spelling is
+ * spliced onto `cwd` as a plain string rather than put through
+ * `path.resolve`, so a `..` is applied to where the components before it
+ * physically point: `cd ..` from a subdirectory still inside the
+ * repository stays in, `cd ../<sibling>` climbs out, and `cd` through a
+ * symlinked subdirectory that points out of the repository is out. A
+ * target that cannot be placed at all is `undefined`, not a refusal:
+ * with no placement there is no containment answer, and the run's own
+ * `cd` reaches the same dead end the resolver found.
+ *
+ * There is no scratch-root exemption here, unlike the `escapingRootMentions`
+ * scan: under `-i worktree` the copy lies under a per-run
+ * `wt-<uuid>` directory no caller can spell in a command written ahead
+ * of the run, while every relative `cd` of such a run is already judged
+ * against the source-tree directory the copy's own cwd is mapped from.
+ * A command that names the scratch tree by absolute path is therefore
+ * naming a directory the run never places its mutant in.
+ */
+export function testCommandCwdEscape(
+  command: string,
+  cwd: string,
+  realRoot: string,
+): TestCwdEscape | undefined {
+  const asSpelled = leadingCdTarget(command);
+  if (asSpelled === "") return undefined;
+  if (asSpelled === "~" || asSpelled.startsWith("~/")) return undefined;
+  if (asSpelled.includes("$") || asSpelled.includes("`")) return undefined;
+  // Spliced, never joined through `path.resolve`/`path.join`: those
+  // collapse every `..` lexically, which is the one thing the placement
+  // below must not do (`link/sub/..` with `link` a symlink out of the
+  // repository is OUT, not the repository's own `link` directory).
+  const spelled = path.isAbsolute(asSpelled)
+    ? asSpelled
+    : `${cwd}${path.sep}${asSpelled}`;
+  let target: string;
+  try {
+    target = resolveDeepestExisting(spelled);
+  } catch {
+    return undefined;
+  }
+  let isDirectory: boolean;
+  try {
+    isDirectory = fs.statSync(target).isDirectory();
+  } catch {
+    return undefined;
+  }
+  if (!isDirectory) return undefined;
+  // On a case-insensitive volume `cd <parent>/REPO/pkg` names the same
+  // directory as `<parent>/repo/pkg`, but the resolver keeps the spelling
+  // it was given. Both sides are placed in the filesystem's own case
+  // before the string comparison, so the same repository in another case
+  // is inside, not an escape.
+  target = canonicalCase(target);
+  return isPathContained(canonicalCase(realRoot), target)
+    ? undefined
+    : { asSpelled, target };
+}

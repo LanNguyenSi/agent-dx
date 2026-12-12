@@ -15,7 +15,10 @@ The commands, grouped by the job they do:
 
 - **Prove a change is tested.** `probe` breaks the code on purpose (a mutant),
   confirms the tests pass first, reruns them against the mutant, restores the
-  file either way, and says whether a test caught it.
+  file either way, and says whether a test caught it. A test command that
+  starts by `cd`-ing into another copy of the project is refused instead of
+  measured: it would test a tree the mutant never reaches and report every
+  mutant as `survived`.
 - **Run checks without the noise.** `verify` runs named checks (`build`,
   `typecheck`, `lint`, `test`, or a repository preset) and reports a bounded
   summary, optionally with one evidence record per check. `guard` runs a
