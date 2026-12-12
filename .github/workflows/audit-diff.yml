@@ -10,13 +10,15 @@ name: audit-diff
 #
 # For every directory in `directories` it runs `npm audit --package-lock-only
 # --json` on the head tree (the pull request's checkout) and on the base tree
-# (`github.event.pull_request.base.sha`, read with `git show` into a separate
-# temp directory, never checked out over the head tree), and hands both
+# (the first parent of the checked-out pull_request merge commit, read with
+# `git show` into a separate temp directory, never checked out over the head
+# tree; a differing `github.event.pull_request.base.sha` only warns), and hands both
 # reports to `.github/scripts/audit-diff.mjs`. Advisories are identified by
 # (package name, GHSA id). The script's exit code is the job's: 0 no new
 # advisory, 1 new advisory, 2 outage of the audit endpoint (retry later), 3
 # unclassified (read the log). On any event other than `pull_request` the job
-# prints a notice and succeeds. `.npmrc` is not copied to the audited trees,
+# prints a notice (a warning for pull_request_target and merge_group) and
+# succeeds. `.npmrc` is not copied to the audited trees,
 # so both sides use the default registry.
 #
 # Form: a reusable workflow, same as workflow-guard. A called workflow does
@@ -151,11 +153,17 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "::notice::audit-diff compares a pull request with its base branch and only runs on the pull_request event; this run is '$EVENT_NAME', nothing to compare."
+          # A caller that wires this gate to an event it does not support
+          # (pull_request_target, merge_group) has no gate at all: say so as
+          # a warning, not as a notice.
+          level=notice
+          case "$EVENT_NAME" in
+            pull_request_target | merge_group) level=warning ;;
+          esac
+          echo "::$level::audit-diff compares a pull request with its base branch and only runs on the pull_request event; this run is '$EVENT_NAME', so no comparison happened and this job is NOT a gate for it."
 
-      # Depth 2: on a pull_request event the checked-out commit is the merge
-      # of the base tip and the head, so its two parents include the base
-      # commit the script reads with `git show`.
+      # Depth 2 fetches the two parents of the pull_request merge commit that
+      # this checkout lands on; the next step relies on exactly that.
       - name: Check out the caller repository
         if: github.event_name == 'pull_request'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -180,6 +188,21 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
 
+      # The base is the first parent of the checked-out merge commit, not the
+      # event's base.sha: the first parent is the tree the pull request is
+      # merged into and is always present in a depth-2 checkout. Guaranteed
+      # after this step: HEAD has exactly two parents (else the job fails with
+      # exit 3) and `steps.base.outputs.sha` is the 40-hex first parent. A
+      # differing event base.sha only produces a warning.
+      - name: Resolve the base commit
+        id: base
+        if: github.event_name == 'pull_request'
+        working-directory: caller
+        env:
+          AUDIT_DIFF_SCRIPT: ${{ github.workspace }}/tools/.github/scripts/audit-diff.mjs
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node "$AUDIT_DIFF_SCRIPT" resolve-base --caller . --event-base-sha "$EVENT_BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Compare npm advisories of the base and head trees
         if: github.event_name == 'pull_request'
         # Per-step bound so a hanging audit endpoint cannot eat the whole job
@@ -189,27 +212,44 @@ jobs:
         working-directory: caller
         env:
           AUDIT_DIFF_SCRIPT: ${{ github.workspace }}/tools/.github/scripts/audit-diff.mjs
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           DIRECTORIES: ${{ inputs.directories }}
         run: |
           set -o pipefail
           LOG="$(mktemp)"
           trap 'rm -f "$LOG"' EXIT
           # The script's exit code (0 no new advisory, 1 new advisory, 2
-          # outage, 3 unclassified) is the step's exit code. Its output is
-          # kept so that exit 0 can be required to come with the verdict line:
-          # a path to a different existing file would exit 0 without
-          # comparing anything and must not pass. The status is captured
-          # inside a `set +e` guard so the pipe to tee cannot end the step
-          # early under -e.
+          # outage, 3 unclassified) is the step's exit code, with two
+          # guards. A node failure that is not the script's own verdict (a
+          # missing script path, a crash before the script's handler, a kill
+          # signal) also exits 1 or higher, and 1 would read as NEW ADVISORY:
+          # so exit 1 only counts together with the NEW ADVISORY verdict line,
+          # and exit 0 only together with a NO NEW ADVISORY line. Anything else
+          # is UNCLASSIFIED (3). The status is captured inside a `set +e`
+          # guard so the pipe to tee cannot end the step early under -e.
           set +e
           node "$AUDIT_DIFF_SCRIPT" run --caller . --base-sha "$BASE_SHA" --directories "$DIRECTORIES" | tee "$LOG"
           STATUS="${PIPESTATUS[0]}"
           set -e
-          if [ "$STATUS" -ne 0 ]; then
-            exit "$STATUS"
-          fi
-          if ! grep -q '^audit-diff: .*: NO NEW ADVISORY: ' "$LOG"; then
-            echo "::error::audit-diff: the script exited 0 without printing a 'NO NEW ADVISORY' verdict line; treating as UNCLASSIFIED"
-            exit 3
-          fi
+          case "$STATUS" in
+            0)
+              if ! grep -q '^audit-diff: .*: NO NEW ADVISORY: ' "$LOG"; then
+                echo "::error::audit-diff: the script exited 0 without printing a 'NO NEW ADVISORY' verdict line; treating as UNCLASSIFIED"
+                exit 3
+              fi
+              ;;
+            1)
+              if ! grep -q '^::error::audit-diff: .*: NEW ADVISORY: ' "$LOG"; then
+                echo "::error::audit-diff: the script exited 1 without printing a 'NEW ADVISORY' verdict line (script missing or crashed); treating as UNCLASSIFIED"
+                exit 3
+              fi
+              exit 1
+              ;;
+            2 | 3)
+              exit "$STATUS"
+              ;;
+            *)
+              echo "::error::audit-diff: the script exited with status $STATUS, which is not one of its outcomes; treating as UNCLASSIFIED"
+              exit 3
+              ;;
+          esac

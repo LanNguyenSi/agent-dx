@@ -16,7 +16,14 @@
 // Identity: an advisory is the pair (package name, GHSA id). Ids come from the
 // advisory objects in `vulnerabilities.<pkg>.via[]` (the GHSA id is the last
 // segment of their `url`). String entries in `via` are chain references to
-// another vulnerable package, not advisories, and are ignored here.
+// another vulnerable package, not advisories, and are ignored here. Because
+// the identity is the pair, an additional vulnerable copy of a package whose
+// advisory is already present on the base side is not reported; only a new
+// pair is.
+//
+// The advisory sets come from npm's public audit endpoint: package names and
+// versions of the audited lockfiles, private packages included, are sent to
+// it, because `.npmrc` is not copied to the audited trees.
 //
 // Exit codes, four distinct outcomes, never conflated:
 //   0  NO NEW ADVISORY  every head advisory is also on the base side.
@@ -30,7 +37,10 @@
 //                       metadata disagrees with its vulnerabilities map, an
 //                       advisory without a GHSA id, an npm failure without an
 //                       outage marker, a missing head lockfile, an unusable
-//                       base commit, bad arguments.
+//                       base commit, an npm-shrinkwrap.json in the directory, a
+//                       head report that covers far fewer dependencies than the
+//                       base report (an empty or unreadable lockfile), an
+//                       internal error, bad arguments.
 // A directory whose lockfile does not exist on the base commit (new in the
 // pull request) is compared against an empty base: every head advisory is new.
 // Over several directories the exit code is the first of 1, 3, 2, 0 that any
@@ -38,6 +48,10 @@
 // log still lists every directory.
 //
 // Modes:
+//   resolve-base --caller <dir> --event-base-sha <40-hex> [--github-output <file>]
+//     Verifies that the caller checkout HEAD is a two-parent merge commit and
+//     takes its first parent as the base commit (a differing event base sha is
+//     only warned about); appends `sha=<first parent>` to the output file.
 //   compare --label <name> [--head-missing | --head-status <n> --head-stdout
 //           <file> [--head-stderr <file>]] [--base-missing | --base-status <n>
 //           --base-stdout <file> [--base-stderr <file>]]
@@ -163,7 +177,7 @@ function extractAdvisories(data) {
 }
 
 // Turns one side's captured npm audit output into a verdict:
-//   { kind: 'ok', advisories } | { kind: 'absent' } | { kind: 'outage', why }
+//   { kind: 'ok', advisories, dependencyTotal } | { kind: 'absent' } | { kind: 'outage', why }
 //   | { kind: 'unclassified', why, stderr }
 // `side` is { missing } for a lockfile that does not exist, else
 // { status, stdout, stderr }.
@@ -199,7 +213,9 @@ export function readSide(side) {
     if (extracted.why !== undefined) {
       return { kind: 'unclassified', why: `unreadable audit report: ${extracted.why}`, stderr };
     }
-    return { kind: 'ok', advisories: extracted.advisories };
+    const deps = isRecord(data.metadata) ? data.metadata.dependencies : undefined;
+    const dependencyTotal = isRecord(deps) && Number.isInteger(deps.total) ? deps.total : null;
+    return { kind: 'ok', advisories: extracted.advisories, dependencyTotal };
   }
   // No audit report. npm's JSON error body carries the registry error in
   // `message`; stderr carries the same text. Scan both for an outage marker.
@@ -247,6 +263,19 @@ export function compareSides({ label, head, base }) {
   const sides = [headRead, baseRead];
   if (sides.some((r) => r.kind === 'unclassified')) return { exitCode: EXIT_UNCLASSIFIED, lines };
   if (sides.some((r) => r.kind === 'outage')) return { exitCode: EXIT_OUTAGE, lines };
+
+  if (
+    baseRead.kind === 'ok' &&
+    baseRead.dependencyTotal !== null &&
+    baseRead.dependencyTotal > 1 &&
+    headRead.dependencyTotal !== null &&
+    headRead.dependencyTotal <= 1
+  ) {
+    lines.push(
+      `::error::${where}: UNCLASSIFIED: the head report covers ${headRead.dependencyTotal} dependency(ies) but the base report covers ${baseRead.dependencyTotal}; the head lockfile may be empty or unreadable by npm, so its advisory set cannot be trusted; check the log`,
+    );
+    return { exitCode: EXIT_UNCLASSIFIED, lines };
+  }
 
   let baseAdvisories = new Map();
   if (baseRead.kind === 'absent') {
@@ -331,31 +360,62 @@ function git(caller, args) {
   return spawnSync('git', ['-C', caller, ...args], { maxBuffer: MAX_BUFFER });
 }
 
-// Copies the head files of one directory into `into`. Returns false when the
-// lockfile is missing.
+// Looks up one path in the base commit without reading it. Returns
+// 'absent' (the commit has no such path), 'blob' (a regular file), 'other'
+// (a directory, symlink or submodule) or 'error' (git itself failed).
+function baseEntry(callerDir, baseSha, relPath) {
+  const result = git(callerDir, ['ls-tree', baseSha, '--', relPath]);
+  if (result.status !== 0) return 'error';
+  const text = result.stdout.toString('utf8').trim();
+  if (text === '') return 'absent';
+  return /^100(644|755) blob [0-9a-f]+\t/.test(text) ? 'blob' : 'other';
+}
+
+// Files that change what npm audits for one directory. An npm-shrinkwrap.json
+// takes precedence over package-lock.json for npm, and this script only hands
+// npm package.json and package-lock.json, so a directory carrying one is
+// refused instead of being audited as something else.
+const SHRINKWRAP = 'npm-shrinkwrap.json';
+
+// Copies the head files of one directory into `into`. Returns
+// { kind: 'absent' } when the lockfile is missing, { kind: 'refused', why }
+// when the directory cannot be audited faithfully, else { kind: 'ok' }.
 function materialiseHead(callerDir, dir, into) {
   const source = path.join(callerDir, dir);
-  if (!fs.existsSync(path.join(source, 'package-lock.json'))) return false;
+  if (fs.existsSync(path.join(source, SHRINKWRAP))) {
+    return { kind: 'refused', why: `the head tree has an ${SHRINKWRAP} in this directory, which npm reads instead of package-lock.json` };
+  }
+  if (!fs.existsSync(path.join(source, 'package-lock.json'))) return { kind: 'absent' };
   for (const file of MATERIALISED) {
     if (fs.existsSync(path.join(source, file))) fs.copyFileSync(path.join(source, file), path.join(into, file));
   }
-  return true;
+  return { kind: 'ok' };
 }
 
-// Writes the base-commit files of one directory into `into`. Returns false
-// when the base commit has no lockfile there.
+// Writes the base-commit files of one directory into `into`. Same result
+// shape; 'absent' only when git says the lockfile path does not exist there.
 function materialiseBase(callerDir, baseSha, dir, into) {
   const prefix = dir === '.' ? '' : `${dir}/`;
+  if (baseEntry(callerDir, baseSha, `${prefix}${SHRINKWRAP}`) !== 'absent') {
+    return { kind: 'refused', why: `the base commit has an ${SHRINKWRAP} (or git could not look it up) in this directory, which npm reads instead of package-lock.json` };
+  }
+  const entry = baseEntry(callerDir, baseSha, `${prefix}package-lock.json`);
+  if (entry === 'absent') return { kind: 'absent' };
+  if (entry !== 'blob') {
+    return { kind: 'refused', why: 'the base commit entry for package-lock.json is not a regular file, or git could not look it up' };
+  }
   const lock = git(callerDir, ['show', `${baseSha}:${prefix}package-lock.json`]);
-  if (lock.status !== 0) return false;
+  if (lock.status !== 0) return { kind: 'refused', why: 'git could not read package-lock.json from the base commit' };
   fs.writeFileSync(path.join(into, 'package-lock.json'), lock.stdout);
-  const manifest = git(callerDir, ['show', `${baseSha}:${prefix}package.json`]);
-  if (manifest.status === 0) fs.writeFileSync(path.join(into, 'package.json'), manifest.stdout);
-  return true;
+  if (baseEntry(callerDir, baseSha, `${prefix}package.json`) === 'blob') {
+    const manifest = git(callerDir, ['show', `${baseSha}:${prefix}package.json`]);
+    if (manifest.status === 0) fs.writeFileSync(path.join(into, 'package.json'), manifest.stdout);
+  }
+  return { kind: 'ok' };
 }
 
 function auditSide(materialised, into, env) {
-  return materialised ? runAudit(into, env) : { missing: true };
+  return materialised.kind === 'ok' ? runAudit(into, env) : { missing: true };
 }
 
 function runMode({ caller, baseSha, directories }, io) {
@@ -385,6 +445,12 @@ function runMode({ caller, baseSha, directories }, io) {
       fs.mkdirSync(baseDir);
       const headPresent = materialiseHead(caller, dir, headDir);
       const basePresent = materialiseBase(caller, baseSha, dir, baseDir);
+      const refused = [headPresent, basePresent].find((side) => side.kind === 'refused');
+      if (refused !== undefined) {
+        io.log(`::error::audit-diff: ${clean(dir)}: UNCLASSIFIED: ${refused.why}`);
+        codes.push(EXIT_UNCLASSIFIED);
+        return;
+      }
       const { exitCode, lines } = compareSides({
         label: dir,
         head: auditSide(headPresent, headDir, io.env),
@@ -429,8 +495,9 @@ const VALUE_FLAGS = {
     'base-stderr',
   ],
   run: ['caller', 'base-sha', 'directories'],
+  'resolve-base': ['caller', 'event-base-sha', 'github-output'],
 };
-const BOOLEAN_FLAGS = { compare: ['head-missing', 'base-missing'], run: [] };
+const BOOLEAN_FLAGS = { compare: ['head-missing', 'base-missing'], run: [], 'resolve-base': [] };
 
 function parseArgs(argv) {
   const [mode, ...rest] = argv;
@@ -452,17 +519,58 @@ function parseArgs(argv) {
   return out;
 }
 
+// The base commit a pull_request run compares against is the first parent of
+// the checked-out merge commit: that is the tree the pull request is merged
+// into, and it is present in a depth-2 checkout. The base SHA from the event
+// payload can differ from it when the base branch moved after the event; that
+// is reported, but the first parent wins, so base-branch advisories are never
+// blamed on the pull request. A checkout that is not a two-parent commit
+// (a push event, a plain head checkout) has no verifiable base and is refused.
+function resolveBaseMode({ caller, eventBaseSha, githubOutput }, io) {
+  if (!SHA.test(eventBaseSha)) {
+    io.log('::error::audit-diff: UNCLASSIFIED: --event-base-sha must be a full 40-character lowercase hex commit SHA');
+    return EXIT_UNCLASSIFIED;
+  }
+  const listed = git(caller, ['rev-list', '--parents', '-n', '1', 'HEAD']);
+  const fields = listed.status === 0 ? listed.stdout.toString('utf8').trim().split(' ') : [];
+  if (fields.length !== 3 || !fields.every((field) => SHA.test(field))) {
+    io.log(
+      '::error::audit-diff: UNCLASSIFIED: the caller checkout HEAD is not a merge commit with exactly two parents, so the base tree cannot be verified (expected the pull_request merge commit, fetched with fetch-depth 2)',
+    );
+    return EXIT_UNCLASSIFIED;
+  }
+  const firstParent = fields[1];
+  if (firstParent !== eventBaseSha) {
+    io.log(
+      `::warning::audit-diff: the event's base sha ${eventBaseSha} differs from the first parent ${firstParent} of the checked-out merge commit; comparing against the first parent`,
+    );
+  }
+  io.log(`audit-diff: base commit ${firstParent}`);
+  if (githubOutput !== undefined) io.appendFile(githubOutput, `sha=${firstParent}\n`);
+  return EXIT_NO_NEW;
+}
+
 const USAGE =
-  'usage: audit-diff.mjs run --caller <dir> --base-sha <sha> --directories <text> | audit-diff.mjs compare --label <name> (--head-missing | --head-status <n> --head-stdout <file> [--head-stderr <file>]) (--base-missing | --base-status <n> --base-stdout <file> [--base-stderr <file>])';
+  'usage: audit-diff.mjs resolve-base --caller <dir> --event-base-sha <sha> [--github-output <file>] | audit-diff.mjs run --caller <dir> --base-sha <sha> --directories <text> | audit-diff.mjs compare --label <name> (--head-missing | --head-status <n> --head-stdout <file> [--head-stderr <file>]) (--base-missing | --base-status <n> --base-stdout <file> [--base-stderr <file>])';
 
 export function main(
   argv,
-  io = { log: console.log, readFile: fs.readFileSync, env: process.env },
+  io = { log: console.log, readFile: fs.readFileSync, appendFile: fs.appendFileSync, env: process.env },
 ) {
   const args = parseArgs(argv);
   if (args === null) {
     io.log(`::error::audit-diff: UNCLASSIFIED: ${USAGE}`);
     return EXIT_UNCLASSIFIED;
+  }
+  if (args.mode === 'resolve-base') {
+    if (args.caller === undefined || args['event-base-sha'] === undefined) {
+      io.log(`::error::audit-diff: UNCLASSIFIED: ${USAGE}`);
+      return EXIT_UNCLASSIFIED;
+    }
+    return resolveBaseMode(
+      { caller: args.caller, eventBaseSha: args['event-base-sha'], githubOutput: args['github-output'] },
+      io,
+    );
   }
   if (args.mode === 'run') {
     if (args.caller === undefined || args['base-sha'] === undefined || args.directories === undefined) {
@@ -493,6 +601,16 @@ export function isEntryPoint(argv1, moduleUrl) {
   );
 }
 
-if (isEntryPoint(process.argv[1], import.meta.url)) {
-  process.exit(main(process.argv.slice(2)));
+// Any exception, including a failed realpath, is an UNCLASSIFIED outcome with
+// a sanitised message. Without this, an uncaught error exits 1, which every
+// caller reads as NEW ADVISORY.
+function entry() {
+  try {
+    if (!isEntryPoint(process.argv[1], import.meta.url)) return;
+    process.exitCode = main(process.argv.slice(2));
+  } catch (err) {
+    console.log(`::error::audit-diff: UNCLASSIFIED: internal error: ${clean(err instanceof Error ? err.message : err)}`);
+    process.exitCode = EXIT_UNCLASSIFIED;
+  }
 }
+entry();

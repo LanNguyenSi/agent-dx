@@ -34,7 +34,7 @@ const SAME_ID_OTHER_PKG = { name: 'other-dep', id: 'GHSA-2222-cccc-ffff', severi
 
 // A report shaped like `npm audit --json` output (auditReportVersion 2) for the
 // given advisories, with a consistent metadata tally.
-function report(advisories) {
+function report(advisories, dependencyTotal) {
   const vulnerabilities = {};
   for (const a of advisories) {
     vulnerabilities[a.name] ??= {
@@ -62,7 +62,9 @@ function report(advisories) {
     tally[node.severity] += 1;
     tally.total += 1;
   }
-  return { auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: tally } };
+  const metadata = { vulnerabilities: tally };
+  if (dependencyTotal !== undefined) metadata.dependencies = { total: dependencyTotal };
+  return { auditReportVersion: 2, vulnerabilities, metadata };
 }
 
 let counter = 0;
@@ -77,6 +79,8 @@ function runScript(args, env = {}) {
   const result = spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
     env: { ...process.env, ...env },
+    timeout: 60000,
+    killSignal: 'SIGKILL',
   });
   return { status: result.status, out: result.stdout + result.stderr };
 }
@@ -271,6 +275,53 @@ describe('compare: exit code and listing per outcome', () => {
       includes: ['no metadata.vulnerabilities tally'],
     },
     {
+      name: 'metadata total disagrees with the vulnerabilities map -> unclassified',
+      head: (() => {
+        const bad = report([OTHER_NEW]);
+        bad.metadata.vulnerabilities.total = 5;
+        return { status: 1, stdout: bad };
+      })(),
+      base: ok([]),
+      exit: 3,
+      includes: ['inconsistent audit report', 'in total'],
+    },
+    {
+      name: 'package with an unknown severity is not counted by the tally -> unclassified',
+      head: (() => {
+        const bad = report([OTHER_NEW]);
+        bad.vulnerabilities['fresh-dep'].severity = 'bogus';
+        return { status: 1, stdout: bad };
+      })(),
+      base: ok([]),
+      exit: 3,
+      includes: ['inconsistent audit report'],
+    },
+    {
+      name: 'head report covers one dependency while the base covers many (empty lockfile read by npm) -> unclassified',
+      head: { status: 0, stdout: report([], 0) },
+      base: { status: 0, stdout: report([], 846) },
+      exit: 3,
+      includes: ['head report covers 0 dependency(ies) but the base report covers 846'],
+    },
+    {
+      name: 'head and base both small -> compared normally',
+      head: { status: 0, stdout: report([], 1) },
+      base: { status: 0, stdout: report([], 1) },
+      exit: 0,
+    },
+    {
+      name: 'more than 40 stderr lines are cut and the omitted count is printed',
+      head: {
+        status: 1,
+        stdout: '',
+        stderr: `npm error code ENOTFOUND\n${Array.from({ length: 44 }, (_, i) => `line ${i}`).join('\n')}\n`,
+      },
+      base: ok([]),
+      exit: 2,
+      includes: ['npm stderr| (5 more line(s) omitted)'],
+      excludes: ['npm stderr| line 43'],
+    },
+    {
       name: 'advisory without a GitHub advisory url cannot be identified -> unclassified, never a silent pass',
       head: (() => {
         const bad = report([OTHER_NEW]);
@@ -314,23 +365,40 @@ describe('compare: exit code and listing per outcome', () => {
 });
 
 describe('compare: log hygiene and arguments', () => {
-  test('names from a report and npm stderr cannot forge a workflow command line', () => {
-    const evil = report([{ ...OTHER_NEW, name: 'evil\n::error::forged-from-name' }]);
-    const { status, out } = compare(
-      { status: 1, stdout: evil },
-      { status: 1, stdout: '', stderr: '::error::forged-from-stderr\nnpm error code ENOTFOUND' },
-    );
-    assert.equal(status, 2, out);
-    for (const line of out.split('\n')) {
-      assert.ok(!line.startsWith('::error::forged'), `forged command line: ${line}`);
-    }
-    assert.ok(out.includes('npm stderr| '), out);
-    const named = compare({ status: 1, stdout: evil }, ok([]));
-    assert.equal(named.status, 1, named.out);
-    for (const line of named.out.split('\n')) {
-      assert.ok(!line.startsWith('::error::forged'), `forged command line: ${line}`);
-    }
-  });
+  // Every way a name or an npm stderr line could end the current line and
+  // start a workflow command: CR, CRLF, LF, the Unicode line and paragraph
+  // separators, and percent-encoded newlines (the runner decodes %0A and %0D
+  // inside workflow command data).
+  const BREAKS = [
+    ['LF', '\n'],
+    ['CR', '\r'],
+    ['CRLF', '\r\n'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+    ['%0A', '%0A'],
+    ['%0D', '%0D'],
+  ];
+  const forgedLines = (out) =>
+    out
+      .split(/\r\n|\r|\n|\u2028|\u2029/)
+      .map((line) => line.trimStart())
+      .filter((line) => line.startsWith('::') && !/^::(error|warning|notice)::audit-diff: /.test(line));
+  for (const [label, brk] of BREAKS) {
+    test(`a ${label} in a package name or in npm stderr cannot forge a workflow command line`, () => {
+      const evil = report([{ ...OTHER_NEW, name: `evil${brk}::error::forged-from-name` }]);
+      const named = compare({ status: 1, stdout: evil }, ok([]));
+      assert.equal(named.status, 1, named.out);
+      assert.deepEqual(forgedLines(named.out), [], named.out);
+      assert.ok(named.out.includes('evil'), named.out);
+      const errored = compare(
+        { status: 1, stdout: '', stderr: `${brk}::error::forged-from-stderr${brk}npm error code ENOTFOUND` },
+        ok([]),
+      );
+      assert.equal(errored.status, 2, errored.out);
+      assert.deepEqual(forgedLines(errored.out), [], errored.out);
+      assert.ok(errored.out.includes('npm stderr| '), errored.out);
+    });
+  }
 
   for (const [name, args] of [
     ['no mode', []],
@@ -354,6 +422,20 @@ describe('run: base commit and per-directory orchestration', () => {
     path.join(BIN, 'npm'),
     `#!/usr/bin/env node
 const fs = require('node:fs');
+// The real call only: wrong arguments, a missing manifest next to the lockfile
+// or a missing quiet-npm environment fail with a distinct status.
+if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(['audit', '--package-lock-only', '--json'])) {
+  process.stderr.write('fake npm: unexpected arguments ' + process.argv.slice(2).join(' ') + '\\n');
+  process.exit(99);
+}
+if (process.env.NPM_CONFIG_UPDATE_NOTIFIER !== 'false' || process.env.NPM_CONFIG_FUND !== 'false') {
+  process.stderr.write('fake npm: expected NPM_CONFIG_UPDATE_NOTIFIER and NPM_CONFIG_FUND false\\n');
+  process.exit(98);
+}
+if (!fs.existsSync('package.json')) {
+  process.stderr.write('fake npm: no package.json next to the lockfile\\n');
+  process.exit(97);
+}
 const lock = fs.readFileSync('package-lock.json', 'utf8');
 if (lock.startsWith('OUTAGE')) { process.stderr.write('npm error code ENOTFOUND\\n'); process.exit(1); }
 if (lock.startsWith('SLEEP')) { setTimeout(() => {}, 20000); }
@@ -392,18 +474,29 @@ else {
   const repo = path.join(SCRATCH, 'repo');
   fs.mkdirSync(repo);
   git(repo, 'init', '-q');
+  write(repo, '.', json([]));
   write(repo, 'clean', json([]));
   write(repo, 'hit', json([]));
   write(repo, 'keep', json([RESIDUAL]));
   write(repo, 'out', 'OUTAGE');
   write(repo, 'bad', 'GARBAGE');
   write(repo, 'gone', json([]));
+  write(repo, 'shrink', json([]));
+  write(repo, 'shrinkbase', json([]));
+  fs.writeFileSync(path.join(repo, 'shrinkbase', 'npm-shrinkwrap.json'), json([]));
+  write(repo, 'treelock', null);
+  fs.mkdirSync(path.join(repo, 'treelock', 'package-lock.json'));
+  fs.writeFileSync(path.join(repo, 'treelock', 'package-lock.json', 'x.txt'), 'a directory, not a lockfile');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'base');
   const baseSha = git(repo, 'rev-parse', 'HEAD');
   write(repo, 'hit', json([OTHER_NEW]));
   write(repo, 'fresh', json([RESIDUAL]));
   fs.rmSync(path.join(repo, 'gone', 'package-lock.json'));
+  fs.writeFileSync(path.join(repo, 'shrink', 'npm-shrinkwrap.json'), json([]));
+  fs.rmSync(path.join(repo, 'shrinkbase', 'npm-shrinkwrap.json'));
+  fs.rmSync(path.join(repo, 'treelock', 'package-lock.json'), { recursive: true });
+  write(repo, 'treelock', json([OTHER_NEW]));
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'head');
 
@@ -421,6 +514,11 @@ else {
     { name: 'finding wins over unclassified in another directory', dirs: 'bad\nhit', exit: 1, includes: ['UNCLASSIFIED', 'NEW ADVISORY'] },
     { name: 'unclassified wins over outage', dirs: 'out\nbad', exit: 3, includes: ['OUTAGE', 'UNCLASSIFIED'] },
     { name: 'blank lines, ./ prefixes and trailing slashes are normalised', dirs: '\n./clean/\n\n', exit: 0, includes: ['audit-diff: clean: NO NEW ADVISORY'] },
+    { name: 'empty directories input defaults to the root directory', dirs: '', exit: 0, includes: ['audit-diff: .: NO NEW ADVISORY'] },
+    { name: 'whitespace-only directories input defaults to the root directory', dirs: ' \n\t\n  ', exit: 0, includes: ['audit-diff: .: NO NEW ADVISORY'] },
+    { name: 'npm-shrinkwrap.json on the head side -> unclassified, not audited as a package-lock', dirs: 'shrink', exit: 3, includes: ['the head tree has an npm-shrinkwrap.json'] },
+    { name: 'npm-shrinkwrap.json on the base side -> unclassified', dirs: 'shrinkbase', exit: 3, includes: ['the base commit has an npm-shrinkwrap.json'] },
+    { name: 'base package-lock.json is a directory, not a file (not absent) -> unclassified, never an empty base', dirs: 'treelock', exit: 3, includes: ['not a regular file'] },
     { name: 'directory with .. segment is refused', dirs: '../etc', exit: 3, includes: ['without'] },
     { name: 'absolute directory is refused', dirs: '/etc', exit: 3, includes: ['relative path'] },
   ];
@@ -458,5 +556,153 @@ else {
     const { status, out } = run('clean', {}, 'HEAD');
     assert.equal(status, 3, out);
     assert.ok(out.includes('40-character'), out);
+  });
+
+  test('an internal error (temp directory cannot be created) -> unclassified, never exit 1', () => {
+    const { status, out } = run('clean', { TMPDIR: path.join(SCRATCH, 'no', 'such', 'dir') });
+    assert.equal(status, 3, out);
+    assert.ok(out.includes('UNCLASSIFIED: internal error'), out);
+  });
+
+  // The workflow's own run blocks, extracted from audit-diff.yml and run with
+  // the shell and flags GitHub Actions uses for `shell: bash`.
+  const WORKFLOW = fs.readFileSync(path.join(HERE, '..', 'workflows', 'audit-diff.yml'), 'utf8').split('\n');
+  function stepScript(stepName) {
+    const start = WORKFLOW.findIndex((line) => line === `      - name: ${stepName}`);
+    assert.ok(start >= 0, `step "${stepName}" not found`);
+    const runAt = WORKFLOW.findIndex((line, i) => i > start && line === '        run: |');
+    assert.ok(runAt > start, `step "${stepName}" has no run block`);
+    const body = [];
+    for (let i = runAt + 1; i < WORKFLOW.length; i += 1) {
+      const line = WORKFLOW[i];
+      if (line.trim() !== '' && !line.startsWith('          ')) break;
+      body.push(line.slice(10));
+    }
+    return body.join('\n');
+  }
+  function runStep(stepName, stepEnv, cwd = repo) {
+    const file = scratchFile(stepScript(stepName));
+    const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', file], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, ...env, ...stepEnv },
+      timeout: 60000,
+      killSignal: 'SIGKILL',
+    });
+    return { status: r.status, out: r.stdout + r.stderr };
+  }
+  const COMPARE = 'Compare npm advisories of the base and head trees';
+  const stub = (body) => {
+    const file = `${scratchFile(body)}.mjs`;
+    fs.renameSync(file.slice(0, -4), file);
+    return file;
+  };
+
+  for (const row of [
+    { name: 'script exits 0 with its verdict line', script: SCRIPT, dirs: 'clean', exit: 0 },
+    { name: 'script exits 1 with its NEW ADVISORY line', script: SCRIPT, dirs: 'hit', exit: 1, includes: ['NEW ADVISORY'] },
+    { name: 'script path does not exist (node exits 1 itself) -> unclassified, not new advisory', script: path.join(SCRATCH, 'missing.mjs'), dirs: 'hit', exit: 3, includes: ['without printing a'] },
+    { name: 'script throws before its handler (exit 1, no verdict) -> unclassified', script: stub("throw new Error('boom');"), dirs: 'hit', exit: 3, includes: ['without printing a'] },
+    { name: 'script exits 0 without a verdict line -> unclassified', script: stub('process.exit(0);'), dirs: 'hit', exit: 3, includes: ['without printing a'] },
+    { name: 'script exits 2 -> outage passes through', script: stub('process.exit(2);'), dirs: 'hit', exit: 2 },
+    { name: 'script exits 3 -> unclassified passes through', script: stub('process.exit(3);'), dirs: 'hit', exit: 3 },
+    { name: 'script exits with an unknown status -> unclassified', script: stub('process.exit(7);'), dirs: 'hit', exit: 3, includes: ['not one of its outcomes'] },
+  ]) {
+    test(`workflow compare step: ${row.name}`, () => {
+      const { status, out } = runStep(COMPARE, {
+        AUDIT_DIFF_SCRIPT: row.script,
+        BASE_SHA: baseSha,
+        DIRECTORIES: row.dirs,
+      });
+      assert.equal(status, row.exit, out);
+      for (const text of row.includes ?? []) assert.ok(out.includes(text), `missing "${text}" in:\n${out}`);
+    });
+  }
+
+  for (const [eventName, level] of [
+    ['push', 'notice'],
+    ['workflow_dispatch', 'notice'],
+    ['pull_request_target', 'warning'],
+    ['merge_group', 'warning'],
+  ]) {
+    test(`workflow skip step: ${eventName} prints a ${level}, not a gate, and succeeds`, () => {
+      const { status, out } = runStep('Skip outside pull requests', { EVENT_NAME: eventName });
+      assert.equal(status, 0, out);
+      assert.ok(out.startsWith(`::${level}::audit-diff`), out);
+      assert.ok(out.includes('NOT a gate'), out);
+    });
+  }
+});
+
+describe('resolve-base: the base is the first parent of the checked-out merge commit', () => {
+  const git = (cwd, ...args) => {
+    const r = spawnSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+      { cwd, encoding: 'utf8' },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const commit = (cwd, name) => {
+    fs.writeFileSync(path.join(cwd, name), name);
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', name);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  // main: A -> B; feature: A -> H; HEAD is the no-ff merge of feature into
+  // main, whose first parent is B and second parent is H.
+  const merged = path.join(SCRATCH, 'merged');
+  fs.mkdirSync(merged);
+  git(merged, 'init', '-q', '-b', 'main');
+  commit(merged, 'a');
+  git(merged, 'checkout', '-q', '-b', 'feature');
+  const headParent = commit(merged, 'h');
+  git(merged, 'checkout', '-q', 'main');
+  const baseTip = commit(merged, 'b');
+  git(merged, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature');
+  const single = path.join(SCRATCH, 'single');
+  fs.mkdirSync(single);
+  git(single, 'init', '-q', '-b', 'main');
+  commit(single, 'a');
+  const singleTip = commit(single, 'b');
+
+  const resolve = (caller, eventSha) => {
+    const outFile = scratchFile('');
+    const r = runScript(['resolve-base', '--caller', caller, '--event-base-sha', eventSha, '--github-output', outFile]);
+    return { ...r, output: fs.readFileSync(outFile, 'utf8') };
+  };
+
+  for (const row of [
+    { name: 'event base sha equals the first parent -> output is that sha, no warning', caller: merged, event: baseTip, exit: 0, output: `sha=${baseTip}\n`, warns: false },
+    { name: 'event base sha differs from the first parent -> first parent wins, warning names both', caller: merged, event: headParent, exit: 0, output: `sha=${baseTip}\n`, warns: true },
+    { name: 'HEAD has one parent (not a merge commit) -> unclassified, no output', caller: single, event: singleTip, exit: 3, output: '', warns: false },
+    { name: 'event base sha is not 40-hex -> unclassified, no output', caller: merged, event: 'main', exit: 3, output: '', warns: false },
+  ]) {
+    test(row.name, () => {
+      const r = resolve(row.caller, row.event);
+      assert.equal(r.status, row.exit, r.out);
+      assert.equal(r.output, row.output, r.out);
+      if (row.warns) {
+        assert.ok(r.out.includes(`::warning::audit-diff:`) && r.out.includes(row.event) && r.out.includes(baseTip), r.out);
+      } else {
+        assert.ok(!r.out.includes('::warning::'), r.out);
+      }
+    });
+  }
+});
+
+describe('workflow wiring', () => {
+  test('the compare step gets the base from the resolve step; only the resolve step reads the event base sha', () => {
+    const lines = fs.readFileSync(path.join(HERE, '..', 'workflows', 'audit-diff.yml'), 'utf8').split('\n');
+    const uses = lines
+      .map((line, i) => ({ line, i }))
+      .filter(({ line }) => !line.trimStart().startsWith('#') && line.includes('pull_request.base.sha'));
+    assert.equal(uses.length, 1, JSON.stringify(uses));
+    const resolveAt = lines.findIndex((line) => line === '      - name: Resolve the base commit');
+    const compareAt = lines.findIndex((line) => line === '      - name: Compare npm advisories of the base and head trees');
+    assert.ok(resolveAt >= 0 && compareAt > resolveAt);
+    assert.ok(uses[0].i > resolveAt && uses[0].i < compareAt, 'event base sha read outside the resolve step');
+    assert.ok(lines.slice(compareAt).some((line) => line.trim() === 'BASE_SHA: ${{ steps.base.outputs.sha }}'));
   });
 });
