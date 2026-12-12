@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.1] - 2026-12-12
+
 ### Changed
 
 - The Accepted Waivers comment in the `06-handoff.md` template now covers an

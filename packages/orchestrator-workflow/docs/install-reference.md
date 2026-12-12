@@ -38,7 +38,7 @@ annotate what is detected on disk with a " (detected)" label; select a
 harness to install it.
 
 ```bash
-npx orchestrator-workflow@0.59.0 init --harness none --yes
+npx orchestrator-workflow@0.59.1 init --harness none --yes
 ```
 
 ## The `knowledge` manifest field
