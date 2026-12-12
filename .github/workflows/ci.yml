@@ -153,6 +153,24 @@ jobs:
       - name: "Check .github/workflows/*.yml for run: expression injection, Node-20 action majors, and audit-gate shape"
         run: node packages/slop-detector/dist/cli.js check . --pack workflow-slop --config slop.config.yml
 
+  # Self-test of the comparison script behind the reusable audit-diff.yml
+  # workflow. The script and its tests use Node built-ins only, so there is
+  # nothing to install. The tests run the script as a process against a
+  # throwaway git repository and a fake `npm` on PATH; no registry access.
+  audit-diff-script:
+    name: audit-diff script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+
+      - name: Run the audit-diff tests
+        run: node --test .github/scripts/audit-diff.test.mjs
+
   # Fails the build (not just a warning) on anchor-check drift in
   # packages/orchestrator-workflow/docs/okf -- the warn-only
   # okf-staleness.yml drift watch never blocks (see its own header
