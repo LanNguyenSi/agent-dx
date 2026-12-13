@@ -1,0 +1,104 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`v0.2 fixture baseline > pins the complete finding list of every v0.2 fixture 1`] = `
+{
+  "spec-v02": [
+    {
+      "file": "index.md",
+      "message": "index.md should list entries as \`- [Title](url) - description\` under headings, not free prose (line 7).",
+      "ruleId": "reserved-files-structure",
+      "severity": "warning",
+    },
+    {
+      "file": "sub/index.md",
+      "message": "index.md should list entries as \`- [Title](url) - description\` under headings, not free prose (line 3).",
+      "ruleId": "reserved-files-structure",
+      "severity": "warning",
+    },
+    {
+      "file": "concept.md",
+      "message": "untracked by git, staleness unknown: \`index.md\`",
+      "ruleId": "sources-fresh",
+      "severity": "notice",
+    },
+  ],
+  "spec-v02-generated": [
+    {
+      "file": "index.md",
+      "message": "index.md should list entries as \`- [Title](url) - description\` under headings, not free prose (line 7).",
+      "ruleId": "reserved-files-structure",
+      "severity": "warning",
+    },
+    {
+      "file": "doc-both.md",
+      "message": "generated.at \`2026-01-05T00:00:00Z\` and timestamp \`2026-01-02T00:00:00Z\` name different instants; generated.at is the stamp the freshness rules use, remove the stale timestamp",
+      "ruleId": "generated-shape",
+      "severity": "warning",
+    },
+    {
+      "file": "doc-by.md",
+      "message": "generated.by \`bot\` matches none of the shapes \`<producer>/<version>\` (e.g. \`okf-kit/0.19.0\`), \`human:<id>\` or \`process:<id>\`",
+      "ruleId": "generated-shape",
+      "severity": "warning",
+    },
+    {
+      "file": "doc-offset.md",
+      "message": "generated.at \`2026-01-05T00:00:00\` has no explicit UTC designator (\`Z\`) or numeric offset (e.g. \`+02:00\`), required by OKF v0.2",
+      "ruleId": "generated-shape",
+      "severity": "error",
+    },
+  ],
+  "spec-v02-violations": [
+    {
+      "file": "index.md",
+      "message": "Bundle-root \`index.md\` may carry a frontmatter block with exactly one key, \`okf_version\`.",
+      "ruleId": "reserved-files-bare",
+      "severity": "error",
+    },
+    {
+      "file": "log.md",
+      "message": "Reserved file \`log.md\` must not carry a frontmatter block.",
+      "ruleId": "reserved-files-bare",
+      "severity": "error",
+    },
+    {
+      "file": "sub/index.md",
+      "message": "Reserved file \`index.md\` must not carry a frontmatter block.",
+      "ruleId": "reserved-files-bare",
+      "severity": "error",
+    },
+    {
+      "file": "index.md",
+      "message": "index.md should list entries as \`- [Title](url) - description\` under headings, not free prose (line 8).",
+      "ruleId": "reserved-files-structure",
+      "severity": "warning",
+    },
+    {
+      "file": "log.md",
+      "message": "log.md has no \`## YYYY-MM-DD\` date headings; log.md entries must be grouped under level-2 ISO date headings, newest first.",
+      "ruleId": "reserved-files-structure",
+      "severity": "error",
+    },
+    {
+      "file": "sub/index.md",
+      "message": "index.md should list entries as \`- [Title](url) - description\` under headings, not free prose (line 7).",
+      "ruleId": "reserved-files-structure",
+      "severity": "warning",
+    },
+  ],
+  "v02-mappings-footnotes": [
+    {
+      "file": "client.md",
+      "message": "untracked by git, staleness unknown: \`src/client.ts\`",
+      "ruleId": "sources-fresh",
+      "severity": "notice",
+    },
+    {
+      "file": "client.md",
+      "message": "untracked by git, staleness unknown: \`src/helper.ts\`",
+      "ruleId": "sources-fresh",
+      "severity": "notice",
+    },
+  ],
+}
+`;
