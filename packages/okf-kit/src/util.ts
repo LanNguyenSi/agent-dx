@@ -442,6 +442,43 @@ export function hasUtcDesignator(raw: string): boolean {
 }
 
 /**
+ * Whether a timestamp string spells a DATE and nothing else (`YYYY-MM-DD`,
+ * nothing after it). OKF v0.3 section 5 admits such a date-only stamp as
+ * `generated.at` (v0.2 required a full date-time with an explicit offset);
+ * the instant it names is the start of that UTC day, so `parseTimestampInstantMs`
+ * reads it unchanged (appending `Z` to a bare date parses as UTC midnight,
+ * exactly the day start the spec means). A value that merely LOOKS like a
+ * date but does not exist (month 13, February 30) still matches here; whether
+ * it names an instant at all stays the parsers' call (`parseTimestampInstantMs`
+ * plus `dayStartUtcMs`'s round trip), so this predicate never decides
+ * usability on its own.
+ */
+export function isDateOnlyTimestamp(raw: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+}
+
+/**
+ * The instant a date-only stamp (`isDateOnlyTimestamp`) names under OKF v0.3
+ * section 5: the start of that UTC day, spelled out explicitly rather than
+ * left to how `Date.parse` happens to treat a designator-less bare date.
+ * Returns undefined for a value that is not a real calendar instant on that
+ * day's spelling (month 13, day 45, February 30), the same NaN-to-undefined
+ * convention the other parsers here use. Month and day out of every range are
+ * NaN to `Date.parse` already, but a day that exists in the Gregorian calendar
+ * and not in its month (a February 30) is NOT: `Date.parse` rolls it over into
+ * the next month (2026-02-30 reads as 2026-03-02), so the parsed instant is
+ * round-tripped back to `YYYY-MM-DD` and compared to the input to catch the
+ * rollover. Callers: `sources-fresh-future`'s v0.3 date-only comparison and
+ * `generated-shape`'s v0.3 `at` usability check.
+ */
+export function dayStartUtcMs(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  const ms = Date.parse(`${trimmed}T00:00:00Z`);
+  if (Number.isNaN(ms)) return undefined;
+  return new Date(ms).toISOString().slice(0, 10) === trimmed ? ms : undefined;
+}
+
+/**
  * A canonical identity string for the effective stamp VALUE (`generated.at`
  * when present, else the frontmatter `timestamp`), or undefined when it is
  * absent, blank, or not a scalar this tool understands. Two docs (or two

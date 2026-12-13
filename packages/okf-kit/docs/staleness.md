@@ -37,9 +37,9 @@ Three v0.2 findings come from `generated-shape` instead:
 
 | Situation | Severity | Message |
 |-----------|----------|---------|
-| v0.2 `generated.at` has no explicit UTC designator (`Z`) or numeric offset | error | ``generated.at `<value>` has no explicit UTC designator (`Z`) or numeric offset (e.g. `+02:00`), required by OKF v0.2`` (the doc still gets its staleness verdict against the UTC-forced instant; `sources-fresh-future` skips it silently rather than also noticing the same value) |
+| v0.2 `generated.at` has no explicit UTC designator (`Z`) or numeric offset | error | ``generated.at `<value>` has no explicit UTC designator (`Z`) or numeric offset (e.g. `+02:00`), required by OKF v0.2`` (the doc still gets its staleness verdict against the UTC-forced instant; `sources-fresh-future` skips it silently rather than also noticing the same value). Under v0.3 a DATE-only value (`YYYY-MM-DD`) is admitted instead and read as the start of that UTC day; a designator-less date-TIME stays this error |
 | `generated.at` and `timestamp` both present and naming different instants | warning | ``generated.at `<a>` and timestamp `<b>` name different instants; generated.at is the stamp the freshness rules use, remove the stale timestamp`` (both naming the SAME instant is a redundant mid-migration state, not a contradiction, and gets nothing) |
-| `generated.by` present and matching none of `<producer>/<version>`, `human:<id>`, `process:<id>` | warning | ``generated.by `<value>` matches none of the shapes ...`` |
+| `generated.by` present and matching none of `<producer>/<version>`, `human:<id>`, `process:<id>` | warning | ``generated.by `<value>` matches none of the shapes ...`` (under v0.3, section 7, the shapes are any `<scheme>:<id>` (both sides non-empty) and `<producer>/<version>`, so `team:x` is admitted and only a value matching neither warns, e.g. `foo`, `human:`, `x/`, with the message naming the two v0.3 shapes) |
 
 Known limitation: a `git log` call that fails for a reason other than "no history for this path" (for example a corrupt object or a transient git error) is reported the same way as a genuinely untracked path, the `untracked by git, staleness unknown` notice; okf-kit does not currently distinguish a real git failure from "no commits touch this path".
 
@@ -135,7 +135,7 @@ What "matches CI" actually means here: `--dirty-as-now` makes a local run comput
 |-----------|----------|---------|
 | The doc's `timestamp` is later than the doc file's own last commit by more than the skew allowance | warning | `FUTURE-DATED: doc timestamp <iso> is after the doc's own last commit <iso> (skew allowance <n>s)` |
 | The doc's `timestamp` is at or within the skew allowance of the doc file's own last commit | (nothing) | fresh: an ordinary write-then-commit gap, not a mistake |
-| The doc's `timestamp` string has no `Z`/UTC designator or numeric offset (e.g. `2026-01-01T00:00:00`, no offset) | notice | future-dated check skipped: timestamp has no UTC designator (`Z`) or numeric offset, can't be compared reliably across timezones |
+| The doc's `timestamp` string has no `Z`/UTC designator or numeric offset (e.g. `2026-01-01T00:00:00`, no offset) | notice | future-dated check skipped: timestamp has no UTC designator (`Z`) or numeric offset, can't be compared reliably across timezones. Under v0.3 a DATE-only stamp is not skipped: it is compared as the start of that UTC day, so a date after the doc's commit day is FUTURE-DATED and the commit day's own date is not |
 | The doc has no git history yet (uncommitted) | (nothing) | unknown, not flagged: there is no real commit time to compare against -- UNLESS `--dirty-as-now` is passed, in which case a dirty (including untracked) doc gets a real verdict against the shared virtual-commit "now" instant instead (see "Uncommitted edits" above) |
 | The doc's `timestamp` is missing or not a parseable date | (nothing) | left to `sources-fresh`'s own notice, not duplicated here |
 | No repo root available (see [check catalog](check-catalog.md#repo-root-auto-detection)) | (nothing) | left to `sources-fresh`'s single bundle-level notice, not duplicated here |

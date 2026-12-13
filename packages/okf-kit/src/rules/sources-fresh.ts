@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseFrontmatter } from "../bundle.js";
 import { runGit as defaultRunGit } from "../git.js";
 import {
+  dayStartUtcMs,
   getGeneratedAtValue,
   getRawTimestampString,
   getTimestampEpoch,
@@ -10,6 +11,7 @@ import {
   getTimestampIdentity,
   getValidSources,
   hasUtcDesignator,
+  isDateOnlyTimestamp,
   resolveRepoPath,
 } from "../util.js";
 import type {
@@ -19,7 +21,7 @@ import type {
   Rule,
   RunGit,
 } from "../types.js";
-import { isV02OrLater } from "../spec-version.js";
+import { isV02OrLater, isV03OrLater } from "../spec-version.js";
 
 const RULE_ID = "sources-fresh";
 const FUTURE_RULE_ID = "sources-fresh-future";
@@ -340,7 +342,7 @@ export const sourcesFreshFutureRule: Rule = {
   id: FUTURE_RULE_ID,
   description:
     "The doc's timestamp below is its EFFECTIVE stamp: the OKF v0.2 `generated.at` when present, else the v0.1 `timestamp`. " +
-    "A doc's frontmatter `timestamp` must not be later than the doc file's own last commit time by more than a clock-skew allowance (default 10 minutes, `--future-skew-minutes`); catches a local time mistakenly written with a `Z`/UTC suffix. Skipped (notice) for a timestamp with no explicit UTC designator (`Z`) or numeric offset, since that parses in the local timezone and cannot be compared reliably against a minutes-wide allowance (the one exception: under spec v0.2 a designator-less `generated.at` is an error reported by `generated-shape`, so it is skipped here silently rather than noticed twice). Assessed for the same docs as `sources-fresh` (a `sources` list and a repo root); see docs/staleness.md for how the two rules relate.",
+    "A doc's frontmatter `timestamp` must not be later than the doc file's own last commit time by more than a clock-skew allowance (default 10 minutes, `--future-skew-minutes`); catches a local time mistakenly written with a `Z`/UTC suffix. Skipped (notice) for a timestamp with no explicit UTC designator (`Z`) or numeric offset, since that parses in the local timezone and cannot be compared reliably against a minutes-wide allowance (the one exception: under spec v0.2 a designator-less `generated.at` is an error reported by `generated-shape`, so it is skipped here silently rather than noticed twice). Under spec v0.3 a DATE-only timestamp is admitted by the spec (section 5) and compared as the start of that UTC day. Assessed for the same docs as `sources-fresh` (a `sources` list and a repo root); see docs/staleness.md for how the two rules relate.",
   run(ctx) {
     const findings: Finding[] = [];
 
@@ -354,7 +356,33 @@ export const sourcesFreshFutureRule: Rule = {
       ctx.freshnessFutureSkewSeconds ?? DEFAULT_FUTURE_SKEW_SECONDS;
 
     for (const { doc } of docsWithSources) {
-      const timestampEpoch = getTimestampEpoch(doc.frontmatter.parsed);
+      const rawTimestamp = getRawTimestampString(doc.frontmatter.parsed);
+      // OKF v0.3 section 5 admits a DATE-only stamp: the
+      // instant it names is the start of that UTC day (dayStartUtcMs), and
+      // a day start is exactly as comparable against a commit time as any
+      // designator-carrying value -- the local-timezone ambiguity the gate
+      // below skips on belongs to designator-less DATE-TIMES, and a bare
+      // date does not have it. So under v0.3 a date-only effective stamp
+      // gets a real verdict here (a date after the doc's commit day is
+      // FUTURE-DATED, the commit day's own date is not); under v0.1 and
+      // v0.2 it keeps being skipped below, byte-identical to before. A
+      // date-only value that is no real calendar day (February 30) gets no
+      // day start either (`dayStartUtcMs`'s round trip rejects the day roll
+      // `Date.parse` would otherwise apply) and falls through to the skip
+      // below, like any other value this check cannot pin to an instant.
+      // The path reads the EFFECTIVE stamp, so this is the v0.1 `timestamp`
+      // key's shape too, not just `generated.at`.
+      const dayStartMs =
+        isV03OrLater(ctx.specVersion) &&
+        rawTimestamp !== undefined &&
+        isDateOnlyTimestamp(rawTimestamp)
+          ? dayStartUtcMs(rawTimestamp)
+          : undefined;
+
+      const timestampEpoch =
+        dayStartMs === undefined
+          ? getTimestampEpoch(doc.frontmatter.parsed)
+          : Math.floor(dayStartMs / 1000);
       if (timestampEpoch === undefined) continue;
 
       // A string timestamp with no `Z`/numeric-offset suffix parses in the
@@ -362,12 +390,17 @@ export const sourcesFreshFutureRule: Rule = {
       // check's verdict swing by hours between machines against a
       // minutes-wide allowance -- not usable. A native `Date` frontmatter
       // value (see getTimestampEpoch's doc comment) carries no such
-      // ambiguity and always passes this gate. sources-fresh's own
+      // ambiguity and always passes this gate, and so does a v0.3 date-only
+      // value, whose instant the block above already fixed to the UTC day
+      // start (`dayStartMs` set). sources-fresh's own
       // thresholds are in days, wide enough that this ambiguity doesn't
       // practically matter there, so this gate is deliberately NOT applied
       // to that rule.
-      const rawTimestamp = getRawTimestampString(doc.frontmatter.parsed);
-      if (rawTimestamp !== undefined && !hasUtcDesignator(rawTimestamp)) {
+      if (
+        rawTimestamp !== undefined &&
+        !hasUtcDesignator(rawTimestamp) &&
+        dayStartMs === undefined
+      ) {
         // One exception: under spec v0.2 a designator-less `generated.at`
         // is not "skip, unknowable", it is a spec violation, and
         // `generated-shape` reports it as an ERROR naming the same value.
@@ -376,7 +409,14 @@ export const sourcesFreshFutureRule: Rule = {
         // (the `continue` below), just silently, with the error carrying
         // the message. A designator-less v0.1 `timestamp` (the fallback a
         // v0.2 doc without `generated.at` also gets) keeps the notice,
-        // byte-identical to before this exception existed.
+        // byte-identical to before this exception existed. Under v0.3 the
+        // exception still covers the designator-less DATE-TIME that stays
+        // an error there; a valid date-only value never reaches this branch
+        // (the block above gave it a day start) while an impossible calendar
+        // date (February 30) does, and is skipped here -- silently for a
+        // `generated.at` doc, since `generated-shape` reports it as naming
+        // no instant, and with the notice for a v0.1 `timestamp` doc, as for
+        // any other designator-less value.
         if (!(
           isV02OrLater(ctx.specVersion) &&
           getGeneratedAtValue(doc.frontmatter.parsed) !== undefined
