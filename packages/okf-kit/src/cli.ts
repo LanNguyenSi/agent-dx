@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import { loadBundle } from "./bundle.js";
+import { bundleDocsFor, loadBundle } from "./bundle.js";
 import {
   renderDocsForJson,
   renderDocsForText,
@@ -213,6 +213,19 @@ export function runCheck(
   if (options.spec !== undefined) {
     ctx.specVersion = parseSpecVersion(options.spec);
   }
+  // OKF v0.3 (section 3.2, conformance 11.1): dot files and dot
+  // directories are not part of the bundle, so under v0.3 every rule
+  // runs on the dot-free doc list. This sits AFTER the `--spec` override
+  // above because the version that override settled -- not the one
+  // `loadBundle` detected -- decides whether the exclusion applies
+  // (`--spec v0.3` on a detected-v0.2 bundle excludes dot paths, and
+  // `--spec v0.1`/`v0.2` on a detected-v0.3 bundle checks them again).
+  // `loadBundle` itself stays version-blind so v0.1 and v0.2 keep
+  // reporting dot-path findings. The other `loadBundle` callers
+  // (`runDocsFor`, `runRestamp`, `runRepoint`) apply the same filter
+  // with the version `loadBundle` detected (they have no `--spec`), so
+  // restamp never re-stamps a doc `check` does not report.
+  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
   if (options.requireAnchors) {
     ctx.requireAnchors = { allow: options.requireAnchorsAllow ?? [] };
   }

@@ -4,9 +4,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadBundle } from "../src/bundle.js";
 import { parseSpecVersion, runCheck } from "../src/cli.js";
+import { runDocsFor } from "../src/docs-for.js";
 import { UsageError } from "../src/errors.js";
+import { runRepoint } from "../src/repoint.js";
+import { runRestamp } from "../src/restamp.js";
 import type { Finding } from "../src/types.js";
-import { writeDoc } from "./git-helpers.js";
+import { createTmpGitRepo, writeDoc } from "./git-helpers.js";
 import { FIXTURES_DIR, loadFixture, runCli } from "./helpers.js";
 
 // OKF v0.2 spec-version detection (`okf_version` on the bundle-root
@@ -296,4 +299,195 @@ describe("check --spec through the CLI", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("--spec must be one of v0.1, v0.2, v0.3");
   });
+});
+
+// OKF v0.3 (section 3.2, conformance 11.1): dot files and dot directories
+// are not part of the bundle. `runCheck` excludes every doc whose path has
+// a `.`-leading segment from ALL rules, and it does so AFTER the `--spec`
+// override, so the overridden version -- not the detected one -- decides
+// (the v0.2-detected + `--spec v0.3` row pins that order; the reverse
+// override back to v0.1/v0.2 pins that the override, not the bundle, is
+// what re-enables the checks). v0.1 and v0.2 keep checking dot paths: the
+// detected-v0.2 row is the new v0.2 baseline row (the walk and the rules
+// are byte-identical to before; the v01/v02 baseline snapshots pin the
+// unchanged corpus). The dot doc carries a broken link as well as the
+// missing frontmatter so the exclusion is shown for more than one rule,
+// and the non-dot doc keeps its own finding so the filter cannot pass by
+// dropping the whole doc list. Symlinks stay out of the walk in every
+// version, pinned by test/links-resolve-symlinks.test.ts, unchanged here.
+interface DotCase {
+  case: string;
+  okfVersion: "0.2" | "0.3";
+  spec?: "v0.1" | "v0.2" | "v0.3";
+  dotChecked: boolean;
+}
+
+const DOT_BUNDLE_FILES: Record<string, string> = {
+  "doc.md": "---\ntype: concept\n---\n[nope](missing.md)\n",
+  ".foo.md": "# dot file, no frontmatter\n",
+  ".hidden/x.md": "# dot dir, no frontmatter\n\n[x](missing.md)\n",
+  "sub/.hooks/x.md": "# nested dot dir, no frontmatter\n",
+};
+
+const DOT_CHECKED_EXPECTED = [
+  "frontmatter-required .foo.md",
+  "frontmatter-required .hidden/x.md",
+  "frontmatter-required sub/.hooks/x.md",
+  "links-resolve .hidden/x.md",
+].sort();
+
+function writeDotBundle(dir: string, okfVersion: "0.2" | "0.3"): void {
+  fs.writeFileSync(
+    path.join(dir, "index.md"),
+    `---\nokf_version: "${okfVersion}"\n---\n# Root index\n`,
+  );
+  for (const [rel, content] of Object.entries(DOT_BUNDLE_FILES)) {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  }
+}
+
+const isDotPath = (file: string): boolean =>
+  file.startsWith(".") || file.includes("/.");
+
+const DOT_CASES: DotCase[] = [
+  {
+    case: "detected v0.2 checks dot paths (unchanged v0.2 baseline)",
+    okfVersion: "0.2",
+    dotChecked: true,
+  },
+  {
+    case: "--spec v0.3 on the detected-v0.2 bundle ignores dot paths (filter runs after the override)",
+    okfVersion: "0.2",
+    spec: "v0.3",
+    dotChecked: false,
+  },
+  {
+    case: "detected v0.3 ignores dot paths",
+    okfVersion: "0.3",
+    dotChecked: false,
+  },
+  {
+    case: "--spec v0.2 on the detected-v0.3 bundle checks dot paths again",
+    okfVersion: "0.3",
+    spec: "v0.2",
+    dotChecked: true,
+  },
+  {
+    case: "--spec v0.1 on the detected-v0.3 bundle checks dot paths again",
+    okfVersion: "0.3",
+    spec: "v0.1",
+    dotChecked: true,
+  },
+];
+
+describe("v0.3 dot-path exclusion (check --spec)", () => {
+  it.each(DOT_CASES)("$case", (c) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-dotpath-"));
+    try {
+      writeDotBundle(dir, c.okfVersion);
+      const findings = runCheck(dir, {
+        repoRoot: dir,
+        runGit: () => null,
+        spec: c.spec,
+      }).findings;
+      const dotFindings = findings.filter((f) => isDotPath(f.file));
+      if (c.dotChecked) {
+        expect(dotFindings.map((f) => `${f.ruleId} ${f.file}`).sort()).toEqual(
+          DOT_CHECKED_EXPECTED,
+        );
+        expect(dotFindings.every((f) => f.severity === "error")).toBe(true);
+      } else {
+        expect(dotFindings).toEqual([]);
+      }
+      // The non-dot doc keeps its own finding in every row: the exclusion
+      // must never widen to the whole bundle.
+      expect(
+        findings
+          .filter((f) => f.file === "doc.md")
+          .map((f) => f.ruleId)
+          .sort(),
+      ).toEqual(["links-resolve"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the CLI reports the dot-file findings under --spec v0.2 and hides them under --spec v0.3", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-dotpath-cli-"));
+    try {
+      writeDotBundle(dir, "0.2");
+      const base = ["check", dir, "--repo-root", dir];
+      const asV02 = runCli([...base, "--spec", "v0.2"]);
+      expect(asV02.status).toBe(1);
+      expect(asV02.stdout).toContain(".hidden/x.md");
+      expect(asV02.stdout).toContain("sub/.hooks/x.md");
+
+      const asV03 = runCli([...base, "--spec", "v0.3"]);
+      expect(asV03.status).toBe(1); // doc.md's own broken link stays
+      expect(asV03.stdout).toContain("doc.md");
+      expect(asV03.stdout).not.toContain(".hidden/x.md");
+      expect(asV03.stdout).not.toContain(".foo.md");
+      expect(asV03.stdout).not.toContain("sub/.hooks/x.md");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Under v0.3 a dot path is not part of the bundle for any command, not only
+// for `check`: restamp would otherwise re-stamp a doc `check` never reports
+// stale, and docs-for and repoint would answer for a file outside the
+// bundle. Under v0.2 all three keep seeing it.
+describe("dot paths outside check: restamp, docs-for and repoint", () => {
+  it.each([
+    { version: "0.2", seen: true },
+    { version: "0.3", seen: false },
+  ])(
+    "a stale, cited dot doc in a v$version bundle is seen: $seen",
+    ({ version, seen }) => {
+      const r = createTmpGitRepo();
+      try {
+        const T0 = "2026-01-01T00:00:00Z";
+        const T1 = "2026-01-02T00:00:00Z";
+        r.commitFiles(
+          [
+            {
+              relPath: "docs/okf/index.md",
+              content: `---\nokf_version: "${version}"\n---\n\n# Index\n`,
+            },
+            {
+              relPath: "docs/okf/.hidden/x.md",
+              content: `---\ntype: concept\ntimestamp: ${T0}\nsources:\n  - src/a.ts\n---\n\n# X\n\nSee \`src/a.ts:2\`.\n`,
+            },
+            { relPath: "src/a.ts", content: "one\ntwo\n" },
+          ],
+          T0,
+        );
+        r.git(["tag", "base"]);
+        r.commitFile("src/a.ts", "zero\none\ntwo\n", T1);
+        const bundleDir = path.join(r.dir, "docs/okf");
+        const restamped = runRestamp(bundleDir, {
+          repoRoot: r.dir,
+          now: () => Date.parse("2026-01-03T00:00:00Z"),
+        }).stamped.map((s) => s.doc);
+        const covering = runDocsFor(bundleDir, ["src/a.ts"], {
+          repoRoot: r.dir,
+        }).matches.map((m) => m.doc);
+        const repointed = runRepoint(bundleDir, {
+          base: "base",
+          repoRoot: r.dir,
+        }).rewrites.map((w) => w.doc);
+        const expected = seen ? [".hidden/x.md"] : [];
+        expect({ restamped, covering, repointed }).toEqual({
+          restamped: expected,
+          covering: expected,
+          repointed: expected,
+        });
+      } finally {
+        r.cleanup();
+      }
+    },
+  );
 });

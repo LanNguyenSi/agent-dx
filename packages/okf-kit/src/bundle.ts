@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
+import { isV03OrLater } from "./spec-version.js";
 import { isRecord } from "./util.js";
 import type {
   BundleContext,
@@ -145,6 +146,39 @@ function walkMarkdownFiles(dir: string): string[] {
     }
   }
   return out;
+}
+
+/**
+ * Whether any segment of a bundle-relative, forward-slash-separated path
+ * starts with `.`: OKF v0.3 keeps dot files (`.foo.md`) and dot directories
+ * (`.hidden/x.md`) out of the bundle, and `runCheck` uses this to exclude
+ * such docs from every rule under v0.3 (after the `--spec` override, which
+ * is what decides the spec generation; see `src/cli.ts`).
+ *
+ * The filter lives HERE (a predicate over the loaded doc list) and NOT in
+ * `walkMarkdownFiles`: the walk is shared by every spec version and by
+ * every `loadBundle` caller, v0.1 and v0.2 bundles keep being checked
+ * against their dot files exactly as before, and the walk has no spec
+ * version to gate on.
+ */
+export function hasDotPathSegment(relPath: string): boolean {
+  return relPath.split("/").some((segment) => segment.startsWith("."));
+}
+
+/**
+ * The docs that belong to the bundle under the given spec version: under
+ * OKF v0.3 and later every doc with a dot path segment is dropped, under
+ * v0.1 and v0.2 the list is returned unchanged. `check` (after its
+ * `--spec` override), `restamp`, `docs-for` and `repoint` all take their
+ * doc list from here, so no command sees a doc `check` does not.
+ */
+export function bundleDocsFor(
+  docs: BundleDoc[],
+  specVersion: SpecVersion,
+): BundleDoc[] {
+  return isV03OrLater(specVersion)
+    ? docs.filter((doc) => !hasDotPathSegment(doc.relPath))
+    : docs;
 }
 
 /**

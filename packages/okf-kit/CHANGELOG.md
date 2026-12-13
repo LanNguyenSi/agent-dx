@@ -28,8 +28,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshots pass untouched); the v0.3 parity test now pins, as an
   explicit list, exactly this documented deviation and still requires
   every other finding of a v0.3 bundle to match the same bundle declared
-  as v0.2. The other v0.3 relaxations (non-concept `.md` files, date-only
-  timestamps, `team:` actors) are not implemented yet.
+  as v0.2.
+
+- `frontmatter-required` implements the OKF v0.3 non-concept relaxation
+  (section 3.2, conformance 11.1): under v0.3 a `.md` file with no
+  frontmatter block, or with a `type` that is absent or blank, is not a
+  concept, so that finding drops from error to warning and its message
+  names "not a concept". An unparseable frontmatter block stays an error
+  under every version: a malformed block is not an absent one. v0.1 and
+  v0.2 are unchanged (both baseline snapshots pass untouched). `check`
+  additionally excludes, under v0.3 only, every doc whose bundle-relative
+  path has a segment starting with `.` (a dot file like `.foo.md`, or any
+  file under a dot directory like `.hidden/x.md`) from every rule,
+  because v0.3 keeps dot paths out of the bundle; the exclusion runs
+  after the `--spec` override, so `--spec v0.3` on a detected-v0.2
+  bundle ignores dot paths and `--spec v0.1` or `--spec v0.2` on a
+  detected-v0.3 bundle checks them again. The `loadBundle` walk stays
+  version-blind (v0.1 and v0.2 keep their dot-path findings, and
+  symlinks stay skipped in every version). `docs-for`, `restamp` and
+  `repoint` drop dot paths under the detected v0.3 too (they have no
+  `--spec`), so `restamp` never re-stamps a doc `check` does not report;
+  as a consequence, under v0.3 an uncommitted dot file inside a
+  directory source counts as a dirty source for `restamp`, because
+  `restamp` no longer writes dot docs.
+  The remaining v0.3
+  relaxations (date-only timestamps, `team:` actors) are not implemented
+  yet.
 
 ## [0.26.0] - 2026-12-13
 

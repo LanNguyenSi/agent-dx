@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadBundle } from "./bundle.js";
+import { bundleDocsFor, loadBundle } from "./bundle.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
 import { visible } from "./terminal.js";
@@ -123,6 +123,8 @@ export function runDocsFor(
     );
   }
   const ctx = loadBundle(resolvedBundleDir, repoRoot, options.runGit);
+  // Under v0.3 dot paths are not part of the bundle (as in `check`).
+  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
 
   const givenAbsPaths = paths.map((p) => resolveGivenPath(repoRoot, p));
 
