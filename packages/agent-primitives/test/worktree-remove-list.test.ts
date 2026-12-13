@@ -904,7 +904,8 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
     /** The remote is removed, so no default base can be resolved. */
     noRemote?: boolean;
     force?: boolean;
-    gh: "match" | "other" | "empty" | "fails" | "noisy" | "absent";
+    gh:
+      "match" | "other" | "empty" | "fails" | "noisy" | "multiline" | "absent";
     expect: "removed" | "refused";
     reason?: string;
     messageHas?: string;
@@ -1006,6 +1007,20 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
       },
     },
     {
+      name: "a short multi-line gh failure keeps only its first line",
+      gh: "multiline",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "gh failed: boom",
+      messageLacks: "second line",
+      ghCalls: 1,
+      merged: {
+        merged: "unknown",
+        via: "none",
+        reason: "not an ancestor of the base, and gh failed: boom",
+      },
+    },
+    {
       name: "a pushed branch is removed without asking gh",
       pushed: true,
       gh: "match",
@@ -1033,6 +1048,7 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
       empty: "[]",
       fails: null,
       noisy: null,
+      multiline: null,
       absent: undefined,
     }[row.gh];
     if (row.noRemote === true) git(f.repo, ["remote", "remove", "origin"]);
@@ -1044,7 +1060,9 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
               recordArgs: true,
               ...(row.gh === "noisy"
                 ? { stderr: `\n  \n${"E".repeat(500)}\nsecond line leaks\n` }
-                : {}),
+                : row.gh === "multiline"
+                  ? { stderr: "\nboom\nsecond line leaks\n" }
+                  : {}),
             }),
           };
 
