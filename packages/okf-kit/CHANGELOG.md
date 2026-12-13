@@ -51,9 +51,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a consequence, under v0.3 an uncommitted dot file inside a
   directory source counts as a dirty source for `restamp`, because
   `restamp` no longer writes dot docs.
-  The remaining v0.3
-  relaxations (date-only timestamps, `team:` actors) are not implemented
-  yet.
+
+- `generated-shape` and `sources-fresh-future` implement the OKF v0.3
+  timestamp and actor relaxations. Under v0.3 `generated.at` may be a date
+  (`YYYY-MM-DD`, quoted or native YAML, section 5): it names the start of
+  that UTC day, is accepted by `generated-shape` instead of reported as the
+  designator-less error, and `sources-fresh-future` compares it against the
+  doc's own last commit as that day start (a date after the commit day is
+  FUTURE-DATED, the commit day's own date is not). A
+  designator-less date-time stays the v0.2 error under v0.3, and an `at`
+  naming no instant stays the same warning. Also under v0.3, `generated.by`
+  admits any `<scheme>:<id>` actor (section 7), so `team:x` is as valid as
+  `human:` or `process:`, and `<producer>/<version>` stays valid; a value
+  with neither a colon nor a slash warns as before, with the v0.3 message
+  naming the two v0.3 shapes. v0.1 and v0.2 are unchanged (both baseline
+  snapshots pass untouched, and v0.2 still reports the date-only stamp as
+  the designator-less error, still warns for `team:x`, and still skips the
+  date-only value in `sources-fresh-future` silently); the v0.3 parity test
+  adds this changed v0.3 warning message to its list of documented
+  deviations.
 
 ## [0.26.0] - 2026-12-13
 

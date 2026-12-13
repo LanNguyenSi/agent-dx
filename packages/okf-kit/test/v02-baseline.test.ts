@@ -94,6 +94,16 @@ const V03_ALLOWED_DEVIATIONS: Array<{
     ruleId: "reserved-files-bare",
     file: "index.md",
   },
+  {
+    // v0.3 section 7 admits any `<scheme>:<id>` actor as `generated.by`
+    // (`team:x` as valid as `human:` or `process:`). The `bot` value in
+    // this fixture carries neither a colon nor a slash, so it warns under
+    // v0.3 exactly as under v0.2; only the message changes, from naming
+    // the three v0.2 shapes to naming the two v0.3 ones.
+    fixture: "spec-v02-generated",
+    ruleId: "generated-shape",
+    file: "doc-by.md",
+  },
 ];
 
 describe("v0.2 fixture baseline", () => {

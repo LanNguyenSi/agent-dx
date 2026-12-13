@@ -100,6 +100,25 @@ describe("generated-shape", () => {
       expect(runWithBy("bot", "v0.1")).toBe(1);
     });
 
+    // v0.3 section 7 admits any `<scheme>:<id>` actor (`team:x` as valid as
+    // `human:` or `process:`), and `<producer>/<version>` stays valid; a
+    // value with neither a colon nor a slash still warns. The v0.2 rows pin
+    // that none of this reached v0.1/v0.2: `team:x` warns there.
+    it.each([
+      { spec: "v0.2", by: "team:x", findings: 1 },
+      { spec: "v0.2", by: "okf-kit/0.26.0", findings: 0 },
+      { spec: "v0.3", by: "team:x", findings: 0 },
+      { spec: "v0.3", by: "okf-kit/0.26.0", findings: 0 },
+      { spec: "v0.3", by: "human:alice", findings: 0 },
+      { spec: "v0.3", by: "process:daily-digest", findings: 0 },
+      { spec: "v0.3", by: "foo", findings: 1 },
+    ])(
+      "generated.by `$by` under spec $spec yields $findings finding(s)",
+      ({ spec, by, findings }) => {
+        expect(runWithBy(by, spec as SpecVersion)).toBe(findings);
+      },
+    );
+
     it("both keys naming the SAME instant is a redundant mid-migration stamp, not a divergence", () => {
       fs.writeFileSync(path.join(dir, "index.md"), "# Index\n");
       writeDoc(dir, "doc.md", {
@@ -204,5 +223,129 @@ describe("generated-shape", () => {
         runWithAt({ present: true, value: "2026-01-05T00:00:00Z" }),
       ).toEqual([]);
     });
+
+    // The at value spelled RAW in the YAML, so the quoted string, the native
+    // (plain) date and an explicit `!!timestamp`-tagged native Date each get
+    // pinned as their own shape, not through YAML.stringify's normalization.
+    function runWithRawAt(
+      atLine: string,
+      spec: SpecVersion,
+    ): ReturnType<typeof generatedShapeRule.run> {
+      fs.rmSync(dir, { recursive: true, force: true });
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-genat-"));
+      fs.writeFileSync(path.join(dir, "index.md"), "# Index\n");
+      fs.writeFileSync(
+        path.join(dir, "doc.md"),
+        [
+          "---",
+          "type: concept",
+          "generated:",
+          "  by: okf-kit/0.19.0",
+          `  ${atLine}`,
+          "---",
+          "",
+          "# Doc",
+          "",
+        ].join("\n"),
+      );
+      const ctx: BundleContext = loadBundle(dir);
+      ctx.specVersion = spec;
+      return generatedShapeRule.run(ctx);
+    }
+
+    // v0.3 section 5 admits a date-only `generated.at`, read as the start of
+    // that UTC day; v0.1/v0.2 keep rejecting it as the designator-less value
+    // it is there. A value that names no instant (month 13) is the same
+    // warning under both versions, and a designator-less DATE-TIME stays the
+    // v0.2 error under v0.3: the relaxation is only for the date-only shape.
+    // The native Date rows pin that a real Date instance never needed a
+    // designator, under either version.
+    it.each([
+      {
+        label: "quoted date-only",
+        atLine: 'at: "2026-12-13"',
+        spec: "v0.2",
+        findings: 1,
+        severity: "error",
+        message: "no explicit UTC designator",
+      },
+      {
+        label: "quoted date-only",
+        atLine: 'at: "2026-12-13"',
+        spec: "v0.3",
+        findings: 0,
+        severity: null,
+        message: null,
+      },
+      {
+        label: "native (plain) date",
+        atLine: "at: 2026-12-13",
+        spec: "v0.2",
+        findings: 1,
+        severity: "error",
+        message: "no explicit UTC designator",
+      },
+      {
+        label: "native (plain) date",
+        atLine: "at: 2026-12-13",
+        spec: "v0.3",
+        findings: 0,
+        severity: null,
+        message: null,
+      },
+      {
+        label: "!!timestamp-tagged native Date",
+        atLine: "at: !!timestamp 2026-12-13",
+        spec: "v0.2",
+        findings: 0,
+        severity: null,
+        message: null,
+      },
+      {
+        label: "!!timestamp-tagged native Date",
+        atLine: "at: !!timestamp 2026-12-13",
+        spec: "v0.3",
+        findings: 0,
+        severity: null,
+        message: null,
+      },
+      {
+        label: "invalid date (month 13)",
+        atLine: 'at: "2026-13-45"',
+        spec: "v0.2",
+        findings: 1,
+        severity: "warning",
+        message: "names no instant",
+      },
+      {
+        label: "invalid date (month 13)",
+        atLine: 'at: "2026-13-45"',
+        spec: "v0.3",
+        findings: 1,
+        severity: "warning",
+        message: "names no instant",
+      },
+      {
+        label: "designator-less date-time",
+        atLine: 'at: "2026-12-13T10:00:00"',
+        spec: "v0.3",
+        findings: 1,
+        severity: "error",
+        message: "no explicit UTC designator",
+      },
+    ])(
+      "$label under spec $spec yields $findings finding(s)",
+      ({ atLine, spec, findings, severity, message }) => {
+        const found = runWithRawAt(atLine, spec as SpecVersion);
+        expect(found).toHaveLength(findings);
+        if (severity !== null) {
+          expect(found[0]).toMatchObject({
+            ruleId: "generated-shape",
+            severity,
+          });
+          expect(found[0].message).toContain(message);
+        }
+      },
+    );
   });
 });

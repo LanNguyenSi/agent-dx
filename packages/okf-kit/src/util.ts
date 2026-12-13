@@ -442,6 +442,35 @@ export function hasUtcDesignator(raw: string): boolean {
 }
 
 /**
+ * Whether a timestamp string spells a DATE and nothing else (`YYYY-MM-DD`,
+ * nothing after it). OKF v0.3 section 5 admits such a date-only stamp as
+ * `generated.at` (v0.2 required a full date-time with an explicit offset);
+ * the instant it names is the start of that UTC day, so `parseTimestampInstantMs`
+ * reads it unchanged (appending `Z` to a bare date parses as UTC midnight,
+ * exactly the day start the spec means). A value that merely LOOKS like a
+ * date but does not exist (month 13) still matches here; whether it names an
+ * instant at all stays `parseTimestampInstantMs`'s (i.e. `Date.parse`'s) call,
+ * so this predicate never decides usability on its own.
+ */
+export function isDateOnlyTimestamp(raw: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+}
+
+/**
+ * The instant a date-only stamp (`isDateOnlyTimestamp`) names under OKF v0.3
+ * section 5: the start of that UTC day, spelled out explicitly rather than
+ * left to how `Date.parse` happens to treat a designator-less bare date.
+ * Returns undefined for a value that is not a real calendar instant on that
+ * day's spelling (month 13, day 45), the same NaN-to-undefined convention the
+ * other parsers here use. Sole caller: `sources-fresh-future`'s v0.3
+ * date-only comparison.
+ */
+export function dayStartUtcMs(raw: string): number | undefined {
+  const ms = Date.parse(`${raw.trim()}T00:00:00Z`);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
  * A canonical identity string for the effective stamp VALUE (`generated.at`
  * when present, else the frontmatter `timestamp`), or undefined when it is
  * absent, blank, or not a scalar this tool understands. Two docs (or two

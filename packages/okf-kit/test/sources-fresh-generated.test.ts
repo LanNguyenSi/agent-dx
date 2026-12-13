@@ -324,4 +324,114 @@ describe("v0.2 generated.at freshness", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0].message).toContain("STALE");
   });
+
+  // OKF v0.3 section 5 admits a DATE-only stamp, and this package gives
+  // `sources-fresh-future` a real verdict for it: the instant compared is
+  // the start of that UTC day, so a date after the doc's commit day is
+  // FUTURE-DATED and the commit day's own date is not. v0.1 and v0.2 keep
+  // skipping such a stamp (silently, since `generated-shape` already
+  // reports it as an error there), quoted or native-spelled alike; a value
+  // that names no instant (month 13) is no comparison under any version.
+  // The doc's own commit is pinned at 2026-01-05T12:00:00Z in every row,
+  // so "that day" (00:00 before the commit -> not future) and "the day
+  // after" (00:00 after the commit + skew -> future) are exact boundaries.
+  function dateOnlyDoc(atLine: string, by = "okf-kit/0.26.0"): string {
+    return [
+      "---",
+      "type: concept",
+      "sources: [source.ts]",
+      "generated:",
+      `  by: ${by}`,
+      `  at: ${atLine}`,
+      "---",
+      "",
+      "# Doc",
+      "",
+    ].join("\n");
+  }
+
+  it.each([
+    { okfVersion: "0.2", atLine: '"2026-01-05"', future: 0 },
+    { okfVersion: "0.2", atLine: '"2026-01-06"', future: 0 },
+    { okfVersion: "0.2", atLine: '"2026-13-45"', future: 0 },
+    { okfVersion: "0.3", atLine: '"2026-01-05"', future: 0 },
+    { okfVersion: "0.3", atLine: '"2026-01-06"', future: 1 },
+    { okfVersion: "0.3", atLine: "2026-01-05", future: 0 },
+    { okfVersion: "0.3", atLine: "2026-01-06", future: 1 },
+    { okfVersion: "0.3", atLine: '"2026-13-45"', future: 0 },
+  ])(
+    "okf_version $okfVersion with `at: $atLine` gives $future FUTURE-DATED finding(s)",
+    ({ okfVersion, atLine, future }) => {
+      repo.commitFile(
+        "source.ts",
+        "export const a = 1;\n",
+        "2026-01-01T00:00:00Z",
+      );
+      writeV02Index(repo, okfVersion);
+      repo.commitFile(
+        "bundle/doc.md",
+        dateOnlyDoc(atLine),
+        "2026-01-05T12:00:00Z",
+      );
+
+      const findings = sourcesFreshFutureRule.run(
+        loadBundle(bundleDirOf(repo), repo.dir),
+      );
+      expect(findings).toHaveLength(future);
+      if (future === 1) {
+        expect(findings[0]).toMatchObject({
+          ruleId: "sources-fresh-future",
+          severity: "warning",
+        });
+        expect(findings[0].message).toContain("FUTURE-DATED");
+        // The date-only stamp is compared as 00:00:00.000Z of its own day.
+        expect(findings[0].message).toContain("2026-01-06T00:00:00.000Z");
+      }
+    },
+  );
+
+  it("a v0.3 bundle with a date-only generated.at and a team:x actor checks clean", () => {
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2026-01-01T00:00:00Z",
+    );
+    writeV02Index(repo, "0.3");
+    repo.commitFile(
+      "bundle/doc.md",
+      dateOnlyDoc('"2026-01-05"', "team:x"),
+      "2026-01-05T12:00:00Z",
+    );
+
+    const result = runCheck(bundleDirOf(repo), { repoRoot: repo.dir });
+    expect(result.findings).toEqual([]);
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("the same bundle declared as v0.2 reports the date-only stamp (error) and team:x (warning)", () => {
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2026-01-01T00:00:00Z",
+    );
+    writeV02Index(repo, "0.2");
+    repo.commitFile(
+      "bundle/doc.md",
+      dateOnlyDoc('"2026-01-05"', "team:x"),
+      "2026-01-05T12:00:00Z",
+    );
+
+    const result = runCheck(bundleDirOf(repo), { repoRoot: repo.dir });
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings[0]).toMatchObject({
+      ruleId: "generated-shape",
+      severity: "warning",
+    });
+    expect(result.findings[0].message).toContain("generated.by `team:x`");
+    expect(result.findings[1]).toMatchObject({
+      ruleId: "generated-shape",
+      severity: "error",
+    });
+    expect(result.findings[1].message).toContain("no explicit UTC designator");
+  });
 });
