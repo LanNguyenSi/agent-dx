@@ -76,7 +76,7 @@ Try one of the published CLIs directly:
 
 ```bash
 npx orchestrator-workflow@0.59.1 init
-npx okf-kit@0.26.0 check path/to/bundle
+npx okf-kit@0.27.0 check path/to/bundle
 ```
 
 Both pins are the current releases at the time of writing; each package's changelog or `npm view <package> version` shows newer ones.

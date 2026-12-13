@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-13
+
 ### Changed
 
 - `reserved-files-bare` implements the first deliberate OKF v0.3
