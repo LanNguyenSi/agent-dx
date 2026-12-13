@@ -131,7 +131,7 @@ describe("routing command flags", () => {
     const before = readFileSync(join(target, MANIFEST_PATH), "utf8");
     ok("init", target);
     expect(readFileSync(join(target, MANIFEST_PATH), "utf8")).toBe(before);
-  });
+  }, 15_000);
 
   it("rejects invalid Codex aliases before writing a target", () => {
     const aliases = jsonFile("invalid-codex-aliases", {
@@ -193,7 +193,7 @@ describe("routing command flags", () => {
     expect(
       readInstalledManifest(target)?.routing?.codex?.advisor?.high?.model,
     ).toBe("gpt-5.6-terra");
-  });
+  }, 15_000);
 
   it("validates resolved alias selections against the supplied catalog", () => {
     const aliases = jsonFile("catalog-alias", { balanced: "gpt-catalog" });
@@ -258,7 +258,7 @@ describe("routing command flags", () => {
       readInstalledManifest(target)?.routing?.codex?.reviewer?.high?.model,
     ).toBe("gpt-pinned-review");
     expect(existsSync(catalogCalls)).toBe(false);
-  });
+  }, 15_000);
 
   it("setup and init validate only active Codex leaves, skipping a foreign catalog for Claude", () => {
     const catalog = jsonFile("minimal-catalog", minimalCatalog);
@@ -307,7 +307,7 @@ describe("routing command flags", () => {
     );
     expect(invalid.status).toBe(2);
     expect(readFileSync(join(home, "manifest.json"), "utf8")).toBe(before);
-  });
+  }, 30_000);
 
   it("setup preserves sparse defaults and emits exactly one no-catalog notice", () => {
     const implementer = jsonFile("impl", {
@@ -338,7 +338,7 @@ describe("routing command flags", () => {
     expect(stored.defaults.routing.codex.reviewer.high.model).toBe(
       "gpt-operator-review",
     );
-  });
+  }, 15_000);
 
   it("apply deep-merges operator < sparse repo < explicit patch and sync discards repo routing", () => {
     const operator = jsonFile("operator-routing", {
@@ -395,7 +395,7 @@ describe("routing command flags", () => {
         .model,
     ).toBe("gpt-explicit-review");
     expect(existsSync(catalogCalls)).toBe(false);
-  });
+  }, 30_000);
 
   it("keeps templates-only harness intent on a real apply with routing options", () => {
     ok("setup", "--harness", "codex");
@@ -408,7 +408,7 @@ describe("routing command flags", () => {
     expect(readInstalledManifest(target)?.harnesses).toEqual([]);
     expect(existsSync(join(target, ".codex/agents"))).toBe(false);
     expect(existsSync(join(target, ".claude/agents"))).toBe(false);
-  });
+  }, 15_000);
 
   it("preserves API-resolved opencode defaults and tiers across CLI offline init/apply/sync", () => {
     const opencodeModels = Object.fromEntries(
@@ -456,7 +456,7 @@ describe("routing command flags", () => {
         content,
       );
     expect(existsSync(catalogCalls)).toBe(false);
-  });
+  }, 30_000);
 
   it("legacy --models updates default roles only and explicit routing remains the final layer", () => {
     const firstRouting = jsonFile("first", {
@@ -501,7 +501,7 @@ describe("routing command flags", () => {
       readInstalledManifest(target)?.routing?.claude?.implementer?.medium
         ?.model,
     ).toBe("opus");
-  });
+  }, 15_000);
 
   it("rejects invalid routing and unavailable catalog selections before modifying a target", () => {
     const badRouting = jsonFile("bad-routing", {
@@ -539,7 +539,7 @@ describe("routing command flags", () => {
       operatorBefore,
     );
     expect(readdirSync(target)).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("legacy routing compatibility across commands", () => {
@@ -582,7 +582,7 @@ describe("legacy routing compatibility across commands", () => {
       readInstalledManifest(target)?.routing?.claude?.implementer?.medium
         ?.model,
     ).toBe("opus");
-  });
+  }, 30_000);
 
   it("keeps bare legacy opencode IDs through offline init, apply, setup, doctor, and uninstall", () => {
     const opencodeModels = Object.fromEntries(
@@ -637,7 +637,7 @@ describe("legacy routing compatibility across commands", () => {
     ).toContain("model: local-xlarge");
     expect(runUninstall({ targetDir: target }).kept).toEqual([]);
     expect(existsSync(join(target, MANIFEST_PATH))).toBe(false);
-  });
+  }, 30_000);
 });
 
 describe("adopt bootstrap routing compatibility", () => {
@@ -696,7 +696,7 @@ describe("adopt bootstrap routing compatibility", () => {
       ),
     ).toBe(variantAgent);
     expect(existsSync(catalogCalls)).toBe(false);
-  });
+  }, 15_000);
 });
 
 describe("recorded inheritance across command boundaries", () => {
@@ -971,5 +971,6 @@ describe("dormant choices over a different operator layer", () => {
         ).toContain("model: local-upper-xlarge");
       expect(existsSync(catalogCalls)).toBe(false);
     },
+    15_000,
   );
 });

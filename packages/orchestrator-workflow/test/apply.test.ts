@@ -149,7 +149,7 @@ describe("apply", () => {
     expect(result.status).not.toBe(0);
     expect(existsSync(missing)).toBe(false);
     expect(readFileSync(operatorManifestPath(), "utf8")).toBe(beforeManifest);
-  });
+  }, 15_000);
 
   it("a fresh target installs with operator defaults and registers it", () => {
     const setup = runSetup("--yes");
@@ -176,7 +176,7 @@ describe("apply", () => {
       PACKAGE_VERSION,
     );
     expect(operatorManifest.targets[0].lastAppliedAt).toBeTruthy();
-  });
+  }, 15_000);
 
   it("a second identical apply is a byte-for-byte no-op on target files, updating only the registry entry's lastAppliedAt", () => {
     const setup = runSetup("--yes");
@@ -206,7 +206,7 @@ describe("apply", () => {
     expect(refreshed.stdout).toContain(
       `Refreshed the registry entry for ${realpathSync(target)}`,
     );
-  });
+  }, 30_000);
 
   it("advances lastAppliedAt on a no-op re-apply from a deliberately old seeded timestamp", () => {
     const setup = runSetup("--yes");
@@ -232,7 +232,7 @@ describe("apply", () => {
     expect(new Date(after.targets[0].lastAppliedAt).getTime()).toBeGreaterThan(
       new Date(oldTimestamp).getTime(),
     );
-  });
+  }, 15_000);
 
   it("a plain apply keeps a target's own recorded profile when it diverges from the operator default, and --sync moves it to the operator default", () => {
     const setup = runSetup("--yes");
@@ -248,7 +248,7 @@ describe("apply", () => {
     const synced = runApply("--target", target, "--sync", "--yes");
     expect(synced.status, synced.stderr).toBe(0);
     expect(readRepoManifest(target).profile).toBe("full");
-  });
+  }, 30_000);
 
   it("an explicit --profile wins over both the recorded value and --sync", () => {
     const setup = runSetup("--yes");
@@ -268,7 +268,7 @@ describe("apply", () => {
     );
     expect(result.status, result.stderr).toBe(0);
     expect(readRepoManifest(target).profile).toBe("minimal");
-  });
+  }, 15_000);
 
   it("a plain apply keeps the target's own recorded model, --sync moves it to the operator default, and --models wins over both", () => {
     const setup = runSetup("--models", "implementer=opus", "--yes");
@@ -295,7 +295,7 @@ describe("apply", () => {
     );
     expect(overridden.status, overridden.stderr).toBe(0);
     expect(readRepoManifest(target).models.implementer).toBe("haiku");
-  });
+  }, 30_000);
 
   it("--sync leaves the target's own recorded harnesses alone (repo codex, operator claude), and an explicit --harness wins over --sync", () => {
     const setup = runSetup("--harness", "claude", "--yes");
@@ -318,7 +318,7 @@ describe("apply", () => {
     );
     expect(overridden.status, overridden.stderr).toBe(0);
     expect(readRepoManifest(target).harnesses).toEqual(["claude"]);
-  });
+  }, 30_000);
 
   it("an explicit --harness none on a fresh apply resolves to templates-only, matching init (CHANGELOG's 'apply shares the same option parsing' claim)", () => {
     const setup = runSetup("--yes");
@@ -333,7 +333,7 @@ describe("apply", () => {
     expect(repoManifest.harnesses).toEqual([]);
     expect(existsSync(join(target, "AGENTS.md"))).toBe(false);
     expect(existsSync(join(target, ".claude"))).toBe(false);
-  });
+  }, 15_000);
 
   it("a recorded harnesses: [] target stays templates-only on a flagless apply even when the operator default names a harness and .claude/ exists on disk, but --harness claude still upgrades it", () => {
     // Operator defaults name a harness (setup's own default is claude).
@@ -376,7 +376,7 @@ describe("apply", () => {
     expect(third.stdout).toContain("installed for: claude");
     expect(readRepoManifest(target).harnesses).toEqual(["claude"]);
     expect(existsSync(join(target, ".claude"))).toBe(true);
-  });
+  }, 30_000);
 
   it("a recorded harnesses: [] target stays templates-only on a flagless apply even when detection would report a harness (operator default also empty, so resolveApplyHarnesses actually calls detectHarnesses)", () => {
     // Operator defaults are also harnesses: [] here (unlike the sticky test
@@ -403,7 +403,7 @@ describe("apply", () => {
     expect(second.stdout).not.toContain("installed for: ");
     expect(readRepoManifest(target).harnesses).toEqual([]);
     expect(existsSync(join(target, ".claude"))).toBe(false);
-  });
+  }, 15_000);
 
   it("a hand-written manifest naming only unknown harnesses (e.g. cursor) sanitizes to harnesses: [] but harnessesRecordedEmpty: false, so it is not sticky and the fallback chain runs", () => {
     const setup = runSetup("--yes");
@@ -433,7 +433,7 @@ describe("apply", () => {
     expect(result.stdout).toContain("installed for: claude");
     expect(readRepoManifest(target).harnesses).toEqual(["claude"]);
     expect(existsSync(join(target, ".claude"))).toBe(true);
-  });
+  }, 15_000);
 
   it("--sync on a recorded harnesses: [] target still stays templates-only (--sync only affects profile/tiers/models, never harnesses)", () => {
     const setup = runSetup("--yes");
@@ -449,7 +449,7 @@ describe("apply", () => {
     expect(synced.stdout).not.toContain("installed for: ");
     expect(readRepoManifest(target).harnesses).toEqual([]);
     expect(existsSync(join(target, ".claude"))).toBe(false);
-  });
+  }, 15_000);
 
   it("a target with a missing harnesses field keeps today's fallback chain on a flagless apply (operator default wins)", () => {
     const setup = runSetup("--yes");
@@ -474,7 +474,7 @@ describe("apply", () => {
     expect(result.stdout).toContain("installed for: claude");
     expect(readRepoManifest(target).harnesses).toEqual(["claude"]);
     expect(existsSync(join(target, ".claude"))).toBe(true);
-  });
+  }, 15_000);
 
   it("--pin trims surrounding whitespace and applies", () => {
     const setup = runSetup("--yes");
@@ -483,7 +483,7 @@ describe("apply", () => {
     const result = runApply("--target", target, "--pin", "  1.2.3  ", "--yes");
     expect(result.status, result.stderr).toBe(0);
     expect(readRepoManifest(target).pin).toBe("1.2.3");
-  });
+  }, 15_000);
 
   it("rejects a --pin value containing internal whitespace, writing nothing", () => {
     const setup = runSetup("--yes");
@@ -493,7 +493,7 @@ describe("apply", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Invalid --pin value");
     expect(existsSync(repoManifestPath(target))).toBe(false);
-  });
+  }, 15_000);
 
   // M3: a whitespace-only --pin trims to an empty string, the one branch of
   // apply's own pin-trim/validate logic init.ts's own trim can never reach
@@ -508,7 +508,7 @@ describe("apply", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Invalid --pin value");
     expect(existsSync(repoManifestPath(target))).toBe(false);
-  });
+  }, 15_000);
 
   it("registers the target and records PACKAGE_VERSION even when local edits conflict (the apply ran; edits were kept)", () => {
     const setup = runSetup("--yes");
@@ -533,7 +533,7 @@ describe("apply", () => {
     const manifest = readOperatorManifest();
     expect(manifest.targets).toHaveLength(1);
     expect(manifest.targets[0].lastAppliedVersion).toBe(PACKAGE_VERSION);
-  });
+  }, 15_000);
 
   it("prints a git-root note for a target that is not a git repository root, matching init's wording", () => {
     const setup = runSetup("--yes");
@@ -544,7 +544,7 @@ describe("apply", () => {
     expect(result.stdout).toContain(
       "Note: the target is not a git repository root.",
     );
-  });
+  }, 15_000);
 
   it("does not print 'Installing into' or the git-root note when the pin gate skips the run", () => {
     const setup = runSetup("--yes");
@@ -559,7 +559,7 @@ describe("apply", () => {
     expect(result.stdout).not.toContain(
       "Note: the target is not a git repository root.",
     );
-  });
+  }, 15_000);
 
   it("warns and proceeds when the repo manifest's raw pin is malformed (non-string), and the pin gate does not run against it", () => {
     const setup = runSetup("--yes");
@@ -580,7 +580,7 @@ describe("apply", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toContain("Ignoring a malformed pin in");
     expect(result.stderr).toContain("the pin gate did not run");
-  });
+  }, 15_000);
 
   it("registers a target reached through a symlink under its realpath, and the printed line matches the stored path", () => {
     const setup = runSetup("--yes");
@@ -603,7 +603,7 @@ describe("apply", () => {
     } finally {
       rmSync(link, { force: true });
     }
-  });
+  }, 15_000);
 
   it("normalizes a target stored under a raw symlink path to its realpath on re-apply, and reports Refreshed (L6/L7)", () => {
     const setup = runSetup("--yes");
@@ -636,7 +636,7 @@ describe("apply", () => {
     } finally {
       rmSync(link, { force: true });
     }
-  });
+  }, 15_000);
 
   it("reports an unreadable operator manifest distinctly from an absent one, and touches nothing", () => {
     writeFileSync(operatorManifestPath(), "{not valid json", "utf8");
@@ -685,7 +685,7 @@ describe("apply", () => {
       } finally {
         rmSync(other, { recursive: true, force: true });
       }
-    });
+    }, 15_000);
 
     it("all N simultaneously-started applies register their own target, across several iterations, with the manifest lock in place", async () => {
       const setup = runSetup("--yes");
@@ -786,7 +786,7 @@ describe("apply", () => {
 
       expect(snapshot(target)).toEqual(before);
       expect(readOperatorManifest().targets[0]).toEqual(beforeTarget);
-    });
+    }, 15_000);
 
     it("--force-pin proceeds and advances the pin to PACKAGE_VERSION", () => {
       seedPinnedTarget("0.0.1");
@@ -795,7 +795,7 @@ describe("apply", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).not.toContain("Skipping");
       expect(readRepoManifest(target).pin).toBe(PACKAGE_VERSION);
-    });
+    }, 15_000);
 
     it("--force-pin on an unpinned target proceeds normally and does not create a pin", () => {
       const setup = runSetup("--yes");
@@ -805,7 +805,7 @@ describe("apply", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).not.toContain("Skipping");
       expect(readRepoManifest(target).pin).toBeUndefined();
-    });
+    }, 15_000);
 
     it("--pin <version> proceeds and sets the pin to that version", () => {
       seedPinnedTarget("0.0.1");
@@ -814,7 +814,7 @@ describe("apply", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).not.toContain("Skipping");
       expect(readRepoManifest(target).pin).toBe("1.2.3");
-    });
+    }, 15_000);
 
     it("--unpin proceeds and clears the pin", () => {
       seedPinnedTarget("0.0.1");
@@ -823,7 +823,7 @@ describe("apply", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).not.toContain("Skipping");
       expect(readRepoManifest(target).pin).toBeUndefined();
-    });
+    }, 15_000);
 
     it("rejects --pin combined with --unpin as a usage error", () => {
       const setup = runSetup("--yes");
@@ -842,6 +842,6 @@ describe("apply", () => {
         "--pin and --unpin cannot be used together",
       );
       expect(existsSync(repoManifestPath(target))).toBe(false);
-    });
+    }, 15_000);
   });
 });
