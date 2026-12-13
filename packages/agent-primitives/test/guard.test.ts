@@ -224,6 +224,47 @@ describe("guard: memory cap", () => {
     expect(marked(t)).toEqual([]);
   });
 
+  // The cap compares the tree's total rss with `>` (not `>=`) and nothing
+  // shifted by a MiB: a stand-in `ps` that shows the command's row at exactly
+  // the cap, and at one KiB over it, and every other row at 0, pins both
+  // sides of the comparison without depending on how the host's memory
+  // behaves.
+  it.each([
+    { kib: 131_072, reason: "none", exitCode: 0 },
+    { kib: 131_073, reason: "rss_cap", exitCode: 123 },
+  ])(
+    "a tree holding $kib KiB under a cap of 128 MiB: reason $reason, exit $exitCode",
+    async ({ kib, reason, exitCode }) => {
+      const t = tag(`rss-${String(kib)}`);
+      const command = `${process.execPath} -e setTimeout(()=>{},1500) ${t}`;
+      const flag = path.join(tmp(), "never-armed");
+      const ps = installFakePs({
+        flag,
+        fails: 0,
+        rss: { watch: command, kib },
+      });
+      let r;
+      try {
+        // Lives 1.5 s by itself, long enough for several polls (every 50 ms).
+        r = await run(process.execPath, ["-e", "setTimeout(()=>{},1500)", t], {
+          maxRssMiB: 128,
+          timeoutMs: 30_000,
+          pollMs: 50,
+        });
+      } finally {
+        ps.restore();
+      }
+      expect(r.reason).toBe(reason);
+      expect(r.exitCode).toBe(exitCode);
+      // 131073 KiB is 128.001 MiB, which reports as 128 at 0.1 MiB.
+      expect(r.peakRssMiB).toBe(128);
+      expect(r.killed.some((p) => p.command.includes(t))).toBe(
+        reason === "rss_cap",
+      );
+      expect(marked(t)).toEqual([]);
+    },
+  );
+
   it("caps the SUM over the tree: two children each under the cap are still over it", async () => {
     // Each worker holds about 60 MiB on top of node's own ~40; the cap is
     // 150, above either alone and below both together.
@@ -566,6 +607,12 @@ interface FakePsOptions {
    * `flag` once a poll of guard has surely taken a table that shows `watch`
    * in, instead of at a fixed time. Not combined with `recheck`. */
   seen?: { watch: string; file: string };
+  /** Every table the stand-in answers before `flag` exists shows the rss of
+   * the row whose whole command line is `watch` (not the shell wrapper whose
+   * line only ends with it) as `kib` KiB and that of every other row as 0, so
+   * the memory the process tree holds is exactly known. Not combined with
+   * `recheck` or `seen`. */
+  rss?: { watch: string; kib: number };
 }
 
 /**
@@ -659,7 +706,15 @@ if awk -v w=${quote(options.seen.watch)} 'substr($0, length($0) - length(w) + 1)
 cat "$SNAP"
 rm -f "$SNAP"
 exit $rc`
-      : 'exec "$REAL" "$@"'
+      : options.rss !== undefined
+        ? `# Answers like the real ps, with the rss column set: the watched row to
+# the given KiB, every other row to 0.
+SNAP="$COUNT.rss.$$"
+"$REAL" "$@" > "$SNAP" || { rm -f "$SNAP"; exit 1; }
+awk -v w=${quote(options.rss.watch)} -v k=${String(options.rss.kib)} '{ n = match($0, /^ *[0-9]+ +[0-9]+ +[0-9]+ +/); pre = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1); pre2 = substr($0, 1, length($0) - length(w)); v = (substr($0, length($0) - length(w) + 1) == w && pre2 ~ /[0-9][0-9][0-9][0-9] +$/) ? k : 0; sub(/^[0-9]+/, v, rest); print pre rest }' "$SNAP"
+rm -f "$SNAP"
+exit 0`
+        : 'exec "$REAL" "$@"'
 }
 `;
   fs.writeFileSync(path.join(dir, "ps"), script, { mode: 0o755 });

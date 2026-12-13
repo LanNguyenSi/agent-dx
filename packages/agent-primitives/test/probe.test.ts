@@ -5845,7 +5845,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5883,7 +5883,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5915,7 +5915,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
         requireBaselineEvidence: /this text never appears/,
       });
