@@ -60,7 +60,7 @@ function describeGeneratedValue(value: unknown): string {
 export const generatedShapeRule: Rule = {
   id: RULE_ID,
   description:
-    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 bundle may carry the key at all); under spec v0.2 and later the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
+    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 or later bundle may carry the key at all); under spec v0.2 and later the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {
