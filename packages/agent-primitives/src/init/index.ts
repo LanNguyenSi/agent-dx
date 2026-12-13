@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
+import { escapeLine } from "../terminal-text.js";
 import {
   isPathContained,
   physicalRealpath,
@@ -1029,16 +1030,18 @@ export function renderInitText(result: InitResult): string {
   for (const target of result.targets) {
     const suffix =
       target.status === "outdated" && target.matchedVersion
-        ? ` (matches ledger version ${target.matchedVersion})`
+        ? ` (matches ledger version ${escapeLine(target.matchedVersion)})`
         : "";
     lines.push(
-      `  [${target.status}] ${target.harness}: ${target.path}${suffix}`,
+      `  [${target.status}] ${target.harness}: ${escapeLine(target.path)}${suffix}`,
     );
   }
   if (result.warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");

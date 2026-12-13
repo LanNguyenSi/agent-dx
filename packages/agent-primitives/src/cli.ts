@@ -69,6 +69,12 @@ import {
   renderVerifySummary,
 } from "./views.js";
 import {
+  cutEscaped,
+  escapeLine,
+  escapeLines,
+  flattenLine,
+} from "./terminal-text.js";
+import {
   init,
   renderInitText,
   ALL_HARNESSES,
@@ -722,7 +728,7 @@ export function classifyStdoutError(
   }
   return {
     exitCode: 2,
-    stderrLine: `agent-primitives: stdout write failed: ${err.code ?? err.message}\n`,
+    stderrLine: `agent-primitives: stdout write failed: ${escapeLine(err.code ?? err.message)}\n`,
   };
 }
 
@@ -821,11 +827,19 @@ function textTruncationMarker(totalChars: number): string {
  * yields a short, truthful fragment rather than an output longer than the
  * caller asked for.
  */
-export function boundText(text: string, maxChars: number): string {
+export function boundText(
+  text: string,
+  maxChars: number,
+  escaped = false,
+): string {
   if (text.length <= maxChars) return text;
   const marker = textTruncationMarker(text.length);
   if (marker.length >= maxChars) return marker.slice(0, Math.max(0, maxChars));
-  return text.slice(0, maxChars - marker.length) + marker;
+  const end = maxChars - marker.length;
+  // `escaped`: a text view, whose control characters are already visible
+  // escapes (`\x1b`); the cut then never lands inside one. The JSON
+  // `--print` payload is bounded as it always was.
+  return (escaped ? cutEscaped(text, end) : text.slice(0, end)) + marker;
 }
 
 /**
@@ -887,10 +901,14 @@ function emit(
   textRenderer?: () => string,
 ): void {
   if (global.format === "text") {
+    // A renderer escapes each value it prints, one line at a time; a
+    // command without one prints the pretty envelope, whose control
+    // characters other than the C0 ones JSON already escapes (DEL, C1,
+    // bidi) are escaped here.
     const raw = textRenderer
       ? textRenderer()
-      : JSON.stringify(envelope, null, 2) + "\n";
-    writeAndExit(boundText(raw, global.maxChars), exitCode);
+      : escapeLines(JSON.stringify(envelope, null, 2)) + "\n";
+    writeAndExit(boundText(raw, global.maxChars, true), exitCode);
     return;
   }
   writeAndExit(JSON.stringify(envelope) + "\n", exitCode);
@@ -1202,8 +1220,8 @@ function parseGuardPollMs(value: string): number {
 
 function renderGuardText(result: GuardResult, command: string): string {
   const lines = [
-    `guard ${result.status}: ${result.reason} (exit ${result.exitCode})`,
-    `command: ${command}`,
+    `guard ${result.status}: ${escapeLine(result.reason)} (exit ${result.exitCode})`,
+    `command: ${escapeLine(command)}`,
     `duration: ${result.durationMs} ms, peak rss: ${result.peakRssMiB} MiB (largest process ${result.peakProcessRssMiB} MiB) of ${result.limits.maxRssMiB} MiB, ${result.polls} polls`,
   ];
   const listing = (title: string, list: GuardResult["killed"], n: number) => {
@@ -1211,16 +1229,18 @@ function renderGuardText(result: GuardResult, command: string): string {
     lines.push(`${title}: ${n}`);
     for (const p of list) {
       lines.push(
-        `  ${p.pid} ${p.inGroup ? "group" : "escaped"} ${p.rssMiB} MiB ${p.command}`,
+        `  ${p.pid} ${p.inGroup ? "group" : "escaped"} ${p.rssMiB} MiB ${escapeLine(p.command)}`,
       );
     }
   };
   listing("killed at the limit", result.killed, result.killedCount);
   listing("leftovers killed", result.leftovers, result.leftoverCount);
   listing("survivors", result.survivors, result.survivorCount);
-  for (const w of result.warnings) lines.push(`warning: ${w}`);
-  lines.push(`log: ${result.logPath}`);
-  if (result.outputTail) lines.push("output tail:", result.outputTail);
+  for (const w of result.warnings) lines.push(`warning: ${escapeLine(w)}`);
+  lines.push(`log: ${escapeLine(result.logPath)}`);
+  if (result.outputTail) {
+    lines.push("output tail:", escapeLines(result.outputTail));
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -1712,11 +1732,13 @@ function renderVerifyText(
   lines.push("checks:");
   for (const check of result.checks) {
     lines.push(
-      `  [${check.status}] ${check.name} [${check.source}]${check.command ? ` (${check.command})` : ""} - ${check.durationMs}ms`,
+      `  [${check.status}] ${escapeLine(check.name)} [${check.source}]${check.command ? ` (${escapeLine(check.command)})` : ""} - ${check.durationMs}ms`,
     );
     for (const failure of check.failures) {
       const where = [failure.file, failure.line].filter(Boolean).join(":");
-      lines.push(`    - ${where ? `${where}: ` : ""}${failure.message}`);
+      lines.push(
+        `    - ${where ? `${escapeLine(where)}: ` : ""}${escapeLine(failure.message)}`,
+      );
     }
   }
   lines.push("");
@@ -1725,13 +1747,13 @@ function renderVerifyText(
   if (logs.length > 0) {
     lines.push("");
     lines.push("logs:");
-    for (const log of logs) lines.push(`  - ${log}`);
+    for (const log of logs) lines.push(`  - ${escapeLine(log)}`);
   }
   const warnings = (envelope?.warnings ?? result.warnings) as string[];
   if (warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of warnings) lines.push(`  - ${warning}`);
+    for (const warning of warnings) lines.push(`  - ${escapeLine(warning)}`);
   }
   lines.push("");
   return lines.join("\n");
@@ -1746,31 +1768,35 @@ function renderDoctorText(result: DoctorResult): string {
     const marker = tool.found ? "OK" : "MISSING";
     const req = tool.required ? "required" : "optional";
     const version = tool.version
-      ? ` (${tool.version})`
+      ? ` (${escapeLine(tool.version)})`
       : tool.versionCheck === "timed_out"
         ? " (version check timed out)"
         : tool.versionCheck === "skipped_deadline"
           ? " (version check skipped: aggregate deadline reached)"
           : "";
-    const at = tool.path ? ` at ${tool.path}` : "";
-    lines.push(`  [${marker}] ${tool.name} (${req})${at}${version}`);
+    const at = tool.path ? ` at ${escapeLine(tool.path)}` : "";
+    lines.push(
+      `  [${marker}] ${escapeLine(tool.name)} (${req})${at}${version}`,
+    );
   }
   lines.push("");
   lines.push("checks:");
   for (const check of result.checks) {
     lines.push(
-      `  [${check.ok ? "ok" : "warn"}] ${check.name}: ${check.detail ?? ""}`,
+      `  [${check.ok ? "ok" : "warn"}] ${escapeLine(check.name)}: ${escapeLine(check.detail ?? "")}`,
     );
   }
   if (result.hints.length > 0) {
     lines.push("");
     lines.push("hints:");
-    for (const hint of result.hints) lines.push(`  - ${hint}`);
+    for (const hint of result.hints) lines.push(`  - ${escapeLine(hint)}`);
   }
   if (result.warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -1952,7 +1978,7 @@ function emitProbe(
         } omitted from the printed report (-m ${global.maxChars} ` +
           (fullResult === undefined
             ? "characters); no full result file was written, raise -m)\n"
-            : `characters); full result: ${fullResult})\n`),
+            : `characters); full result: ${escapeLine(fullResult)})\n`),
       );
     }
     writeAndExit(report.text, exitCode);
@@ -2683,7 +2709,7 @@ program
       opts.print === undefined &&
       opts.report === undefined;
     if (fullSuiteHint !== undefined && !hintInEnvelope) {
-      process.stderr.write(`${fullSuiteHint}\n`);
+      process.stderr.write(`${escapeLine(fullSuiteHint)}\n`);
     }
     // Handed to `probe` for the duration of the call: it owns SIGINT and
     // SIGTERM while it runs, because it has a mutated file to restore
@@ -2965,7 +2991,7 @@ function renderDriftText(result: DriftResult): string {
     for (const site of group) {
       const flag = site.allowlisted ? " [allowlisted]" : "";
       lines.push(
-        `${site.path}:${site.line}: ${identifier}${flag} ${site.text}`,
+        `${escapeLine(site.path)}:${site.line}: ${escapeLine(identifier)}${flag} ${escapeLine(site.text)}`,
       );
     }
   }
@@ -2976,7 +3002,9 @@ function renderDriftText(result: DriftResult): string {
   if (result.warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -3104,11 +3132,11 @@ interface HygieneCliOptions {
 function renderHygieneText(result: HygieneResult): string {
   const lines: string[] = [`status: ${result.status}`, ""];
   for (const f of result.findings) {
-    lines.push(`${f.kind}: ${f.path}: ${f.detail}`);
+    lines.push(`${f.kind}: ${escapeLine(f.path)}: ${escapeLine(f.detail)}`);
   }
   for (const d of result.intendedDeletions) {
     lines.push(
-      `intended deletion: ${d.path}: ${String(d.baseCases)} -> ${String(d.headCases)} (${String(d.dropped)} dropped, declared ${d.declared === "names" ? `by name: ${(d.names ?? []).map((n) => JSON.stringify(n)).join(", ")}` : String(d.declared)})`,
+      `intended deletion: ${escapeLine(d.path)}: ${String(d.baseCases)} -> ${String(d.headCases)} (${String(d.dropped)} dropped, declared ${d.declared === "names" ? `by name: ${(d.names ?? []).map((n) => escapeLine(JSON.stringify(n))).join(", ")}` : String(d.declared)})`,
     );
   }
   lines.push("");
@@ -3118,7 +3146,9 @@ function renderHygieneText(result: HygieneResult): string {
   if (result.warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -3353,7 +3383,7 @@ function renderPatchText(result: PatchResult): string {
   const lines: string[] = [
     `status: ${result.status}${result.dryRun ? " (dry run)" : ""}`,
   ];
-  if (result.message !== undefined) lines.push(result.message);
+  if (result.message !== undefined) lines.push(escapeLine(result.message));
   lines.push("");
   for (const e of result.edits) {
     const where =
@@ -3361,23 +3391,33 @@ function renderPatchText(result: PatchResult): string {
         ? `, lines ${e.line_ranges.map((r) => (r.start === r.end ? String(r.start) : `${String(r.start)}-${String(r.end)}`)).join(", ")}`
         : "";
     const tier = e.tier !== undefined ? ` (${e.tier}${where})` : "";
-    lines.push(`edits[${String(e.index)}] ${e.path}: ${e.status}${tier}`);
-    if (e.detail !== undefined) lines.push(`  ${e.detail}`);
+    lines.push(
+      `edits[${String(e.index)}] ${escapeLine(e.path)}: ${e.status}${tier}`,
+    );
+    if (e.detail !== undefined) lines.push(`  ${escapeLine(e.detail)}`);
     if (e.side_effect !== undefined) {
       for (const l of e.side_effect.lines) {
-        lines.push(`    line ${String(l.line)} original:   ${l.original}`);
-        lines.push(`    line ${String(l.line)} normalized: ${l.normalized}`);
+        lines.push(
+          `    line ${String(l.line)} original:   ${escapeLines(l.original)}`,
+        );
+        lines.push(
+          `    line ${String(l.line)} normalized: ${escapeLines(l.normalized)}`,
+        );
       }
     }
     if (e.hint !== undefined) {
-      lines.push(`  ${e.hint.message}`);
+      lines.push(`  ${escapeLine(e.hint.message)}`);
       for (const c of e.hint.candidates) {
         lines.push(
           `  candidate lines ${String(c.line_start)}-${String(c.line_end)} (similarity ${c.similarity.toFixed(2)}):`,
         );
         for (const d of c.differences) {
-          lines.push(`    line ${String(d.line)} expected: ${d.expected}`);
-          lines.push(`    line ${String(d.line)} actual:   ${d.actual}`);
+          lines.push(
+            `    line ${String(d.line)} expected: ${escapeLines(d.expected)}`,
+          );
+          lines.push(
+            `    line ${String(d.line)} actual:   ${escapeLines(d.actual)}`,
+          );
         }
         if (c.more_differences > 0) {
           lines.push(
@@ -3390,19 +3430,21 @@ function renderPatchText(result: PatchResult): string {
   lines.push("");
   for (const f of result.files) {
     lines.push(
-      `${f.path}: ${f.status}${f.reason !== undefined ? ` (${f.reason})` : ""}`,
+      `${escapeLine(f.path)}: ${f.status}${f.reason !== undefined ? ` (${escapeLine(f.reason)})` : ""}`,
     );
   }
   for (const f of result.files) {
     if (f.diff !== undefined) {
       lines.push("");
-      lines.push(f.diff.trimEnd());
+      lines.push(escapeLines(f.diff.trimEnd()));
     }
   }
   if (result.warnings.length > 0) {
     lines.push("");
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -3620,12 +3662,11 @@ async function runObservation(
     maxChars: fallback.maxChars,
     logDir: safeLogDir,
   });
-  emit(
-    envelope,
-    exitCode,
-    { format: fallback.format, maxChars: fallback.maxChars },
-    () => JSON.stringify(envelope, null, 2) + "\n",
-  );
+  // No renderer: `-f text` prints the pretty envelope, escaped by `emit`.
+  emit(envelope, exitCode, {
+    format: fallback.format,
+    maxChars: fallback.maxChars,
+  });
 }
 program
   .command("snapshot")
@@ -3659,24 +3700,26 @@ interface WorktreeCreateCliOptions {
 function renderWorktreeCreateText(result: CreateWorktreeResult): string {
   const lines: string[] = [
     `status: ${result.status}`,
-    `worktree: ${result.worktree.path}`,
-    `branch: ${result.worktree.branch} (${result.upstream === null ? "no upstream" : `tracks ${result.upstream}`})`,
-    `base: ${result.base.ref} @ ${result.base.sha}`,
-    result.runBase,
-    `fetch: ${result.fetch.status}${result.fetch.reason ? ` (${result.fetch.reason})` : ""}`,
-    `pointer: ${result.pointer.status}${result.pointer.reason ? ` (${result.pointer.reason})` : ""}`,
+    `worktree: ${escapeLine(result.worktree.path)}`,
+    `branch: ${escapeLine(result.worktree.branch)} (${result.upstream === null ? "no upstream" : `tracks ${escapeLine(result.upstream)}`})`,
+    `base: ${escapeLine(result.base.ref)} @ ${escapeLine(result.base.sha)}`,
+    escapeLine(result.runBase),
+    `fetch: ${result.fetch.status}${result.fetch.reason ? ` (${escapeLine(result.fetch.reason)})` : ""}`,
+    `pointer: ${result.pointer.status}${result.pointer.reason ? ` (${escapeLine(result.pointer.reason)})` : ""}`,
   ];
   for (const link of result.links.made) {
     lines.push(
-      `link: ${link.path} -> ${link.target} (exclude: ${link.exclude})`,
+      `link: ${escapeLine(link.path)} -> ${escapeLine(link.target)} (exclude: ${escapeLine(link.exclude)})`,
     );
   }
   for (const link of result.links.skipped) {
-    lines.push(`link skipped: ${link.path}: ${link.reason}: ${link.detail}`);
+    lines.push(
+      `link skipped: ${escapeLine(link.path)}: ${escapeLine(link.reason)}: ${escapeLine(link.detail)}`,
+    );
   }
   if (result.links.manifest.status !== "not_needed") {
     lines.push(
-      `link manifest: ${result.links.manifest.status}${result.links.manifest.reason ? ` (${result.links.manifest.reason})` : ""}`,
+      `link manifest: ${result.links.manifest.status}${result.links.manifest.reason ? ` (${escapeLine(result.links.manifest.reason)})` : ""}`,
     );
   }
   for (const [name, step] of [
@@ -3684,12 +3727,14 @@ function renderWorktreeCreateText(result: CreateWorktreeResult): string {
     ["smoke", result.smoke],
   ] as const) {
     lines.push(
-      `${name}: ${step.status}${step.reason ? ` (${step.reason})` : ""}`,
+      `${name}: ${step.status}${step.reason ? ` (${escapeLine(step.reason)})` : ""}`,
     );
   }
   if (result.warnings.length > 0) {
     lines.push("", "warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -3794,7 +3839,8 @@ worktreeCommand
         envelope,
         exitCode,
         { format: global.format, maxChars: global.maxChars },
-        () => `worktree create refused (${err.reason}): ${err.message}\n`,
+        () =>
+          `worktree create refused (${escapeLine(err.reason)}): ${escapeLine(err.message)}\n`,
       );
       return;
     }
@@ -3870,18 +3916,22 @@ function resolveRemovePathArg(
 function renderWorktreeRemoveText(result: RemoveWorktreeResult): string {
   const lines: string[] = [
     `status: ${result.status}`,
-    `worktree: ${result.worktree.path}${result.worktree.branch === undefined ? "" : ` (${result.worktree.branch})`}`,
-    `links removed: ${result.linksRemoved.length > 0 ? result.linksRemoved.join(", ") : "none"}`,
-    `merged: ${result.merged === null ? "not checked" : `${result.merged.merged} (${result.merged.via})`}`,
-    `branch: ${result.branch.deleted ? `deleted (${result.branch.reason})` : result.branch.reason}`,
+    `worktree: ${escapeLine(result.worktree.path)}${result.worktree.branch === undefined ? "" : ` (${escapeLine(result.worktree.branch)})`}`,
+    `links removed: ${result.linksRemoved.length > 0 ? result.linksRemoved.map(escapeLine).join(", ") : "none"}`,
+    `merged: ${result.merged === null ? "not checked" : `${result.merged.merged} (${escapeLine(result.merged.via)})`}`,
+    `branch: ${result.branch.deleted ? `deleted (${escapeLine(result.branch.reason)})` : escapeLine(result.branch.reason)}`,
     `pruned: ${result.pruned ? "yes" : "no"}`,
   ];
   if (result.sync !== null) {
-    lines.push(`sync-main: ${result.sync.status} (${result.sync.reason})`);
+    lines.push(
+      `sync-main: ${result.sync.status} (${escapeLine(result.sync.reason)})`,
+    );
   }
   if (result.warnings.length > 0) {
     lines.push("", "warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -3963,7 +4013,8 @@ worktreeCommand
           envelope,
           exitCode,
           { format: global.format, maxChars: global.maxChars },
-          () => `worktree remove refused (${err.reason}): ${err.message}\n`,
+          () =>
+            `worktree remove refused (${escapeLine(err.reason)}): ${escapeLine(err.message)}\n`,
         );
         return;
       }
@@ -4004,17 +4055,19 @@ interface WorktreeSweepCliOptions {
 function renderWorktreeSweepText(result: SweepWorktreesResult): string {
   const lines = [
     `status: ${result.status}${result.dryRun ? " (dry run)" : ""}`,
-    `root: ${result.root}`,
+    `root: ${escapeLine(result.root)}`,
     `removed: ${String(result.summary.removed)}  would remove: ${String(result.summary.wouldRemove)}  skipped: ${String(result.summary.skipped)}  ignored: ${String(result.summary.ignored)}`,
   ];
   for (const e of result.entries) {
     lines.push(
-      `${e.action}  ${e.path}  ${e.branch ?? (e.repo === undefined ? "-" : "detached")}  ${e.reason}`,
+      `${e.action}  ${escapeLine(e.path)}  ${escapeLine(e.branch ?? (e.repo === undefined ? "-" : "detached"))}  ${escapeLine(e.reason)}`,
     );
   }
   if (result.warnings.length > 0) {
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -4072,7 +4125,8 @@ worktreeCommand
         envelope,
         exitCode,
         { format: global.format, maxChars: global.maxChars },
-        () => `worktree sweep refused (${err.reason}): ${err.message}\n`,
+        () =>
+          `worktree sweep refused (${escapeLine(err.reason)}): ${escapeLine(err.message)}\n`,
       );
       return;
     }
@@ -4113,11 +4167,13 @@ function renderWorktreeListText(result: ListWorktreesResult): string {
     const dirty = w.dirty === null ? "?" : w.dirty ? "y" : "n";
     const ahead = w.ahead === null ? "?" : String(w.ahead);
     const behind = w.behind === null ? "?" : String(w.behind);
-    return `${w.path}  ${w.branch ?? "detached"}  dirty=${dirty}  ahead=${ahead} behind=${behind}  merged=${w.merged.merged}  run=${w.runPointer ?? "-"}`;
+    return `${escapeLine(w.path)}  ${escapeLine(w.branch ?? "detached")}  dirty=${dirty}  ahead=${ahead} behind=${behind}  merged=${w.merged.merged}  run=${escapeLine(w.runPointer ?? "-")}`;
   });
   if (result.warnings.length > 0) {
     lines.push("warnings:");
-    for (const warning of result.warnings) lines.push(`  - ${warning}`);
+    for (const warning of result.warnings) {
+      lines.push(`  - ${escapeLine(warning)}`);
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -4173,7 +4229,8 @@ worktreeCommand
         envelope,
         exitCode,
         { format: global.format, maxChars: global.maxChars },
-        () => `worktree list refused (${err.reason}): ${err.message}\n`,
+        () =>
+          `worktree list refused (${escapeLine(err.reason)}): ${escapeLine(err.message)}\n`,
       );
       return;
     }
@@ -4334,8 +4391,8 @@ export function renderUsageErrorSummaryLine(
   reason: string,
   message: string,
 ): string {
-  const oneLine = message.replace(/\s+/g, " ").trim();
-  return `totals: status=usage_error command=${command} reason=${reason} message=${oneLine}\n`;
+  const oneLine = flattenLine(message);
+  return `totals: status=usage_error command=${escapeLine(command)} reason=${escapeLine(reason)} message=${oneLine}\n`;
 }
 
 // Only run the CLI (and its process.exit calls) when this file is executed

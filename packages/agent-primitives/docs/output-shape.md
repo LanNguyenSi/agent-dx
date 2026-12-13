@@ -88,6 +88,14 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   silently exceeding what was asked for. `-f text` output is bounded the
   same way and never exceeds `-m`: its truncation marker names the full
   length, and below the marker's own size the marker itself is cut short.
+  In `-f text` and in the `--summary` views, a value that comes from the
+  repository, a runner or the arguments (a path, a branch name, a quoted
+  source line, a runner's failure line, a warning) prints with every
+  terminal control character shown as a visible escape (`\x1b`, `\x07`,
+  `\x7f` below U+0080, `\u009b` or `\u202e` above), so it cannot move the
+  cursor, retitle the terminal or reorder the line. The escape is applied
+  before `-m` and the per-row caps count characters and never ends inside
+  an escape. The JSON envelope, `--print` and `--report` are unchanged.
 - `-l, --log-dir <dir>`: directory for logs and full (untruncated)
   results (defaults to `$AGENT_PRIMITIVES_LOG_DIR`, or a fresh directory
   under the OS temp dir otherwise). A relative value, from the option or

@@ -744,6 +744,199 @@ describe("cli", () => {
   });
 });
 
+/** The raw ESC, BEL and C1 CSI of a value that reached the terminal. */
+const RAW_CONTROL = /[\u001b\u0007\u009b]/;
+
+describe("-f text shows control characters in values as visible escapes (CLI)", () => {
+  const ESC = "\u001b]0;pwn\u0007";
+  const VISIBLE = "\\x1b]0;pwn\\x07";
+
+  function gitRepo(): string {
+    const repo = makeTmpDir();
+    const git = (args: string[]) => execFileSync("git", args, { cwd: repo });
+    git(["init", "-q"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["config", "user.name", "test"]);
+    git(["config", "core.autocrlf", "false"]);
+    fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
+    git(["add", "-A"]);
+    git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"]);
+    return repo;
+  }
+  function commitAll(repo: string): void {
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "next"],
+      { cwd: repo },
+    );
+  }
+
+  const rows: Array<{
+    name: string;
+    setup: () => { cwd?: string; args: string[] };
+    visible: string[];
+  }> = [
+    {
+      name: "doctor: a tool name from the arguments",
+      setup: () => ({ args: ["doctor", "--required", `nb${ESC}x`] }),
+      visible: [`[MISSING] nb${VISIBLE}x`],
+    },
+    {
+      name: "hygiene: a changed path",
+      setup: () => {
+        const repo = gitRepo();
+        fs.writeFileSync(path.join(repo, `a${ESC}.bak`), "x\n");
+        commitAll(repo);
+        return { cwd: repo, args: ["hygiene", "--base", "HEAD~1"] };
+      },
+      visible: [`backup_file: a${VISIBLE}.bak: `],
+    },
+    {
+      name: "drift: a quoted source line",
+      setup: () => {
+        const repo = gitRepo();
+        fs.writeFileSync(
+          path.join(repo, "README.md"),
+          `OldThing ${ESC} \u009b31m\n`,
+        );
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const OldThing = 1;\n",
+        );
+        commitAll(repo);
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const NewThing = 1;\n",
+        );
+        commitAll(repo);
+        return {
+          cwd: repo,
+          args: ["drift", "--base", "HEAD~1", "--head", "HEAD"],
+        };
+      },
+      visible: [`OldThing ${VISIBLE} \\u009b31m`],
+    },
+    {
+      name: "verify: a failing line of a runner",
+      setup: () => {
+        const repo = makeTmpDir();
+        fs.writeFileSync(
+          path.join(repo, "package.json"),
+          JSON.stringify({ name: "fixture", version: "0.0.0" }),
+        );
+        return {
+          cwd: repo,
+          args: [
+            "verify",
+            "-c",
+            "bad",
+            "-x",
+            "bad=node -e \"console.log('FAIL ' + String.fromCharCode(27) + ']0;pwn' + String.fromCharCode(7));process.exit(1)\"",
+          ],
+        };
+      },
+      visible: [VISIBLE],
+    },
+    {
+      name: "worktree list: a worktree path",
+      setup: () => {
+        const repo = gitRepo();
+        const wt = path.join(makeTmpDir(), `w${ESC}`);
+        execFileSync("git", ["worktree", "add", "-q", "-b", "feat", wt], {
+          cwd: repo,
+        });
+        return { cwd: repo, args: ["worktree", "list"] };
+      },
+      visible: [`/w${VISIBLE}  feat  `],
+    },
+    {
+      name: "worktree remove: the refusal message",
+      setup: () => ({
+        cwd: gitRepo(),
+        args: ["worktree", "remove", `/nonexistent/nope${ESC}`],
+      }),
+      visible: [
+        `worktree remove refused (not_a_worktree): /nonexistent/nope${VISIBLE} `,
+      ],
+    },
+    {
+      name: "worktree sweep: the refusal message",
+      setup: () => ({
+        cwd: gitRepo(),
+        args: ["worktree", "sweep", "--root", `/nonexistent/nope${ESC}`],
+      }),
+      visible: [`/nonexistent/nope${VISIBLE} `],
+    },
+    {
+      name: "patch: a file path in the edit report",
+      setup: () => ({
+        cwd: gitRepo(),
+        args: ["patch", "--file", `a${ESC}.txt`, "--old", "x", "--new", "y"],
+      }),
+      visible: [`edits[0] a${VISIBLE}.txt: `],
+    },
+    {
+      name: "init: a target path",
+      setup: () => {
+        const target = path.join(makeTmpDir(), `t${ESC}`);
+        return { args: ["init", "-t", target] };
+      },
+      visible: [`/t${VISIBLE}/`],
+    },
+    {
+      name: "snapshot: the checkout path in the pretty envelope (DEL and bidi)",
+      setup: () => {
+        const dir = path.join(makeTmpDir(), "r\u007f\u202e");
+        fs.mkdirSync(dir);
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        return { cwd: dir, args: ["snapshot"] };
+      },
+      visible: ["/r\\x7f\\u202e"],
+    },
+    {
+      name: "a command without a text renderer prints its envelope, DEL, C1 and bidi controls escaped",
+      setup: () => ({
+        args: ["-C", `/nonexistent\u007f\u009b\u202e`, "doctor"],
+      }),
+      visible: ['"cwd": "/nonexistent\\x7f\\u009b\\u202e"'],
+    },
+  ];
+
+  it.each(rows)("$name", async ({ setup, visible }) => {
+    const { cwd, args } = setup();
+    const run = await spawnCli([
+      ...(cwd === undefined ? [] : ["-C", cwd]),
+      "-f",
+      "text",
+      ...args,
+    ]);
+    expect(run.stdout).not.toMatch(RAW_CONTROL);
+    expect(run.stdout).not.toMatch(/[\u007f\u202e]/);
+    for (const text of visible) expect(run.stdout).toContain(text);
+  });
+});
+
+describe("-f text -m with escaped values (CLI)", () => {
+  it("the bound holds for every cut position and never ends inside a visible escape", async () => {
+    for (let max = 100; max <= 107; max++) {
+      const run = await spawnCli([
+        "-f",
+        "text",
+        "-m",
+        String(max),
+        "doctor",
+        "--required",
+        `nb${"\u001b".repeat(60)}`,
+      ]);
+      expect(run.stdout.length, `-m ${max}`).toBeLessThanOrEqual(max);
+      expect(run.stdout).not.toMatch(/\u001b/);
+      const head = run.stdout.slice(0, run.stdout.indexOf("\n... [truncated"));
+      expect(head, `-m ${max}`).toMatch(/\[MISSING\] nb(?:\\x1b)+$/);
+    }
+  });
+});
+
 describe("boundText", () => {
   it("leaves text at or below maxChars untouched", () => {
     expect(boundText("hello", 5)).toBe("hello");
@@ -755,6 +948,18 @@ describe("boundText", () => {
     const out = boundText(text, 120);
     expect(out.length).toBe(120);
     expect(out).toContain("truncated, 500 characters total");
+  });
+
+  it("with escaped text it never cuts inside a visible escape", () => {
+    const text = "y".repeat(40) + "\\x1b".repeat(40);
+    const marker = boundText("z".repeat(500), 100).slice(-60);
+    expect(marker).toContain("truncated");
+    for (let maxChars = 100; maxChars <= 110; maxChars++) {
+      const out = boundText(text, maxChars, true);
+      expect(out.length).toBeLessThanOrEqual(maxChars);
+      const head = out.slice(0, out.indexOf("\n... [truncated"));
+      expect(head).toMatch(/^y{40}(?:\\x1b)*$/);
+    }
   });
 
   it("slices the marker itself rather than exceeding a maxChars below the marker's length", () => {
@@ -2676,6 +2881,18 @@ describe("renderUsageErrorSummaryLine", () => {
     );
   });
 
+  it("shows control characters of the message, command and reason as visible escapes", () => {
+    expect(
+      renderUsageErrorSummaryLine(
+        "dr\u001bift",
+        "re\u0007ason",
+        "bad \u001b]0;pwn\u0007 flag\u009b",
+      ),
+    ).toBe(
+      "totals: status=usage_error command=dr\\x1bift reason=re\\x07ason message=bad \\x1b]0;pwn\\x07 flag\\u009b\n",
+    );
+  });
+
   it("collapses newlines (and other whitespace runs) out of the message", () => {
     const line = renderUsageErrorSummaryLine(
       "drift",
@@ -4115,6 +4332,19 @@ describe("cli: probe", () => {
     ]);
     expect(run.stderr).toContain("looks like a full test suite");
     expect(run.stdout).not.toContain("looks like a full test suite");
+  });
+
+  it("the stderr hint shows control characters of the test command as visible escapes, the JSON warning untouched", async () => {
+    const repo = fullSuiteRepo();
+    const hostile = "vitest run --reporter=\u001b]0;pwn\u0007";
+    const args = FULL_SUITE_REFUSAL.map((a) =>
+      a === "npm test" ? hostile : a,
+    );
+    const text = await spawnCli(["-C", repo, "-f", "text", ...args]);
+    expect(text.stderr).not.toMatch(/[\u001b\u0007]/);
+    expect(text.stderr).toContain('"vitest run --reporter=\\x1b]0;pwn\\x07"');
+    const json = await spawnCli(["-C", repo, ...args]);
+    expect(JSON.parse(json.stdout).warnings[1]).toContain(hostile);
   });
 
   it("--print keeps the hint on stderr and out of the printed warnings", async () => {

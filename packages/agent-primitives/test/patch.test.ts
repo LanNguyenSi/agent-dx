@@ -1529,6 +1529,42 @@ describe("patch CLI: findings", () => {
     expect(text.stdout).toContain("line 1 normalized:");
   });
 
+  it("text mode shows control characters of the file's own lines (side-effect lines, hint lines, diff) as visible escapes", async () => {
+    const esc = "\u001b]0;pwn\u0007";
+    const raw = /[\u001b\u0007]/;
+    const run = (dir: string, args: string[]) =>
+      spawnCli(["-C", dir, "-f", "text", "patch", "--file", "a.js", ...args]);
+
+    const fuzzy = await run(
+      repo({ "a.js": `q = "“hi”"; run(‘1’); ${esc}\n` }),
+      ["--old", "run('1')", "--new", "run('2')"],
+    );
+    expect(fuzzy.stdout).toContain("line 1 original:");
+    expect(fuzzy.stdout).toContain(`run(‘1’);·\\x1b]0;pwn\\x07\n`);
+    expect(fuzzy.stdout).toContain(`run('1');·\\x1b]0;pwn\\x07\n`);
+    expect(fuzzy.stdout).not.toMatch(raw);
+
+    const missing = await run(repo({ "a.js": `one\ntwo ${esc} x\n` }), [
+      "--old",
+      `two ${esc} y`,
+      "--new",
+      "2",
+    ]);
+    expect(missing.stdout).toContain("edits[0] a.js: missing");
+    expect(missing.stdout).toContain("\\x1b]0;pwn\\x07");
+    expect(missing.stdout).not.toMatch(raw);
+
+    const diff = await run(repo({ "a.js": `one\ntwo ${esc}\n` }), [
+      "--old",
+      "two",
+      "--new",
+      "2",
+      "--dry-run",
+    ]);
+    expect(diff.stdout).toContain("-two \\x1b]0;pwn\\x07\n");
+    expect(diff.stdout).not.toMatch(raw);
+  });
+
   it("refuses two fuzzy matches whose gap is not literal, even when the gap text occurs inside a match", async () => {
     // The en dash between the matches is outside both; the normalized
     // gap "-" also occurs inside the first match's original text.

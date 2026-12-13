@@ -652,6 +652,94 @@ describe("verify --summary and -x without -c (CLI)", () => {
   });
 });
 
+/** No terminal control character survives into printed text: the raw ESC,
+ * BEL and C1 CSI bytes of a value read from the repo or a runner. */
+const RAW_CONTROL = /[\u001b\u0007\u009b]/;
+
+describe("text views show control characters in repo values as visible escapes (CLI)", () => {
+  const ESC_NAME = "a\u001b]0;pwn\u0007.bak";
+  const rows: Array<{
+    name: string;
+    run: () => { repo: string; args: string[] };
+    visible: string[];
+  }> = [
+    {
+      name: "hygiene --summary: a changed path",
+      run: () => {
+        const repo = initRepo();
+        fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
+        commit(repo, "base");
+        fs.writeFileSync(path.join(repo, ESC_NAME), "x\n");
+        commit(repo, "add backup");
+        return { repo, args: [...HYGIENE_ARGS, "--summary"] };
+      },
+      visible: ["backup_file | a\\x1b]0;pwn\\x07.bak | "],
+    },
+    {
+      name: "hygiene --summary: a warning naming an uncommitted tracked path",
+      run: () => {
+        const repo = initRepo();
+        fs.writeFileSync(path.join(repo, ESC_NAME), "x\n");
+        commit(repo, "base");
+        fs.appendFileSync(path.join(repo, ESC_NAME), "y\n");
+        return {
+          repo,
+          args: ["hygiene", "--base", "HEAD", "--summary"],
+        };
+      },
+      visible: [
+        "warning: 1 tracked files have uncommitted changes",
+        "a\\x1b]0;pwn\\x07.bak",
+      ],
+    },
+    {
+      name: "drift --summary: a quoted source line",
+      run: () => {
+        const repo = initRepo();
+        fs.writeFileSync(
+          path.join(repo, "README.md"),
+          "# Readme\n\nOldThing \u001b]0;pwn\u0007 \u009b31m \u202e is here.\n",
+        );
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const OldThing = 1;\n",
+        );
+        commit(repo, "base");
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const NewThing = 1;\n",
+        );
+        commit(repo, "rename");
+        return { repo, args: [...DRIFT_ARGS, "--summary"] };
+      },
+      visible: ["OldThing \\x1b]0;pwn\\x07 \\u009b31m \\u202e is here."],
+    },
+    {
+      name: "verify --summary: the first failing line of a runner",
+      run: () => ({
+        repo: verifyRepo(),
+        args: [
+          "verify",
+          "-c",
+          "bad",
+          "-x",
+          "bad=node -e \"console.log('FAIL ' + String.fromCharCode(27) + ']0;pwn' + String.fromCharCode(7));process.exit(1)\"",
+          "--summary",
+        ],
+      }),
+      visible: ["first failure: ", "\\x1b]0;pwn\\x07"],
+    },
+  ];
+
+  it.each(rows)("$name", async ({ run, visible }) => {
+    const { repo, args } = run();
+    const view = await spawnCli(["-C", repo, ...args]);
+    expect(view.stdout).not.toMatch(RAW_CONTROL);
+    expect(view.stdout.trimEnd().split("\n").length).toBeGreaterThan(1);
+    for (const text of visible) expect(view.stdout).toContain(text);
+  });
+});
+
 describe("view renderers: -m bound", () => {
   const hygiene = (n: number): HygieneResult => ({
     status: "fail",
@@ -704,6 +792,63 @@ describe("view renderers: -m bound", () => {
     const all = renderHygieneSummary(hygiene(30), Number.MAX_SAFE_INTEGER);
     expect(all.trimEnd().split("\n")).toHaveLength(31);
     expect(all).not.toContain("omitted");
+  });
+
+  it("a row's escaped width counts against -m: 30 paths of 12 control characters stay within 800", () => {
+    const base = hygiene(30);
+    const result = {
+      ...base,
+      findings: base.findings.map((f, i) => ({
+        ...f,
+        path: `f${i}${"\u001b".repeat(12)}.bak`,
+      })),
+    };
+    const out = renderHygieneSummary(result, 800);
+    expect(out.length).toBeLessThanOrEqual(800);
+    expect(out).not.toMatch(RAW_CONTROL);
+    const lines = out.trimEnd().split("\n");
+    expect(lines[lines.length - 1]).toMatch(/^totals: status=fail files=30 /);
+    expect(out).toContain("\\x1b\\x1b");
+    expect(out).toContain("more lines omitted");
+  });
+
+  it("the saved full-result path is escaped in the totals line and in the omission marker", () => {
+    const full = "/logs/\u001b]0;pwn\u0007/result-full.json";
+    for (const count of [1, 30]) {
+      const out = renderHygieneSummary(hygiene(count), 600, full);
+      expect(out).not.toMatch(RAW_CONTROL);
+      expect(out).toContain(
+        "fullResult=/logs/\\x1b]0;pwn\\x07/result-full.json",
+      );
+    }
+    expect(renderHygieneSummary(hygiene(30), 600, full)).toContain(
+      "read the full result: /logs/\\x1b]0;pwn\\x07/result-full.json",
+    );
+  });
+
+  it("a capped detail ends before an escape it would cut, never inside one", () => {
+    const base = hygiene(1);
+    for (const lead of [195, 196, 197, 198]) {
+      const out = renderHygieneSummary(
+        {
+          ...base,
+          findings: [
+            {
+              kind: "backup_file" as const,
+              path: "a.bak",
+              detail: "x".repeat(lead) + "\u001b".repeat(8),
+            },
+          ],
+        },
+        10000,
+      );
+      const row = out.split("\n")[0];
+      const detail = row.slice("backup_file | a.bak | ".length);
+      expect(detail.length).toBeLessThanOrEqual(200);
+      expect(detail.endsWith("...")).toBe(true);
+      // Whatever precedes the dots is whole x's and whole escapes.
+      expect(detail.slice(0, -3)).toMatch(/^x*(?:\\x1b)*$/);
+    }
   });
 
   it("drift and verify rows are bounded the same way, the totals line surviving even a tiny -m", () => {
