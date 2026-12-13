@@ -103,6 +103,23 @@ export const FETCH_TIMEOUT_MS = 120_000;
 /** The bound of the `gh` lookup of a merged pull request. */
 export const GH_TIMEOUT_MS = 30_000;
 
+/** The longest `gh` failure line a merge verdict's reason carries. */
+const GH_REASON_MAX_CHARS = 200;
+
+/** The first non-empty line of what `gh` wrote to stderr, cut to
+ * `GH_REASON_MAX_CHARS`: the reason is shown by default, so a long or
+ * multi-line failure does not flood it. */
+function ghFailureLine(stderr: string): string {
+  const line =
+    stderr
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? "";
+  return line.length > GH_REASON_MAX_CHARS
+    ? `${line.slice(0, GH_REASON_MAX_CHARS)}...`
+    : line;
+}
+
 /** Documented as a test seam only: a number of milliseconds that
  * shortens every bound above to at most that value. It can only shorten (a
  * value at or above a bound, or one that is not a positive integer, changes
@@ -1835,7 +1852,7 @@ function decideMerge(
     return {
       merged: "unknown",
       via: "none",
-      reason: `not an ancestor of the base, and gh failed: ${gh.stderr.trim() || `exit ${String(gh.status)}`}`,
+      reason: `not an ancestor of the base, and gh failed: ${ghFailureLine(gh.stderr) || `exit ${String(gh.status)}`}`,
     };
   }
   let prs: unknown;

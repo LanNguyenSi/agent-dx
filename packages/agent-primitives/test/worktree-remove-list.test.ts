@@ -217,20 +217,24 @@ async function cli(
  * stub prints on stdout; `null` stands for an installed `gh` that fails.
  * Without this, `gh` is absent: the spawned CLI sees only git, node, npm
  * and sh. With `recordArgs`, every call also appends its arguments as one
- * line to the file `ghArgs` reads, so a test can pin what was asked.
+ * line to the file `ghArgs` reads, so a test can pin what was asked. With
+ * `stderr`, a failing stub (`json` null) writes that text to stderr.
  */
 function ghStub(
   f: Fixture,
   json: string | null,
-  opts: { recordArgs?: boolean } = {},
+  opts: { recordArgs?: boolean; stderr?: string } = {},
 ): string {
   const dir = path.join(f.base, "ghbin");
   fs.mkdirSync(dir, { recursive: true });
   const record =
     opts.recordArgs === true ? `echo "$@" >> '${ghArgsFile(f)}'\n` : "";
+  // The CLI's PATH has no `cat`: the shell's `printf` writes the text.
+  const complaint =
+    opts.stderr === undefined ? "" : `printf '%s' '${opts.stderr}' >&2\n`;
   const script =
     json === null
-      ? `#!/bin/sh\n${record}exit 1\n`
+      ? `#!/bin/sh\n${record}${complaint}exit 1\n`
       : `#!/bin/sh\n${record}echo '${json}'\n`;
   fs.writeFileSync(path.join(dir, "gh"), script, { mode: 0o755 });
   return `${dir}${path.delimiter}${FIXED_BIN_DIR}`;
@@ -897,12 +901,16 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
     pushed?: boolean;
     dirty?: boolean;
     after?: boolean;
-    gh: "match" | "other" | "empty" | "fails" | "absent";
+    /** The remote is removed, so no default base can be resolved. */
+    noRemote?: boolean;
+    force?: boolean;
+    gh: "match" | "other" | "empty" | "fails" | "noisy" | "absent";
     expect: "removed" | "refused";
     reason?: string;
     messageHas?: string;
+    messageLacks?: string;
     ghCalls: number;
-    merged?: { merged: string; via: string } | null;
+    merged?: { merged: string; via: string; reason?: string } | null;
   };
   const rows: Row[] = [
     {
@@ -966,6 +974,38 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
       merged: { merged: "unknown", via: "none" },
     },
     {
+      name: "no remote, so no default base, is refused and says the check could not run",
+      noRemote: true,
+      gh: "match",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "could not be checked",
+      ghCalls: 0,
+      merged: { merged: "unknown", via: "none" },
+    },
+    {
+      name: "unpushed commits with --force are removed without asking gh",
+      force: true,
+      gh: "match",
+      expect: "removed",
+      ghCalls: 0,
+      merged: null,
+    },
+    {
+      name: "a multi-line, long gh failure is cut to its first line and 200 characters",
+      gh: "noisy",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: `gh failed: ${"E".repeat(200)}...`,
+      messageLacks: "second line",
+      ghCalls: 1,
+      merged: {
+        merged: "unknown",
+        via: "none",
+        reason: `not an ancestor of the base, and gh failed: ${"E".repeat(200)}...`,
+      },
+    },
+    {
       name: "a pushed branch is removed without asking gh",
       pushed: true,
       gh: "match",
@@ -992,14 +1032,27 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
       other: `[{"number":7,"headRefOid":"1111111111111111111111111111111111111111","baseRefName":"main"}]`,
       empty: "[]",
       fails: null,
+      noisy: null,
       absent: undefined,
     }[row.gh];
+    if (row.noRemote === true) git(f.repo, ["remote", "remove", "origin"]);
     const env: NodeJS.ProcessEnv =
       answer === undefined
         ? {}
-        : { PATH: ghStub(f, answer, { recordArgs: true }) };
+        : {
+            PATH: ghStub(f, answer, {
+              recordArgs: true,
+              ...(row.gh === "noisy"
+                ? { stderr: `\n  \n${"E".repeat(500)}\nsecond line leaks\n` }
+                : {}),
+            }),
+          };
 
-    const r = await cli(f.work, ["remove", wt], env);
+    const r = await cli(
+      f.work,
+      ["remove", wt, ...(row.force === true ? ["--force"] : [])],
+      env,
+    );
 
     expect(ghArgs(f)).toHaveLength(row.ghCalls);
     if (row.expect === "removed") {
@@ -1021,6 +1074,9 @@ describe("worktree remove: a squash-merged branch without --require-merged", () 
       expect(r.json.reason).toBe(row.reason);
       if (row.messageHas !== undefined) {
         expect(r.json.message).toContain(row.messageHas);
+      }
+      if (row.messageLacks !== undefined) {
+        expect(r.json.message).not.toContain(row.messageLacks);
       }
       if (row.merged !== undefined && row.merged !== null) {
         expect(r.json.details.merged).toMatchObject(row.merged);
