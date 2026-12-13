@@ -13463,3 +13463,13 @@ and src/run-check.ts as sources and one sentence in its outward section saying t
 parseOutward in src/run-state.ts. The line-citation geometry pins of that doc in
 test/docs-consistency.test.ts moved by the two added source lines and were
 updated; the citation tests pass. Re-stamped run-state-lifecycle-and-markers.md at 2026-12-13T12:03:02Z after that.
+Correction to the deviation sentence above: the list is not "two remaining
+deviations". The module comment, the reference and the CHANGELOG now sort them
+into stricter (mode, outward and spec fallbacks; the unkeyed run-base takes only
+40 lower-case hex) and looser (keyed markers inside fences; a near-miss run-base
+line that grounding-mcp's completeness reader blocks as malformed is not
+recognised here). Re-stamped model-preselection.md, review-gate-and-waivers.md and
+subagent-contracts-superset.md at 2026-12-13T12:04:34Z: their sources (the
+CHANGELOG, the reference and test/docs-consistency.test.ts) changed only in the
+run check bullet, the run check paragraph and the geometry pins of
+run-state-lifecycle-and-markers.md, none of which those docs cite.

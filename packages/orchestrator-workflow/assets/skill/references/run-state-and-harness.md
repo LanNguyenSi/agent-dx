@@ -291,15 +291,15 @@ the strictest the readers share:
 | `<!-- spec: ref = none -->` or `... = <spec-dir>@<7 to 40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` | at most one | repeated, any other value |
 
 A line counts as a marker only outside fenced code blocks and outside HTML
-comments that started on an earlier line. The check is stricter than the
-consumers above: where they fall back (a missing or unrecognised mode means
-`delegated`, an unknown outward token is ignored, a malformed outward line
-means `none`), the check reports a finding, and any line that starts
-`<!-- outward` at a word boundary (so `<!-- outward-note: ... -->` too) counts
-as an outward marker, as it does for batch-kit, so a second one is reported
-as a repeated marker. Two deviations go the other way: the check skips keyed
-run-base markers inside fences and HTML comments, which batch-kit's
-`runbase.py` counts, and the unkeyed run-base takes only 40 lower-case hex
-characters, where grounding-mcp's `solution-verdict.ts` accepts 7 to 40 of
-either case. Passing it does not make a class granted; the grant
+comments that started on an earlier line. Where the consumers above fall
+back (a missing or unrecognised mode means `delegated`, an unknown outward
+token is ignored, a malformed outward line means `none`), the check reports a
+finding; a line starting `<!-- outward` at a word boundary (`outward-note`
+too) is an outward marker, as for batch-kit; the unkeyed run-base takes only
+40 lower-case hex, where grounding-mcp's `solution-verdict.ts` accepts 7 to
+40 of either case. The check is looser in two places: it skips keyed run-base
+markers inside fences and HTML comments, which batch-kit's `runbase.py`
+counts, and it reports nothing for a near-miss run-base line (a list bullet,
+another letter case, extra dashes) that grounding-mcp's completeness reader
+blocks as malformed. Passing it does not make a class granted; the grant
 conditions stay in [trust and outward](trust-and-outward.md).

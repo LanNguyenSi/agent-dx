@@ -2,8 +2,8 @@
  * Reader for the run markers in a run's `00-goal.md`, with one documented
  * grammar. `orchestrator-workflow run check` is its caller.
  *
- * The grammar is strict (stricter than the other readers except for the
- * two deviations listed below): every marker is one whole line
+ * The grammar is strict (where it differs from the other readers, the
+ * differences are listed below): every marker is one whole line
  * (surrounding whitespace and a trailing carriage return aside), written with
  * the exact spacing below, and a line that looks like a marker but deviates is
  * a finding, never silently read as a default.
@@ -21,17 +21,17 @@
  * the template ships) is ignored. Lines inside fenced code blocks and lines
  * that start inside a multi-line HTML comment are not markers.
  *
- * Deviations from the other readers, on purpose: a missing or unrecognised
- * `mode`, a malformed or unknown `outward` value and a malformed `spec` line
- * are findings here, where the kit text lets a consumer fall back to a
- * default. Against batch-kit: its outward reader is whitespace-tolerant
- * inside the comment and ignores unknown tokens, this one reports them; the
- * outward candidate (`outward` followed by a word boundary, so also
- * `outward-note`) is the same, so a second such line is a duplicate here as
- * it is there; batch-kit's runbase.py counts keyed run-base markers inside
- * code fences and HTML comments, this one skips them. Against grounding-mcp:
- * its solution-verdict.ts accepts 7 to 40 hex characters of either case for
- * the unkeyed run-base, this one only 40 lower-case.
+ * Deviations from the other readers, on purpose. Stricter here: a missing or
+ * unrecognised `mode`, a malformed or unknown `outward` value and a malformed
+ * `spec` line are findings, where the kit text lets a consumer fall back to a
+ * default; batch-kit's outward reader ignores unknown tokens, this one reports
+ * them (the candidate, `outward` at a word boundary, is the same in both);
+ * grounding-mcp's solution-verdict.ts accepts 7 to 40 hex of either case for
+ * the unkeyed run-base, this one only 40 lower-case. Looser here: batch-kit's
+ * runbase.py counts keyed run-base markers inside fences and HTML comments,
+ * this one skips them; grounding-mcp's completeness reader blocks a near-miss
+ * run-base line (a list bullet, another letter case, extra dashes) as
+ * malformed, this one does not read such a line as a marker at all.
  */
 
 export const RUN_MODES = ["single", "delegated", "batch"] as const;
