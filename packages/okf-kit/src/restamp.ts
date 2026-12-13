@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
-import { loadBundle } from "./bundle.js";
+import { bundleDocsFor, loadBundle } from "./bundle.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
 import { addLogEntry } from "./log-entry.js";
@@ -135,6 +135,8 @@ export function runRestamp(
   }
   if (logText !== undefined) assertLogNotSymlink(resolvedBundleDir, "restamp");
   const ctx = loadBundle(resolvedBundleDir, repoRoot, options.runGit);
+  // Under v0.3 dot paths are not part of the bundle (as in `check`).
+  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
   const logDoc = ctx.docs.find((doc) => doc.relPath === "log.md");
   if (logText !== undefined && logDoc === undefined) {
     throw new UsageError(

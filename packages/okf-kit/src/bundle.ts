@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
+import { isV03OrLater } from "./spec-version.js";
 import { isRecord } from "./util.js";
 import type {
   BundleContext,
@@ -162,6 +163,22 @@ function walkMarkdownFiles(dir: string): string[] {
  */
 export function hasDotPathSegment(relPath: string): boolean {
   return relPath.split("/").some((segment) => segment.startsWith("."));
+}
+
+/**
+ * The docs that belong to the bundle under the given spec version: under
+ * OKF v0.3 and later every doc with a dot path segment is dropped, under
+ * v0.1 and v0.2 the list is returned unchanged. `check` (after its
+ * `--spec` override), `restamp`, `docs-for` and `repoint` all take their
+ * doc list from here, so no command sees a doc `check` does not.
+ */
+export function bundleDocsFor(
+  docs: BundleDoc[],
+  specVersion: SpecVersion,
+): BundleDoc[] {
+  return isV03OrLater(specVersion)
+    ? docs.filter((doc) => !hasDotPathSegment(doc.relPath))
+    : docs;
 }
 
 /**

@@ -74,7 +74,9 @@ function copyAsV03(from: string, to: string): void {
 // detail) must stay identical. New relaxations are added here, one entry
 // each, as they are implemented; an entry may only be added, never used to
 // hide an unintended difference, because the entry itself must still match
-// one finding on both sides.
+// one finding on both sides. A relaxation that no v0.2 fixture triggers
+// (the `frontmatter-required` severity, the dot-path exclusion) has no entry
+// here and is pinned by its own v0.3 table instead.
 const V03_ALLOWED_DEVIATIONS: Array<{
   fixture: string;
   ruleId: string;

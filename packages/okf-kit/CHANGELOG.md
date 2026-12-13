@@ -45,9 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundle ignores dot paths and `--spec v0.1` or `--spec v0.2` on a
   detected-v0.3 bundle checks them again. The `loadBundle` walk stays
   version-blind (v0.1 and v0.2 keep their dot-path findings, and
-  symlinks stay skipped in every version), and `docs-for`, `restamp`
-  and `repoint` keep the full doc list: they validate nothing against a
-  spec version and offer no `--spec` override. The remaining v0.3
+  symlinks stay skipped in every version). `docs-for`, `restamp` and
+  `repoint` drop dot paths under the detected v0.3 too (they have no
+  `--spec`), so `restamp` never re-stamps a doc `check` does not report.
+  The remaining v0.3
   relaxations (date-only timestamps, `team:` actors) are not implemented
   yet.
 

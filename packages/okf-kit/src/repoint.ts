@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadBundle } from "./bundle.js";
+import { bundleDocsFor, loadBundle } from "./bundle.js";
 import {
   analyzeCitationDrift,
   applyEdits,
@@ -95,6 +95,8 @@ export function runRepoint(
   if (options.includeLog) assertLogNotSymlink(resolvedBundleDir, "repoint");
   const base = resolveBaseCommit(repoRoot, options.base);
   const ctx = loadBundle(resolvedBundleDir, repoRoot);
+  // Under v0.3 dot paths are not part of the bundle (as in `check`).
+  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
   const verdicts = analyzeCitationDrift(
     { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
     base,

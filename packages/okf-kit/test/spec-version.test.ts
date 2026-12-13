@@ -4,9 +4,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadBundle } from "../src/bundle.js";
 import { parseSpecVersion, runCheck } from "../src/cli.js";
+import { runDocsFor } from "../src/docs-for.js";
 import { UsageError } from "../src/errors.js";
+import { runRepoint } from "../src/repoint.js";
+import { runRestamp } from "../src/restamp.js";
 import type { Finding } from "../src/types.js";
-import { writeDoc } from "./git-helpers.js";
+import { createTmpGitRepo, writeDoc } from "./git-helpers.js";
 import { FIXTURES_DIR, loadFixture, runCli } from "./helpers.js";
 
 // OKF v0.2 spec-version detection (`okf_version` on the bundle-root
@@ -431,4 +434,60 @@ describe("v0.3 dot-path exclusion (check --spec)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+// Under v0.3 a dot path is not part of the bundle for any command, not only
+// for `check`: restamp would otherwise re-stamp a doc `check` never reports
+// stale, and docs-for and repoint would answer for a file outside the
+// bundle. Under v0.2 all three keep seeing it.
+describe("dot paths outside check: restamp, docs-for and repoint", () => {
+  it.each([
+    { version: "0.2", seen: true },
+    { version: "0.3", seen: false },
+  ])(
+    "a stale, cited dot doc in a v$version bundle is seen: $seen",
+    ({ version, seen }) => {
+      const r = createTmpGitRepo();
+      try {
+        const T0 = "2026-01-01T00:00:00Z";
+        const T1 = "2026-01-02T00:00:00Z";
+        r.commitFiles(
+          [
+            {
+              relPath: "docs/okf/index.md",
+              content: `---\nokf_version: "${version}"\n---\n\n# Index\n`,
+            },
+            {
+              relPath: "docs/okf/.hidden/x.md",
+              content: `---\ntype: concept\ntimestamp: ${T0}\nsources:\n  - src/a.ts\n---\n\n# X\n\nSee \`src/a.ts:2\`.\n`,
+            },
+            { relPath: "src/a.ts", content: "one\ntwo\n" },
+          ],
+          T0,
+        );
+        r.git(["tag", "base"]);
+        r.commitFile("src/a.ts", "zero\none\ntwo\n", T1);
+        const bundleDir = path.join(r.dir, "docs/okf");
+        const restamped = runRestamp(bundleDir, {
+          repoRoot: r.dir,
+          now: () => Date.parse("2026-01-03T00:00:00Z"),
+        }).stamped.map((s) => s.doc);
+        const covering = runDocsFor(bundleDir, ["src/a.ts"], {
+          repoRoot: r.dir,
+        }).matches.map((m) => m.doc);
+        const repointed = runRepoint(bundleDir, {
+          base: "base",
+          repoRoot: r.dir,
+        }).rewrites.map((w) => w.doc);
+        const expected = seen ? [".hidden/x.md"] : [];
+        expect({ restamped, covering, repointed }).toEqual({
+          restamped: expected,
+          covering: expected,
+          repointed: expected,
+        });
+      } finally {
+        r.cleanup();
+      }
+    },
+  );
 });
