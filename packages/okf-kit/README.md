@@ -15,7 +15,7 @@ Part of [agent-dx](https://github.com/LanNguyenSi/agent-dx), playbooks and tooli
 
 ## Overview
 
-`okf-kit` checks bundles written in the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents (v0.2 bundles are checked too).
+`okf-kit` checks bundles written in the Open Knowledge Format (OKF), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents. It supports spec v0.1 and v0.2, as published in the canonical [open-knowledge-format/open-knowledge-format](https://github.com/open-knowledge-format/open-knowledge-format) repository (the `GoogleCloudPlatform/knowledge-catalog` copy of the spec is frozen at v0.2). Spec v0.3 is not supported yet; see [Upstream baseline](docs/check-catalog.md#upstream-baseline).
 
 It validates frontmatter shape, link resolution, staleness against git history, and citation drift (a `path:N` citation whose line numbers shifted under it); `init` scaffolds a starter bundle and `docs-for` answers "which docs claim this source path".
 
@@ -145,7 +145,7 @@ Pin the exact version and use a full (non-shallow) checkout; [CI usage](docs/ci.
   with:
     fetch-depth: 0
 - name: OKF bundle check
-  run: npx okf-kit@0.25.0 check path/to/bundle
+  run: npx okf-kit@0.25.1 check path/to/bundle
 ```
 
 ## Documentation
