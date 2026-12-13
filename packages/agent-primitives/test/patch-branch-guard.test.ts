@@ -2753,8 +2753,13 @@ describe("patch branch guard: classification is not charged to the plan's budget
 
   /** A git that records each classification call (`ls-files`,
    * `check-ignore`, `config`) it is asked for, one line each with the
-   * working directory, and hangs on the calls named by `hangOn`. */
-  function classifyShim(hangOn: string): {
+   * working directory, hangs on the calls named by `hangOn` (none when it is
+   * empty), and takes `slow.seconds` more for every call made in a working
+   * directory matching `slow.pwd` before it answers. */
+  function classifyShim(
+    hangOn: string,
+    slow?: { pwd: string; seconds: number },
+  ): {
     body: string;
     calls: () => string[];
   } {
@@ -2762,7 +2767,14 @@ describe("patch branch guard: classification is not charged to the plan's budget
     const body = [
       'case "$1" in ls-files|check-ignore|config)',
       `  echo "$1 $PWD" >> '${log}'`,
-      `  case "$1 $PWD" in ${hangOn}) exec sleep 30 ;; esac`,
+      ...(hangOn === ""
+        ? []
+        : [`  case "$1 $PWD" in ${hangOn}) exec sleep 30 ;; esac`]),
+      ...(slow === undefined
+        ? []
+        : [
+            `  case "$PWD" in ${slow.pwd}) sleep ${String(slow.seconds)} ;; esac`,
+          ]),
       "esac",
     ].join("\n");
     return {
@@ -2792,16 +2804,25 @@ describe("patch branch guard: classification is not charged to the plan's budget
 
   it("the time one repository spends classifying does not reduce what the next repository's resolution gets", () => {
     const base = tmpDir();
-    // Classifying 150 targets takes much longer than the 1 s budget.
-    const one = untrackedRepo(path.join(base, "r1"), 150, 15);
+    const budgetMs = 1000;
+    // Every classification call of the first repository takes at least 100
+    // ms (the shim sleeps before it answers), however fast the host is, so
+    // classifying its 20 targets takes more than twice the budget: the
+    // precondition of the case follows from what the shim saw, not from how
+    // fast the host ran.
+    const slowMs = 100;
+    const one = untrackedRepo(path.join(base, "r1"), 20, 4);
     const two = untrackedRepo(path.join(base, "r2"), 1, 1);
-    const started = Date.now();
-    const r = patch({
-      cwd: base,
-      edits: [...one.edits, ...two.edits],
-      gitBudgetMs: 1000,
-    });
-    expect(Date.now() - started).toBeGreaterThan(1000);
+    const shim = classifyShim("", { pwd: "*/r1", seconds: slowMs / 1000 });
+    const r = withGitShim(shim.body, () =>
+      patch({
+        cwd: base,
+        edits: [...one.edits, ...two.edits],
+        gitBudgetMs: budgetMs,
+      }),
+    );
+    const slowCalls = shim.calls().filter((c) => c.endsWith("/r1")).length;
+    expect(slowCalls * slowMs).toBeGreaterThan(2 * budgetMs);
     expect(r.status).toBe("written");
     expect(r.branchGuard.repos.map((x) => [x.root, x.status])).toEqual([
       [one.dir, "allowed_untracked"],
