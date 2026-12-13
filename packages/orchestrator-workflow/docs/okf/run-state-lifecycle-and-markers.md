@@ -409,8 +409,8 @@ The value is `single`, `delegated`, or `batch`, and a missing or unrecognised
 value means `delegated`
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:232#"The marker is a record for the orchestrator, the reviewer,"),
 so a run created from an older template is a `delegated` run without any
-edit. No reader enforces the marker
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:233#"and the operator; no reader enforces it."):
+edit. Only `run check` reads the marker, and it reports an unusable value as a finding; every other consumer still treats it as a record
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:233#"and the operator; only"):
 it tells the reviewer and the operator who implemented, and it is what a
 briefing quotes. The three definitions, the selection rule by the shape of
 the work, the run files each mode requires, and the rule that a mode switch

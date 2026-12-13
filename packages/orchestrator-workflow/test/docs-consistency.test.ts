@@ -2921,8 +2921,8 @@ describe("operator-install-and-registry.md names every doctor status and its rea
  * agent-tasks b457ee55 (T-009): command names are read out of cli.ts's own
  * `.command("...")` registrations rather than hand-listed, so a command
  * added or renamed later is picked up automatically instead of silently
- * going unchecked; `init`/`uninstall` are excluded since they belong to
- * install-fence-mechanics.md, not this doc.
+ * going unchecked; `init`/`uninstall`/`run`/`check` are excluded, they belong
+ * to install-fence-mechanics.md or the run-state doc, not this doc.
  */
 describe("operator-install-and-registry.md names the real operator-facing commands", () => {
   const doc = readDoc("docs/okf/operator-install-and-registry.md");
@@ -2931,7 +2931,7 @@ describe("operator-install-and-registry.md names the real operator-facing comman
     ...cliSource.matchAll(/\.command\("([a-z]+)"\)/g),
   ].map((m) => m[1]);
   const operatorCommandNames = allCommandNames.filter(
-    (name) => name !== "init" && name !== "uninstall",
+    (name) => !["init", "uninstall", "run", "check"].includes(name),
   );
 
   it("found the four operator-facing commands in cli.ts (sanity: not vacuously true)", () => {

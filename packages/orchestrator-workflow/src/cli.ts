@@ -1902,6 +1902,64 @@ validateBriefingCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });
 
+const runCommand = program
+  .command("run")
+  .description("Read-only checks of a run directory under .ai/runs/");
+
+const runCheckCommand = runCommand
+  .command("check")
+  .description(
+    "Check a run directory: the run files its mode requires and the grammar of the run-base, mode, outward and spec markers in 00-goal.md; reads only, never writes, and never authorizes an outward action",
+  )
+  .argument(
+    "[run-dir]",
+    "the run directory (default: the target of the .ai/run pointer in the current directory)",
+  )
+  .option("--format <format>", "output format: text (default) or json", "text")
+  .allowExcessArguments(false)
+  .action(async (runDirArg: string | undefined, opts: { format?: string }) => {
+    // Imported dynamically, like the validate commands above, so adding this
+    // command does not shift the line numbers docs/okf/ citations anchor to.
+    const {
+      RunCheckInputError,
+      checkRun,
+      renderRunCheck,
+      renderRunCheckInputProblem,
+      resolveRunDir,
+    } = await import("./run-check.js");
+    const { escapeControlChars } = await import("./briefing.js");
+    const format = opts.format ?? "text";
+    if (format !== "text" && format !== "json") {
+      console.error(
+        `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    const print = (output: { stdout: string[]; stderr: string[] }): void => {
+      for (const line of output.stderr) console.error(line);
+      for (const line of output.stdout) console.log(line);
+    };
+    try {
+      const result = checkRun(resolveRunDir(runDirArg, process.cwd()));
+      print(renderRunCheck(result, format));
+      process.exitCode = result.findings.length === 0 ? 0 : 1;
+    } catch (error) {
+      if (!(error instanceof RunCheckInputError)) throw error;
+      print(renderRunCheckInputProblem(error.message, format));
+      process.exitCode = 2;
+    }
+  });
+
+// A commander parsing failure (an unknown option, excess arguments, a missing
+// subcommand) is a usage error, exit 2, not a finding about a run.
+runCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+runCheckCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+
 program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

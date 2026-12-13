@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `orchestrator-workflow run check [<run-dir>] [--format text|json]`: a
+  read-only check of a run directory. It verifies the run files the run mode
+  requires and the `run-base`, keyed `run-base[<repo>]`, `mode`, `outward` and
+  `spec` markers of `00-goal.md` against one documented grammar (the strictest
+  the readers share), skips markers inside code fences and HTML comments,
+  reports `run-base = TODO` as a warning, and follows the `.ai/run` pointer
+  when no directory is given. Exit 0 no finding, 1 finding, 2 usage error or
+  unreadable input. The markers had no reader in the kit before; the grammar
+  lives in the new `src/run-state.ts` and in the "Checking a run" section of
+  `references/run-state-and-harness.md`.
+
 ## [0.59.1] - 2026-12-12
 
 ### Changed
