@@ -226,8 +226,11 @@ describe("execCommand", () => {
       expect(result.exitCode).toBe(7);
       expect(result.timedOut).toBe(false);
       // Bounded by the flush grace after the command's own exit, nowhere
-      // near the descendant's 12s lifetime.
-      expect(elapsed).toBeLessThan(3000);
+      // near the descendant's 12s lifetime. The bound sits well below that
+      // lifetime (a run that waited for the descendant takes 12s or more)
+      // and far above the 250 ms grace, so a loaded host that starts the
+      // command late does not fail it.
+      expect(elapsed).toBeLessThan(8000);
       // Settling that way means anything still in flight on the pipes was
       // dropped, and the result says so.
       expect(result.outputMayBeIncomplete).toBe(true);

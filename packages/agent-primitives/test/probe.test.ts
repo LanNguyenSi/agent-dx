@@ -5651,6 +5651,14 @@ describe("probe(): --pass-regex", () => {
   });
 
   describe("timeout interaction: a matching pattern must not paper over a hang", () => {
+    /** The `--timeout` of the runs below that hang. The runner has to print
+     * its matching line before the bound fires, or the cases would not
+     * exercise "matched, then hung": 3 s leaves a loaded host time to start
+     * node and run one `console.log`, and is short enough that each hanging
+     * run (killed at the bound) ends well inside the cases' own time limit
+     * of 20 s. */
+    const HANG_TIMEOUT_MS = 3000;
+
     // A runner that prints its green summary line and then never exits.
     // A predicate reading `!aborted && !matched` alone would call this a
     // PASSING baseline (the hang happened after the matching line was
@@ -5688,7 +5696,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 300,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5714,7 +5722,7 @@ describe("probe(): --pass-regex", () => {
       expect(
         result.warnings.some((w) => NO_EXIT_CODE_SIGNAL_WARNING.test(w)),
       ).toBe(false);
-    }, 10000);
+    }, 20000);
 
     it("the same shape without --pass-regex is also baseline_failed under --timeout (the plain exit-code path already handled this)", async () => {
       useLockDir();
@@ -5730,14 +5738,14 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 300,
+        timeoutMs: HANG_TIMEOUT_MS,
       });
 
       expect(result.status).toBe("inconclusive");
       expect(result.reason).toBe("baseline_failed");
       expect(result.baseline?.timedOut).toBe(true);
       expect(result.baseline?.exitCode).toBeNull();
-    }, 10000);
+    }, 20000);
 
     it("mirrors on the mutant side: a mutant run that matches then hangs is inconclusive/timeout", async () => {
       useLockDir();
@@ -5767,7 +5775,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 300,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5782,7 +5790,7 @@ describe("probe(): --pass-regex", () => {
       expect(
         result.warnings.some((w) => NO_EXIT_CODE_SIGNAL_WARNING.test(w)),
       ).toBe(false);
-    }, 10000);
+    }, 20000);
 
     it("a hanging baseline with BOTH regexes stays baseline_failed: a run that never finished is not reclassified by what its own cut-short tail happens to contain", async () => {
       useLockDir();
@@ -5798,7 +5806,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 300,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
         // The evidence regex misses, because the hung run never got far
         // enough to print it. Reclassifying on that miss would report
@@ -5813,7 +5821,7 @@ describe("probe(): --pass-regex", () => {
       expect(result.reason).toBe("baseline_failed");
       expect(result.baseline?.timedOut).toBe(true);
       expect(result.baseline?.exitCode).toBeNull();
-    }, 10000);
+    }, 20000);
 
     it("a baseline that matches, TRAPS the timeout signal and exits with a code of its own is still baseline_failed: `timedOut` carries this on its own, with no `null` exit code to fall back on", async () => {
       useLockDir();
@@ -5837,7 +5845,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5875,7 +5883,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
       });
 
@@ -5907,7 +5915,7 @@ describe("probe(): --pass-regex", () => {
         expect: "fail",
         cwd: repo,
         logDir: makeTmpDir(),
-        timeoutMs: 1000,
+        timeoutMs: HANG_TIMEOUT_MS,
         passRegex: /^OK \(/,
         requireBaselineEvidence: /this text never appears/,
       });

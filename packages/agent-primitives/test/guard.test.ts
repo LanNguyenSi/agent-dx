@@ -215,11 +215,55 @@ describe("guard: memory cap", () => {
     expect(r.status).toBe("fail");
     expect(r.reason).toBe("rss_cap");
     expect(r.exitCode).toBe(123);
-    expect(r.peakRssMiB).toBeGreaterThan(128);
+    // The kill fires on a total strictly above the cap, and `peakRssMiB` is
+    // that total rounded to 0.1 MiB, so a total of 128.04 reports as 128:
+    // the report is at the cap or above, never below.
+    expect(r.peakRssMiB).toBeGreaterThanOrEqual(128);
     expect(r.durationMs).toBeLessThan(25_000);
     expect(r.killed.some((p) => p.command.includes(t))).toBe(true);
     expect(marked(t)).toEqual([]);
   });
+
+  // The cap compares the tree's total rss with `>` (not `>=`) and nothing
+  // shifted by a MiB: a stand-in `ps` that shows the command's row at exactly
+  // the cap, and at one KiB over it, and every other row at 0, pins both
+  // sides of the comparison without depending on how the host's memory
+  // behaves.
+  it.each([
+    { kib: 131_072, reason: "none", exitCode: 0 },
+    { kib: 131_073, reason: "rss_cap", exitCode: 123 },
+  ])(
+    "a tree holding $kib KiB under a cap of 128 MiB: reason $reason, exit $exitCode",
+    async ({ kib, reason, exitCode }) => {
+      const t = tag(`rss-${String(kib)}`);
+      const command = `${process.execPath} -e setTimeout(()=>{},1500) ${t}`;
+      const flag = path.join(tmp(), "never-armed");
+      const ps = installFakePs({
+        flag,
+        fails: 0,
+        rss: { watch: command, kib },
+      });
+      let r;
+      try {
+        // Lives 1.5 s by itself, long enough for several polls (every 50 ms).
+        r = await run(process.execPath, ["-e", "setTimeout(()=>{},1500)", t], {
+          maxRssMiB: 128,
+          timeoutMs: 30_000,
+          pollMs: 50,
+        });
+      } finally {
+        ps.restore();
+      }
+      expect(r.reason).toBe(reason);
+      expect(r.exitCode).toBe(exitCode);
+      // 131073 KiB is 128.001 MiB, which reports as 128 at 0.1 MiB.
+      expect(r.peakRssMiB).toBe(128);
+      expect(r.killed.some((p) => p.command.includes(t))).toBe(
+        reason === "rss_cap",
+      );
+      expect(marked(t)).toEqual([]);
+    },
+  );
 
   it("caps the SUM over the tree: two children each under the cap are still over it", async () => {
     // Each worker holds about 60 MiB on top of node's own ~40; the cap is
@@ -236,7 +280,9 @@ describe("guard: memory cap", () => {
     expect(r.reason).toBe("rss_cap");
     expect(r.exitCode).toBe(123);
     expect(r.peakProcessRssMiB).toBeLessThan(150);
-    expect(r.peakRssMiB).toBeGreaterThan(150);
+    // At the cap or above: `peakRssMiB` is rounded to 0.1 MiB (see the case
+    // above).
+    expect(r.peakRssMiB).toBeGreaterThanOrEqual(150);
     expect(marked(t)).toEqual([]);
   });
 });
@@ -555,6 +601,18 @@ interface FakePsOptions {
    * answering. For a `flag` armed by a process that changes its group right
    * after, where such a snapshot shows the process outside the group. */
   recheck?: boolean;
+  /** A call made before `flag` exists whose table shows a process whose
+   * command line ends with `watch` creates `file` (after it ran the real
+   * `ps`, before it hands the table on). The command under test can then arm
+   * `flag` once a poll of guard has surely taken a table that shows `watch`
+   * in, instead of at a fixed time. Not combined with `recheck`. */
+  seen?: { watch: string; file: string };
+  /** Every table the stand-in answers before `flag` exists shows the rss of
+   * the row whose whole command line is `watch` (not the shell wrapper whose
+   * line only ends with it) as `kib` KiB and that of every other row as 0, so
+   * the memory the process tree holds is exactly known. Not combined with
+   * `recheck` or `seen`. */
+  rss?: { watch: string; kib: number };
 }
 
 /**
@@ -638,7 +696,25 @@ if [ -e "$FLAG" ]; then rm -f "$SNAP"; exec "$0" "$@"; fi
 cat "$SNAP"
 rm -f "$SNAP"
 exit $rc`
-    : 'exec "$REAL" "$@"'
+    : options.seen !== undefined
+      ? `# Answers like the real ps and says, in a file, that a table showed the
+# watched process.
+SNAP="$COUNT.snap.$$"
+"$REAL" "$@" > "$SNAP"
+rc=$?
+if awk -v w=${quote(options.seen.watch)} 'substr($0, length($0) - length(w) + 1) == w { found = 1 } END { exit found ? 0 : 1 }' "$SNAP"; then : > ${quote(options.seen.file)}; fi
+cat "$SNAP"
+rm -f "$SNAP"
+exit $rc`
+      : options.rss !== undefined
+        ? `# Answers like the real ps, with the rss column set: the watched row to
+# the given KiB, every other row to 0.
+SNAP="$COUNT.rss.$$"
+"$REAL" "$@" > "$SNAP" || { rm -f "$SNAP"; exit 1; }
+awk -v w=${quote(options.rss.watch)} -v k=${String(options.rss.kib)} '{ n = match($0, /^ *[0-9]+ +[0-9]+ +[0-9]+ +/); pre = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1); pre2 = substr($0, 1, length($0) - length(w)); v = (substr($0, length($0) - length(w) + 1) == w && pre2 ~ /[0-9][0-9][0-9][0-9] +$/) ? k : 0; sub(/^[0-9]+/, v, rest); print pre rest }' "$SNAP"
+rm -f "$SNAP"
+exit 0`
+        : 'exec "$REAL" "$@"'
 }
 `;
   fs.writeFileSync(path.join(dir, "ps"), script, { mode: 0o755 });
@@ -688,6 +764,24 @@ async function armWhenSeen(marker: string, flag: string): Promise<void> {
   expect(await waitFor(() => marked(marker).length > 0, 10_000)).toBe(true);
   await sleepMs(250);
   fs.writeFileSync(flag, "");
+}
+
+/** Script text for a node command: once the file `seen` exists (the stand-in
+ * `ps` creates it when a table it answered showed the process the test is
+ * about, see `FakePsOptions.seen`), waits 250 ms for guard to take that table
+ * in, arms the stand-in `ps` (creates `flag`) and runs `then` `afterMs` after
+ * that, in the same tick when that is 0. The command's steps are then ordered
+ * by what guard's polls saw, not by the time since it started, however
+ * slowly the host runs it and however far apart the polls are. */
+function armsOnceSeen(
+  seen: string,
+  flag: string,
+  then: string,
+  afterMs: number,
+): string {
+  const arm = `require('fs').writeFileSync(${JSON.stringify(flag)},'');`;
+  const after = afterMs === 0 ? then : `setTimeout(()=>{${then}},${afterMs})`;
+  return `const w=setInterval(()=>{if(require('fs').existsSync(${JSON.stringify(seen)})){clearInterval(w);setTimeout(()=>{${arm}${after}},250)}},20)`;
 }
 
 describe("guard: a process table that cannot be read", () => {
@@ -1070,29 +1164,42 @@ describe("guard: a process table that cannot be read", () => {
     expect(marked(t)).toEqual([]);
   });
 
-  /** A command that starts an escapee and a group member, lets a poll see
-   * both (polls every 1.5 s), then arms the stand-in `ps` itself and exits
-   * at 2 s; no poll falls between arming and the exit, so the first counted
-   * call is guard's read after the exit. */
-  function escapeThenExit(esc: string, grp: string, flag: string): string {
+  /** A command that starts an escapee and a group member, waits until a poll
+   * (made every 1.5 s) has taken a table that shows the escapee (`seen`, see
+   * `FakePsOptions.seen`), then arms the stand-in `ps` itself and exits in
+   * the same tick; the next poll is more than a second away, so no poll falls
+   * between arming and the exit and the first counted call is guard's read
+   * after the exit. */
+  function escapeThenExit(
+    esc: string,
+    grp: string,
+    seen: string,
+    flag: string,
+  ): string {
     return (
       "const {spawn}=require('child_process');" +
       `spawn('sleep',['${esc}'],{detached:true,stdio:'ignore'});` +
       `spawn('sleep',['${grp}'],{stdio:'ignore'});` +
-      `setTimeout(()=>{require('fs').writeFileSync(${JSON.stringify(flag)},'');process.exit(0)},2000)`
+      armsOnceSeen(seen, flag, "process.exit(0)", 0)
     );
   }
 
   it("after the exit with no readable table: the escapee the last table showed is killed and listed as a leftover", async () => {
     const esc = fx(7168);
     const grp = fx(7169);
-    const flag = path.join(tmp(), "flag");
-    const ps = installFakePs({ flag, fails: 10_000 });
+    const dir = tmp();
+    const flag = path.join(dir, "flag");
+    const seen = path.join(dir, "seen");
+    const ps = installFakePs({
+      flag,
+      fails: 10_000,
+      seen: { watch: esc.cmd, file: seen },
+    });
     let r;
     try {
       r = await run(
         process.execPath,
-        ["-e", escapeThenExit(esc.arg, grp.arg, flag)],
+        ["-e", escapeThenExit(esc.arg, grp.arg, seen, flag)],
         { pollMs: 1500 },
       );
     } finally {
@@ -1110,9 +1217,10 @@ describe("guard: a process table that cannot be read", () => {
   });
 
   /** A command that starts an escapee and a group member, is seen by polls
-   * every 100 ms, arms the stand-in `ps` at 1 s and exits at `exitMs`, so the
+   * every 100 ms, arms the stand-in `ps` once a poll has taken a table that
+   * shows the escapee (`seen`) and exits `exitMs - 1000` ms after that, so the
    * last table that could be read is about `exitMs - 1000` ms old when the
-   * run ends. */
+   * run ends, whenever the polls got to see the escapee. */
   async function escapeeWithOldTable(
     id: number,
     exitMs: number,
@@ -1127,14 +1235,20 @@ describe("guard: a process table that cannot be read", () => {
   }> {
     const esc = fx(id);
     const grp = fx(id + 1);
-    const flag = path.join(tmp(), "flag");
-    const ps = installFakePs({ flag, fails: 10_000, ...over.ps });
+    const dir = tmp();
+    const flag = path.join(dir, "flag");
+    const seen = path.join(dir, "seen");
+    const ps = installFakePs({
+      flag,
+      fails: 10_000,
+      seen: { watch: esc.cmd, file: seen },
+      ...over.ps,
+    });
     const script =
       "const {spawn}=require('child_process');" +
       `spawn('sleep',['${esc.arg}'],{detached:true,stdio:'ignore'});` +
       `spawn('sleep',['${grp.arg}'],{stdio:'ignore'});` +
-      `setTimeout(()=>require('fs').writeFileSync(${JSON.stringify(flag)},''),1000);` +
-      `setTimeout(()=>process.exit(0),${exitMs})`;
+      armsOnceSeen(seen, flag, "process.exit(0)", exitMs - 1000);
     try {
       const r = await run(process.execPath, ["-e", script], {
         pollMs: 100,
@@ -1190,9 +1304,11 @@ describe("guard: a process table that cannot be read", () => {
   });
 
   it("a process left alone because the last table is stale is warned about once, however many times the terminal phase looks for it", async () => {
-    // The timeout fires at 12 s with no readable table and a last table 11 s
-    // old: the fallback at the limit finds the escapee stale. The command is
-    // gone by then, and the fallback after the exit finds it stale again.
+    // The timeout fires at 12 s with no readable table and a last table more
+    // than 10 s old (the stand-in `ps` is armed as soon as a poll has seen the
+    // escapee, early in the run):
+    // the fallback at the limit finds the escapee stale. The command is gone
+    // by then, and the fallback after the exit finds it stale again.
     const { r, esc, grp } = await escapeeWithOldTable(7185, 60_000, {
       run: { timeoutMs: 12_000 },
     });
@@ -1208,15 +1324,22 @@ describe("guard: a process table that cannot be read", () => {
   it("an abort after the command ended, while the table is tried again, kills the group and the escapee the last table showed at once", async () => {
     const esc = fx(7160);
     const grp = fx(7161);
-    const flag = path.join(tmp(), "flag");
-    const ps = installFakePs({ flag, fails: 10_000, delaySec: 0.3 });
+    const dir = tmp();
+    const flag = path.join(dir, "flag");
+    const seen = path.join(dir, "seen");
+    const ps = installFakePs({
+      flag,
+      fails: 10_000,
+      delaySec: 0.3,
+      seen: { watch: esc.cmd, file: seen },
+    });
     const controller = new AbortController();
     let settled = false;
     let r;
     try {
       const pending = run(
         process.execPath,
-        ["-e", escapeThenExit(esc.arg, grp.arg, flag)],
+        ["-e", escapeThenExit(esc.arg, grp.arg, seen, flag)],
         { pollMs: 1500, signal: controller.signal },
       ).finally(() => {
         settled = true;
@@ -1436,25 +1559,33 @@ describe("guard: a process table that cannot be read", () => {
 
   it("an escapee the last table showed that the command ended itself is not listed: the kill by pid did not reach it, and the run says it could not check", async () => {
     const esc = fx(7197);
-    const flag = path.join(tmp(), "flag");
+    const dir = tmp();
+    const flag = path.join(dir, "flag");
+    const pidFile = path.join(dir, "escapee.pid");
     const ps = installFakePs({ flag, fails: 10_000 });
+    const kill = vi.spyOn(process, "kill");
     // The escapee is seen by the polls; the test arms the stand-in once it
     // shows in the table, the command kills the escapee itself 400 ms after
-    // that, and ends 300 ms later.
+    // that, and ends 300 ms later. It writes the escapee's pid down, so the
+    // test can tell which pid guard aimed a kill at.
     const script =
       "const {spawn}=require('child_process');" +
       `const e=spawn('sleep',['${esc.arg}'],{detached:true,stdio:'ignore'});` +
+      `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(e.pid));` +
       endsAfterFlag(
         flag,
         "process.kill(e.pid,'SIGKILL');setTimeout(()=>process.exit(0),300)",
         400,
       );
     let r;
+    let aimed: [number, unknown][];
     try {
       const pending = run(process.execPath, ["-e", script], { pollMs: 100 });
       await armWhenSeen(esc.cmd, flag);
       r = await pending;
+      aimed = kill.mock.calls.map(([pid, signal]) => [pid, signal]);
     } finally {
+      kill.mockRestore();
       ps.restore();
     }
     expect(r.reason).toBe("leftover_check_failed");
@@ -1462,6 +1593,12 @@ describe("guard: a process table that cannot be read", () => {
     expect(r.leftoverCheckFailed).toBe(true);
     expect(r.leftovers).toEqual([]);
     expect(r.killed).toEqual([]);
+    // Guard did aim a kill at the escapee by its pid, from the table that
+    // showed it. Without that table no kill is aimed and the case would pass
+    // for the wrong reason: the escapee gone before anything looked for it.
+    const escapeePid = Number(fs.readFileSync(pidFile, "utf8"));
+    expect(Number.isInteger(escapeePid) && escapeePid > 0).toBe(true);
+    expect(aimed).toContainEqual([escapeePid, "SIGKILL"]);
     expect(marked(esc.cmd)).toEqual([]);
   });
 
@@ -1470,7 +1607,13 @@ describe("guard: a process table that cannot be read", () => {
     const grp = fx(7163);
     const dir = tmp();
     const flag = path.join(dir, "flag");
-    const fake = writeFakePs({ flag, fails: 10_000, delaySec: 0.4 });
+    const seen = path.join(dir, "seen");
+    const fake = writeFakePs({
+      flag,
+      fails: 10_000,
+      delaySec: 0.4,
+      seen: { watch: esc.cmd, file: seen },
+    });
     const child = spawn(
       process.execPath,
       [
@@ -1483,7 +1626,7 @@ describe("guard: a process table that cannot be read", () => {
         "--",
         process.execPath,
         "-e",
-        escapeThenExit(esc.arg, grp.arg, flag),
+        escapeThenExit(esc.arg, grp.arg, seen, flag),
       ],
       {
         env: {
