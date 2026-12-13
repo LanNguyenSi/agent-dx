@@ -3942,7 +3942,7 @@ function renderWorktreeRemoveText(result: RemoveWorktreeResult): string {
 worktreeCommand
   .command("remove")
   .description(
-    "Remove a linked worktree, refusing a dirty, unpushed or (with --require-merged) unmerged one unless --force; unlinks the dependency links it finds, never follows them, and never deletes the default branch or removes the main checkout",
+    "Remove a linked worktree, refusing a dirty, unpushed or (with --require-merged) unmerged one unless --force; commits no remote branch has (a squash merge that deleted the remote branch) are excused when gh reports a merged pull request at exactly the worktree's commit, which is asked only then; unlinks the dependency links it finds, never follows them, and never deletes the default branch or removes the main checkout",
   )
   .argument(
     "[path]",
@@ -3962,7 +3962,7 @@ worktreeCommand
   )
   .option(
     "--require-merged",
-    "refuse unless the branch is merged into origin/<default branch> (or --base): by ancestry, or by a merged pull request that gh reports for it at exactly the worktree's commit; without gh a squash merge is not recognised and the state is unknown (merge_state_unknown); a merged verdict excuses commits no remote branch has",
+    "refuse unless the branch is merged into origin/<default branch> (or --base): by ancestry, or by a merged pull request that gh reports for it at exactly the worktree's commit; without gh a squash merge is not recognised and the state is unknown (merge_state_unknown); a merged verdict excuses commits no remote branch has, also without this flag (a plain remove asks only when such commits would otherwise refuse it, and a gh that is missing or fails leaves the unpushed_commits refusal, naming the check that could not run)",
   )
   .option(
     "--base <rev>",

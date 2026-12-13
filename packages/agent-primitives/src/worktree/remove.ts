@@ -70,7 +70,8 @@ export interface RemoveWorktreeResult {
   worktree: { path: string; branch?: string; head?: string };
   /** Ignored dependency links that were unlinked before the removal. */
   linksRemoved: string[];
-  /** `null` when neither `--require-merged` nor `--delete-branch` asked. */
+  /** `null` when no merge lookup ran: neither `--require-merged` nor
+   * `--delete-branch` asked, and no commit was missing from every remote. */
   merged: MergeVerdict | null;
   branch: { deleted: boolean; reason: string };
   /** `git worktree prune` ran and succeeded afterwards. */
@@ -477,7 +478,9 @@ export async function removeWorktree(
   // a network call where `gh` happens to be installed. Computed before the
   // unpushed check, because a branch that is merged into the base has no
   // work left to lose even when no remote branch holds its commits.
-  const merged: MergeVerdict | null =
+  // A plain remove asks nothing up front; it asks below, only when the
+  // unpushed check would otherwise refuse.
+  let merged: MergeVerdict | null =
     o.requireMerged !== true && o.deleteBranch !== true
       ? null
       : base === undefined
@@ -522,12 +525,40 @@ export async function removeWorktree(
     );
   }
   const unpushedLines = statusLines(unpushed.stdout);
+  // Commits no remote branch has are what a squash merge leaves behind once
+  // the remote branch is deleted. Only then, and only without --force, is
+  // the merge verdict asked for a plain remove: the one `gh` lookup is
+  // spent where it can excuse the refusal, and the dirty check above has
+  // already run.
+  if (unpushedLines.length > 0 && o.force !== true && merged === null) {
+    merged =
+      base === undefined
+        ? {
+            merged: "unknown",
+            via: "none",
+            reason: "origin's default branch cannot be resolved",
+          }
+        : mergeVerdict(
+            target,
+            "HEAD",
+            entry.branch,
+            base.ref,
+            base.ghBase,
+            base.label,
+          );
+  }
   const mergedIntoBase = merged !== null && merged.merged === "yes";
   if (unpushedLines.length > 0 && o.force !== true && !mergedIntoBase) {
+    const lookup =
+      merged !== null && merged.merged === "unknown"
+        ? `; whether it is merged into ${base?.label ?? "the default branch"} could not be checked (${merged.reason})`
+        : merged !== null
+          ? `; it is not merged into ${base?.label ?? "the default branch"} (${merged.via}: ${merged.reason})`
+          : "";
     throw new WorktreeRefusal(
-      `${target} has ${String(unpushedLines.length)} commit(s) that no remote branch has; push them first, or pass --force to remove the worktree and lose them`,
+      `${target} has ${String(unpushedLines.length)} commit(s) that no remote branch has${lookup}; push them first, or pass --force to remove the worktree and lose them`,
       "unpushed_commits",
-      { commits: unpushedLines.length },
+      { commits: unpushedLines.length, ...(merged !== null ? { merged } : {}) },
     );
   }
 
@@ -578,7 +609,7 @@ export async function removeWorktree(
   const warnings: string[] = [];
   if (unpushedLines.length > 0 && mergedIntoBase) {
     warnings.push(
-      `${String(unpushedLines.length)} commit(s) are on no remote branch, but the branch is merged into ${base?.label ?? "the default branch"} (${merged.via}); not counted as unpushed`,
+      `${String(unpushedLines.length)} commit(s) are on no remote branch, but the branch is merged into ${base?.label ?? "the default branch"} (${merged?.via ?? "none"}); not counted as unpushed`,
     );
   }
   const links = ignoredSymlinks(target);
