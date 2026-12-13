@@ -1680,6 +1680,26 @@ describe("guard CLI", () => {
     expect(marked(s.cmd)).toEqual([]);
   });
 
+  it("-f text shows control characters of the command line and the output tail as visible escapes, the JSON tail untouched", () => {
+    const esc = "\u001b]0;pwn\u0007";
+    const args = [
+      "guard",
+      "5",
+      "4096",
+      "--",
+      "node",
+      "-e",
+      "process.stdout.write(String.fromCharCode(27) + '[31mred\\n')",
+      esc,
+    ];
+    const text = cli(["-f", "text", ...args]);
+    expect(text.stdout).not.toMatch(/[\u001b\u0007\u009b]/);
+    expect(text.stdout).toContain("\\x1b]0;pwn\\x07\n");
+    expect(text.stdout).toContain("output tail:\n\\x1b[31mred");
+    const json = cli(args);
+    expect(json.json?.outputTail).toContain("\u001b[31mred");
+  });
+
   it.each([
     ["SIGINT", 130],
     ["SIGTERM", 143],

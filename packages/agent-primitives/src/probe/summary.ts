@@ -1,6 +1,12 @@
 import path from "node:path";
 import { combinedOutput } from "../exec.js";
 import { FAILURE_LINE, recognizesBuildToolchain } from "./build-failure.js";
+import {
+  capLine,
+  cutEscaped,
+  escapeLine,
+  flattenLine,
+} from "../terminal-text.js";
 
 /**
  * Compact renderings of a finished probe for `probe --summary`,
@@ -181,17 +187,22 @@ export interface SummaryInput {
 export function firstFailingLine(test: SummaryMutantLike["test"]): string {
   const text = combinedOutput(test?.stdoutTail ?? "", test?.stderrTail ?? "");
   for (const raw of text.split("\n")) {
-    if (FAILURE_LINE.test(raw)) {
-      const line = raw.trim().replace(/\s+/g, " ");
-      return line.length > 140 ? line.slice(0, 137) + "..." : line;
-    }
+    if (FAILURE_LINE.test(raw)) return capLine(raw, 140);
   }
   return "-";
 }
 
+/** Whitespace collapsed, nothing else changed: for the `--report
+ * mutation-probes` JSON, which is not a text view. */
 function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
+
+/** A value of the text summary: whitespace collapsed and every terminal
+ * control character shown as an escape, before anything measures it. The
+ * paths, verdict strings, reasons and runner lines in a probe result come
+ * from the repo, the plan file and the test runner. */
+const textLine = flattenLine;
 
 /** The prefix of the `-n/--line` derivation notice `runProbePipeline`
  * pushes into `warnings` when a `-M/--match` run derives its line from a
@@ -218,7 +229,8 @@ function mutantLine(
   testCommand?: string,
 ): string {
   const rawFile = row.mutant?.file ?? row.file;
-  const file = rawFile === undefined ? undefined : relativeTo(cwd, rawFile);
+  const file =
+    rawFile === undefined ? undefined : escapeLine(relativeTo(cwd, rawFile));
   const where =
     file === undefined
       ? "(no mutant)"
@@ -227,13 +239,14 @@ function mutantLine(
         : file;
   const id = row.index !== undefined ? `#${row.index} ${where}` : where;
   const probe = row.mutation_probe;
-  const verdict = probe?.result ?? row.status ?? "inconclusive";
+  const verdict = escapeLine(probe?.result ?? row.status ?? "inconclusive");
   // A build-failed row always names what it means, whatever `reason`
   // string the record carries (`build_failed`, a machine cause).
-  const reason =
+  const rawReason =
     verdict === "build_failed"
       ? BUILD_FAILED_REASON
       : (probe?.reason ?? row.reason);
+  const reason = rawReason === undefined ? undefined : escapeLine(rawReason);
   // A `mutant_not_applicable` mutant never applied and never ran, so it
   // has no log of its own: print a dash rather than point at a baseline
   // log as though it were the mutant's run. A dry run that did produce
@@ -255,7 +268,7 @@ function mutantLine(
     verdict === "killed" && probe?.build_detection === "ambiguous"
       ? " (build detection ambiguous)"
       : verdict === "killed" && probe?.build_detection === "skipped"
-        ? ` (build detection skipped: ${probe.build_detection_detail ?? "unknown cause"})`
+        ? ` (build detection skipped: ${probe.build_detection_detail === undefined ? "unknown cause" : escapeLine(probe.build_detection_detail)})`
         : "";
   const parts = [
     id,
@@ -268,12 +281,12 @@ function mutantLine(
     // passed, so an error-shaped line in its output is noise, and a
     // build-failed one never ran a test at all.
     `failing=${verdict === "killed" ? firstFailingLine(row.test) : "-"}`,
-    `log=${log || "-"}`,
-    ...(testCommand !== undefined ? [`test=${oneLine(testCommand)}`] : []),
+    `log=${escapeLine(log || "-")}`,
+    ...(testCommand !== undefined ? [`test=${textLine(testCommand)}`] : []),
     // Last, after `test=`: the line a refused mutant's `-M` target was
     // looked for on, which the refusal's `line_content` quotes.
     ...(row.line_content !== undefined
-      ? [`line=${oneLine(row.line_content)}`]
+      ? [`line=${textLine(row.line_content)}`]
       : []),
   ];
   return parts.join(" | ");
@@ -283,13 +296,15 @@ function mutantLine(
  * its position, its status (with the reason a failed one carries), the
  * mutants measured against it, its log, and its command, last. */
 function baselineLine(entry: SummaryBaselineLike, position: number): string {
-  const status = entry.status ?? "-";
+  const status = escapeLine(entry.status ?? "-");
   return [
     `baseline[${String(entry.index ?? position)}]`,
-    entry.reason !== undefined ? `${status}(${entry.reason})` : status,
+    entry.reason !== undefined
+      ? `${status}(${escapeLine(entry.reason)})`
+      : status,
     `entries=${entry.entries !== undefined && entry.entries.length > 0 ? entry.entries.join(",") : "-"}`,
-    `log=${entry.logPath ?? "-"}`,
-    `test=${oneLine(entry.command ?? "-")}`,
+    `log=${escapeLine(entry.logPath ?? "-")}`,
+    `test=${textLine(entry.command ?? "-")}`,
   ].join(" | ");
 }
 
@@ -366,7 +381,7 @@ export function renderProbeSummary(
         const file =
           rawFile === undefined
             ? "(no mutant)"
-            : relativeTo(input.cwd, rawFile);
+            : escapeLine(relativeTo(input.cwd, rawFile));
         const where =
           row.mutant?.line !== undefined ? `${file}:${row.mutant.line}` : file;
         const id = row.index !== undefined ? `#${row.index} ${where}` : where;
@@ -456,7 +471,7 @@ export function renderProbeSummary(
       violated: input.mutation_probe?.expectation === "violated" ? 1 : 0,
     };
   }
-  const head = `status=${input.status}${input.reason !== undefined ? ` reason=${input.reason}` : ""}`;
+  const head = `status=${escapeLine(input.status)}${input.reason !== undefined ? ` reason=${escapeLine(input.reason)}` : ""}`;
   // The killed rows build-failure detection could not settle, counted on
   // the one line no `-m` drops: their rows and the detection lines give
   // way under a short budget, and the totals would then read as plain
@@ -502,9 +517,9 @@ export function renderProbeSummary(
     // warning note that only explains a zero-mutant run.
     const linePart =
       input.line_content !== undefined
-        ? `line=${oneLine(input.line_content)}`
+        ? `line=${textLine(input.line_content)}`
         : undefined;
-    const noteText = [note !== undefined ? oneLine(note) : undefined, linePart]
+    const noteText = [note !== undefined ? textLine(note) : undefined, linePart]
       .filter((part): part is string => part !== undefined)
       .join(" ");
     if (
@@ -536,7 +551,7 @@ export function renderProbeSummary(
     // summary past -m. Otherwise a short hint says the path did not fit.
     const pathHint =
       input.fullResult !== undefined
-        ? `raise -m or read the full result: ${input.fullResult}`
+        ? `raise -m or read the full result: ${escapeLine(input.fullResult)}`
         : undefined;
     const hint =
       pathHint !== undefined &&
@@ -668,9 +683,9 @@ export function renderProbeSummary(
 const MAX_REASON_CHARS = 200;
 
 function cappedReason(reason: string): string {
-  const text = oneLine(reason);
+  const text = textLine(reason);
   return text.length > MAX_REASON_CHARS
-    ? `${text.slice(0, MAX_REASON_CHARS - 3)}...`
+    ? `${cutEscaped(text, MAX_REASON_CHARS - 3)}...`
     : text;
 }
 

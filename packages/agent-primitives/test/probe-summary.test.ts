@@ -50,6 +50,9 @@ function makeRepo(): { repo: string; logs: string } {
 const detectionLine = (count: number): string =>
   `build-failure detection: not available for ${count} killed mutant${count === 1 ? "" : "s"} (recognized: go test, tsc, vitest output); a compile error there still reads as killed, check the log`;
 
+/** The raw ESC, BEL and C1 CSI of a value that reached the terminal. */
+const RAW_CONTROL = /[\u001b\u0007\u009b]/;
+
 const TEST_CMD =
   "node -e \"if (!require('./fixture.js')) { console.log('FAIL fixture is false'); process.exit(1) }\"";
 
@@ -143,6 +146,20 @@ describe("probe --summary (CLI)", { timeout: 60000 }, () => {
     expect(lines[0]).toContain("survived");
     expect(lines[0]).toContain("failing=-");
     expect(lines[0]).not.toContain("deprecation noise");
+  });
+
+  it("a failing test line carrying ESC, OSC, BEL and C1 prints as visible escapes, the JSON envelope's tail untouched", async () => {
+    const { repo, logs } = makeRepo();
+    const hostile =
+      "node -e \"if (!require('./fixture.js')) { console.log('FAIL ' + String.fromCharCode(27) + ']0;pwn' + String.fromCharCode(7) + ' ' + String.fromCharCode(0x9b) + '31m'); process.exit(1) }\"";
+    const args = KILLED_ARGS.slice(0, -1).concat(hostile);
+    const { json, view } = await both(repo, logs, args, ["--summary"]);
+    expect(view.code).toBe(json.code);
+    expect(view.stdout).not.toMatch(RAW_CONTROL);
+    expect(view.stdout.split("\n")[0]).toContain(
+      "failing=FAIL \\x1b]0;pwn\\x07 \\u009b31m",
+    );
+    expect(JSON.parse(json.stdout).test.stdoutTail).toContain("\u001b]0;pwn");
   });
 
   it("a small -m keeps the totals line and says how many mutant lines were left out", async () => {
@@ -909,6 +926,171 @@ const REPORT_KEYS = [
   "restored_verified",
   "replayed",
 ];
+
+describe("renderProbeSummary: every value source is escaped", () => {
+  const ESC = "\u001b]0;pwn\u0007";
+  const VISIBLE = "\\x1b]0;pwn\\x07";
+  const killedRow = (extra: Record<string, unknown>) => ({
+    index: 0,
+    file: "a.ts",
+    status: "killed",
+    mutant: { line: 3 },
+    mutation_probe: { result: "killed", expectation: "met" },
+    ...extra,
+  });
+  const plan = (rows: Array<Record<string, unknown>>, extra = {}) => ({
+    status: "killed",
+    plan: {
+      baseline: { logPath: "/logs/b0.log" },
+      results: rows,
+      summary: { total: rows.length, killed: rows.length },
+    },
+    ...extra,
+  });
+  const rows: Array<{
+    name: string;
+    input: Parameters<typeof renderProbeSummary>[0];
+    max?: number;
+  }> = [
+    {
+      name: "the mutant file",
+      input: plan([killedRow({ file: `a${ESC}.ts`, mutant: undefined })]),
+    },
+    {
+      name: "a refused row's reason",
+      input: plan([
+        {
+          index: 0,
+          file: "a.ts",
+          status: "inconclusive",
+          reason: `r${ESC}`,
+          mutant: { line: 3 },
+        },
+      ]),
+    },
+    {
+      name: "the build-detection detail of a killed row",
+      input: plan([
+        killedRow({
+          mutation_probe: {
+            result: "killed",
+            build_detection: "skipped",
+            build_detection_detail: `cause${ESC}`,
+          },
+        }),
+      ]),
+    },
+    {
+      name: "the log path",
+      input: plan([killedRow({ test: { logPath: `/logs/x${ESC}.log` } })]),
+    },
+    {
+      name: "the first failing line of the runner",
+      input: plan([
+        killedRow({
+          test: { stdoutTail: `FAIL ${ESC} broke`, stderrTail: "" },
+        }),
+      ]),
+    },
+    {
+      name: "a plan row's refused line_content",
+      input: plan([
+        {
+          index: 0,
+          file: "a.ts",
+          status: "inconclusive",
+          reason: "mutant_not_applicable",
+          mutant: { line: 3 },
+          line_content: `  x ${ESC}`,
+          logs: [],
+        },
+      ]),
+    },
+    {
+      name: "the test command and baseline of a plan with several commands",
+      input: {
+        status: "killed",
+        plan: {
+          baselines: [
+            {
+              index: 0,
+              command: `cmd0 ${ESC}`,
+              logPath: `/l/${ESC}`,
+              status: `s${ESC}`,
+              reason: `r${ESC}`,
+            },
+            { index: 1, command: "cmd1", logPath: "/l/1" },
+          ],
+          results: [
+            killedRow({ baseline_index: 0, test_command: `cmd0 ${ESC}` }),
+            killedRow({ index: 1, baseline_index: 1 }),
+          ],
+          summary: { total: 2, killed: 2 },
+        },
+      },
+    },
+    {
+      name: "an expected survivor's file and reason",
+      input: plan([
+        killedRow({
+          file: `s${ESC}.ts`,
+          mutant: undefined,
+          expect: "pass",
+          expect_reason: `why ${ESC}`,
+          mutation_probe: { result: "survived", expectation: "met" },
+        }),
+      ]),
+    },
+    {
+      name: "the note of a refused run",
+      input: {
+        status: "usage_error",
+        message: `bad ${ESC} flag`,
+      },
+    },
+    {
+      name: "the run's status and reason",
+      input: { status: `st${ESC}`, reason: `re${ESC}` },
+    },
+    {
+      name: "the full result path in the omission marker",
+      input: {
+        ...plan(
+          Array.from({ length: 30 }, (_, index) =>
+            killedRow({ index, file: `f${index}.ts` }),
+          ),
+        ),
+        fullResult: `/logs/${ESC}/result-full.json`,
+      },
+      max: 1500,
+    },
+  ];
+
+  it.each(rows)("$name", ({ input, max }) => {
+    const text = renderProbeSummary(input, max ?? 3000);
+    expect(text).not.toMatch(RAW_CONTROL);
+    expect(text).toContain(VISIBLE);
+  });
+
+  it("-m stays a hard bound when values grow by escaping, and no escape is cut", () => {
+    const rows = Array.from({ length: 40 }, (_, index) =>
+      killedRow({
+        index,
+        file: `f${index}${"\u001b".repeat(10)}.ts`,
+        mutant: undefined,
+      }),
+    );
+    for (const max of [700, 900, 1500]) {
+      const text = renderProbeSummary(plan(rows), max);
+      expect(text.length).toBeLessThanOrEqual(max);
+      expect(text).not.toMatch(RAW_CONTROL);
+      expect(text).toContain("\\x1b\\x1b");
+      expect(text.trimEnd().split("\n").pop()).toMatch(
+        /^totals: status=killed/,
+      );
+    }
+  });
+});
 
 describe("probe --report mutation-probes (CLI)", { timeout: 60000 }, () => {
   it("--plan of three (killed, survived, missing target): three eleven-field items, each value equal to the default envelope of the same run", async () => {

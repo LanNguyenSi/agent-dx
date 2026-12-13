@@ -1,5 +1,6 @@
 import type { DriftResult } from "./drift/index.js";
 import type { HygieneResult } from "./hygiene/index.js";
+import { capLine, escapeLine, flattenLine } from "./terminal-text.js";
 import type { CheckResult, VerifyResult } from "./verify/types.js";
 
 /**
@@ -66,14 +67,13 @@ export const VERIFY_PRINTABLE_FIELDS: readonly string[] = [
   "evidence",
 ];
 
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-function cap(value: string, max: number): string {
-  const line = oneLine(value);
-  return line.length > max ? line.slice(0, max - 3) + "..." : line;
-}
+// Every value a row prints (a path, an identifier, a quoted source line, a
+// runner's failure message, a warning) comes from the repo or a runner, so
+// each goes through `terminal-text` before anything measures it: `-m` and
+// the caps count what is printed, and no control character reaches the
+// terminal.
+const oneLine = flattenLine;
+const cap = capLine;
 
 const size = (rows: readonly string[]): number =>
   rows.reduce((n, r) => n + r.length + 1, 0);
@@ -137,16 +137,23 @@ function withFullResult(
     : `${totals} fullResult=${fullResult}`;
 }
 
+/** The saved full-result path as printed: a log directory the caller chose
+ * may carry any character. */
+function printedPath(fullResult: string | undefined): string | undefined {
+  return fullResult === undefined ? undefined : escapeLine(fullResult);
+}
+
 /** `hygiene --summary`: `<kind> | <path> | <detail>` per finding, then the
  * warnings, then a `totals:` line. */
 export function renderHygieneSummary(
   result: HygieneResult,
   maxChars: number,
-  fullResult?: string,
+  savedResult?: string,
 ): string {
+  const fullResult = printedPath(savedResult);
   const rows = [
     ...result.findings.map(
-      (f) => `${f.kind} | ${f.path} | ${cap(f.detail, 200)}`,
+      (f) => `${f.kind} | ${escapeLine(f.path)} | ${cap(f.detail, 200)}`,
     ),
     ...warningRows(result.warnings),
   ];
@@ -163,12 +170,13 @@ export function renderHygieneSummary(
 export function renderDriftSummary(
   result: DriftResult,
   maxChars: number,
-  fullResult?: string,
+  savedResult?: string,
 ): string {
+  const fullResult = printedPath(savedResult);
   const rows = [
     ...result.sites.map(
       (s) =>
-        `${s.path}:${s.line} | ${s.identifier} | ${s.kind}${s.allowlisted === true ? " | allowlisted" : ""} | ${cap(s.text, 140)}`,
+        `${escapeLine(s.path)}:${s.line} | ${escapeLine(s.identifier)} | ${s.kind}${s.allowlisted === true ? " | allowlisted" : ""} | ${cap(s.text, 140)}`,
     ),
     ...warningRows(result.warnings),
   ];
@@ -183,13 +191,15 @@ export function renderDriftSummary(
 function checkLine(check: CheckResult): string {
   const s = check.summary;
   const parts = [
-    check.name,
+    escapeLine(check.name),
     check.status,
     `exit=${check.exitCode === null ? "-" : String(check.exitCode)}`,
     `${check.durationMs}ms`,
     `passed=${s.passed} failed=${s.failed} skipped=${s.skipped} errors=${s.errors}`,
   ];
-  if (check.reason !== undefined) parts.push(`reason=${check.reason}`);
+  if (check.reason !== undefined) {
+    parts.push(`reason=${escapeLine(check.reason)}`);
+  }
   const first = check.failures[0];
   if (first !== undefined) {
     const where = [first.file, first.line].filter(Boolean).join(":");
@@ -214,8 +224,9 @@ function checkLine(check: CheckResult): string {
 export function renderVerifySummary(
   result: VerifyResult,
   maxChars: number,
-  fullResult?: string,
+  savedResult?: string,
 ): string {
+  const fullResult = printedPath(savedResult);
   const rows = [
     ...result.checks.map(checkLine),
     ...warningRows(result.warnings),
@@ -223,7 +234,7 @@ export function renderVerifySummary(
   const count = (status: CheckResult["status"]): number =>
     result.checks.filter((c) => c.status === status).length;
   const totals = withFullResult(
-    `totals: status=${result.status}${result.reason !== undefined ? ` reason=${result.reason}` : ""} checks=${result.checks.length} pass=${count("pass")} fail=${count("fail")} skipped=${count("skipped")} error=${count("error")} totalDurationMs=${result.totalDurationMs} warnings=${result.warnings.length}`,
+    `totals: status=${result.status}${result.reason !== undefined ? ` reason=${escapeLine(result.reason)}` : ""} checks=${result.checks.length} pass=${count("pass")} fail=${count("fail")} skipped=${count("skipped")} error=${count("error")} totalDurationMs=${result.totalDurationMs} warnings=${result.warnings.length}`,
     fullResult,
   );
   return fitSummary(rows, [totals], maxChars, "line", fullResult);
