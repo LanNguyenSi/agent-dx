@@ -230,7 +230,7 @@ Every run declares one mode in `00-goal.md`, on its own line below the
 run-base markers: `<!-- solution-acceptance: mode = delegated -->`. The value
 is one of `single`, `delegated`, or `batch`. A missing or unrecognised value
 means `delegated`. The marker is a record for the orchestrator, the reviewer,
-and the operator; no reader enforces it. It is unrelated to the `mode` key in
+and the operator; only `run check` reads it. It is unrelated to the `mode` key in
 opencode agent frontmatter, to the install `profile`, and to a briefing's
 `review_method`.
 
@@ -270,3 +270,36 @@ A mode switch is a recorded decision: add a D-ID row to `03-decisions.md`
 and update the marker; never start a new run for it. The reviewer is
 mandatory in all three modes: the mode decides who implements, never whether
 an independent review happens.
+
+### Checking a run
+
+`orchestrator-workflow run check [<run-dir>] [--format text|json]` reads one
+run directory and reports; it never writes and never authorizes anything. With
+no `<run-dir>` it follows the `.ai/run` pointer in the current directory (the
+absolute path on its first non-empty line). Exit 0: no finding (warnings
+allowed); 1: at least one finding; 2: usage error or unreadable input (no
+pointer, no such directory, an unreadable file). It checks the run files the
+mode requires (above) and the markers of `00-goal.md` against one grammar,
+the strictest the readers share:
+
+| Marker line (whole line, single spaces) | Count | Finding when |
+|---|---|---|
+| `<!-- solution-acceptance: run-base = TODO -->` or `... = <40 lower-case hex> -->` | exactly one | missing, repeated, any other value; `TODO` is a warning, not a finding |
+| `<!-- solution-acceptance: run-base[<repo>] = <40 lower-case hex> -->` | one per repository, none allowed | repeated key, value not 40 lower-case hex (`TODO` included), any other shape; a key of the form `<...>` is the template's placeholder and is ignored |
+| `<!-- solution-acceptance: mode = single\|delegated\|batch -->` | exactly one | missing, repeated, any other value |
+| `<!-- outward: classes = none -->` or `... = push-branch, open-pr -->` (a comma-separated subset) | exactly one | missing, repeated, an empty entry, an unknown class, `none` next to another entry |
+| `<!-- spec: ref = none -->` or `... = <spec-dir>@<7 to 40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` | at most one | repeated, any other value |
+
+A line counts as a marker only outside fenced code blocks and outside HTML
+comments that started on an earlier line. Where the consumers above fall
+back (a missing or unrecognised mode means `delegated`, an unknown outward
+token is ignored, a malformed outward line means `none`), the check reports a
+finding; a line starting `<!-- outward` at a word boundary (`outward-note`
+too) is an outward marker, as for batch-kit; the unkeyed run-base takes only
+40 lower-case hex, where grounding-mcp's `solution-verdict.ts` accepts 7 to
+40 of either case. The check is looser in two places: it skips keyed run-base
+markers inside fences and HTML comments, which batch-kit's `runbase.py`
+counts, and it reports nothing for a near-miss run-base line (a list bullet,
+another letter case, extra dashes) that grounding-mcp's completeness reader
+blocks as malformed. Passing it does not make a class granted; the grant
+conditions stay in [trust and outward](trust-and-outward.md).

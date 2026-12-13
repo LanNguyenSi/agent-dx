@@ -25,7 +25,7 @@ files. When the orchestrator briefs the roles, it names `spec_ref` and the
 digest in every briefing's `constraints`, briefs the task slicer with the
 spec tool's export itself so the acceptance criteria and test-plan rows
 arrive as data, and lists the spec's files in every task's
-`forbidden_changes`. No kit code reads the marker: the orchestrator and
+`forbidden_changes`. Only `run check` reads the marker, for its shape: the orchestrator and
 the roles act on it, exactly as with the other record markers.
 
 ### The spec interrupt

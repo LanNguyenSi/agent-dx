@@ -335,6 +335,21 @@ is adequate for its task or authorizes a spawn). See
 [`validate-briefing` CLI reference](docs/validate-briefing.md) for the checks,
 the rules file, and the exit codes.
 
+## Run check
+
+```bash
+orchestrator-workflow run check [<run-dir>] [--format text|json]
+```
+
+Reads one run directory and reports, without writing: the run files its mode
+requires and the grammar of the `run-base`, `mode`, `outward` and `spec`
+markers in `00-goal.md`. With no `<run-dir>` it follows the `.ai/run` pointer
+in the current directory. A `run-base` still at `TODO` is a warning; every
+other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
+error or unreadable input. The grammar is in the skill's
+`references/run-state-and-harness.md`, section "Checking a run". The check
+never grants an outward class.
+
 ## Documentation
 
 - [Architecture: why this shape](docs/architecture.md): the orchestrator/subagent loop diagram and rationale.
