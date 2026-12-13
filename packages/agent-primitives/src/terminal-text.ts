@@ -53,6 +53,20 @@ export function escapeLines(s: string): string {
 }
 
 /**
+ * Escape the control characters left in the text of a JSON document
+ * (`JSON.stringify` already escapes the C0 ones, but not DEL, C1, U+2028/9
+ * and the bidi controls) as `\uNNNN`, the one escape form JSON itself
+ * accepts, so the pretty-printed envelope of a command without a text
+ * renderer still parses.
+ */
+export function escapeJsonText(s: string): string {
+  return s.replace(
+    CONTROL_CHARS,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/**
  * Collapses whitespace runs to one space, trims, then escapes what is left:
  * the one-line form of a free-text value (a message, a warning, a source
  * line). Whitespace is collapsed first, so ordinary text prints exactly as

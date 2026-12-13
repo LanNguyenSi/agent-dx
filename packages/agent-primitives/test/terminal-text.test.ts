@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   capLine,
   cutEscaped,
+  escapeJsonText,
   escapeLine,
   escapeLines,
   flattenLine,
@@ -65,6 +66,21 @@ describe("escapeLine and escapeLines", () => {
     const once = escapeLine("a\u001b]0;t\u0007\u009b‮\n");
     expect(escapeLine(once)).toBe(once);
     expect(escapeLines(once)).toBe(once);
+  });
+});
+
+describe("escapeJsonText", () => {
+  // Every escape is `\uNNNN`, so a JSON document stays valid JSON.
+  it.each([
+    ["DEL", { v: "a\u007fb" }, '"a\\u007fb"'],
+    ["C1 CSI", { v: "a\u009bb" }, '"a\\u009bb"'],
+    ["bidi override", { v: "a\u202eb" }, '"a\\u202eb"'],
+    ["line separator", { v: "a\u2028b" }, '"a\\u2028b"'],
+    ["plain text is untouched", { v: "caf\u00e9 x" }, '"caf\u00e9 x"'],
+  ])("%s", (_name, value, quoted) => {
+    const out = escapeJsonText(JSON.stringify(value, null, 2));
+    expect(out).toContain(quoted);
+    expect(JSON.parse(out)).toEqual(value);
   });
 });
 

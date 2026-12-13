@@ -71,6 +71,7 @@ import {
 import {
   cutEscaped,
   escapeLine,
+  escapeJsonText,
   escapeLines,
   flattenLine,
 } from "./terminal-text.js";
@@ -904,10 +905,11 @@ function emit(
     // A renderer escapes each value it prints, one line at a time; a
     // command without one prints the pretty envelope, whose control
     // characters other than the C0 ones JSON already escapes (DEL, C1,
-    // bidi) are escaped here.
+    // bidi) are escaped here, as `\u00NN` / `\uNNNN` so the text stays
+    // valid JSON.
     const raw = textRenderer
       ? textRenderer()
-      : escapeLines(JSON.stringify(envelope, null, 2)) + "\n";
+      : escapeJsonText(JSON.stringify(envelope, null, 2)) + "\n";
     writeAndExit(boundText(raw, global.maxChars, true), exitCode);
     return;
   }
@@ -1737,7 +1739,7 @@ function renderVerifyText(
     for (const failure of check.failures) {
       const where = [failure.file, failure.line].filter(Boolean).join(":");
       lines.push(
-        `    - ${where ? `${escapeLine(where)}: ` : ""}${escapeLine(failure.message)}`,
+        `    - ${where ? `${escapeLine(where)}: ` : ""}${escapeLines(failure.message)}`,
       );
     }
   }
@@ -2991,7 +2993,7 @@ function renderDriftText(result: DriftResult): string {
     for (const site of group) {
       const flag = site.allowlisted ? " [allowlisted]" : "";
       lines.push(
-        `${escapeLine(site.path)}:${site.line}: ${escapeLine(identifier)}${flag} ${escapeLine(site.text)}`,
+        `${escapeLine(site.path)}:${site.line}: ${escapeLine(identifier)}${flag} ${flattenLine(site.text)}`,
       );
     }
   }

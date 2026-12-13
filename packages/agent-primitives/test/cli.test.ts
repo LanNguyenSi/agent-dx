@@ -774,8 +774,19 @@ describe("-f text shows control characters in values as visible escapes (CLI)", 
 
   const rows: Array<{
     name: string;
-    setup: () => { cwd?: string; args: string[] };
+    setup: () => {
+      cwd?: string;
+      args: string[];
+      env?: NodeJS.ProcessEnv;
+    };
+    /** Text that must appear on stdout. */
     visible: string[];
+    /** Text that must appear on stderr. */
+    visibleStderr?: string[];
+    /** Text that must not appear on stdout. */
+    absent?: string[];
+    /** Whether stdout must parse as one JSON document. */
+    json?: boolean;
   }> = [
     {
       name: "doctor: a tool name from the arguments",
@@ -818,6 +829,30 @@ describe("-f text shows control characters in values as visible escapes (CLI)", 
       visible: [`OldThing ${VISIBLE} \\u009b31m`],
     },
     {
+      // `drift --summary` collapses the TAB to a space; `-f text` agrees.
+      name: "drift: a TAB in a quoted source line prints as a space, as in --summary",
+      setup: () => {
+        const repo = gitRepo();
+        fs.writeFileSync(path.join(repo, "README.md"), "OldThing\tx\ty\n");
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const OldThing = 1;\n",
+        );
+        commitAll(repo);
+        fs.writeFileSync(
+          path.join(repo, "old.ts"),
+          "export const NewThing = 1;\n",
+        );
+        commitAll(repo);
+        return {
+          cwd: repo,
+          args: ["drift", "--base", "HEAD~1", "--head", "HEAD"],
+        };
+      },
+      visible: ["OldThing x y"],
+      absent: ["\\x09"],
+    },
+    {
       name: "verify: a failing line of a runner",
       setup: () => {
         const repo = makeTmpDir();
@@ -837,6 +872,103 @@ describe("-f text shows control characters in values as visible escapes (CLI)", 
         };
       },
       visible: [VISIBLE],
+    },
+    {
+      // The runner output is several lines; the view prints them as the
+      // base layout did (continuation lines unindented), with the ESC the
+      // only change.
+      name: "verify: a multi-line runner output keeps its line breaks, an ESC in it is escaped",
+      setup: () => {
+        const repo = makeTmpDir();
+        fs.writeFileSync(
+          path.join(repo, "package.json"),
+          JSON.stringify({ name: "fixture", version: "0.0.0" }),
+        );
+        return {
+          cwd: repo,
+          args: [
+            "verify",
+            "-c",
+            "bad",
+            "-x",
+            "bad=node -e \"console.log('FAIL one');console.log('two ' + String.fromCharCode(27) + ' three');process.exit(1)\"",
+          ],
+        };
+      },
+      visible: ["exit code 1: FAIL one\ntwo \\x1b three\n"],
+    },
+    {
+      name: "doctor: a tool version line",
+      setup: () => {
+        const bin = makeTmpDir();
+        const stub = path.join(bin, "stubtool");
+        fs.writeFileSync(
+          stub,
+          "#!/bin/sh\nprintf 'stub 1.0\\033]0;pwn\\007\\n'\n",
+        );
+        fs.chmodSync(stub, 0o755);
+        return {
+          args: ["doctor", "--required", "stubtool"],
+          env: { PATH: `${FIXED_BIN_DIR}${path.delimiter}${bin}` },
+        };
+      },
+      visible: [`(stub 1.0${VISIBLE})`],
+    },
+    {
+      name: "worktree create: a readiness reason",
+      setup: () => {
+        const repo = gitRepo();
+        return {
+          cwd: repo,
+          args: [
+            "worktree",
+            "create",
+            "--branch",
+            "feat",
+            "--base",
+            "HEAD",
+            "--no-fetch",
+            "--path",
+            path.join(makeTmpDir(), "wt"),
+            "--smoke",
+            "exit 0",
+            "--pass-regex",
+            `nomatch${ESC}`,
+          ],
+        };
+      },
+      visible: [
+        `smoke: not_ready (--pass-regex (nomatch${VISIBLE}) did not match the smoke output)`,
+      ],
+    },
+    {
+      name: "probe --report: the omission notice names a log path",
+      setup: () => {
+        const logs = path.join(makeTmpDir(), `logs${ESC}`);
+        fs.mkdirSync(logs);
+        return {
+          cwd: gitRepo(),
+          args: [
+            "-m",
+            "5",
+            "-l",
+            logs,
+            "probe",
+            "--report",
+            "mutation-probes",
+            "--file",
+            "a.txt",
+            "-n",
+            "1",
+            "-r",
+            "b",
+            "-t",
+            'node -e "process.exit(1)"',
+          ],
+        };
+      },
+      visible: [],
+      visibleStderr: [`/logs${VISIBLE}/result-full-`],
     },
     {
       name: "worktree list: a worktree path",
@@ -892,29 +1024,41 @@ describe("-f text shows control characters in values as visible escapes (CLI)", 
         execFileSync("git", ["init", "-q"], { cwd: dir });
         return { cwd: dir, args: ["snapshot"] };
       },
-      visible: ["/r\\x7f\\u202e"],
+      visible: ["/r\\u007f\\u202e"],
+      json: true,
     },
     {
       name: "a command without a text renderer prints its envelope, DEL, C1 and bidi controls escaped",
       setup: () => ({
         args: ["-C", `/nonexistent\u007f\u009b\u202e`, "doctor"],
       }),
-      visible: ['"cwd": "/nonexistent\\x7f\\u009b\\u202e"'],
+      visible: ['"cwd": "/nonexistent\\u007f\\u009b\\u202e"'],
+      json: true,
     },
   ];
 
-  it.each(rows)("$name", async ({ setup, visible }) => {
-    const { cwd, args } = setup();
-    const run = await spawnCli([
-      ...(cwd === undefined ? [] : ["-C", cwd]),
-      "-f",
-      "text",
-      ...args,
-    ]);
-    expect(run.stdout).not.toMatch(RAW_CONTROL);
-    expect(run.stdout).not.toMatch(/[\u007f\u202e]/);
-    for (const text of visible) expect(run.stdout).toContain(text);
-  });
+  it.each(rows)(
+    "$name",
+    async ({ setup, visible, visibleStderr, absent, json }) => {
+      const { cwd, args, env } = setup();
+      const run = await spawnCli(
+        [...(cwd === undefined ? [] : ["-C", cwd]), "-f", "text", ...args],
+        { env },
+      );
+      for (const out of [run.stdout, run.stderr]) {
+        expect(out).not.toMatch(RAW_CONTROL);
+        expect(out).not.toMatch(/[\u007f\u202e]/);
+      }
+      for (const text of visible) expect(run.stdout).toContain(text);
+      for (const text of absent ?? []) expect(run.stdout).not.toContain(text);
+      for (const text of visibleStderr ?? []) {
+        expect(run.stderr).toContain(text);
+      }
+      // The pretty-envelope fallback is a JSON document: its escapes must
+      // be JSON escapes (`\u007f`, never `\x7f`).
+      if (json === true) expect(() => JSON.parse(run.stdout)).not.toThrow();
+    },
+  );
 });
 
 describe("-f text -m with escaped values (CLI)", () => {
