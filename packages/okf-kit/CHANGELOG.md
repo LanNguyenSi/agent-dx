@@ -10,18 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `reserved-files-bare` implements the first deliberate OKF v0.3
-  deviation: under v0.3 the bundle-root `index.md` may carry, next to
-  `okf_version`, any combination of `title`, `description` and `license`
-  plus extension keys starting with `x-` (v0.3 section 8.1, with section
-  4.1's `x-` naming rule for extension keys); any other key stays an
-  error, and the finding names the unexpected keys. A non-root
-  `index.md` and `log.md` are unchanged under v0.3, and v0.1 and v0.2
-  are unchanged (both baseline snapshots pass untouched); the v0.3
-  parity test now pins, as an explicit list, exactly this documented
-  deviation and still requires every other finding of a v0.3 bundle to
-  match the same bundle declared as v0.2. The other v0.3 relaxations
-  (non-concept `.md` files, date-only timestamps, `team:` actors) are
-  not implemented yet.
+  deviation: under v0.3 the bundle-root `index.md` may carry any
+  frontmatter key except the keys the OKF v0.3 spec defines for concept
+  documents. `okf_version`, `title`, `description`, `license` and any
+  other key are accepted, because section 4.1 defines an extension key as
+  any key the spec does not define (the `x-<producer>-<name>` spelling is
+  only its naming convention), so a plain `owner` is as welcome as an
+  `x-` key. The concept-document keys (`type`, `resource`, `tags`,
+  `sources`, `generated`, `verified`, `status`, `superseded_by`,
+  `stale_after`, `runtime`, `parameters`, `computation`, `executor`,
+  `attester`) stay an error on the bundle-root `index.md`, and the
+  finding names the offending keys. A bundle-root block carrying an
+  unrecognized `okf_version` now gets the "not a recognized OKF spec
+  version" hint whatever else the block carries, not only when the
+  version key stands alone. A non-root `index.md` and `log.md` are
+  unchanged under v0.3, and v0.1 and v0.2 are unchanged (both baseline
+  snapshots pass untouched); the v0.3 parity test now pins, as an
+  explicit list, exactly this documented deviation and still requires
+  every other finding of a v0.3 bundle to match the same bundle declared
+  as v0.2. The other v0.3 relaxations (non-concept `.md` files, date-only
+  timestamps, `team:` actors) are not implemented yet.
 
 ## [0.26.0] - 2026-12-13
 

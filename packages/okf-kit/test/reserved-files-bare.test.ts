@@ -65,8 +65,10 @@ describe("reserved-files-bare", () => {
   });
 
   it("under v0.3, accepts a root index.md with the section 8.1 keys plus extension keys", () => {
-    // okf_version, title, description, license and two x-<producer>-<name>
-    // extension keys at once: the full accepted set of OKF v0.3 section 8.1.
+    // okf_version, title, description, license, one plain extension key
+    // and two extension keys in the recommended x-<producer>-<name> form
+    // at once: an extension key is any key the spec does not define
+    // (section 4.1), so `owner` is one just like the `x-` keys.
     const ctx = loadFixture("spec-v03-root-keys");
     expect(ctx.specVersion).toBe("v0.3");
     expect(reservedFilesBareRule.run(ctx)).toEqual([]);
@@ -75,12 +77,16 @@ describe("reserved-files-bare", () => {
   // Key-by-key matrix of the v0.3 relaxation. Each row is one input
   // combination; the bundle is written to a temp dir and loaded, so the
   // rule sees exactly the spec version detection resolves from the block
-  // under test (the --spec override path is pinned in spec-version.test.ts).
+  // under test (the --spec override path is pinned in
+  // spec-version.test.ts). Under v0.3 any key the spec does not define is
+  // allowed (section 4.1), so the error rows are the ones carrying a key
+  // the spec defines for concept documents.
   const rootKeyMatrix: Array<{
     label: string;
-    version: "0.2" | "0.3";
+    version: "0.1" | "0.2" | "0.3";
     keys: Record<string, unknown>;
-    expected: "clean" | "v02" | { unexpected: string[]; notNamed?: string[] };
+    expected:
+      "clean" | "v02" | "hint" | { unexpected: string[]; notNamed?: string[] };
   }> = [
     {
       label: "v0.3 root with title",
@@ -117,16 +123,22 @@ describe("reserved-files-bare", () => {
       expected: "clean",
     },
     {
-      label: "v0.3 root with an unknown key",
+      label: "v0.3 root with a plain extension key (no `x-`)",
       version: "0.3",
       keys: { okf_version: "0.3", owner: "acme" },
-      expected: { unexpected: ["owner"] },
+      expected: "clean",
     },
     {
-      label: "v0.3 root mixing allowed and unknown keys",
+      label: "v0.3 root mixing allowed keys with the concept key `type`",
       version: "0.3",
       keys: { okf_version: "0.3", title: "Acme docs", type: "index" },
       expected: { unexpected: ["type"], notNamed: ["title"] },
+    },
+    {
+      label: "v0.3 root with the concept key `sources`",
+      version: "0.3",
+      keys: { okf_version: "0.3", sources: ["src/index.ts"] },
+      expected: { unexpected: ["sources"] },
     },
     {
       label: "v0.2 root with title keeps the v0.2 finding",
@@ -139,6 +151,13 @@ describe("reserved-files-bare", () => {
       version: "0.2",
       keys: { okf_version: "0.2", "x-acme-owner": "team:acme-docs" },
       expected: "v02",
+    },
+    {
+      label:
+        "an unrecognized okf_version gets the version hint next to other keys",
+      version: "0.1",
+      keys: { okf_version: "0.30", title: "Acme docs" },
+      expected: "hint",
     },
   ];
 
@@ -162,11 +181,24 @@ describe("reserved-files-bare", () => {
         expect(findings[0].message).toContain("exactly one key, `okf_version`");
         return;
       }
+      if (row.expected === "hint") {
+        // An `okf_version` this tool does not recognize gets the value-
+        // naming hint whatever else the block carries, instead of the
+        // generic "must not carry a frontmatter block" text.
+        expect(findings[0].message).toContain("okf_version: 0.30");
+        expect(findings[0].message).toContain(
+          "not a recognized OKF spec version",
+        );
+        expect(findings[0].message).toContain("0.1, 0.2, 0.3");
+        expect(findings[0].message).not.toContain("must not carry");
+        return;
+      }
       expect(findings[0].message).toContain(
-        "extension keys starting with `x-`",
+        "except the ones the OKF v0.3 spec defines for concept documents",
       );
       // Scope the key assertions to the "unexpected key(s):" clause: the
-      // allowed-keys list earlier in the message names `title` etc. by design.
+      // rejected concept-key list earlier in the message names `type`
+      // etc. by design.
       const unexpectedClause = findings[0].message.split("unexpected ")[1];
       expect(unexpectedClause, findings[0].message).toBeDefined();
       const clause = unexpectedClause ?? "";
@@ -201,7 +233,7 @@ describe("reserved-files-bare", () => {
         file: "index.md",
       });
       expect(findings[0].message).toContain(
-        "extension keys starting with `x-`",
+        "except the ones the OKF v0.3 spec defines for concept documents",
       );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

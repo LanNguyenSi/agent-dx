@@ -82,10 +82,12 @@ const V03_ALLOWED_DEVIATIONS: Array<{
 }> = [
   {
     // v0.3 section 8.1 relaxes the v0.2 one-key exception on the
-    // bundle-root index.md: the `type` key next to `okf_version` in this
-    // fixture is still not a section 8.1 key and not an `x-` extension
-    // key, so the finding STAYS; only its message changes, from the v0.2
-    // "exactly one key" text to the v0.3 key set.
+    // bundle-root index.md: every key the spec does not define is an
+    // extension key and is allowed, but the `type` key next to
+    // `okf_version` in this fixture is a key the spec defines for a
+    // concept document, which the bundle-root index.md may not carry
+    // either, so the finding STAYS; only its message changes, from the
+    // v0.2 "exactly one key" text to the v0.3 concept-key text.
     fixture: "spec-v02-violations",
     ruleId: "reserved-files-bare",
     file: "index.md",

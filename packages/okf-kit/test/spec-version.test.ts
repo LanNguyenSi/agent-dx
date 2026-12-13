@@ -136,6 +136,43 @@ describe("check --spec override", () => {
     },
   );
 
+  // A root index.md carrying a v0.3-only key but NO `okf_version` is
+  // detected as v0.1, so only `--spec v0.3` reaches the v0.3 key set, and
+  // there a lone `title` is accepted: the v0.3 accept condition is about
+  // the keys being no concept-document key, not about the block also
+  // carrying `okf_version`.
+  it.each([
+    {
+      spec: "v0.1",
+      findings: 1,
+      messageIncludes: "must not carry a frontmatter",
+    },
+    { spec: "v0.2", findings: 1, messageIncludes: "exactly one key" },
+    { spec: "v0.3", findings: 0, messageIncludes: "" },
+  ])(
+    "--spec ${spec} on a detected-v0.1 root index.md carrying only `title`",
+    ({ spec, findings, messageIncludes }) => {
+      const dir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "okf-kit-spec-v3title-"),
+      );
+      try {
+        writeDoc(dir, "index.md", { title: "Acme docs" });
+        expect(loadBundle(dir).specVersion).toBe("v0.1");
+        const hits = runCheck(dir, {
+          repoRoot: dir,
+          runGit: () => null,
+          spec,
+        }).findings.filter((f) => f.ruleId === "reserved-files-bare");
+        expect(hits).toHaveLength(findings);
+        if (messageIncludes !== "") {
+          expect(hits[0].message).toContain(messageIncludes);
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(["v0.2", "v0.3"])(
     "--spec %s on a detected-v0.1 bundle activates the v0.2 generated rules",
     (spec) => {
@@ -224,7 +261,8 @@ describe("check --spec through the CLI", () => {
 
   it("accepts the v0.3 root-key bundle and re-flags it under --spec v0.2", () => {
     // v0.3 root-key fixture: detected as v0.3, the section 8.1 keys
-    // (title, description, license, x- extension keys) are all legal
+    // (title, description, license) and the extension keys (any key the
+    // spec does not define, `x-`-prefixed or not) are all legal
     // (exit 0); `--spec v0.2` re-applies the v0.2 one-key rule to the
     // very same block (exit 1).
     const v03KeysBundle = "test/fixtures/spec-v03-root-keys";
