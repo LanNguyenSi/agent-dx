@@ -297,6 +297,22 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       code: "outward-missing",
     },
     {
+      name: "an outward-note line next to the outward marker",
+      edit: (g) =>
+        replaceOnce(g, OUTWARD, `${OUTWARD}\n<!-- outward-note: x -->`),
+      code: "outward-duplicate",
+    },
+    {
+      name: "a marker after an inner shorter fence line stays inside the outer fence",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          OUTWARD,
+          `${OUTWARD}\n\`\`\`\`\n\`\`\`\n${outward("merge")}\n\`\`\`\``,
+        ),
+      code: null,
+    },
+    {
       name: "a second outward marker inside a multi-line HTML comment",
       edit: (g) =>
         replaceOnce(g, OUTWARD, `${OUTWARD}\n<!--\n${outward("merge")}\n-->`),
@@ -315,6 +331,26 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     {
       name: "spec ref without commit and digest",
       edit: (g) => replaceOnce(g, SPEC, "<!-- spec: ref = specs/export -->"),
+      code: "spec-malformed",
+    },
+    {
+      name: "spec commit of exactly 7 hex",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: ref = specs/export@0123456, digest = sha256:${"f".repeat(64)} -->`,
+        ),
+      code: null,
+    },
+    {
+      name: "spec commit of 6 hex",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: ref = specs/export@012345, digest = sha256:${"f".repeat(64)} -->`,
+        ),
       code: "spec-malformed",
     },
     {

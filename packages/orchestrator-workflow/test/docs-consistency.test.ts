@@ -5182,10 +5182,10 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 55,
     end: 57,
     anchorKey: "f3227b28",
-    paragraphLine: 62,
-    secondCitationLine: 84,
+    paragraphLine: 64,
+    secondCitationLine: 86,
     claim:
-      "the first citation attaches the byte-exact pin to the shipped marker literal; line 84 repeats it as the last item of the paragraph's closing enumeration of all three run-base pins in that file (:35, :49, :55-57), which leaves no fourth sibling test for the repeat to have named.",
+      "the first citation attaches the byte-exact pin to the shipped marker literal; line 86 repeats it as the last item of the paragraph's closing enumeration of all three run-base pins in that file (:35, :49, :55-57), which leaves no fourth sibling test for the repeat to have named.",
   },
   {
     doc: "install-fence-mechanics.md",
@@ -5854,7 +5854,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 55,
     end: 57,
     anchorKey: "42832de5",
-    paragraphLine: 62,
+    paragraphLine: 64,
     uncitedLines: [91],
     claim:
       'line 57 cites the `00-goal.md carries the run-base marker line byte-exactly, w…` test (`"<!-- solution-acceptance: run-base = TODO -->",`); uncited 91 is instead line 91 in the `the keyed run-base placeholder line sits directly below the…` test (`line.includes("<!-- solution-acceptance: run-base = TODO -->"),`), a different site the citing sentence never names.',
@@ -5866,7 +5866,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 55,
     end: 57,
     anchorKey: "42832de5",
-    paragraphLine: 84,
+    paragraphLine: 86,
     uncitedLines: [91],
     claim:
       'line 57 cites the `00-goal.md carries the run-base marker line byte-exactly, w…` test (`"<!-- solution-acceptance: run-base = TODO -->",`); uncited 91 is instead line 91 in the `the keyed run-base placeholder line sits directly below the…` test (`line.includes("<!-- solution-acceptance: run-base = TODO -->"),`), a different site the citing sentence never names.',
@@ -5878,7 +5878,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 71,
     end: 73,
     anchorKey: "ea438f34",
-    paragraphLine: 183,
+    paragraphLine: 185,
     uncitedLines: [602],
     claim:
       "line 73 cites the test that 00-goal.md carries the keyed run-base placeholder line byte-exactly; uncited 602 repeats the identical marker line at a wholly separate site the citing sentence never names.",
@@ -5890,7 +5890,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 88,
     end: 95,
     anchorKey: "3cd8bcb0",
-    paragraphLine: 187,
+    paragraphLine: 189,
     uncitedLines: [602],
     claim:
       "line 95 cites the test that the keyed run-base placeholder line sits directly below the unkeyed one; uncited 602 repeats the identical marker line at a wholly separate site the citing sentence never names.",
@@ -5902,7 +5902,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 99,
     end: 100,
     anchorKey: "3c649d56",
-    paragraphLine: 190,
+    paragraphLine: 192,
     uncitedLines: [50],
     claim:
       "the sentence describes the keyed-marker-noninterference test (`the existing unkeyed run-base regex still matches exactly once...`); lines 99-100 are that test's own assertion, while uncited 50 is the byte-identical assertion inside the earlier, more general `00-goal.md has exactly one run-base marker, defaulting to TODO` test, which predates the keyed marker and does not test non-interference, a test the sentence does not name.",
@@ -5914,7 +5914,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 216,
     end: 226,
     anchorKey: "86ae35d5",
-    paragraphLine: 257,
+    paragraphLine: 259,
     uncitedLines: [251, 252],
     claim:
       'line 226 cites the `carries a header row with both Severity and Decision columns` test (`expect(cells).toContain("decision");`); uncited 251 and 252 is instead line 251 in the `invites only the reader\'s resolved Decision vocabulary in t…` test (`const decisionCell = cells[cells.indexOf("accepted/defer")];`); and line 252 in the `invites only the reader\'s resolved Decision vocabulary in t…` test (`const tokens = decisionCell`), a different site the citing sentence never names.',

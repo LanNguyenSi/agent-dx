@@ -2,7 +2,8 @@
  * Reader for the run markers in a run's `00-goal.md`, with one documented
  * grammar. `orchestrator-workflow run check` is its caller.
  *
- * The grammar is the strictest common one: every marker is one whole line
+ * The grammar is strict (stricter than the other readers except for the
+ * two deviations listed below): every marker is one whole line
  * (surrounding whitespace and a trailing carriage return aside), written with
  * the exact spacing below, and a line that looks like a marker but deviates is
  * a finding, never silently read as a default.
@@ -23,10 +24,14 @@
  * Deviations from the other readers, on purpose: a missing or unrecognised
  * `mode`, a malformed or unknown `outward` value and a malformed `spec` line
  * are findings here, where the kit text lets a consumer fall back to a
- * default; the keyed run-base takes only 40 hex characters, where
- * grounding-mcp's guard accepts 7 to 40. batch-kit's outward reader is
- * whitespace-tolerant inside the comment and ignores unknown tokens; this one
- * reports them.
+ * default. Against batch-kit: its outward reader is whitespace-tolerant
+ * inside the comment and ignores unknown tokens, this one reports them; the
+ * outward candidate (`outward` followed by a word boundary, so also
+ * `outward-note`) is the same, so a second such line is a duplicate here as
+ * it is there; batch-kit's runbase.py counts keyed run-base markers inside
+ * code fences and HTML comments, this one skips them. Against grounding-mcp:
+ * its solution-verdict.ts accepts 7 to 40 hex characters of either case for
+ * the unkeyed run-base, this one only 40 lower-case.
  */
 
 export const RUN_MODES = ["single", "delegated", "batch"] as const;
@@ -341,7 +346,7 @@ export function parseMode(
   return { value: match[1] as RunMode, issues };
 }
 
-const OUTWARD_CANDIDATE = /^<!--\s*outward(?![\w-])/;
+const OUTWARD_CANDIDATE = /^<!--\s*outward\b/;
 const OUTWARD_LINE = /^<!-- outward: classes = (.*) -->$/;
 
 /**

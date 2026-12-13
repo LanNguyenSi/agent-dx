@@ -13430,3 +13430,36 @@ changed claims were read against the code by the implementing rounds and
 checked in three review rounds (stop writes nothing, no substitution without
 degrade, a manifest without the key reads as before); the citation tests pass.
 Re-stamped install-fence-mechanics.md, model-preselection.md, operator-install-and-registry.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md at 2026-11-10T13:46:53Z after that.
+
+## 2026-12-13
+
+Run check, marker reader, re-stamp (written 2026-12-13T12:03:02Z). The package gained `orchestrator-workflow run check [<run-dir>] [--format text|json]`,
+a read-only check of a run directory, with the marker grammar in the new
+src/run-state.ts and the command in src/run-check.ts. src/cli.ts got an
+appended registration before `parseAsync`, so no earlier line citation into it
+moved; README.md gained a "Run check" section after the validate-briefing one,
+the skill reference run-state-and-harness.md gained "Checking a run" and lost
+the sentence "no reader enforces it", spec-handover.md changed one sentence, and
+CHANGELOG.md gained an Unreleased entry. The six docs install-fence-mechanics.md,
+model-preselection.md, operator-install-and-registry.md, review-gate-and-waivers.md,
+run-state-lifecycle-and-markers.md and subagent-contracts-superset.md list one of
+those files as a source and were re-stamped at 2026-12-13T11:26:34Z; in five of
+them only line citations moved (re-pointed) and the claims do not depend on the
+run check: the `.command("...")` names the operator-install doc pins exclude `run`
+and `check`, the install-fence and model-preselection claims about cli.ts and the
+README concern `init`, `apply`, `--routing` and `--codex-*`, and the waiver and
+contract claims cite parts of the reference and CHANGELOG this change did not
+edit. In run-state-lifecycle-and-markers.md the run mode claim (only `run check`
+reads the marker, an unusable value is a finding) was rewritten against the
+reference. A review round then found that the run check read a second line
+`<!-- outward-note: ... -->` next to the outward marker as a non-candidate where
+batch-kit's `gates.parse_marker` refuses it; the candidate now matches `outward`
+at a word boundary, and the module comment and the reference list the two
+remaining deviations (keyed run-base markers inside fences are skipped here but
+counted by batch-kit; the unkeyed run-base takes only 40 lower-case hex where
+grounding-mcp accepts 7 to 40 of either case). The same doc gained src/run-state.ts
+and src/run-check.ts as sources and one sentence in its outward section saying that
+`run check` reports an unknown or malformed outward value as a finding, read against
+parseOutward in src/run-state.ts. The line-citation geometry pins of that doc in
+test/docs-consistency.test.ts moved by the two added source lines and were
+updated; the citation tests pass. Re-stamped run-state-lifecycle-and-markers.md at 2026-12-13T12:03:02Z after that.

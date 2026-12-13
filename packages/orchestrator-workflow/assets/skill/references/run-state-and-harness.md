@@ -294,6 +294,12 @@ A line counts as a marker only outside fenced code blocks and outside HTML
 comments that started on an earlier line. The check is stricter than the
 consumers above: where they fall back (a missing or unrecognised mode means
 `delegated`, an unknown outward token is ignored, a malformed outward line
-means `none`), the check reports a finding, and the keyed run-base takes only
-the full 40 characters. Passing it does not make a class granted; the grant
+means `none`), the check reports a finding, and any line that starts
+`<!-- outward` at a word boundary (so `<!-- outward-note: ... -->` too) counts
+as an outward marker, as it does for batch-kit, so a second one is reported
+as a repeated marker. Two deviations go the other way: the check skips keyed
+run-base markers inside fences and HTML comments, which batch-kit's
+`runbase.py` counts, and the unkeyed run-base takes only 40 lower-case hex
+characters, where grounding-mcp's `solution-verdict.ts` accepts 7 to 40 of
+either case. Passing it does not make a class granted; the grant
 conditions stay in [trust and outward](trust-and-outward.md).

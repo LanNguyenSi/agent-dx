@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-12-13T11:26:34Z
+timestamp: 2026-12-13T12:03:02Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -21,6 +21,8 @@ sources:
   - packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md
   - packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md
   - packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md
+  - packages/orchestrator-workflow/src/run-state.ts
+  - packages/orchestrator-workflow/src/run-check.ts
 ---
 
 # Run-state lifecycle and machine-readable markers
@@ -461,7 +463,7 @@ ignored and reported while a grantable token next to it keeps its grant; and
 a missing marker, more than one `outward` line, or a malformed line means
 `none`, so every outward action falls back to per-action operator
 confirmation
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:157-166#"need per-action operator confirmation."). Unlike `run-base`,
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:157-166#"need per-action operator confirmation."). `run check` reads the same marker and reports an unknown or malformed outward value as a finding (packages/orchestrator-workflow/src/run-state.ts:422#"outward-unknown-token"); it grants nothing either. Unlike `run-base`,
 `acceptance-recommendation`, `final-status`, and `mode`, this marker
 deliberately does not share the `solution-acceptance:` prefix; the reason is
 a namespace one, to keep an authorization grant out of the acceptance-verdict
