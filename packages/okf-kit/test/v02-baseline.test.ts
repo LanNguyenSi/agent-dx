@@ -67,6 +67,31 @@ function copyAsV03(from: string, to: string): void {
   }
 }
 
+// The documented v0.3 relaxations: entries whose v0.3 finding is allowed
+// to deviate from the v0.2 one. v0.3 inherits every other v0.2 rule
+// unchanged, and the parity test below enforces that for every finding NOT
+// named here, whose full finding record (ruleId, severity, file, message,
+// detail) must stay identical. New relaxations are added here, one entry
+// each, as they are implemented; an entry may only be added, never used to
+// hide an unintended difference, because the entry itself must still match
+// one finding on both sides.
+const V03_ALLOWED_DEVIATIONS: Array<{
+  fixture: string;
+  ruleId: string;
+  file: string;
+}> = [
+  {
+    // v0.3 section 8.1 relaxes the v0.2 one-key exception on the
+    // bundle-root index.md: the `type` key next to `okf_version` in this
+    // fixture is still not a section 8.1 key and not an `x-` extension
+    // key, so the finding STAYS; only its message changes, from the v0.2
+    // "exactly one key" text to the v0.3 key set.
+    fixture: "spec-v02-violations",
+    ruleId: "reserved-files-bare",
+    file: "index.md",
+  },
+];
+
 describe("v0.2 fixture baseline", () => {
   it("pins the complete finding list of every v0.2 fixture", () => {
     const findingsByFixture: Record<
@@ -79,16 +104,39 @@ describe("v0.2 fixture baseline", () => {
     expect(findingsByFixture).toMatchSnapshot();
   });
 
-  it("the same fixtures declared as v0.3 produce the identical finding list (v0.3 inherits every v0.2 rule)", () => {
+  it("the same fixtures declared as v0.3 produce the identical finding list apart from the documented v0.3 relaxations (v0.3 inherits every other v0.2 rule)", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-v03-parity-"));
     try {
       for (const { name, bundle } of V02_FIXTURES) {
         copyAsV03(path.join(FIXTURES_DIR, name), path.join(tmp, name));
-        const asV03 = checkFixture(name, bundle, tmp);
-        expect(toRecords(asV03), name).toEqual(
-          toRecords(checkFixture(name, bundle)),
-        );
+        const asV02 = toRecords(checkFixture(name, bundle));
+        const asV03 = toRecords(checkFixture(name, bundle, tmp));
         expect(asV03.length, name).toBeGreaterThan(0);
+        const allowed = V03_ALLOWED_DEVIATIONS.filter(
+          (d) => d.fixture === name,
+        );
+        const outside = (findings: Array<Record<string, unknown>>) =>
+          findings.filter(
+            (f) =>
+              !allowed.some((d) => d.ruleId === f.ruleId && d.file === f.file),
+          );
+        expect(outside(asV03), name).toEqual(outside(asV02));
+        for (const d of allowed) {
+          const hits = (findings: Array<Record<string, unknown>>) =>
+            findings.filter((f) => f.ruleId === d.ruleId && f.file === d.file);
+          const v02Hits = hits(asV02);
+          const v03Hits = hits(asV03);
+          // The deviation may only change the MESSAGE: the finding itself
+          // must exist on both sides with identical ruleId, severity and
+          // file, so a relaxation can never delete a finding by accident.
+          expect(v02Hits, name).toHaveLength(1);
+          expect(v03Hits, name).toHaveLength(1);
+          expect({ ...v03Hits[0], message: undefined }, name).toEqual({
+            ...v02Hits[0],
+            message: undefined,
+          });
+          expect(v03Hits[0].message, name).not.toBe(v02Hits[0].message);
+        }
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

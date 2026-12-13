@@ -1,5 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { loadBundle } from "../src/bundle.js";
 import { reservedFilesBareRule } from "../src/rules/reserved-files-bare.js";
+import { writeDoc } from "./git-helpers.js";
 import { loadFixture } from "./helpers.js";
 
 describe("reserved-files-bare", () => {
@@ -58,4 +63,183 @@ describe("reserved-files-bare", () => {
     });
     expect(findings[0].message).toContain("must not carry a frontmatter block");
   });
+
+  it("under v0.3, accepts a root index.md with the section 8.1 keys plus extension keys", () => {
+    // okf_version, title, description, license and two x-<producer>-<name>
+    // extension keys at once: the full accepted set of OKF v0.3 section 8.1.
+    const ctx = loadFixture("spec-v03-root-keys");
+    expect(ctx.specVersion).toBe("v0.3");
+    expect(reservedFilesBareRule.run(ctx)).toEqual([]);
+  });
+
+  // Key-by-key matrix of the v0.3 relaxation. Each row is one input
+  // combination; the bundle is written to a temp dir and loaded, so the
+  // rule sees exactly the spec version detection resolves from the block
+  // under test (the --spec override path is pinned in spec-version.test.ts).
+  const rootKeyMatrix: Array<{
+    label: string;
+    version: "0.2" | "0.3";
+    keys: Record<string, unknown>;
+    expected: "clean" | "v02" | { unexpected: string[]; notNamed?: string[] };
+  }> = [
+    {
+      label: "v0.3 root with title",
+      version: "0.3",
+      keys: { okf_version: "0.3", title: "Acme docs" },
+      expected: "clean",
+    },
+    {
+      label: "v0.3 root with description",
+      version: "0.3",
+      keys: { okf_version: "0.3", description: "Tables and metrics." },
+      expected: "clean",
+    },
+    {
+      label: "v0.3 root with license",
+      version: "0.3",
+      keys: { okf_version: "0.3", license: "CC-BY-4.0" },
+      expected: "clean",
+    },
+    {
+      label: "v0.3 root with one extension key",
+      version: "0.3",
+      keys: { okf_version: "0.3", "x-acme-owner": "team:acme-docs" },
+      expected: "clean",
+    },
+    {
+      label: "v0.3 root with title plus an extension key",
+      version: "0.3",
+      keys: {
+        okf_version: "0.3",
+        title: "Acme docs",
+        "x-acme-owner": "team:acme-docs",
+      },
+      expected: "clean",
+    },
+    {
+      label: "v0.3 root with an unknown key",
+      version: "0.3",
+      keys: { okf_version: "0.3", owner: "acme" },
+      expected: { unexpected: ["owner"] },
+    },
+    {
+      label: "v0.3 root mixing allowed and unknown keys",
+      version: "0.3",
+      keys: { okf_version: "0.3", title: "Acme docs", type: "index" },
+      expected: { unexpected: ["type"], notNamed: ["title"] },
+    },
+    {
+      label: "v0.2 root with title keeps the v0.2 finding",
+      version: "0.2",
+      keys: { okf_version: "0.2", title: "Acme docs" },
+      expected: "v02",
+    },
+    {
+      label: "v0.2 root with an extension key keeps the v0.2 finding",
+      version: "0.2",
+      keys: { okf_version: "0.2", "x-acme-owner": "team:acme-docs" },
+      expected: "v02",
+    },
+  ];
+
+  it.each(rootKeyMatrix)("the root index.md key matrix: $label", (row) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-rfb-root-"));
+    try {
+      writeDoc(dir, "index.md", row.keys);
+      const ctx = loadBundle(dir);
+      expect(ctx.specVersion).toBe(`v${row.version}`);
+      const findings = reservedFilesBareRule.run(ctx);
+      if (row.expected === "clean") {
+        expect(findings).toEqual([]);
+        return;
+      }
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: "error",
+        file: "index.md",
+      });
+      if (row.expected === "v02") {
+        expect(findings[0].message).toContain("exactly one key, `okf_version`");
+        return;
+      }
+      expect(findings[0].message).toContain(
+        "extension keys starting with `x-`",
+      );
+      // Scope the key assertions to the "unexpected key(s):" clause: the
+      // allowed-keys list earlier in the message names `title` etc. by design.
+      const unexpectedClause = findings[0].message.split("unexpected ")[1];
+      expect(unexpectedClause, findings[0].message).toBeDefined();
+      const clause = unexpectedClause ?? "";
+      for (const key of row.expected.unexpected) {
+        expect(clause).toContain(`\`${key}\``);
+      }
+      for (const key of row.expected.notNamed ?? []) {
+        expect(clause).not.toContain(`\`${key}\``);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("under v0.3, a root index.md whose frontmatter does not parse stays a finding", () => {
+    // The block is present but its keys cannot be read, so it cannot
+    // qualify as "only permitted keys" either; the guard is the same one
+    // the v0.2 exception has.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-rfb-bad-"));
+    try {
+      fs.writeFileSync(
+        path.join(dir, "index.md"),
+        "---\nokf_version: [unclosed\n---\n\n# Root index\n",
+      );
+      const ctx = loadBundle(dir);
+      expect(ctx.specVersion).toBe("v0.1");
+      ctx.specVersion = "v0.3"; // --spec v0.3 of a block detection cannot read
+      const findings = reservedFilesBareRule.run(ctx);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: "error",
+        file: "index.md",
+      });
+      expect(findings[0].message).toContain(
+        "extension keys starting with `x-`",
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The relaxation touches ONLY the bundle-root index.md. These rows pin
+  // that every other reserved file keeps the generic v0.1/v0.2 finding
+  // under v0.3, unchanged.
+  const otherReservedUnderV03: Array<{
+    label: string;
+    extraPath: string;
+  }> = [
+    { label: "a subdirectory index.md", extraPath: "sub/index.md" },
+    { label: "log.md", extraPath: "log.md" },
+  ];
+
+  it.each(otherReservedUnderV03)(
+    "under v0.3, $extraPath ($label) with a title key keeps the generic finding",
+    ({ extraPath }) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-rfb-other-"));
+      try {
+        writeDoc(dir, "index.md", { okf_version: "0.3" });
+        writeDoc(dir, extraPath, { title: "Not a bundle key here" });
+        const ctx = loadBundle(dir);
+        expect(ctx.specVersion).toBe("v0.3");
+        const findings = reservedFilesBareRule.run(ctx);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          severity: "error",
+          file: extraPath,
+        });
+        expect(findings[0].message).toContain(
+          "must not carry a frontmatter block",
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

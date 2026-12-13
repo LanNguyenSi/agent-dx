@@ -95,6 +95,47 @@ describe("check --spec override", () => {
     expect(overridden[0].message).toContain("must not carry a frontmatter");
   });
 
+  // The v0.3 relaxation of the root index.md block, driven through the
+  // --spec override on a block that detection resolves to v0.2: the
+  // override decides which spec generation's key set applies (detected
+  // v0.2 and explicit v0.1/v0.2 still flag the v0.3-only keys, explicit
+  // v0.3 accepts them).
+  it.each([
+    { spec: undefined, findings: 1, messageIncludes: "exactly one key" },
+    {
+      spec: "v0.1",
+      findings: 1,
+      messageIncludes: "must not carry a frontmatter",
+    },
+    { spec: "v0.2", findings: 1, messageIncludes: "exactly one key" },
+    { spec: "v0.3", findings: 0, messageIncludes: "" },
+  ])(
+    "--spec ${spec} on a detected-v0.2 root index.md carrying v0.3-only keys",
+    ({ spec, findings, messageIncludes }) => {
+      const dir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "okf-kit-spec-v3keys-"),
+      );
+      try {
+        writeDoc(dir, "index.md", {
+          okf_version: "0.2",
+          title: "Acme docs",
+          "x-acme-owner": "team:acme-docs",
+        });
+        const hits = runCheck(dir, {
+          repoRoot: dir,
+          runGit: () => null,
+          spec,
+        }).findings.filter((f) => f.ruleId === "reserved-files-bare");
+        expect(hits).toHaveLength(findings);
+        if (messageIncludes !== "") {
+          expect(hits[0].message).toContain(messageIncludes);
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(["v0.2", "v0.3"])(
     "--spec %s on a detected-v0.1 bundle activates the v0.2 generated rules",
     (spec) => {
@@ -179,6 +220,32 @@ describe("check --spec through the CLI", () => {
     ]);
     expect(v03AsV01.status).toBe(1);
     expect(v03AsV01.stdout).toContain("index.md");
+  });
+
+  it("accepts the v0.3 root-key bundle and re-flags it under --spec v0.2", () => {
+    // v0.3 root-key fixture: detected as v0.3, the section 8.1 keys
+    // (title, description, license, x- extension keys) are all legal
+    // (exit 0); `--spec v0.2` re-applies the v0.2 one-key rule to the
+    // very same block (exit 1).
+    const v03KeysBundle = "test/fixtures/spec-v03-root-keys";
+    const v03KeysFiltered = [
+      "--repo-root",
+      v03KeysBundle,
+      "--rule",
+      "reserved-files-bare",
+      "--min-severity",
+      "error",
+    ];
+    expect(runCli(["check", v03KeysBundle, ...v03KeysFiltered]).status).toBe(0);
+    const v03KeysAsV02 = runCli([
+      "check",
+      v03KeysBundle,
+      ...v03KeysFiltered,
+      "--spec",
+      "v0.2",
+    ]);
+    expect(v03KeysAsV02.status).toBe(1);
+    expect(v03KeysAsV02.stdout).toContain("exactly one key");
   });
 
   it("an invalid --spec value is a usage error (exit 2)", () => {
