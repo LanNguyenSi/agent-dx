@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-13
+
+### Changed
+
+- Docs: the README and the check catalog now name the canonical
+  `open-knowledge-format/open-knowledge-format` repository as the spec
+  source, state that v0.1 and v0.2 are supported and v0.3 is not yet, and
+  the check catalog gains an "Upstream baseline" section with the
+  checked-against revisions (v0.2 baseline: open-knowledge-format
+  `SPEC.md` at `ad30107c`, text of 2026-08-21, identical to the
+  knowledge-catalog copy; v0.3: `SPEC.md` at `527e81af`, 2026-11-18, not
+  supported). The README no longer calls okf-kit a v0.1
+  checker. No behaviour change.
+
 ## [0.25.0] - 2026-12-09
 
 ### Added
