@@ -13,10 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deviation: under v0.3 the bundle-root `index.md` may carry any
   frontmatter key except the keys the OKF v0.3 spec defines for concept
   documents. `okf_version`, `title`, `description`, `license` and any
-  other key are accepted, because section 4.1 defines an extension key as
-  any key the spec does not define (the `x-<producer>-<name>` spelling is
-  only its naming convention), so a plain `owner` is as welcome as an
-  `x-` key. The concept-document keys (`type`, `resource`, `tags`,
+  other key are accepted, because section 2 (with section 4.1) defines
+  an extension key as any key the spec does not define (the
+  `x-<producer>-<name>` spelling is only its naming convention), so a
+  plain `owner` is as welcome as an `x-` key. The concept-document keys (`type`, `resource`, `tags`,
   `sources`, `generated`, `verified`, `status`, `superseded_by`,
   `stale_after`, `runtime`, `parameters`, `computation`, `executor`,
   `attester`) stay an error on the bundle-root `index.md`, and the

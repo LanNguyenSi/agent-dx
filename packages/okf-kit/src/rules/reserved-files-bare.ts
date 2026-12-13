@@ -37,7 +37,7 @@ const V03_ROOT_INDEX_CONCEPT_KEYS: readonly string[] = [
 export const reservedFilesBareRule: Rule = {
   id: RULE_ID,
   description:
-    "Reserved files (index.md, log.md, at any depth) must not carry a frontmatter block. Under OKF v0.2 and later the bundle-root index.md alone may carry a frontmatter block: under v0.2 exactly one key, `okf_version`; under v0.3 any key except the ones the spec defines for concept documents (section 8.1; section 4.1 defines any key the spec does not define as an extension key, and the `x-` spelling is only a naming convention). A bundle-root index.md whose block carries an `okf_version` this tool does not recognize is reported with the value it declares and the supported versions.",
+    "Reserved files (index.md, log.md, at any depth) must not carry a frontmatter block. Under OKF v0.2 and later the bundle-root index.md alone may carry a frontmatter block: under v0.2 exactly one key, `okf_version`; under v0.3 any key except the ones the spec defines for concept documents (section 8.1; section 2 (with section 4.1) defines any key the spec does not define as an extension key, and the `x-` spelling is only a naming convention). A bundle-root index.md whose block carries an `okf_version` this tool does not recognize is reported with the value it declares and the supported versions.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {

@@ -134,12 +134,29 @@ describe("reserved-files-bare", () => {
       keys: { okf_version: "0.3", title: "Acme docs", type: "index" },
       expected: { unexpected: ["type"], notNamed: ["title"] },
     },
-    {
-      label: "v0.3 root with the concept key `sources`",
-      version: "0.3",
-      keys: { okf_version: "0.3", sources: ["src/index.ts"] },
-      expected: { unexpected: ["sources"] },
-    },
+    // Every key the v0.3 spec defines for concept documents (sections 4.1,
+    // 5 and 10.2), one row each, is rejected on the bundle root.
+    ...[
+      "type",
+      "resource",
+      "tags",
+      "sources",
+      "generated",
+      "verified",
+      "status",
+      "superseded_by",
+      "stale_after",
+      "runtime",
+      "parameters",
+      "computation",
+      "executor",
+      "attester",
+    ].map((key) => ({
+      label: `v0.3 root with the concept key \`${key}\``,
+      version: "0.3" as const,
+      keys: { okf_version: "0.3", [key]: "x" },
+      expected: { unexpected: [key] },
+    })),
     {
       label: "v0.2 root with title keeps the v0.2 finding",
       version: "0.2",
@@ -243,21 +260,47 @@ describe("reserved-files-bare", () => {
   // The relaxation touches ONLY the bundle-root index.md. These rows pin
   // that every other reserved file keeps the generic v0.1/v0.2 finding
   // under v0.3, unchanged.
+  // An unrecognized `okf_version` there gets the generic finding too, not
+  // the bundle-root version hint.
   const otherReservedUnderV03: Array<{
     label: string;
     extraPath: string;
+    what: string;
+    keys: Record<string, unknown>;
   }> = [
-    { label: "a subdirectory index.md", extraPath: "sub/index.md" },
-    { label: "log.md", extraPath: "log.md" },
+    {
+      label: "a subdirectory index.md",
+      extraPath: "sub/index.md",
+      what: "a title key",
+      keys: { title: "Not a bundle key here" },
+    },
+    {
+      label: "log.md",
+      extraPath: "log.md",
+      what: "a title key",
+      keys: { title: "Not a bundle key here" },
+    },
+    {
+      label: "a subdirectory index.md",
+      extraPath: "sub/index.md",
+      what: "an unrecognized okf_version",
+      keys: { okf_version: "0.9" },
+    },
+    {
+      label: "log.md",
+      extraPath: "log.md",
+      what: "an unrecognized okf_version next to a title",
+      keys: { okf_version: "0.9", title: "Not a bundle key here" },
+    },
   ];
 
   it.each(otherReservedUnderV03)(
-    "under v0.3, $extraPath ($label) with a title key keeps the generic finding",
-    ({ extraPath }) => {
+    "under v0.3, $extraPath ($label) with $what keeps the generic finding",
+    ({ extraPath, keys }) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-rfb-other-"));
       try {
         writeDoc(dir, "index.md", { okf_version: "0.3" });
-        writeDoc(dir, extraPath, { title: "Not a bundle key here" });
+        writeDoc(dir, extraPath, keys);
         const ctx = loadBundle(dir);
         expect(ctx.specVersion).toBe("v0.3");
         const findings = reservedFilesBareRule.run(ctx);
