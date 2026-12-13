@@ -6,12 +6,13 @@
  * enforce (see frontmatterGuidance() below).
  *
  * Every template takes the OKF spec version (default `v0.1`, byte-identical
- * to every release before the `--spec` flag existed). Under `v0.2` the
- * bundle-root index.md declares `okf_version: "0.2"` and the doc templates
- * write the `generated: {by, at}` block that replaces `timestamp`, plus one
- * extra guidance bullet about it.
+ * to every release before the `--spec` flag existed). Under `v0.2` and later
+ * the bundle-root index.md declares `okf_version: "0.2"` (or `"0.3"`) and the
+ * doc templates write the `generated: {by, at}` block that replaces
+ * `timestamp`, plus one extra guidance bullet about it.
  */
 
+import { isV02OrLater, okfVersionText } from "./spec-version.js";
 import type { SpecVersion } from "./types.js";
 
 /**
@@ -25,16 +26,16 @@ import type { SpecVersion } from "./types.js";
  * here.
  */
 function stampBlock(spec: SpecVersion, timestamp: string): string {
-  return spec === "v0.2"
+  return isV02OrLater(spec)
     ? `generated:\n  by: human:<id>\n  at: ${timestamp}`
     : `timestamp: ${timestamp}`;
 }
 
-/** The guidance bullet explaining the v0.2 `generated` block, appended to every doc's guidance comment under spec v0.2 only. */
+/** The guidance bullet explaining the v0.2 `generated` block, appended to every doc's guidance comment under spec v0.2 and later only. */
 function generatedGuidanceNote(spec: SpecVersion): string {
-  if (spec !== "v0.2") return "";
+  if (!isV02OrLater(spec)) return "";
   return `
-- \`generated\` (OKF v0.2) replaces \`timestamp\` in this doc: \`generated.at\`
+- \`generated\` (OKF ${spec}) replaces \`timestamp\` in this doc: \`generated.at\`
   means exactly what \`timestamp\` meant, and \`generated.by\` names who or what
   wrote the doc, in one of the shapes \`<producer>/<version>\` (e.g.
   \`okf-kit/0.19.0\`), \`human:<id>\` or \`process:<id>\`. Replace the \`human:<id>\`
@@ -105,12 +106,13 @@ against a source in \`sources:\` above.
 -->`;
 
 export function indexTemplate(spec: SpecVersion = "v0.1"): string {
-  // OKF v0.2 lets exactly one file carry frontmatter: the bundle-root
+  // OKF v0.2 and later let exactly one file carry frontmatter: the bundle-root
   // index.md, with exactly one key, the version declaration itself (the
   // reserved-files-bare exception; the quoted form keeps YAML handing back
-  // the string "0.2", the form the spec spells).
-  const versionDeclaration =
-    spec === "v0.2" ? '---\nokf_version: "0.2"\n---\n\n' : "";
+  // the string "0.2" or "0.3", the form the spec spells).
+  const versionDeclaration = isV02OrLater(spec)
+    ? `---\nokf_version: "${okfVersionText(spec)}"\n---\n\n`
+    : "";
   return `${versionDeclaration}# Knowledge bundle index
 
 <!-- Scaffolded by \`okf-kit init\`. Replace this placeholder index with a real

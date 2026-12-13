@@ -1,6 +1,7 @@
 import { scanFootnotes } from "../footnotes.js";
 import { analyzeSources, getDeclaredSourceIdPositions } from "../util.js";
 import type { Finding, Rule } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "footnotes-resolve";
 
@@ -23,7 +24,7 @@ const RULE_ID = "footnotes-resolve";
  * Footnote ids are case-sensitive. Fenced code, inline code and a
  * backslash-escaped `[^id]` are not references (see `src/footnotes.ts`).
  *
- * The rule runs for spec v0.2 bundles only (`okf_version: "0.2"` on the
+ * The rule runs for spec v0.2 and later bundles only (`okf_version: "0.2"` on the
  * root `index.md`, or `check --spec v0.2`): `[^id]` is plain GFM footnote
  * syntax, and a v0.1 doc using it for its own footnotes has no `sources`
  * `id` contract to answer to, so v0.1 output is unchanged. Reserved files
@@ -36,10 +37,10 @@ const RULE_ID = "footnotes-resolve";
 export const footnotesResolveRule: Rule = {
   id: RULE_ID,
   description:
-    "OKF v0.2 footnotes: every body `[^id]` reference must resolve to a `sources` mapping entry with that `id` (error, once per id), and every `sources` entry with an `id` must be referenced by at least one `[^id]` (warning). Two `sources` entries that share an `id` are an error, once per duplicated id. Definition lines `[^id]: ...`, fenced code and inline code are not references. Runs for spec v0.2 only.",
+    "OKF v0.2 footnotes: every body `[^id]` reference must resolve to a `sources` mapping entry with that `id` (error, once per id), and every `sources` entry with an `id` must be referenced by at least one `[^id]` (warning). Two `sources` entries that share an `id` are an error, once per duplicated id. Definition lines `[^id]: ...`, fenced code and inline code are not references. Runs for spec v0.2 and later only.",
   run(ctx) {
     const findings: Finding[] = [];
-    if (ctx.specVersion !== "v0.2") return findings;
+    if (!isV02OrLater(ctx.specVersion)) return findings;
     for (const doc of ctx.docs) {
       if (doc.isReserved) continue;
       const parsed = doc.frontmatter.parsed;

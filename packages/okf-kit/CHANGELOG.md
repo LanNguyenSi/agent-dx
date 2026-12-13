@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-13
+
+### Added
+
+- OKF v0.3 is recognized as a third spec version. A bundle whose root
+  `index.md` declares `okf_version: "0.3"` (or the number form `0.3`) is
+  detected as v0.3 instead of being reported as an unrecognized version
+  and checked as v0.1, `check --spec v0.3` is accepted, and
+  `init --spec v0.3` scaffolds a bundle that declares `okf_version: "0.3"`
+  and checks clean. For now v0.3 is checked by exactly the v0.2 rules (a
+  v0.3 bundle's findings equal those of the same bundle declared as v0.2):
+  every rule gated on v0.2 (`generated-shape`, `footnotes-resolve`, the
+  footnote line check in `citations-resolve`, the `log.md` error severity
+  in `reserved-files-structure`, the root `okf_version` block in
+  `reserved-files-bare`, and the designator-less skip notice in
+  `sources-fresh-future`) now applies from v0.2 onward. The v0.3
+  relaxations are not implemented yet. The default stays v0.1, and v0.1
+  and v0.2 findings are unchanged (pinned by a new v0.2 baseline
+  snapshot next to the v0.1 one). A value other than `0.1`, `0.2` and
+  `0.3` is still reported by `reserved-files-bare` as unrecognized,
+  now listing `0.3` among the supported versions, and an invalid
+  `--spec` value is still a usage error (exit 2) whose message now lists
+  `v0.3`.
+
 ## [0.25.1] - 2026-12-13
 
 ### Changed

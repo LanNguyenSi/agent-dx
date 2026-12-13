@@ -15,7 +15,7 @@ Part of [agent-dx](https://github.com/LanNguyenSi/agent-dx), playbooks and tooli
 
 ## Overview
 
-`okf-kit` checks bundles written in the Open Knowledge Format (OKF), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents. It supports spec v0.1 and v0.2, as published in the canonical [open-knowledge-format/open-knowledge-format](https://github.com/open-knowledge-format/open-knowledge-format) repository (the `GoogleCloudPlatform/knowledge-catalog` copy of the spec is frozen at v0.2). Spec v0.3 is not supported yet; see [Upstream baseline](docs/check-catalog.md#upstream-baseline).
+`okf-kit` checks bundles written in the Open Knowledge Format (OKF), a shape for markdown-plus-frontmatter knowledge bundles meant to be readable by both humans and agents. It supports spec v0.1, v0.2 and v0.3, as published in the canonical [open-knowledge-format/open-knowledge-format](https://github.com/open-knowledge-format/open-knowledge-format) repository (the `GoogleCloudPlatform/knowledge-catalog` copy of the spec is frozen at v0.2). Spec v0.3 is checked by the v0.2 rules for now, its relaxations are not implemented yet; see [Upstream baseline](docs/check-catalog.md#upstream-baseline).
 
 It validates frontmatter shape, link resolution, staleness against git history, and citation drift (a `path:N` citation whose line numbers shifted under it); `init` scaffolds a starter bundle and `docs-for` answers "which docs claim this source path".
 
@@ -102,7 +102,7 @@ okf-kit check path/to/bundle --rule citations-resolve,links-resolve --min-severi
 # check against a specific OKF spec version (default: detected from the bundle-root index.md
 # `okf_version` frontmatter; v0.1 when that key is absent; see docs/check-catalog.md's
 # "Spec version (--spec)")
-okf-kit check path/to/bundle --spec v0.2
+okf-kit check path/to/bundle --spec v0.3
 
 # flag every line citation whose cited text moved or changed since a git ref (opt-in `citation-drift`
 # rule; see docs/citations.md's "Drift since a git ref")
@@ -145,7 +145,7 @@ Pin the exact version and use a full (non-shallow) checkout; [CI usage](docs/ci.
   with:
     fetch-depth: 0
 - name: OKF bundle check
-  run: npx okf-kit@0.25.1 check path/to/bundle
+  run: npx okf-kit@0.26.0 check path/to/bundle
 ```
 
 ## Documentation

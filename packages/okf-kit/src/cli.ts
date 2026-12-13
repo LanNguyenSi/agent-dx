@@ -108,7 +108,7 @@ export interface CheckOptions {
    */
   minSeverity?: Severity;
   /**
-   * `--spec v0.1|v0.2`: check the bundle against this OKF spec version,
+   * `--spec v0.1|v0.2|v0.3`: check the bundle against this OKF spec version,
    * overriding the `okf_version` detection from the bundle-root `index.md`
    * (see `detectSpecVersion` in `src/bundle.ts`). An invalid value is a
    * UsageError. Stored on `ctx.specVersion`.
@@ -152,10 +152,12 @@ export function parseMinSeverity(value: string): Severity {
  */
 export function parseSpecVersion(value: string): SpecVersion {
   const trimmed = value.trim();
-  if (trimmed === "v0.1" || trimmed === "v0.2") {
+  if (trimmed === "v0.1" || trimmed === "v0.2" || trimmed === "v0.3") {
     return trimmed;
   }
-  throw new UsageError(`--spec must be one of v0.1, v0.2, got \`${value}\``);
+  throw new UsageError(
+    `--spec must be one of v0.1, v0.2, v0.3, got \`${value}\``,
+  );
 }
 
 /** Rejects a `--rule` id that names no registered rule, listing the valid ids. */
@@ -283,7 +285,7 @@ program.exitOverride();
 
 program
   .name("okf-kit")
-  .description("Validate OKF v0.1 and v0.2 knowledge bundles")
+  .description("Validate OKF v0.1, v0.2 and v0.3 knowledge bundles")
   .version(readVersion());
 
 program
@@ -364,7 +366,7 @@ program
   )
   .option(
     "--spec <version>",
-    "Check against this OKF spec version: v0.1 or v0.2. Overrides the `okf_version` frontmatter of the " +
+    "Check against this OKF spec version: v0.1, v0.2 or v0.3. Overrides the `okf_version` frontmatter of the " +
       "bundle-root index.md (v0.1 when that key is absent); an invalid value is a usage error (exit 2)",
   )
   .exitOverride()
@@ -608,7 +610,7 @@ program
 program
   .command("init [dir]")
   .description(
-    "Scaffold a starter OKF knowledge bundle (v0.1 by default, v0.2 with --spec v0.2; default target: docs/okf)",
+    "Scaffold a starter OKF knowledge bundle (v0.1 by default, v0.2 or v0.3 with --spec; default target: docs/okf)",
   )
   .option(
     "-f, --force",
@@ -616,9 +618,9 @@ program
   )
   .option(
     "--spec <version>",
-    'Scaffold for this OKF spec version: v0.1 or v0.2 (default v0.1). v0.2 writes `okf_version: "0.2"` ' +
-      "in the bundle-root index.md and a `generated: {by, at}` block instead of `timestamp` in every " +
-      "template doc; an invalid value is a usage error (exit 2)",
+    "Scaffold for this OKF spec version: v0.1, v0.2 or v0.3 (default v0.1). v0.2 and v0.3 write " +
+      '`okf_version: "0.2"` / `okf_version: "0.3"` in the bundle-root index.md and a `generated: {by, at}` ' +
+      "block instead of `timestamp` in every template doc; an invalid value is a usage error (exit 2)",
   )
   .exitOverride()
   .action(

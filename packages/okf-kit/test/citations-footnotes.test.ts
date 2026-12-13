@@ -53,20 +53,23 @@ describe("citations-resolve: footnote line citations", () => {
     expect(run(CLIENT, "Loop, `L2-4`, `3`, `2-4`, `L3-L4`.")).toEqual([]);
   });
 
-  it("flags a line range past the end of the file, naming the footnote", () => {
-    const findings = run(CLIENT, "Loop, `L5-99`.");
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({
-      ruleId: "citations-resolve",
-      severity: "warning",
-      file: "doc.md",
-    });
-    expect(findings[0].message).toContain(
-      "`src/client.ts:5-99 (footnote [^n])`",
-    );
-    expect(findings[0].message).toContain("[range-exceeds-file]");
-    expect(findings[0].detail).toBe("resolvedTo: src/client.ts");
-  });
+  it.each(["v0.2", "v0.3"] as const)(
+    "flags a line range past the end of the file under %s, naming the footnote",
+    (spec) => {
+      const findings = run(CLIENT, "Loop, `L5-99`.", spec);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        ruleId: "citations-resolve",
+        severity: "warning",
+        file: "doc.md",
+      });
+      expect(findings[0].message).toContain(
+        "`src/client.ts:5-99 (footnote [^n])`",
+      );
+      expect(findings[0].message).toContain("[range-exceeds-file]");
+      expect(findings[0].detail).toBe("resolvedTo: src/client.ts");
+    },
+  );
 
   it("flags a blank start line", () => {
     const findings = run(CLIENT, "Gap, `L6`.");

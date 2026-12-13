@@ -196,15 +196,19 @@ describe("footnotes-resolve", () => {
     expect(run()).toEqual([]);
   });
 
-  it("--spec v0.2 turns the rule on for a bundle with no okf_version, --spec v0.1 turns it off", () => {
-    write("doc.md", doc(SRC_ID_A, "Dangling.[^ghost]"));
-    const on = runCheck(dir, { repoRoot: dir, spec: "v0.2" }).findings.filter(
-      (f) => f.ruleId === "footnotes-resolve",
-    );
-    expect(on).toHaveLength(2);
-    const off = runCheck(dir, { repoRoot: dir, spec: "v0.1" }).findings.filter(
-      (f) => f.ruleId === "footnotes-resolve",
-    );
-    expect(off).toEqual([]);
-  });
+  it.each(["v0.2", "v0.3"])(
+    "--spec %s turns the rule on for a bundle with no okf_version, --spec v0.1 turns it off",
+    (spec) => {
+      write("doc.md", doc(SRC_ID_A, "Dangling.[^ghost]"));
+      const on = runCheck(dir, { repoRoot: dir, spec }).findings.filter(
+        (f) => f.ruleId === "footnotes-resolve",
+      );
+      expect(on).toHaveLength(2);
+      const off = runCheck(dir, {
+        repoRoot: dir,
+        spec: "v0.1",
+      }).findings.filter((f) => f.ruleId === "footnotes-resolve");
+      expect(off).toEqual([]);
+    },
+  );
 });

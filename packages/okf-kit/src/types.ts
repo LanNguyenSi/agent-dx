@@ -3,13 +3,13 @@ export type Severity = "error" | "warning" | "notice";
 /**
  * The OKF spec version a bundle is checked against. Detected from the
  * bundle-root `index.md` frontmatter `okf_version` key (OKF v0.2; the quoted-
- * string form and the YAML number form of `0.1`/`0.2` both count, the number
+ * string form and the YAML number form of `0.1`/`0.2`/`0.3` both count, the number
  * only when the frontmatter spells it exactly like that -- `0.20` parses to
  * `0.2` but is not the `0.2` anyone declared), overridden by `check --spec`
  * (`src/cli.ts`), and `v0.1` for every bundle with no key and no frontmatter,
  * exactly as before the key existed.
  */
-export type SpecVersion = "v0.1" | "v0.2";
+export type SpecVersion = "v0.1" | "v0.2" | "v0.3";
 
 export interface Finding {
   ruleId: string;
