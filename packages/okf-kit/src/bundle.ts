@@ -148,6 +148,23 @@ function walkMarkdownFiles(dir: string): string[] {
 }
 
 /**
+ * Whether any segment of a bundle-relative, forward-slash-separated path
+ * starts with `.`: OKF v0.3 keeps dot files (`.foo.md`) and dot directories
+ * (`.hidden/x.md`) out of the bundle, and `runCheck` uses this to exclude
+ * such docs from every rule under v0.3 (after the `--spec` override, which
+ * is what decides the spec generation; see `src/cli.ts`).
+ *
+ * The filter lives HERE (a predicate over the loaded doc list) and NOT in
+ * `walkMarkdownFiles`: the walk is shared by every spec version and by
+ * every `loadBundle` caller, v0.1 and v0.2 bundles keep being checked
+ * against their dot files exactly as before, and the walk has no spec
+ * version to gate on.
+ */
+export function hasDotPathSegment(relPath: string): boolean {
+  return relPath.split("/").some((segment) => segment.startsWith("."));
+}
+
+/**
  * A frontmatter block is the first line being exactly `---` up to the next
  * line that is exactly `---`. Anything else (no opening delimiter, or an
  * opening delimiter with no matching close) counts as no frontmatter block

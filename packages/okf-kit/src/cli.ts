@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import { loadBundle } from "./bundle.js";
+import { hasDotPathSegment, loadBundle } from "./bundle.js";
 import {
   renderDocsForJson,
   renderDocsForText,
@@ -19,6 +19,7 @@ import { renderRepointJson, renderRepointText, runRepoint } from "./repoint.js";
 import { renderRestampJson, renderRestampText, runRestamp } from "./restamp.js";
 import { allRules } from "./rules/index.js";
 import { renderJson, renderText, summarize } from "./report.js";
+import { isV03OrLater } from "./spec-version.js";
 import { visible } from "./terminal.js";
 import type {
   CitationDriftOptions,
@@ -212,6 +213,21 @@ export function runCheck(
   // invalid --min-severity gets.
   if (options.spec !== undefined) {
     ctx.specVersion = parseSpecVersion(options.spec);
+  }
+  // OKF v0.3 (section 3.2, conformance 11.1): dot files and dot
+  // directories are not part of the bundle, so under v0.3 every rule
+  // runs on the dot-free doc list. This sits AFTER the `--spec` override
+  // above because the version that override settled -- not the one
+  // `loadBundle` detected -- decides whether the exclusion applies
+  // (`--spec v0.3` on a detected-v0.2 bundle excludes dot paths, and
+  // `--spec v0.1`/`v0.2` on a detected-v0.3 bundle checks them again).
+  // `loadBundle` itself stays version-blind so v0.1 and v0.2 keep
+  // reporting dot-path findings, and the other `loadBundle` callers
+  // (`runDocsFor`, `runRestamp`, `runRepoint`) keep the full list: they
+  // neither validate against a spec version nor offer a `--spec`
+  // override to select one.
+  if (isV03OrLater(ctx.specVersion)) {
+    ctx.docs = ctx.docs.filter((doc) => !hasDotPathSegment(doc.relPath));
   }
   if (options.requireAnchors) {
     ctx.requireAnchors = { allow: options.requireAnchorsAllow ?? [] };
