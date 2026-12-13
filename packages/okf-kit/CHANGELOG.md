@@ -47,7 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version-blind (v0.1 and v0.2 keep their dot-path findings, and
   symlinks stay skipped in every version). `docs-for`, `restamp` and
   `repoint` drop dot paths under the detected v0.3 too (they have no
-  `--spec`), so `restamp` never re-stamps a doc `check` does not report.
+  `--spec`), so `restamp` never re-stamps a doc `check` does not report;
+  as a consequence, under v0.3 an uncommitted dot file inside a
+  directory source counts as a dirty source for `restamp`, because
+  `restamp` no longer writes dot docs.
   The remaining v0.3
   relaxations (date-only timestamps, `team:` actors) are not implemented
   yet.
