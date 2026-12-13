@@ -1,4 +1,5 @@
 import {
+  dayStartUtcMs,
   getGenerated,
   getGeneratedAtValue,
   getStampDivergence,
@@ -7,7 +8,7 @@ import {
   isRecord,
   parseTimestampInstantMs,
 } from "../util.js";
-import type { Finding, Rule } from "../types.js";
+import type { Finding, Rule, SpecVersion } from "../types.js";
 import { isV02OrLater, isV03OrLater } from "../spec-version.js";
 
 const RULE_ID = "generated-shape";
@@ -31,8 +32,9 @@ const GENERATED_BY_SHAPE_RE = /^(?:human:\S+|process:\S+|\S+\/\S+)$/;
  * schemes, `team:x` is as valid as either -- and `<producer>/<version>`,
  * unchanged from v0.2. The colon alternative is tried first, so
  * `human:okf-kit/x` stays the `<scheme>:<id>` spelling it already was
- * under v0.2's shape-first reading. A value with neither a colon nor a
- * slash (`bot`) matches neither shape and warns exactly as under v0.2.
+ * under v0.2's shape-first reading. A value that is neither a `<scheme>:<id>`
+ * nor a `<producer>/<version>` with both sides non-empty (`bot`, `human:`,
+ * `:x`, `x/`) matches neither shape and warns exactly as under v0.2.
  */
 const GENERATED_BY_SHAPE_RE_V03 = /^(?:\S+:\S+|\S+\/\S+)$/;
 
@@ -44,14 +46,21 @@ const GENERATED_BY_SHAPE_RE_V03 = /^(?:\S+:\S+|\S+\/\S+)$/;
  * date here and left to the designator error below; a v0.3 date-only value
  * resolves to its UTC day start here just as it does everywhere else;
  * "parses" means what
- * `Date.parse` accepts, not a stricter date-time grammar). Anything else --
+ * `Date.parse` accepts, not a stricter date-time grammar). Under v0.3 a
+ * date-only value must in addition name a REAL calendar day (`dayStartUtcMs`'s
+ * round trip): `Date.parse` rolls a February 30 over into March, but no such
+ * instant is the start of a day the spec has, so the value names no instant
+ * here, exactly like the month 13 it reads as. Anything else --
  * a present-but-null value, a blank string, a string that is not a parseable
  * date-time, a number, a nested mapping -- names no instant: the doc spells
  * `generated.at` but carries no stamp anyone can read from it.
  */
-function atNamesInstant(value: unknown): boolean {
+function atNamesInstant(value: unknown, specVersion: SpecVersion): boolean {
   if (value instanceof Date) return !Number.isNaN(value.getTime());
   if (typeof value !== "string") return false;
+  if (isV03OrLater(specVersion) && isDateOnlyTimestamp(value)) {
+    return dayStartUtcMs(value) !== undefined;
+  }
   return parseTimestampInstantMs(value) !== undefined;
 }
 
@@ -131,10 +140,12 @@ export const generatedShapeRule: Rule = {
       // The key is spelled but names no usable instant: `at: null`, an empty
       // value, or a string that is not a date at all are the same half-stamp a
       // missing key is, so the same warning follows the absent one's style.
+      // Under v0.3 a date-only value that is no real calendar day (February
+      // 30) belongs to this branch too, like the month 13 already does.
       if (
         isV02OrLater(ctx.specVersion) &&
         "at" in generated &&
-        !atNamesInstant(generated.at)
+        !atNamesInstant(generated.at, ctx.specVersion)
       ) {
         findings.push({
           ruleId: RULE_ID,
@@ -182,7 +193,7 @@ export const generatedShapeRule: Rule = {
         const at = getGeneratedAtValue(parsed);
         if (
           typeof at === "string" &&
-          atNamesInstant(at) &&
+          atNamesInstant(at, ctx.specVersion) &&
           !hasUtcDesignator(at) &&
           !(isV03OrLater(ctx.specVersion) && isDateOnlyTimestamp(at))
         ) {

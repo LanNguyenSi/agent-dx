@@ -102,8 +102,9 @@ describe("generated-shape", () => {
 
     // v0.3 section 7 admits any `<scheme>:<id>` actor (`team:x` as valid as
     // `human:` or `process:`), and `<producer>/<version>` stays valid; a
-    // value with neither a colon nor a slash still warns. The v0.2 rows pin
-    // that none of this reached v0.1/v0.2: `team:x` warns there.
+    // value that is neither shape with both sides non-empty warns (`foo` has
+    // neither separator, `human:` and `x/` have an empty side). The v0.2 rows
+    // pin that none of this reached v0.1/v0.2: `team:x` warns there.
     it.each([
       { spec: "v0.2", by: "team:x", findings: 1 },
       { spec: "v0.2", by: "okf-kit/0.26.0", findings: 0 },
@@ -112,6 +113,8 @@ describe("generated-shape", () => {
       { spec: "v0.3", by: "human:alice", findings: 0 },
       { spec: "v0.3", by: "process:daily-digest", findings: 0 },
       { spec: "v0.3", by: "foo", findings: 1 },
+      { spec: "v0.3", by: "human:", findings: 1 },
+      { spec: "v0.3", by: "x/", findings: 1 },
     ])(
       "generated.by `$by` under spec $spec yields $findings finding(s)",
       ({ spec, by, findings }) => {
@@ -332,6 +335,37 @@ describe("generated-shape", () => {
         findings: 1,
         severity: "error",
         message: "no explicit UTC designator",
+      },
+      // A calendar date that does not exist (February 30) is not NaN to
+      // `Date.parse`, which ROLLS IT OVER into March 2, so without
+      // `dayStartUtcMs`' round-trip check v0.3 would silently accept it as
+      // a stamp. It names no instant, like the month 13 above. Under v0.2
+      // it keeps the designator error: there the value is not admitted as a
+      // date-only stamp at all, so the round trip is not consulted. A real
+      // leap day is a valid date-only stamp under v0.3.
+      {
+        label: "impossible calendar date (February 30)",
+        atLine: 'at: "2026-02-30"',
+        spec: "v0.2",
+        findings: 1,
+        severity: "error",
+        message: "no explicit UTC designator",
+      },
+      {
+        label: "impossible calendar date (February 30)",
+        atLine: 'at: "2026-02-30"',
+        spec: "v0.3",
+        findings: 1,
+        severity: "warning",
+        message: "names no instant",
+      },
+      {
+        label: "leap day (valid)",
+        atLine: 'at: "2028-02-29"',
+        spec: "v0.3",
+        findings: 0,
+        severity: null,
+        message: null,
       },
     ])(
       "$label under spec $spec yields $findings finding(s)",

@@ -365,7 +365,13 @@ export const sourcesFreshFutureRule: Rule = {
       // date does not have it. So under v0.3 a date-only effective stamp
       // gets a real verdict here (a date after the doc's commit day is
       // FUTURE-DATED, the commit day's own date is not); under v0.1 and
-      // v0.2 it keeps being skipped below, byte-identical to before.
+      // v0.2 it keeps being skipped below, byte-identical to before. A
+      // date-only value that is no real calendar day (February 30) gets no
+      // day start either (`dayStartUtcMs`'s round trip rejects the day roll
+      // `Date.parse` would otherwise apply) and falls through to the skip
+      // below, like any other value this check cannot pin to an instant.
+      // The path reads the EFFECTIVE stamp, so this is the v0.1 `timestamp`
+      // key's shape too, not just `generated.at`.
       const dayStartMs =
         isV03OrLater(ctx.specVersion) &&
         rawTimestamp !== undefined &&
@@ -405,8 +411,12 @@ export const sourcesFreshFutureRule: Rule = {
         // v0.2 doc without `generated.at` also gets) keeps the notice,
         // byte-identical to before this exception existed. Under v0.3 the
         // exception still covers the designator-less DATE-TIME that stays
-        // an error there; a date-only value never reaches this branch (the
-        // block above gave it a day start).
+        // an error there; a valid date-only value never reaches this branch
+        // (the block above gave it a day start) while an impossible calendar
+        // date (February 30) does, and is skipped here -- silently for a
+        // `generated.at` doc, since `generated-shape` reports it as naming
+        // no instant, and with the notice for a v0.1 `timestamp` doc, as for
+        // any other designator-less value.
         if (!(
           isV02OrLater(ctx.specVersion) &&
           getGeneratedAtValue(doc.frontmatter.parsed) !== undefined

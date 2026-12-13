@@ -328,21 +328,33 @@ describe("v0.2 generated.at freshness", () => {
   // OKF v0.3 section 5 admits a DATE-only stamp, and this package gives
   // `sources-fresh-future` a real verdict for it: the instant compared is
   // the start of that UTC day, so a date after the doc's commit day is
-  // FUTURE-DATED and the commit day's own date is not. v0.1 and v0.2 keep
-  // skipping such a stamp (silently, since `generated-shape` already
-  // reports it as an error there), quoted or native-spelled alike; a value
-  // that names no instant (month 13) is no comparison under any version.
+  // FUTURE-DATED and the commit day's own date is not. The comparison reads
+  // the EFFECTIVE stamp, so the v0.1 `timestamp` key (no `generated` block)
+  // gets the same verdict as `generated.at` -- the `timestamp`-key rows pin
+  // that. v0.1 and v0.2 keep skipping such a stamp (silently for
+  // `generated.at`, since `generated-shape` reports it as an error there,
+  // with the skip notice for a v0.1 `timestamp`), quoted or native-spelled
+  // alike; a value that names no instant (month 13, February 30) is no
+  // comparison under any version -- February 30 is what pins `dayStartUtcMs`'
+  // round trip, since without it `Date.parse` would roll it to March 2 and
+  // the row would come out FUTURE-DATED. A real leap day stays valid.
   // The doc's own commit is pinned at 2026-01-05T12:00:00Z in every row,
   // so "that day" (00:00 before the commit -> not future) and "the day
   // after" (00:00 after the commit + skew -> future) are exact boundaries.
-  function dateOnlyDoc(atLine: string, by = "okf-kit/0.26.0"): string {
+  function dateOnlyDoc(
+    atLine: string,
+    by = "okf-kit/0.26.0",
+    stampKey: "generated" | "timestamp" = "generated",
+  ): string {
+    const stamp =
+      stampKey === "generated"
+        ? ["generated:", `  by: ${by}`, `  at: ${atLine}`]
+        : [`timestamp: ${atLine}`];
     return [
       "---",
       "type: concept",
       "sources: [source.ts]",
-      "generated:",
-      `  by: ${by}`,
-      `  at: ${atLine}`,
+      ...stamp,
       "---",
       "",
       "# Doc",
@@ -351,17 +363,87 @@ describe("v0.2 generated.at freshness", () => {
   }
 
   it.each([
-    { okfVersion: "0.2", atLine: '"2026-01-05"', future: 0 },
-    { okfVersion: "0.2", atLine: '"2026-01-06"', future: 0 },
-    { okfVersion: "0.2", atLine: '"2026-13-45"', future: 0 },
-    { okfVersion: "0.3", atLine: '"2026-01-05"', future: 0 },
-    { okfVersion: "0.3", atLine: '"2026-01-06"', future: 1 },
-    { okfVersion: "0.3", atLine: "2026-01-05", future: 0 },
-    { okfVersion: "0.3", atLine: "2026-01-06", future: 1 },
-    { okfVersion: "0.3", atLine: '"2026-13-45"', future: 0 },
+    {
+      okfVersion: "0.2",
+      stampKey: "generated",
+      atLine: '"2026-01-05"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.2",
+      stampKey: "generated",
+      atLine: '"2026-01-06"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.2",
+      stampKey: "generated",
+      atLine: '"2026-13-45"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-01-05"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-01-06"',
+      verdict: "future",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: "2026-01-05",
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: "2026-01-06",
+      verdict: "future",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-13-45"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-02-30"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2028-02-29"',
+      verdict: "future",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "timestamp",
+      atLine: '"2026-01-06"',
+      verdict: "future",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "timestamp",
+      atLine: '"2026-01-05"',
+      verdict: "clean",
+    },
+    {
+      okfVersion: "0.2",
+      stampKey: "timestamp",
+      atLine: '"2026-01-06"',
+      verdict: "notice",
+    },
   ])(
-    "okf_version $okfVersion with `at: $atLine` gives $future FUTURE-DATED finding(s)",
-    ({ okfVersion, atLine, future }) => {
+    "okf_version $okfVersion with $stampKey `at/stamp: $atLine` gives a $verdict verdict",
+    ({ okfVersion, stampKey, atLine, verdict }) => {
       repo.commitFile(
         "source.ts",
         "export const a = 1;\n",
@@ -370,22 +452,38 @@ describe("v0.2 generated.at freshness", () => {
       writeV02Index(repo, okfVersion);
       repo.commitFile(
         "bundle/doc.md",
-        dateOnlyDoc(atLine),
+        dateOnlyDoc(
+          atLine,
+          "okf-kit/0.26.0",
+          stampKey as "generated" | "timestamp",
+        ),
         "2026-01-05T12:00:00Z",
       );
 
       const findings = sourcesFreshFutureRule.run(
         loadBundle(bundleDirOf(repo), repo.dir),
       );
-      expect(findings).toHaveLength(future);
-      if (future === 1) {
+      if (verdict === "clean") {
+        expect(findings).toHaveLength(0);
+        return;
+      }
+      expect(findings).toHaveLength(1);
+      if (verdict === "future") {
         expect(findings[0]).toMatchObject({
           ruleId: "sources-fresh-future",
           severity: "warning",
         });
         expect(findings[0].message).toContain("FUTURE-DATED");
         // The date-only stamp is compared as 00:00:00.000Z of its own day.
-        expect(findings[0].message).toContain("2026-01-06T00:00:00.000Z");
+        expect(findings[0].message).toContain(
+          `${atLine.replaceAll('"', "")}T00:00:00.000Z`,
+        );
+      } else {
+        expect(findings[0]).toMatchObject({
+          ruleId: "sources-fresh-future",
+          severity: "notice",
+        });
+        expect(findings[0].message).toContain("future-dated check skipped");
       }
     },
   );

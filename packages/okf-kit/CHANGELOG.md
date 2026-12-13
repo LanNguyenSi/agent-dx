@@ -56,14 +56,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamp and actor relaxations. Under v0.3 `generated.at` may be a date
   (`YYYY-MM-DD`, quoted or native YAML, section 5): it names the start of
   that UTC day, is accepted by `generated-shape` instead of reported as the
-  designator-less error, and `sources-fresh-future` compares it against the
-  doc's own last commit as that day start (a date after the commit day is
+  designator-less error, and `sources-fresh-future` compares the EFFECTIVE
+  stamp (`generated.at` when present, else the v0.1 `timestamp`, so a
+  date-only `timestamp` is compared too) against the doc's own last commit
+  as that day start (a date after the commit day is
   FUTURE-DATED, the commit day's own date is not). A
+  date-only value that is no real calendar day (`2026-02-30`) names no
+  instant: `generated-shape` gives it the same warning as an unparseable
+  `at` and `sources-fresh-future` does not compare it, because
+  `dayStartUtcMs` round-trips the parsed day back to the input instead of
+  accepting the day roll-over `Date.parse` would apply (February 30 as
+  March 2). A
   designator-less date-time stays the v0.2 error under v0.3, and an `at`
   naming no instant stays the same warning. Also under v0.3, `generated.by`
   admits any `<scheme>:<id>` actor (section 7), so `team:x` is as valid as
   `human:` or `process:`, and `<producer>/<version>` stays valid; a value
-  with neither a colon nor a slash warns as before, with the v0.3 message
+  that is neither a `<scheme>:<id>` nor a `<producer>/<version>` with both
+  sides non-empty (`foo`, `human:`, `x/`) warns as before, with the v0.3 message
   naming the two v0.3 shapes. v0.1 and v0.2 are unchanged (both baseline
   snapshots pass untouched, and v0.2 still reports the date-only stamp as
   the designator-less error, still warns for `team:x`, and still skips the
@@ -169,7 +178,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `links-resolve` is bounded at the repository root (the bundle directory when
   no repo root is known). A link to a file inside the repository is checked as
   before; a link that leaves it is reported as a warning (`Link leaves the
-  repository, not checked`) and is no longer looked up on disk, so a link can
+repository, not checked`) and is no longer looked up on disk, so a link can
   no longer probe paths outside the repository. A symlink inside the
   repository is judged the same way: the target is walked one part at a time,
   each symlink is read and followed only while it stays inside the repository,
@@ -348,14 +357,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`` `install.sh:561-618` ``) or ANCHORED form, the same shapes with a
   malformed `#anchor` (an unterminated quote or a trailing bare `#`,
   mirroring `anchor-malformed`'s posture for recognised extensions), and
-  a continuation (`` `:20` ``, `` -`30` ``, `` (`40`) ``) written after an
+  a continuation (`` `:20` ``, `` -`30` ``, ``(`40`)``) written after an
   unrecognised citation, which used to be silently checked against
   whatever recognised file was cited before it and now, like a
   continuation after any citation this rule refused, resolves against
   nothing. The bare directory-less single number (`` `foo.sh:12` ``)
   stays silent, because it is the `host:port` shape; a directory-less
   RANGE whose extension is one of the original seven generic TLDs or the
-  reserved `.internal` pseudo-TLD   stays silent unanchored too, so
+  reserved `.internal` pseudo-TLD stays silent unanchored too, so
   `` `example.com:80-90` `` does not fire, while `install.sh` keeps
   firing -- two-letter extensions are deliberately outside the silent
   list because `.sh`, this feature's motivating example, is also a
@@ -454,7 +463,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   column 0), whichever is nearer. A same-entry full path still resolves
   through step 5; a bare citation without one falls through to the repo-wide
   step 6 search as before. Continuation citations (`` `:N` ``, `` -`M` ``,
-  `` (`N`) ``) are scoped per entry the same way: a bare continuation tail in
+  ``(`N`)``) are scoped per entry the same way: a bare continuation tail in
   an older entry no longer chains to a full path in a newer entry above it
   (it used to be checked against that path, so adding the newer entry could
   mint a `range-exceeds-file` warning in the older entry), and a
@@ -606,7 +615,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exempt). A `log.md` violation is an error under OKF v0.2 and a warning under
   v0.1 (the existing corpus predates the log format); the `index.md` warning is
   a warning under both. Each finding names the file and line. A `check
-  --strict` run treats the new v0.1 warnings as failures, since `--strict`
+--strict` run treats the new v0.1 warnings as failures, since `--strict`
   exits non-zero on any warning. `init` now
   scaffolds a conformant `log.md` (first entry under a date heading) and
   `index.md` (placeholder intro in an HTML comment) so a fresh bundle checks
@@ -740,7 +749,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value is treated as UTC everywhere `sources-fresh` reads a `timestamp`
   (Treatment A of the two considered, see the measurement below), so a
   backwards designator-less re-stamp is now reported (`re-stamp moved
-  backwards`) exactly like a `Z`-suffixed one, and the day-wide
+backwards`) exactly like a `Z`-suffixed one, and the day-wide
   comparison no longer depends on `TZ`. D-016 supersedes D-013 for
   `sources-fresh`'s direction check (a native YAML date still takes the
   `Date#getTime()` branch and is unaffected); `sources-fresh-future`'s
@@ -773,12 +782,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `check --json` and `check --json --require-anchors`, each under
   `TZ=UTC` and `TZ=Asia/Tokyo`:
 
-  | Config | Treatment A (parse as UTC, chosen) | Treatment B (designator required) |
-  |---|---|---|
-  | `check`, `TZ=UTC` | 0 errors, 0 warnings, 0 notices | 0 errors, 0 warnings, 0 notices |
-  | `check`, `TZ=Asia/Tokyo` | 0 errors, 0 warnings, 0 notices | 0 errors, 0 warnings, 0 notices |
-  | `check --require-anchors`, `TZ=UTC` | 0 errors, 0 warnings, 0 notices | 0 errors, 0 warnings, 0 notices |
-  | `check --require-anchors`, `TZ=Asia/Tokyo` | 0 errors, 0 warnings, 0 notices | 0 errors, 0 warnings, 0 notices |
+  | Config                                     | Treatment A (parse as UTC, chosen) | Treatment B (designator required) |
+  | ------------------------------------------ | ---------------------------------- | --------------------------------- |
+  | `check`, `TZ=UTC`                          | 0 errors, 0 warnings, 0 notices    | 0 errors, 0 warnings, 0 notices   |
+  | `check`, `TZ=Asia/Tokyo`                   | 0 errors, 0 warnings, 0 notices    | 0 errors, 0 warnings, 0 notices   |
+  | `check --require-anchors`, `TZ=UTC`        | 0 errors, 0 warnings, 0 notices    | 0 errors, 0 warnings, 0 notices   |
+  | `check --require-anchors`, `TZ=Asia/Tokyo` | 0 errors, 0 warnings, 0 notices    | 0 errors, 0 warnings, 0 notices   |
 
   Identical under both treatments and both timezones: the only real
   bundle in this repository has no designator-less stamp to treat
@@ -799,13 +808,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (or working-tree edit) that moves the stamp BACKWARDS no longer counts as
   a re-verification: the affected sources stay STALE, and the doc gets one
   additional `re-stamp moved backwards: timestamp <prev-iso> -> <new-iso>
-  <where> is not a re-verification` warning naming both instants. A rewrite
+<where> is not a re-verification` warning naming both instants. A rewrite
   to the same instant in a different raw spelling (`...00Z` to
   `...00.000Z`) also no longer counts as a re-stamp, correcting a known
   limitation the README previously documented the other way; that case gets
   its own `re-stamp did not move the timestamp forward: <prev-raw> was
-  rewritten as <new-raw> <where>, but both name the same instant (<iso>),
-  so this is not a re-verification` notice (not a warning, so `--strict` is
+rewritten as <new-raw> <where>, but both name the same instant (<iso>),
+so this is not a re-verification` notice (not a warning, so `--strict` is
   unaffected), guarded once per doc the same way the backwards warning is.
   An unchanged, byte-identical timestamp value still gets neither: it was
   never a re-stamp attempt. The comparison reads both instants at
@@ -827,7 +836,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI: the agent-dx `okf-anchor-guard` job (`.github/workflows/ci.yml`) and
   `okf-staleness` job (`.github/workflows/okf-staleness.yml`)'s "Install
   okf-kit" step now probes the pinned version with `npm view
-  okf-kit@<pin> version`, confirms a failed probe with a second,
+okf-kit@<pin> version`, confirms a failed probe with a second,
   package-level `npm view okf-kit versions --json` probe before deciding
   anything, then installs the published pin, builds
   `packages/okf-kit` from the PR tree when the pin is confirmed
@@ -887,7 +896,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `check` gets `--dirty-as-now`: an opt-in flag under which every
   uncommitted change (modified, staged, or untracked per `git status
-  --porcelain --untracked-files=all`) is modeled as though it landed in
+--porcelain --untracked-files=all`) is modeled as though it landed in
   ONE virtual commit made
   right now, applied at a single shared choke point
   (`commitEpochWithDirtyAsNow` in `src/rules/sources-fresh.ts`) so both
@@ -915,7 +924,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gate can actually be made green by following its own remedy (re-stamp,
   then commit) while the source stays uncommitted. Reads the work tree's
   dirty paths once per `check` run (`git --no-optional-locks status
-  --porcelain=v2 -z --untracked-files=all`), not once per unique source
+--porcelain=v2 -z --untracked-files=all`), not once per unique source
   path, and normalizes a `./`-prefixed or `/`-suffixed path spelling
   before matching it against that dirty-paths set, so any spelling of the
   same source or doc path matches consistently. `--untracked-files=all` is
@@ -1068,7 +1077,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that catches an implausible value), and a doc-only prose edit with
   unchanged sources remains outside both rules' reach. When git cannot
   answer the question at all, the doc gets one `staleness not
-  assessable` notice rather than a STALE warning or a silent pass. See
+assessable` notice rather than a STALE warning or a silent pass. See
   the README's "Staleness (sources-fresh)" section for the full contract
   and its remaining known limitations.
 - `sources-fresh`'s re-stamp lookup no longer misjudges two more shapes
@@ -1174,7 +1183,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   misclassified `blank-start-line`; `LINE_REF_RE`'s leading `\b` no longer
   matches right after a hyphen, so "in-line 999", "multi-line 999", and
   "command-line 999" are no longer mis-extracted as citations to line 999;
-  a reference inside an HTML comment (`` <!-- see line 5 above --> ``) or
+  a reference inside an HTML comment (`<!-- see line 5 above -->`) or
   on a line that is itself a Markdown ATX heading (`## Line 3 semantics`)
   is now excluded from extraction, the same way a fenced code block's
   example already was; and a finding now quotes the doc's own matched text
@@ -1192,7 +1201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `citations-resolve`: a fifth `--require-anchors` check,
   `anchor-required-continuation` (warning), closes a gap the four checks
   added in 0.8.0 left open: they all fire only for a "full" citation, so a
-  continuation (`` `:N` ``/`` `:N-M` ``, `` -`M` ``/`` –`M` ``, `` (`N`) ``)
+  continuation (`` `:N` ``/`` `:N-M` ``, `` -`M` ``/`` –`M` ``, ``(`N`)``)
   or a bound paragraph-bound short-form `:N-M` chained off an
   ALREADY-anchored full citation was invisible to `--require-anchors`
   entirely: it carries no path of its own to hang an anchor on (see
@@ -1216,7 +1225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `prose-line-references`: default mode (no `--prose-line-references`) is
   byte-identical before and after this change: verified by building the
   CLI at both the pre-change commit and this change, then running `check
-  --json` in default mode against the same three real bundles as below
+--json` in default mode against the same three real bundles as below
   (each repo's full real tree as `--repo-root`, not a narrow `docs/okf`-
   only extraction, since this rule's own file-mention resolution needs the
   rest of the repo present) and diffing the JSON output byte for byte --
@@ -1275,8 +1284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--repo-root` (a narrow `docs/okf`-only extraction under-counts this,
   since most citations fail to resolve without the rest of the repo
   present): agent-dx's own orchestrator-workflow bundle 70
-  `anchor-required-continuation` findings, harness 24, agent-grounding
-  24. Consumer CI pins (agent-dx's and agent-grounding's own
+  `anchor-required-continuation` findings, harness 24, agent-grounding 24. Consumer CI pins (agent-dx's and agent-grounding's own
   `okf-anchor-guard` jobs, which select findings by the trailing
   `[rule-id]` bracket) must be bumped to this version before
   `anchor-required-continuation` starts gating; that bump is out of scope
@@ -1435,7 +1443,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content. This is a **notice**, not a warning (`markdown-range-boundary-bracket-or-fence`):
   mechanical verification of "is this still the same block" is far less
   reliable for prose than for code brace structure. A range starting on a
-  genuine *opening* fence line is exempted from the fence-as-drift-signal
+  genuine _opening_ fence line is exempted from the fence-as-drift-signal
   part of this check: citing a fenced block starting at its own opening
   delimiter is the natural, correct way to cite it.
 - `citations-resolve` now supports an optional **anchor** on a full
@@ -1449,10 +1457,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this form as part of the same change -- see that package's CHANGELOG).
   Two forms, told apart by the anchor text itself:
   - **Heading form** (bare/unquoted, e.g. `#0.24.0` or `#[0.24.0]`): the
-    citation's nearest *enclosing* Markdown heading must contain the
+    citation's nearest _enclosing_ Markdown heading must contain the
     anchor text, and no heading of the same or shallower level may start
     before the range's end line -- i.e. the heading must enclose the
-    *whole* range, not merely precede its start. Deliberately capped at
+    _whole_ range, not merely precede its start. Deliberately capped at
     heading level 2: a Keep-a-Changelog `CHANGELOG.md` nests `## [x.y.z]`
     release headings around identically-named `### Added`/`### Changed`/
     `### Fixed` subsections repeated in every release, so "nearest heading
@@ -1464,7 +1472,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     following `,`/`)` is never captured as part of it, and a hyphenated
     token (`0.24.0-rc1`) is captured whole rather than truncated at the
     first hyphen. A `#`-led comment line inside a fenced code block in the
-    *target* is excluded from the heading search on both ends of the
+    _target_ is excluded from the heading search on both ends of the
     enclosure check, the same way a citing doc's own fences are already
     excluded from short-form matching. Mismatch is reported as
     `anchor-heading-mismatch` (wrong section) or
@@ -1481,45 +1489,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     unrelated later quote character in the document -- which would
     otherwise silently hide every citation in between from this rule
     entirely. Mismatch is `anchor-not-found-in-range`, a **warning**.
-  Anchors are full-citation-only (a continuation or short-form citation
-  never carries its own path to hang one on) and strictly additive: the
-  `#anchor` suffix is optional, so an existing anchorless citation matches
-  and is checked exactly as before. Three rejected alternatives: embedding
-  the literal heading markup (`` #"## [0.24.0]" ``) was rejected as reading
-  worse in prose for no additional precision over the shorter heading-form
-  token; a detached anchor elsewhere in the sentence was rejected as
-  needing a second, unparseable-without-a-new-grammar citation site that
-  is easy to leave behind when a sentence is edited later; a named-capture
-  slug matching `sources-fresh`'s YAML shape was rejected because it would
-  require a second citation site (frontmatter plus prose) to stay in sync,
-  the exact class of drift this rule exists to catch.
-  **Known limitations:** the heading form's containment check is a plain
-  substring match against the heading's raw text, not a token-boundary
-  match (an anchor `0.1` matches a heading containing `[0.10.0]`); this is
-  a deliberate mechanical simplification, not a semantic guarantee. The
-  heading form also runs against a target's raw lines regardless of file
-  type, so a `# comment` line in a `.yml`/`.json` target is matched as a
-  heading; restricting the heading form to `.md` targets is left as a
-  known limitation rather than implemented in this change.
-  **Measured** (this change; see the PR for the full mutation-probe log):
-  the migrated `orchestrator-workflow` bundle (3 docs, 16 anchored
-  citations) reports the same 0 errors / 13 warnings / 22 notices with the
-  anchors present as without them (0 true findings, since all 16 were
-  already correct; 0 false positives from the new check, in this corpus).
-  A read-only sample against `agent-grounding/docs/okf` (not migrated to
-  this form, out of scope for this change, and carrying no anchors at all)
-  serves as a backward-compatibility check rather than a false-positive
-  measurement of the anchor check itself: it reports 0 anchor findings,
-  confirming an anchorless corpus is unaffected, as expected from the
-  backward-compatible design. Two mutation probes against the
-  `orchestrator-workflow` bundle: shifting one migrated citation's range
-  into its neighbouring release section raised the warning count from 13
-  to 14 (`anchor-heading-mismatch`), reverted to 13 clean; inserting an
-  8-line dummy entry at the top of that package's `CHANGELOG.md`
-  (simulating a normal release-note insertion) raised the warning count
-  from 13 to 29, flagging all 16 migrated citations as
-  `anchor-heading-mismatch` (the historical failure mode this change
-  targets), reverted to 13 clean.
+    Anchors are full-citation-only (a continuation or short-form citation
+    never carries its own path to hang one on) and strictly additive: the
+    `#anchor` suffix is optional, so an existing anchorless citation matches
+    and is checked exactly as before. Three rejected alternatives: embedding
+    the literal heading markup (`#"## [0.24.0]"`) was rejected as reading
+    worse in prose for no additional precision over the shorter heading-form
+    token; a detached anchor elsewhere in the sentence was rejected as
+    needing a second, unparseable-without-a-new-grammar citation site that
+    is easy to leave behind when a sentence is edited later; a named-capture
+    slug matching `sources-fresh`'s YAML shape was rejected because it would
+    require a second citation site (frontmatter plus prose) to stay in sync,
+    the exact class of drift this rule exists to catch.
+    **Known limitations:** the heading form's containment check is a plain
+    substring match against the heading's raw text, not a token-boundary
+    match (an anchor `0.1` matches a heading containing `[0.10.0]`); this is
+    a deliberate mechanical simplification, not a semantic guarantee. The
+    heading form also runs against a target's raw lines regardless of file
+    type, so a `# comment` line in a `.yml`/`.json` target is matched as a
+    heading; restricting the heading form to `.md` targets is left as a
+    known limitation rather than implemented in this change.
+    **Measured** (this change; see the PR for the full mutation-probe log):
+    the migrated `orchestrator-workflow` bundle (3 docs, 16 anchored
+    citations) reports the same 0 errors / 13 warnings / 22 notices with the
+    anchors present as without them (0 true findings, since all 16 were
+    already correct; 0 false positives from the new check, in this corpus).
+    A read-only sample against `agent-grounding/docs/okf` (not migrated to
+    this form, out of scope for this change, and carrying no anchors at all)
+    serves as a backward-compatibility check rather than a false-positive
+    measurement of the anchor check itself: it reports 0 anchor findings,
+    confirming an anchorless corpus is unaffected, as expected from the
+    backward-compatible design. Two mutation probes against the
+    `orchestrator-workflow` bundle: shifting one migrated citation's range
+    into its neighbouring release section raised the warning count from 13
+    to 14 (`anchor-heading-mismatch`), reverted to 13 clean; inserting an
+    8-line dummy entry at the top of that package's `CHANGELOG.md`
+    (simulating a normal release-note insertion) raised the warning count
+    from 13 to 29, flagging all 16 migrated citations as
+    `anchor-heading-mismatch` (the historical failure mode this change
+    targets), reverted to 13 clean.
 
 ### Fixed
 
@@ -1560,7 +1568,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to "no full `path:N` citation earlier in this paragraph to bind to".
 - Three successive rounds tried to separate a real short-form citation
   from ordinary prose that merely contains an N-M-shaped number pair by
-  deciding from the range's *values*: an inverted-pair/span-cap check,
+  deciding from the range's _values_: an inverted-pair/span-cap check,
   then a year/well-known-port plausibility gate, then a
   containment-or-adjacency check against the paragraph's last full
   citation (`isContainedOrAdjacent`, now removed -- there is no longer a
@@ -1618,25 +1626,22 @@ surfaces citation drift beyond the single pre-existing one already known
 (`install-fence-mechanics.md`'s `init.ts:538-569`, a short-form landing on
 a lone closing brace, restored to a warning by this round's gate change --
 see "Fixed" above): a compound colon-form list in the same doc, citing
-`test/init.test.ts`'s `describe("tier variants (\`--tiers\`)")` block,
+`test/init.test.ts`'s `describe("tier variants (\`--tiers\`)")`block,
 names 15 short-form sub-ranges. 13 of them produce a citations-resolve
-finding (12 `test-range-start-not-head` warnings, 1
-`test-range-end-not-closing` notice on `:1229-1265`); 11 of those 13 are
+finding (12`test-range-start-not-head`warnings, 1`test-range-end-not-closing`notice on`:1229-1265`); 11 of those 13 are
 exact-length blocks shifted by a constant offset from their real
-`describe`/`it` block (+33 lines for three of them, +116 for the other
+`describe`/`it`block (+33 lines for three of them, +116 for the other
 eight -- consistent with roughly two rounds of content having been
 inserted earlier in the same block without the rest of the list being
-re-numbered). The other 2 of the 13 do not fit that pattern: `:1229-1265`
-is at offset 0 (its start line is the real block head) but cites a
-37-line span against a real 70-line block that grew; `:1636-1725` cites a
+re-numbered). The other 2 of the 13 do not fit that pattern:`:1229-1265`is at offset 0 (its start line is the real block head) but cites a
+37-line span against a real 70-line block that grew;`:1636-1725`cites a
 90-line span against a real 91-line block. Of the 2 remaining
-citations that produce no finding at all: `:1170-1227` is genuinely
-correct (not drifted); `:1614-1626` is drifted by the same +116 pattern
+citations that produce no finding at all:`:1170-1227`is genuinely
+correct (not drifted);`:1614-1626`is drifted by the same +116 pattern
 as the 8 above but produces no finding -- a known, inherent blind spot of
 this mechanical, non-semantic checker: its cited start line coincidentally
-lands on a real (but different) `describe`/`it` head, and its cited end
-line coincidentally lands on a real (but unrelated, nested) closing
-`});`, so the check cannot distinguish it from a correct citation. Fixing
+lands on a real (but different)`describe`/`it`head, and its cited end
+line coincidentally lands on a real (but unrelated, nested) closing`});`, so the check cannot distinguish it from a correct citation. Fixing
 any of these citations is out of scope for this change (no content fixes
 to consumer-bundle citations).
 
@@ -1650,7 +1655,7 @@ The current dogfood bundle has four such citations, around
 ### Added
 
 - New rule `citations-resolve`: for docs with a repo root, flags a
-  `` `path:N`/`path:N-M` `` citation (and its `` `:N` ``/`` -`M` ``/`` (`N`) ``
+  `` `path:N`/`path:N-M` `` citation (and its `` `:N` ``/`` -`M` ``/``(`N`)``
   continuations) whose target file is missing, whose range is inverted or
   exceeds the file, or whose start line is blank or (for a non-markdown
   target) only a closing brace. Ported from agent-grounding's
@@ -1665,7 +1670,7 @@ The current dogfood bundle has four such citations, around
   part of the OKF spec, and not exercised by the ported tests) -- this rule
   only scans the docs already loaded for the bundle being checked.
   `citations-resolve` findings are warn-level: an existing `okf-kit check
-  --strict` run that was previously green can now fail once this version is
+--strict` run that was previously green can now fail once this version is
   picked up, purely from this rule's new warnings, with no other change to
   the bundle. Two path-resolution refinements differ from the
   agent-grounding original: (1) a bare filename with no `/` (e.g.
