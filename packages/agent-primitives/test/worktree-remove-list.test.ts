@@ -217,20 +217,24 @@ async function cli(
  * stub prints on stdout; `null` stands for an installed `gh` that fails.
  * Without this, `gh` is absent: the spawned CLI sees only git, node, npm
  * and sh. With `recordArgs`, every call also appends its arguments as one
- * line to the file `ghArgs` reads, so a test can pin what was asked.
+ * line to the file `ghArgs` reads, so a test can pin what was asked. With
+ * `stderr`, a failing stub (`json` null) writes that text to stderr.
  */
 function ghStub(
   f: Fixture,
   json: string | null,
-  opts: { recordArgs?: boolean } = {},
+  opts: { recordArgs?: boolean; stderr?: string } = {},
 ): string {
   const dir = path.join(f.base, "ghbin");
   fs.mkdirSync(dir, { recursive: true });
   const record =
     opts.recordArgs === true ? `echo "$@" >> '${ghArgsFile(f)}'\n` : "";
+  // The CLI's PATH has no `cat`: the shell's `printf` writes the text.
+  const complaint =
+    opts.stderr === undefined ? "" : `printf '%s' '${opts.stderr}' >&2\n`;
   const script =
     json === null
-      ? `#!/bin/sh\n${record}exit 1\n`
+      ? `#!/bin/sh\n${record}${complaint}exit 1\n`
       : `#!/bin/sh\n${record}echo '${json}'\n`;
   fs.writeFileSync(path.join(dir, "gh"), script, { mode: 0o755 });
   return `${dir}${path.delimiter}${FIXED_BIN_DIR}`;
@@ -885,6 +889,219 @@ describe("worktree remove --require-merged", () => {
     expect(r.json.merged).toMatchObject({ merged: "yes", via: "gh" });
     expect(r.json.merged.reason).toContain("#4");
     expect(listedWorktrees(f.repo)).not.toContain(wt);
+  });
+});
+
+describe("worktree remove: a squash-merged branch without --require-merged", () => {
+  // The squash merge deleted the remote branch and a fetch pruned it, so the
+  // commit is on no remote branch; what decides is the merged pull request
+  // gh reports, asked only when the unpushed check would refuse.
+  type Row = {
+    name: string;
+    pushed?: boolean;
+    dirty?: boolean;
+    after?: boolean;
+    /** The remote is removed, so no default base can be resolved. */
+    noRemote?: boolean;
+    force?: boolean;
+    gh:
+      "match" | "other" | "empty" | "fails" | "noisy" | "multiline" | "absent";
+    expect: "removed" | "refused";
+    reason?: string;
+    messageHas?: string;
+    messageLacks?: string;
+    ghCalls: number;
+    merged?: { merged: string; via: string; reason?: string } | null;
+  };
+  const rows: Row[] = [
+    {
+      name: "squash merged and clean is removed",
+      gh: "match",
+      expect: "removed",
+      ghCalls: 1,
+      merged: { merged: "yes", via: "gh" },
+    },
+    {
+      name: "squash merged but dirty is refused before any lookup",
+      dirty: true,
+      gh: "match",
+      expect: "refused",
+      reason: "worktree_dirty",
+      ghCalls: 0,
+    },
+    {
+      name: "a commit after the merged head is refused",
+      after: true,
+      gh: "match",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "not merged into",
+      ghCalls: 1,
+      merged: { merged: "no", via: "gh" },
+    },
+    {
+      name: "a merged pull request at another commit is refused",
+      gh: "other",
+      expect: "refused",
+      reason: "unpushed_commits",
+      ghCalls: 1,
+      merged: { merged: "no", via: "gh" },
+    },
+    {
+      name: "gh reporting no merged pull request is refused",
+      gh: "empty",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "not merged into",
+      ghCalls: 1,
+      merged: { merged: "no", via: "gh" },
+    },
+    {
+      name: "a failing gh is refused and says the check could not run",
+      gh: "fails",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "could not be checked",
+      ghCalls: 1,
+      merged: { merged: "unknown", via: "none" },
+    },
+    {
+      name: "no gh is refused and says the check could not run",
+      gh: "absent",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "could not be checked",
+      ghCalls: 0,
+      merged: { merged: "unknown", via: "none" },
+    },
+    {
+      name: "no remote, so no default base, is refused and says the check could not run",
+      noRemote: true,
+      gh: "match",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "could not be checked",
+      ghCalls: 0,
+      merged: { merged: "unknown", via: "none" },
+    },
+    {
+      name: "unpushed commits with --force are removed without asking gh",
+      force: true,
+      gh: "match",
+      expect: "removed",
+      ghCalls: 0,
+      merged: null,
+    },
+    {
+      name: "a multi-line, long gh failure is cut to its first line and 200 characters",
+      gh: "noisy",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: `gh failed: ${"E".repeat(200)}...`,
+      messageLacks: "second line",
+      ghCalls: 1,
+      merged: {
+        merged: "unknown",
+        via: "none",
+        reason: `not an ancestor of the base, and gh failed: ${"E".repeat(200)}...`,
+      },
+    },
+    {
+      name: "a short multi-line gh failure keeps only its first line",
+      gh: "multiline",
+      expect: "refused",
+      reason: "unpushed_commits",
+      messageHas: "gh failed: boom",
+      messageLacks: "second line",
+      ghCalls: 1,
+      merged: {
+        merged: "unknown",
+        via: "none",
+        reason: "not an ancestor of the base, and gh failed: boom",
+      },
+    },
+    {
+      name: "a pushed branch is removed without asking gh",
+      pushed: true,
+      gh: "match",
+      expect: "removed",
+      ghCalls: 0,
+      merged: null,
+    },
+  ];
+
+  it.each(rows)("$name", async (row) => {
+    const f = makeFixture();
+    const wt = addWorktree(f, "sq", path.join(f.base, "wt-sq"));
+    commitHere(wt, "sq.txt", "squashed work");
+    git(wt, ["push", "-q", "origin", "sq"]);
+    const mergedSha = git(wt, ["rev-parse", "HEAD"]).trim();
+    if (row.pushed !== true) {
+      git(f.repo, ["push", "-q", "origin", "--delete", "sq"]);
+      git(f.repo, ["fetch", "-q", "--prune", "origin"]);
+    }
+    if (row.after === true) commitHere(wt, "later.txt", "work after the merge");
+    if (row.dirty === true) write(wt, "a.txt", "changed\n");
+    const answer = {
+      match: `[{"number":7,"headRefOid":"${mergedSha}","baseRefName":"main"}]`,
+      other: `[{"number":7,"headRefOid":"1111111111111111111111111111111111111111","baseRefName":"main"}]`,
+      empty: "[]",
+      fails: null,
+      noisy: null,
+      multiline: null,
+      absent: undefined,
+    }[row.gh];
+    if (row.noRemote === true) git(f.repo, ["remote", "remove", "origin"]);
+    const env: NodeJS.ProcessEnv =
+      answer === undefined
+        ? {}
+        : {
+            PATH: ghStub(f, answer, {
+              recordArgs: true,
+              ...(row.gh === "noisy"
+                ? { stderr: `\n  \n${"E".repeat(500)}\nsecond line leaks\n` }
+                : row.gh === "multiline"
+                  ? { stderr: "\nboom\nsecond line leaks\n" }
+                  : {}),
+            }),
+          };
+
+    const r = await cli(
+      f.work,
+      ["remove", wt, ...(row.force === true ? ["--force"] : [])],
+      env,
+    );
+
+    expect(ghArgs(f)).toHaveLength(row.ghCalls);
+    if (row.expect === "removed") {
+      expect(r.code, r.stdout + r.stderr).toBe(0);
+      expect(fs.existsSync(wt)).toBe(false);
+      expect(listedWorktrees(f.repo)).not.toContain(wt);
+      if (row.merged === null) {
+        expect(r.json.merged).toBeNull();
+      } else {
+        expect(r.json.merged).toMatchObject(row.merged ?? {});
+        expect(
+          (r.json.warnings as string[]).some((w) =>
+            w.includes("not counted as unpushed"),
+          ),
+        ).toBe(true);
+      }
+    } else {
+      expect(r.code, r.stdout + r.stderr).toBe(2);
+      expect(r.json.reason).toBe(row.reason);
+      if (row.messageHas !== undefined) {
+        expect(r.json.message).toContain(row.messageHas);
+      }
+      if (row.messageLacks !== undefined) {
+        expect(r.json.message).not.toContain(row.messageLacks);
+      }
+      if (row.merged !== undefined && row.merged !== null) {
+        expect(r.json.details.merged).toMatchObject(row.merged);
+      }
+      expect(fs.existsSync(wt)).toBe(true);
+      expect(listedWorktrees(f.repo)).toContain(wt);
+    }
   });
 });
 

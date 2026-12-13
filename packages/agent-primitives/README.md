@@ -32,7 +32,8 @@ The commands, grouped by the job they do:
   checkout and compare it later.
 - **Work in linked worktrees.** `worktree` creates, lists, removes and sweeps
   them without removing or switching the main checkout; `remove --sync-main`
-  can fast-forward it.
+  can fast-forward it. A squash-merged branch whose remote branch is gone
+  is removed without `--force` when `gh` reports its merged pull request.
 - **Set up.** `doctor` reports which required and optional tools are on `PATH`
   and a few environment signals. `init` installs the package's own skill
   document into a harness's skill directory.

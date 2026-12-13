@@ -441,7 +441,9 @@ is not trusted and `probe` warns.
 
 To clean up after a merge, run `worktree remove <path>` instead of `rm -rf`
 or `git worktree remove`. It refuses a dirty or untracked worktree and
-commits that are on no remote branch (unless `--force`), unlinks the
+commits that are on no remote branch (unless `--force`; commits of a
+squash-merged branch whose remote branch is gone are excused when `gh` reports
+its merged pull request at exactly the worktree's commit, asked only then), unlinks the
 dependency links without following them, keeps the branch unless
 `--delete-branch`, and with `--require-merged` refuses a branch that is not
 merged into the default branch (ancestry, or a merged pull request that
