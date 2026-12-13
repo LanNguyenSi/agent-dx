@@ -1,13 +1,14 @@
 import { SUPPORTED_OKF_VERSION_TEXTS, readOkfVersion } from "../bundle.js";
 import { isRecord } from "../util.js";
 import type { Finding, Rule } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "reserved-files-bare";
 
 export const reservedFilesBareRule: Rule = {
   id: RULE_ID,
   description:
-    "Reserved files (index.md, log.md, at any depth) must not carry a frontmatter block. Under OKF v0.2 the bundle-root index.md alone may carry a frontmatter block, and then exactly one key: `okf_version`. A bundle-root index.md whose only key is an `okf_version` this tool does not recognize is reported with the value it declares and the supported versions.",
+    "Reserved files (index.md, log.md, at any depth) must not carry a frontmatter block. Under OKF v0.2 and later the bundle-root index.md alone may carry a frontmatter block, and then exactly one key: `okf_version`. A bundle-root index.md whose only key is an `okf_version` this tool does not recognize is reported with the value it declares and the supported versions.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {
@@ -29,7 +30,7 @@ export const reservedFilesBareRule: Rule = {
           doc.relPath === "index.md" &&
           keys.length === 1 &&
           keys[0] === "okf_version";
-        if (ctx.specVersion === "v0.2" && doc.relPath === "index.md") {
+        if (isV02OrLater(ctx.specVersion) && doc.relPath === "index.md") {
           if (isVersionBlock) continue;
           findings.push({
             ruleId: RULE_ID,

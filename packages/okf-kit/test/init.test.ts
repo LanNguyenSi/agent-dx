@@ -232,41 +232,60 @@ describe("runInit", () => {
     expect(contents).toMatchSnapshot();
   });
 
-  it("--spec v0.2 declares okf_version in the root index.md and uses generated instead of timestamp", () => {
-    const fixed = new Date("2030-05-17T08:15:30.000Z");
-    const targetDir = path.join(workDir, "v02");
-    runInit(targetDir, { now: () => fixed, spec: "v0.2" });
+  it.each([
+    { spec: "v0.2" as const, okfVersion: "0.2" },
+    { spec: "v0.3" as const, okfVersion: "0.3" },
+  ])(
+    "--spec $spec declares okf_version in the root index.md and uses generated instead of timestamp",
+    ({ spec, okfVersion }) => {
+      const fixed = new Date("2030-05-17T08:15:30.000Z");
+      const targetDir = path.join(workDir, spec);
+      runInit(targetDir, { now: () => fixed, spec });
 
-    const ctx = loadBundle(targetDir);
-    expect(ctx.specVersion).toBe("v0.2");
+      const ctx = loadBundle(targetDir);
+      expect(ctx.specVersion).toBe(spec);
 
-    const index = ctx.docs.find((d) => d.relPath === "index.md");
-    expect(index?.frontmatter.present).toBe(true);
-    expect(index?.frontmatter.parsed).toEqual({ okf_version: "0.2" });
+      // The per-doc guidance comment names the spec version it scaffolds for.
+      for (const filename of Object.keys(TYPE_BY_TEMPLATE)) {
+        expect(
+          fs.readFileSync(path.join(targetDir, filename), "utf8"),
+          filename,
+        ).toContain(`\`generated\` (OKF ${spec}) replaces`);
+      }
 
-    const log = ctx.docs.find((d) => d.relPath === "log.md");
-    expect(log?.frontmatter.present).toBe(false);
+      const index = ctx.docs.find((d) => d.relPath === "index.md");
+      expect(index?.frontmatter.present).toBe(true);
+      expect(index?.frontmatter.parsed).toEqual({ okf_version: okfVersion });
 
-    for (const filename of Object.keys(TYPE_BY_TEMPLATE)) {
-      const doc = ctx.docs.find((d) => d.relPath === filename);
-      const parsed = doc?.frontmatter.parsed as Record<string, unknown>;
-      expect("timestamp" in parsed, filename).toBe(false);
-      const generated = parsed.generated as Record<string, unknown>;
-      expect(generated.at, filename).toBe(fixed.toISOString());
-      // A placeholder that already matches the human:<id> shape, so the
-      // scaffold itself checks clean under generated-shape.
-      expect(generated.by, filename).toBe("human:<id>");
-    }
+      const log = ctx.docs.find((d) => d.relPath === "log.md");
+      expect(log?.frontmatter.present).toBe(false);
 
-    // The v0.2 scaffold must differ from the v0.1 bytes only where the
-    // version block and the stamp block live; every other line matches.
-    const v01Dir = path.join(workDir, "v02-vs-v01");
-    runInit(v01Dir, { now: () => fixed });
-    const indexV01 = fs.readFileSync(path.join(v01Dir, "index.md"), "utf8");
-    const indexV02 = fs.readFileSync(path.join(targetDir, "index.md"), "utf8");
-    expect(indexV02).toBe('---\nokf_version: "0.2"\n---\n\n' + indexV01);
-    expect(fs.readFileSync(path.join(targetDir, "log.md"), "utf8")).toBe(
-      fs.readFileSync(path.join(v01Dir, "log.md"), "utf8"),
-    );
-  });
+      for (const filename of Object.keys(TYPE_BY_TEMPLATE)) {
+        const doc = ctx.docs.find((d) => d.relPath === filename);
+        const parsed = doc?.frontmatter.parsed as Record<string, unknown>;
+        expect("timestamp" in parsed, filename).toBe(false);
+        const generated = parsed.generated as Record<string, unknown>;
+        expect(generated.at, filename).toBe(fixed.toISOString());
+        // A placeholder that already matches the human:<id> shape, so the
+        // scaffold itself checks clean under generated-shape.
+        expect(generated.by, filename).toBe("human:<id>");
+      }
+
+      // The scaffold must differ from the v0.1 bytes only where the version
+      // block and the stamp block live; every other line matches.
+      const v01Dir = path.join(workDir, `${spec}-vs-v01`);
+      runInit(v01Dir, { now: () => fixed });
+      const indexV01 = fs.readFileSync(path.join(v01Dir, "index.md"), "utf8");
+      const indexV02 = fs.readFileSync(
+        path.join(targetDir, "index.md"),
+        "utf8",
+      );
+      expect(indexV02).toBe(
+        `---\nokf_version: "${okfVersion}"\n---\n\n` + indexV01,
+      );
+      expect(fs.readFileSync(path.join(targetDir, "log.md"), "utf8")).toBe(
+        fs.readFileSync(path.join(v01Dir, "log.md"), "utf8"),
+      );
+    },
+  );
 });

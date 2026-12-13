@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCheck } from "../src/cli.js";
@@ -22,12 +24,47 @@ const V02_FIXTURES: Array<{ name: string; bundle: string }> = [
   { name: "v02-mappings-footnotes", bundle: "v02-mappings-footnotes/docs" },
 ];
 
-function checkFixture(name: string, bundle: string): Finding[] {
-  const repoRoot = path.join(FIXTURES_DIR, name);
-  return runCheck(path.join(FIXTURES_DIR, bundle), {
+function checkFixture(
+  name: string,
+  bundle: string,
+  root: string = FIXTURES_DIR,
+): Finding[] {
+  const repoRoot = path.join(root, name);
+  return runCheck(path.join(root, bundle), {
     repoRoot,
     runGit: () => null,
   }).findings;
+}
+
+function toRecords(findings: Finding[]): Array<Record<string, unknown>> {
+  return findings.map((finding) => ({
+    ruleId: finding.ruleId,
+    severity: finding.severity,
+    file: finding.file,
+    message: finding.message,
+    ...(finding.detail === undefined
+      ? {}
+      : { detail: finding.detail as string }),
+  }));
+}
+
+/** Copies a fixture tree, rewriting every `okf_version: "0.2"` declaration to `"0.3"`. */
+function copyAsV03(from: string, to: string): void {
+  fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dst = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      copyAsV03(src, dst);
+    } else {
+      fs.writeFileSync(
+        dst,
+        fs
+          .readFileSync(src, "utf8")
+          .replaceAll('okf_version: "0.2"', 'okf_version: "0.3"'),
+      );
+    }
+  }
 }
 
 describe("v0.2 fixture baseline", () => {
@@ -37,16 +74,24 @@ describe("v0.2 fixture baseline", () => {
       Array<Record<string, unknown>>
     > = {};
     for (const { name, bundle } of V02_FIXTURES) {
-      findingsByFixture[name] = checkFixture(name, bundle).map((finding) => ({
-        ruleId: finding.ruleId,
-        severity: finding.severity,
-        file: finding.file,
-        message: finding.message,
-        ...(finding.detail === undefined
-          ? {}
-          : { detail: finding.detail as string }),
-      }));
+      findingsByFixture[name] = toRecords(checkFixture(name, bundle));
     }
     expect(findingsByFixture).toMatchSnapshot();
+  });
+
+  it("the same fixtures declared as v0.3 produce the identical finding list (v0.3 inherits every v0.2 rule)", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-v03-parity-"));
+    try {
+      for (const { name, bundle } of V02_FIXTURES) {
+        copyAsV03(path.join(FIXTURES_DIR, name), path.join(tmp, name));
+        const asV03 = checkFixture(name, bundle, tmp);
+        expect(toRecords(asV03), name).toEqual(
+          toRecords(checkFixture(name, bundle)),
+        );
+        expect(asV03.length, name).toBeGreaterThan(0);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

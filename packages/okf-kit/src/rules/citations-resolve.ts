@@ -15,6 +15,7 @@ import type {
   Rule,
   SpecVersion,
 } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "citations-resolve";
 
@@ -3737,7 +3738,7 @@ function scanDoc(
     }
   }
 
-  if (specVersion === "v0.2") {
+  if (specVersion !== undefined && isV02OrLater(specVersion)) {
     scanFootnoteLineCitations(root, doc, findings);
   }
 
@@ -3762,7 +3763,7 @@ function scanDoc(
  * continuations or short forms. Skipped silently, because `sources-shape`
  * already reports them: an entry whose resource escapes the repo root or
  * does not exist, and a resource that is not a file (a directory). A URL
- * resource has no lines to check and is skipped. Runs for spec v0.2 only,
+ * resource has no lines to check and is skipped. Runs for spec v0.2 and later,
  * matching `footnotes-resolve`.
  */
 const FOOTNOTE_LINE_RE = /`L?(\d+)(?:-L?(\d+))?`/g;
@@ -3834,7 +3835,7 @@ export function collectResolvedCitations(
 export const citationsResolveRule: Rule = {
   id: RULE_ID,
   description:
-    "`path:N`/`path:N-M` citations (recognised target extensions: .ts, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go, .tsx, .php and the Drupal module-file extensions .module, .install, .inc, .theme, .profile; and their `:N`, -`M`/–`M`, (`N`) continuations), and backtick-delimited `` `path:#heading` `` heading-section citations (`.md` targets only), must resolve to a real target file and land on real, non-blank content. A backtick-delimited `` `path.ext:N` ``/`` `path.ext:N-M` `` whose extension is not recognised (`` `.twig` `` included: it is deliberately out of scope) (directory-qualified path in any form; a directory-less one in the range or anchored form, except a `host.tld:port-range` look-alike) is reported as an `extension-unrecognised` `notice` saying the citation is not checked; a malformed `#anchor` on such a citation is reported the same way; bare prose, URLs, the bare directory-less single number and `host:port` shapes are never collected. Under spec v0.2 the backticked line numbers or ranges (`N`, `N-M`, `L42-57`) in a footnote definition are also checked against the file named by that footnote's `sources` entry. Mechanical only: does not verify the cited line is semantically correct.",
+    "`path:N`/`path:N-M` citations (recognised target extensions: .ts, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go, .tsx, .php and the Drupal module-file extensions .module, .install, .inc, .theme, .profile; and their `:N`, -`M`/–`M`, (`N`) continuations), and backtick-delimited `` `path:#heading` `` heading-section citations (`.md` targets only), must resolve to a real target file and land on real, non-blank content. A backtick-delimited `` `path.ext:N` ``/`` `path.ext:N-M` `` whose extension is not recognised (`` `.twig` `` included: it is deliberately out of scope) (directory-qualified path in any form; a directory-less one in the range or anchored form, except a `host.tld:port-range` look-alike) is reported as an `extension-unrecognised` `notice` saying the citation is not checked; a malformed `#anchor` on such a citation is reported the same way; bare prose, URLs, the bare directory-less single number and `host:port` shapes are never collected. Under spec v0.2 and later the backticked line numbers or ranges (`N`, `N-M`, `L42-57`) in a footnote definition are also checked against the file named by that footnote's `sources` entry. Mechanical only: does not verify the cited line is semantically correct.",
   run(ctx) {
     if (!ctx.repoRoot) {
       // Never silently skip: mirrors sources-fresh's posture so a "clean"

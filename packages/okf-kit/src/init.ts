@@ -23,12 +23,12 @@ import {
 export interface InitOptions {
   force?: boolean;
   /**
-   * The OKF spec version to scaffold for (CLI: `init --spec v0.1|v0.2`).
+   * The OKF spec version to scaffold for (CLI: `init --spec v0.1|v0.2|v0.3`).
    * Undefined means `v0.1`, and a `v0.1` run writes byte-identical output
-   * to every okf-kit release before the `--spec` flag existed. `v0.2`
-   * additionally declares `okf_version: "0.2"` in the bundle-root index.md
-   * and writes a `generated: {by, at}` block instead of `timestamp` in
-   * every template doc.
+   * to every okf-kit release before the `--spec` flag existed. `v0.2` and
+   * `v0.3` additionally declare `okf_version` (`"0.2"` / `"0.3"`) in the
+   * bundle-root index.md and write a `generated: {by, at}` block instead of
+   * `timestamp` in every template doc.
    */
   spec?: SpecVersion;
   /** Test-only override for "now"; production code uses the real clock. */

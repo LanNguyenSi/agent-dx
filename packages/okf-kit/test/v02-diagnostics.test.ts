@@ -41,7 +41,7 @@ function checkBundle(): Finding[] {
 
 describe("unrecognized okf_version on the bundle root", () => {
   it("names the value and the supported versions instead of the generic reserved-file error", () => {
-    writeRaw("index.md", '---\nokf_version: "0.3"\n---\n\n# Index\n');
+    writeRaw("index.md", '---\nokf_version: "0.4"\n---\n\n# Index\n');
     expect(loadBundle(dir).specVersion).toBe("v0.1");
 
     const findings = checkBundle();
@@ -51,8 +51,8 @@ describe("unrecognized okf_version on the bundle root", () => {
       severity: "error",
       file: "index.md",
     });
-    expect(findings[0].message).toContain("okf_version: 0.3");
-    expect(findings[0].message).toContain("0.1, 0.2");
+    expect(findings[0].message).toContain("okf_version: 0.4");
+    expect(findings[0].message).toContain("0.1, 0.2, 0.3");
     expect(findings[0].message).not.toContain("must not carry a frontmatter");
   });
 
@@ -92,9 +92,9 @@ describe("malformed generated stamp under v0.2", () => {
   function runDoc(frontmatterTail: string, spec: SpecVersion = "v0.2") {
     writeRaw(
       "index.md",
-      spec === "v0.2"
-        ? '---\nokf_version: "0.2"\n---\n\n# Index\n'
-        : "# Index\n",
+      spec === "v0.1"
+        ? "# Index\n"
+        : `---\nokf_version: "${spec.slice(1)}"\n---\n\n# Index\n`,
     );
     writeRaw("doc.md", `---\ntype: concept\n${frontmatterTail}---\n\n# Doc\n`);
     const ctx = loadBundle(dir);
@@ -162,6 +162,25 @@ describe("malformed generated stamp under v0.2", () => {
     });
     expect(findings[0].message).toContain("generated has no `at`");
   });
+
+  it.each([
+    { tail: "generated: 2026-01-01T00:00:00Z\n", message: "must be a mapping" },
+    { tail: "generated:\n  at: 2026-01-05T00:00:00Z\n", message: "no `by`" },
+    { tail: "generated:\n  by: okf-kit/0.19.0\n", message: "no `at`" },
+    {
+      tail: "generated:\n  by: okf-kit/0.19.0\n  at: null\n",
+      message: "names no instant",
+    },
+  ])(
+    "v0.3 reports the same malformed generated shape as v0.2 ($message)",
+    ({ tail, message }) => {
+      const underV02 = runDoc(tail, "v0.2");
+      const underV03 = runDoc(tail, "v0.3");
+      expect(underV03).toHaveLength(1);
+      expect(underV03[0].message).toContain(message);
+      expect(underV03).toEqual(underV02);
+    },
+  );
 
   it("stays silent on a complete mapping, and on every malformed shape under v0.1", () => {
     expect(

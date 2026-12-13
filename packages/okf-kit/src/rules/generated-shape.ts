@@ -7,6 +7,7 @@ import {
   parseTimestampInstantMs,
 } from "../util.js";
 import type { Finding, Rule } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "generated-shape";
 
@@ -59,7 +60,7 @@ function describeGeneratedValue(value: unknown): string {
 export const generatedShapeRule: Rule = {
   id: RULE_ID,
   description:
-    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 bundle may carry the key at all); under spec v0.2 the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
+    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 bundle may carry the key at all); under spec v0.2 and later the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {
@@ -80,7 +81,7 @@ export const generatedShapeRule: Rule = {
         // `timestamp`. Under v0.1 the key is not the spec's own, so its shape
         // stays exactly as unremarked as it was before this check existed.
         const keyIsPresent = isRecord(parsed) && "generated" in parsed;
-        if (ctx.specVersion === "v0.2" && keyIsPresent) {
+        if (isV02OrLater(ctx.specVersion) && keyIsPresent) {
           findings.push({
             ruleId: RULE_ID,
             severity: "warning",
@@ -95,7 +96,7 @@ export const generatedShapeRule: Rule = {
       // half a stamp, and `getGeneratedAtValue` treats an absent `at` as "no
       // v0.2 stamp here", which is the spec's fallback posture for a READER
       // and a silent hole for an AUTHOR who meant to declare one.
-      if (ctx.specVersion === "v0.2" && !("by" in generated)) {
+      if (isV02OrLater(ctx.specVersion) && !("by" in generated)) {
         findings.push({
           ruleId: RULE_ID,
           severity: "warning",
@@ -104,7 +105,7 @@ export const generatedShapeRule: Rule = {
             "generated has no `by`; OKF v0.2 requires it to name the producer (`<producer>/<version>`, `human:<id>` or `process:<id>`)",
         });
       }
-      if (ctx.specVersion === "v0.2" && !("at" in generated)) {
+      if (isV02OrLater(ctx.specVersion) && !("at" in generated)) {
         findings.push({
           ruleId: RULE_ID,
           severity: "warning",
@@ -117,7 +118,7 @@ export const generatedShapeRule: Rule = {
       // value, or a string that is not a date at all are the same half-stamp a
       // missing key is, so the same warning follows the absent one's style.
       if (
-        ctx.specVersion === "v0.2" &&
+        isV02OrLater(ctx.specVersion) &&
         "at" in generated &&
         !atNamesInstant(generated.at)
       ) {
@@ -153,7 +154,7 @@ export const generatedShapeRule: Rule = {
       // at all is already reported as a missing stamp by the branch above, and
       // asking whether a non-date has an offset would only bury that finding
       // under a second, less useful one.
-      if (ctx.specVersion === "v0.2") {
+      if (isV02OrLater(ctx.specVersion)) {
         const at = getGeneratedAtValue(parsed);
         if (
           typeof at === "string" &&

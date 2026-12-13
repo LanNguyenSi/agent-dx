@@ -22,19 +22,26 @@ function checkFixture(name: string, spec?: string): Finding[] {
 }
 
 describe("spec version detection (bundle-root index.md okf_version)", () => {
-  it("detects v0.2 from the quoted-string form", () => {
+  it("detects v0.2 and v0.3 from the quoted-string form", () => {
     expect(loadFixture("spec-v02").specVersion).toBe("v0.2");
+    expect(loadFixture("spec-v03").specVersion).toBe("v0.3");
   });
 
-  it("accepts the YAML number form (okf_version: 0.2)", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-spec-num-"));
-    try {
-      writeDoc(dir, "index.md", { okf_version: 0.2 });
-      expect(loadBundle(dir).specVersion).toBe("v0.2");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it.each([
+    { okfVersion: 0.2, expected: "v0.2" },
+    { okfVersion: 0.3, expected: "v0.3" },
+  ])(
+    "accepts the YAML number form (okf_version: $okfVersion)",
+    ({ okfVersion, expected }) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-spec-num-"));
+      try {
+        writeDoc(dir, "index.md", { okf_version: okfVersion });
+        expect(loadBundle(dir).specVersion).toBe(expected);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("no key, no frontmatter, 0.1 and an unrecognized value all resolve to v0.1", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-spec-def-"));
@@ -45,7 +52,7 @@ describe("spec version detection (bundle-root index.md okf_version)", () => {
       expect(loadBundle(dir).specVersion).toBe("v0.1");
 
       fs.rmSync(path.join(dir, "index.md"));
-      writeDoc(dir, "index.md", { okf_version: "0.3" });
+      writeDoc(dir, "index.md", { okf_version: "0.4" });
       expect(loadBundle(dir).specVersion).toBe("v0.1");
 
       fs.rmSync(path.join(dir, "index.md"));
@@ -88,43 +95,47 @@ describe("check --spec override", () => {
     expect(overridden[0].message).toContain("must not carry a frontmatter");
   });
 
-  it("--spec v0.2 on a detected-v0.1 bundle activates the v0.2 generated rules", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-spec-ovr-"));
-    try {
-      fs.writeFileSync(path.join(dir, "index.md"), "# Root index\n");
-      writeDoc(dir, "doc.md", {
-        type: "concept",
-        generated: { by: "okf-kit/0.19.0", at: "2026-01-05T00:00:00" },
-      });
+  it.each(["v0.2", "v0.3"])(
+    "--spec %s on a detected-v0.1 bundle activates the v0.2 generated rules",
+    (spec) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-spec-ovr-"));
+      try {
+        fs.writeFileSync(path.join(dir, "index.md"), "# Root index\n");
+        writeDoc(dir, "doc.md", {
+          type: "concept",
+          generated: { by: "okf-kit/0.19.0", at: "2026-01-05T00:00:00" },
+        });
 
-      // Detected as v0.1: the offset requirement does not exist yet, and
-      // the root index has no block to complain about.
-      expect(
-        runCheck(dir, { repoRoot: dir, runGit: () => null }).findings,
-      ).toEqual([]);
+        // Detected as v0.1: the offset requirement does not exist yet, and
+        // the root index has no block to complain about.
+        expect(
+          runCheck(dir, { repoRoot: dir, runGit: () => null }).findings,
+        ).toEqual([]);
 
-      const v02 = runCheck(dir, {
-        repoRoot: dir,
-        runGit: () => null,
-        spec: "v0.2",
-      }).findings;
-      expect(v02).toHaveLength(1);
-      expect(v02[0]).toMatchObject({
-        ruleId: "generated-shape",
-        severity: "error",
-        file: "doc.md",
-      });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        const v02 = runCheck(dir, {
+          repoRoot: dir,
+          runGit: () => null,
+          spec,
+        }).findings;
+        expect(v02).toHaveLength(1);
+        expect(v02[0]).toMatchObject({
+          ruleId: "generated-shape",
+          severity: "error",
+          file: "doc.md",
+        });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("an invalid --spec value is a UsageError from runCheck", () => {
     const dir = path.join(FIXTURES_DIR, "valid-bundle");
-    expect(() => runCheck(dir, { spec: "v0.3" })).toThrow(UsageError);
+    expect(() => runCheck(dir, { spec: "v0.4" })).toThrow(UsageError);
     expect(() => runCheck(dir, { spec: "0.2" })).toThrow(UsageError); // bare numbers are not a flag spelling
     expect(parseSpecVersion(" v0.2 ")).toBe("v0.2");
     expect(parseSpecVersion("v0.1")).toBe("v0.1");
+    expect(parseSpecVersion(" v0.3 ")).toBe("v0.3");
   });
 });
 
@@ -149,6 +160,25 @@ describe("check --spec through the CLI", () => {
 
     const detected = runCli(["check", bundle, ...filtered]);
     expect(detected.status).toBe(0);
+
+    // v0.3: `--spec v0.3` is accepted and keeps the version block legal on a
+    // bundle detected as v0.2; a detected-v0.3 bundle is silent by itself and
+    // `--spec v0.1` brings the block back as a finding.
+    const asV03 = runCli(["check", bundle, ...filtered, "--spec", "v0.3"]);
+    expect(asV03.status).toBe(0);
+
+    const v03Bundle = "test/fixtures/spec-v03";
+    const v03Filtered = ["--repo-root", v03Bundle, ...filtered.slice(2)];
+    expect(runCli(["check", v03Bundle, ...v03Filtered]).status).toBe(0);
+    const v03AsV01 = runCli([
+      "check",
+      v03Bundle,
+      ...v03Filtered,
+      "--spec",
+      "v0.1",
+    ]);
+    expect(v03AsV01.status).toBe(1);
+    expect(v03AsV01.stdout).toContain("index.md");
   });
 
   it("an invalid --spec value is a usage error (exit 2)", () => {
@@ -156,9 +186,9 @@ describe("check --spec through the CLI", () => {
       "check",
       "test/fixtures/valid-bundle",
       "--spec",
-      "v0.3",
+      "v0.4",
     ]);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("--spec must be one of v0.1, v0.2");
+    expect(result.stderr).toContain("--spec must be one of v0.1, v0.2, v0.3");
   });
 });

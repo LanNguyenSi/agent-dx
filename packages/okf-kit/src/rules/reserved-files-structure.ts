@@ -1,4 +1,5 @@
-import type { Finding, Rule, Severity } from "../types.js";
+import type { Finding, Rule, Severity, SpecVersion } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "reserved-files-structure";
 
@@ -156,7 +157,7 @@ function bodyLineOffset(raw: string, body: string): number {
 export const reservedFilesStructureRule: Rule = {
   id: RULE_ID,
   description:
-    "Body structure of the reserved files. `log.md`: every level-2 heading must be exactly `## YYYY-MM-DD` (a real calendar date, nothing after it), and the date headings must be strictly newest first; an error under OKF v0.2, a warning under v0.1. `index.md`: should be headings plus `- [Title](url) - description` link entries, so a free-prose paragraph is a warning (both versions). A conformant optional `# ...` title, list items that are links without a description, nested list items that are links, fenced code blocks and HTML comments are all accepted.",
+    "Body structure of the reserved files. `log.md`: every level-2 heading must be exactly `## YYYY-MM-DD` (a real calendar date, nothing after it), and the date headings must be strictly newest first; an error under OKF v0.2 and later, a warning under v0.1. `index.md`: should be headings plus `- [Title](url) - description` link entries, so a free-prose paragraph is a warning (both versions). A conformant optional `# ...` title, list items that are links without a description, nested list items that are links, fenced code blocks and HTML comments are all accepted.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {
@@ -196,10 +197,10 @@ function checkLog(
   file: string,
   raw: string,
   body: string,
-  specVersion: string,
+  specVersion: SpecVersion,
 ): Finding[] {
   const findings: Finding[] = [];
-  const severity: Severity = specVersion === "v0.2" ? "error" : "warning";
+  const severity: Severity = isV02OrLater(specVersion) ? "error" : "warning";
   const offset = bodyLineOffset(raw, body);
   const lines = maskHtmlComments(body).split(/\r?\n/);
   // One fence scan for the whole body (see `scanFences`): delimiter lines and

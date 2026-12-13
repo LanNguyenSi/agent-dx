@@ -19,6 +19,7 @@ import type {
   Rule,
   RunGit,
 } from "../types.js";
+import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "sources-fresh";
 const FUTURE_RULE_ID = "sources-fresh-future";
@@ -377,7 +378,7 @@ export const sourcesFreshFutureRule: Rule = {
         // v0.2 doc without `generated.at` also gets) keeps the notice,
         // byte-identical to before this exception existed.
         if (!(
-          ctx.specVersion === "v0.2" &&
+          isV02OrLater(ctx.specVersion) &&
           getGeneratedAtValue(doc.frontmatter.parsed) !== undefined
         )) {
           findings.push({

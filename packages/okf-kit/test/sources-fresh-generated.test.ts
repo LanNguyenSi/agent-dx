@@ -21,8 +21,8 @@ import {
 // helper that only learned `generated.at` on the current-file path would
 // misjudge exactly the cases pinned below).
 
-function writeV02Index(repo: TmpGitRepo): void {
-  writeDoc(repo.dir, "bundle/index.md", { okf_version: "0.2" });
+function writeV02Index(repo: TmpGitRepo, okfVersion = "0.2"): void {
+  writeDoc(repo.dir, "bundle/index.md", { okf_version: okfVersion });
 }
 
 function bundleDirOf(repo: TmpGitRepo): string {
@@ -135,32 +135,35 @@ describe("v0.2 generated.at freshness", () => {
     expect(findings[0].message).toContain("FUTURE-DATED");
   });
 
-  it("a generated.at without an offset under v0.2 is exactly one finding (the error, not the skip notice too)", () => {
-    // The doc's source was committed at the very instant the designator-less
-    // stamp resolves to (UTC-forced), so neither freshness rule adds
-    // anything and the full runCheck must report the single generated-shape
-    // error: the future rule's designator-less skip notice is suppressed
-    // precisely because the error already names the same value.
-    repo.commitFile(
-      "source.ts",
-      "export const a = 1;\n",
-      "2026-01-05T00:00:00Z",
-    );
-    writeV02Index(repo);
-    writeDoc(repo.dir, "bundle/doc.md", {
-      type: "concept",
-      sources: ["source.ts"],
-      generated: { by: "okf-kit/0.19.0", at: "2026-01-05T00:00:00" },
-    });
+  it.each(["0.2", "0.3"])(
+    "a generated.at without an offset under okf_version %s is exactly one finding (the error, not the skip notice too)",
+    (okfVersion) => {
+      // The doc's source was committed at the very instant the designator-less
+      // stamp resolves to (UTC-forced), so neither freshness rule adds
+      // anything and the full runCheck must report the single generated-shape
+      // error: the future rule's designator-less skip notice is suppressed
+      // precisely because the error already names the same value.
+      repo.commitFile(
+        "source.ts",
+        "export const a = 1;\n",
+        "2026-01-05T00:00:00Z",
+      );
+      writeV02Index(repo, okfVersion);
+      writeDoc(repo.dir, "bundle/doc.md", {
+        type: "concept",
+        sources: ["source.ts"],
+        generated: { by: "okf-kit/0.19.0", at: "2026-01-05T00:00:00" },
+      });
 
-    const result = runCheck(bundleDirOf(repo), { repoRoot: repo.dir });
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0]).toMatchObject({
-      ruleId: "generated-shape",
-      severity: "error",
-      file: "doc.md",
-    });
-  });
+      const result = runCheck(bundleDirOf(repo), { repoRoot: repo.dir });
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0]).toMatchObject({
+        ruleId: "generated-shape",
+        severity: "error",
+        file: "doc.md",
+      });
+    },
+  );
 
   it("differing timestamp and generated.at give exactly one finding, and generated.at is the stamp the rules read", () => {
     // The source predates generated.at (Jan 5) but NOT timestamp (Jan 10 is

@@ -16,7 +16,7 @@ const RESERVED_BASENAMES = new Set(["index.md", "log.md"]);
  * The OKF spec versions this tool knows, in the exact spelling a bundle-root
  * `index.md` must use for them (also what a finding names as supported).
  */
-export const SUPPORTED_OKF_VERSION_TEXTS = ["0.1", "0.2"] as const;
+export const SUPPORTED_OKF_VERSION_TEXTS = ["0.1", "0.2", "0.3"] as const;
 
 export function loadBundle(
   bundleDir: string,
@@ -118,9 +118,9 @@ function describeOkfVersionValue(value: unknown): string {
  * number form (`okf_version: 0.2`, spelled exactly that -- see
  * `readOkfVersion`) and the quoted-string form (`okf_version: "0.2"`). No key,
  * no frontmatter, an unparseable block, a non-root `index.md` (only the BUNDLE
- * ROOT declares the version), or a value that is neither `0.1` nor `0.2` all
- * resolve to `v0.1`: the absent case is the entire existing corpus, which
- * predates the key, and an unrecognized value (a future `0.3`, a typo, a `0.20`
+ * ROOT declares the version), or a value that is none of `0.1`, `0.2`, `0.3`
+ * all resolve to `v0.1`: the absent case is the entire existing corpus, which
+ * predates the key, and an unrecognized value (a future `0.4`, a typo, a `0.20`
  * that YAML parses to 0.2) must not silently promote the bundle to v0.2 rule
  * semantics -- `reserved-files-bare` reports it by name, so the author is not
  * left with the generic "reserved file must not carry a frontmatter block"
@@ -130,9 +130,8 @@ function describeOkfVersionValue(value: unknown): string {
 function detectSpecVersion(docs: BundleDoc[]): SpecVersion {
   const rootIndex = docs.find((doc) => doc.relPath === "index.md");
   if (!rootIndex) return "v0.1";
-  return readOkfVersion(rootIndex.frontmatter).version === "0.2"
-    ? "v0.2"
-    : "v0.1";
+  const declared = readOkfVersion(rootIndex.frontmatter).version;
+  return declared === undefined ? "v0.1" : `v${declared}`;
 }
 
 function walkMarkdownFiles(dir: string): string[] {
