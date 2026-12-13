@@ -94,7 +94,7 @@ The OKF spec reserves `log.md` and `index.md` at any depth and constrains their 
 
 ## Upstream baseline
 
-The OKF spec is maintained in [open-knowledge-format/open-knowledge-format](https://github.com/open-knowledge-format/open-knowledge-format) (`SPEC.md`); the copy under `okf/SPEC.md` in `GoogleCloudPlatform/knowledge-catalog` is frozen at v0.2. `okf-kit` checks against v0.1 and v0.2; the v0.2 baseline is the canonical `SPEC.md` text, identical to the knowledge-catalog copy (the checked-against revisions are in the [CHANGELOG](../CHANGELOG.md)). Spec v0.3 is not supported yet: a bundle declaring `okf_version: "0.3"` is reported by `reserved-files-bare` as an unrecognized version (see [Spec version](#spec-version---spec)).
+The OKF spec is maintained in [open-knowledge-format/open-knowledge-format](https://github.com/open-knowledge-format/open-knowledge-format) (`SPEC.md`); the copy under `okf/SPEC.md` in `GoogleCloudPlatform/knowledge-catalog` is frozen at v0.2. `okf-kit` checks against v0.1 and v0.2; the v0.2 baseline is the canonical `SPEC.md` text, identical to the knowledge-catalog copy (the checked-against revisions are listed in the 0.25.1 entry of the [CHANGELOG](../CHANGELOG.md)). Spec v0.3 is not supported yet: a bundle declaring `okf_version: "0.3"` is reported by `reserved-files-bare` as an unrecognized version (see [Spec version](#spec-version---spec)).
 
 ## repo-root auto-detection
 
