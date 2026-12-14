@@ -164,6 +164,19 @@ describe("validateReviewReport: fence handling", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("a fence closed by a longer run of backticks still ends at that line and the yaml text is extracted", () => {
+    const { yamlText, warnings } = extractYamlSource(
+      "```yaml\nstatus: reviewed\n`````\n",
+    );
+    expect(yamlText).toBe("status: reviewed");
+    expect(warnings).toEqual([]);
+  });
+
+  it("an indented opening fence is not a fence, so a column-0 closer after it is not paired with it", () => {
+    const raw = "  ```yaml\nstatus: reviewed\n`````\n";
+    expect(extractYamlSource(raw).yamlText).toBe(raw);
+  });
+
   it("prefers a later ```yaml fence over an earlier untagged fence, warns the earlier fence was skipped, and does not also call it prose", () => {
     const raw = "```bash\necho not yaml\n```\n```yaml\nstatus: reviewed\n```\n";
     const { yamlText, warnings } = extractYamlSource(raw);

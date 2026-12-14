@@ -6,6 +6,7 @@ import { Command } from "commander";
 import inquirer from "inquirer";
 
 import { PACKAGE_VERSION } from "./assets.js";
+import { escapeControlChars } from "./briefing.js";
 import { buildApplyInitInputs } from "./cli-apply.js";
 import { buildInitInitInputs } from "./cli-init.js";
 import {
@@ -1793,19 +1794,23 @@ const validateReviewReportCommand = program
     process.exitCode = result.valid ? 0 : 1;
   });
 
-// Imported here, past the end of the cited line ranges of the okf docs, so the
-// import block above keeps its line numbers.
-import { escapeControlChars } from "./briefing.js";
-
 // Commander echoes the offending argument in its usage error. Mask control
 // characters in it so an argument cannot send a terminal escape or start a
-// line of its own; the trailing newline commander adds is kept.
+// line of its own; the trailing newline commander adds is kept. The
+// suggestion line commander appends ("(Did you mean ...?)") holds only known
+// command or option names, so it is written as it is, on its own line.
+const SUGGESTION_MARK = "\n(Did you mean ";
 function writeMaskedUsageError(
   message: string,
   write: (text: string) => void,
 ): void {
   const body = message.endsWith("\n") ? message.slice(0, -1) : message;
-  write(`${escapeControlChars(body)}${body === message ? "" : "\n"}`);
+  const cut = body.lastIndexOf(SUGGESTION_MARK);
+  const masked =
+    cut < 0
+      ? escapeControlChars(body)
+      : `${escapeControlChars(body.slice(0, cut))}${body.slice(cut)}`;
+  write(`${masked}${body === message ? "" : "\n"}`);
 }
 
 // Commander's default for a parsing failure (a missing `<file>` argument,

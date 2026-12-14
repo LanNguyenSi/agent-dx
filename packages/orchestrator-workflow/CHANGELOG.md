@@ -31,9 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is one linear pass over the lines: a fence opens only at column 0, so a
   fence inside an indented block scalar is no longer chosen, and a long run of
   backticks no longer costs quadratic time.
-- The usage errors of `validate-briefing` and `validate-review-report` print
-  the offending argument with control characters written as visible escapes;
-  the exit code stays 2.
+- The usage errors of every command print the offending argument with control
+  characters written as visible escapes, and keep the parser's suggestion line
+  ("Did you mean ...") as it is; the exit code stays 2.
 
 ## [0.59.1] - 2026-12-12
 

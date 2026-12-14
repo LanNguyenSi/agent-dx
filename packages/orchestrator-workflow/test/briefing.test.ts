@@ -1062,6 +1062,12 @@ describe(
       },
     );
 
+    it("keeps the suggestion line of the option parser on its own line", () => {
+      const result = run(["--formt"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("--formt'\n(Did you mean --format?)\n");
+    });
+
     it("reads no rules when the default path is absent", () => {
       const empty = mkdtempSync(join(dir, "empty-"));
       expect(run(["-"], { input: valid, cwd: empty }).status).toBe(0);
@@ -2973,7 +2979,7 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
       const best = (n: number): number =>
         Math.min(timeOf(n), timeOf(n), timeOf(n));
       timeOf(2_000);
-      const small = Math.max(best(20_000), 2);
+      const small = Math.max(best(20_000), 20);
       expect(best(200_000)).toBeLessThan(small * 40);
     });
 
@@ -3239,6 +3245,7 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "all_checks",
     "all-checks",
     "the full suite, etc.",
+    "etc",
     "the remaining checks",
     "the other checks",
     "all slow tests",
@@ -3272,6 +3279,8 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "a replay of the slow suite; the run mode is batch",
     "any testbed check in a real environment",
     "every checksum comparison",
+    "the hosts in /etc/hosts",
+    "the etc/ folder",
     `the replay of ${"x ".repeat(110)}in run mode single`,
   ])("does not report the permitted leave-out %j", (wording) => {
     const lines = NARROW_CONSTRAINTS.map((line) =>

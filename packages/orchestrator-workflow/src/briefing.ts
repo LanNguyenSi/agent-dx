@@ -165,7 +165,7 @@ export const NEVER_DROPPABLE_DUTIES: readonly NeverDroppableDuty[] = [
  * like the duty patterns.
  */
 export const BLANKET_LEAVE_OUT =
-  /\b(?:all|every|any) (?:of )?(?:the )?(?:(?:other|remaining|slow|long|full|heavy|expensive) )?(?:checks?|tests?)\b|\bthe (?:other|remaining) (?:checks?|tests?)\b|\betc\b|everything|anything else|the rest\b/;
+  /\b(?:all|every|any) (?:of )?(?:the )?(?:(?:other|remaining|slow|long|full|heavy|expensive) )?(?:checks?|tests?)\b|\bthe (?:other|remaining) (?:checks?|tests?)\b|(?<![\/\w])etc\b(?!\/)|everything|anything else|the rest\b/;
 
 /**
  * Structural-only note, printed with every verdict.

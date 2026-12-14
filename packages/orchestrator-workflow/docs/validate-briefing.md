@@ -229,9 +229,11 @@ value, a missing `<file>` argument, an unknown option, or an excess
 positional argument. Under `--format json`, an unreadable file, an unparsable
 briefing and a bad rules file print the JSON object with `valid: false`; the
 other usage errors print plain text to stderr only. A message of the option
-parser itself (an unknown option, an excess argument) repeats the argument as
-it was given, with its control characters written as visible escapes like
-the other output (the exit code stays 2).
+parser itself (an unknown option, an excess argument), of this command or of
+any other command of the CLI, repeats the argument as it was given, with its
+control characters written as visible escapes like the other output; the
+parser's suggestion line ("Did you mean ...") is kept as it is (the exit
+code stays 2).
 
 The field list and the narrow-round line forms are hand-maintained in
 `src/briefing.ts` and pinned against the contract block and the Narrow rounds
