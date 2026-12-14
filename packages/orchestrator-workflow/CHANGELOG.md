@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable input. The markers had no reader in the kit before; the grammar
   lives in the new `src/run-state.ts` and in the "Checking a run" section of
   `references/run-state-and-harness.md`.
+- `orchestrator-workflow run new <slug>`, `run bind <repo>` and
+  `run close [<run-dir>]`: create a run directory from the installed templates
+  with its `run-base`, keyed `run-base[<basename>]`, `mode` and `outward`
+  markers set (HEADs from git; an unborn HEAD or a non-git path is refused,
+  never written as `TODO`), bind a further repository to a run, and remove the
+  `.ai/run` pointers that name a run by their text, also after its directory
+  is deleted. Pointers are written only where git ignores `.ai/run`, never
+  through a symbolic link, as the run directory's real path with mode `0600`;
+  a pointer to another live run is replaced only with `--force`. `--outward`
+  accepts only the grantable classes and prints that the grant needs the
+  operator-instruction record in `03-decisions.md`. `run check` now reads the
+  pointer strictly (absolute real path of a directory with a `00-goal.md`),
+  through the same reader in the new `src/run-pointer.ts`.
 
 ### Fixed
 

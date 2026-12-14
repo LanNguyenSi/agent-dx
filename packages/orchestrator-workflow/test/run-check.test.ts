@@ -5,12 +5,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -37,7 +39,9 @@ const keyed = (key: string, value: string) =>
 const outward = (value: string) => `<!-- outward: classes = ${value} -->`;
 const fenced = (line: string) => ["```", line, "```"].join("\n");
 
-const root = mkdtempSync(join(tmpdir(), "ow-run-check-"));
+// The real path: the strict pointer reader takes only a run directory's real
+// path, and the temporary directory can be reached through a symbolic link.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "ow-run-check-")));
 let counter = 0;
 
 afterAll(() => {
@@ -519,11 +523,37 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       },
       {
         name: "dangling",
-        content: `${join(root, "no-such-run")}\n`,
-        message: "cannot read the run directory",
+        content: () => `${join(root, "no-such-run")}\n`,
+        message: "does not name an existing directory",
+      },
+      {
+        name: "not normalized",
+        content: () => `${makeRun()}/../${basename(makeRun())}\n`,
+        message: "does not hold a normalized path",
+      },
+      {
+        name: "through a symbolic link",
+        content: () => {
+          const link = join(root, `link-${(counter += 1)}`);
+          symlinkSync(makeRun(), link);
+          return `${link}\n`;
+        },
+        message: "does not hold the real path",
+      },
+      {
+        name: "naming a directory without 00-goal.md",
+        content: () => {
+          const dir = makeRun();
+          rmSync(join(dir, "00-goal.md"));
+          return `${dir}\n`;
+        },
+        message: "without a regular 00-goal.md",
       },
     ])("is an input problem (exit 2) when $name", ({ content, message }) => {
-      const result = cli(["run", "check"], pointerHome(content));
+      const result = cli(
+        ["run", "check"],
+        pointerHome(typeof content === "function" ? content() : content),
+      );
       expect(result.status).toBe(2);
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain(message);
