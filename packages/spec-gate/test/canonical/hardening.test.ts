@@ -708,6 +708,7 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       env: plainEnv(),
     });
     expect(probe.code).not.toBe(0);
+    fs.mkdirSync(path.join(work, "sub"));
     const ticket = path.join(scratch, "ticket.txt");
     fs.writeFileSync(ticket, "Goal: a ticket\n");
     for (const verb of [
@@ -720,8 +721,10 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       for (const [args, cwd] of [
         [["--repo", work], scratch],
         [[], work],
+        // the .git entry lies above the current directory
+        [[], path.join(work, "sub")],
       ] as const) {
-        const where = `${label} ${args.join(" ")}`;
+        const where = `${label} ${cwd === scratch ? "" : path.basename(cwd)} ${args.join(" ")}`;
         const run = await cli([...verb, "--id", "sg-foreign", ...args], cwd);
         expect(run.stdout, where).toBe("");
         expect(run.stderr, where).toContain("repo-invalid");
@@ -729,6 +732,38 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
         expect(run.stderr, where).not.toContain("no-git-toplevel");
         expect(run.code, where).not.toBe(0);
         expect(fs.existsSync(path.join(work, "specs")), where).toBe(false);
+      }
+    }
+  });
+
+  it("intake refuses a repository whose layout lookup times out, with --repo and from the directory", async () => {
+    const { repo } = await goldenRepo();
+    const shim = shimGit(scratch, { hang: "--absolute-git-dir" });
+    const env = { ...process.env, PATH: shim.path };
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      for (const [args, cwd] of [
+        [["--repo", repo], scratch],
+        [[], repo],
+      ] as const) {
+        const where = `${verb.join(" ")} ${args.join(" ")}`;
+        const run = await runBounded(
+          process.execPath,
+          [cliPath, ...verb, "--id", "sg-hang", "--git-timeout", "1", ...args],
+          { cwd, env, timeoutMs: 30_000 },
+        );
+        expect(run.timedOut, where).toBe(false);
+        expect(run.stdout, where).toBe("");
+        expect(run.stderr, where).toContain("repo-invalid");
+        expect(run.stderr, where).toContain("is not inside a git work tree");
+        expect(run.code, where).not.toBe(0);
+        expect(fs.existsSync(path.join(repo, "specs", "sg-hang")), where).toBe(
+          false,
+        );
       }
     }
   });
