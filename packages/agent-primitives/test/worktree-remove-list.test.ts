@@ -5331,7 +5331,7 @@ esac`,
       expect(r.code, r.stdout + r.stderr).toBe(2);
       expect(r.json.reason).toBe("unpushed_state_unknown");
       expect(r.json.message).toContain(
-        "git cannot name the commit HEAD points at in this worktree",
+        "git cannot name the commit being measured in this worktree",
       );
       expect(listedWorktrees(f.repo)).toContain(wt);
     });
@@ -5366,7 +5366,7 @@ esac`,
         env,
       );
       expect(r.json.message).toContain(
-        'git named "--branches=no-such-branch" as the commit HEAD points at in this worktree',
+        'git named "--branches=no-such-branch" as the commit being measured in this worktree',
       );
     });
 

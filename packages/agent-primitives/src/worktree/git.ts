@@ -1304,9 +1304,9 @@ export function plausibleRefTarget(target: Buffer): boolean {
  * `unpushedCommits` for a reftable store, whose linked worktrees have a ref
  * stack of their own that git merges into every ref listing made in the
  * worktree, `refs/remotes/*` included. The walk reads nothing of that stack
- * but the commit the worktree's `HEAD` points at:
+ * but the commit being measured (`rev`, `HEAD` by default):
  *
- * - `git rev-parse --verify HEAD^{commit}` in `cwd` names the commit (an
+ * - `git rev-parse --verify <rev>^{commit}` in `cwd` names the commit (an
  *   unborn branch, or an answer that is not an object name, is unknown);
  * - the symbolic refs to leave out come from
  *   `git --git-dir=<common-dir> for-each-ref refs/remotes`, the common
@@ -1339,13 +1339,13 @@ function unpushedInCommonStack(
   });
   if (head.error !== undefined || head.status !== 0) {
     return unknownUnpushed(
-      `git cannot name the commit HEAD points at in this worktree (an unborn branch has none): ${gitFailure(head)}`,
+      `git cannot name the commit being measured in this worktree (an unborn branch has none): ${gitFailure(head)}`,
     );
   }
   const oid = gitOutputLine(head.stdout);
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) {
     return unknownUnpushed(
-      `git named ${JSON.stringify(oid)} as the commit HEAD points at in this worktree, which is not an object name`,
+      `git named ${JSON.stringify(oid)} as the commit being measured in this worktree, which is not an object name`,
     );
   }
   const refs = gitBytes(
@@ -1421,7 +1421,7 @@ function unpushedInCommonStack(
 }
 
 /**
- * `git rev-list HEAD --not <every real remote-tracking ref>` in `cwd`: the
+ * `git rev-list <rev> --not <every real remote-tracking ref>` in `cwd`: the
  * commits no remote branch holds. A symbolic ref under `refs/remotes`
  * (`git symbolic-ref refs/remotes/origin/self refs/heads/feat`) is left
  * out, because `--remotes` would follow it to a local branch and count that
@@ -1443,7 +1443,7 @@ function unpushedInCommonStack(
  * (`refStoreElsewhere`, read as git's format reader reads it) is unknown
  * too, so what is inspected is the store git reads. For a reftable store
  * the listing and the walk run in the common directory instead, with the
- * commit the worktree's `HEAD` points at (`unpushedInCommonStack`), since
+ * commit being measured (`unpushedInCommonStack`), since
  * a linked worktree's own reftable stack is merged into every listing made
  * in the worktree. A symbolic ref whose
  * name is not UTF-8 cannot be handed to `--exclude` exactly (an argument is

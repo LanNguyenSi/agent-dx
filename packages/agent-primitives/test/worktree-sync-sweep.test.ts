@@ -1928,6 +1928,37 @@ describe("worktree remove and sweep: files whose edits git status does not show"
       outcome: "removed",
     },
     {
+      name: "a directory with files and a dangling symbolic link named .git",
+      nested: false,
+      fill: (wt) => {
+        filesInSub(wt);
+        fs.symlinkSync("no-such-target", path.join(wt, "sub/.git"));
+      },
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a directory with files and a fifo named .git",
+      nested: false,
+      fill: (wt) => {
+        filesInSub(wt);
+        execFileSync("mkfifo", [path.join(wt, "sub/.git")]);
+      },
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a repository of its own whose .git is a file that names its git directory, as in a submodule checkout",
+      nested: true,
+      fill: (wt) => {
+        const gitDir = path.join(path.dirname(wt), "sub-gitdir");
+        fs.renameSync(path.join(wt, "sub/.git"), gitDir);
+        write(wt, "sub/.git", `gitdir: ${gitDir}\n`);
+      },
+      args: [],
+      outcome: "worktree_remove_failed",
+    },
+    {
       name: "an empty directory, an unpopulated submodule",
       nested: false,
       fill: (wt) => fs.mkdirSync(path.join(wt, "sub")),

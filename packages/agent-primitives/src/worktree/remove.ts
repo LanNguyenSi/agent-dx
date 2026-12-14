@@ -50,7 +50,8 @@ export interface RemoveWorktreeOptions {
    * has happened by then, and the outcome is `sync` in the result. */
   syncMain?: boolean;
   /** Refuse (`no_own_commits`) a branch whose tip is its fork point with
-   * the base (`merge-base HEAD <base>` is `HEAD`): it has no commit of its
+   * the base (the merge base of the commit being measured and `<base>` is that
+   * commit): it has no commit of its
    * own, which is what a worktree created a moment ago looks like, and an
    * ancestry verdict cannot tell it from finished work. Set by `worktree
    * sweep` only; a plain `remove` keeps taking such a branch. */
@@ -317,9 +318,13 @@ function flaggedFiles(target: string): FlaggedFiles {
 
 /**
  * Whether the tracked path `rel` below `target` is a directory that holds
- * something and no `.git` entry (`true`), is not (`false`: absent, not a
- * directory, empty, or with a `.git` entry), or cannot be inspected (the
- * reason, as a string). A link is not followed.
+ * something and no submodule checkout marker (`true`), is not (`false`:
+ * absent, not a directory, empty, or with a marker), or cannot be inspected
+ * (the reason, as a string). A link is not followed. The marker is a `.git`
+ * entry that is a directory or a regular file (a repository, or the
+ * `gitdir:` file of a submodule): a link, a fifo or another kind of entry
+ * named `.git` is none, since git does not treat the directory as a
+ * checkout then and the files in it would go unseen.
  */
 function plainDirectoryAt(target: string, rel: Buffer): boolean | string {
   const full = Buffer.concat([Buffer.from(target), Buffer.from(path.sep), rel]);
@@ -327,8 +332,10 @@ function plainDirectoryAt(target: string, rel: Buffer): boolean | string {
     if (!fs.lstatSync(full).isDirectory()) return false;
     if (fs.readdirSync(full).length === 0) return false;
     try {
-      fs.lstatSync(Buffer.concat([full, Buffer.from(`${path.sep}.git`)]));
-      return false;
+      const marker = fs.lstatSync(
+        Buffer.concat([full, Buffer.from(`${path.sep}.git`)]),
+      );
+      return !(marker.isDirectory() || marker.isFile());
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return true;
       throw err;
