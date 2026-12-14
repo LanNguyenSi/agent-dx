@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `sources-fresh` no longer judges a doc against a day its date-only stamp
+  never named. `Date.parse` does not reject a date that does not exist in its
+  month, it rolls it forward into the next one, so a `timestamp` of
+  `2026-02-30` read as 2026-03-02 and every comparison used that invented
+  instant: a source committed on 2026-03-01 read as older than the stamp the
+  doc carried, so the doc looked fresh, while one committed on 2026-03-05 made
+  it STALE against a stamp two days newer than the one written. Every reader
+  of the effective stamp now resolves a DATE-only value through the UTC-day
+  round trip `sources-fresh-future` already used under v0.3 (`stampValueToMs`
+  in `src/util.ts`), so a stamp that looks like a date and names no calendar
+  day (`2026-02-30`, `2026-04-31`, a February 29 in a non-leap year) is
+  reported by the existing `staleness not assessable: no valid timestamp`
+  notice, never as a verdict. The round trip is not v0.3-only, so this holds
+  for every bundle version: a v0.1 or v0.2 bundle carrying such a value in its
+  `timestamp` gets the notice through that key, and so does one carrying it in
+  `generated.at` (where `generated-shape` separately reports the value as
+  naming no instant under v0.3, and the missing UTC designator under v0.2).
+  `sources-fresh-future` stops emitting its designator-less skip notice for
+  such a value -- it is not a timezone ambiguity, it names no instant --
+  leaving `sources-fresh`'s single notice for it. Date-only stamps of real
+  calendar days, and full date-times of every spelling, resolve to exactly the
+  instants they always did.
+
 ## [0.27.0] - 2026-12-13
 
 ### Changed

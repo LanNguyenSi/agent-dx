@@ -342,12 +342,26 @@ function getEffectiveStampValue(parsed: unknown): Date | string | undefined {
   return getGeneratedAtValue(parsed) ?? getTimestampValue(parsed);
 }
 
-/** The effective stamp value resolved to milliseconds since the epoch, or undefined when it is not parseable to an instant (same undefined cases the public helpers document). */
+/**
+ * The effective stamp value resolved to milliseconds since the epoch, or
+ * undefined when it is not parseable to an instant (same undefined cases the
+ * public helpers document). A DATE-only string (`isDateOnlyTimestamp`) is read
+ * through `dayStartUtcMs` rather than `parseTimestampInstantMs`, under every
+ * spec version and not only where a rule asks for v0.3: the two agree
+ * on every real calendar day (both name the start of that UTC day), but
+ * `Date.parse` ROLLS a day that does not exist in its month forward into the
+ * next month (`2026-02-30` reads as 2026-03-02), so reading a bare date through
+ * the generic parser would hand every stamp reader an instant the doc never
+ * claimed -- which `sources-fresh` would judge as STALE or, worse, as fresh.
+ * `dayStartUtcMs`'s round trip rejects the roll instead, so such a stamp joins
+ * the "no valid timestamp" population every reader already handles.
+ */
 function stampValueToMs(stamp: Date | string): number | undefined {
   if (stamp instanceof Date) {
     const ms = stamp.getTime();
     return Number.isNaN(ms) ? undefined : ms;
   }
+  if (isDateOnlyTimestamp(stamp)) return dayStartUtcMs(stamp);
   return parseTimestampInstantMs(stamp);
 }
 
@@ -361,7 +375,10 @@ function stampValueToMs(stamp: Date | string): number | undefined {
  * can hand back a native `Date`, and that should be assessed rather than
  * degrade to the no-valid-timestamp notice. A designator-less STRING is
  * parsed via `parseTimestampInstantMs`, i.e. as UTC, so this epoch never
- * depends on the machine's local timezone (D-016).
+ * depends on the machine's local timezone (D-016); a DATE-only string goes
+ * through `dayStartUtcMs` instead (see `stampValueToMs`), which names
+ * the same UTC day start for a real calendar day and no instant at all for a
+ * day that does not exist.
  *
  * Reads the EFFECTIVE stamp: the OKF v0.2 `generated.at` when the doc
  * carries one, else the v0.1 `timestamp` (see
@@ -445,13 +462,14 @@ export function hasUtcDesignator(raw: string): boolean {
  * Whether a timestamp string spells a DATE and nothing else (`YYYY-MM-DD`,
  * nothing after it). OKF v0.3 section 5 admits such a date-only stamp as
  * `generated.at` (v0.2 required a full date-time with an explicit offset);
- * the instant it names is the start of that UTC day, so `parseTimestampInstantMs`
- * reads it unchanged (appending `Z` to a bare date parses as UTC midnight,
- * exactly the day start the spec means). A value that merely LOOKS like a
- * date but does not exist (month 13, February 30) still matches here; whether
- * it names an instant at all stays the parsers' call (`parseTimestampInstantMs`
- * plus `dayStartUtcMs`'s round trip), so this predicate never decides
- * usability on its own.
+ * the instant it names is the start of that UTC day, so every stamp reader
+ * in this package routes a value matching this predicate through
+ * `dayStartUtcMs` rather than `parseTimestampInstantMs` (`stampValueToMs`,
+ * `sources-fresh-future`'s v0.3 comparison and `generated-shape`'s v0.3
+ * `at` check do the same at their own call sites). A value that merely LOOKS
+ * like a date but does not exist (month 13, February 30) still matches here;
+ * whether it names an instant at all is `dayStartUtcMs`' round trip to decide,
+ * so this predicate never decides usability on its own.
  */
 export function isDateOnlyTimestamp(raw: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
@@ -468,8 +486,9 @@ export function isDateOnlyTimestamp(raw: string): boolean {
  * and not in its month (a February 30) is NOT: `Date.parse` rolls it over into
  * the next month (2026-02-30 reads as 2026-03-02), so the parsed instant is
  * round-tripped back to `YYYY-MM-DD` and compared to the input to catch the
- * rollover. Callers: `sources-fresh-future`'s v0.3 date-only comparison and
- * `generated-shape`'s v0.3 `at` usability check.
+ * rollover. Callers: `stampValueToMs` (so every effective-stamp reader in this
+ * package, under every spec version), `sources-fresh-future`'s v0.3
+ * date-only comparison and `generated-shape`'s v0.3 `at` usability check.
  */
 export function dayStartUtcMs(raw: string): number | undefined {
   const trimmed = raw.trim();
