@@ -98,11 +98,11 @@ The run directory may live in the workspace's own `.ai/runs/` or in one
 repository's `.ai/runs/`. Either way, bind every repository or worktree the
 run touches to it with a pointer file, `<worktree-root>/.ai/run`:
 
-- Content: the absolute path of the run directory (a `YYYY-MM-DD-<slug>`
-  directory) on the first non-empty line; nothing else is read.
-- Write it before the first implementation commit, and overwrite it at the
-  start of every later run; remove it when no run is active, since a
-  pointer left behind keeps binding that worktree to the old run.
+- Content: the absolute real path (no symbolic link, no `.` or `..`) of a
+  directory holding `00-goal.md`, on the first non-empty line; nothing else is read.
+- Write it before the first implementation commit; `run close` removes it at
+  the end of a run, and `run new` refuses a pointer to a run still on disk
+  unless `--force`, since a pointer left behind keeps binding that worktree to the old run.
 - Before writing it, make sure it is ignored (the repository's `.gitignore`
   or `.git/info/exclude`); never commit it, it carries a machine-local
   absolute path. `orchestrator-workflow run new` and `run bind` write it and `run close` removes it, with the checks in "Creating and binding a run" below.
@@ -310,14 +310,14 @@ done; 1: refused (the message names the reason); 2: usage error.
   after the run directory is deleted, reports each removed pointer, and
   exits 0 when none matched.
 
-Both writers check every repository before `run new` creates anything, and
-`run new` removes the run directory again when a later step fails. A pointer
+Both writers check every repository (including that `.ai` can be written) before `run new` creates anything, and
+`run new` removes the run directory, the runs directories it created and the pointers it wrote, and puts back the ones it replaced, when a later step fails. A pointer
 is written only when `git check-ignore --no-index` says `.ai/run` is ignored
 (otherwise the message names the line to add), never through a symbolic link
 at `.ai` or `.ai/run`, only when the real path of `.ai` lies in the work
-tree, as a new file of mode `0600` holding the real path of the run
+tree, as a temporary file of mode `0600` renamed over `.ai/run`, holding the real path of the run
 directory. An existing pointer that names a run that is gone (no directory,
-or no `00-goal.md` in it) is replaced; one that names a live run is refused
+or no `00-goal.md` in it) is replaced; one that names a live run (its directory still holds `00-goal.md`) is refused
 unless `--force` is given.
 
 ### Checking a run

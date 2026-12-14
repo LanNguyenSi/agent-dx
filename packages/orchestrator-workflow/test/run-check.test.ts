@@ -541,6 +541,11 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         message: "does not hold the real path",
       },
       {
+        name: "with a byte order mark before the path",
+        content: () => `\ufeff${makeRun()}\n`,
+        message: "does not hold an absolute path",
+      },
+      {
         name: "naming a directory without 00-goal.md",
         content: () => {
           const dir = makeRun();

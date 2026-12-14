@@ -13,6 +13,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  rmdirSync,
   statSync,
   writeFileSync,
   type Stats,
@@ -27,6 +28,7 @@ import {
   readPointerLine,
   readRunPointer,
   removePointerIfMatches,
+  restorePointer,
   runGit,
   writePointer,
   type PointerPlan,
@@ -261,18 +263,34 @@ function planAll(
   return repos.map((repo) => planPointer(repo.root, runDir, force));
 }
 
-/** Writes every planned pointer; on a failure, removes the ones written here and rethrows. */
+/**
+ * Writes every planned pointer; on a failure, puts back the pointers this
+ * call replaced, removes the ones it wrote, and rethrows.
+ */
 function writeAll(plans: readonly PointerPlan[], runDir: string): void {
-  const written: string[] = [];
+  const written: PointerPlan[] = [];
   try {
     for (const plan of plans) {
       writePointer(plan, runDir);
-      if (plan.action !== "unchanged") written.push(plan.file);
+      written.push(plan);
     }
   } catch (error) {
-    for (const file of written) rmSync(file, { force: true });
+    for (const plan of written) restorePointer(plan);
     throw error;
   }
+}
+
+/** The directories `mkdir -p path` creates, outermost first. */
+function missingDirs(path: string): string[] {
+  const out: string[] = [];
+  let current = path;
+  while (lstatOrUndefined(current) === undefined) {
+    out.unshift(current);
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return out;
 }
 
 function outcomes(plans: readonly PointerPlan[]): PointerOutcome[] {
@@ -363,8 +381,14 @@ export function runNew(options: RunNewOptions): RunNewResult {
 
   const plans = planAll(repos, runDir, options.force);
 
+  const createdDirs = missingDirs(runsDirArg);
   mkdirSync(runsDirArg, { recursive: true });
-  mkdirSync(runDir);
+  try {
+    mkdirSync(runDir);
+  } catch (error) {
+    removeEmptyDirs(createdDirs);
+    throw new RunCommandError(`cannot create ${runDir}: ${message(error)}`);
+  }
   try {
     if (realpathSync(runDir) !== runDir) {
       throw new RunCommandError(
@@ -384,9 +408,25 @@ export function runNew(options: RunNewOptions): RunNewResult {
     writeAll(plans, runDir);
   } catch (error) {
     rmSync(runDir, { recursive: true, force: true });
+    removeEmptyDirs(createdDirs);
     throw error;
   }
   return { runDir, repos, mode, outward, pointers: outcomes(plans) };
+}
+
+/** Removes the directories this call created, innermost first, while they are empty. */
+function removeEmptyDirs(created: readonly string[]): void {
+  for (const dir of [...created].reverse()) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      return;
+    }
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function lstatOrUndefined(path: string): Stats | undefined {

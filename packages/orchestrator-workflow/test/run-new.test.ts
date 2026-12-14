@@ -3,6 +3,7 @@
 // where the run check tests only read.
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -35,15 +36,40 @@ const TSX = pathToFileURL(
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ow-run-new-")));
 let counter = 0;
 
+// chmod has no effect for root, so the rows that rely on it are skipped there.
+const isRoot = process.getuid?.() === 0;
+// A write that fails after every check passed: renaming over a file with the
+// user-immutable flag fails with EPERM. `chflags uchg` exists on macOS and
+// the BSDs only; Linux needs root for the same (`chattr +i`).
+const hasUchg = process.platform === "darwin" && !isRoot;
+const readOnly: string[] = [];
+const immutable: string[] = [];
+
+/** Makes `dir` read-only until the end of the file's tests. */
+function makeReadOnly(dir: string): void {
+  chmodSync(dir, 0o555);
+  readOnly.push(dir);
+}
+
+/** Sets the user-immutable flag on `file` until the end of the file's tests. */
+function makeImmutable(file: string): void {
+  const result = spawnSync("chflags", ["uchg", file], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`chflags failed: ${result.stderr}`);
+  immutable.push(file);
+}
+
 afterAll(() => {
+  for (const file of immutable) spawnSync("chflags", ["nouchg", file]);
+  for (const dir of readOnly) chmodSync(dir, 0o755);
   rmSync(root, { recursive: true, force: true });
 });
 
-function cli(args: string[], cwd: string) {
+function cli(args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) {
   return spawnSync(process.execPath, ["--import", TSX, CLI, ...args], {
     cwd,
     encoding: "utf8",
     timeout: 60_000,
+    env: { ...process.env, ...env },
   });
 }
 
@@ -230,6 +256,65 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
     expect(runsIn(ws)).toEqual([]);
   });
 
+  // GIT_DIR and GIT_WORK_TREE in the caller's environment name another
+  // repository; the run-base and the ignore check still come from --repo.
+  const gitEnvRows: Array<{
+    name: string;
+    env: (other: string) => NodeJS.ProcessEnv;
+    alphaIgnores: boolean;
+    status: number;
+  }> = [
+    {
+      name: "GIT_DIR",
+      env: (other) => ({ GIT_DIR: join(other, ".git") }),
+      alphaIgnores: true,
+      status: 0,
+    },
+    {
+      name: "GIT_DIR and GIT_WORK_TREE",
+      env: (other) => ({
+        GIT_DIR: join(other, ".git"),
+        GIT_WORK_TREE: other,
+      }),
+      alphaIgnores: true,
+      status: 0,
+    },
+    {
+      name: "GIT_DIR of a repository that ignores the pointer",
+      env: (other) => ({ GIT_DIR: join(other, ".git") }),
+      alphaIgnores: false,
+      status: 1,
+    },
+  ];
+
+  it.each(gitEnvRows)(
+    "$name naming another repository: run-base and ignore check come from --repo",
+    ({ env, alphaIgnores, status }) => {
+      const ws = workspace();
+      const alpha = repo(ws, "alpha", { ignore: alphaIgnores });
+      const other = repo(ws, "other");
+      git(other, "commit", "-q", "--allow-empty", "-m", "second");
+      writeFileSync(join(other, ".git", "info", "exclude"), "/.ai/run\n");
+      const result = cli(
+        ["run", "new", "demo", "--repo", alpha],
+        ws,
+        env(other),
+      );
+      expect(result.status).toBe(status);
+      expect(readPointer(other)).toBeNull();
+      if (status !== 0) {
+        expect(result.stderr).toContain("is not ignored in");
+        expect(readPointer(alpha)).toBeNull();
+        return;
+      }
+      const runDir = createdRun(result.stdout);
+      expect(goalMarkers(runDir)[0]).toBe(
+        `<!-- solution-acceptance: run-base = ${head(alpha)} -->`,
+      );
+      expect(readPointer(alpha)).toBe(`${runDir}\n`);
+    },
+  );
+
   // An existing pointer: which state wins over the new run, with and
   // without --force. `action` is the word stdout reports for the pointer.
   const pointerRows: Array<{
@@ -292,9 +377,15 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
   // and the pointer as it was.
   const refusals: Array<{
     name: string;
-    setup: (ws: string) => { args: string[]; pointerDir?: string };
+    // `unchanged`: directories whose entries must be the same afterwards.
+    setup: (ws: string) => {
+      args: string[];
+      pointerDir?: string;
+      unchanged?: string[];
+    };
     status: number;
     message: string;
+    skip?: string;
   }> = [
     {
       name: "installed templates missing",
@@ -388,14 +479,73 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       status: 1,
       message: "already names the live run",
     },
+    {
+      // Refused before anything is written: the first repository keeps the
+      // pointer --force would have replaced.
+      name: "a second repository with a read-only root",
+      setup: (ws) => {
+        const live = liveRun(ws, "other");
+        const first = repo(ws, "alpha");
+        mkdirSync(join(first, ".ai"));
+        writeFileSync(pointerOf(first), `${live}\n`);
+        const second = repo(ws, "beta");
+        makeReadOnly(second);
+        return {
+          args: ["--repo", first, "--repo", second, "--force"],
+          pointerDir: first,
+        };
+      },
+      status: 1,
+      message: "is not writable",
+      skip: isRoot ? "chmod has no effect for root" : undefined,
+    },
+    {
+      // Fails after the run directory and two pointers were written: the
+      // replaced pointer is put back, the new one and its .ai removed, no
+      // temporary file is left, and the run directory and the runs
+      // directories this call created are removed.
+      name: "a third pointer that cannot be replaced",
+      setup: (ws) => {
+        const live = liveRun(ws, "other");
+        const first = repo(ws, "alpha");
+        mkdirSync(join(first, ".ai"));
+        writeFileSync(pointerOf(first), `${live}\n`);
+        const second = repo(ws, "gamma");
+        const third = repo(ws, "beta");
+        mkdirSync(join(third, ".ai"));
+        writeFileSync(pointerOf(third), `${join(ws, "gone")}\n`);
+        makeImmutable(pointerOf(third));
+        return {
+          unchanged: [second, join(third, ".ai")],
+          args: [
+            "--repo",
+            first,
+            "--repo",
+            second,
+            "--repo",
+            third,
+            "--force",
+            "--runs-dir",
+            "new-runs/deep",
+          ],
+          pointerDir: first,
+        };
+      },
+      status: 1,
+      message: "cannot write",
+      skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
+    },
   ];
 
-  it.each(refusals)(
+  it.for(refusals)(
     "refuses $name (exit $status) and leaves nothing behind",
-    ({ setup, status, message }) => {
+    ({ setup, status, message, skip }, context) => {
+      context.skip(skip !== undefined, skip);
       const ws = workspace();
-      const { args, pointerDir } = setup(ws);
+      const { args, pointerDir, unchanged = [] } = setup(ws);
       const runsBefore = runsIn(ws);
+      const wsBefore = readdirSync(ws).sort();
+      const entriesBefore = unchanged.map((dir) => readdirSync(dir).sort());
       const pointerBefore =
         pointerDir === undefined ? null : readPointer(pointerDir);
       const excludeBefore =
@@ -408,6 +558,10 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain(message);
       expect(runsIn(ws)).toEqual(runsBefore);
+      expect(readdirSync(ws).sort()).toEqual(wsBefore);
+      expect(unchanged.map((dir) => readdirSync(dir).sort())).toEqual(
+        entriesBefore,
+      );
       if (pointerDir !== undefined) {
         expect(readPointer(pointerDir)).toBe(pointerBefore);
         expect(
@@ -447,6 +601,21 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     });
   });
 
+  it("leaves a pointer that already names the run as it is", () => {
+    const ws = workspace();
+    const runDir = liveRun(ws, "demo");
+    const beta = repo(ws, "beta");
+    mkdirSync(join(beta, ".ai"));
+    writeFileSync(pointerOf(beta), `${runDir}\n`);
+    const result = cli(["run", "bind", beta, "--run", runDir], ws);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `pointer: ${pointerOf(beta)} (already names this run)`,
+    );
+    expect(readPointer(beta)).toBe(`${runDir}\n`);
+  });
+
   it("takes the run from --run", () => {
     const ws = workspace();
     const runDir = liveRun(ws, "demo");
@@ -461,6 +630,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     args: (ws: string, runDir: string, bound: string) => string[];
     status: number;
     message: string;
+    skip?: string;
   }> = [
     {
       name: "a repository already bound",
@@ -483,11 +653,26 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       status: 2,
       message: "no .ai/run pointer",
     },
+    {
+      // The pointer write fails after 00-goal.md was written: it is put back.
+      name: "a pointer that cannot be replaced",
+      args: (ws, runDir) => {
+        const beta = repo(ws, "beta");
+        mkdirSync(join(beta, ".ai"));
+        writeFileSync(pointerOf(beta), `${join(ws, "gone")}\n`);
+        makeImmutable(pointerOf(beta));
+        return [beta, "--run", runDir];
+      },
+      status: 1,
+      message: "cannot write",
+      skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
+    },
   ];
 
-  it.each(refusals)(
+  it.for(refusals)(
     "refuses $name (exit $status) and leaves 00-goal.md as it was",
-    ({ args, status, message }) => {
+    ({ args, status, message, skip }, context) => {
+      context.skip(skip !== undefined, skip);
       const ws = workspace();
       const bound = repo(ws, "alpha");
       const runDir = createdRun(

@@ -10,13 +10,17 @@
  * The writer follows the same guards as `agent-primitives worktree create`:
  * the pointer must be ignored by git (`git check-ignore --no-index`), `.ai` and
  * `.ai/run` must not be symbolic links, the real path of `.ai` must be the
- * worktree's own, and the file is created with `O_EXCL | O_NOFOLLOW` and mode
- * `0600`. Node has no `openat`, so a swap of `.ai` between the real-path check
- * and the create is not stopped; the window is the time between two system
- * calls. It never edits an ignore or exclude file.
+ * worktree's own, and the content is written to a temporary file in `.ai`
+ * (created with `O_EXCL | O_NOFOLLOW`, mode `0600`) that is then renamed over
+ * `.ai/run`, so a failure never leaves the old pointer removed. Node has no
+ * `openat`, so a swap of `.ai` between the real-path check and the create is
+ * not stopped; the window is the time between two system calls. It never
+ * edits an ignore or exclude file.
  */
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
+  accessSync,
   closeSync,
   constants,
   fchmodSync,
@@ -25,9 +29,11 @@ import {
   openSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   statSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
   type Stats,
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
@@ -120,11 +126,16 @@ export function holdsRun(path: string): boolean {
   return lstatOrUndefined(join(path, GOAL_FILE))?.isFile() === true;
 }
 
-/** The first non-empty line of a pointer's text, trimmed. */
+// ASCII whitespace only: a leading U+FEFF (a byte order mark) stays part of
+// the line, so a BOM-prefixed pointer is not an absolute path, as in the other
+// readers of the pointer.
+const ASCII_SPACE = /^[ \t\r\n\f\v]+|[ \t\r\n\f\v]+$/g;
+
+/** The first non-empty line of a pointer's text, trimmed of ASCII whitespace. */
 export function pointerTarget(text: string): string | undefined {
   return text
     .split("\n")
-    .map((line) => line.trim())
+    .map((line) => line.replace(ASCII_SPACE, ""))
     .find((line) => line !== "");
 }
 
@@ -253,6 +264,11 @@ export interface PointerPlan {
   action: "write" | "replace" | "unchanged";
   /** The run the replaced pointer named, for the report. */
   previous?: string;
+  /** The replaced pointer's bytes and mode, to put back when a later step fails. */
+  previousBytes?: Buffer;
+  previousMode?: number;
+  /** True when `.ai` did not exist at planning, so a rollback removes it again. */
+  createsAi: boolean;
 }
 
 /**
@@ -279,6 +295,16 @@ export function planPointer(
   if (aiStat !== undefined && !aiStat.isDirectory()) {
     throw new RunCommandError(`${aiDir} is not a directory`);
   }
+  const createsAi = aiStat === undefined;
+  // Writing needs a new entry in `.ai`, or `.ai` itself in the worktree.
+  const parent = createsAi ? worktree : aiDir;
+  try {
+    accessSync(parent, constants.W_OK | constants.X_OK);
+  } catch (error) {
+    throw new RunCommandError(
+      `${parent} is not writable, so ${file} cannot be written: ${message(error)}`,
+    );
+  }
   const ignored = runGit(worktree, [
     "check-ignore",
     "--no-index",
@@ -294,7 +320,7 @@ export function planPointer(
     );
   }
   const st = lstatOrUndefined(file);
-  if (st === undefined) return { worktree, file, action: "write" };
+  if (st === undefined) return { worktree, file, action: "write", createsAi };
   if (st.isSymbolicLink()) {
     throw new RunCommandError(
       `${file} is a symbolic link; not writing the pointer through it`,
@@ -311,7 +337,7 @@ export function planPointer(
   }
   const previous = pointerTarget(read.text);
   if (previous === runDir) {
-    return { worktree, file, action: "unchanged", previous };
+    return { worktree, file, action: "unchanged", previous, createsAi };
   }
   const live = previous !== undefined && holdsRun(resolve(worktree, previous));
   if (live && !force) {
@@ -319,38 +345,43 @@ export function planPointer(
       `${file} already names the live run ${previous}; close that run first (orchestrator-workflow run close) or pass --force to replace the pointer`,
     );
   }
+  let previousBytes: Buffer;
+  try {
+    previousBytes = readWholeFile(file);
+  } catch (error) {
+    throw new RunCommandError(`${file} cannot be read: ${message(error)}`);
+  }
   return {
     worktree,
     file,
     action: "replace",
     ...(previous !== undefined ? { previous } : {}),
+    previousBytes,
+    previousMode: st.mode & 0o7777,
+    createsAi,
   };
 }
 
-/**
- * Writes the pointer a `planPointer` call approved: `runDir` and a newline,
- * mode `0600`, created with `O_EXCL | O_NOFOLLOW` after the checks of `.ai`
- * are repeated. Throws a `RunCommandError` (exit 1) when a check fails now.
- */
-export function writePointer(plan: PointerPlan, runDir: string): void {
-  if (plan.action === "unchanged") return;
-  const aiDir = join(plan.worktree, ".ai");
-  if (plan.action === "replace") {
-    const st = lstatOrUndefined(plan.file);
-    if (st !== undefined) {
-      if (!st.isFile()) {
-        throw new RunCommandError(
-          `${plan.file} changed type since it was checked; not replacing it`,
-        );
-      }
-      unlinkSync(plan.file);
-    }
-  }
+/** The whole content of a regular file, never through a symbolic link. */
+function readWholeFile(file: string): Buffer {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    mkdirSync(aiDir, { recursive: true });
-  } catch (error) {
-    throw new RunCommandError(`cannot create ${aiDir}: ${message(error)}`);
+    const chunks: Buffer[] = [];
+    const buffer = Buffer.alloc(POINTER_READ_LIMIT);
+    for (;;) {
+      const n = readSync(fd, buffer, 0, buffer.length, null);
+      if (n === 0) break;
+      chunks.push(Buffer.from(buffer.subarray(0, n)));
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    closeSync(fd);
   }
+}
+
+/** Re-checks `.ai` right before a write: a real directory inside the worktree. */
+function recheckAi(worktree: string): string {
+  const aiDir = join(worktree, ".ai");
   const aiStat = lstatSync(aiDir);
   if (aiStat.isSymbolicLink() || !aiStat.isDirectory()) {
     throw new RunCommandError(
@@ -358,15 +389,33 @@ export function writePointer(plan: PointerPlan, runDir: string): void {
     );
   }
   const realAi = realpathSync(aiDir);
-  if (realAi !== join(realpathSync(plan.worktree), ".ai")) {
+  if (realAi !== join(realpathSync(worktree), ".ai")) {
     throw new RunCommandError(
-      `${aiDir} resolves outside ${plan.worktree} (${realAi}); not writing the pointer through it`,
+      `${aiDir} resolves outside ${worktree} (${realAi}); not writing the pointer through it`,
     );
   }
+  return aiDir;
+}
+
+/**
+ * Writes `content` to a new temporary file in `aiDir` (`O_EXCL | O_NOFOLLOW`,
+ * the given mode) and renames it over `file`. On a failure the temporary file
+ * is removed and `file` is as it was.
+ */
+function replaceAtomically(
+  aiDir: string,
+  file: string,
+  content: string | Buffer,
+  mode: number,
+): void {
+  const temp = join(
+    aiDir,
+    `.run.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
   let fd: number;
   try {
     fd = openSync(
-      plan.file,
+      temp,
       constants.O_WRONLY |
         constants.O_CREAT |
         constants.O_EXCL |
@@ -374,13 +423,72 @@ export function writePointer(plan: PointerPlan, runDir: string): void {
       0o600,
     );
   } catch (error) {
-    throw new RunCommandError(`cannot create ${plan.file}: ${message(error)}`);
+    throw new RunCommandError(`cannot create ${file}: ${message(error)}`);
   }
   try {
-    fchmodSync(fd, 0o600);
-    writeSync(fd, `${runDir}\n`);
-  } finally {
-    closeSync(fd);
+    try {
+      fchmodSync(fd, mode);
+      writeFileSync(fd, content);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, file);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Already renamed or never there.
+    }
+    throw new RunCommandError(`cannot write ${file}: ${message(error)}`);
+  }
+}
+
+/**
+ * Writes the pointer a `planPointer` call approved: `runDir` and a newline,
+ * mode `0600`, through a temporary file renamed over `.ai/run` after the
+ * checks of `.ai` and `.ai/run` are repeated. Throws a `RunCommandError`
+ * (exit 1) when a check fails now; the old pointer is then untouched.
+ */
+export function writePointer(plan: PointerPlan, runDir: string): void {
+  if (plan.action === "unchanged") return;
+  const aiDir = join(plan.worktree, ".ai");
+  try {
+    mkdirSync(aiDir, { recursive: true });
+  } catch (error) {
+    throw new RunCommandError(`cannot create ${aiDir}: ${message(error)}`);
+  }
+  recheckAi(plan.worktree);
+  const st = lstatOrUndefined(plan.file);
+  if (st !== undefined && (plan.action === "write" || !st.isFile())) {
+    throw new RunCommandError(
+      `${plan.file} changed since it was checked; not replacing it`,
+    );
+  }
+  replaceAtomically(aiDir, plan.file, `${runDir}\n`, 0o600);
+}
+
+/**
+ * Undoes a `writePointer` of `plan` after a later step failed: puts the
+ * replaced pointer back, or removes the written one and the `.ai` directory
+ * the write created when it is empty. Best effort; never throws.
+ */
+export function restorePointer(plan: PointerPlan): void {
+  if (plan.action === "unchanged") return;
+  try {
+    const aiDir = recheckAi(plan.worktree);
+    if (plan.action === "replace" && plan.previousBytes !== undefined) {
+      replaceAtomically(
+        aiDir,
+        plan.file,
+        plan.previousBytes,
+        plan.previousMode ?? 0o600,
+      );
+      return;
+    }
+    if (lstatOrUndefined(plan.file)?.isFile() === true) unlinkSync(plan.file);
+    if (plan.createsAi) rmdirSync(aiDir);
+  } catch {
+    // Nothing more to undo safely.
   }
 }
 

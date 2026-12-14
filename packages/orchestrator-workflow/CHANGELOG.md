@@ -30,8 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pointer to another live run is replaced only with `--force`. `--outward`
   accepts only the grantable classes and prints that the grant needs the
   operator-instruction record in `03-decisions.md`. `run check` now reads the
-  pointer strictly (absolute real path of a directory with a `00-goal.md`),
-  through the same reader in the new `src/run-pointer.ts`.
+  pointer strictly (absolute real path of a directory with a `00-goal.md`;
+  only ASCII whitespace is trimmed, so a leading byte order mark is refused),
+  through the same reader in the new `src/run-pointer.ts`. A pointer is
+  written to a temporary file renamed over `.ai/run`, and when a later step
+  fails, `run new` and `run bind` put every replaced pointer and `00-goal.md`
+  back and remove what they created.
 
 ### Fixed
 
