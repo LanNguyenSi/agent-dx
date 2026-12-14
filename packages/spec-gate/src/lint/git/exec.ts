@@ -11,6 +11,7 @@ import {
   GitTimeoutSettingError,
   defaultGitTimeoutMs,
 } from "../../git/timeout.js";
+import { isRepoPath } from "../../git/repo-path.js";
 import {
   MAX_OUTPUT_BYTES,
   ProcessFailure,
@@ -125,9 +126,6 @@ export type IgnoreVerdict =
 
 const IGNORE_TEXT_MAX = 200;
 
-/** `/` separated names of letters, digits, `.`, `_` and `-`, the first not starting with a dash. */
-const SAFE_PATH_RE = /^[A-Za-z0-9._][A-Za-z0-9._-]*(\/[A-Za-z0-9._-]+)*$/;
-
 /** Text from git for a message: control characters become `?`, the length is capped. */
 function printableCapped(text: string): string {
   // eslint-disable-next-line no-control-regex
@@ -150,10 +148,7 @@ function printableCapped(text: string): string {
 export function checkIgnore(repo: string, repoPath: string): IgnoreVerdict {
   // Only plain names: `check-ignore` reads a path as a pathspec, so a colon
   // (pathspec magic), a glob character or a leading dash must never reach it.
-  if (
-    !SAFE_PATH_RE.test(repoPath) ||
-    repoPath.split("/").some((part) => part === "." || part === "..")
-  ) {
+  if (!isRepoPath(repoPath)) {
     throw new LintGitError("path-invalid", "a repository path is not valid");
   }
   const plain = runGit(repo, ["check-ignore", "-q", "--", repoPath]);

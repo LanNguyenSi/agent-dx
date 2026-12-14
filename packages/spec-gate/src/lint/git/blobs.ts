@@ -15,21 +15,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { specsRootProblem } from "../../formats/specs-root.js";
 import { COMMIT_RE } from "../../formats/validate.js";
+import { isRepoPath } from "../../git/repo-path.js";
 import { LintGitError, runGit } from "./exec.js";
-
-/** A repository path: `/` separated names, no `.` or `..`, no glob or option characters. */
-const REPO_PATH_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 
 const FILE_MODES = new Set(["100644", "100755"]);
 
-/** Whether `p` is a repository path the git reads accept. */
-export function isRepoPath(p: string): boolean {
-  return (
-    REPO_PATH_RE.test(p) &&
-    !p.startsWith("-") &&
-    !p.split("/").some((part) => part === "." || part === "..")
-  );
-}
+export { isRepoPath };
 
 /**
  * The path of `specDir` relative to the repository top level, `/`
