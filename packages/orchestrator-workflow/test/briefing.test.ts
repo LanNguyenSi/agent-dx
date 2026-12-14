@@ -1062,6 +1062,16 @@ describe(
       },
     );
 
+    it("masks a forged suggestion line that carries a control character", () => {
+      const result = run(["--x\n(Did you mean \u001b[31mEVIL", "-"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(result.stderr).toContain("--x\\n(Did you mean \\u001b[31mEVIL");
+      expect(
+        result.stderr.split("\n").filter((l) => l.startsWith("(Did")),
+      ).toEqual([]);
+    });
+
     it("keeps the suggestion line of the option parser on its own line", () => {
       const result = run(["--formt"]);
       expect(result.status).toBe(2);

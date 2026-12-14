@@ -1797,19 +1797,22 @@ const validateReviewReportCommand = program
 // Commander echoes the offending argument in its usage error. Mask control
 // characters in it so an argument cannot send a terminal escape or start a
 // line of its own; the trailing newline commander adds is kept. The
-// suggestion line commander appends ("(Did you mean ...?)") holds only known
-// command or option names, so it is written as it is, on its own line.
-const SUGGESTION_MARK = "\n(Did you mean ";
+// suggestion line commander appends is "(Did you mean NAME?)" or "(Did you
+// mean one of NAME, NAME?)" with known command or option names, so it is
+// written as it is, on its own line, only when the whole final line has that
+// shape. Any other tail, such as one an argument forged, is masked with the
+// rest of the message.
+const SUGGESTION_LINE = /^\(Did you mean [A-Za-z0-9 ,._-]+\?\)$/;
 function writeMaskedUsageError(
   message: string,
   write: (text: string) => void,
 ): void {
   const body = message.endsWith("\n") ? message.slice(0, -1) : message;
-  const cut = body.lastIndexOf(SUGGESTION_MARK);
+  const cut = body.lastIndexOf("\n(Did you mean ");
   const masked =
-    cut < 0
-      ? escapeControlChars(body)
-      : `${escapeControlChars(body.slice(0, cut))}${body.slice(cut)}`;
+    cut >= 0 && SUGGESTION_LINE.test(body.slice(cut + 1))
+      ? `${escapeControlChars(body.slice(0, cut))}${body.slice(cut)}`
+      : escapeControlChars(body);
   write(`${masked}${body === message ? "" : "\n"}`);
 }
 
