@@ -5,9 +5,10 @@
  *
  * Each file is read through the lint's hardened reader and its parser. A
  * file that does not load is reported as `null` and names its problem in an
- * `errors` list of codes; an optional file that is simply absent (a draft
- * with no `triage.json`, a spec not yet proposed with no `bindings.log`) is
- * not an error and reads as empty.
+ * `errors` list of codes, repeated position by position in `error_details`
+ * with the file it came from; an optional file that is simply absent (a
+ * draft with no `triage.json`, a spec not yet proposed with no
+ * `bindings.log`) is not an error and reads as empty.
  *
  * The triage class is reported both as the file stored it and as
  * `src/triage/` derives it from the fields, so a stale stored class shows
@@ -52,6 +53,12 @@ export interface ResidualState {
   open_ids: string[];
 }
 
+/** One `errors` entry with the spec-dir-relative file it came from. */
+export interface StatusErrorDetail {
+  code: string;
+  file: string;
+}
+
 export interface StatusReport {
   format: typeof STATUS_REPORT_FORMAT;
   spec: string | null;
@@ -65,6 +72,7 @@ export interface StatusReport {
   bindings_log: { entries: number; propose_commit: string | null } | null;
   acks: number | null;
   errors: string[];
+  error_details: StatusErrorDetail[];
 }
 
 export type StatusResult =
@@ -141,13 +149,18 @@ export function statusSpecDir(specDir: string): StatusResult {
   }
   const dir = path.resolve(specDir);
   const errors: string[] = [];
+  const errorDetails: StatusErrorDetail[] = [];
+  const pushError = (code: string, file: string): void => {
+    errors.push(code);
+    errorDetails.push({ code, file });
+  };
 
   const spec = load1(dir, "spec.md", parseSpec, true);
-  if (spec.state === "error") errors.push(spec.code);
+  if (spec.state === "error") pushError(spec.code, "spec.md");
   const specValue: Spec | null = spec.state === "ok" ? spec.value : null;
 
   const plan = load1<TestPlan>(dir, "testplan.yaml", parseTestPlan, true);
-  if (plan.state === "error") errors.push(plan.code);
+  if (plan.state === "error") pushError(plan.code, "testplan.yaml");
 
   const questions = load1<Questions>(
     dir,
@@ -155,19 +168,19 @@ export function statusSpecDir(specDir: string): StatusResult {
     parseQuestions,
     false,
   );
-  if (questions.state === "error") errors.push(questions.code);
+  if (questions.state === "error") pushError(questions.code, "questions.json");
 
   const triage = load1<Triage>(dir, "triage.json", parseTriage, false);
-  if (triage.state === "error") errors.push(triage.code);
+  if (triage.state === "error") pushError(triage.code, "triage.json");
 
   const bindings = load1(dir, "bindings.yaml", parseBindings, false);
-  if (bindings.state === "error") errors.push(bindings.code);
+  if (bindings.state === "error") pushError(bindings.code, "bindings.yaml");
 
   const log = loadBindingsLog(dir, "bindings.log");
-  if (log.state === "error") errors.push(log.code);
+  if (log.state === "error") pushError(log.code, "bindings.log");
 
   const acks = load1<Ack[]>(dir, "acks.yaml", parseAcks, false);
-  if (acks.state === "error") errors.push(acks.code);
+  if (acks.state === "error") pushError(acks.code, "acks.yaml");
 
   const questionsValue: Questions | null =
     questions.state === "ok"
@@ -238,6 +251,7 @@ export function statusSpecDir(specDir: string): StatusResult {
             ? acks.value.length
             : 0,
       errors,
+      error_details: errorDetails,
     },
   };
 }

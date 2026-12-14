@@ -577,7 +577,7 @@ spec-gate status specs/truncate-ellipsis
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa"},"acks":1,"errors":[],"gate_version":"<version>"}
+{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa"},"acks":1,"errors":[],"error_details":[],"gate_version":"<version>"}
 ```
 
 ```sh

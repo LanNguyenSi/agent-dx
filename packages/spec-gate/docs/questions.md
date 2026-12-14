@@ -125,10 +125,14 @@ and propose commit, and the ack count. It ends with `gate_version`, the version 
 wrote the report.
 
 A file that does not load is reported as `null` and names its code in an
-`errors` list. An optional file that is simply absent is not an error: a
-draft with no `triage.json` reads as no class, and a spec not yet proposed
-with no `bindings.log` reads as zero entries. Exits 0 for a report and 2 on a
-usage error or a directory that is not one.
+`errors` list; `error_details` repeats the same list, entry by entry, as
+`{code, file}` objects naming the spec-dir-relative file each error came
+from (`spec.md`, `testplan.yaml`, `questions.json`, `triage.json`,
+`bindings.yaml`, `bindings.log`, `acks.yaml`). The two lists always have the
+same length and order. An optional file that is simply absent is not an
+error: a draft with no `triage.json` reads as no class, and a spec not yet
+proposed with no `bindings.log` reads as zero entries. Exits 0 for a report
+and 2 on a usage error or a directory that is not one.
 
 ## Exit codes
 
