@@ -63,7 +63,47 @@ interface Refusal {
 const bindingsFile = (dir: string): string =>
   path.join(dir, SPEC_REL, "bindings.yaml");
 
+/** Puts a probe artefact of one kind at the path it is given. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type MakeProbe = (file: string) => void;
+
+const probeFile = (dir: string): string =>
+  path.join(dir, SPEC_REL, "review", "coldread.probe.md");
+
+/** The probe artefact the work tree gets after the merge, `make` writes the entry. */
+function withProbe(make: MakeProbe): typeof leaveAsMerged {
+  return (repo) => {
+    fs.mkdirSync(path.dirname(probeFile(repo.dir)), { recursive: true });
+    make(probeFile(repo.dir));
+  };
+}
+
 const REFUSALS: Refusal[] = [
+  {
+    code: "probe-artefact-present",
+    from: "a regular file review/coldread.probe.md in the work tree",
+    says: [
+      `${SPEC_REL}/review/coldread.probe.md is present or cannot be checked`,
+    ],
+    after: withProbe((file) => fs.writeFileSync(file, "a probe cold read\n")),
+  },
+  {
+    code: "probe-artefact-present",
+    from: "a dangling symlink at review/coldread.probe.md",
+    says: [
+      `${SPEC_REL}/review/coldread.probe.md is present or cannot be checked`,
+    ],
+    after: withProbe((file) => fs.symlinkSync("no-such-target", file)),
+  },
+  {
+    code: "probe-artefact-present",
+    from: "a directory at review/coldread.probe.md",
+    says: [
+      `${SPEC_REL}/review/coldread.probe.md is present or cannot be checked`,
+    ],
+    after: withProbe((file) => fs.mkdirSync(file)),
+  },
   {
     code: "not-regular",
     from: "a symbolic link committed in place of bindings.yaml",

@@ -38,6 +38,11 @@ import {
 } from "../lint/git/index.js";
 import { specDirState } from "../lint/files.js";
 import { MAX_OUTPUT_BYTES, runGit } from "../lint/git/exec.js";
+import {
+  PROBE_ARTEFACT_CODE,
+  PROBE_ARTEFACT_MESSAGE,
+  probeArtefactInWorkTree,
+} from "../probe-artefact.js";
 import { ExportError } from "./errors.js";
 import type { ExportErrorCode } from "./errors.js";
 import { assertCanonicalBindingPaths } from "./paths.js";
@@ -165,6 +170,13 @@ export function loadMergedSpecDir(
     throw new ExportError(
       "spec-dir-invalid",
       "the spec directory is the repository root; a spec lives in a directory of its own",
+    );
+  }
+
+  if (probeArtefactInWorkTree(specReal)) {
+    throw new ExportError(
+      PROBE_ARTEFACT_CODE,
+      `${specRel}/${PROBE_ARTEFACT_MESSAGE}`,
     );
   }
 

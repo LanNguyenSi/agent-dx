@@ -25,6 +25,11 @@ import {
   writeSpec,
 } from "./helpers.js";
 
+/** Puts a probe artefact of one kind at the path it is given. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type MakeProbe = (file: string) => void;
+
 /** Every file of the spec directory, to prove that a refusal wrote nothing. */
 function snapshot(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -280,6 +285,34 @@ describe("spec-gate propose", { timeout: 60_000 }, () => {
     const usage = await runCli(["propose"]);
     expect(usage.code).toBe(2);
   });
+
+  it.each<[string, MakeProbe]>([
+    ["a regular file", (file) => fs.writeFileSync(file, "a probe cold read\n")],
+    ["a dangling symlink", (file) => fs.symlinkSync("no-such-target", file)],
+    ["a directory", (file) => fs.mkdirSync(file)],
+  ])(
+    "the CLI refuses a review/coldread.probe.md in the work tree, %s: exit 2, probe-artefact-present, nothing written",
+    async (_what, make) => {
+      const { repo } = await draftRepo();
+      make(path.join(repo.spec, "review", "coldread.probe.md"));
+      const spec = readSpec(repo, "spec.md");
+      const run = await runCli([
+        "propose",
+        repo.spec,
+        "--repo",
+        repo.dir,
+        "--default-ref",
+        REMOTE_MAIN,
+      ]);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toMatch(
+        /^spec-gate: propose: probe-artefact-present: review\/coldread\.probe\.md is present or cannot be checked: [^\n]+\n$/,
+      );
+      expect(specExists(repo, "bindings.log")).toBe(false);
+      expect(readSpec(repo, "spec.md")).toBe(spec);
+    },
+  );
 
   it("refuses a spec directory that is a symlink, and a spec.md or bindings.yaml that is not a regular file", async () => {
     const { repo } = await draftRepo();

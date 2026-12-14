@@ -154,6 +154,8 @@ const NOT_CARRIED: Record<string, string> = {
   "drafts/commands.yaml": 'commands:\n  test:\n    argv: ["npm", "test"]\n',
   "evidence/TP-1.jsonl": "{}\n",
   "review/coldread.md": "---\ndigest: sha256:00\nindependent: true\n---\n",
+  "review/coldread.probe.md":
+    "---\ndigest: sha256:00\nindependent: true\n---\n",
   "bindings.log": "{}\n",
   "acks.yaml": "[]\n",
 };
@@ -354,7 +356,8 @@ describe("a carry-over that is written", () => {
     const run = await intakeFile(carryOptions(c));
     expect(run).toEqual({ stdout: "", exitCode: 0 });
 
-    // The copy set: no discovery.md, drafts, evidence, review, log or acks.
+    // The copy set: no discovery.md, drafts, evidence, review (the probe
+    // cold read included), log or acks.
     expect(Object.keys(snapshot(c.newDir)).sort()).toEqual([
       "bindings.yaml",
       "questions.json",

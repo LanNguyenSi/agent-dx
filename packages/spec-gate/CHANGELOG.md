@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read is `review/coldread.probe.md`. A probe result is never accepted by
   `propose`, `approve-check`, `export --format ow` or `closure`, which take no
   such option. Without the option nothing changes.
+- `propose`, `approve-check`, `export --format ow` and `closure` refuse with
+  `probe-artefact-present` while the spec directory holds an entry at
+  `review/coldread.probe.md` (a file, a link or a directory), the cold read of a
+  run against a probe command set. `propose`, `export` and `closure` look at the
+  work tree, `approve-check` at the commit it judges (condition 4). The code is
+  listed in `docs/export.md`, `docs/closure.md` and `docs/approve.md`.
+  `intake file --carry-from` does not carry the file.
 
 ### Security
 
@@ -73,6 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 
+- `docs/roles.md` gains "Trying spec-gate before you have a command set": what
+  steps [0] to [5] give without a command set, how `--probe-commands` lets a
+  team run the cold-read loop and the final lint, what a probe run proves and
+  what it never proves, and that evidence stamping is out of scope.
 - `docs/export.md` now says that `export --check` needs no git and no
   merge: it reads `spec.md` and `testplan.yaml` from the work tree, so it
   works on a draft spec directory, and a bare `AC-1` in a slicer return

@@ -157,6 +157,51 @@ holds `class` and `rule_version`; after `--carry-from` the discoverer rewrites
 `triage.json` without `class` and `rule_version`, and `spec-gate triage` runs
 again before the translator.
 
+## Trying `spec-gate` before you have a command set
+
+A repository that has no `.spec-gate/commands.yaml` yet can still try the
+pipeline on a real ticket. Steps [0] to [5] run without a command set: the
+intake, the discovery, the triage, the translation, the questions and the
+lint all read the request and the spec files. What they cannot give is a
+digest and a passing final lint: `digest` refuses a spec whose rows refer to a
+command while the set is missing at `commands_ref` (`commands-file-missing`),
+and the lint reports `static-command-unknown` for a `static` row. Without a
+digest there is no cold read and no `lint --final`, so steps [6] and [7] are
+out of reach.
+
+`--probe-commands <file>` on `digest` and on `lint` (with or without
+`--final`) reads the command set from that file of the work tree instead of
+from `.spec-gate/commands.yaml` at `commands_ref`. The file is a command set
+in the format of `.spec-gate/commands.yaml`, for example the draft the
+translator writes to `drafts/commands.yaml`. With it a team can run the
+cold-read loop and `lint --final` against that command set. The probe run
+is marked: `digest` still prints the bare digest line on stdout and says on
+stderr that the digest comes from a probe command set, and the lint report
+carries the extra fields `probe` and `probe_commands_sha256`. The cold read of
+a probe run is saved as `review/coldread.probe.md`, not as `review/coldread.md`.
+In a probe run the lint reads the probe file for its cold-read rule, and
+outside a probe run it never reads it.
+
+What a probe run proves is that the spec reads, parses and lints cleanly
+against the command set it was given, that a cold reader could work from it,
+and that the cold read is of the digest that command set gives. What it never
+proves is that the command set is the repository's: nobody reviewed it, and no
+command ran. It gives no baseline evidence, because `evidence/` is written by
+the host runner, which this tool does not drive; stamping evidence as a probe
+is out of scope here. It is no proposal and no approval.
+
+The gates do not take a probe run for the real one. `propose`, `approve-check`,
+`export --format ow` and `closure` refuse with `probe-artefact-present` while
+`review/coldread.probe.md` exists in the spec directory. The entry counts
+whatever it is: a regular file, a link or a directory, and a path that cannot be checked counts too. `propose`, `export`
+and `closure` look at the work tree; `approve-check` looks at the commit it
+judges (the head of the pull request, or the tip of the default branch after
+the merge). The real path is the one of the greenfield rule: a pull request
+adds the command set, and after it merges a new intake of the same ticket
+file with `--carry-from <old-id>` starts the run again under a new spec id.
+The carry-over copies only the files it lists, so the probe file stays behind
+in the old spec directory and the new one has no `review/` directory.
+
 ## The cold read
 
 The cold-reader is read-only. It runs `spec-gate digest <spec-dir> --repo

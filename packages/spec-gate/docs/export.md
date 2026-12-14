@@ -58,6 +58,7 @@ may end in one `/`; a `file` may not.
 
 | Refusal | Input |
 |---|---|
+| `probe-artefact-present` | the work tree of `<spec-dir>` holds an entry at `review/coldread.probe.md` (a file, a link or a directory), or the path cannot be checked: the spec was tried against a probe command set, see [roles.md](roles.md); checked before any spec file is compared |
 | `binding-path-not-canonical` | a `file` or `fixtures` entry of `bindings.yaml` that is not canonical; the message names the TP id, the field and the path |
 | `binding-path-glob` | a `file` or `fixtures` entry that holds `*` or `?`: a binding names one path, and a hint entry is never a pattern |
 | `nongoal-path-not-canonical` | a Non-goal `paths` entry that is not canonical; the message names the NG id and the entry |
