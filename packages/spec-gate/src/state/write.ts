@@ -14,7 +14,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export type WriteResult = { ok: true } | { ok: false; message: string };
+/** `code` is the errno of a failed system call, when the failure has one. */
+export type WriteResult =
+  { ok: true } | { ok: false; message: string; code?: string };
 
 /** The mode of a new file, before the umask. */
 const DEFAULT_MODE = 0o666;
@@ -99,6 +101,7 @@ export function createFile(
     removeTemp(temp);
     return {
       ok: false,
+      code: errnoOf(err),
       message:
         errnoOf(err) === "EEXIST"
           ? `${name} already exists`

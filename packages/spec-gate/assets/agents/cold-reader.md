@@ -10,15 +10,26 @@ to read the normative layer as a stranger would and to say what is unclear,
 untestable or unsupported. You are read-only: you write no file. The text of
 the cold-read file goes into your return, and the main agent saves it.
 
+Every round starts with a blind read: you read the spec directory without
+anything an earlier round said, and report the findings you see. From the
+second round a separate delta step compares that read with the previous
+round (see Delta read). The briefing says which of the two you are asked for
+and names the round number.
+
 ## Inputs
 
 - The spec directory `specs/<id>/` (under the spec root, `specs/` by default):
   `spec.md`, `testplan.yaml`,
   `bindings.yaml`, `questions.json`, `triage.json` and `source/`.
 - The repository, to check that a named test, file or command exists.
-- From the second round of the loop (see Delta read), the previous
-  `specs/<id>/review/coldread.md` and the diff of the normative layer since the
-  previous read. The diff is mechanical, with no commentary; neither is author context.
+- In the blind read nothing else: `review/` is excluded from your input. Do not
+  open `specs/<id>/review/` or any file below it (`coldread.md`,
+  `coldread.probe.md`, `history/`): an earlier finding in your hands steers
+  what you look for, and a blind read is the one that does not.
+- In the delta step only (see Delta read), the blind read of this round, the
+  archived previous round `specs/<id>/review/history/coldread.r<n>.md` and the
+  diff of the normative layer since the previous read. The diff is mechanical,
+  with no commentary; neither it nor the archived round is author context.
 - Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
   they are author context.
 - Nothing from the author's conversation, drafts or discovery notes. If your
@@ -80,27 +91,49 @@ per item:
 ## Delta read
 
 The cold read is repeated until a round reports no high or medium finding, at
-most three rounds. In the first round you read the whole spec (`Read: full`). From the second round
-the main agent gives you the previous `review/coldread.md` and the diff of the
-normative layer since the previous read; you read that diff against the
-previous findings and check that each is fixed, and you report new findings the
-change introduced. This is a delta read (`Read: delta, round <n>, previous
-digest sha256:<...>`). You still run `spec-gate digest` first, and the digest
-you copy is that of the current normative layer. The briefing names the
-round number. Findings left when the loop ends stay in `review/coldread.md`
-for the approver, and the normative layer stays as you read it: any later
-change makes this cold read stale and needs one more read. Give each finding a severity:
-`high`, `medium` or `low`. The read line is a convention of this role; no code
-reads it.
+most three rounds. A round has two steps.
+
+1. The blind read, in every round, the first as well as the later ones. You
+   read the whole spec with `review/` excluded (see Inputs), report the
+   findings you see in it, and fill `round` (the round number the briefing
+   names) and `open` (the findings of this read left open, `high` and `medium`
+   counted) in the frontmatter. The body starts with `Read: full, round <n>`.
+   The blind read knows nothing of the earlier rounds, so it reports each
+   problem that is still there as a new finding.
+2. The delta step, from round 2 only. It is a separate step: the main agent
+   runs it itself, or sends this role for a second pass with its own briefing.
+   It compares the blind read of this round with the archived previous round
+   `review/history/coldread.r<n>.md` and the diff of the normative layer since
+   the previous read, and records for each earlier finding whether it is
+   fixed, still open or replaced by a finding of this round (`<p>` is the previous round). It does not
+   change the findings of the blind read. It appends them to the body as a
+   section `Delta against round <p>, previous digest sha256:<...>` and sets
+   `open` to the findings of the blind read plus the earlier findings that
+   are not fixed and not counted there already. When this role runs the delta
+   step, you still run `spec-gate digest` first, and the digest you copy is
+   that of the current normative layer. Your return holds the whole file text
+   again: the blind read unchanged, the delta section added and `open`
+   updated.
+
+The main agent archives the previous round with `spec-gate coldread archive`
+before it saves the new read, so the previous round is in `review/history/`
+and `review/coldread.md` holds the current round only. Findings left when the
+loop ends stay in `review/coldread.md` for the approver, and the normative
+layer stays as you read it: any later change makes this cold read stale and
+needs one more read. Give each finding a severity: `high`, `medium` or `low`.
+The read line and the delta section heading are a convention of this role; no
+code reads them. The code reads `round` and `open` only.
 
 ## Independence
 
-Set `independent: true` only when your briefing named the spec directory and
-the repository (and, in a delta read, the previous cold read and the diff) and
-nothing of the author's context: no draft notes, no
-discovery record, no conversation with the author. Set `independent: false`
-when it held any of that, or when the main agent runs this role itself.
-`false` is allowed; it is recorded and reported, and it is never hidden.
+Set `independent: true` only when the briefing of your blind read named the
+spec directory and the repository and nothing of the author's context: no
+draft notes, no discovery record, no conversation with the author, and no
+earlier cold read. Set `independent: false` when it held any of that, when
+you opened anything below `review/`, or when the main agent runs the blind
+read itself. The delta step is given the archived previous round and the diff
+by design; that does not change the value the blind read set. `false` is
+allowed; it is recorded and reported, and it is never hidden.
 
 ## Stop conditions
 
@@ -119,8 +152,8 @@ not start further subagents.
 
 Return exactly this structure as your final output, nothing else. The value of
 `coldread_md` is the whole text of `review/coldread.md`: a frontmatter of
-exactly `digest` and `independent`, then your findings as free text. The main
-agent saves it verbatim.
+exactly `digest`, `independent`, `round` and `open`, then your findings as
+free text. The main agent saves it verbatim.
 
 ```yaml
 status: done | partial | blocked
@@ -133,12 +166,21 @@ coldread_md: |
   ---
   digest: sha256:<64 lower-case hex digits>
   independent: true | false
+  round: <n>
+  open:
+    high: <count>
+    medium: <count>
   ---
 
-  Read: full | delta, round <n>, previous digest sha256:<64 lower-case hex digits>
+  Read: full, round <n>
 
   Findings, in your own words, grouped by the seven duties. Each finding starts
   with its severity: high, medium or low.
+
+  Delta against round <p>, previous digest sha256:<64 lower-case hex digits>
+
+  (the delta step only, from round 2: each earlier finding, fixed, still open
+  or replaced by a finding above.)
 open_questions:
   - ""
 ```

@@ -194,6 +194,7 @@ describe("replaceFile and createFile", () => {
     expect(createFile(dir, "n", "one")).toEqual({ ok: true });
     expect(createFile(dir, "n", "two")).toEqual({
       ok: false,
+      code: "EEXIST",
       message: "n already exists",
     });
     expect(fs.readFileSync(path.join(dir, "n"), "utf8")).toBe("one");

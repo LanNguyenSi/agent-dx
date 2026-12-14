@@ -56,6 +56,7 @@ it is given.
 | `specs/<id>/questions.json` | questions and their answers |
 | `specs/<id>/evidence/` | evidence envelopes written by a runner, one `TP-<n>.jsonl` per test-plan row |
 | `specs/<id>/review/coldread.md` | the cold reader's record: the digest it read and whether it worked independently, then its findings as free text |
+| `specs/<id>/review/history/coldread.r<n>.md`, `coldread.probe.r<n>.md` | the cold reads of earlier rounds, moved there by `spec-gate coldread archive`; read by no check and not part of the digest |
 | `.spec-gate/config.yaml` | repo-wide settings |
 | `.spec-gate/commands.yaml` | the only commands a runner may execute |
 
@@ -1055,9 +1056,9 @@ Findings, in the reader's own words.
   `coldread-outcome-cap`, see
   [lint.md](lint.md)).
 - The body is free text that no code reads, and it is not part of the digest.
-  The read line at its start (`Read: full`, or `Read: delta, round <n>,
-  previous digest sha256:<...>`) is a convention of the cold-reader role, not
-  part of the format.
+  The read line at its start (`Read: full, round <n>`) and, from round 2,
+  the section `Delta against round <p>, previous digest sha256:<...>` are a
+  convention of the cold-reader role, not part of the format.
   The frontmatter lines follow the character rule below.
 - Any other key, a missing required key, a frontmatter that is missing or
   not closed, a value of the wrong type and the YAML problems of "YAML and
@@ -1065,6 +1066,19 @@ Findings, in the reader's own words.
   two keys, with another key, or with a negative or non-integer count, and a
   `round` that is not a positive integer. The parser is `parseColdRead`; a
   byte order mark at the start is removed.
+
+Each round reads blind first: the cold reader reads the spec directory with
+`review/` excluded from its input, reports its own findings and fills `round`
+and `open`. From the second round a separate delta step compares that read with the
+archived previous round and records in the body which earlier findings are
+fixed, and sets `open` to what the round leaves open. Before the new read is
+saved, `spec-gate coldread archive <spec-dir>` (see
+[commands.md](commands.md)) moves the previous file to
+`review/history/coldread.r<n>.md`, `n` being its `round`, or one more than the
+highest archive number when it records none; a probe cold read goes to
+`review/history/coldread.probe.r<n>.md` the same way. The history is a
+directory below `review/`: no check reads it, it is no probe artefact, and the
+digest does not cover it.
 
 The file is written by the cold reader's text being saved by the main agent
 or a person. It is set by no code step, and it is no reference revision, so

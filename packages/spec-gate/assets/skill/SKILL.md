@@ -117,7 +117,8 @@ while any is open. A person answers; the main agent records it with
 `spec-gate answer <spec-dir> <question-id> --answer <text> --channel <file|chat|comment> --author <login>`.
 The author is the login of the person who answered, never the agent's own, and
 `--accept-recommended` is used only when that person chose the recommended
-option. Then run the translator's decision pass of step [3].
+option. `--provisional` (with `--until <text>` saying what it depends on) records a working
+answer that a later `spec-gate answer` replaces, and `--confirm` makes it final. Then run the translator's decision pass of step [3].
 
 ### [4b] Baseline evidence (host runner; no role, no verb)
 
@@ -141,16 +142,42 @@ not acknowledged away.
 
 The light profile has no cold read: skip to the final lint of item 5.
 
-1. Run `spec-gate digest <spec-dir> --repo <repo>` first. The cold-reader runs
+Each round reads blind first and, from round 2, runs a separate delta step.
+
+1. From round 2, archive the previous round before anything else:
+   `spec-gate coldread archive <spec-dir>` moves `review/coldread.md` to
+   `review/history/coldread.r<n>.md`, `n` being the `round` the file records
+   (one more than the highest archive number when it records none), and
+   refuses to replace an archive that exists. The lint, the digest and the
+   probe-artefact checks never read `review/history/`.
+2. Run `spec-gate digest <spec-dir> --repo <repo>` first. The cold-reader runs
    it itself, copies its single line into `digest`, and only then reads.
-2. The cold-reader reads the spec directory, except `discovery.md` and
-   `drafts/`, which are author context it never opens, and returns the text of
-   `review/coldread.md` in its YAML return. It writes no file.
-3. The main agent saves that text verbatim as `<spec-dir>/review/coldread.md`.
+3. Blind read: the cold-reader reads the spec directory, except `discovery.md`
+   and `drafts/`, which are author context it never opens, and `review/`,
+   which is excluded from its input so that no earlier finding steers it. It
+   reports the findings it sees, fills `round` and `open` in the frontmatter,
+   and returns the text of `review/coldread.md` in its YAML return. It writes
+   no file.
+4. The main agent saves that text verbatim as `<spec-dir>/review/coldread.md`.
    With subagents and a briefing that held nothing but the spec directory, the
    file says `independent: true`; run inline by the main agent, it says
    `independent: false`.
-4. Findings go back to the translator. Any change to the normative layer
+5. Delta step, from round 2: a separate step, run by the main agent or by the
+   cold-reader as a second pass with its own briefing. It compares the saved
+   blind read with the archived previous round `review/history/coldread.r<n>.md`
+   and records which earlier findings are fixed in a delta section of the body
+   of `review/coldread.md`, and sets `open` to the findings the round leaves
+   open, the earlier ones that are not fixed included. After each cold read the main
+   agent keeps a copy of the normative files the digest covers, outside the
+   spec directory; for the delta step of the next round it hands over a
+   mechanical unified diff of that copy against the current files
+   (`spec.md`, `testplan.yaml`, and the commands at `commands_ref` when
+   `commands_ref` changed), with no commentary added, and the briefing names
+   the round number. Without such a copy the delta step works from the two
+   reads alone. When the cold-reader runs the delta step it still runs
+   `spec-gate digest` first and returns the whole file text, which the main
+   agent saves verbatim over `review/coldread.md`.
+6. Findings go back to the translator. Any change to the normative layer
    changes the digest, so the cold read is repeated for the new digest
    (`coldread-stale` otherwise). Each finding carries a severity (high,
    medium or low). The loop ends after a round that reports no high or medium
@@ -158,20 +185,13 @@ The light profile has no cold read: skip to the final lint of item 5.
    in `review/coldread.md` for the approver. After the round that ends the
    loop the normative layer stays as read; any later change to it makes the
    cold read stale (`coldread-stale` blocks the final lint) and needs one more
-   read, a delta read being enough, before `propose`. That read only restores a current digest: it is not a loop round and does not count toward the three. From the second round the main agent
-   briefs the cold-reader with the previous `review/coldread.md` and the diff
-   of the normative layer since the previous read (`spec.md`, `testplan.yaml`,
-   and the commands at `commands_ref` when `commands_ref` changed): a delta
-   read, which the cold-reader records in the body of `review/coldread.md`.
-   The cold-reader still runs `spec-gate digest` first. After each cold read the main
-   agent keeps a copy of the normative files the digest covers, outside the
-   spec directory; for the next read it hands over a mechanical unified diff of
-   that copy against the current files, with no commentary added, and the
-   briefing names the round number. Without such a copy the next read is a
-   full read. The previous cold read and that diff are not author context, so
-   a delta read can still say `independent: true`; author notes in the briefing
-   make it `false`.
-5. Run `spec-gate lint <spec-dir> --final --repo <repo> --default-ref <default-ref>`
+   read, a blind read, before `propose`. That read only restores a current
+   digest: it is not a loop round and does not count toward the three, it
+   records the round that ended the loop, and it is saved over the stale file
+   without an archive. The archived previous round and the diff are not author
+   context, and the blind read gets neither of them, so it can say
+   `independent: true`; author notes in its briefing make it `false`.
+7. Run `spec-gate lint <spec-dir> --final --repo <repo> --default-ref <default-ref>`
    until it reports no error. This final lint comes before `propose`.
 
 ### [7] Propose and approval (main agent; host actions)
@@ -216,6 +236,7 @@ says per test-plan row whether the evidence proves it.
 | `drafts/commands.yaml` | translator (a proposal that never runs) |
 | `evidence/` | the host runner; never a model role or the main agent |
 | `acks.yaml` | `lint-ack` |
-| `review/coldread.md` | the main agent, from the cold-reader's return |
+| `review/coldread.md` | the main agent, from the cold-reader's return or its own delta step |
+| `review/history/` | `coldread archive` only |
 | `bindings.log` | `propose` and `bind` |
 | `.spec-gate/` | a person, in a pull request of its own |
