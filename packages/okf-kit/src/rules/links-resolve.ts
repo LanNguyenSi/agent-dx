@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+import { isInside, physicalDir, resolveWithin } from "../bounded-walk.js";
 import { extractMarkdownLinks } from "../links.js";
 import type { Finding, Rule } from "../types.js";
 
@@ -74,107 +74,6 @@ interface Bound {
   root: string;
   /** What the finding calls it. */
   name: "repository" | "bundle";
-}
-
-/** Symlinks followed for one link, like the kernel's `ELOOP` limit. */
-const MAX_SYMLINK_HOPS = 40;
-
-/**
- * Looks `target` (an absolute path lexically inside `root`, the physical
- * bound) up the way the filesystem would, without ever naming a path outside
- * `root`:
- *
- * - `found`: every part exists and every symlink on the way ends inside `root`;
- * - `missing`: a part does not exist (or cannot be read), or the symlinks form
- *   a loop (more than `MAX_SYMLINK_HOPS` of them);
- * - `outside`: a symlink, or a `..` inside a symlink's target, leads out of
- *   `root`. The walk stops there, so nothing beyond it is looked up.
- *
- * The directory the walk stands in is always a physical path (it only ever
- * steps into parts that are not symlinks), so a relative symlink target and
- * its `..` parts are judged against the real directory, as the kernel would.
- * An absolute symlink target is followed only when it is spelled with the
- * bound's own physical path as its prefix; any other spelling (an alias of
- * the root such as `/tmp` for `/private/tmp`) cannot be judged without
- * resolving it on disk, and counts as outside.
- */
-function resolveWithin(
-  root: string,
-  target: string,
-): "found" | "missing" | "outside" {
-  const queue = splitParts(path.relative(root, target));
-  let dir = root;
-  let hops = 0;
-  while (queue.length > 0) {
-    const part = queue.shift() as string;
-    if (part === ".") continue;
-    if (part === "..") {
-      if (dir === root) return "outside";
-      dir = path.dirname(dir);
-      continue;
-    }
-    const candidate = path.join(dir, part);
-    let isLink: boolean;
-    try {
-      isLink = fs.lstatSync(candidate).isSymbolicLink();
-    } catch {
-      return "missing";
-    }
-    if (!isLink) {
-      dir = candidate;
-      continue;
-    }
-    hops += 1;
-    if (hops > MAX_SYMLINK_HOPS) return "missing";
-    let linkTarget: string;
-    try {
-      linkTarget = fs.readlinkSync(candidate);
-    } catch {
-      return "missing";
-    }
-    // An empty target (possible on macOS, refused by Linux) resolves to nothing.
-    if (linkTarget === "") return "missing";
-    if (path.isAbsolute(linkTarget)) {
-      const rootParts = splitParts(root);
-      const targetParts = splitParts(linkTarget);
-      const underRoot = rootParts.every((p, i) => targetParts[i] === p);
-      if (!underRoot) return "outside";
-      queue.unshift(...targetParts.slice(rootParts.length));
-      dir = root;
-    } else {
-      queue.unshift(...splitParts(linkTarget));
-    }
-  }
-  return "found";
-}
-
-function splitParts(p: string): string[] {
-  return p.split(path.sep).filter((part) => part !== "");
-}
-
-/**
- * `dir` with its symbolic links resolved, or `dir` as spelled (made absolute)
- * when it cannot be resolved; a bundle or repository root that cannot be
- * read has nothing to look up in anyway.
- */
-function physicalDir(dir: string): string {
-  try {
-    return fs.realpathSync(dir);
-  } catch {
-    return path.resolve(dir);
-  }
-}
-
-/**
- * Whether `target` lies inside `root`. Lexical, like `isWithinRepoRoot`
- * (judged with `path.relative`, never a string prefix): symlinks are not
- * resolved, so no filesystem access is needed to decide.
- */
-function isInside(root: string, target: string): boolean {
-  const rel = path.relative(root, target);
-  return (
-    rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)
-  );
 }
 
 /**

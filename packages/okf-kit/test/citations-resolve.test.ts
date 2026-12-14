@@ -3064,6 +3064,41 @@ describe("citations-resolve: log.md step-5 per-entry scoping", () => {
     }
   });
 
+  it.each([
+    ["a nested `- ` bullet", "  - nested note, patched `foo.ts:999` too."],
+    ["an indented `#` line", "  # note: patched `foo.ts:999` too."],
+  ])(
+    "%s is a continuation line of its entry, not a new one, so step 5 still reaches the entry's full path",
+    (_label, continuationLine) => {
+      const tmpRoot = fs.mkdtempSync(
+        path.join(os.tmpdir(), "okf-citations-resolve-log-indent-"),
+      );
+      try {
+        writeTwoFooFiles(tmpRoot);
+        writeLog(tmpRoot, [
+          "## 2026-10-25",
+          "",
+          "- 2026-10-25T10:00:00Z, patched `src/a/foo.ts:1` first,",
+          continuationLine,
+          "",
+        ]);
+
+        const findings = citationsResolveRule.run(
+          loadBundle(path.join(tmpRoot, "docs/okf"), tmpRoot),
+        );
+        // An entry starts at a `- ` or `#` at COLUMN 0 only. An indented
+        // one would cut the scope short, leave `src/a/foo.ts:1` out of it
+        // and let the bare `foo.ts:999` fall to the two-file ambiguity.
+        const f = findingFor(findings, "foo.ts:999");
+        expect(f).toBeDefined();
+        expect(f?.message).toContain("[range-exceeds-file]");
+        expect(f?.detail).toBe("resolvedTo: src/a/foo.ts");
+      } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("a non-log doc keeps the whole-doc step 5 across paragraphs and list items", () => {
     const tmpRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), "okf-citations-resolve-nonlog-scope-"),
@@ -3194,6 +3229,59 @@ describe("citations-resolve: log.md continuation per-entry scoping", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    [
+      "in the same entry as its start",
+      [
+        "## 2026-10-25",
+        "",
+        "- 2026-10-25T10:00:00Z, patched `src/a/foo.ts:1`-`999` in one go.",
+        "",
+      ],
+      true,
+    ],
+    [
+      "behind an entry boundary",
+      [
+        "## 2026-10-25",
+        "",
+        "- 2026-10-25T18:33:20Z, added `src/a/foo.ts:1` wiring.",
+        "- 2026-10-24T10:00:00Z, an older note ends on a dangling -`999`.",
+        "",
+      ],
+      false,
+    ],
+  ])(
+    "a split range whose end sits %s",
+    (_label, logLines: string[], extendsRange: boolean) => {
+      const tmpRoot = fs.mkdtempSync(
+        path.join(os.tmpdir(), "okf-citations-resolve-cont-split-"),
+      );
+      try {
+        writeFoo(tmpRoot);
+        fs.mkdirSync(path.join(tmpRoot, "docs/okf"), { recursive: true });
+        writeLog(tmpRoot, logLines);
+
+        const findings = citationsResolveRule.run(
+          loadBundle(path.join(tmpRoot, "docs/okf"), tmpRoot),
+        );
+        // The end extends the start within one entry and drifts past the
+        // 3-line file; behind an entry boundary there is no start to extend,
+        // so the tail is skipped like one at the very top of a doc.
+        const f = findingFor(findings, "src/a/foo.ts:1-999 (continuation)");
+        if (extendsRange) {
+          expect(f).toBeDefined();
+          expect(f?.message).toContain("[range-exceeds-file]");
+          expect(f?.detail).toBe("resolvedTo: src/a/foo.ts");
+        } else {
+          expect(f).toBeUndefined();
+        }
+      } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("a non-log doc keeps document-wide continuation chaining across entry-shaped lines", () => {
     const tmpRoot = fs.mkdtempSync(

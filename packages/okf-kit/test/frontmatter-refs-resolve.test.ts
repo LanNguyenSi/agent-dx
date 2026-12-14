@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCompanions } from "../src/companions.js";
 import { runCheck } from "../src/cli.js";
 import { UsageError } from "../src/errors.js";
+import { loadBundle } from "../src/bundle.js";
 import { frontmatterRefsResolveRule } from "../src/rules/frontmatter-refs-resolve.js";
 import { FIXTURES_DIR, loadFixture, runCli } from "./helpers.js";
 
@@ -172,6 +175,28 @@ describe("frontmatter-refs-resolve", () => {
     expectOne("malformed-runbook-type.md", "`lessons[0].runbook` must be");
     expectOne("malformed-derived-scalar.md", "`derived_from` must be an array");
     expectOne("malformed-derived-element.md", "`derived_from[0]` must be");
+  });
+
+  it("flags a ref that names a directory, even one whose name ends in .md", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-refs-"));
+    try {
+      fs.mkdirSync(path.join(dir, "notes.md"));
+      fs.writeFileSync(
+        path.join(dir, "doc.md"),
+        "---\ntype: reference\nderived_from:\n  - notes.md\n---\n\n# doc\n",
+      );
+      expect(frontmatterRefsResolveRule.run(loadBundle(dir))).toEqual([
+        {
+          ruleId: "frontmatter-refs-resolve",
+          severity: "error",
+          file: "doc.md",
+          message:
+            "`derived_from[0]` reference does not resolve to a file in the bundle: `notes.md`",
+        },
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("ignores a lesson entry with no runbook key", () => {

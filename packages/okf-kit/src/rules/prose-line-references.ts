@@ -602,6 +602,20 @@ function scanDoc(
           `nearest file mention \`${mention.text}\` does not resolve to a real file`,
           "notice",
         );
+      } else if ("outside" in resolution) {
+        // Not a fifth reason: the mention does not resolve to a file this
+        // rule may read, which is what `unresolvable` says. A warning, like
+        // `links-resolve`'s: the doc names a path that leaves the repository.
+        pushFinding(
+          findings,
+          doc.relPath,
+          matchedText,
+          normalizedRef,
+          docLine,
+          "unresolvable",
+          `nearest file mention \`${mention.text}\` leaves the repository, not checked`,
+          "warning",
+        );
       } else if ("ambiguous" in resolution) {
         pushFinding(
           findings,

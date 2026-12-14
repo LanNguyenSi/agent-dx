@@ -7,8 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `citations-resolve`, `prose-line-references`, `frontmatter-refs-resolve`,
+  `sources-shape` and `sources-fresh` no longer follow a symlink out of the
+  repository. They looked a path up with a plain `statSync`, `existsSync` or
+  `readFileSync`, which follows a link anywhere, so a doc could aim a citation,
+  a prose file mention, a `derived_from` entry or a `sources` entry at a link
+  to a file outside the repository and make the scan open it. They now share
+  the walk `links-resolve` already used (moved into `src/bounded-walk.ts`):
+  the path is read one part at a time from the repository root, each symlink
+  is read with `readlink` and followed only while it stays inside, and nothing
+  outside is looked up. Such a target is a warning in the wording of
+  `links-resolve` (`... leaves the repository, not checked`; a new
+  `target-outside-repository` finding for `citations-resolve`, `unresolvable`
+  for `prose-line-references`) and never an error; a `sources-fresh` source
+  that leaves the repository is skipped, as a missing one is, because
+  `sources-shape` reports it. A symlink that stays inside the repository is
+  followed and gives the findings a plain file gets. For
+  `frontmatter-refs-resolve` the bound is the repository (the bundle when no
+  repo root is known, the companion dir for an alias ref whose companion lies
+  outside the repository or when no repo root is known), so a symlink in a
+  bundle or in a companion dir that points at another file in the same
+  repository is still followed. A bundle path or `--repo-root` spelled through
+  an alias of the repository (`/tmp` for `/private/tmp` on macOS, a symlinked
+  checkout) is matched to the repository by its physical ancestors, so the
+  same bound holds for it. One exception to "a symlink that stays inside is
+  followed": an absolute symlink target spelled through such an alias is not
+  followed, because it cannot be judged without looking the alias up on disk,
+  so it counts as leaving the repository (`links-resolve` already treated it
+  this way).
+
 ### Fixed
 
+- `test-range-start-not-head` for a Go test file now names the subtest form the
+  grammar accepts, `<ident>.Run(..., func(`, instead of only `t.Run(`. The
+  JavaScript, TypeScript and PHP messages are unchanged.
 - `sources-fresh` no longer judges a doc against a day its date-only stamp
   never named. `Date.parse` does not reject a date that does not exist in its
   month, it rolls it forward into the next one, so a `timestamp` of
