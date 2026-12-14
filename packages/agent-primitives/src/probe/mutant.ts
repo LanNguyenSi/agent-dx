@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { scratchGitEnv } from "../git-env.js";
+import { gitChildCwd, gitDirArgs, scratchGitEnv } from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { createHash } from "node:crypto";
 import { runArgv } from "./run.js";
@@ -1480,7 +1480,9 @@ export function computeMutant(
 }
 
 /** Applies an already-validated `patch` mutant to the real target file
- * via `git apply`, run through `run.ts` (an argv array, no shell) so the
+ * via `git apply` on the repository at `root` (`-C`; the child starts
+ * beside the node binary, see `gitChildCwd`), run through `run.ts` (an
+ * argv array, no shell) so the
  * invocation is logged like every other command this package runs and the
  * patch path can never be read as shell syntax. `gitApply.signal` is what
  * keeps an interrupted apply from landing on the target after the
@@ -1494,14 +1496,17 @@ export function applyPatchForReal(
   const absPatchPath = path.resolve(patchPath);
   return runArgv(
     "git",
-    probeGitArgv([
-      ...GIT_CONTENT_WRITE_CONFIG_ARGS,
-      "apply",
-      "--",
-      absPatchPath,
-    ]),
+    gitDirArgs(
+      root,
+      probeGitArgv([
+        ...GIT_CONTENT_WRITE_CONFIG_ARGS,
+        "apply",
+        "--",
+        absPatchPath,
+      ]),
+    ),
     {
-      cwd: root,
+      cwd: gitChildCwd(),
       logDir,
       timeoutMs: gitApply.timeoutMs ?? DEFAULT_GIT_APPLY_TIMEOUT_MS,
       ...(gitApply.signal ? { signal: gitApply.signal } : {}),

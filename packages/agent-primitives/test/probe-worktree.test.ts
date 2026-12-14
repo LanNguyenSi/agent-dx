@@ -725,7 +725,9 @@ describe("probe(): worktree isolation, killed and survived on a clean tree", () 
       .map(([, args]) => args);
     expect(probeGitArgs).not.toHaveLength(0);
     for (const args of probeGitArgs) {
-      expect(args.slice(0, 4)).toEqual([
+      // `-C <repo>` leads every call; the maintenance pins follow it.
+      expect(args[0]).toBe("-C");
+      expect(args.slice(2, 6)).toEqual([
         "-c",
         "maintenance.auto=false",
         "-c",

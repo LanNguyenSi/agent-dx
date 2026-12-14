@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,16 +12,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   spawnSync: vi.fn(),
+  spawn: vi.fn(),
 }));
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { revExists, runGitBytes } from "../src/drift/git.js";
 import { patch } from "../src/patch/index.js";
+import { listRegisteredWorktrees } from "../src/probe/isolation.js";
+import { applyPatchForReal } from "../src/probe/mutant.js";
 import { checkoutIdentity } from "../src/snapshot/git.js";
 import { readGitState } from "../src/verify/evidence.js";
 import { gitBytes, gitText } from "../src/worktree/git.js";
 
-const mockedSpawn = vi.mocked(spawnSync);
+const mockedSpawnSync = vi.mocked(spawnSync);
+const mockedSpawn = vi.mocked(spawn);
 
 interface GitSpawn {
   command: string;
@@ -30,16 +35,35 @@ interface GitSpawn {
   cwd: string | undefined;
 }
 
+/** Every child the entry started, through `spawnSync` (the drift, patch,
+ * snapshot, verify and worktree commands) or `spawn` (the probe's argv
+ * runner). */
 function gitSpawns(): GitSpawn[] {
-  return mockedSpawn.mock.calls.map(([command, args, options]) => {
-    const argv = [...((args as readonly string[] | undefined) ?? [])];
-    const bounded = command === "/bin/sh" && argv[3] === "git";
-    return {
-      command: bounded ? "git" : command,
-      gitArgs: bounded ? argv.slice(4) : argv,
-      cwd: (options as { cwd?: string } | undefined)?.cwd,
-    };
-  });
+  return [...mockedSpawnSync.mock.calls, ...mockedSpawn.mock.calls].map(
+    ([command, args, options]) => {
+      const argv = [...((args as readonly string[] | undefined) ?? [])];
+      const bounded = command === "/bin/sh" && argv[3] === "git";
+      return {
+        command: bounded ? "git" : command,
+        gitArgs: bounded ? argv.slice(4) : argv,
+        cwd: (options as { cwd?: string } | undefined)?.cwd,
+      };
+    },
+  );
+}
+
+/** A child that has already exited 0 with no output, for the argv runner. */
+function exitedChild(): ReturnType<typeof spawn> {
+  const child = new EventEmitter() as EventEmitter & {
+    stdout: EventEmitter;
+    stderr: EventEmitter;
+    pid: number;
+  };
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.pid = 0;
+  setImmediate(() => child.emit("close", 0));
+  return child as unknown as ReturnType<typeof spawn>;
 }
 
 const tmpDirs: string[] = [];
@@ -69,10 +93,18 @@ interface Row {
   stdout: (repo: string) => string | Buffer;
   /** The repository path as the caller spells it. */
   spell: (repo: string) => string;
-  run: (repo: string) => void;
+  run: (repo: string) => void | Promise<unknown>;
 }
 
 const absolute = (repo: string): string => repo;
+
+/** A directory outside the repository for the log files of the probe's
+ * argv runner. */
+function logDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-primitives-logs-"));
+  tmpDirs.push(dir);
+  return dir;
+}
 
 const ROWS: Row[] = [
   {
@@ -144,6 +176,29 @@ const ROWS: Row[] = [
     run: (repo) => void checkoutIdentity(repo),
   },
   {
+    entry: "probe/isolation gitArgv (listRegisteredWorktrees)",
+    subcommand: "worktree",
+    stdout: () => "",
+    spell: absolute,
+    run: (repo) => listRegisteredWorktrees(repo, logDir()),
+  },
+  {
+    entry:
+      "probe/isolation gitArgv, relative repo path (listRegisteredWorktrees)",
+    subcommand: "worktree",
+    stdout: () => "",
+    spell: (repo) => path.relative(process.cwd(), repo),
+    run: (repo) => listRegisteredWorktrees(repo, logDir()),
+  },
+  {
+    entry: "probe/mutant applyPatchForReal",
+    subcommand: "apply",
+    stdout: () => "",
+    spell: absolute,
+    run: (repo) =>
+      applyPatchForReal(path.join(repo, "m.patch"), repo, logDir()),
+  },
+  {
     entry: "verify/evidence git (readGitState)",
     subcommand: "rev-parse",
     stdout: () => "abc\n",
@@ -154,12 +209,14 @@ const ROWS: Row[] = [
 
 describe("git children never start in the target repository", () => {
   beforeEach(() => {
+    mockedSpawnSync.mockReset();
     mockedSpawn.mockReset();
+    mockedSpawn.mockImplementation(() => exitedChild());
   });
 
-  it.each(ROWS)("$entry", (row) => {
+  it.each(ROWS)("$entry", async (row) => {
     const repo = tmpRepo();
-    mockedSpawn.mockReturnValue({
+    mockedSpawnSync.mockReturnValue({
       status: 0,
       signal: null,
       stdout: row.stdout(repo),
@@ -168,7 +225,7 @@ describe("git children never start in the target repository", () => {
       pid: 0,
     } as unknown as ReturnType<typeof spawnSync>);
 
-    row.run(row.spell(repo));
+    await row.run(row.spell(repo));
 
     const spawns = gitSpawns().filter(
       (s) => s.command === "git" && s.gitArgs.includes(row.subcommand),

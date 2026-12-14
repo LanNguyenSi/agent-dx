@@ -2146,6 +2146,8 @@ describe("git apply invocations", () => {
       [
         "git",
         [
+          "-C",
+          root,
           ...PROBE_GIT_CONFIG_ARGS,
           "-c",
           "core.autocrlf=false",
