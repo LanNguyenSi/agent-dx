@@ -111,7 +111,13 @@ export class AgentTasksSink implements Sink {
       }
       parsedBody = (await response.json()) as typeof parsedBody;
     } catch (err) {
-      if (signal.aborted) {
+      // Only a real timeout gets the "may have been created" warning. A
+      // request whose signal aborted for any other reason (a 4xx whose body
+      // read was still open at the deadline, a body that failed to parse
+      // afterwards) is reported as itself, because `signal.aborted` alone
+      // cannot tell the two apart; `AbortSignal.timeout` rejects with a
+      // TimeoutError, and that is what this checks.
+      if (isTimeoutError(err)) {
         throw new Error(
           `friction-log: agent-tasks request timed out after ${timeoutMs} ms; the task may have been created: check agent-tasks before filing again`,
         );
@@ -246,4 +252,15 @@ async function safeText(response: Response): Promise<string> {
   } catch {
     return "(no body)";
   }
+}
+
+/** True only for the per-request `AbortSignal.timeout` deadline: that signal
+ * rejects with a TimeoutError. Every other failure (a 4xx read after the
+ * deadline, a body that did not parse) keeps its own error. */
+function isTimeoutError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "TimeoutError"
+  );
 }

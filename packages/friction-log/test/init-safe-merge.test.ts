@@ -422,6 +422,117 @@ describe("mergeConfigYaml refusals and merges", () => {
     expect(changed).toContain("origin: b");
     expect(changed).not.toContain("peer_paths");
   });
+
+  // Field-wise comparison (path, origin, peer_paths), not of the block as a
+  // whole: what decides is the value of each field, never how the block is
+  // spelled. A whole-block compare calls a re-ordered or commented block
+  // "different" and rewrites it, which is what these rows guard against.
+  interface SyncExportFieldRow {
+    label: string;
+    existing: string;
+    request: { path: string; origin: string; peerPaths?: string[] };
+    byteIdentical?: boolean;
+    origin?: string;
+    keeps?: string[];
+    drops?: string[];
+  }
+  const commentedBlock =
+    "sinks:\n  markdown-file: {}\nsync_export:\n  # where the export lands\n  path: /p.json   # the file\n  origin: a   # this machine\n  retention_days: 30\n  peer_paths:\n    - /q.json\n";
+  it.each([
+    {
+      label:
+        "same values in another key order, with comments and a foreign key",
+      existing:
+        "sinks:\n  markdown-file: {}\nsync_export:\n  # trailing note\n  origin: a\n  retention_days: 30\n  path: /p.json   # the file\n  peer_paths:\n    - /q.json\n",
+      request: { path: "/p.json", origin: "a", peerPaths: ["/q.json"] },
+      byteIdentical: true,
+    },
+    {
+      label: "peer_paths given in the order the file already has",
+      existing: commentedBlock,
+      request: { path: "/p.json", origin: "a", peerPaths: ["/q.json"] },
+      byteIdentical: true,
+    },
+    {
+      label: "changed origin keeps the comments and the foreign key",
+      existing: commentedBlock,
+      request: { path: "/p.json", origin: "b", peerPaths: ["/q.json"] },
+      origin: "b",
+      keeps: [
+        "# where the export lands",
+        "# the file",
+        "# this machine",
+        "retention_days: 30",
+        "- /q.json",
+      ],
+    },
+    {
+      label: "peer_paths missing from the request drops only that key",
+      existing: commentedBlock,
+      request: { path: "/p.json", origin: "a" },
+      keeps: ["# where the export lands", "origin: a", "retention_days: 30"],
+      drops: ["peer_paths"],
+    },
+    {
+      label: "an empty peer_paths list drops only that key, like an absent one",
+      existing: commentedBlock,
+      request: { path: "/p.json", origin: "a", peerPaths: [] },
+      keeps: ["# where the export lands", "origin: a", "retention_days: 30"],
+      drops: ["peer_paths"],
+    },
+    {
+      label: "a replaced peer_paths list keeps the comment inside the list",
+      existing:
+        "sinks:\n  markdown-file: {}\nsync_export:\n  path: /p.json\n  origin: a\n  peer_paths:\n    # which peers\n    - /q.json\n",
+      request: {
+        path: "/p.json",
+        origin: "a",
+        peerPaths: ["/q.json", "/r.json"],
+      },
+      keeps: ["# which peers", "- /q.json", "- /r.json"],
+    },
+    {
+      label: "a longer peer_paths list replaces only that key",
+      existing: commentedBlock,
+      request: {
+        path: "/p.json",
+        origin: "a",
+        peerPaths: ["/q.json", "/r.json"],
+      },
+      keeps: ["# where the export lands", "origin: a", "- /r.json"],
+    },
+    {
+      label: "a null block keeps its comment and gains the fields",
+      existing: "sinks:\n  markdown-file: {}\nsync_export: # note\n",
+      request: { path: "/p.json", origin: "a" },
+      keeps: ["# note", "path: /p.json", "origin: a"],
+    },
+    {
+      label: "a block that is not a mapping is replaced",
+      existing: "sinks:\n  markdown-file: {}\nsync_export: 7\n",
+      request: { path: "/p.json", origin: "a" },
+      keeps: ["path: /p.json", "origin: a"],
+      drops: ["sync_export: 7"],
+    },
+  ] satisfies SyncExportFieldRow[])(
+    "sync_export is merged field by field: $label",
+    (row) => {
+      const out = mergeConfigYaml(row.existing, "markdown-file", row.request);
+      if (row.byteIdentical) {
+        expect(out).toBe(row.existing);
+      } else {
+        expect(out).not.toBe(row.existing);
+      }
+      for (const kept of row.keeps ?? []) expect(out).toContain(kept);
+      for (const dropped of row.drops ?? []) expect(out).not.toContain(dropped);
+      if (row.origin !== undefined) {
+        const parsed = parseYaml(out) as Record<string, any>;
+        expect(parsed.sync_export.origin).toBe(row.origin);
+        expect(parsed.sync_export.retention_days).toBe(30);
+        expect(parsed.sync_export.path).toBe("/p.json");
+      }
+    },
+  );
 });
 
 const detectFor = (settings: string | null) => () => ({
