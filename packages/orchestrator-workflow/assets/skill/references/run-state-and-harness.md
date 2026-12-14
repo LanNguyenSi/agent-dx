@@ -315,7 +315,7 @@ Both writers check every repository (including that `.ai` can be written) before
 is written only when `git check-ignore --no-index` says `.ai/run` is ignored
 (otherwise the message names the line to add), never through a symbolic link
 at `.ai` or `.ai/run`, only when the real path of `.ai` lies in the work
-tree, as a temporary file of mode `0600` renamed over `.ai/run`, holding the real path of the run
+tree, as a temporary file of mode `0600` renamed over `.ai/run` (a crash between the write and the rename can leave a `.ai/.run.*.tmp` file behind), holding the real path of the run
 directory. An existing pointer that names a run that is gone (no directory,
 or no `00-goal.md` in it) is replaced; one that names a live run (its directory still holds `00-goal.md`) is refused
 unless `--force` is given.

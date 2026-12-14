@@ -42,13 +42,18 @@ const isRoot = process.getuid?.() === 0;
 // user-immutable flag fails with EPERM. `chflags uchg` exists on macOS and
 // the BSDs only; Linux needs root for the same (`chattr +i`).
 const hasUchg = process.platform === "darwin" && !isRoot;
-const readOnly: string[] = [];
+const modesToRestore: Array<[string, number]> = [];
 const immutable: string[] = [];
+
+/** Sets `mode` on `path` until the end of the file's tests, then `restore`. */
+function withMode(path: string, mode: number, restore = 0o755): void {
+  chmodSync(path, mode);
+  modesToRestore.push([path, restore]);
+}
 
 /** Makes `dir` read-only until the end of the file's tests. */
 function makeReadOnly(dir: string): void {
-  chmodSync(dir, 0o555);
-  readOnly.push(dir);
+  withMode(dir, 0o555);
 }
 
 /** Sets the user-immutable flag on `file` until the end of the file's tests. */
@@ -60,7 +65,7 @@ function makeImmutable(file: string): void {
 
 afterAll(() => {
   for (const file of immutable) spawnSync("chflags", ["nouchg", file]);
-  for (const dir of readOnly) chmodSync(dir, 0o755);
+  for (const [path, mode] of modesToRestore) chmodSync(path, mode);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -509,7 +514,9 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
         const live = liveRun(ws, "other");
         const first = repo(ws, "alpha");
         mkdirSync(join(first, ".ai"));
-        writeFileSync(pointerOf(first), `${live}\n`);
+        // Not 0600, so the put-back pointer must keep its own mode.
+        writeFileSync(pointerOf(first), `${live}\n`, { mode: 0o644 });
+        chmodSync(pointerOf(first), 0o644);
         const second = repo(ws, "gamma");
         const third = repo(ws, "beta");
         mkdirSync(join(third, ".ai"));
@@ -535,6 +542,26 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       message: "cannot write",
       skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
     },
+    {
+      // Fails after the run directory was created, on every platform: the
+      // run directory and the runs directories this call created are removed.
+      name: "an installed template that cannot be read",
+      setup: (ws) => {
+        withMode(
+          join(ws, ".ai", "workflow", "templates", "02-tasks.md"),
+          0o000,
+          0o644,
+        );
+        const dir = repo(ws, "alpha");
+        return {
+          args: ["--repo", dir, "--runs-dir", "new/deep"],
+          pointerDir: dir,
+        };
+      },
+      status: 1,
+      message: "EACCES",
+      skip: isRoot ? "chmod has no effect for root" : undefined,
+    },
   ];
 
   it.for(refusals)(
@@ -548,6 +575,11 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       const entriesBefore = unchanged.map((dir) => readdirSync(dir).sort());
       const pointerBefore =
         pointerDir === undefined ? null : readPointer(pointerDir);
+      const modeOf = (dir: string) =>
+        existsSync(pointerOf(dir))
+          ? statSync(pointerOf(dir)).mode & 0o777
+          : null;
+      const modeBefore = pointerDir === undefined ? null : modeOf(pointerDir);
       const excludeBefore =
         pointerDir === undefined
           ? null
@@ -564,6 +596,7 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       );
       if (pointerDir !== undefined) {
         expect(readPointer(pointerDir)).toBe(pointerBefore);
+        expect(modeOf(pointerDir)).toBe(modeBefore);
         expect(
           readFileSync(join(pointerDir, ".git", "info", "exclude"), "utf8"),
         ).toBe(excludeBefore);
@@ -615,6 +648,24 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     );
     expect(readPointer(beta)).toBe(`${runDir}\n`);
   });
+
+  it.skipIf(isRoot)(
+    "leaves a pointer that already names the run as it is in a read-only .ai",
+    () => {
+      const ws = workspace();
+      const runDir = liveRun(ws, "demo");
+      const beta = repo(ws, "beta");
+      mkdirSync(join(beta, ".ai"));
+      writeFileSync(pointerOf(beta), `${runDir}\n`);
+      makeReadOnly(join(beta, ".ai"));
+      const result = cli(["run", "bind", beta, "--run", runDir], ws);
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(
+        `pointer: ${pointerOf(beta)} (already names this run)`,
+      );
+    },
+  );
 
   it("takes the run from --run", () => {
     const ws = workspace();

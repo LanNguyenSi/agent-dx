@@ -296,15 +296,18 @@ export function planPointer(
     throw new RunCommandError(`${aiDir} is not a directory`);
   }
   const createsAi = aiStat === undefined;
-  // Writing needs a new entry in `.ai`, or `.ai` itself in the worktree.
-  const parent = createsAi ? worktree : aiDir;
-  try {
-    accessSync(parent, constants.W_OK | constants.X_OK);
-  } catch (error) {
-    throw new RunCommandError(
-      `${parent} is not writable, so ${file} cannot be written: ${message(error)}`,
-    );
-  }
+  // Writing needs a new entry in `.ai`, or `.ai` itself in the worktree;
+  // checked only when something will be written.
+  const checkWritable = () => {
+    const parent = createsAi ? worktree : aiDir;
+    try {
+      accessSync(parent, constants.W_OK | constants.X_OK);
+    } catch (error) {
+      throw new RunCommandError(
+        `${parent} is not writable, so ${file} cannot be written: ${message(error)}`,
+      );
+    }
+  };
   const ignored = runGit(worktree, [
     "check-ignore",
     "--no-index",
@@ -320,7 +323,10 @@ export function planPointer(
     );
   }
   const st = lstatOrUndefined(file);
-  if (st === undefined) return { worktree, file, action: "write", createsAi };
+  if (st === undefined) {
+    checkWritable();
+    return { worktree, file, action: "write", createsAi };
+  }
   if (st.isSymbolicLink()) {
     throw new RunCommandError(
       `${file} is a symbolic link; not writing the pointer through it`,
@@ -339,6 +345,7 @@ export function planPointer(
   if (previous === runDir) {
     return { worktree, file, action: "unchanged", previous, createsAi };
   }
+  checkWritable();
   const live = previous !== undefined && holdsRun(resolve(worktree, previous));
   if (live && !force) {
     throw new RunCommandError(
@@ -457,14 +464,26 @@ export function writePointer(plan: PointerPlan, runDir: string): void {
   } catch (error) {
     throw new RunCommandError(`cannot create ${aiDir}: ${message(error)}`);
   }
-  recheckAi(plan.worktree);
-  const st = lstatOrUndefined(plan.file);
-  if (st !== undefined && (plan.action === "write" || !st.isFile())) {
-    throw new RunCommandError(
-      `${plan.file} changed since it was checked; not replacing it`,
-    );
+  try {
+    recheckAi(plan.worktree);
+    const st = lstatOrUndefined(plan.file);
+    if (st !== undefined && (plan.action === "write" || !st.isFile())) {
+      throw new RunCommandError(
+        `${plan.file} changed since it was checked; not replacing it`,
+      );
+    }
+    replaceAtomically(aiDir, plan.file, `${runDir}\n`, 0o600);
+  } catch (error) {
+    // Remove the `.ai` this write created, when it is still empty.
+    if (plan.createsAi) {
+      try {
+        rmdirSync(aiDir);
+      } catch {
+        // Not empty, or not ours to remove.
+      }
+    }
+    throw error;
   }
-  replaceAtomically(aiDir, plan.file, `${runDir}\n`, 0o600);
 }
 
 /**
