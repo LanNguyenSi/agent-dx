@@ -1351,6 +1351,10 @@ function printTargetDetail(
   for (const warning of target.codexWarnings ?? []) {
     console.log(`  codex: ${warning}`);
   }
+  // Run-pointer warnings print for every status, for the same reason.
+  for (const warning of target.pointerWarnings ?? []) {
+    console.log(`  pointer: ${escapeControlChars(warning)}`);
+  }
   const showsVersionLagDetail =
     (target.status === "version-lag" ||
       ((target.status === "divergent" || target.status === "drift") &&

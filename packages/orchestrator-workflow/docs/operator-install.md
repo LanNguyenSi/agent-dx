@@ -153,6 +153,21 @@ For a legacy opencode leaf without a recorded provider-qualified model id,
 doctor reports `Routing comparison incomplete` and includes
 `routingComparisonGaps` in JSON instead of declaring a false routing
 divergence. The gap alone does not change the target status.
+doctor also scans each registered target and each linked work tree that
+`git worktree list --porcelain -z` names for it (git runs with `-C` from
+a neutral directory; the work trees are listed only when the target is
+itself a repository root, and a target reported as `missing`,
+`no-manifest` or `unverifiable` is not scanned) for a `.ai/run` pointer,
+and adds one `pointer:` warning (`pointerWarnings` in JSON, omitted when
+there is none) per pointer that the strict reader refuses: a pointer
+file that is itself a symbolic link or not a regular file, an empty one,
+a path that is not absolute or not normalized (a `.` or `..` segment),
+one that names no existing directory, one whose path is not the
+directory's real path (a symbolic link on the way), and one whose
+directory holds no regular `00-goal.md`. Each warning names the pointer
+file and the reason. A work tree without a pointer is not a warning.
+These warnings never change the status or the exit code. The pointer's
+rules are in the skill reference `run-state-and-harness.md`.
 For a target whose manifest selects the `codex` harness, doctor also
 checks the Codex instruction budget: when the root instruction file Codex
 loads (`AGENTS.override.md` when it is a regular file, else `AGENTS.md`)

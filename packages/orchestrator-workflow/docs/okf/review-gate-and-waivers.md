@@ -3,7 +3,7 @@ type: invariant
 title: Review gate and waiver semantics
 description: Review is never skipped; the severity ladder, waiver rules, and the Decision-column vocabulary that gate acceptance across policy, skill, and templates.
 tags: [review-gate, waivers, severity-ladder, decision-legend, misfire-rule]
-timestamp: 2026-12-14T13:05:16Z
+timestamp: 2026-12-14T14:22:42Z
 sources:
   - packages/orchestrator-workflow/assets/agents-md-section.md
   - packages/orchestrator-workflow/assets/agents/reviewer.md
@@ -144,7 +144,7 @@ below.
   recorded in `03-decisions.md` and listed under Accepted Waivers in
   `06-handoff.md`, with `Finding` naming the delta the review covered,
   `Severity` `n/a` and `Approved By` the operator
-  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:206#"spawning, the reviewer role runs inline"`);
+  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:214#"spawning, the reviewer role runs inline"`);
   the reviewer is never a missing role that could be run inline without that
   agreement.
 

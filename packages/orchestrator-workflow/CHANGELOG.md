@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `orchestrator-workflow doctor` scans each registered target that it
+  can read (not one reported as missing, no-manifest or unverifiable)
+  and its linked worktrees (`git worktree list --porcelain -z`, when the
+  target is a repository root) for a `.ai/run` pointer that is not
+  absolute, not normalized, names no existing directory, runs through a
+  symbolic link, or names a directory without a regular `00-goal.md`,
+  and prints a `pointer:` warning for each; `--json` carries them under
+  the optional `pointerWarnings` key. The warnings never change the
+  status or the exit code.
 - `orchestrator-workflow run check [<run-dir>] [--format text|json]`: a
   read-only check of a run directory. It verifies the run files the run mode
   requires and the `run-base`, keyed `run-base[<repo>]`, `mode`, `outward` and
