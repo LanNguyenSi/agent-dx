@@ -5812,30 +5812,6 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
       "line 94 cites `console.error(`Target is not a directory: ${targetDir}`);`; uncited 1483 is instead line 1483 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
   },
   {
-    doc: "operator-install-and-registry.md",
-    kind: "distant-duplicate-anchor",
-    real: "packages/orchestrator-workflow/src/doctor.ts",
-    start: 1091,
-    end: 1099,
-    anchorKey: "ccd2181d",
-    paragraphLine: 295,
-    uncitedLines: [910],
-    claim:
-      "line 1099 cites `: 0;`; uncited 910 is instead line 910 in `return Array.isArray(candidate.targets) ? candidate.targets.length : …`, a different site the citing sentence never names.",
-  },
-  {
-    doc: "operator-install-and-registry.md",
-    kind: "distant-duplicate-anchor",
-    real: "packages/orchestrator-workflow/src/doctor.ts",
-    start: 1091,
-    end: 1099,
-    anchorKey: "ccd2181d",
-    paragraphLine: 357,
-    uncitedLines: [910],
-    claim:
-      "line 1099 cites `: 0;`; uncited 910 is instead line 910 in `return Array.isArray(candidate.targets) ? candidate.targets.length : …`, a different site the citing sentence never names.",
-  },
-  {
     doc: "review-gate-and-waivers.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/test/template-markers.test.ts",
