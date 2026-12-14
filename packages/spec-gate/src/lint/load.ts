@@ -29,6 +29,7 @@ import {
 import { ACKS_FILE, parseAcks, type Ack } from "./acks.js";
 import { readSpecFile } from "./files.js";
 import { parseSourceMeta } from "./meta.js";
+import { COLDREAD_PROBE_FILE } from "./probe.js";
 import { TRIAGE_FILE } from "./profile.js";
 import type {
   EvidenceFiles,
@@ -200,7 +201,16 @@ export function loadEvidence(
   return broken > 0 ? { state: "failed" } : { state: "ok", value: files };
 }
 
-export function loadInputs(dir: string, sink: FindingSink): LintInputs {
+/**
+ * The inputs of the spec directory `dir`. In probe mode (`probe`) the cold
+ * read is `review/coldread.probe.md`; otherwise it is `review/coldread.md`
+ * and the probe file is never opened.
+ */
+export function loadInputs(
+  dir: string,
+  sink: FindingSink,
+  options: { probe?: boolean } = {},
+): LintInputs {
   return {
     spec: load(dir, sink, SPEC_FILE, true, parseSpec),
     testplan: load(dir, sink, TESTPLAN_FILE, true, parseTestPlan),
@@ -209,7 +219,13 @@ export function loadInputs(dir: string, sink: FindingSink): LintInputs {
     triage: load(dir, sink, TRIAGE_FILE, false, parseTriage),
     meta: load(dir, sink, META_FILE, false, parseSourceMeta),
     evidence: loadEvidence(dir, sink),
-    coldread: load(dir, sink, COLDREAD_FILE, false, parseColdRead),
+    coldread: load(
+      dir,
+      sink,
+      options.probe === true ? COLDREAD_PROBE_FILE : COLDREAD_FILE,
+      false,
+      parseColdRead,
+    ),
   };
 }
 

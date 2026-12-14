@@ -16,6 +16,7 @@ export const DIGEST_ERROR_CODES = [
   "commands-file-missing",
   "commands-file-invalid",
   "command-ref-unknown",
+  "probe-outside-work-tree",
 ] as const;
 
 export type DigestErrorCode = (typeof DIGEST_ERROR_CODES)[number];

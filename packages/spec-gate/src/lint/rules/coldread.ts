@@ -18,6 +18,10 @@
  * rule is skipped for them (`input-failed`). Absence is reported here and
  * not through `needs`, because a skip for an absent input would be silent
  * outside `--final`.
+ *
+ * In probe mode (`--probe-commands`) both rules read
+ * `review/coldread.probe.md` instead, and the digest is computed with the
+ * probe command set; outside probe mode that file is never read.
  */
 import { DigestError } from "../../canonical/errors.js";
 import {
@@ -26,6 +30,7 @@ import {
 } from "../../canonical/digest.js";
 import { COLDREAD_FILE } from "../../formats/index.js";
 import { templatesAtCommandsRef } from "../commands-at-ref.js";
+import { COLDREAD_PROBE_FILE } from "../probe.js";
 import { LintGitError, assertCommit } from "../git/index.js";
 import { valueOf } from "../inputs.js";
 import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
@@ -58,7 +63,12 @@ function currentDigest(
     const names = referencedCommandNames(testPlan);
     const commands: Record<string, readonly string[]> = {};
     if (names.length > 0) {
-      const templates = templatesAtCommandsRef(git.repo, ref, git.reference);
+      const templates = templatesAtCommandsRef(
+        git.repo,
+        ref,
+        git.reference,
+        ctx.probe?.text,
+      );
       if (!templates.ok) return { ok: false, code: templates.code };
       for (const name of names) {
         const argv = templates.byName.get(name);
@@ -75,15 +85,21 @@ function currentDigest(
   }
 }
 
+/** The cold read of the run: the probe cold read in probe mode only. */
+function coldreadFile(ctx: RuleContext): string {
+  return ctx.probe !== undefined ? COLDREAD_PROBE_FILE : COLDREAD_FILE;
+}
+
 export function checkColdread(ctx: RuleContext): RuleFinding[] {
+  const file = coldreadFile(ctx);
   const cold = ctx.inputs.coldread;
   if (cold === undefined || cold.state === "absent") {
     return [
       {
-        file: COLDREAD_FILE,
+        file,
         path: "$",
         code: "coldread-missing",
-        message: `${COLDREAD_FILE} does not exist: a full spec needs a cold read of the current normative layer (the digest that spec-gate digest prints, and whether the reader worked independently)`,
+        message: `${file} does not exist: a full spec needs a cold read of the current normative layer (the digest that spec-gate digest prints, and whether the reader worked independently)`,
       },
     ];
   }
@@ -92,7 +108,7 @@ export function checkColdread(ctx: RuleContext): RuleFinding[] {
   if (!current.ok) {
     return [
       {
-        file: COLDREAD_FILE,
+        file,
         path: "frontmatter.digest",
         code: "coldread-digest-failed",
         message: `the digest of the current normative layer could not be computed (${current.code}), so the cold read is not compared and does not pass`,
@@ -102,7 +118,7 @@ export function checkColdread(ctx: RuleContext): RuleFinding[] {
   if (cold.value.digest !== current.digest) {
     return [
       {
-        file: COLDREAD_FILE,
+        file,
         path: "frontmatter.digest",
         code: "coldread-stale",
         message: `the cold read names digest ${cold.value.digest}, the current normative layer has digest ${current.digest}: the cold read was written for another version of the spec`,
@@ -113,14 +129,15 @@ export function checkColdread(ctx: RuleContext): RuleFinding[] {
 }
 
 export function checkColdreadNotIndependent(ctx: RuleContext): RuleFinding[] {
+  const file = coldreadFile(ctx);
   const cold = ctx.inputs.coldread;
   if (cold?.state !== "ok" || cold.value.independent) return [];
   return [
     {
-      file: COLDREAD_FILE,
+      file,
       path: "frontmatter.independent",
       code: "coldread-not-independent",
-      message: `${COLDREAD_FILE} says independent: false, the cold reader worked with the author's context; the cold read counts as freshness only`,
+      message: `${file} says independent: false, the cold reader worked with the author's context; the cold read counts as freshness only`,
     },
   ];
 }

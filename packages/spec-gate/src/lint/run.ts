@@ -12,6 +12,7 @@ import {
   type GitRequest,
 } from "./git/resolve.js";
 import { specDirState } from "./files.js";
+import { readProbeCommands, type ProbeCommands } from "./probe.js";
 import { loadAcks, loadConfig, loadInputs, type FindingSink } from "./load.js";
 import { resolveProfile } from "./profile.js";
 import { RULES, findRule, planRules } from "./registry.js";
@@ -52,10 +53,24 @@ export interface LintOptions {
    * inputs (the config is read at the reference commit then).
    */
   configPath?: string;
+  /**
+   * `--probe-commands`: a work tree file read as the command set instead of
+   * `.spec-gate/commands.yaml` at `commands_ref`, and the cold read is
+   * `review/coldread.probe.md`. Needs git inputs; the file must lie in the
+   * work tree of `--repo`. A file that cannot be read is a usage error.
+   * The report then carries `probe` and `probe_commands_sha256`.
+   */
+  probeCommands?: string;
 }
 
 export type LintRunResult =
-  { ok: true; report: LintReport } | { ok: false; message: string };
+  | {
+      ok: true;
+      report: LintReport;
+      /** In probe mode: the probe file, relative to the work tree, and its digest. */
+      probe?: { file: string; sha256: string };
+    }
+  | { ok: false; message: string };
 
 /**
  * Turns a rule id and a rule's finding into a `Finding` with the registered
@@ -126,12 +141,26 @@ export function lintSpecDir(
   const resolved = resolveGitInputs(specDir, options.git);
   if (!resolved.ok) return { ok: false, message: resolved.message };
   const git = resolved.git;
+  let probe: ProbeCommands | undefined;
+  if (options.probeCommands !== undefined) {
+    if (git === undefined) {
+      return {
+        ok: false,
+        message:
+          "--probe-commands needs git inputs (--repo with --default-ref or --base): every rule that reads the command set reads the repository",
+      };
+    }
+    const read = readProbeCommands(options.probeCommands, git.repo);
+    if (!read.ok)
+      return { ok: false, message: `${read.message} (${read.code})` };
+    probe = read;
+  }
 
   const found: Finding[] = [];
   const sink: FindingSink = {
     add: (rule, finding) => found.push(stamp(rules, rule, finding)),
   };
-  const inputs = loadInputs(specDir, sink);
+  const inputs = loadInputs(specDir, sink, { probe: probe !== undefined });
   const acks = loadAcks(specDir, sink);
   const config =
     options.configPath !== undefined
@@ -153,6 +182,7 @@ export function lintSpecDir(
     specDir,
     ...(git !== undefined ? { git } : {}),
     ...(config?.state === "ok" ? { config: config.value } : {}),
+    ...(probe !== undefined ? { probe: { text: probe.text } } : {}),
   };
   const plan = planRules(rules, ctx);
   for (const rule of plan.evaluated) {
@@ -201,8 +231,14 @@ export function lintSpecDir(
     ],
     acked: outcome.acked,
     skipped: plan.skipped,
+    ...(probe !== undefined ? { probeSha256: probe.sha256 } : {}),
   });
-  return { ok: true, report };
+  if (probe === undefined) return { ok: true, report };
+  return {
+    ok: true,
+    report,
+    probe: { file: probe.file, sha256: probe.sha256 },
+  };
 }
 
 /** The result of `checkBindingsLogAt`. */

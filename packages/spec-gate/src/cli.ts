@@ -10,6 +10,7 @@ import { closureNotice, runClosure } from "./closure/index.js";
 import { runDrift } from "./drift/index.js";
 import {
   DigestError,
+  computeProbeDigest,
   computeSpecDigest,
   describeDigestError,
   digestExitCode,
@@ -285,6 +286,18 @@ intake
     },
   );
 
+/**
+ * The one stderr line of a run in probe mode: the probe file and the digest
+ * of its bytes, and that the result is no input of a gate.
+ */
+function probeStamp(
+  verb: "digest" | "lint",
+  probe: { file: string; sha256: string },
+): string {
+  const what = verb === "digest" ? "this digest" : "this report";
+  return `spec-gate ${verb}: probe mode: the command set was read from ${probe.file} (${probe.sha256}), not from .spec-gate/commands.yaml at commands_ref; ${what} is not valid for propose, approve-check, export or closure\n`;
+}
+
 // `digest` and `triage` follow the exit codes of `lint`: 0 for a clean run, 1
 // for a run that completed with errors in the content of its input, 2 for a
 // usage error, an input that cannot be read and a git failure. exitOverride
@@ -304,19 +317,36 @@ program
       "(default: the git top level of <spec-dir>); its git directory must be <top level>/.git " +
       "or lie outside the work tree",
   )
+  .option(
+    "--probe-commands <path>",
+    "probe mode: read the command set from this file in the work tree of the repository instead of " +
+      ".spec-gate/commands.yaml at commands_ref; stdout stays the digest line and one stderr line names the file " +
+      "and its sha256. A probe digest is never valid for propose, approve-check, export or closure",
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
-  .action((specDir: string, options: { repo?: string }) => {
-    try {
-      const digest = computeSpecDigest(specDir, options);
-      process.stdout.write(`${digest}\n`);
-    } catch (err) {
-      if (!(err instanceof DigestError)) throw err;
-      process.stderr.write(describeDigestError(err));
-      process.exitCode = digestExitCode(err);
-    }
-  });
+  .action(
+    (specDir: string, options: { repo?: string; probeCommands?: string }) => {
+      try {
+        if (options.probeCommands === undefined) {
+          const digest = computeSpecDigest(specDir, { repo: options.repo });
+          process.stdout.write(`${digest}\n`);
+          return;
+        }
+        const run = computeProbeDigest(specDir, {
+          ...(options.repo !== undefined ? { repo: options.repo } : {}),
+          probeCommands: options.probeCommands,
+        });
+        process.stdout.write(`${run.digest}\n`);
+        process.stderr.write(probeStamp("digest", run.probe));
+      } catch (err) {
+        if (!(err instanceof DigestError)) throw err;
+        process.stderr.write(describeDigestError(err));
+        process.exitCode = digestExitCode(err);
+      }
+    },
+  );
 
 program
   .command("triage")
@@ -391,6 +421,12 @@ program
     "full commit id of the pull request base from the host event: validated only, it must be an ancestor of " +
       "(or equal to) the --default-ref commit and measures nothing. Needs --repo and --default-ref",
   )
+  .option(
+    "--probe-commands <path>",
+    "probe mode: read the command set from this file in the work tree of --repo instead of " +
+      ".spec-gate/commands.yaml at commands_ref, and the cold read from review/coldread.probe.md; needs git inputs. " +
+      "The report carries probe and probe_commands_sha256 and is never valid for propose, approve-check, export or closure",
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
@@ -405,9 +441,13 @@ program
         repo?: string;
         defaultRef?: string;
         base?: string;
+        probeCommands?: string;
       },
     ) => {
       const result = lintSpecDir(specDir, {
+        ...(options.probeCommands !== undefined
+          ? { probeCommands: options.probeCommands }
+          : {}),
         strict: options.strict,
         final: options.final,
         profile: options.profile,
@@ -422,6 +462,9 @@ program
         process.stderr.write(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
         return;
+      }
+      if (result.probe !== undefined) {
+        process.stderr.write(probeStamp("lint", result.probe));
       }
       process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.ok ? 0 : 1;

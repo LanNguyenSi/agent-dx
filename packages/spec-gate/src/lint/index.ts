@@ -8,6 +8,7 @@ export * from "./registry.js";
 export * from "./report.js";
 export * from "./load.js";
 export * from "./run.js";
+export * from "./probe.js";
 export { valueOf } from "./inputs.js";
 export * from "./git/resolve.js";
 export * from "./git/config.js";

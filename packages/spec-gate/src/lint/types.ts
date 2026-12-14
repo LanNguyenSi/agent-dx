@@ -79,6 +79,12 @@ export interface LintReport {
   /** The rules not evaluated in this run, by rule id. */
   skipped: SkippedRule[];
   counts: { errors: number; warnings: number; acked: number };
+  /**
+   * Only in probe mode (`--probe-commands`): `true`, and the
+   * `sha256:<hex>` of the probe file's bytes. Absent otherwise.
+   */
+  probe?: true;
+  probe_commands_sha256?: string;
 }
 
 /** A file the loader read: parsed, not there, or there and unusable. */
@@ -174,6 +180,13 @@ export interface RuleContext {
    * the format defaults when it is absent, it is never skipped for it.
    */
   config?: SpecGateConfig;
+  /**
+   * Probe mode (`--probe-commands`): the text of the probe command set,
+   * read by every rule that would read `.spec-gate/commands.yaml` at
+   * `commands_ref`; the cold read is `review/coldread.probe.md` then.
+   * Absent outside probe mode.
+   */
+  probe?: { text: string };
 }
 
 export interface RuleDef {

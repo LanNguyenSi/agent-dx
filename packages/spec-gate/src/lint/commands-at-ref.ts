@@ -53,12 +53,18 @@ export type Templates =
  * a `commandsRef` that is not a commit of `repo` or not an ancestor of (or
  * equal to) `reference`, the trusted reference commit. A git read that
  * could not run is thrown to the caller.
+ *
+ * `probeText` is the text of the `--probe-commands` file of a lint in probe
+ * mode: the set is parsed from it and `commandsRef` is not read at all.
+ * Only `digest` and `lint` pass it; the closing check never does.
  */
 export function templatesAtCommandsRef(
   repo: string,
   commandsRef: string,
   reference: string,
+  probeText?: string,
 ): Templates {
+  if (probeText !== undefined) return templatesOf(probeText, true);
   if (
     !isCommit(repo, commandsRef) ||
     !isAncestor(repo, commandsRef, reference)
@@ -91,12 +97,18 @@ export function templatesAtCommandsRef(
         : `the expected digest needs ${COMMANDS_PATH} at commands_ref, which is not valid UTF-8 there`,
     };
   }
+  return templatesOf(text, false);
+}
+
+function templatesOf(text: string, probe: boolean): Templates {
   const parsed = parseCommandSet(text);
   if (!parsed.ok) {
     return {
       ok: false,
       code: "commands-file-invalid",
-      message: `the expected digest needs ${COMMANDS_PATH} at commands_ref, which does not parse there`,
+      message: probe
+        ? "the expected digest needs the --probe-commands file, which does not parse"
+        : `the expected digest needs ${COMMANDS_PATH} at commands_ref, which does not parse there`,
     };
   }
   const byName = new Map<string, string[]>();

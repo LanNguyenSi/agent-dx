@@ -63,6 +63,8 @@ export interface ReportInput {
   warnings: readonly Finding[];
   acked: readonly AckedFinding[];
   skipped: readonly SkippedRule[];
+  /** `sha256:<hex>` of the probe file in probe mode; absent otherwise. */
+  probeSha256?: string;
 }
 
 export function buildReport(input: ReportInput): LintReport {
@@ -88,5 +90,8 @@ export function buildReport(input: ReportInput): LintReport {
       warnings: warnings.length,
       acked: acked.length,
     },
+    ...(input.probeSha256 !== undefined
+      ? { probe: true as const, probe_commands_sha256: input.probeSha256 }
+      : {}),
   };
 }

@@ -138,6 +138,7 @@ export function checkSelectorCommandTrap(ctx: RuleContext): RuleFinding[] {
       git.repo,
       valueOf(ctx.inputs.spec).frontmatter.commands_ref,
       git.reference,
+      ctx.probe?.text,
     );
     if (!templates.ok) return [];
     const findings: RuleFinding[] = [];

@@ -1,4 +1,5 @@
 /** `spec-gate digest`, through the built CLI. */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -71,6 +72,7 @@ describe("spec-gate digest", () => {
     expect(own.code).toBe(0);
     expect(own.stdout).toContain("<spec-dir>");
     expect(own.stdout).toContain("--repo <path>");
+    expect(own.stdout).toContain("--probe-commands <path>");
   });
 
   it("prints the digest and nothing else, and exits 0", async () => {
@@ -381,4 +383,233 @@ describe("spec-gate digest: where the commands file is looked up", () => {
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("[commands-ref-unresolvable]");
   });
+});
+
+describe("spec-gate digest --probe-commands", () => {
+  const stamp = (file: string, bytes: string | Buffer) =>
+    `spec-gate digest: probe mode: the command set was read from ${file} ` +
+    `(sha256:${createHash("sha256").update(bytes).digest("hex")}), ` +
+    "not from .spec-gate/commands.yaml at commands_ref; this digest is not valid " +
+    "for propose, approve-check, export or closure\n";
+
+  /** Writes `content` to `rel` below `dir`, creating its directory. */
+  const put = (dir: string, rel: string, content: string | Buffer): string => {
+    const file = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    return file;
+  };
+
+  it("reads the probe file instead of commands_ref: the committed set gives the committed digest, another set another one", async () => {
+    // `repo` holds baseCommands at commands_ref; the probe files are untracked.
+    put(repo, "probe/same.yaml", baseCommands);
+    put(repo, "probe/later.yaml", laterCommands);
+    // An absolute path through the temporary directory (a link on some
+    // systems above the work tree) is read like a relative one.
+    const same = await cli(
+      [
+        "digest",
+        inside,
+        "--probe-commands",
+        path.join(repo, "probe/same.yaml"),
+      ],
+      scratch,
+    );
+    expect([same.code, same.stdout, same.stderr]).toEqual([
+      0,
+      `${expected.base}\n`,
+      stamp("probe/same.yaml", baseCommands),
+    ]);
+    const later = await cli(
+      ["digest", "specs/golden-sample", "--probe-commands", "probe/later.yaml"],
+      repo,
+    );
+    expect(later.code).toBe(0);
+    expect(later.stderr).toBe(stamp("probe/later.yaml", laterCommands));
+    expect(later.stdout).toMatch(/^sha256:[0-9a-f]{64}\n$/);
+    expect(later.stdout).not.toBe(`${expected.base}\n`);
+  });
+
+  it("gives a digest where .spec-gate/commands.yaml is missing at commands_ref", async () => {
+    const bare = await makeRepo(scratch, [
+      [{ path: "README.md", content: "x\n" }],
+    ]);
+    const dir = path.join(bare.dir, "specs", "probe-only");
+    fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "spec.md"),
+      baseSpec.replace(baseRef, bare.shas[0]!),
+    );
+    put(bare.dir, "draft/commands.yaml", baseCommands);
+    const without = await cli(["digest", dir], scratch);
+    expect(without.code).toBe(2);
+    expect(without.stderr).toContain("[commands-file-missing]");
+    const probe = await cli(
+      ["digest", dir, "--probe-commands", "draft/commands.yaml"],
+      bare.dir,
+    );
+    expect(probe.code).toBe(0);
+    expect(probe.stdout).toMatch(/^sha256:[0-9a-f]{64}\n$/);
+    expect(probe.stderr).toBe(stamp("draft/commands.yaml", baseCommands));
+  });
+
+  it("reads the probe file for a spec without static rows: a valid one is stamped, a missing one is refused", async () => {
+    const made = await makeRepo(scratch, [
+      [{ path: COMMANDS_FILE, content: baseCommands }],
+    ]);
+    const dir = path.join(made.dir, "specs", "no-static");
+    fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "spec.md"),
+      baseSpec.replace(baseRef, made.shas[0]!),
+    );
+    const plan = fs.readFileSync(path.join(dir, "testplan.yaml"), "utf8");
+    const withoutStatic = plan.replace(/- id: TP-4\n(?: {2}.*\n)+/, "");
+    expect(withoutStatic).not.toContain("check_command_ref");
+    fs.writeFileSync(path.join(dir, "testplan.yaml"), withoutStatic);
+    put(made.dir, "draft/commands.yaml", laterCommands);
+
+    const bare = await cli(["digest", dir], made.dir);
+    expect(bare.code).toBe(0);
+    const probe = await cli(
+      ["digest", dir, "--probe-commands", "draft/commands.yaml"],
+      made.dir,
+    );
+    expect([probe.code, probe.stdout, probe.stderr]).toEqual([
+      0,
+      bare.stdout,
+      stamp("draft/commands.yaml", laterCommands),
+    ]);
+
+    const missing = await cli(
+      ["digest", dir, "--probe-commands", "draft/none.yaml"],
+      made.dir,
+    );
+    expect(missing.code).toBe(2);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("[input-missing]");
+  });
+
+  // Each row: the probe file set up below the work tree, the path given
+  // (relative to it), the exit code and the error code. Nothing is printed
+  // on stdout for any of them.
+  const refusals: [
+    string,
+    // The base no-unused-vars rule reads the names in a signature as variables.
+    // eslint-disable-next-line no-unused-vars
+    (top: string) => void,
+    string,
+    1 | 2,
+    string,
+  ][] = [
+    ["missing", () => {}, "refuse/none.yaml", 2, "input-missing"],
+    [
+      "a link to a regular file",
+      (top) => {
+        put(top, "refuse/real.yaml", baseCommands);
+        fs.symlinkSync("real.yaml", path.join(top, "refuse/link.yaml"));
+      },
+      "refuse/link.yaml",
+      2,
+      "input-not-regular",
+    ],
+    [
+      "a file below a directory that is a link",
+      (top) => {
+        put(top, "refuse/real/commands.yaml", baseCommands);
+        fs.symlinkSync("real", path.join(top, "refuse/linked"));
+      },
+      "refuse/linked/commands.yaml",
+      2,
+      "input-not-regular",
+    ],
+    [
+      "a file below a link back to the top level",
+      (top) => {
+        put(top, "refuse/back/commands.yaml", baseCommands);
+        fs.symlinkSync(top, path.join(top, "refuse/self"));
+      },
+      "refuse/self/refuse/back/commands.yaml",
+      2,
+      "input-not-regular",
+    ],
+    [
+      "a directory",
+      (top) =>
+        fs.mkdirSync(path.join(top, "refuse/dir.yaml"), { recursive: true }),
+      "refuse/dir.yaml",
+      2,
+      "input-not-regular",
+    ],
+    [
+      "not UTF-8",
+      (top) =>
+        put(
+          top,
+          "refuse/latin1.yaml",
+          Buffer.concat([Buffer.from(baseCommands), Buffer.from([0xff])]),
+        ),
+      "refuse/latin1.yaml",
+      2,
+      "input-not-utf8",
+    ],
+    [
+      "over 4 MiB",
+      (top) => put(top, "refuse/big.yaml", `#${"x".repeat(4 * 1024 * 1024)}\n`),
+      "refuse/big.yaml",
+      2,
+      "input-too-large",
+    ],
+    [
+      "outside the work tree",
+      () => put(scratch, "outside.yaml", baseCommands),
+      "../outside.yaml",
+      2,
+      "probe-outside-work-tree",
+    ],
+    [
+      "a command set that does not parse",
+      (top) =>
+        put(top, "refuse/bad.yaml", 'commands:\n  typecheck: "npm run x"\n'),
+      "refuse/bad.yaml",
+      1,
+      "commands-file-invalid",
+    ],
+    [
+      "a command set without the command a row names",
+      (top) =>
+        put(
+          top,
+          "refuse/other.yaml",
+          'commands:\n  other:\n    argv: ["true"]\n',
+        ),
+      "refuse/other.yaml",
+      1,
+      "command-ref-unknown",
+    ],
+  ];
+
+  it.each(refusals)(
+    "refuses a probe file that is %s",
+    async (_what, setUp, given, exit, code) => {
+      const made = await makeRepo(scratch, [
+        [{ path: COMMANDS_FILE, content: baseCommands }],
+      ]);
+      const dir = path.join(made.dir, "specs", "s");
+      fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "spec.md"),
+        baseSpec.replace(baseRef, made.shas[0]!),
+      );
+      setUp(made.dir);
+      const run = await cli(
+        ["digest", dir, "--probe-commands", given],
+        made.dir,
+      );
+      expect(run.code).toBe(exit);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(`[${code}]`);
+      expect(run.stderr).not.toContain("probe mode");
+    },
+  );
 });

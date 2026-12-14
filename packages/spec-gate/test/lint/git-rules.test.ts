@@ -845,6 +845,34 @@ describe("selector-command-trap", () => {
       ["npx", "vitest", "run", "-t", "login works"],
     ],
   ];
+  gitCase(
+    RULE,
+    "fail",
+    "probe mode: the set at commands_ref is clean, the --probe-commands set has the trap",
+    async () => {
+      const repo = await withSet(
+        setOf(
+          ["npx", "vitest", "list"],
+          ["npx", "vitest", "run", "{selector}"],
+        ),
+      );
+      const probe = path.join(repo.dir, "probe", "commands.yaml");
+      fs.mkdirSync(path.dirname(probe), { recursive: true });
+      fs.writeFileSync(
+        probe,
+        setOf(
+          ["npx", "vitest", "list"],
+          ["npx", "vitest", "run", "-t", "{selector}"],
+        ),
+      );
+      const report = lintIn(repo, DEFAULT, { probeCommands: probe });
+      expect(ofRule(report, RULE)).toEqual(
+        trapped("vitest-name-pattern", "-t"),
+      );
+      return report;
+    },
+  );
+
   for (const [title, discovery, unit] of PASS_ROWS) {
     gitCase(RULE, "pass", title, async () => {
       const repo = await withSet(setOf(discovery, unit));
@@ -1295,6 +1323,68 @@ describe("stale-evidence", () => {
         "spec and evidence",
       );
       return lintIn(repo, DEFAULT);
+    },
+  );
+
+  /** Writes the untracked probe command set `text` into the work tree of `repo`; its path. */
+  function probeFile(repo: Repo, text: string): string {
+    const file = path.join(repo.dir, "probe", "commands.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  }
+
+  // Probe mode: the same clean envelopes, judged against the --probe-commands
+  // set instead of the set at commands_ref, in both directions.
+  gitCase(
+    "stale-evidence",
+    "pass",
+    "probe mode: the set at commands_ref lacks the selector command, the probe set has it",
+    async () => {
+      const repo = await Repo.create();
+      await repo.commit({ "README.md": "one\n" }, "init");
+      const c1 = await repo.commit(
+        { ".spec-gate/commands.yaml": COMMANDS_OK },
+        "commands",
+      );
+      await repo.setRef(REMOTE_MAIN, c1);
+      await repo.checkout("pr", c1);
+      await repo.commit(
+        specWithEvidence(c1, {
+          [`${SPEC_REL}/evidence/TP-2.jsonl`]: cleanTp2(c1),
+          [`${SPEC_REL}/evidence/TP-3.jsonl`]: cleanTp3(c1),
+        }),
+        "spec and evidence",
+      );
+      return lintIn(repo, DEFAULT, {
+        probeCommands: probeFile(repo, COMMANDS_WITH_SELECTOR),
+      });
+    },
+  );
+
+  gitCase(
+    "stale-evidence",
+    "fail",
+    "probe mode: the probe set's selector command differs from the one at commands_ref",
+    async () => {
+      const { repo, c1 } = await evidenceHistory();
+      await repo.commit(
+        specWithEvidence(c1, {
+          [`${SPEC_REL}/evidence/TP-2.jsonl`]: cleanTp2(c1),
+          [`${SPEC_REL}/evidence/TP-3.jsonl`]: cleanTp3(c1),
+        }),
+        "spec and evidence",
+      );
+      const report = lintIn(repo, DEFAULT, {
+        probeCommands: probeFile(
+          repo,
+          COMMANDS_WITH_SELECTOR.replace('"run", "{selector}"', '"{selector}"'),
+        ),
+      });
+      expect(ofRule(report, "stale-evidence")).toEqual([
+        staleAt("digest-mismatch"),
+      ]);
+      return report;
     },
   );
 

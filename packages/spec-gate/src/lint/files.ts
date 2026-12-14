@@ -25,11 +25,19 @@ export type FileRead =
   | { ok: true; text: string }
   | { ok: false; code: FileErrorCode; message: string };
 
+/** A `FileRead` that also keeps the bytes the text was decoded from. */
+export type FileBytesRead =
+  | { ok: true; text: string; bytes: Buffer }
+  | { ok: false; code: FileErrorCode; message: string };
+
 function errno(err: unknown): string {
   return (err as NodeJS.ErrnoException).code ?? "unknown error";
 }
 
-function fail(code: FileErrorCode, message: string): FileRead {
+function fail(
+  code: FileErrorCode,
+  message: string,
+): { ok: false; code: FileErrorCode; message: string } {
   return { ok: false, code, message };
 }
 
@@ -58,6 +66,12 @@ export function specDirState(specDir: string): SpecDirState {
  * the file must be a real directory, not a link.
  */
 export function readSpecFile(dir: string, rel: string): FileRead {
+  const read = readSpecFileBytes(dir, rel);
+  return read.ok ? { ok: true, text: read.text } : read;
+}
+
+/** `readSpecFile`, and the bytes the text was decoded from. */
+export function readSpecFileBytes(dir: string, rel: string): FileBytesRead {
   const parts = rel.split("/");
   let current = dir;
   for (const part of parts.slice(0, -1)) {
@@ -130,6 +144,7 @@ export function readSpecFile(dir: string, rel: string): FileRead {
     return {
       ok: true,
       text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      bytes,
     };
   } catch {
     return fail("input-not-utf8", `${rel} is not valid UTF-8`);

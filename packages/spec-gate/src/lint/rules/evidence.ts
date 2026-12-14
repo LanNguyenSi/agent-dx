@@ -110,6 +110,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
       git.repo,
       spec.frontmatter.commands_ref,
       git.reference,
+      ctx.probe?.text,
     );
     if (!templates.ok) {
       findings.push({
