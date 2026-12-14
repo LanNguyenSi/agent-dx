@@ -800,6 +800,27 @@ describe("links-resolve and symlinks", () => {
     });
   });
 
+  describe("frontmatter-refs-resolve for a bundle outside the repository root", () => {
+    it("follows a symlink that stays inside the bundle, without the repository's bound", () => {
+      const detached = path.join(tmp, "detached");
+      fs.mkdirSync(detached);
+      fs.writeFileSync(path.join(detached, "a.md"), "# a\n");
+      fs.symlinkSync("a.md", path.join(detached, "alias.md"));
+      fs.writeFileSync(
+        path.join(detached, "doc.md"),
+        frontmatter("derived_from:\n  - alias.md\n"),
+      );
+      const { findings } = runRule(
+        frontmatterRefsResolveRule,
+        {},
+        repo,
+        undefined,
+        detached,
+      );
+      expect(findings).toEqual([]);
+    });
+  });
+
   describe("citations-resolve for a bundle outside the repository root", () => {
     it("still resolves a citation relative to the bundle, without the repository's bound", () => {
       // The bundle sits next to the repository, not in it: its candidates
