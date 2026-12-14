@@ -240,6 +240,9 @@ async function greenfield(o: CarryOptions = {}): Promise<Carry> {
   };
 }
 
+// eslint-disable-next-line no-unused-vars
+type Swap = (spec: string) => void;
+
 /** The path to replace by a symlink, and the name its real content moves to. */
 // eslint-disable-next-line no-unused-vars
 type PickPath = (c: Carry) => string[];
@@ -564,6 +567,60 @@ describe("carry-source-invalid", () => {
       fs.linkSync(pick(c), path.join(c.root, "outside-link"));
       const err = await expectRefused(c, "carry-source-invalid");
       expect(err.message).toContain("more than one hard link");
+    },
+  );
+
+  it.each([
+    [
+      "another regular file is put at the path",
+      (spec: string) => {
+        fs.writeFileSync(`${spec}.next`, fs.readFileSync(spec));
+        fs.renameSync(`${spec}.next`, spec);
+      },
+      "changed while it was being read",
+    ],
+    [
+      "a symlink is put at the path",
+      (spec: string) => {
+        fs.renameSync(spec, `${spec}.real`);
+        fs.symlinkSync(`${spec}.real`, spec);
+      },
+      "is a symlink",
+    ],
+  ])(
+    "spec.md is swapped after the check and before the open: %s",
+    async (_label, swap: Swap, message: string) => {
+      const c = await greenfield();
+      const spec = path.join(c.oldDir, "spec.md");
+      const realOpen = fs.openSync;
+      let swapped = false;
+      const spy = vi.spyOn(fs, "openSync").mockImplementation(((
+        p: fs.PathLike,
+        ...rest: unknown[]
+      ) => {
+        if (!swapped && String(p) === spec) {
+          swapped = true;
+          swap(spec);
+        }
+        return Reflect.apply(realOpen, fs, [p, ...rest]) as number;
+      }) as typeof fs.openSync);
+      try {
+        // The swap is the change under test, so the repository is compared
+        // for the new spec only.
+        let caught: unknown;
+        try {
+          await intakeFile(carryOptions(c));
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(IntakeError);
+        expect((caught as IntakeError).code).toBe("carry-source-invalid");
+        expect((caught as IntakeError).message).toContain(message);
+        expect(swapped).toBe(true);
+        expect(fs.existsSync(c.newDir)).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
     },
   );
 

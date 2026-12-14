@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device and inode). A path swapped for a link between the check and the read,
   or a hard link to a file outside the repository, is no longer read. On a
   platform without `O_NOFOLLOW` the carry-over is refused instead of reading
-  without that guard.
+  without that guard. A path swapped for a link or for another file in that
+  window is refused as `carry-source-invalid`.
 
 ### Changed
 

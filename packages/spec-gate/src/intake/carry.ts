@@ -174,14 +174,23 @@ function readChecked(
   }
   let fd: number;
   try {
-    fd = fs.openSync(abs, fs.constants.O_RDONLY | noFollow);
+    // O_NONBLOCK: a FIFO swapped in after the check must not block the open.
+    fd = fs.openSync(
+      abs,
+      fs.constants.O_RDONLY | noFollow | (fs.constants.O_NONBLOCK ?? 0),
+    );
   } catch (err) {
+    // A path swapped for a link after the check is a link to refuse, which
+    // is the same refusal as a link found by the check.
+    if (errnoCode(err) === "ELOOP") {
+      throw invalid(`${shown} is a symlink; a regular file is required`);
+    }
     throw new IntakeError(code, `${shown} cannot be read (${errnoCode(err)})`);
   }
   try {
     const opened = fs.fstatSync(fd);
     if (opened.dev !== checked.dev || opened.ino !== checked.ino) {
-      throw new IntakeError(code, `${shown} changed while it was being read`);
+      throw invalid(`${shown} changed while it was being read`);
     }
     if (opened.nlink > 1) {
       throw invalid(`${shown} has more than one hard link`);
