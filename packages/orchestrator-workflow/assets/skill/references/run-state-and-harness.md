@@ -121,8 +121,8 @@ right when the run lives in that repository and sorts last; a broken
 pointer is rejected outright. The exact accept and reject rules are the
 consuming gate's (grounding-mcp) to document, not the kit's.
 
-`orchestrator-workflow doctor` scans every registered target and its linked
-worktrees for a pointer the strict reader refuses (not absolute, not
+`orchestrator-workflow doctor` scans every registered target it can read (not one reported as
+missing, no-manifest or unverifiable) and its linked worktrees for a pointer the strict reader refuses (not absolute, not
 normalized, no existing directory, a symbolic link on the way, no regular
 `00-goal.md`) and prints a `pointer:` warning for each (`pointerWarnings` in
 `--json`); it never changes the status or the exit code.

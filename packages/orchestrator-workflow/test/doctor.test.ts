@@ -2605,6 +2605,94 @@ describe("runDoctor: run-pointer warnings", () => {
     ]);
   });
 
+  it("a worktree path with a space is scanned", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "ow-doctor-sp-")));
+    repos.push(outside);
+    const spaced = join(outside, "with space");
+    spawnSync("git", ["worktree", "add", "-q", spaced, "-b", "spaced"], {
+      cwd: repo,
+    });
+    registerHome(defaults(), [repo]);
+    const file = writePointer(spaced, "relative\n");
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toEqual([
+      `${file} does not hold an absolute path`,
+    ]);
+  });
+
+  it("a worktree path with a newline is scanned", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "ow-doctor-nl-")));
+    repos.push(outside);
+    const odd = join(outside, "a\nb");
+    const added = spawnSync(
+      "git",
+      ["worktree", "add", "-q", odd, "-b", "newline"],
+      { cwd: repo },
+    );
+    expect(added.status).toBe(0);
+    registerHome(defaults(), [repo]);
+    const file = writePointer(odd, "relative\n");
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toEqual([
+      `${file} does not hold an absolute path`,
+    ]);
+  });
+
+  it("a target nested in a repository reports no pointer of the enclosing repository's worktrees", () => {
+    const { repo, worktree } = makeGitRepoWithWorktree();
+    writePointer(repo, "relative\n");
+    writePointer(worktree, "relative\n");
+    const nested = join(repo, "sub");
+    mkdirSync(nested);
+    runInit({
+      targetDir: nested,
+      harnesses: ["claude"],
+      models: { ...DEFAULT_MODELS },
+    });
+    registerHome(defaults(), [realpathSync(nested)]);
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toBeUndefined();
+  });
+
+  it("a target registered through a symbolic link is not scanned twice", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    const link = `${repo}-alias`;
+    symlinkSync(repo, link);
+    repos.push(link);
+    registerHome(defaults(), [repo]);
+    // A hand-edited registry may keep a path that is not a real path.
+    const manifestFile = join(home, "manifest.json");
+    writeFileSync(
+      manifestFile,
+      readFileSync(manifestFile, "utf8").replace(repo, link),
+      "utf8",
+    );
+    writePointer(repo, "relative\n");
+    const warnings = runDoctor(home, {}).targets[0].pointerWarnings ?? [];
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("does not hold an absolute path");
+  });
+
+  it("human output escapes control characters in a warning", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    const run = makeRunDir();
+    const evil = `${run}-evil\u001b[31m\nforged`;
+    mkdirSync(evil);
+    repos.push(evil);
+    writeFileSync(join(evil, "00-goal.md"), "# goal\n", "utf8");
+    const link = `${run}-lnk`;
+    symlinkSync(evil, link);
+    repos.push(link);
+    registerHome(defaults(), [repo]);
+    writePointer(repo, `${link}\n`);
+    const human = runCli();
+    expect(human.status).toBe(0);
+    expect(human.stdout).not.toContain("\u001b");
+    expect(human.stdout.split("\n").some((l) => l.startsWith("forged"))).toBe(
+      false,
+    );
+    expect(human.stdout).toContain("pointer:");
+  });
+
   it("CLI --json carries pointerWarnings and the human output prints pointer: lines, exit 0", () => {
     const { repo, worktree } = makeGitRepoWithWorktree();
     registerHome(defaults(), [repo]);

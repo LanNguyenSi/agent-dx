@@ -1,6 +1,6 @@
 import { parse as parseToml } from "@iarna/toml";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -913,20 +913,37 @@ const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([
 
 /**
  * The top-level directories to scan for a run pointer: the target itself and
- * every work tree `git worktree list --porcelain` names for it, in that
- * order and without duplicates. When git cannot list work trees (not a
- * repository, git missing), only the target itself.
+ * every work tree `git worktree list --porcelain -z` names for it, in that
+ * order and without duplicates (compared by real path). Only the target
+ * itself when it is not a repository root or git cannot list work trees.
  */
 function pointerScanDirs(targetPath: string): string[] {
   const dirs = [targetPath];
-  const listed = runGit(targetPath, ["worktree", "list", "--porcelain"]);
+  // A target below a repository root is not a root itself: git would
+  // discover the enclosing repository and name its work trees.
+  const top = runGit(targetPath, ["rev-parse", "--show-toplevel"]);
+  if (top.error !== undefined || top.status !== 0) return dirs;
+  const realTarget = realOrSelf(targetPath);
+  if (realOrSelf(top.stdout.replace(/\n$/, "")) !== realTarget) return dirs;
+  const listed = runGit(targetPath, ["worktree", "list", "--porcelain", "-z"]);
   if (listed.error !== undefined || listed.status !== 0) return dirs;
-  for (const line of listed.stdout.split("\n")) {
-    if (!line.startsWith("worktree ")) continue;
-    const dir = line.slice("worktree ".length).replace(/\r$/, "");
-    if (dir !== "" && !dirs.includes(dir)) dirs.push(dir);
+  const seen = new Set([realTarget]);
+  for (const field of listed.stdout.split("\0")) {
+    if (!field.startsWith("worktree ")) continue;
+    const dir = field.slice("worktree ".length);
+    if (dir === "" || seen.has(realOrSelf(dir))) continue;
+    seen.add(realOrSelf(dir));
+    dirs.push(dir);
   }
   return dirs;
+}
+
+function realOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /**

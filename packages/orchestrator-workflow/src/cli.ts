@@ -1353,7 +1353,7 @@ function printTargetDetail(
   }
   // Run-pointer warnings print for every status, for the same reason.
   for (const warning of target.pointerWarnings ?? []) {
-    console.log(`  pointer: ${warning}`);
+    console.log(`  pointer: ${escapeControlChars(warning)}`);
   }
   const showsVersionLagDetail =
     (target.status === "version-lag" ||

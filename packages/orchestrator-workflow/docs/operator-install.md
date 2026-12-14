@@ -154,8 +154,10 @@ doctor reports `Routing comparison incomplete` and includes
 `routingComparisonGaps` in JSON instead of declaring a false routing
 divergence. The gap alone does not change the target status.
 doctor also scans each registered target and each linked work tree that
-`git worktree list --porcelain` names for it (git runs with `-C` from a
-neutral directory) for a `.ai/run` pointer, and adds one `pointer:` warning
+`git worktree list --porcelain -z` names for it (git runs with `-C` from a
+neutral directory; the work trees are listed only when the target is
+itself a repository root, and a target reported as `missing`,
+`no-manifest` or `unverifiable` is not scanned) for a `.ai/run` pointer, and adds one `pointer:` warning
 (`pointerWarnings` in JSON, omitted when there is none) per pointer that the
 strict reader refuses: a pointer file that is itself a symbolic link or not
 a regular file, an empty one, a path that is not absolute or not normalized
