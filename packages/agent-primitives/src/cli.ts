@@ -4382,9 +4382,39 @@ function wantsSummaryUsageView(
   if (!command.options.some((option) => option.long === "--summary")) {
     return false;
   }
-  const asksFor = (flag: string) =>
-    argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
-  return asksFor("--summary") && !asksFor("--print") && !asksFor("--report");
+  // Walked left to right the way the parser reads it: a token only counts
+  // as a view flag in flag position. Everything after a bare `--` is
+  // operands, and the token after a value-taking option is that option's
+  // value (`--base --summary` names a ref called `--summary`), so neither
+  // asks for a view. `--opt=v` carries its own value and skips nothing.
+  const valueOptions = [...program.options, ...command.options].filter(
+    (option) => option.required || option.optional,
+  );
+  // A required value is taken whatever it looks like; an optional one only
+  // when the next token is not itself an option (commander's rule).
+  const takesValue = (arg: string, next: string | undefined): boolean =>
+    valueOptions.some(
+      (option) =>
+        (arg === option.long || arg === option.short) &&
+        (option.required || (next !== undefined && !next.startsWith("-"))),
+    );
+  let summary = false;
+  let otherView = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] as string;
+    if (arg === "--") break;
+    if (arg === "--summary" || arg.startsWith("--summary=")) summary = true;
+    else if (
+      arg === "--print" ||
+      arg.startsWith("--print=") ||
+      arg === "--report" ||
+      arg.startsWith("--report=")
+    ) {
+      otherView = true;
+    }
+    if (takesValue(arg, argv[i + 1])) i += 1;
+  }
+  return summary && !otherView;
 }
 
 /** The one line `--summary` prints for a top-level usage error, in the
