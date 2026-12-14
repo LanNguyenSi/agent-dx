@@ -225,6 +225,19 @@ describe("import markdown-frontmatter", () => {
       skipped: 0,
       titles: ["from real tree"],
     },
+    {
+      label:
+        "a symlinked root path to a single markdown file is resolved and read",
+      setup: (root) => {
+        const realFile = join(workDir, "single.md");
+        writeFileSync(realFile, "---\ntitle: single file root\n---\nbody\n");
+        symlinkSync(realFile, root);
+      },
+      scanned: 1,
+      imported: 1,
+      skipped: 0,
+      titles: ["single file root"],
+    },
   ] satisfies SymlinkRow[])(
     "import walks the tree without following symlinks: $label",
     (row) => {
