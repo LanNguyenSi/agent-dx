@@ -70,6 +70,14 @@ spelling in another case on a case-insensitive volume is the same path. The
 check needs git 2.31 or newer (`--path-format=absolute`); the other protections
 of these calls already need git 2.38.
 
+`--repo` is strict: a directory that is not inside a git work tree, one git
+gives no top level for (for example a work tree whose `.git` file leads to a
+bare git directory), and a lookup that times out are refused as `repo-invalid`
+and nothing is fetched. From the current directory, a directory with a `.git`
+entry that git gives no work tree for is reported as `repo-invalid` with the
+reason, not as `no-git-toplevel`. In `intake github`, input errors (spec ID,
+issue, token, API URL) are reported before a directory error.
+
 ## Integration branch other than main
 
 A repository that integrates on another branch than its host default branch

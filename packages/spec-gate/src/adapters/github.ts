@@ -604,6 +604,23 @@ async function runIntakeGithub(
     );
   }
   const { repository, number } = parseIssue(options.issue, options.githubRepo);
+  const token = readToken(options.env ?? process.env);
+  let reader;
+  try {
+    reader = createGitHubReader({
+      repository,
+      token,
+      ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
+      fetch: options.fetch ?? globalThis.fetch,
+    });
+  } catch (err) {
+    throw new IntakeError(
+      "bad-github-input",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+  // The input is valid; only now is the directory looked at, so an input
+  // error is reported before a directory error.
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
   // The spec root is a setting of the commit the intake fetches, known only
   // after the fetch, as for `intake file`. The directory check is made first
@@ -629,21 +646,6 @@ async function runIntakeGithub(
   } catch (err) {
     if (!(err instanceof IntakeError)) throw err;
     early = err;
-  }
-  const token = readToken(options.env ?? process.env);
-  let reader;
-  try {
-    reader = createGitHubReader({
-      repository,
-      token,
-      ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
-      fetch: options.fetch ?? globalThis.fetch,
-    });
-  } catch (err) {
-    throw new IntakeError(
-      "bad-github-input",
-      err instanceof Error ? err.message : String(err),
-    );
   }
   let commit: string;
   try {

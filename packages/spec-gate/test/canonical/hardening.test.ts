@@ -691,6 +691,88 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
     }
   });
 
+  it("intake --repo refuses a work tree git gives no top level for, whose .git names a bare git directory with a reachable remote", async () => {
+    const { repo } = await goldenRepo();
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "spec"], 2);
+    // the foreign git directory: bare, with a remote that fetches fine
+    const foreign = path.join(
+      fs.mkdtempSync(path.join(scratch, "foreign-")),
+      "store.git",
+    );
+    await git(scratch, ["clone", "-q", "--bare", repo, foreign]);
+    const work = fs.mkdtempSync(path.join(scratch, "foreign-work-"));
+    fs.writeFileSync(path.join(work, ".git"), `gitdir: ${foreign}\n`);
+    // control: git itself finds no work tree there
+    const probe = await runBounded("git", ["-C", work, ...REPO_LAYOUT_ARGS], {
+      env: plainEnv(),
+    });
+    expect(probe.code).not.toBe(0);
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      const label = verb.join(" ");
+      // with --repo, and from the directory itself: a refused layout is
+      // repo-invalid, never the hint to pass --repo
+      for (const [args, cwd] of [
+        [["--repo", work], scratch],
+        [[], work],
+      ] as const) {
+        const where = `${label} ${args.join(" ")}`;
+        const run = await cli([...verb, "--id", "sg-foreign", ...args], cwd);
+        expect(run.stdout, where).toBe("");
+        expect(run.stderr, where).toContain("repo-invalid");
+        expect(run.stderr, where).toContain("is not inside a git work tree");
+        expect(run.stderr, where).not.toContain("no-git-toplevel");
+        expect(run.code, where).not.toBe(0);
+        expect(fs.existsSync(path.join(work, "specs")), where).toBe(false);
+      }
+    }
+  });
+
+  it("intake runs in a linked worktree, from its directory and with --repo", async () => {
+    const { repo } = await goldenRepo();
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "spec"], 2);
+    const bare = path.join(
+      fs.mkdtempSync(path.join(scratch, "origin-")),
+      "origin.git",
+    );
+    await git(scratch, ["clone", "-q", "--bare", repo, bare]);
+    await git(repo, ["remote", "add", "origin", bare]);
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const [name, viaFlag] of [
+      ["cwd", false],
+      ["flag", true],
+    ] as const) {
+      const linked = path.join(scratch, `intake-wt-${name}`);
+      await git(repo, ["worktree", "add", "-q", "--detach", linked, "HEAD"]);
+      const run = await cli(
+        [
+          "intake",
+          "file",
+          ticket,
+          "--id",
+          `sg-linked-${name}`,
+          ...(viaFlag ? ["--repo", linked] : []),
+        ],
+        viaFlag ? scratch : linked,
+      );
+      expect(run.stderr, name).toBe("");
+      expect(run.code, name).toBe(0);
+      expect(
+        fs.existsSync(
+          path.join(linked, "specs", `sg-linked-${name}`, "source"),
+        ),
+        name,
+      ).toBe(true);
+    }
+  });
+
   it("a separate git directory outside the work tree is accepted; a .git that is a link to it is refused", async () => {
     const { repo, spec } = await goldenRepo();
     const store = path.join(
