@@ -227,15 +227,26 @@ describe(
 
     const PROBE = `${SPEC_REL}/review/coldread.probe.md`;
 
-    it.each<[string, Record<string, string | { linkTo: string }>]>([
-      ["a regular file", { [PROBE]: "a probe cold read\n" }],
-      ["a dangling symlink", { [PROBE]: { linkTo: "no-such-target" } }],
-      ["a directory", { [`${PROBE}/note.md`]: "inside\n" }],
+    it.each<[string, Record<string, string | { linkTo: string }>, boolean]>([
+      ["a regular file", { [PROBE]: "a probe cold read\n" }, false],
+      ["a dangling symlink", { [PROBE]: { linkTo: "no-such-target" } }, false],
+      ["a directory", { [`${PROBE}/note.md`]: "inside\n" }, false],
+      [
+        "a regular file the work tree lacks",
+        { [PROBE]: "a probe cold read\n" },
+        true,
+      ],
     ])(
       "review/coldread.probe.md committed at the head as %s: probe-artefact-present",
-      async (_what, files) => {
+      async (_what, files, dropFromWorktree) => {
         const s = await build();
         const head = await s.repo.commit(files, "probe artefact");
+        if (dropFromWorktree) {
+          fs.rmSync(path.join(s.spec, "review", "coldread.probe.md"), {
+            recursive: true,
+            force: true,
+          });
+        }
         const report = await check(
           { ...s, head },
           { reviews: [review("alice", "APPROVED", head)] },

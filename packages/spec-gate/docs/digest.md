@@ -179,9 +179,9 @@ was in probe mode, names the file relative to the work tree and the
 spec-gate digest: probe mode: the command set was read from <file> (sha256:<hex>), not from .spec-gate/commands.yaml at commands_ref; this digest is not valid for propose, approve-check, export or closure
 ```
 
-None of those verbs takes the option or reads a probe file, so a probe
-digest is never accepted by them: they recompute the digest from the file at
-`commands_ref`. A cold read written for a probe digest belongs in
+None of those verbs takes the option, so a probe digest is never accepted
+by them: they recompute the digest from the file at `commands_ref`, and they
+refuse with `probe-artefact-present` while `review/coldread.probe.md` exists. A cold read written for a probe digest belongs in
 `review/coldread.probe.md`, which only `lint --probe-commands` reads (see
 [lint.md](lint.md#probe-mode)).
 

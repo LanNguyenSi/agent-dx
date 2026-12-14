@@ -167,7 +167,9 @@ the spec directory is not `<root>/<name>`, exactly one level below the
 spec root of the repository (`specs`, or the `specs_root` of the settings at the
 `--default-ref` commit), when
 the frontmatter `status` is not `draft`, when `bindings.log` already exists,
-when git would ignore `bindings.log` (see below), or when a file the final lint reads from the work tree is not, there, byte
+when git would ignore `bindings.log` (see below), when the spec directory
+holds an entry of any type at `review/coldread.probe.md`
+(`probe-artefact-present`, see [roles.md](roles.md)), or when a file the final lint reads from the work tree is not, there, byte
 for byte the file at `HEAD` at its exact path. The compared inputs are the
 ones the lint loads (`loadInputs`, `loadAcks` and `loadEvidence` in
 `src/lint/load.ts`), and no others. `spec.md`, `bindings.yaml` and
@@ -570,8 +572,9 @@ spec-gate lint: probe mode: the command set was read from <file> (sha256:<hex>),
 
 Without the option neither key is in the report and nothing changes. A
 probe report is never an input of a gate: `propose`, `approve-check`,
-`export --format ow` and `closure` take no probe option and run their own
-lint against the set at `commands_ref` and `review/coldread.md`.
+`export --format ow` and `closure` take no probe option, run their own
+lint against the set at `commands_ref` and `review/coldread.md`, and refuse
+with `probe-artefact-present` while `review/coldread.probe.md` exists.
 
 ## Profiles
 
