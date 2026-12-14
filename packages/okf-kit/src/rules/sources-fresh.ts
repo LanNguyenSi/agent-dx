@@ -370,7 +370,7 @@ export const sourcesFreshFutureRule: Rule = {
       // gets no day start either (`dayStartUtcMs`'s round trip rejects the day
       // roll `Date.parse` would otherwise apply), and `getTimestampEpoch`
       // applies that same round trip to a date-only string under EVERY spec
-      // version (D-006), so such a stamp reaches no epoch at all and the doc
+      // version, so such a stamp reaches no epoch at all and the doc
       // leaves this check through the undefined-epoch exit below -- with no
       // finding of its own, since `sources-fresh` reports the value as its
       // `no valid timestamp` notice instead.

@@ -347,7 +347,7 @@ function getEffectiveStampValue(parsed: unknown): Date | string | undefined {
  * undefined when it is not parseable to an instant (same undefined cases the
  * public helpers document). A DATE-only string (`isDateOnlyTimestamp`) is read
  * through `dayStartUtcMs` rather than `parseTimestampInstantMs`, under every
- * spec version and not only where a rule asks for v0.3 (D-006): the two agree
+ * spec version and not only where a rule asks for v0.3: the two agree
  * on every real calendar day (both name the start of that UTC day), but
  * `Date.parse` ROLLS a day that does not exist in its month forward into the
  * next month (`2026-02-30` reads as 2026-03-02), so reading a bare date through
@@ -376,7 +376,7 @@ function stampValueToMs(stamp: Date | string): number | undefined {
  * degrade to the no-valid-timestamp notice. A designator-less STRING is
  * parsed via `parseTimestampInstantMs`, i.e. as UTC, so this epoch never
  * depends on the machine's local timezone (D-016); a DATE-only string goes
- * through `dayStartUtcMs` instead (see `stampValueToMs`, D-006), which names
+ * through `dayStartUtcMs` instead (see `stampValueToMs`), which names
  * the same UTC day start for a real calendar day and no instant at all for a
  * day that does not exist.
  *
@@ -465,7 +465,7 @@ export function hasUtcDesignator(raw: string): boolean {
  * the instant it names is the start of that UTC day, so every stamp reader
  * in this package routes a value matching this predicate through
  * `dayStartUtcMs` rather than `parseTimestampInstantMs` (`stampValueToMs`,
- * D-006; `sources-fresh-future`'s v0.3 comparison and `generated-shape`'s v0.3
+ * `sources-fresh-future`'s v0.3 comparison and `generated-shape`'s v0.3
  * `at` check do the same at their own call sites). A value that merely LOOKS
  * like a date but does not exist (month 13, February 30) still matches here;
  * whether it names an instant at all is `dayStartUtcMs`' round trip to decide,
@@ -487,7 +487,7 @@ export function isDateOnlyTimestamp(raw: string): boolean {
  * the next month (2026-02-30 reads as 2026-03-02), so the parsed instant is
  * round-tripped back to `YYYY-MM-DD` and compared to the input to catch the
  * rollover. Callers: `stampValueToMs` (so every effective-stamp reader in this
- * package, under every spec version, D-006), `sources-fresh-future`'s v0.3
+ * package, under every spec version), `sources-fresh-future`'s v0.3
  * date-only comparison and `generated-shape`'s v0.3 `at` usability check.
  */
 export function dayStartUtcMs(raw: string): number | undefined {
