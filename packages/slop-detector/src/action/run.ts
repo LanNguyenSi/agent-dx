@@ -346,6 +346,8 @@ function changedFilesFromEvent(
   const diff = deps.spawn(
     "git",
     [
+      "-C",
+      root,
       "-c",
       "core.quotePath=false",
       "diff",
@@ -354,7 +356,8 @@ function changedFilesFromEvent(
       "--end-of-options",
       `${base}...${head}`,
     ],
-    { cwd: root },
+    // The checkout is the repository to read, not the place git starts in.
+    { cwd: path.dirname(process.execPath) },
   );
   if (diff.status !== 0 || diff.stdout === null) {
     fail(

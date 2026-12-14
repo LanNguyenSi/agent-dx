@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import type {
   FileOptions,
@@ -20,7 +21,11 @@ export type GhRunner = (
 ) => SpawnSyncReturns<string>;
 
 const defaultRunner: GhRunner = (args, input) =>
+  // The call names `--repo`, so gh needs no repository from its working
+  // directory; it runs from the runtime's own directory, where a `gh` planted
+  // in the caller's checkout is never found by a lookup in the cwd.
   spawnSync("gh", args, {
+    cwd: dirname(process.execPath),
     input,
     encoding: "utf8",
   });

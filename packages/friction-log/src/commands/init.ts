@@ -161,7 +161,11 @@ function defaultDetect(): InitDetected {
   const claudeHome = process.env.CLAUDE_HOME ?? join(homedir(), ".claude");
   const settingsPath = join(claudeHome, "settings.json");
   const claudeCodeSettingsPath = existsSync(claudeHome) ? settingsPath : null;
-  const which = spawnSync("which", ["gh"], { encoding: "utf8" });
+  const which = spawnSync("which", ["gh"], {
+    encoding: "utf8",
+    // Not the caller's checkout: nothing in it is a candidate for `which`.
+    cwd: dirname(process.execPath),
+  });
   const ghAvailable =
     which.status === 0 && Boolean((which.stdout ?? "").trim());
   return {

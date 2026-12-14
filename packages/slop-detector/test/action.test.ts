@@ -460,7 +460,7 @@ const SHA_B = "b".repeat(40);
 interface Harness {
   deps: ActionDeps;
   out: string[];
-  calls: { cmd: string; args: string[] }[];
+  calls: { cmd: string; args: string[]; cwd: string }[];
 }
 
 function harness(opts: {
@@ -469,7 +469,7 @@ function harness(opts: {
   event?: string | Error;
 }): Harness {
   const out: string[] = [];
-  const calls: { cmd: string; args: string[] }[] = [];
+  const calls: { cmd: string; args: string[]; cwd: string }[] = [];
   const deps: ActionDeps = {
     cliPath: "/cli.js",
     write: (t) => out.push(t),
@@ -478,8 +478,8 @@ function harness(opts: {
       if (opts.event instanceof Error) throw opts.event;
       return opts.event ?? "{}";
     },
-    spawn: (cmd, args) => {
-      calls.push({ cmd, args });
+    spawn: (cmd, args, spawnOpts) => {
+      calls.push({ cmd, args, cwd: spawnOpts.cwd });
       const r = cmd === "git" ? opts.git : opts.cli;
       return { status: 0, stdout: "", stderr: "", ...r };
     },
@@ -668,7 +668,12 @@ describe("runAction changed-files-only", () => {
       cli: { stdout: cleanJson },
     });
     expect(runAction(prEnv, h.deps)).toBe(0);
+    // The checkout is named with -C; git itself starts in the runtime's
+    // directory, never in the scanned repository.
+    expect(h.calls[0].cwd).toBe(path.dirname(process.execPath));
     expect(h.calls[0].args).toEqual([
+      "-C",
+      "/w/repo",
       "-c",
       "core.quotePath=false",
       "diff",
