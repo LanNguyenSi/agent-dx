@@ -762,6 +762,18 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         code: "spec-advisory-dir-unsafe",
       },
       {
+        name: "a spec dir with a backslash .. segment",
+        dir: "..\\x",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
+        name: "a spec dir with an inner backslash .. segment",
+        dir: "a\\..\\b",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
         name: "an absolute spec dir",
         dir: "/abs",
         commit: () => "deadbeef",
@@ -841,6 +853,36 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           message: expect.stringContaining("no advisory spec marker"),
         },
       ]);
+    });
+
+    it("warns that the check did not run when git log fails on a damaged object", () => {
+      const fixture = specRepo();
+      commitFile(fixture.repo, `${SPEC_DIR}/spec.md`, "spec change");
+      const tree = git(fixture.repo, "rev-parse", "HEAD^{tree}");
+      rmSync(
+        join(fixture.repo, ".git", "objects", tree.slice(0, 2), tree.slice(2)),
+      );
+      const { status, report } = check(advisoryRun(SPEC_DIR, fixture.pin), [
+        "--spec-repo",
+        fixture.repo,
+      ]);
+      expect(status).toBe(0);
+      const advisory = report.warnings.filter((w) =>
+        w.code.startsWith("spec-advisory"),
+      );
+      expect(codes(advisory)).toEqual(["spec-advisory-unchecked"]);
+      expect(advisory[0].message).toContain("git log failed");
+      expect(report.notes).toBeUndefined();
+    });
+
+    it("does not claim a missing advisory marker when the spec marker is malformed", () => {
+      const fixture = specRepo();
+      const { status, report } = check(
+        makeRun((g) => replaceOnce(g, SPEC, "<!-- spec: ref = bogus -->")),
+        ["--spec-repo", fixture.repo],
+      );
+      expect(status).toBe(1);
+      expect(report.notes).toBeUndefined();
     });
 
     it("reads the repository --spec-repo names, whatever GIT_DIR and GIT_WORK_TREE say", () => {

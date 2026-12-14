@@ -159,8 +159,16 @@ function checkAdvisorySpec(
     "--",
     dir,
   ]);
+  if (newest.error !== undefined || newest.status !== 0) {
+    return warn(
+      "spec-advisory-unchecked",
+      `advisory spec dir ${dir} could not be checked: git log failed (${
+        newest.error ?? `exit ${newest.status ?? "none"}`
+      })`,
+    );
+  }
   const hash = newest.stdout.trim();
-  if (newest.error === undefined && newest.status === 0 && hash !== "") {
+  if (hash !== "") {
     return warn(
       "spec-advisory-stale",
       `advisory spec dir ${dir} changed after the pinned commit ${commit}; newest change ${hash}`,
@@ -236,7 +244,7 @@ export function checkRun(
       });
     } else if (advisory !== undefined && specRepo !== undefined) {
       warnings.push(...checkAdvisorySpec(specRepo, advisory));
-    } else if (specRepo !== undefined) {
+    } else if (specRepo !== undefined && markers.spec !== null) {
       notes.push({
         code: "spec-repo-unused",
         message:

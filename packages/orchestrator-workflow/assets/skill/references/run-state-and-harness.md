@@ -363,11 +363,13 @@ rules do not change:
 | `spec-advisory-commit-unknown` | the pinned commit does not resolve to exactly one commit in the repository |
 | `spec-advisory-not-ancestor` | the pinned commit is not an ancestor of HEAD |
 | `spec-advisory-stale` | a commit after the pinned one up to HEAD touched the spec directory; the warning names the abbreviated hash of the newest such commit |
+| `spec-advisory-unchecked` | the pinned commit is a known ancestor, but the `git log` call for the staleness check failed (non-zero exit, spawn error or timeout), so staleness is unknown |
 
 Without `--spec-repo` no git command runs: an advisory marker adds a `note:`
 line (a `notes` array in the JSON report) that it was not checked, and
 `--spec-repo` on a run without an advisory marker adds a note that it was
-unused. Notes are not warnings and do not change the `ok (N warnings)` line;
+unused (not when the spec marker is malformed or repeated, which is already a
+finding). Notes are not warnings and do not change the `ok (N warnings)` line;
 a run with neither case has no `notes` key in its JSON report.
 
 A line counts as a marker only outside fenced code blocks and outside HTML
