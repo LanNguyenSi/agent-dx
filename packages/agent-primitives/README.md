@@ -55,6 +55,11 @@ npm install -g agent-primitives
 agent-primitives doctor
 ```
 
+These commands take the latest published version. A reproducible
+environment pins one release with `@<version>` (`agent-primitives@<version>`
+or `npm install -g agent-primitives@<version>`), as
+[`docs/init.md`](docs/init.md) does in its upgrade sequence.
+
 Requires Node >= 20 and git (2.35 or newer for `probe`'s default
 worktree isolation; `doctor` reports its `git-version` check ok from
 2.36).
@@ -74,7 +79,7 @@ with `cwd` shortened:
 ```json
 {
   "tool": "agent-primitives",
-  "version": "0.25.0",
+  "version": "0.25.1",
   "command": "hygiene",
   "status": "ok",
   "durationMs": 103,
