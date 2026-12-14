@@ -23,7 +23,8 @@ const rendered: RenderedTemplate = {
   title: "t",
   body: "b",
   labels: [],
-} as RenderedTemplate;
+  priority: "LOW",
+};
 
 interface Call {
   file: string;
