@@ -26,19 +26,22 @@ or does not parse)`. The YAML document below the line is unchanged, and so
 is the exit code: the export is not gated on an approval. With `approval:
 required`, without the key and without the file there is no such line.
 
-Before printing anything the command refuses (`not-merged`) unless the
-work tree of `<spec-dir>` holds `spec.md`, `testplan.yaml` and
-`bindings.yaml` byte-equal to the copies in the tree of the commit
-`--default-ref` resolves to, each of them a regular file on both sides (a
-symbolic link, a submodule entry or a directory is refused, `not-regular`
-and `not-utf8` name what they find), and `status` is `proposed`
-(`not-proposed`). The git reads are the hardened, offline, read-only ones
-the lint reference rules use: `--repo` is the trusted checkout root (never
-discovered from the spec directory), `--default-ref` must be a full ref
-name under `refs/` resolved to one full commit id (`ref-invalid`,
-`ref-unresolvable`), and the spec directory must lie inside the
-repository and must not itself be a symlink (`spec-dir-invalid`, also for
-`--check`); a path spelled in another case on a
+Before printing anything the command refuses a draft in one order:
+`not-merged` first, `not-proposed` only for what that check lets through.
+It refuses `not-merged` unless the work tree of `<spec-dir>` holds
+`spec.md`, `testplan.yaml` and `bindings.yaml` byte-equal to the copies in
+the tree of the commit `--default-ref` resolves to, each of them a regular
+file on both sides (a symbolic link, a submodule entry or a directory is
+refused, `not-regular` and `not-utf8` name what they find); a draft whose
+files are not merged is refused `not-merged`, and only a draft merged
+unchanged at `--default-ref` is refused `not-proposed`, because its
+`status` there is not `proposed`. The git reads are the hardened, offline,
+read-only ones the lint reference rules use: `--repo` is the trusted
+checkout root (never discovered from the spec directory), `--default-ref`
+must be a full ref name under `refs/` resolved to one full commit id
+(`ref-invalid`, `ref-unresolvable`), and the spec directory must lie inside
+the repository and must not itself be a symlink (`spec-dir-invalid`, also
+for `--check`); a path spelled in another case on a
 case-insensitive file system is resolved to the spelling on disk before
 that containment test. The briefing then carries `digest`, the
 digest of the normative layer as `digest` prints it (read at the
@@ -127,6 +130,11 @@ Checks the slicer return against the ids of `<spec-dir>`: every AC line of
 IDs"). Reads no git and needs neither `--repo` nor `--default-ref`; giving
 either with `--check` is a usage error.
 
+**Drafts.** The check reads `spec.md` and `testplan.yaml` in the work tree
+and nothing from git, so it works on a draft spec directory in the work
+tree exactly as on a merged one: the `status` in the frontmatter makes no
+difference and `bindings.yaml` is not read.
+
 The return is one YAML mapping with a `tasks` list of mappings (a missing
 or malformed list is `return-shape`, invalid YAML is `return-parse`, exit
 code 2). An id counts when it appears in a string value of at least one
@@ -134,7 +142,9 @@ task, at any nesting depth, as a whole token: neither of its two
 neighbouring characters (its ends count as neighbours) may be a letter, a
 digit, `-` or `_`. So `tiny-valid#AC-1` is matched by `(tiny-valid#AC-1)`
 and by a line ending in it, but never by `tiny-valid#AC-10` and never by
-`x-tiny-valid#AC-1`.
+`x-tiny-valid#AC-1`. Only the whole qualified token counts: a return that
+names the bare `AC-1`, without the `<spec-id>#`, has not named
+`tiny-valid#AC-1`.
 
 Exit code 0 when every id counts. Exit code 1 with one line per missing id
 (`missing <qualified-id>` on stdout) in the order the ids were read: AC

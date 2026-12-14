@@ -60,6 +60,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   four copies of the rule had to be kept in step. The accepted paths are
   unchanged.
 
+### Docs
+
+- `docs/export.md` now says that `export --check` needs no git and no
+  merge: it reads `spec.md` and `testplan.yaml` from the work tree, so it
+  works on a draft spec directory, and a bare `AC-1` in a slicer return
+  never stands for a qualified `tiny-valid#AC-1`. The merged mode states
+  the order of its two draft refusals: `not-merged` first (the files of
+  the spec directory are not the ones at `--default-ref`), `not-proposed`
+  only for a spec merged unchanged at `--default-ref` whose `status` is
+  not `proposed`. Behavior is unchanged.
+
 ## [0.4.0] - 2026-12-09
 
 ### Changed
