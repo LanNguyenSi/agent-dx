@@ -15,6 +15,7 @@ import {
 import type { Profile, Role } from "./models.js";
 import { DEFAULT_MODELS, rolesForProfile } from "./models.js";
 import { compareRoutingState } from "./routing-state.js";
+import { readRunPointer, runGit } from "./run-pointer.js";
 import type {
   OperatorManifest,
   OperatorManifestLockOptions,
@@ -108,6 +109,18 @@ export interface TargetReport {
    * surface an instruction-file truncation, not a kit-file install drift.
    */
   codexWarnings?: string[];
+  /**
+   * Run-pointer warnings: for the target's top level and each work tree
+   * `git worktree list --porcelain` names, a `.ai/run` that the strict
+   * reader refuses (not an absolute path, not normalized or containing a
+   * `..` segment, a symbolic link on the way, no existing directory, no
+   * regular `00-goal.md` in it, or a pointer file that is itself a link or
+   * not a regular file). Each entry names the pointer file and the reason.
+   * A work tree without a pointer is not a warning. Omitted when there is
+   * none. Printed as `pointer:` detail lines in the human output. Like the
+   * other warnings, these never change `status` or the doctor exit code.
+   */
+  pointerWarnings?: string[];
   /** Human-output-only: the repo's own profile, or null when unknown. */
   repoProfile: Profile | null;
   /** Human-output-only: the operator default profile, for the comparison line. */
@@ -156,6 +169,8 @@ export interface TargetReportJson {
   knowledgeWarnings?: string[];
   /** See {@link TargetReport.codexWarnings}. */
   codexWarnings?: string[];
+  /** See {@link TargetReport.pointerWarnings}. */
+  pointerWarnings?: string[];
   versionLag: boolean;
   reason: string | null;
 }
@@ -176,6 +191,9 @@ export function targetReportToJson(report: TargetReport): TargetReportJson {
       : {}),
     ...(report.codexWarnings?.length
       ? { codexWarnings: report.codexWarnings }
+      : {}),
+    ...(report.pointerWarnings?.length
+      ? { pointerWarnings: report.pointerWarnings }
       : {}),
     versionLag: report.versionLag,
     reason: report.reason,
@@ -847,6 +865,8 @@ export function inspectTarget(
     codexInputs ?? { homeDir: homedir(), env: process.env },
   );
 
+  const pointerWarnings = computePointerWarnings(target.path);
+
   let status: TargetStatus;
   if (driftFiles.length > 0) {
     status = "drift";
@@ -875,6 +895,7 @@ export function inspectTarget(
       : {}),
     ...(knowledgeWarnings.length > 0 ? { knowledgeWarnings } : {}),
     ...(codexWarnings.length > 0 ? { codexWarnings } : {}),
+    ...(pointerWarnings.length > 0 ? { pointerWarnings } : {}),
     repoProfile: manifest.profile,
     operatorProfile: operator.defaults.profile,
     repoTiers: manifest.tiers,
@@ -889,6 +910,40 @@ const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([
   "missing",
   "no-manifest",
 ]);
+
+/**
+ * The top-level directories to scan for a run pointer: the target itself and
+ * every work tree `git worktree list --porcelain` names for it, in that
+ * order and without duplicates. When git cannot list work trees (not a
+ * repository, git missing), only the target itself.
+ */
+function pointerScanDirs(targetPath: string): string[] {
+  const dirs = [targetPath];
+  const listed = runGit(targetPath, ["worktree", "list", "--porcelain"]);
+  if (listed.error !== undefined || listed.status !== 0) return dirs;
+  for (const line of listed.stdout.split("\n")) {
+    if (!line.startsWith("worktree ")) continue;
+    const dir = line.slice("worktree ".length).replace(/\r$/, "");
+    if (dir !== "" && !dirs.includes(dir)) dirs.push(dir);
+  }
+  return dirs;
+}
+
+/**
+ * Run-pointer warnings for a target and its linked work trees: one line per
+ * `.ai/run` the strict reader of `run-pointer.ts` refuses, naming the file
+ * and the reason. A missing pointer is not a warning. Reads only.
+ */
+function computePointerWarnings(targetPath: string): string[] {
+  const warnings: string[] = [];
+  for (const dir of pointerScanDirs(targetPath)) {
+    const read = readRunPointer(dir);
+    if (read.status === "invalid") {
+      warnings.push(`${read.file} ${read.reason}`);
+    }
+  }
+  return warnings;
+}
 
 /**
  * Walks the operator manifest's target registry at `home` and reports each

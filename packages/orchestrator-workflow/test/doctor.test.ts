@@ -6,13 +6,14 @@ import {
   mkdirSync,
   readdirSync,
   mkdtempSync,
+  symlinkSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -2447,5 +2448,178 @@ describe("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS", () => {
     seedPrunable();
     const result = runCliWithEnv({ OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: "abc" });
     expect(warningLines(result.stderr)).toEqual([]);
+  });
+});
+
+describe("runDoctor: run-pointer warnings", () => {
+  /** The target as a git repository with one linked work tree outside it. */
+  function makeGitRepoWithWorktree(): { repo: string; worktree: string } {
+    const repo = makeRepo();
+    const git = (cwd: string, ...args: string[]) => {
+      const result = spawnSync(
+        "git",
+        [
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "user.name=Test",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      );
+      expect(result.status).toBe(0);
+    };
+    git(repo, "init", "-q");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    const outside = mkdtempSync(join(tmpdir(), "ow-doctor-wt-"));
+    repos.push(outside);
+    const worktree = join(realpathSync(outside), "linked");
+    git(repo, "worktree", "add", "-q", worktree, "-b", "linked");
+    return { repo, worktree };
+  }
+
+  /** A run directory with a regular `00-goal.md`, as its real path. */
+  function makeRunDir(withGoal = true): string {
+    const dir = mkdtempSync(join(tmpdir(), "ow-doctor-run-"));
+    repos.push(dir);
+    const real = realpathSync(dir);
+    if (withGoal) writeFileSync(join(real, "00-goal.md"), "# goal\n", "utf8");
+    return real;
+  }
+
+  function writePointer(dir: string, text: string): string {
+    mkdirSync(join(dir, ".ai"), { recursive: true });
+    const file = join(dir, ".ai", "run");
+    writeFileSync(file, text, "utf8");
+    return file;
+  }
+
+  /** Each form is the pointer text for a given run directory, with the
+   * reason the strict reader gives; `null` is a valid pointer. */
+  const forms: Array<{
+    name: string;
+    text: (run: string) => string;
+    reason: string | null;
+  }> = [
+    { name: "valid", text: (run) => `${run}\n`, reason: null },
+    {
+      name: "not absolute",
+      text: (run) => `${basename(run)}\n`,
+      reason: "does not hold an absolute path",
+    },
+    {
+      name: "dot-dot segment",
+      text: (run) => `${run}/../${basename(run)}\n`,
+      reason: "does not hold a normalized path",
+    },
+    {
+      name: "directory missing",
+      text: (run) => `${run}-gone\n`,
+      reason: "does not name an existing directory",
+    },
+    {
+      name: "names a file",
+      text: (run) => `${join(run, "00-goal.md")}\n`,
+      reason: "does not name an existing directory",
+    },
+    {
+      name: "no 00-goal.md",
+      text: () => `${makeRunDir(false)}\n`,
+      reason: "names a directory without a regular 00-goal.md",
+    },
+    {
+      name: "00-goal.md is a directory",
+      text: () => {
+        const run = makeRunDir(false);
+        mkdirSync(join(run, "00-goal.md"));
+        return `${run}\n`;
+      },
+      reason: "names a directory without a regular 00-goal.md",
+    },
+    {
+      name: "symbolic link to the run directory",
+      text: (run) => {
+        const link = `${run}-link`;
+        symlinkSync(run, link);
+        repos.push(link);
+        return `${link}\n`;
+      },
+      reason: "does not hold the real path of the run directory",
+    },
+    { name: "empty", text: () => "\n\n", reason: "is empty" },
+  ];
+
+  for (const where of ["target", "linked worktree"] as const) {
+    for (const form of forms) {
+      it(`${where}: ${form.name} pointer ${form.reason === null ? "gives no warning" : "warns"}, status and exit code stay as without a pointer`, () => {
+        const { repo, worktree } = makeGitRepoWithWorktree();
+        registerHome(defaults(), [repo]);
+        const baseline = runDoctor(home, {});
+        const dir = where === "target" ? repo : worktree;
+        const file = writePointer(dir, form.text(makeRunDir()));
+        const report = runDoctor(home, {});
+        if (form.reason === null) {
+          expect(report.targets[0].pointerWarnings).toBeUndefined();
+        } else {
+          const warnings = report.targets[0].pointerWarnings ?? [];
+          expect(warnings).toHaveLength(1);
+          expect(warnings[0].startsWith(`${file} ${form.reason}`)).toBe(true);
+        }
+        expect(report.targets[0].status).toBe(baseline.targets[0].status);
+        expect(report.exitCode).toBe(baseline.exitCode);
+      });
+    }
+  }
+
+  it("a pointer file that is a symbolic link warns", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    registerHome(defaults(), [repo]);
+    const real = writePointer(makeRunDir(), `${makeRunDir()}\n`);
+    mkdirSync(join(repo, ".ai"), { recursive: true });
+    symlinkSync(real, join(repo, ".ai", "run"));
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toEqual([
+      `${join(repo, ".ai", "run")} is a symbolic link`,
+    ]);
+  });
+
+  it("warns once per bad pointer when the target and its work tree are both bad", () => {
+    const { repo, worktree } = makeGitRepoWithWorktree();
+    registerHome(defaults(), [repo]);
+    const a = writePointer(repo, "relative\n");
+    const b = writePointer(worktree, "relative\n");
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toEqual([
+      `${a} does not hold an absolute path`,
+      `${b} does not hold an absolute path`,
+    ]);
+  });
+
+  it("a target that is not a git repository is still scanned for its own pointer", () => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    const file = writePointer(repo, "relative\n");
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toEqual([
+      `${file} does not hold an absolute path`,
+    ]);
+  });
+
+  it("CLI --json carries pointerWarnings and the human output prints pointer: lines, exit 0", () => {
+    const { repo, worktree } = makeGitRepoWithWorktree();
+    registerHome(defaults(), [repo]);
+    const file = writePointer(worktree, "relative\n");
+    const json = runCli("--json");
+    const parsed = JSON.parse(json.stdout);
+    expect(parsed.targets[0].status).toBe("clean");
+    expect(parsed.targets[0].pointerWarnings).toEqual([
+      `${file} does not hold an absolute path`,
+    ]);
+    expect(json.status).toBe(0);
+    const human = runCli();
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain(
+      `  pointer: ${file} does not hold an absolute path`,
+    );
   });
 });
