@@ -436,8 +436,11 @@ const SPEC_LINE = /^<!-- spec: ref = (.*) -->$/;
 const SPEC_BOUND =
   /^([^\s,@]+)@([0-9a-f]{7,40}), digest = (sha256:[0-9a-f]{64})$/;
 
+const SPEC_ADVISORY_LINE = /^<!-- spec: advisory = (.*) -->$/;
+const SPEC_ADVISORY = /^([^\s,@]+)@([0-9a-f]{7,40})$/;
+
 export type SpecBinding =
-  | { bound: false }
+  | { bound: false; advisory?: { dir: string; commit: string } }
   | { bound: true; dir: string; commit: string; digest: string };
 
 /** The spec marker; null when it is repeated or malformed. */
@@ -464,6 +467,18 @@ export function parseSpec(
   if (match !== null && match[1] === "none") {
     return { value: { bound: false }, issues };
   }
+  const advisoryMatch = SPEC_ADVISORY_LINE.exec(line.text);
+  const advisory =
+    advisoryMatch === null ? null : SPEC_ADVISORY.exec(advisoryMatch[1]);
+  if (advisory !== null) {
+    return {
+      value: {
+        bound: false,
+        advisory: { dir: advisory[1], commit: advisory[2] },
+      },
+      issues,
+    };
+  }
   const bound = match === null ? null : SPEC_BOUND.exec(match[1]);
   if (bound === null) {
     issues.push(
@@ -472,7 +487,7 @@ export function parseSpec(
         "spec-malformed",
         "spec",
         line.number,
-        "spec marker is neither `<!-- spec: ref = none -->` nor `<!-- spec: ref = <spec-dir>@<7-40 lower-case hex>, digest = sha256:<64 lower-case hex> -->`",
+        "spec marker is none of `<!-- spec: ref = none -->`, `<!-- spec: ref = <spec-dir>@<7-40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` and `<!-- spec: advisory = <spec-dir>@<7-40 lower-case hex> -->`",
       ),
     );
     return { value: null, issues };

@@ -17,6 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { parseGoalMarkers } from "../src/run-state.js";
+
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEMPLATES = join(PACKAGE_DIR, "assets/templates");
 const CLI = join(PACKAGE_DIR, "src/cli.ts");
@@ -368,6 +370,81 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       code: "spec-malformed",
     },
     {
+      name: "advisory spec with a 7 hex commit",
+      edit: (g) =>
+        replaceOnce(g, SPEC, "<!-- spec: advisory = specs/export@0123456 -->"),
+      code: null,
+    },
+    {
+      name: "advisory spec with a 40 hex commit",
+      edit: (g) =>
+        replaceOnce(g, SPEC, `<!-- spec: advisory = specs/export@${SHA_B} -->`),
+      code: null,
+    },
+    {
+      name: "advisory spec with a 6 hex commit",
+      edit: (g) =>
+        replaceOnce(g, SPEC, "<!-- spec: advisory = specs/export@012345 -->"),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec with a 41 hex commit",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/export@${SHA_B}a -->`,
+        ),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec dir containing a space",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/my export@${SHA_B} -->`,
+        ),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec dir containing a comma",
+      edit: (g) =>
+        replaceOnce(g, SPEC, `<!-- spec: advisory = specs/a,b@${SHA_B} -->`),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec with upper-case hex",
+      edit: (g) =>
+        replaceOnce(g, SPEC, "<!-- spec: advisory = specs/export@ABCDEF0 -->"),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec with a digest suffix",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/export@${SHA_B}, digest = sha256:${"f".repeat(64)} -->`,
+        ),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec set to none",
+      edit: (g) => replaceOnce(g, SPEC, "<!-- spec: advisory = none -->"),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec next to a bound spec",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/export@${SHA_B} -->\n<!-- spec: ref = specs/export@${SHA_B}, digest = sha256:${"f".repeat(64)} -->`,
+        ),
+      code: "spec-duplicate",
+    },
+    {
       name: "two spec markers",
       edit: (g) => replaceOnce(g, SPEC, `${SPEC}\n${SPEC}`),
       code: "spec-duplicate",
@@ -378,6 +455,19 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       code: null,
     },
   ];
+
+  it("parseGoalMarkers returns the advisory dir and commit, and stays unbound", () => {
+    const goal = (spec: string) =>
+      readFileSync(join(TEMPLATES, "00-goal.md"), "utf8").replace(SPEC, spec);
+    expect(
+      parseGoalMarkers(goal("<!-- spec: advisory = specs/export@0123456 -->"))
+        .spec,
+    ).toEqual({
+      bound: false,
+      advisory: { dir: "specs/export", commit: "0123456" },
+    });
+    expect(parseGoalMarkers(goal(SPEC)).spec).toEqual({ bound: false });
+  });
 
   it.each(markerRows)("markers: $name", ({ edit, code, line }) => {
     const { status, report } = check(makeRun(edit));

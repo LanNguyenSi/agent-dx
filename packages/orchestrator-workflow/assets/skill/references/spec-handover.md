@@ -1,10 +1,11 @@
 ## Spec handover
 
-A run can bind itself to one approved spec. This reference is the one
-definition site of the `spec` marker in `00-goal.md`, of the spec interrupt
-and its `interrupt_reason` vocabulary, and of the reviewer's spec duty. A
-run without the marker, or with `ref = none`, is an ordinary run: nothing
-here changes it.
+A run can bind itself to one approved spec, or use a spec as an advisory
+extra verification layer. This reference is the one definition site of the
+`spec` marker in `00-goal.md` (three forms: `none`, bound, advisory), of the
+spec interrupt and its `interrupt_reason` vocabulary, and of the reviewer's
+spec duty. A run without the marker, or with `ref = none`, is an ordinary
+run: nothing here changes it.
 
 ### The spec marker
 
@@ -17,8 +18,8 @@ prints: `ref` is the spec reference, a spec directory and the commit the
 spec is read at, and `digest` is the digest of the spec's normative layer
 at that commit. One spec per run. A missing marker, or `ref = none`, means
 no spec is bound and the run behaves exactly as an unbound one; more than
-one `spec` line, or a line that is neither `none` nor the bound form,
-blocks the run rather than being ignored.
+one `spec` line, or a line that is none of the `none` form, the bound form
+and the advisory form below, blocks the run rather than being ignored.
 
 A bound spec is fixed: no task of the run edits the spec's normative
 files. When the orchestrator briefs the roles, it names `spec_ref` and the
@@ -27,6 +28,30 @@ spec tool's export itself so the acceptance criteria and test-plan rows
 arrive as data, and lists the spec's files in every task's
 `forbidden_changes`. Only `run check` reads the marker, for its shape: the orchestrator and
 the roles act on it, exactly as with the other record markers.
+
+### The advisory marker
+
+The third form, `<!-- spec: advisory = <spec-dir>@<commit> -->`, names a
+spec directory and a commit, with 7 to 40 lower-case hex digits and no
+digest. The spec tool's check runs on a checkout of the spec at that
+commit; the commit is the provenance record. It uses a spec tool as an
+extra verification layer: the spec is not the implementation contract and
+need not be merged. A digest
+suffix, upper-case hex, a commit of fewer than 7 digits, or `advisory = none`
+is malformed, and an advisory line next to any other `spec` line is a
+duplicate; both block the run.
+
+An advisory run has no spec interrupt, no digest duty, no `spec_ref` in
+briefings and no `forbidden_changes` entry for the spec's files, and the
+implementer's `interrupt_reason` stays `none`. Findings the spec tool
+raises are recorded in `05-review-findings.md` at most as `medium`. The task
+slicer's return is checked against the spec with the spec tool's
+completeness gate (with spec-gate: `spec-gate export <draft-dir> --check
+<file>`). That check requires every qualified acceptance-criterion id
+`<spec-id>#AC-n` and every qualified test-plan id `<spec-id>#TP-n` to appear,
+so the slicer briefing requires both forms; `export --format ow` refuses
+a draft, so the orchestrator writes the slicer briefing by hand. The handoff lists the spec's open questions and
+the state of the spec tool's ledger.
 
 ### The spec interrupt
 
@@ -91,8 +116,9 @@ Closing the bound spec stays the spec tool's: the orchestrator runs that
 tool's final approval check at the head and records its output in
 `06-handoff.md` as recorded evidence. The kit adds no fourth touch point
 beside the three this file defines: the marker binds the spec, the
-interrupt reports a wrong spec, and the reviewer's spec duty proves the
-head; closure travels as evidence beside the rest.
+interrupt reports a wrong spec, and the reviewer's spec duty proves the head;
+closure travels as evidence beside the rest. That holds for the bound form;
+the advisory form adds handoff evidence only.
 
 ### Red-first evidence across the merge
 
