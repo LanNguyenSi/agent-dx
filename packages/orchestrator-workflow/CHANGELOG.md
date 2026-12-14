@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-14
+
 ### Added
 
 - A third `spec` marker form, `<!-- spec: advisory = <spec-dir>@<7 to 40
