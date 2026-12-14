@@ -121,14 +121,17 @@ nothing: the id, the `status`, the `path` as given, the triage class as the
 file stored it and as `src/triage/` derives it with its `profile`, the
 question counts, the open residuals, the bindings counted by status together
 with the test-plan rows that hold no binding, the `bindings.log` entry count
-and propose commit, and the ack count. It ends with `gate_version`, the version of the spec-gate that
+and propose commit, the ack count, and the cold-read outcome `coldread` read
+from the work tree's `review/coldread.md`: `{round, open}` with null for the
+key the file leaves out, absent when there is no cold read. It ends with
+`gate_version`, the version of the spec-gate that
 wrote the report.
 
 A file that does not load is reported as `null` and names its code in an
 `errors` list; `error_details` repeats the same list, entry by entry, as
 `{code, file}` objects naming the spec-dir-relative file each error came
 from (`spec.md`, `testplan.yaml`, `questions.json`, `triage.json`,
-`bindings.yaml`, `bindings.log`, `acks.yaml`). The two lists always have the
+`bindings.yaml`, `bindings.log`, `acks.yaml`, `review/coldread.md`). The two lists always have the
 same length and order. An optional file that is simply absent is not an
 error: a draft with no `triage.json` reads as no class, and a spec not yet
 proposed with no `bindings.log` reads as zero entries. Exits 0 for a report

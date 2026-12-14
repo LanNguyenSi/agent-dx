@@ -1,6 +1,10 @@
 ---
 digest: sha256:583e2257fe5fc4466164c937dbc9ac2ca0ab00e36c359a53370a40ca940d3fc0
 independent: false
+round: 1
+open:
+  high: 0
+  medium: 0
 ---
 
 This read was done by the main agent itself, following the cold-reader role

@@ -606,8 +606,9 @@ runs every rule.
 A rule marked gated applies only when the frontmatter `status` is `proposed`
 or the run is `--final`; `--final` rates a spec as if it were proposed. Every
 other rule always applies. The gated rules are `binding-status`,
-`residual-open`, `bindings-log`, `coldread` and `coldread-not-independent`:
-they state what must hold at approval, not while a spec is a draft.
+`residual-open`, `bindings-log`, `coldread`, `coldread-not-independent` and
+`coldread-outcome`: they state what must hold at approval, not while a spec
+is a draft.
 
 ## Rules
 
@@ -662,6 +663,7 @@ that they exist; the rules that need git are covered as described under
 | `evidence-unknown-row` | error | full | no | no | Every well-named evidence/TP-<n>.jsonl names a test-plan row: the file name is the mapping from an envelope to its row, and a file for an unknown TP ID is an error. |
 | `coldread` | error | full | yes | no | review/coldread.md exists and its digest is the digest of the normative layer now, computed from spec.md, testplan.yaml and the argv at commands_ref (coldread-missing, coldread-stale, coldread-digest-failed). The check proves the cold read was written for the current layer, not that a reading took place. |
 | `coldread-not-independent` | warning | full | yes | no | review/coldread.md says independent: false: the cold reader worked with the author's context. Cannot be acknowledged. |
+| `coldread-outcome` | warning | full | yes | yes | review/coldread.md records how the cold-read loop ended and did not end clean: open findings (high and medium above 0) below the cap of 3 rounds (coldread-outcome-open), at the cap or later (coldread-outcome-cap: the loop ended there with open findings), or with the round and open keys missing so the counts are unknown (coldread-outcome-unknown). Acknowledge with id open. |
 <!-- END generated: rules -->
 
 The form rules:
@@ -1018,11 +1020,12 @@ reports one warning with id `commands` on `repo:.spec-gate/commands.yaml`
 and judges no digest. Findings carry the file `evidence/TP-<n>.jsonl`, the
 line of the envelope and the row ID.
 
-Cold read. `coldread` and `coldread-not-independent` read
+Cold read. `coldread`, `coldread-not-independent` and `coldread-outcome` read
 `review/coldread.md` (`review/coldread.probe.md` in probe mode, see "Probe
 mode") (layout in [formats.md](formats.md)): frontmatter with
-the `digest` the cold reader read and `independent`, then free text that no
-code reads. Both run in the full profile only and are gated, so they apply
+the `digest` the cold reader read, `independent`, and the optional `round`
+and `open` that record how the cold-read loop ended, then free text that no
+code reads. All three run in the full profile only and are gated, so they apply
 to a `proposed` spec and under `--final`; the light profile has no cold read.
 `coldread` (error, not acknowledgeable, needs git inputs, skipped `no-git`
 without, so under `--final` it becomes a `rule-skipped` error) judges one
@@ -1039,17 +1042,28 @@ is not a commit or is not an ancestor of the reference commit
 (`commands-ref-untrusted`), the command set cannot be read at it or a row
 names a command the set lacks; it is never a pass). A file that is a link, not a regular
 file, over the size limit or not UTF-8 is a `file` finding, and one that does
-not parse, has a key other than `digest` and `independent`, lacks one, or
+not parse, has a key other than `digest`, `independent`, `round` and `open`,
+lacks `digest` or `independent`, carries an `open` that is not a mapping of
+exactly `high` and `medium` with non-negative integer counts or a `round`
+that is not a positive integer, or
 holds a digest that is not `sha256:` and 64 lower-case hex digits is a
-`format` finding; `coldread` then skips `input-failed`. Those loader findings
+`format` finding; the cold-read rules then skip `input-failed`. Those loader findings
 are not gated and do not depend on the profile: a `review/coldread.md` that is
 there must parse in every profile and status (a draft without `--final` and a
 light spec included), while the rules themselves are skipped there. The rule proves that
 a cold read was written for the current normative layer. It cannot prove that
 a reading took place. `coldread-not-independent` (warning, not
 acknowledgeable, needs no git): the file says `independent: false`, the
-reader worked with the author's context. `propose` and the final lint of the
-approval check run both rules, so a spec without a fresh cold read is neither
+reader worked with the author's context. `coldread-outcome` (warning,
+acknowledgeable with id `open`, needs no git) reads the loop outcome and
+stays silent only when the read came out clean: with both `round` and `open`
+present and `high` plus `medium` above 0 the message names the counts and
+the round (`coldread-outcome-open`), and once the round is 3, the cap of
+the loop, it is a distinct message saying the loop ended at the cap with
+open findings still open (`coldread-outcome-cap`); with `round` or `open`
+missing the counts are unknown (`coldread-outcome-unknown`); with both
+present and the sum 0 there is no finding. `propose` and the final lint of the
+approval check run all three rules, so a spec without a fresh cold read is neither
 proposed nor approved.
 
 ## Acknowledgements

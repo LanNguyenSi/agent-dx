@@ -986,12 +986,17 @@ and names the cause `digest-mismatch`.
 The record of a cold read of the normative layer: a reader that has only the
 spec directory, not the author's context, reads the spec and test plan and
 reports what it finds unclear. The file is Markdown with a YAML frontmatter
-of exactly two keys, then free text:
+of the two required keys `digest` and `independent`, the two optional keys
+`round` and `open`, then free text:
 
 ```
 ---
 digest: sha256:<64 lower-case hex digits>
 independent: true
+round: 1
+open:
+  high: 0
+  medium: 0
 ---
 
 Findings, in the reader's own words.
@@ -1004,23 +1009,36 @@ Findings, in the reader's own words.
   author's context; it is allowed, and the lint warns about it
   (`coldread-not-independent`) and the approval check lists the gap
   `cold-read-not-independent`.
+- `round` is the round of the cold-read loop this read is of: a positive
+  integer, 3 being the cap of the loop. It is optional: a cold read from a
+  flow that does not track rounds leaves it out.
+- `open` counts the findings the read leaves open by severity: a mapping of
+  exactly `high` and `medium`, each a non-negative integer. It is optional
+  like `round`, and together the two keys say how the loop ended; the lint
+  warns when they are missing (`coldread-outcome-unknown`) or name open
+  findings (rules `coldread-outcome` and its `coldread-outcome-cap`, see
+  [lint.md](lint.md)).
 - The body is free text that no code reads, and it is not part of the digest.
   The read line at its start (`Read: full`, or `Read: delta, round <n>,
   previous digest sha256:<...>`) is a convention of the cold-reader role, not
   part of the format.
   The frontmatter lines follow the character rule below.
-- Any other key, a missing key, a frontmatter that is missing or not closed,
-  a value of the wrong type and the YAML problems of "YAML and JSON input"
-  are format errors. The parser is `parseColdRead`; a byte order mark at the
-  start is removed.
+- Any other key, a missing required key, a frontmatter that is missing or
+  not closed, a value of the wrong type and the YAML problems of "YAML and
+  JSON input" are format errors. So is an `open` mapping without one of its
+  two keys, with another key, or with a negative or non-integer count, and a
+  `round` that is not a positive integer. The parser is `parseColdRead`; a
+  byte order mark at the start is removed.
 
 The file is written by the cold reader's text being saved by the main agent
 or a person. It is set by no code step, and it is no reference revision, so
 it has no row in the reference-state table: the lint compares its `digest`
-with the digest it computes itself (rules `coldread` and
-`coldread-not-independent`, see [lint.md](lint.md)). That proves the cold read
-was written for the current normative layer; it does not prove that a reading
-took place.
+with the digest it computes itself and reads `round` and `open` for the
+outcome (rules `coldread`, `coldread-not-independent` and `coldread-outcome`,
+see [lint.md](lint.md)); `spec-gate status` echoes `round` and `open` as
+`coldread`. That proves the cold read was written for the current normative
+layer; it does not prove that a reading took place. The code reads these
+frontmatter keys only, never the body.
 
 ## Forbidden characters
 

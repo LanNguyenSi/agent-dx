@@ -23,9 +23,14 @@ function codes(text: string): string[] {
 }
 
 describe("review/coldread.md", () => {
-  it("lives at review/coldread.md and has exactly the keys digest and independent", () => {
+  it("lives at review/coldread.md and has the keys digest, independent, round and open", () => {
     expect(COLDREAD_FILE).toBe("review/coldread.md");
-    expect([...COLDREAD_KEYS]).toEqual(["digest", "independent"]);
+    expect([...COLDREAD_KEYS]).toEqual([
+      "digest",
+      "independent",
+      "round",
+      "open",
+    ]);
   });
 
   it("parses the two keys; the body is free text that is never read", () => {
@@ -51,6 +56,91 @@ describe("review/coldread.md", () => {
         value: { digest: DIGEST, independent: true },
       });
     }
+  });
+
+  it("round and open are optional: both, either or neither, with their values read", () => {
+    expect(
+      parseColdRead(ok("round: 2\nopen:\n  high: 1\n  medium: 2\n")),
+    ).toEqual({
+      ok: true,
+      value: {
+        digest: DIGEST,
+        independent: true,
+        round: 2,
+        open: { high: 1, medium: 2 },
+      },
+    });
+    // zero counts are a value, not an absence
+    expect(
+      parseColdRead(ok("round: 1\nopen:\n  high: 0\n  medium: 0\n")),
+    ).toEqual({
+      ok: true,
+      value: {
+        digest: DIGEST,
+        independent: true,
+        round: 1,
+        open: { high: 0, medium: 0 },
+      },
+    });
+    // each key on its own
+    expect(parseColdRead(ok("round: 3\n"))).toEqual({
+      ok: true,
+      value: { digest: DIGEST, independent: true, round: 3 },
+    });
+    expect(parseColdRead(ok("open:\n  high: 0\n  medium: 1\n"))).toEqual({
+      ok: true,
+      value: {
+        digest: DIGEST,
+        independent: true,
+        open: { high: 0, medium: 1 },
+      },
+    });
+  });
+
+  it("round is a positive integer: 0, a negative and a non-integer are refused", () => {
+    const refused: [string, string][] = [
+      ["0", "invalid-value @ frontmatter.round"],
+      ["-1", "invalid-value @ frontmatter.round"],
+      ["1.5", "wrong-type @ frontmatter.round"],
+      ["two", "wrong-type @ frontmatter.round"],
+      ["true", "wrong-type @ frontmatter.round"],
+      ["null", "wrong-type @ frontmatter.round"],
+    ];
+    for (const [round, expected] of refused) {
+      expect(codes(ok(`round: ${round}\n`)), round).toEqual([expected]);
+    }
+  });
+
+  it("open is a mapping of exactly high and medium, each a non-negative integer", () => {
+    expect(codes(ok("open:\n  high: 1\n"))).toEqual([
+      "missing-field @ frontmatter.open.medium",
+    ]);
+    expect(codes(ok("open:\n  medium: 1\n"))).toEqual([
+      "missing-field @ frontmatter.open.high",
+    ]);
+    expect(codes(ok("open:\n  high: 1\n  medium: 0\n  low: 4\n"))).toEqual([
+      "unknown-field @ frontmatter.open.low",
+    ]);
+    expect(codes(ok("open:\n  high: -1\n  medium: 0\n"))).toEqual([
+      "invalid-value @ frontmatter.open.high",
+    ]);
+    expect(codes(ok("open:\n  high: 1\n  medium: 0.5\n"))).toEqual([
+      "wrong-type @ frontmatter.open.medium",
+    ]);
+    expect(codes(ok("open: 5\n"))).toEqual(["wrong-type @ frontmatter.open"]);
+    expect(codes(ok("open:\n"))).toEqual(["wrong-type @ frontmatter.open"]);
+    // a flow mapping is a mapping like any other
+    expect(parseColdRead(ok("open: { high: 1, medium: 2 }\n"))).toEqual({
+      ok: true,
+      value: {
+        digest: DIGEST,
+        independent: true,
+        open: { high: 1, medium: 2 },
+      },
+    });
+    expect(codes(ok("open:\n  high: 1\n  medium: yes\n"))).toEqual([
+      "wrong-type @ frontmatter.open.medium",
+    ]);
   });
 
   it("accepts a byte order mark and CRLF line ends, as every file of a spec directory", () => {

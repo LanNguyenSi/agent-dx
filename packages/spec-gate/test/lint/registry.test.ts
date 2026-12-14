@@ -60,6 +60,7 @@ describe("rule registry", () => {
       "evidence-unknown-row",
       "coldread",
       "coldread-not-independent",
+      "coldread-outcome",
     ]);
   });
 
@@ -88,6 +89,7 @@ describe("rule registry", () => {
       "bindings-log",
       "coldread",
       "coldread-not-independent",
+      "coldread-outcome",
     ]);
   });
 
@@ -137,10 +139,11 @@ describe("rule registry", () => {
       "evidence-unknown-row",
       "coldread",
       "coldread-not-independent",
+      "coldread-outcome",
     ]);
   });
 
-  it("the cold-read rules run in the full profile only, are gated and cannot be acknowledged: coldread is an error that reads git, the independence note a warning that does not", () => {
+  it("the cold-read rules run in the full profile only and are gated: coldread is an error that reads git, the two warnings do not, and only the outcome one can be acknowledged", () => {
     const cold = RULES.find((r) => r.id === "coldread")!;
     expect([cold.level, cold.profiles, cold.gated, cold.ackable]).toEqual([
       "error",
@@ -159,6 +162,16 @@ describe("rule registry", () => {
       false,
     ]);
     expect(note.needsGit).toBeUndefined();
+    const outcome = RULES.find((r) => r.id === "coldread-outcome")!;
+    expect([
+      outcome.level,
+      outcome.profiles,
+      outcome.gated,
+      outcome.ackable,
+    ]).toEqual(["warning", ["full"], true, true]);
+    expect(outcome.needsGit).toBeUndefined();
+    expect(outcome.needs).toEqual([]);
+    expect(outcome.uses).toEqual(["coldread"]);
   });
 
   it("exactly the four repository rules, bindings-log and stale-evidence need git, and every reference-state rule is an error that cannot be acknowledged", () => {
