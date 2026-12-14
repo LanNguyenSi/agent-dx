@@ -602,7 +602,7 @@
   paragraph in `operator-install-and-registry.md` was re-verified against the
   code and rewritten, its `doctor.ts` citations were re-pointed by locating
   each anchor on its new line (a uniform +8 below the budget code), the two
-  `doctor.ts:1091-1099` allowlist entries in `docs-consistency.test.ts`
+  `doctor.ts:1069-1077` allowlist entries in `docs-consistency.test.ts`
   followed, and this log's `CHANGELOG.md` self-citations moved by the
   bullet's +3 lines to `CHANGELOG.md:1771#"The implementer"` and
   `CHANGELOG.md:2148#"Citation scanning is paragraph-joined"`. Re-stamped:
@@ -637,7 +637,7 @@
   its anchor text on the new line (a uniform +1 above the budget code and
   +54 to +56 below it), the two geometry-bearing allowlist entries in
   `docs-consistency.test.ts` (`doctor.ts:150-160` wrong-sibling-anchor,
-  `doctor.ts:1083-1091` distant-duplicate-anchor twice) were re-pointed to
+  `doctor.ts:1061-1069` distant-duplicate-anchor twice) were re-pointed to
   the same shift, this log's `CHANGELOG.md` self-citations moved by the
   bullet's +3 lines to `CHANGELOG.md:1771#"The implementer"` and
   `CHANGELOG.md:2148#"Citation scanning is paragraph-joined"` across every
@@ -2040,7 +2040,7 @@
   class mechanically for this file, the one bundle doc `ANCHOR_OKF_DOCS`
   excludes, with a rule that reports one target line cited twice under an
   anchor whose text sits at several lines of that target
-  (`test/docs-consistency.test.ts:7702#"log.md: no same-line anchor collapse"`).
+  (`test/docs-consistency.test.ts:7678#"log.md: no same-line anchor collapse"`).
 
 - 2026-09-21T05:21:32.000Z (agent-dx tracker task
   7caab6b3-9949-41db-98c5-58985f7dae7f, pandora run
@@ -2070,7 +2070,7 @@
   build'`, whole-file `npx vitest run test/docs-consistency.test.ts`,
   3/3 tests, 3/3 baseline, 3/3 killed, 3/3 expectation met, 3/3 restored
   and verified): the shared-accessor bypass at
-  `test/docs-consistency.test.ts:6041#"const lines = stripSelfAllowlistSpan(readFile(entry.real)).split"`
+  `test/docs-consistency.test.ts:6017#"const lines = stripSelfAllowlistSpan(readFile(entry.real)).split"`
   killed by the new fixture above; rule (c)'s uniqueness check neutralised
   at `test/docs-consistency.test.ts:4214#"if (distantLines.length > 0) {"`
   (mutated to `if (false) {`) killed by the existing rule-(c) fixtures and
@@ -2090,11 +2090,11 @@
   current file and still resolve:
   `test/docs-consistency.test.ts:3436#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`,
   `test/docs-consistency.test.ts:2323#"in-scope citations (sanity: the brake itself did not go blind"`,
-  `test/docs-consistency.test.ts:8217#"anchored full citations of docs/okf/log.md"`,
+  `test/docs-consistency.test.ts:8193#"anchored full citations of docs/okf/log.md"`,
   `test/docs-consistency.test.ts:3737#"function citationScanParagraphs("`,
-  and `test/docs-consistency.test.ts:7869#"function resolveLogCitationPath("`;
+  and `test/docs-consistency.test.ts:7845#"function resolveLogCitationPath("`;
   none are path-less continuation forms, since `checkLogCitations` forbids
-  that form in this file outright (`test/docs-consistency.test.ts:7988#"path-less continuation citation form is forbidden in docs/okf/log.md"`)
+  that form in this file outright (`test/docs-consistency.test.ts:7964#"path-less continuation citation form is forbidden in docs/okf/log.md"`)
   and no bundle doc currently uses a path-less continuation into this
   file either. `packages/okf-kit/dist/cli.js` (built locally, `--version`
   0.14.0) `check packages/orchestrator-workflow/docs/okf --json` and the
@@ -3647,7 +3647,7 @@
   exists on both sides, the unanchored-citation brake's
   (`test/docs-consistency.test.ts:2323#"in-scope citations (sanity: the brake itself did not go blind"`)
   and this round's new floor for the log.md guard
-  (`test/docs-consistency.test.ts:8217#"anchored full citations of docs/okf/log.md"`);
+  (`test/docs-consistency.test.ts:8193#"anchored full citations of docs/okf/log.md"`);
   run `npx vitest run test/docs-consistency.test.ts -t "did not go
   blind"` and read both figures off the passing tests' own names. The
   round-3 entry's and bullet's counts are struck, not corrected.
@@ -3668,9 +3668,9 @@
   findings, allowlist geometry and failure messages still name real doc
   lines. Pinned both ways by their own fixtures: a wrapped full citation
   with a stale anchor
-  (`test/docs-consistency.test.ts:8065#"is still checked (a stale wrapped anchor fails)"`)
+  (`test/docs-consistency.test.ts:8041#"is still checked (a stale wrapped anchor fails)"`)
   and a wrapped continuation form
-  (`test/docs-consistency.test.ts:8081#"that wraps across a hard line break is still flagged"`),
+  (`test/docs-consistency.test.ts:8057#"that wraps across a hard line break is still flagged"`),
   both of which the round-3 per-line scan passed unseen. Checked rather
   than argued: with the round-2 tree's own `log.md` put in place (`git
   show 0cbded8:packages/orchestrator-workflow/docs/okf/log.md`), this
@@ -3688,7 +3688,7 @@
   excused every citation after it and the guard still reported clean. The
   shared helper above carries the single fence pass and the throw, so
   there is one copy now; an unbalanced-fence fixture
-  (`test/docs-consistency.test.ts:8102#"throws instead of silently excusing every citation"`)
+  (`test/docs-consistency.test.ts:8078#"throws instead of silently excusing every citation"`)
   pins the loud failure, and the computed floor named above pins
   non-vacuity on the real file.
 
@@ -3712,15 +3712,15 @@
   outside the repository and was read and anchor-checked against it; and
   its bespoke bare-name map bound a bare basename to this package's own
   file even where the repository root carries a file of that name. Now
-  (`test/docs-consistency.test.ts:7869#"function resolveLogCitationPath("`):
+  (`test/docs-consistency.test.ts:7845#"function resolveLogCitationPath("`):
   a cited path carrying a `..` segment is rejected before any lookup,
   containment under the repository root is asserted on the fallback
   anyway, and a bare name that collides with a root file is reported
   ambiguous with both candidates named, so the entry has to write the
   path out in full. The collision set is computed from the map and the
   disk, not hand-listed. Fixtures for both
-  (`test/docs-consistency.test.ts:8116#"escaping the repository with a"`,
-  `test/docs-consistency.test.ts:8161#"is reported ambiguous, not silently bound"`).
+  (`test/docs-consistency.test.ts:8092#"escaping the repository with a"`,
+  `test/docs-consistency.test.ts:8137#"is reported ambiguous, not silently bound"`).
   Residual, named rather than closed: the deeper repo-wide basename
   ambiguity okf-kit reports (a basename that exists in more than one
   package, `SKILL.md`) is still bound unconditionally by
@@ -3782,7 +3782,7 @@
   inherited, never written on its own line) while every existing
   assertion stays green on the smaller set. Closed two ways: a
   source-span pin
-  (`test/docs-consistency.test.ts:7732#"resolution sites stay wired to extractSiblingGuardCitations"`)
+  (`test/docs-consistency.test.ts:7708#"resolution sites stay wired to extractSiblingGuardCitations"`)
   asserting each of the three sites'
   own source still calls `extractSiblingGuardCitations(` and carries no
   bare `matchAll(ANCHOR_CITATION_RE)` loop, and a synthetic-doc-set
@@ -3800,12 +3800,12 @@
   excluded from `ANCHOR_OKF_DOCS`, from both guards above, and from
   okf-kit's own citation grammar, nothing reads it. Halt-rule redesign
   (D-037) rather than another rephrase: a third guard,
-  `test/docs-consistency.test.ts:7807#"log.md's own citations resolve, and it carries no path-less continuation citation form"`,
+  `test/docs-consistency.test.ts:7783#"log.md's own citations resolve, and it carries no path-less continuation citation form"`,
   checks `log.md` itself. Its resolver
   (`resolveLogCitationPath`) extends `anchorScopeResolve` with the
   package's own CHANGELOG/README/INSTALL-AGENT and its docs/okf siblings,
   plus a real-file-on-disk fallback. Its checker
-  (`test/docs-consistency.test.ts:7926#"function checkLogCitations("`)
+  (`test/docs-consistency.test.ts:7902#"function checkLogCitations("`)
   enforces two rules: every full, anchored citation must resolve (target
   exists, anchor text somewhere inside the cited range), and any anchored
   path-less continuation form is forbidden outright, since a log entry

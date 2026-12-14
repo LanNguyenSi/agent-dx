@@ -22,8 +22,8 @@ import type {
   OperatorTarget,
 } from "./operator-manifest.js";
 import {
-  OPERATOR_MANIFEST_FILENAME,
   backupOperatorManifestUnlocked,
+  countDroppedRawTargets,
   describeOperatorManifestDrops,
   operatorManifestState,
   updateOperatorManifest,
@@ -891,29 +891,6 @@ const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([
 ]);
 
 /**
- * Re-reads `<home>/manifest.json`'s raw JSON (independent of
- * `readOperatorManifest`'s own parsed, validated result) and counts the
- * entries in its `targets` array, or `null` when the file cannot be read
- * or parsed at all. `readOperatorManifest` silently drops any raw target
- * entry that fails its own per-entry shape check, so its parsed
- * `manifest.targets.length` alone cannot tell whether the file held extra,
- * unvalidatable entries; this reads the same bytes a second time to answer
- * exactly that (review round 2, M3).
- */
-function countRawTargets(home: string): number | null {
-  try {
-    const raw: unknown = JSON.parse(
-      readFileSync(join(home, OPERATOR_MANIFEST_FILENAME), "utf8"),
-    );
-    if (typeof raw !== "object" || raw === null) return null;
-    const candidate = raw as Record<string, unknown>;
-    return Array.isArray(candidate.targets) ? candidate.targets.length : 0;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Walks the operator manifest's target registry at `home` and reports each
  * target's status. No printing, no `process.exit`: `cli.ts` turns this
  * into human or `--json` output and applies `exitCode` itself.
@@ -1028,13 +1005,14 @@ export function runDoctor(
         backupPath = backup.backupPath;
         pruneWarnings = describeOperatorManifestDrops(backup.rawText);
 
-        const rawTargetCount = countRawTargets(home);
-        if (rawTargetCount !== null) {
-          unvalidatedDropped = Math.max(
-            0,
-            rawTargetCount - current.targets.length,
-          );
-        }
+        // `readOperatorManifest` silently drops a raw target entry that
+        // fails its per-entry shape check, so the raw bytes are counted
+        // again; `null` (unreadable or non-object file) leaves it at 0.
+        const droppedRaw = countDroppedRawTargets(
+          backup.rawText,
+          current.targets.length,
+        );
+        if (droppedRaw !== null) unvalidatedDropped = droppedRaw;
 
         return {
           ...current,

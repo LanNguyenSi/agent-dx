@@ -178,6 +178,28 @@ describe.each(COMMANDS)("%s rewriting the operator manifest", (command) => {
     );
   });
 
+  it("a readable entry next to an unreadable one is not counted as dropped", () => {
+    const base = prepare(command);
+    writeJson(manifestPath(), {
+      ...base,
+      targets: [
+        {
+          path: "/tmp/kept-target",
+          lastAppliedVersion: "1.0.0",
+          lastAppliedAt: "2026-01-01T00:00:00.000Z",
+        },
+        1,
+      ],
+    });
+
+    const result = runCommand(command);
+    expect(result.status, result.stderr).toBe(0);
+    expect(warningLines(result.stderr)).toHaveLength(1);
+    expect(warningLines(result.stderr)[0]).toMatch(
+      /^warning: targets: 1 entry /,
+    );
+  });
+
   it("a backup that cannot be written leaves the manifest byte-identical and exits non-zero", () => {
     const base = prepare(command);
     const junk = writeJson(manifestPath(), { ...base, mysteryTop: 1 });
