@@ -291,6 +291,7 @@ describe("ack-unused only for a rule that was evaluated", () => {
       "gate",
       "gate",
       "gate",
+      "gate",
     ]);
   });
 
