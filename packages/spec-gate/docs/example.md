@@ -735,7 +735,7 @@ judge. See [drift.md](drift.md).
 | `questions.json` | translator (questions), `answer` (answers) | the open point and its answer |
 | `evidence/TP-2.jsonl` | the host runner | one baseline envelope |
 | `acks.yaml` | `lint-ack` | the acknowledged warning and its reason |
-| `review/coldread.md` | the main agent, from the cold-reader's return | the digest read and the findings |
+| `review/coldread.md` | the main agent, from the cold-reader's return or its own delta step | the digest read and the findings |
 | `bindings.log` | `propose` (and `bind`) | the record of every binding change after `proposed` |
 
 The same table, for every file spec-gate knows, is in [formats.md](formats.md).
