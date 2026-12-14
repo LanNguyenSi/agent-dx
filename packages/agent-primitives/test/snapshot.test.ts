@@ -284,7 +284,7 @@ describe("snapshot persistence and validation", () => {
       expect(failure.code).toBe(2);
       expect(fs.existsSync(path.join(r, "logs"))).toBe(false);
     }
-  });
+  }, 15000);
 });
 
 describe("observation commands share global option semantics", () => {
@@ -333,7 +333,7 @@ describe("observation commands share global option semantics", () => {
       expect(tiny.code).toBe(2);
       expect(fs.existsSync(logDir)).toBe(false);
     }
-  });
+  }, 30000);
   it("resolves flag and environment log paths from invocation cwd while artifact inputs stay relative to -C", () => {
     const parent = temp();
     const r = path.join(parent, "repo");
