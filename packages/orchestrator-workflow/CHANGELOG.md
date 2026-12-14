@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `orchestrator-workflow run check` takes `--spec-repo <dir>` (a directory
+  inside the git work tree that holds the spec). With an advisory `spec`
+  marker it reads git, read only and with literal pathspecs, and warns
+  (`spec-advisory-stale`, `-commit-unknown`, `-not-ancestor`, `-dir-unsafe`,
+  `-unchecked`, all prefixed `spec-advisory`); findings and exit codes do not
+  change. Without `--spec-repo` no git command runs and the
+  output gains a `note:` line (a `notes` array in JSON, absent when empty)
+  that the advisory marker was not checked.
+
 ## [0.61.0] - 2026-12-14
 
 ### Added

@@ -68,12 +68,25 @@ function makeRun(edit: (goal: string) => string = (goal) => goal): string {
   return dir;
 }
 
-function cli(args: string[], cwd: string = root) {
+function cli(args: string[], cwd: string = root, env: NodeJS.ProcessEnv = {}) {
   return spawnSync(process.execPath, ["--import", TSX, CLI, ...args], {
     cwd,
     encoding: "utf8",
     timeout: 30_000,
+    env: { ...process.env, ...env },
   });
+}
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+    { cwd, encoding: "utf8", timeout: 30_000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+  }
+  return result.stdout.trim();
 }
 
 interface Issue {
@@ -89,10 +102,20 @@ interface Report {
   mode: string | null;
   findings: Issue[];
   warnings: Issue[];
+  notes?: Array<{ code: string; message: string }>;
 }
 
-function check(dir: string) {
-  const result = cli(["run", "check", "--format", "json", dir]);
+function check(
+  dir: string,
+  extra: string[] = [],
+  cwd: string = root,
+  env: NodeJS.ProcessEnv = {},
+) {
+  const result = cli(
+    ["run", "check", "--format", "json", ...extra, dir],
+    cwd,
+    env,
+  );
   return {
     status: result.status,
     stderr: result.stderr,
@@ -667,6 +690,216 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("advisory spec marker against --spec-repo", () => {
+    const SPEC_DIR = "specs/export";
+    interface Fixture {
+      repo: string;
+      pin: string;
+    }
+    /** A repository with one commit holding specs/export and other; `pin` is that commit. */
+    function specRepo(): Fixture {
+      counter += 1;
+      const repo = join(root, `spec-repo-${counter}`);
+      mkdirSync(join(repo, SPEC_DIR), { recursive: true });
+      mkdirSync(join(repo, "other"));
+      writeFileSync(join(repo, SPEC_DIR, "spec.md"), "v1\n");
+      writeFileSync(join(repo, "other", "o.md"), "v1\n");
+      git(root, "init", "-q", "-b", "main", repo);
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "first");
+      return { repo, pin: git(repo, "rev-parse", "HEAD") };
+    }
+    const commitFile = (repo: string, file: string, message: string) => {
+      writeFileSync(join(repo, file), `${message}\n`);
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", message);
+    };
+    const advisoryRun = (dir: string, commit: string) =>
+      makeRun((g) =>
+        replaceOnce(g, SPEC, `<!-- spec: advisory = ${dir}@${commit} -->`),
+      );
+
+    const rows: Array<{
+      name: string;
+      dir?: string;
+      commit?: (f: Fixture) => string;
+      after?: (f: Fixture) => void;
+      code: string | null;
+      mentions?: (f: Fixture) => string;
+    }> = [
+      { name: "a spec dir unchanged since the pinned commit", code: null },
+      {
+        name: "one commit touching the spec dir after the pinned commit",
+        after: (f) => commitFile(f.repo, `${SPEC_DIR}/spec.md`, "spec change"),
+        code: "spec-advisory-stale",
+        mentions: (f) => git(f.repo, "log", "-1", "--format=%h"),
+      },
+      {
+        name: "a commit touching only another dir after the pinned commit",
+        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
+        code: null,
+      },
+      {
+        name: "a pinned commit the repository does not know",
+        commit: () => "deadbeef",
+        code: "spec-advisory-commit-unknown",
+      },
+      {
+        name: "a pinned commit on a side branch outside HEAD",
+        commit: (f) => {
+          git(f.repo, "checkout", "-q", "-b", "side");
+          commitFile(f.repo, `${SPEC_DIR}/spec.md`, "side change");
+          const side = git(f.repo, "rev-parse", "HEAD");
+          git(f.repo, "checkout", "-q", "main");
+          return side;
+        },
+        code: "spec-advisory-not-ancestor",
+      },
+      {
+        name: "a spec dir with a .. segment",
+        dir: "../x",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
+        name: "a spec dir with a backslash .. segment",
+        dir: "..\\x",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
+        name: "a spec dir with an inner backslash .. segment",
+        dir: "a\\..\\b",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
+        name: "an absolute spec dir",
+        dir: "/abs",
+        commit: () => "deadbeef",
+        code: "spec-advisory-dir-unsafe",
+      },
+      {
+        name: "a spec dir that is a glob",
+        dir: "*",
+        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
+        code: null,
+      },
+      {
+        name: "a spec dir with pathspec magic",
+        dir: ":(top)other",
+        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
+        code: null,
+      },
+      {
+        name: "a spec dir shaped like a git option",
+        dir: "--all",
+        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
+        code: null,
+      },
+    ];
+
+    it.each(rows)(
+      "$name: exit 0 and the expected warning",
+      ({ dir, commit, after, code, mentions }) => {
+        const fixture = specRepo();
+        const pinned = commit === undefined ? fixture.pin : commit(fixture);
+        after?.(fixture);
+        const { status, report } = check(advisoryRun(dir ?? SPEC_DIR, pinned), [
+          "--spec-repo",
+          fixture.repo,
+        ]);
+        expect(status).toBe(0);
+        const advisory = report.warnings.filter((w) =>
+          w.code.startsWith("spec-advisory"),
+        );
+        expect(codes(advisory)).toEqual(code === null ? [] : [code]);
+        if (mentions !== undefined) {
+          expect(advisory[0].message).toContain(mentions(fixture));
+        }
+        expect(report.notes).toBeUndefined();
+      },
+    );
+
+    it("does not read git without --spec-repo, even in a repository whose spec dir moved on", () => {
+      const fixture = specRepo();
+      commitFile(fixture.repo, `${SPEC_DIR}/spec.md`, "spec change");
+      const dir = advisoryRun(SPEC_DIR, fixture.pin);
+      const { status, report } = check(dir, [], fixture.repo);
+      expect(status).toBe(0);
+      expect(codes(report.warnings)).toEqual(["run-base-todo"]);
+      expect(report.notes).toEqual([
+        {
+          code: "spec-advisory-unchecked",
+          message: expect.stringContaining("not checked"),
+        },
+      ]);
+      const text = cli(["run", "check", dir], fixture.repo);
+      expect(text.stdout).toContain("note: the advisory spec marker was not");
+      expect(text.stdout).toContain("ok (1 warning)");
+    });
+
+    it("notes that --spec-repo was unused for a run without an advisory marker", () => {
+      const fixture = specRepo();
+      const { status, report } = check(makeRun(), [
+        "--spec-repo",
+        fixture.repo,
+      ]);
+      expect(status).toBe(0);
+      expect(codes(report.warnings)).toEqual(["run-base-todo"]);
+      expect(report.notes).toEqual([
+        {
+          code: "spec-repo-unused",
+          message: expect.stringContaining("no advisory spec marker"),
+        },
+      ]);
+    });
+
+    it("warns that the check did not run when git log fails on a damaged object", () => {
+      const fixture = specRepo();
+      commitFile(fixture.repo, `${SPEC_DIR}/spec.md`, "spec change");
+      const tree = git(fixture.repo, "rev-parse", "HEAD^{tree}");
+      rmSync(
+        join(fixture.repo, ".git", "objects", tree.slice(0, 2), tree.slice(2)),
+      );
+      const { status, report } = check(advisoryRun(SPEC_DIR, fixture.pin), [
+        "--spec-repo",
+        fixture.repo,
+      ]);
+      expect(status).toBe(0);
+      const advisory = report.warnings.filter((w) =>
+        w.code.startsWith("spec-advisory"),
+      );
+      expect(codes(advisory)).toEqual(["spec-advisory-unchecked"]);
+      expect(advisory[0].message).toContain("git log failed");
+      expect(report.notes).toBeUndefined();
+    });
+
+    it("does not claim a missing advisory marker when the spec marker is malformed", () => {
+      const fixture = specRepo();
+      const { status, report } = check(
+        makeRun((g) => replaceOnce(g, SPEC, "<!-- spec: ref = bogus -->")),
+        ["--spec-repo", fixture.repo],
+      );
+      expect(status).toBe(1);
+      expect(report.notes).toBeUndefined();
+    });
+
+    it("reads the repository --spec-repo names, whatever GIT_DIR and GIT_WORK_TREE say", () => {
+      const fixture = specRepo();
+      commitFile(fixture.repo, `${SPEC_DIR}/spec.md`, "spec change");
+      const other = specRepo();
+      const { status, report } = check(
+        advisoryRun(SPEC_DIR, fixture.pin),
+        ["--spec-repo", fixture.repo],
+        root,
+        { GIT_DIR: join(other.repo, ".git"), GIT_WORK_TREE: other.repo },
+      );
+      expect(status).toBe(0);
+      expect(codes(report.warnings)).toContain("spec-advisory-stale");
+    });
+  });
+
   describe("usage errors exit 2", () => {
     const dir = () => makeRun();
     it.each([
@@ -676,6 +909,14 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       {
         name: "run directory that does not exist",
         args: () => [join(root, "nope")],
+      },
+      {
+        name: "--spec-repo that does not exist",
+        args: (d: string) => ["--spec-repo", join(root, "nope"), d],
+      },
+      {
+        name: "--spec-repo that is not inside a git work tree",
+        args: (d: string) => ["--spec-repo", root, d],
       },
       {
         name: "run directory that is a file",

@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { escapeControlChars, escapeJsonOutput } from "./briefing.js";
 import {
@@ -8,7 +8,7 @@ import {
   type MarkerIssue,
   type RunMode,
 } from "./run-state.js";
-import { readRunPointer } from "./run-pointer.js";
+import { readRunPointer, runGit } from "./run-pointer.js";
 
 /** The input could not be read: no run directory, no pointer, unreadable file. Exit 2. */
 export class RunCheckInputError extends Error {}
@@ -27,6 +27,22 @@ export interface RunCheckResult {
   mode: RunMode | null;
   findings: RunCheckIssue[];
   warnings: RunCheckIssue[];
+  /**
+   * Remarks that are neither findings nor warnings (the advisory spec marker
+   * was not checked, `--spec-repo` was unused). Empty when there are none;
+   * the JSON report then omits the key.
+   */
+  notes: RunCheckNote[];
+}
+
+export interface RunCheckNote {
+  code: string;
+  message: string;
+}
+
+export interface RunCheckOptions {
+  /** A directory inside the git work tree that holds the advisory spec directory. */
+  specRepo?: string;
 }
 
 const GOAL_FILE = "00-goal.md";
@@ -67,8 +83,109 @@ function fromMarker(issue: MarkerIssue): RunCheckIssue {
   };
 }
 
-/** Checks one run directory: the run files its mode requires and the markers of `00-goal.md`. Reads only. */
-export function checkRun(runDir: string): RunCheckResult {
+/** The work-tree root (real path) of `path`; exit 2 when it is no directory inside a git work tree. */
+function resolveSpecRepo(path: string): string {
+  let isDir = false;
+  try {
+    isDir = statSync(path).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) {
+    throw new RunCheckInputError(`--spec-repo ${path} is not a directory`);
+  }
+  const top = runGit(path, ["rev-parse", "--show-toplevel"]);
+  const topText = top.stdout.trim();
+  if (top.error !== undefined || top.status !== 0 || topText === "") {
+    throw new RunCheckInputError(
+      `--spec-repo ${path} is not inside a git work tree${top.error !== undefined ? ` (${top.error})` : ""}`,
+    );
+  }
+  return realpathSync(topText);
+}
+
+/**
+ * The warnings about an advisory spec directory that moved on after its
+ * pinned commit. Git runs only through `runGit` with argv, the first argument
+ * `--literal-pathspecs` and the spec directory after `--`.
+ */
+function checkAdvisorySpec(
+  repo: string,
+  advisory: { dir: string; commit: string },
+): RunCheckIssue[] {
+  const warn = (code: string, message: string): RunCheckIssue[] => [
+    { file: GOAL_FILE, line: null, marker: "spec", code, message },
+  ];
+  const { dir, commit } = advisory;
+  if (isAbsolute(dir) || dir.split(/[\\/]/).includes("..")) {
+    return warn(
+      "spec-advisory-dir-unsafe",
+      `advisory spec dir ${dir} is absolute or contains a .. segment; not checked against git`,
+    );
+  }
+  const verified = runGit(repo, [
+    "--literal-pathspecs",
+    "rev-parse",
+    "--verify",
+    "-q",
+    `${commit}^{commit}`,
+  ]);
+  const sha = verified.stdout.trim();
+  if (verified.error !== undefined || verified.status !== 0 || sha === "") {
+    return warn(
+      "spec-advisory-commit-unknown",
+      `advisory spec commit ${commit} is unknown or ambiguous in the spec repository`,
+    );
+  }
+  const ancestor = runGit(repo, [
+    "--literal-pathspecs",
+    "merge-base",
+    "--is-ancestor",
+    sha,
+    "HEAD",
+  ]);
+  if (ancestor.error !== undefined || ancestor.status !== 0) {
+    return warn(
+      "spec-advisory-not-ancestor",
+      `advisory spec commit ${commit} is not an ancestor of HEAD in the spec repository`,
+    );
+  }
+  const newest = runGit(repo, [
+    "--literal-pathspecs",
+    "log",
+    "-1",
+    "--format=%h",
+    `${sha}..HEAD`,
+    "--",
+    dir,
+  ]);
+  if (newest.error !== undefined || newest.status !== 0) {
+    return warn(
+      "spec-advisory-unchecked",
+      `advisory spec dir ${dir} could not be checked: git log failed (${
+        newest.error ?? `exit ${newest.status ?? "none"}`
+      })`,
+    );
+  }
+  const hash = newest.stdout.trim();
+  if (hash !== "") {
+    return warn(
+      "spec-advisory-stale",
+      `advisory spec dir ${dir} changed after the pinned commit ${commit}; newest change ${hash}`,
+    );
+  }
+  return [];
+}
+
+/**
+ * Checks one run directory: the run files its mode requires and the markers of
+ * `00-goal.md`; with `specRepo` also the advisory spec marker against git.
+ * Reads only.
+ */
+export function checkRun(
+  runDir: string,
+  options: RunCheckOptions = {},
+): RunCheckResult {
   try {
     if (!statSync(runDir).isDirectory()) {
       throw new RunCheckInputError(`${runDir} is not a directory`);
@@ -80,6 +197,11 @@ export function checkRun(runDir: string): RunCheckResult {
     );
   }
 
+  const specRepo =
+    options.specRepo === undefined
+      ? undefined
+      : resolveSpecRepo(resolve(options.specRepo));
+  const notes: RunCheckNote[] = [];
   const markerFindings: RunCheckIssue[] = [];
   const fileFindings: RunCheckIssue[] = [];
   const warnings: RunCheckIssue[] = [];
@@ -111,6 +233,23 @@ export function checkRun(runDir: string): RunCheckResult {
       (issue.severity === "finding" ? markerFindings : warnings).push(
         fromMarker(issue),
       );
+    }
+    const advisory =
+      markers.spec?.bound === false ? markers.spec.advisory : undefined;
+    if (advisory !== undefined && specRepo === undefined) {
+      notes.push({
+        code: "spec-advisory-unchecked",
+        message:
+          "the advisory spec marker was not checked against git; pass --spec-repo <dir> to check it",
+      });
+    } else if (advisory !== undefined && specRepo !== undefined) {
+      warnings.push(...checkAdvisorySpec(specRepo, advisory));
+    } else if (specRepo !== undefined && markers.spec !== null) {
+      notes.push({
+        code: "spec-repo-unused",
+        message:
+          "--spec-repo was given but 00-goal.md has no advisory spec marker",
+      });
     }
   }
 
@@ -146,6 +285,7 @@ export function checkRun(runDir: string): RunCheckResult {
     mode,
     findings: [...fileFindings, ...markerFindings],
     warnings,
+    notes,
   };
 }
 
@@ -173,6 +313,7 @@ export function renderRunCheck(
             mode: result.mode,
             findings: result.findings,
             warnings: result.warnings,
+            ...(result.notes.length > 0 ? { notes: result.notes } : {}),
           }),
         ),
       ],
@@ -192,6 +333,9 @@ export function renderRunCheck(
     stdout.push(
       `warning: ${where(issue)}: ${escapeControlChars(issue.message)}`,
     );
+  }
+  for (const note of result.notes) {
+    stdout.push(`note: ${escapeControlChars(note.message)}`);
   }
   stdout.push(
     result.findings.length === 0

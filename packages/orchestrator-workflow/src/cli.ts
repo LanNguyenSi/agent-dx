@@ -1951,40 +1951,51 @@ const runCheckCommand = runCommand
     "the run directory (default: the target of the .ai/run pointer in the current directory)",
   )
   .option("--format <format>", "output format: text (default) or json", "text")
+  .option(
+    "--spec-repo <dir>",
+    "a directory inside the git work tree that holds the advisory spec directory; with it, an advisory spec marker is checked against git",
+  )
   .allowExcessArguments(false)
-  .action(async (runDirArg: string | undefined, opts: { format?: string }) => {
-    // Imported dynamically, like the validate commands above, so adding this
-    // command does not shift the line numbers docs/okf/ citations anchor to.
-    const {
-      RunCheckInputError,
-      checkRun,
-      renderRunCheck,
-      renderRunCheckInputProblem,
-      resolveRunDir,
-    } = await import("./run-check.js");
-    const { escapeControlChars } = await import("./briefing.js");
-    const format = opts.format ?? "text";
-    if (format !== "text" && format !== "json") {
-      console.error(
-        `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
-      );
-      process.exitCode = 2;
-      return;
-    }
-    const print = (output: { stdout: string[]; stderr: string[] }): void => {
-      for (const line of output.stderr) console.error(line);
-      for (const line of output.stdout) console.log(line);
-    };
-    try {
-      const result = checkRun(resolveRunDir(runDirArg, process.cwd()));
-      print(renderRunCheck(result, format));
-      process.exitCode = result.findings.length === 0 ? 0 : 1;
-    } catch (error) {
-      if (!(error instanceof RunCheckInputError)) throw error;
-      print(renderRunCheckInputProblem(error.message, format));
-      process.exitCode = 2;
-    }
-  });
+  .action(
+    async (
+      runDirArg: string | undefined,
+      opts: { format?: string; specRepo?: string },
+    ) => {
+      // Imported dynamically, like the validate commands above, so adding this
+      // command does not shift the line numbers docs/okf/ citations anchor to.
+      const {
+        RunCheckInputError,
+        checkRun,
+        renderRunCheck,
+        renderRunCheckInputProblem,
+        resolveRunDir,
+      } = await import("./run-check.js");
+      const { escapeControlChars } = await import("./briefing.js");
+      const format = opts.format ?? "text";
+      if (format !== "text" && format !== "json") {
+        console.error(
+          `Unknown --format value: ${escapeControlChars(format)} (expected "text" or "json")`,
+        );
+        process.exitCode = 2;
+        return;
+      }
+      const print = (output: { stdout: string[]; stderr: string[] }): void => {
+        for (const line of output.stderr) console.error(line);
+        for (const line of output.stdout) console.log(line);
+      };
+      try {
+        const result = checkRun(resolveRunDir(runDirArg, process.cwd()), {
+          specRepo: opts.specRepo,
+        });
+        print(renderRunCheck(result, format));
+        process.exitCode = result.findings.length === 0 ? 0 : 1;
+      } catch (error) {
+        if (!(error instanceof RunCheckInputError)) throw error;
+        print(renderRunCheckInputProblem(error.message, format));
+        process.exitCode = 2;
+      }
+    },
+  );
 
 const collectRepo = (value: string, previous: string[]): string[] => [
   ...previous,

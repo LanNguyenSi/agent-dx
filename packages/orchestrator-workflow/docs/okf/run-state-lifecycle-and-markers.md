@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-12-14T18:52:25Z
+timestamp: 2026-12-14T21:34:50Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -453,7 +453,7 @@ reaches an existing install only with its next `init` or `apply`.
 ## The outward marker: a record that fails closed (no grant)
 
 `00-goal.md` carries a fifth key, `outward`, below the run mode marker and
-its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it):
+its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it; `run check` reads it for its shape, and with `--spec-repo` also checks an advisory marker against git and warns when the pinned commit is unknown, not an ancestor of HEAD or followed by a commit that touched the spec directory, or when that lookup itself fails, never a finding):
 `<!-- outward: classes = none -->`
 (packages/orchestrator-workflow/assets/templates/00-goal.md:7#"<!-- outward: classes = none -->").
 "Fails closed" here means no reader blocks the run over this marker and a

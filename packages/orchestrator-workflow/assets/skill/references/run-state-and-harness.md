@@ -330,7 +330,7 @@ unless `--force` is given.
 
 ### Checking a run
 
-`orchestrator-workflow run check [<run-dir>] [--format text|json]` reads one
+`orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>]` reads one
 run directory and reports; it never writes and never authorizes anything. With
 no `<run-dir>` it follows the `.ai/run` pointer in the current directory, read
 strictly: the first non-empty line must be an absolute path that is its own
@@ -349,6 +349,28 @@ the strictest the readers share:
 | `<!-- solution-acceptance: mode = single\|delegated\|batch -->` | exactly one | missing, repeated, any other value |
 | `<!-- outward: classes = none -->` or `... = push-branch, open-pr -->` (a comma-separated subset) | exactly one | missing, repeated, an empty entry, an unknown class, `none` next to another entry |
 | `<!-- spec: ref = none -->`, `... = <spec-dir>@<7 to 40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` or `<!-- spec: advisory = <spec-dir>@<7 to 40 lower-case hex> -->` | at most one | repeated, any other value (an advisory line with a digest, with `none`, or with fewer than 7 hex digits included) |
+
+With `--spec-repo <dir>` the check also reads git, read only, for an advisory
+`spec` marker. The directory must lie inside a git work tree (resolved like
+`run new --repo`, otherwise exit 2) and the marker's spec directory is taken
+relative to that work tree's top level and as a literal path, never a
+pathspec. Each of these is a warning, never a finding, and the exit code
+rules do not change:
+
+| Warning code | When |
+|---|---|
+| `spec-advisory-dir-unsafe` | the spec directory is absolute or has a `..` segment; no git command runs |
+| `spec-advisory-commit-unknown` | the pinned commit does not resolve to exactly one commit in the repository |
+| `spec-advisory-not-ancestor` | the pinned commit is not an ancestor of HEAD |
+| `spec-advisory-stale` | a commit after the pinned one up to HEAD touched the spec directory; the warning names the abbreviated hash of the newest such commit |
+| `spec-advisory-unchecked` | the pinned commit is a known ancestor, but the `git log` call for the staleness check failed (non-zero exit, spawn error or timeout), so staleness is unknown |
+
+Without `--spec-repo` no git command runs: an advisory marker adds a `note:`
+line (a `notes` array in the JSON report) that it was not checked, and
+`--spec-repo` on a run without an advisory marker adds a note that it was
+unused (not when the spec marker is malformed or repeated, which is already a
+finding). Notes are not warnings and do not change the `ok (N warnings)` line;
+a run with neither case has no `notes` key in its JSON report.
 
 A line counts as a marker only outside fenced code blocks and outside HTML
 comments that started on an earlier line. Where the consumers above fall
