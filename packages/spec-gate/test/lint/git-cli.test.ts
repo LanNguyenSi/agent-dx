@@ -434,6 +434,7 @@ describe("the built CLI", SUITE, () => {
         "gate",
         "gate",
         "gate",
+        "gate",
       ]);
       // nothing machine-local in the report
       expect(run.stdout).not.toContain(repo.dir);

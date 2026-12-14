@@ -319,6 +319,27 @@ describe("spec-gate questions, answer and status", () => {
       expect(run.code).toBe(0);
     });
 
+    it("exits 2 with the named error on a deeply nested history, not an unexpected error", async () => {
+      const ans = (history?: string) =>
+        `{"question":"QN-1","answer":"a","channel":"file","author":"x","time":"2000-01-31T12:00:00Z"${history ? `,"history":[${history}]` : ""}}`;
+      let nested = ans();
+      for (let i = 0; i < 2000; i++) nested = ans(nested);
+      const dir = specHome([qn("QN-1")], []);
+      fs.writeFileSync(
+        path.join(dir, "questions.json"),
+        `{"questions":[${JSON.stringify(qn("QN-1"))}],"answers":[${ans(nested)}]}`,
+      );
+      const run = await runCli(["questions", dir]);
+      expect(run.code).toBe(2);
+      expect(run.stderr + run.stdout).toContain(
+        "unknown-field at answers.QN-1.history[0].history",
+      );
+      expect(run.stderr + run.stdout).not.toContain("unexpected error");
+      const status = await runCli(["status", dir]);
+      expect(status.stderr).not.toContain("unexpected error");
+      expect(JSON.parse(status.stdout)).toMatchObject({ questions: null });
+    });
+
     it("exits 2 on a directory that is not one", async () => {
       const run = await runCli(["questions", path.join(scratch(), "nope")]);
       expect(run.code).toBe(2);
@@ -421,6 +442,74 @@ describe("spec-gate questions, answer and status", () => {
         "alice",
       ]);
       expect(again.code).toBe(2);
+    });
+
+    it("--provisional and --until record a working answer, a second answer replaces it, --confirm makes it final", async () => {
+      const dir = specHome([qn("QN-1")], []);
+      const who = ["--channel", "chat", "--author", "alice"];
+      const file = path.join(dir, "questions.json");
+      const answers = () =>
+        (
+          JSON.parse(fs.readFileSync(file, "utf8")) as {
+            answers: Record<string, unknown>[];
+          }
+        ).answers;
+      const first = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "yes",
+        "--provisional",
+        "--until",
+        "legal confirms",
+        ...who,
+      ]);
+      expect(first.code, first.stderr).toBe(0);
+      expect(answers()[0]).toMatchObject({
+        answer: "yes",
+        provisional: true,
+        until: "legal confirms",
+      });
+      const second = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "no",
+        "--provisional",
+        ...who,
+      ]);
+      expect(second.code, second.stderr).toBe(0);
+      expect(answers()).toHaveLength(1);
+      expect(answers()[0]).toMatchObject({ answer: "no", provisional: true });
+      expect(answers()[0]).not.toHaveProperty("until");
+      expect((answers()[0]!["history"] as unknown[]).length).toBe(1);
+      const confirmed = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--confirm",
+        ...who,
+      ]);
+      expect(confirmed.code, confirmed.stderr).toBe(0);
+      expect(answers()[0]).not.toHaveProperty("provisional");
+      expect((answers()[0]!["history"] as unknown[]).length).toBe(2);
+      const again = await runCli(["answer", dir, "QN-1", "--confirm", ...who]);
+      expect(again.code).toBe(2);
+      expect(again.stderr).toContain("already final");
+      const noProvisional = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "x",
+        "--until",
+        "y",
+        ...who,
+      ]);
+      expect(noProvisional.code).toBe(2);
+      expect(noProvisional.stderr).toContain("--until needs --provisional");
     });
 
     it("exits 2 when --channel is missing", async () => {

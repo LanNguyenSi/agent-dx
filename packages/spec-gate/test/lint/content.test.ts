@@ -811,6 +811,85 @@ describe("dc-self-reported: an answer needs a checkable source", () => {
   });
 });
 
+describe("dc-provisional: a DC must not rest on an unconfirmed answer", () => {
+  const spec = { "spec.md": withSection("Source ledger", DECISIONS_BLOCK) };
+  const provisional = (over: Record<string, unknown> = {}) =>
+    questionsFile(
+      [question("QN-1")],
+      [answer("QN-1", { provisional: true, ...over })],
+    );
+
+  it("is skipped for a draft and warns once per provisional DC under --final, naming the question and until", () => {
+    const draft = lint({ ...spec, "questions.json": provisional() });
+    expect(skippedReason(draft, "dc-provisional")).toBe("gate");
+    expect(findingsOf(draft, "dc-provisional")).toEqual([]);
+    const final = lint(
+      { ...spec, "questions.json": provisional({ until: "legal confirms" }) },
+      { final: true },
+    );
+    const found = findingsOf(final, "dc-provisional");
+    expect(found).toEqual([
+      expect.objectContaining({
+        level: "warning",
+        file: "spec.md",
+        path: "DC-1.question",
+        id: "DC-1",
+        line: 25,
+      }),
+    ]);
+    expect(found[0]!.message).toContain("QN-1");
+    expect(found[0]!.message).toContain("legal confirms");
+    const noUntil = lint(
+      { ...spec, "questions.json": provisional() },
+      { final: true },
+    );
+    expect(findingsOf(noUntil, "dc-provisional")[0]!.message).toContain(
+      "no until",
+    );
+  });
+
+  it("a final answer, an unanswered DC and a confirmed answer with history raise nothing", () => {
+    const table: [string, string][] = [
+      ["final answer", questionsFile([question("QN-1")], [answer("QN-1")])],
+      ["unanswered", questionsFile([question("QN-1")], [])],
+      [
+        "confirmed, provisional kept in history",
+        questionsFile(
+          [question("QN-1")],
+          [
+            answer("QN-1", {
+              history: [answer("QN-1", { provisional: true, until: "x" })],
+            }),
+          ],
+        ),
+      ],
+    ];
+    for (const [name, questions] of table) {
+      const report = lint(
+        { ...spec, "questions.json": questions },
+        { final: true },
+      );
+      expect(findingsOf(report, "dc-provisional"), name).toEqual([]);
+    }
+  });
+
+  it("an acks.yaml entry for the DC acknowledges it", () => {
+    const report = lint(
+      {
+        ...spec,
+        "questions.json": provisional({ until: "legal confirms" }),
+        "acks.yaml":
+          '- rule: "dc-provisional"\n  id: "DC-1"\n  reason: "legal answers on Friday"\n',
+      },
+      { final: true },
+    );
+    expect(findingsOf(report, "dc-provisional")).toEqual([]);
+    expect(report.acked.map((f) => [f.rule, f.id])).toEqual([
+      ["dc-provisional", "DC-1"],
+    ]);
+  });
+});
+
 describe("retired-id-live: a retired ID has no use again", () => {
   const retire = (ids: string) =>
     edited("spec.md", "status: draft", `status: draft\nretired_ids: [${ids}]`);

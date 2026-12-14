@@ -22,6 +22,14 @@
  * recommendation, so `--accept-recommended` answers a question of any class
  * that has one. `--option` says which label a free
  * `--answer` chose and must be one of the question's options.
+ *
+ * A provisional answer (`--provisional`, with an optional `--until` saying
+ * what it waits for) is a working answer. It can be replaced by another
+ * `answer` call, which moves the old answer into the new one's `history`,
+ * and it can be made final with `--confirm`, which keeps the text, records
+ * the confirming channel, author and time, and moves the provisional answer
+ * into `history`. A final answer is never replaced. None of this reaches
+ * `spec.md`, so the digest does not change.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -29,9 +37,11 @@ import {
   parseQuestions,
   parseSpec,
   type Answer,
+  type AnswerRecord,
   type Question,
   type Questions,
 } from "../formats/index.js";
+import { findForbiddenCharacter } from "../formats/chars.js";
 import { ANSWER_CHANNELS } from "../formats/vocab.js";
 import { readSpecFile } from "../lint/files.js";
 import { QUESTIONS_FILE, SPEC_FILE } from "../lint/load.js";
@@ -61,6 +71,15 @@ export interface AnswerRequest {
   author: string;
   /** `--comment-url`: an https URL, only with `--channel comment`. */
   commentUrl?: string;
+  /** `--provisional`: record a working answer that a person will confirm. */
+  provisional?: boolean;
+  /** `--until`: what a provisional answer waits for; only with `--provisional`. */
+  until?: string;
+  /**
+   * `--confirm`: make the question's provisional answer final. Takes no
+   * answer text, option, `--provisional` or `--until`.
+   */
+  confirm?: boolean;
 }
 
 /** The named reason an answer was refused; every one maps to exit 2. */
@@ -74,6 +93,11 @@ export type AnswerRefusalCode =
   | "empty-author"
   | "comment-url-channel"
   | "comment-url-https"
+  | "empty-until"
+  | "until-invalid"
+  | "until-without-provisional"
+  | "confirm-conflict"
+  | "not-provisional"
   | "questions-missing"
   | "questions-unreadable"
   | "questions-invalid"
@@ -121,7 +145,7 @@ function serializeQuestion(q: Question): Record<string, unknown> {
 }
 
 /** An answer as the file holds it: fixed key order, absent fields left out. */
-function serializeAnswer(a: Answer): Record<string, unknown> {
+function serializeAnswer(a: Answer | AnswerRecord): Record<string, unknown> {
   const out: Record<string, unknown> = {
     question: a.question,
     answer: a.answer,
@@ -131,6 +155,11 @@ function serializeAnswer(a: Answer): Record<string, unknown> {
   out["author"] = a.author;
   out["time"] = a.time;
   if (a.comment_url !== undefined) out["comment_url"] = a.comment_url;
+  if (a.provisional !== undefined) out["provisional"] = a.provisional;
+  if (a.until !== undefined) out["until"] = a.until;
+  if ("history" in a && a.history !== undefined) {
+    out["history"] = a.history.map(serializeAnswer);
+  }
   return out;
 }
 
@@ -211,9 +240,36 @@ export function answerSpecDir(
     return refuse("empty-author", "--author must not be empty");
   }
 
+  const confirm = request.confirm === true;
   const hasAnswer = request.answer !== undefined;
   const hasAccept = request.acceptRecommended === true;
-  if (hasAnswer === hasAccept) {
+  if (request.until !== undefined) {
+    if (request.provisional !== true) {
+      return refuse("until-without-provisional", "--until needs --provisional");
+    }
+    if (request.until.trim() === "") {
+      return refuse("empty-until", "--until must not be empty");
+    }
+    if (findForbiddenCharacter(request.until, { allowTab: false }) !== null) {
+      return refuse(
+        "until-invalid",
+        "--until must be one line without control or invisible characters",
+      );
+    }
+  }
+  if (confirm) {
+    if (
+      hasAnswer ||
+      hasAccept ||
+      request.option !== undefined ||
+      request.provisional === true
+    ) {
+      return refuse(
+        "confirm-conflict",
+        "--confirm keeps the provisional answer as it is; it takes no --answer, --accept-recommended, --option, --provisional or --until",
+      );
+    }
+  } else if (hasAnswer === hasAccept) {
     return refuse(
       "answer-choice",
       "give exactly one of --answer <text> or --accept-recommended",
@@ -285,7 +341,21 @@ export function answerSpecDir(
       `${JSON.stringify(request.question)} is not a question in ${QUESTIONS_FILE}`,
     );
   }
-  if (doc.answers.some((a) => a.question === question.id)) {
+  const current = doc.answers.find((a) => a.question === question.id);
+  if (confirm) {
+    if (current === undefined) {
+      return refuse(
+        "not-provisional",
+        `question ${question.id} has no answer to confirm`,
+      );
+    }
+    if (current.provisional !== true) {
+      return refuse(
+        "not-provisional",
+        `the answer to ${question.id} is already final; --confirm makes a provisional answer final`,
+      );
+    }
+  } else if (current !== undefined && current.provisional !== true) {
     return refuse(
       "already-answered",
       `question ${question.id} is already answered; a question has at most one answer`,
@@ -294,7 +364,10 @@ export function answerSpecDir(
 
   let answerText: string;
   let option: string | undefined;
-  if (hasAccept) {
+  if (confirm) {
+    answerText = current!.answer;
+    option = current!.option;
+  } else if (hasAccept) {
     const recommended = question.recommended;
     if (recommended === undefined) {
       return refuse(
@@ -327,11 +400,24 @@ export function answerSpecDir(
     ...(request.commentUrl !== undefined
       ? { comment_url: request.commentUrl }
       : {}),
+    ...(request.provisional === true ? { provisional: true as const } : {}),
+    ...(request.provisional === true && request.until !== undefined
+      ? { until: request.until }
+      : {}),
   };
+  if (current !== undefined) {
+    // The replaced provisional answer moves into the history, oldest first,
+    // without a history of its own.
+    const { history: older = [], ...replaced } = current;
+    answer.history = [...older, replaced];
+  }
 
   const next: Questions = {
     questions: doc.questions,
-    answers: [...doc.answers, answer],
+    answers:
+      current === undefined
+        ? [...doc.answers, answer]
+        : doc.answers.map((a) => (a === current ? answer : a)),
   };
   const serialized = serializeQuestions(next);
   const reparsed = parseQuestions(serialized);

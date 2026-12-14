@@ -42,6 +42,14 @@
  * warns when a question has no recommendation or no reason. An answer must
  * point at an existing question and may exist at most once per question.
  * `answers` may be absent, which reads as no answers yet.
+ *
+ * An answer may be provisional: `"provisional": true` (only `true`, never
+ * `false`) says a person gave it as a working answer and will confirm or
+ * replace it, and `"until"` (a one-line text, only with `provisional`) says
+ * what it waits for. `"history"` lists the answers a re-answer or a
+ * confirmation replaced, oldest first; each entry is a full answer of the
+ * same question without a `history` of its own. A question still has one
+ * current answer.
  */
 import type { ParseResult } from "./errors.js";
 import { ErrorSink, failResult } from "./errors.js";
@@ -85,7 +93,8 @@ export interface Question {
   evidence?: string;
 }
 
-export interface Answer {
+/** An answer as the file holds it, without the history of older answers. */
+export interface AnswerRecord {
   question: string;
   answer: string;
   /** Label of the chosen option, when one was chosen. */
@@ -94,6 +103,15 @@ export interface Answer {
   author: string;
   time: string;
   comment_url?: string;
+  /** Only ever `true`: a working answer that a person will confirm or replace. */
+  provisional?: true;
+  /** What a provisional answer waits for; only with `provisional`. */
+  until?: string;
+}
+
+export interface Answer extends AnswerRecord {
+  /** The answers this one replaced, oldest first; none carries its own. */
+  history?: AnswerRecord[];
 }
 
 export interface Questions {
@@ -113,7 +131,7 @@ const QUESTION_KEYS = [
   "evidence",
 ] as const;
 
-const ANSWER_KEYS = [
+const RECORD_KEYS = [
   "question",
   "answer",
   "option",
@@ -121,7 +139,11 @@ const ANSWER_KEYS = [
   "author",
   "time",
   "comment_url",
+  "provisional",
+  "until",
 ] as const;
+
+const ANSWER_KEYS = [...RECORD_KEYS, "history"] as const;
 
 const QN_RE = /^QN-[1-9][0-9]{0,8}$/;
 
@@ -348,18 +370,27 @@ function parseQuestion(
   return out;
 }
 
+/**
+ * Validates one answer. With `history` undefined the record is a top-level
+ * answer (it claims its question, once, and may carry a history); with the
+ * question and a path it is one entry of that answer's history, which must
+ * answer the same question and carries no history of its own.
+ */
 function parseAnswer(
   sink: ErrorSink,
   raw: unknown,
   index: number,
   questions: Map<string, Question>,
   answered: Set<string>,
+  entry?: { question: string; base: string },
 ): Answer | undefined {
   const before = sink.errors.length;
+  const where =
+    entry === undefined ? `answers[${index}]` : `${entry.base}[${index}]`;
   if (!isRecord(raw)) {
     sink.add(
       "wrong-type",
-      `answers[${index}]`,
+      where,
       `answer ${index} must be an object, got ${describeType(raw)}`,
     );
     return undefined;
@@ -367,10 +398,18 @@ function parseAnswer(
   const rec: Rec = raw;
   const ref = rec["question"];
   const base =
-    typeof ref === "string" && ref !== ""
-      ? `answers.${ref}`
-      : `answers[${index}]`;
-  rejectUnknownKeys(sink, rec, ANSWER_KEYS, base, `answer ${base}`);
+    entry !== undefined
+      ? where
+      : typeof ref === "string" && ref !== ""
+        ? `answers.${ref}`
+        : where;
+  rejectUnknownKeys(
+    sink,
+    rec,
+    entry === undefined ? ANSWER_KEYS : RECORD_KEYS,
+    base,
+    `answer ${base}`,
+  );
   for (const key of ["question", "answer", "channel", "author", "time"]) {
     if (!hasOwn(rec, key)) {
       sink.add(
@@ -392,6 +431,15 @@ function parseAnswer(
           `${base}.question`,
           `answer refers to ${q}, which is not a question in this file`,
         );
+      } else if (entry !== undefined) {
+        if (q === entry.question) qid = q;
+        else {
+          sink.add(
+            "invalid-value",
+            `${base}.question`,
+            `a history entry answers the same question as its answer (${entry.question}), got ${q}`,
+          );
+        }
       } else if (answered.has(q)) {
         sink.add(
           "duplicate-answer",
@@ -444,6 +492,55 @@ function parseAnswer(
       "comment_url",
     );
   }
+  let provisional: true | undefined;
+  if (hasOwn(rec, "provisional")) {
+    if (rec["provisional"] === true) provisional = true;
+    else {
+      sink.add(
+        "invalid-value",
+        `${base}.provisional`,
+        `provisional must be true (leave the key out for a final answer), got ${JSON.stringify(rec["provisional"])}`,
+      );
+    }
+  }
+  let until: string | undefined;
+  if (hasOwn(rec, "until")) {
+    until = nonEmptyString(sink, rec["until"], `${base}.until`, "until");
+    if (until !== undefined && !hasOwn(rec, "provisional")) {
+      sink.add(
+        "invalid-value",
+        `${base}.until`,
+        `until says what a provisional answer waits for, ${base} is not provisional`,
+      );
+    }
+  }
+  let history: AnswerRecord[] | undefined;
+  if (entry === undefined && hasOwn(rec, "history")) {
+    const raws = rec["history"];
+    if (!Array.isArray(raws)) {
+      sink.add(
+        "wrong-type",
+        `${base}.history`,
+        `history must be a list, got ${describeType(raws)}`,
+      );
+    } else if (raws.length === 0) {
+      sink.add(
+        "invalid-value",
+        `${base}.history`,
+        "history must not be empty (leave the key out for no history)",
+      );
+    } else if (qid !== undefined) {
+      const records: AnswerRecord[] = [];
+      raws.forEach((item, i) => {
+        const r = parseAnswer(sink, item, i, questions, answered, {
+          question: qid!,
+          base: `${base}.history`,
+        });
+        if (r) records.push(r);
+      });
+      history = records;
+    }
+  }
   if (sink.errors.length > before) return undefined;
   const out: Answer = {
     question: qid!,
@@ -454,6 +551,9 @@ function parseAnswer(
   };
   if (option !== undefined) out.option = option;
   if (commentUrl !== undefined) out.comment_url = commentUrl;
+  if (provisional !== undefined) out.provisional = provisional;
+  if (until !== undefined) out.until = until;
+  if (history !== undefined) out.history = history;
   return out;
 }
 

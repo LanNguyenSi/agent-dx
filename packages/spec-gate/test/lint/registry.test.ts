@@ -42,6 +42,7 @@ describe("rule registry", () => {
       "residual-open",
       "dc-unanswered",
       "dc-self-reported",
+      "dc-provisional",
       "retired-id-live",
       "prose",
       "question-budget",
@@ -86,6 +87,7 @@ describe("rule registry", () => {
     expect(RULES.filter((r) => r.gated).map((r) => r.id)).toEqual([
       "binding-status",
       "residual-open",
+      "dc-provisional",
       "bindings-log",
       "coldread",
       "coldread-not-independent",
@@ -121,6 +123,7 @@ describe("rule registry", () => {
       "residual-open",
       "dc-unanswered",
       "dc-self-reported",
+      "dc-provisional",
       "retired-id-live",
       "prose",
       "question-budget",

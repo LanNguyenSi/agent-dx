@@ -805,6 +805,41 @@ recommendation or none with a reason (see [lint.md](lint.md),
 question and each question has at most one answer. `channel` is `file`,
 `chat` or `comment`; `comment_url` is optional. `answers` may be absent.
 
+An answer may also carry three optional keys, written in this order after
+`comment_url`: `provisional`, `until` and `history`.
+
+```json
+{
+  "question": "QN-1",
+  "answer": "revoke",
+  "option": "revoke",
+  "channel": "comment",
+  "author": "carol",
+  "time": "2000-02-03T09:00:00Z",
+  "history": [
+    {
+      "question": "QN-1",
+      "answer": "revoke",
+      "option": "revoke",
+      "channel": "chat",
+      "author": "alice",
+      "time": "2000-01-31T12:00:00Z",
+      "provisional": true,
+      "until": "legal confirms the retention period"
+    }
+  ]
+}
+```
+
+`provisional` is `true` or absent (`false` is an error): a working answer that
+a person will confirm or replace. `until` is a one-line text that says what it
+waits for and is allowed only with `provisional`. `history` is a non-empty list
+of the answers this one replaced, oldest first; each entry is a full answer of
+the same question (it may itself be provisional) and has no `history` of its
+own. A question still has exactly one current answer: the history is a record,
+not a second answer. None of the three keys is in `spec.md`, so the digest does
+not change. `answer` writes them (see [questions.md](questions.md)).
+
 ## config.yaml
 
 ```yaml

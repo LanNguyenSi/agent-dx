@@ -6,6 +6,7 @@ import {
   bindOk,
   draftSpecDir,
   proposedRepo,
+  answerObj,
   question,
   questionsFile,
 } from "./helpers.js";
@@ -32,6 +33,7 @@ describe("status verb", () => {
       answered: 0,
       unanswered: 0,
       blocking_unanswered: 0,
+      provisional: 0,
     });
     expect(report.residuals).toEqual({ total: 0, open: 0, open_ids: [] });
     expect(report.bindings).toEqual({ by_status: { new: 1, existing: 0 } });
@@ -177,6 +179,22 @@ describe("status verb", () => {
     expect(report.error_details).toContainEqual({
       code: "input-not-regular",
       file: "review/coldread.md",
+    });
+  });
+
+  it("counts the provisional answers in the question counts", () => {
+    const dir = draftSpecDir({
+      "questions.json": questionsFile(
+        [question("QN-1"), question("QN-2")],
+        [answerObj("QN-1", { provisional: true }), answerObj("QN-2")],
+      ),
+    });
+    expect(read(dir).questions).toEqual({
+      total: 2,
+      answered: 2,
+      unanswered: 0,
+      blocking_unanswered: 0,
+      provisional: 1,
     });
   });
 

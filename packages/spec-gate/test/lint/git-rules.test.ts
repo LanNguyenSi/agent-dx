@@ -998,6 +998,7 @@ describe("a valid spec on a plain history passes every rule", () => {
         "gate",
         "gate",
         "gate",
+        "gate",
       ]);
     }
   });
