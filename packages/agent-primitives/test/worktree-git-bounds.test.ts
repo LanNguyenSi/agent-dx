@@ -1218,6 +1218,38 @@ describe("a CLI that is signalled while its git hangs", () => {
     },
   );
 
+  it("SIGKILL of the CLI's group does not leave behind a git that reads its answer as bytes", async () => {
+    // `list` above hangs a call that is read as text; the unpushed check
+    // of `remove` reads the remote-tracking refs through the bytes runner,
+    // which starts its git through the same watcher. The bound (the real
+    // one) does not end the hang here, so only the watcher can.
+    const f = makeFixture();
+    const wt = addWorktree(f, "feat");
+    const hung = hangingGit({
+      match: "gc.auto=0 for-each-ref --format=%(refname)%09%(symref)",
+    });
+    const live = startCli(f.work, ["remove", wt, ...REMOVE_FLAGS], {
+      PATH: hung.PATH,
+    });
+    let pids: number[] = [];
+    try {
+      pids = await untilHung(hung);
+      expect(isAlive(live.child.pid ?? 0)).toBe(true);
+      killGroup(live, "SIGKILL");
+      await live.closed;
+      await expectGone(pids);
+    } finally {
+      killGroup(live, "SIGKILL");
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Gone.
+        }
+      }
+    }
+  });
+
   it("SIGTERM waits for the call to end, here at its bound, and leaves nothing", async () => {
     const f = makeFixture();
     const hung = hangingGit({ match: "gc.auto=0 worktree list" });
@@ -2184,24 +2216,26 @@ describe("git() in a worktree command", () => {
       outcome: "runs",
     },
     {
-      label: "a relative PATH entry holding a gh in the repository: not run",
-      first: "relative-only",
-      outcome: "undefined",
-    },
-    {
-      label: "an empty PATH entry holding a gh in the repository: not run",
-      first: "empty-only",
+      label:
+        "a relative PATH entry and no absolute gh anywhere: gh cannot be started",
+      first: "relative",
       outcome: "undefined",
     },
     {
       label:
-        "a relative entry before an absolute one: the absolute gh runs, not the repository's",
+        "an empty PATH entry and no absolute gh anywhere: gh cannot be started",
+      first: "empty",
+      outcome: "undefined",
+    },
+    {
+      label:
+        "a relative entry that holds an executable gh from this process's directory, before an absolute one: the absolute gh runs, not the relative one",
       first: "relative",
       outcome: "runs",
     },
     {
       label:
-        "an empty entry before an absolute one: the absolute gh runs, not the repository's",
+        "an empty entry, which names this process's directory that holds an executable gh, before an absolute one: the absolute gh runs, not the repository's",
       first: "empty",
       outcome: "runs",
     },
@@ -2228,17 +2262,19 @@ describe("git() in a worktree command", () => {
       mode: 0o755,
     });
     const entries: string[] = [];
+    // The directory this process (not the repository) runs in while `gh`
+    // is looked up: it holds an executable `gh`, so a lookup that accepted
+    // a relative or empty entry would find one here.
+    const here = scratchDir("here-gh");
+    fs.writeFileSync(path.join(here, "gh"), stub, { mode: 0o755 });
+    let chdirTo: string | undefined;
     switch (first) {
-      case "relative-only":
-        entries.push(".");
-        break;
-      case "empty-only":
-        entries.push("");
-        break;
       case "relative":
-        entries.push(".");
+        // Valid from the process directory, which is not the repository.
+        entries.push(path.relative(process.cwd(), here));
         break;
       case "empty":
+        chdirTo = here;
         entries.push("");
         break;
       case "non-executable":
@@ -2255,9 +2291,18 @@ describe("git() in a worktree command", () => {
       entries.push(bin);
     }
     entries.push(FIXED_BIN_DIR);
-    const r = withPath(entries.join(path.delimiter), () =>
-      runGh(wt, ["--version"]),
-    );
+    // `runGh` is synchronous, so nothing else of this file runs while the
+    // process directory is changed; it is restored on every path out.
+    const saved = process.cwd();
+    let r: ReturnType<typeof runGh>;
+    try {
+      if (chdirTo !== undefined) process.chdir(chdirTo);
+      r = withPath(entries.join(path.delimiter), () =>
+        runGh(wt, ["--version"]),
+      );
+    } finally {
+      process.chdir(saved);
+    }
     if (outcome === "runs") {
       expect(r?.status).toBe(0);
       expect(r?.stdout.trim()).toBe(path.join(bin, "gh"));
