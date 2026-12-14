@@ -2915,6 +2915,34 @@ describe("usage-error command resolution (CLI)", () => {
     expect(hygiene.stdout).toContain("command=hygiene");
   });
 
+  it("a --summary token that is not in flag position keeps the JSON envelope: another option's value, or an operand after --", async () => {
+    const cases: Array<[string, string[]]> = [
+      [
+        "value of the preceding value-taking option",
+        ["hygiene", "--base", "--summary", "--max-delete-percent", "x"],
+      ],
+      [
+        "operand after the bare -- separator",
+        [
+          "hygiene",
+          "--base",
+          "HEAD",
+          "--max-delete-percent",
+          "x",
+          "--",
+          "--summary",
+        ],
+      ],
+    ];
+    for (const [label, args] of cases) {
+      const run = await spawnCli(["-C", gitRepo(), ...args]);
+      expect(run.code, label).toBe(2);
+      const parsed = JSON.parse(run.stdout);
+      expect(parsed.status, label).toBe("usage_error");
+      expect(parsed.command, label).toBe("hygiene");
+    }
+  });
+
   it("a competing --print token keeps the JSON envelope even when its own value failed to parse (the view is decided from raw argv)", async () => {
     const space = await spawnCli([
       "-C",

@@ -292,8 +292,11 @@ export interface RunSetupRefusal {
    * (a manifest-link warning, an isolation-fallback notice) cannot
    * become the `--summary` note of the refused run. Absent where the
    * refusing path has no message of its own to append (`aborted`,
-   * `probe_in_progress`, a gate refusal that only pushed a
-   * verdict-explaining warning). */
+   * a gate refusal that only pushed a verdict-explaining warning,
+   * unless the site gives it a `note`). A `note` is carried here
+   * WITHOUT being appended to `warnings`, so the envelope's warnings
+   * keep their count and form while the summary still names the
+   * refusal rather than whichever warning came first. */
   message?: string;
   /** Absent where the refusing path reports no exec logs at all, which
    * is the caller's cue to omit the field entirely rather than report an
@@ -523,6 +526,10 @@ export async function openRunSetup(
        * `beforeBaseline` hook's dry-run refusal): it lands in
        * `refusal.message` without being appended a second time. */
       messageAlreadyInWarnings?: string;
+      /** The refusal's own text for a site that has no message to append
+       * to `warnings`: carried as `refusal.message` only, never pushed
+       * into `warnings`. An explicit `message` outranks it. */
+      note?: string;
     } = {},
   ): RunSetupOutcome => ({
     ok: false,
@@ -533,7 +540,9 @@ export async function openRunSetup(
         ? { message }
         : extra.messageAlreadyInWarnings !== undefined
           ? { message: extra.messageAlreadyInWarnings }
-          : {}),
+          : extra.note !== undefined
+            ? { message: extra.note }
+            : {}),
       warnings: message === undefined ? [...warnings] : [...warnings, message],
       ...(extra.logPaths !== undefined ? { logPaths: extra.logPaths } : {}),
       ...(extra.baseline !== undefined ? { baseline: extra.baseline } : {}),
@@ -829,6 +838,9 @@ export async function openRunSetup(
         lockResult.reason === "lock_unavailable"
           ? lockResult.detail
           : undefined,
+        lockResult.reason === "probe_in_progress"
+          ? { note: "another probe is already running on this target" }
+          : {},
       );
     }
     acquired.push(lockResult.release);
@@ -918,6 +930,7 @@ export async function openRunSetup(
           status: "inconclusive",
           reason: preparedWt.reason,
           warnings: [...warnings, ...preparedWt.warnings],
+          message: `the isolated worktree could not be prepared (${preparedWt.reason})`,
           ...(preparedWt.logPaths !== undefined
             ? { logPaths: preparedWt.logPaths }
             : {}),
@@ -1170,6 +1183,7 @@ export async function openRunSetup(
       ...(gate.baseline !== undefined ? { baseline: gate.baseline } : {}),
       fromBaselineGate: true,
       baselineNotStarted: !gate.started,
+      ...(gate.note !== undefined ? { note: gate.note } : {}),
     });
   }
 
@@ -1230,6 +1244,11 @@ export type BaselineGateOutcome =
       ok: false;
       reason: RefusalReason;
       message?: string;
+      /** The gate's own description of the refusal where no `message`
+       * exists: carried as the refusal's text, never appended to
+       * `warnings`, so a baseline that pushed several warnings is named
+       * as the gate that refused, not by whichever warning came first. */
+      note?: string;
       baseline?: ExecPhaseField;
       logPaths: string[];
       started: boolean;
@@ -1476,6 +1495,7 @@ export async function runBaselineGate(
       return {
         ok: false,
         reason: "baseline_evidence_not_matched",
+        note: "the baseline output did not match --require-baseline-evidence",
         baseline,
         logPaths: [],
         started: true,
@@ -1528,6 +1548,7 @@ export async function runBaselineGate(
     return {
       ok: false,
       reason: baselineTest.aborted ? "aborted" : "baseline_failed",
+      note: "the baseline run did not pass",
       baseline,
       logPaths: [],
       started: true,
@@ -1617,6 +1638,7 @@ export async function runBaselineGate(
       return {
         ok: false,
         reason: "baseline_evidence_not_matched",
+        note: "the baseline output did not match --require-baseline-evidence",
         baseline,
         logPaths: [],
         started: true,
