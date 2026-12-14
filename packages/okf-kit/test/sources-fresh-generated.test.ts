@@ -334,10 +334,14 @@ describe("v0.2 generated.at freshness", () => {
   // that. v0.1 and v0.2 keep skipping such a stamp (silently for
   // `generated.at`, since `generated-shape` reports it as an error there,
   // with the skip notice for a v0.1 `timestamp`), quoted or native-spelled
-  // alike; a value that names no instant (month 13, February 30) is no
-  // comparison under any version -- February 30 is what pins `dayStartUtcMs`'
-  // round trip, since without it `Date.parse` would roll it to March 2 and
-  // the row would come out FUTURE-DATED. A real leap day stays valid.
+  // alike; a value that names no instant is no comparison under any version.
+  // Month 13 never reached an instant even before `dayStartUtcMs` existed
+  // (`Date.parse` answers it with NaN), while February 30 is what pins that
+  // round trip: without it `Date.parse` rolls the value to March 2, and the
+  // v0.2 `timestamp` row below would then get the skip notice of an ordinary
+  // designator-less value instead of leaving through the no-instant exit that
+  // `sources-fresh`' `no valid timestamp` notice reports (D-006). A real leap
+  // day stays valid.
   // The doc's own commit is pinned at 2026-01-05T12:00:00Z in every row,
   // so "that day" (00:00 before the commit -> not future) and "the day
   // after" (00:00 after the commit + skew -> future) are exact boundaries.
@@ -441,6 +445,12 @@ describe("v0.2 generated.at freshness", () => {
       atLine: '"2026-01-06"',
       verdict: "notice",
     },
+    {
+      okfVersion: "0.2",
+      stampKey: "timestamp",
+      atLine: '"2026-02-30"',
+      verdict: "clean",
+    },
   ])(
     "okf_version $okfVersion with $stampKey `at/stamp: $atLine` gives a $verdict verdict",
     ({ okfVersion, stampKey, atLine, verdict }) => {
@@ -485,6 +495,114 @@ describe("v0.2 generated.at freshness", () => {
         });
         expect(findings[0].message).toContain("future-dated check skipped");
       }
+    },
+  );
+
+  // The STALE-path counterpart of the table above: an impossible DATE-only
+  // stamp must never be judged through the day `Date.parse` rolls it into.
+  // `stampValueToMs` (src/util.ts) reads every date-only effective stamp
+  // through `dayStartUtcMs`'s round trip under EVERY spec version (D-006), so
+  // `sources-fresh` reports such a doc with the same `no valid timestamp`
+  // notice it gives an unparseable one -- never STALE against the rolled day
+  // (the row whose source lands on 2026-03-05 or 2026-05-04), and never clean
+  // either, which is what it used to read whenever the source predated the
+  // rolled day (the rows whose source is committed on 2026-01-15).
+  // `generated.at` is the effective stamp when present, so the
+  // same value spelled in the v0.2 key gets the same notice, under v0.2 (where
+  // `generated-shape` separately errors on the date-only shape -- a different
+  // rule, not run here) as under v0.3 (where the shape itself is admitted).
+  // The valid control rows pin the other half: a real date-only day -- quoted
+  // or native, including a leap day -- keeps naming its UTC day start and
+  // still gets a STALE or a fresh verdict, exactly as before.
+  it.each([
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-02-30"',
+      sourceCommit: "2026-01-15T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      okfVersion: "0.2",
+      stampKey: "generated",
+      atLine: '"2026-02-30"',
+      sourceCommit: "2026-01-15T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2026-04-31"',
+      sourceCommit: "2026-05-04T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: "2025-02-29",
+      sourceCommit: "2025-03-04T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "timestamp",
+      atLine: '"2026-02-30"',
+      sourceCommit: "2026-03-05T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      okfVersion: "0.3",
+      stampKey: "generated",
+      atLine: '"2028-02-29"',
+      sourceCommit: "2028-03-01T00:00:00Z",
+      verdict: "stale",
+    },
+    {
+      okfVersion: "0.2",
+      stampKey: "generated",
+      atLine: '"2026-01-05"',
+      sourceCommit: "2026-01-01T00:00:00Z",
+      verdict: "clean",
+    },
+  ])(
+    "sources-fresh on okf_version $okfVersion with $stampKey `at/stamp: $atLine` gives a $verdict verdict",
+    ({ okfVersion, stampKey, atLine, sourceCommit, verdict }) => {
+      repo.commitFile("source.ts", "export const a = 1;\n", sourceCommit);
+      writeV02Index(repo, okfVersion);
+      repo.commitFile(
+        "bundle/doc.md",
+        dateOnlyDoc(
+          atLine,
+          "okf-kit/0.26.0",
+          stampKey as "generated" | "timestamp",
+        ),
+        "2026-01-05T12:00:00Z",
+      );
+
+      const findings = sourcesFreshRule.run(
+        loadBundle(bundleDirOf(repo), repo.dir),
+      );
+
+      if (verdict === "notice") {
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          ruleId: "sources-fresh",
+          severity: "notice",
+          file: "doc.md",
+        });
+        expect(findings[0].message).toContain("no valid timestamp");
+        expect(findings[0].message).not.toContain("STALE");
+        return;
+      }
+      if (verdict === "stale") {
+        expect(findings).toHaveLength(1);
+        expect(findings[0].message).toContain("STALE");
+        expect(findings[0].message).toContain(
+          `${atLine.replaceAll('"', "")}T00:00:00.000Z`,
+        );
+        return;
+      }
+      expect(findings).toEqual([]);
     },
   );
 

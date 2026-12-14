@@ -271,6 +271,98 @@ describe("sources-fresh", () => {
     expect(findings[0].message).toContain("no valid timestamp");
   });
 
+  // The test above pins a stamp `Date.parse` rejects outright. The rows below
+  // pin the harder case: a DATE-only stamp that LOOKS like a date but names no
+  // calendar day. `Date.parse` does not reject it either -- it ROLLS it into
+  // the next month (`2026-02-30` -> 2026-03-02) -- so the doc used to be judged
+  // against an instant it never claimed: FRESH whenever the source predated
+  // that invented day (the quiet direction, and the dangerous one), STALE
+  // whenever the source landed after it. Every row must land on the same
+  // `no valid timestamp` notice whichever direction the roll-over would have
+  // pushed the verdict, and the valid control rows pin that a real calendar day
+  // (including a leap day) keeps naming its UTC day start, so the notice is
+  // never a blanket rejection of date-only stamps. Read through the
+  // `timestamp` key of a bundle with no `okf_version` (v0.1); the v0.2/v0.3
+  // `generated.at` rows live in test/sources-fresh-generated.test.ts.
+  it.each([
+    {
+      label: "February 30, source before the spelled day",
+      timestamp: "2026-02-30",
+      sourceCommit: "2026-01-15T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      label: "February 30, source after the day it rolled into",
+      timestamp: "2026-02-30",
+      sourceCommit: "2026-03-05T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      label: "April 31, source before the spelled day",
+      timestamp: "2026-04-31",
+      sourceCommit: "2026-04-30T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      label: "February 29 in a non-leap year, source before the spelled day",
+      timestamp: "2025-02-29",
+      sourceCommit: "2025-02-28T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      label: "February 29 in a non-leap year, source after the rolled day",
+      timestamp: "2025-02-29",
+      sourceCommit: "2025-03-04T00:00:00Z",
+      verdict: "notice",
+    },
+    {
+      label: "valid date-only stamp, source after its day start",
+      timestamp: "2026-02-28",
+      sourceCommit: "2026-03-01T00:00:00Z",
+      verdict: "stale",
+    },
+    {
+      label: "valid leap day, source before its day start",
+      timestamp: "2028-02-29",
+      sourceCommit: "2028-02-28T00:00:00Z",
+      verdict: "clean",
+    },
+  ])(
+    "a date-only `timestamp` $timestamp ($label) gives a $verdict verdict",
+    ({ timestamp, sourceCommit, verdict }) => {
+      repo.commitFile("source.ts", "export const a = 1;\n", sourceCommit);
+      writeDoc(repo.dir, "bundle/doc.md", {
+        type: "concept",
+        timestamp,
+        sources: ["source.ts"],
+      });
+
+      const findings = sourcesFreshRule.run(
+        loadBundle(path.join(repo.dir, "bundle"), repo.dir),
+      );
+
+      if (verdict === "notice") {
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          ruleId: "sources-fresh",
+          severity: "notice",
+          file: "doc.md",
+        });
+        expect(findings[0].message).toContain("no valid timestamp");
+        expect(findings[0].message).not.toContain("STALE");
+        return;
+      }
+      if (verdict === "stale") {
+        expect(findings).toHaveLength(1);
+        expect(findings[0].message).toContain("STALE");
+        // The valid date is compared as 00:00:00.000Z of its own day.
+        expect(findings[0].message).toContain(`${timestamp}T00:00:00.000Z`);
+        return;
+      }
+      expect(findings).toEqual([]);
+    },
+  );
+
   it("leaves a missing source path on disk to sources-shape (no S1 finding)", () => {
     repo.commitFile("real.ts", "export const a = 1;\n", "2025-01-01T00:00:00Z");
     writeDoc(repo.dir, "bundle/doc.md", {
