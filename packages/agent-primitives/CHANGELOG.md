@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-14
+
 ### Changed
 
 - **The default log directory is per user: `<tmpdir>/agent-primitives-<uid>/<run-id>`.** It used to be `<tmpdir>/agent-primitives/<run-id>`, one level shared by every user of the host, so on a multi-user machine the first user to run a command owned that level and every other user's command was refused (the owner, mode and link checks of the default location, which are unchanged, rejected a level owned by someone else). The uid-named level is the one the probe lock directory already used (`locks` stays at `<tmpdir>/agent-primitives-<uid>/locks`), and a single helper now builds the path for the logs and the locks. Nothing is moved or removed: logs a release before this one wrote to `<tmpdir>/agent-primitives` stay there, and `-l` and `AGENT_PRIMITIVES_LOG_DIR` are unaffected. Logs are never cleaned up automatically; `docs/output-shape.md` says how to clear them.
