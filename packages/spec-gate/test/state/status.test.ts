@@ -42,7 +42,67 @@ describe("status verb", () => {
     });
     expect(report.acks).toBe(0);
     expect(report.errors).toEqual([]);
+    expect(report.error_details).toEqual([]);
   });
+
+  it("keeps errors as today and names each file in error_details on a fresh spec dir", () => {
+    const dir = draftSpecDir({ "spec.md": null, "testplan.yaml": null });
+    const report = read(dir);
+    expect(report.errors).toEqual(["input-missing", "input-missing"]);
+    expect(report.error_details).toEqual([
+      { code: "input-missing", file: "spec.md" },
+      { code: "input-missing", file: "testplan.yaml" },
+    ]);
+    expect(JSON.stringify(report)).toMatch(
+      /^\{"format":"spec-gate-status\/1",.*,"errors":\["input-missing","input-missing"\],"error_details":\[\{"code":"input-missing","file":"spec.md"\},\{"code":"input-missing","file":"testplan.yaml"\}\]\}$/,
+    );
+  });
+
+  it.each([
+    {
+      name: "a required file missing beside an unusable one",
+      overrides: { "spec.md": null } as Record<string, string | null>,
+      links: ["testplan.yaml"],
+      expected: [
+        { code: "input-missing", file: "spec.md" },
+        { code: "input-not-regular", file: "testplan.yaml" },
+      ],
+    },
+    {
+      name: "two unusable triage and bindings files",
+      overrides: {} as Record<string, string | null>,
+      links: ["triage.json", "bindings.yaml"],
+      expected: [
+        { code: "input-not-regular", file: "triage.json" },
+        { code: "input-not-regular", file: "bindings.yaml" },
+      ],
+    },
+    {
+      name: "an unusable log beside an unusable acks file",
+      overrides: {} as Record<string, string | null>,
+      links: ["bindings.log", "acks.yaml"],
+      expected: [
+        { code: "input-not-regular", file: "bindings.log" },
+        { code: "input-not-regular", file: "acks.yaml" },
+      ],
+    },
+  ])(
+    "keeps errors and error_details equal in length and order: $name",
+    ({ overrides, links, expected }) => {
+      const dir = draftSpecDir(overrides);
+      for (const link of links) {
+        const file = path.join(dir, link);
+        fs.rmSync(file, { force: true });
+        fs.writeFileSync(path.join(dir, "other.json"), "{}");
+        fs.symlinkSync("other.json", file);
+      }
+      const report = read(dir);
+      expect(report.error_details).toEqual(expected);
+      expect(report.error_details.map((detail) => detail.code)).toEqual(
+        report.errors,
+      );
+    },
+  );
 
   it("counts open residuals and questions", () => {
     const residuals =
@@ -91,6 +151,12 @@ describe("status verb", () => {
     const report = read(dir);
     expect(report.questions).toBeNull();
     expect(report.errors).toContain("input-not-regular");
+    expect(report.error_details).toEqual([
+      { code: "input-not-regular", file: "questions.json" },
+    ]);
+    expect(report.error_details.map((detail) => detail.code)).toEqual(
+      report.errors,
+    );
   });
 
   it("refuses a directory that is not one", () => {

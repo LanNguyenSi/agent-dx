@@ -370,8 +370,10 @@ refusal.
 `spec-gate status <spec-dir>` prints one offline JSON line
 (`spec-gate-status/1`) with the spec's status, triage class stored and derived,
 question counts, open residuals, bindings by status, `bindings.log` entry count
-and propose commit, and ack count, exiting 0 for a report. The frontier rule,
-the provenance and the exit codes are described in
+and propose commit, and ack count, exiting 0 for a report. A file that does not
+load is `null` with its code in `errors` and the same code beside its file
+name in `error_details`. The frontier rule, the provenance and the exit codes
+are described in
 [questions.md](questions.md); the code lives in `src/state/`.
 
 ## approve-check

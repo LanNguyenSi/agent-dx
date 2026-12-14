@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `status` now prints an `error_details` field next to `errors`: one
+  `{code, file}` entry per error, the `file` being the spec-dir-relative name
+  the read failed on (`spec.md`, `testplan.yaml`, `questions.json`,
+  `triage.json`, `bindings.yaml`, `bindings.log`, `acks.yaml`). The two lists
+  always have the same length and order; `errors` and the format
+  `spec-gate-status/1` are unchanged.
+
 ### Security
 
 - `intake file --carry-from` refuses a source file that has more than one hard

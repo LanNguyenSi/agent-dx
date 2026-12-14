@@ -73,11 +73,12 @@ npx spec-gate status specs/quiet-flag
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"gate_version":"<version>"}
+{"format":"spec-gate-status/1","spec":null,"status":null,"path":"specs/quiet-flag","triage":{"stored":null,"derived":null,"profile":null}, ... ,"errors":["input-missing","input-missing"],"error_details":[{"code":"input-missing","file":"spec.md"},{"code":"input-missing","file":"testplan.yaml"}],"gate_version":"<version>"}
 ```
 
 `intake` prints nothing and exits 0; it created `specs/quiet-flag/source/` with
-the request and its base commit. The two `input-missing` errors say that
+the request and its base commit. `error_details` names the file behind each
+entry of `errors`; the two `input-missing` errors say that
 `spec.md` and `testplan.yaml` do not exist yet: they are written by the
 translator role, which you start by asking your agent to follow the installed
 `spec-gate` skill. Every JSON report line ends with `gate_version`, the
