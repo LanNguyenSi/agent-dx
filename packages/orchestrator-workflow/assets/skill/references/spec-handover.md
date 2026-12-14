@@ -32,8 +32,9 @@ the roles act on it, exactly as with the other record markers.
 ### The advisory marker
 
 The third form, `<!-- spec: advisory = <spec-dir>@<commit> -->`, names a
-spec directory and the commit it is read at, with 7 to 40 lower-case hex
-digits and no digest. It uses a spec tool as an extra verification layer:
+spec directory and a commit, with 7 to 40 lower-case hex digits and no
+digest. The spec tool's check runs on a checkout of the spec at that commit;
+the commit is the provenance record. It uses a spec tool as an extra verification layer:
 the spec is not the implementation contract and need not be merged. A digest
 suffix, upper-case hex, a commit of fewer than 7 digits, or `advisory = none`
 is malformed, and an advisory line next to any other `spec` line is a
@@ -44,10 +45,10 @@ briefings and no `forbidden_changes` entry for the spec's files, and the
 implementer's `interrupt_reason` stays `none`. Findings the spec tool
 raises are recorded in `05-review-findings.md` at most as `medium`. The task
 slicer's return is checked against the spec with the spec tool's
-completeness gate, with the spec-gate tool `spec-gate export <draft-dir>
---check <file>`. That check matches qualified ids of the form
-`<spec-id>#AC-n`, so the slicer briefing requires acceptance criteria in
-that form; `export --format ow` refuses a draft, so the orchestrator writes
+completeness gate (with spec-gate: `spec-gate export <draft-dir> --check
+<file>`). That check requires every qualified acceptance-criterion id
+`<spec-id>#AC-n` and every qualified test-plan id `<spec-id>#TP-n` to appear,
+so the slicer briefing requires both forms; `export --format ow` refuses a draft, so the orchestrator writes
 the slicer briefing by hand. The handoff lists the spec's open questions and
 the state of the spec tool's ledger.
 

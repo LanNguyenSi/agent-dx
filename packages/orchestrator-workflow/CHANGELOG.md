@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next to another `spec` line is `spec-duplicate`. The spec-handover reference
   gains an "The advisory marker" subsection (no interrupt, no digest duty,
   spec findings at most medium, completeness check of the slicer return with
-  `spec-gate export <draft-dir> --check <file>`), and the reviewer's spec check
+  `spec-gate export <draft-dir> --check <file>`, which needs every
+  `<spec-id>#AC-n` and `<spec-id>#TP-n` id in it), and the reviewer's spec check
   is no gate for an advisory run.
 
 ## [0.60.0] - 2026-12-14

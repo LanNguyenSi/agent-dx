@@ -388,6 +388,32 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       code: "spec-malformed",
     },
     {
+      name: "advisory spec with a 41 hex commit",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/export@${SHA_B}a -->`,
+        ),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec dir containing a space",
+      edit: (g) =>
+        replaceOnce(
+          g,
+          SPEC,
+          `<!-- spec: advisory = specs/my export@${SHA_B} -->`,
+        ),
+      code: "spec-malformed",
+    },
+    {
+      name: "advisory spec dir containing a comma",
+      edit: (g) =>
+        replaceOnce(g, SPEC, `<!-- spec: advisory = specs/a,b@${SHA_B} -->`),
+      code: "spec-malformed",
+    },
+    {
       name: "advisory spec with upper-case hex",
       edit: (g) =>
         replaceOnce(g, SPEC, "<!-- spec: advisory = specs/export@ABCDEF0 -->"),

@@ -42,7 +42,7 @@ Check, at minimum:
   finding that blocks acceptance, waivable only with the recorded rationale the
   review gate requires for a high. For each red-first test-plan row, check that its
   red run fails for the reason the row states, beyond its `fail_match`. A spec check
-  that could not run is a high finding (named "spec check not run"), never a pass. With an advisory `spec` marker (`advisory = <spec-dir>@<commit>`) the spec check is no gate, and spec-gate findings are capped at medium.
+  that could not run is a high finding (named "spec check not run"), never a pass. With an advisory `spec` marker (`advisory = <spec-dir>@<commit>`) the spec check is no gate ("spec check not run" does not apply): record the spec tool's findings, capped at medium.
 - Knowledge bundle docs: for every `relevant_docs` entry carrying the bundle
   doc marker `(knowledge bundle; sources: ...)` whose source the diff changes,
   the bundle validator must report no stale-source finding for the doc, and
