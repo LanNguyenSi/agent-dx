@@ -81,6 +81,15 @@ Each entry in `checks` has a `name`, an `ok` flag and a `detail`:
   worktree or worktree marker is found, as described above.
 - `python-bytecode-cache`: only when `--target` names at least one `.py`
   path, one check covering all of them; always ok.
+- `log-dir`: always ok, informational. Names the default log parent
+  (`<tmpdir>/agent-primitives-<uid>`), how many run directories it holds
+  and their total size, without counting the `locks` directory and
+  without following symbolic links. The walk is bounded: past the bound
+  the detail says the size is a lower bound, and an entry it cannot read
+  is named, not fatal. It creates nothing and removes nothing: logs are
+  never cleaned up automatically, so this is the place to see how much
+  has piled up. When the shared `<tmpdir>/agent-primitives` that earlier
+  releases wrote to still exists, the detail names it too.
 
 The checks are informational. Only a missing required binary changes the
 result: `status` is then `missing` and the exit code is `1`.

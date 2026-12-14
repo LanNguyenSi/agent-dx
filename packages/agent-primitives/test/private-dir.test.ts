@@ -15,6 +15,7 @@ import {
   ensurePrivateDir,
   PrivateDirError,
 } from "../src/private-dir.js";
+import { logParentIn } from "./helpers/log-parent.js";
 import { buildSpawnEnv, CLI_PATH } from "./helpers/spawn-cli.js";
 
 const posix = process.platform !== "win32";
@@ -75,9 +76,9 @@ function useTmpdir(): string {
 maybe("ensurePrivateDir", () => {
   it("creates every missing level with mode 0700", () => {
     const t = useTmpdir();
-    const leaf = path.join(t, "agent-primitives", "run-1");
+    const leaf = path.join(logParentIn(t), "run-1");
     ensurePrivateDir(leaf);
-    expect(mode(path.join(t, "agent-primitives"))).toBe(0o700);
+    expect(mode(logParentIn(t))).toBe(0o700);
     expect(mode(leaf)).toBe(0o700);
   });
 
@@ -92,7 +93,7 @@ maybe("ensurePrivateDir", () => {
 
   it("accepts an existing default parent that is 0755 and owned by the user, and leaves its mode alone", () => {
     const t = useTmpdir();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent, { mode: 0o755 });
     fs.chmodSync(parent, 0o755);
     ensurePrivateDir(path.join(parent, "run-1"));
@@ -102,7 +103,7 @@ maybe("ensurePrivateDir", () => {
 
   it("refuses a group-writable default parent, names -l, and does not chmod it", () => {
     const t = useTmpdir();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent);
     fs.chmodSync(parent, 0o775);
     const leaf = path.join(parent, "run-1");
@@ -114,7 +115,7 @@ maybe("ensurePrivateDir", () => {
 
   it("refuses a world-writable default run directory", () => {
     const t = useTmpdir();
-    const leaf = path.join(t, "agent-primitives", "run-1");
+    const leaf = path.join(logParentIn(t), "run-1");
     fs.mkdirSync(leaf, { recursive: true });
     fs.chmodSync(leaf, 0o757);
     expect(() => ensurePrivateDir(leaf)).toThrow(/world-writable/);
@@ -122,7 +123,7 @@ maybe("ensurePrivateDir", () => {
 
   it("refuses a default parent owned by another user (stat seam)", () => {
     const t = useTmpdir();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent, { mode: 0o700 });
     const leaf = path.join(parent, "run-1");
     const stat = (p: string): fs.Stats => {
@@ -142,9 +143,9 @@ maybe("ensurePrivateDir", () => {
 
   it("refuses a default location that is not a directory", () => {
     const t = useTmpdir();
-    fs.writeFileSync(path.join(t, "agent-primitives"), "x");
+    fs.writeFileSync(logParentIn(t), "x");
     expect(() =>
-      ensurePrivateDir(path.join(t, "agent-primitives", "run-1")),
+      ensurePrivateDir(path.join(logParentIn(t), "run-1")),
     ).toThrow();
   });
 
@@ -179,29 +180,51 @@ maybe("ensurePrivateDir", () => {
     );
   });
 
+  it("gives two uids on one temp directory separate parents: the first user's level does not block the second", () => {
+    // The CLI cannot choose its own uid, so the uid that names the
+    // per-user level is injected; the ownership checks still run against
+    // the real process uid on both calls.
+    const t = useTmpdir();
+    const first = ensurePrivateDir(path.join(logParentIn(t, 1001), "run-a"), {
+      uid: () => 1001,
+    });
+    // The first user's level left writable by others, as a careless or
+    // hostile owner could leave it.
+    fs.chmodSync(logParentIn(t, 1001), 0o777);
+    const second = ensurePrivateDir(path.join(logParentIn(t, 1002), "run-b"), {
+      uid: () => 1002,
+    });
+    expect(second).toBe(path.join(logParentIn(t, 1002), "run-b"));
+    expect(mode(logParentIn(t, 1002))).toBe(0o700);
+    // Control: the same uid is still refused for its own writable level.
+    expect(() => ensurePrivateDir(first, { uid: () => 1001 })).toThrow(
+      /group- or world-writable/,
+    );
+  });
+
   it("treats a directory beside the default parent as user-supplied", () => {
     const t = useTmpdir();
     const sibling = path.join(t, "agent-primitives-other");
     fs.mkdirSync(sibling);
     fs.chmodSync(sibling, 0o775);
     expect(() => ensurePrivateDir(path.join(sibling, "run"))).not.toThrow();
-    expect(defaultLogParent()).toBe(path.join(t, "agent-primitives"));
+    expect(defaultLogParent()).toBe(logParentIn(t));
   });
 });
 
 maybe("files written under the default location", () => {
   it("exec: log file 0600 in a 0700 run directory", async () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const result = await execCommand("echo hi", { logDir });
     expect(mode(result.logPath)).toBe(0o600);
     expect(mode(logDir)).toBe(0o700);
-    expect(mode(path.join(t, "agent-primitives"))).toBe(0o700);
+    expect(mode(logParentIn(t))).toBe(0o700);
   });
 
   it("exec: appending to an existing log keeps the mode it has", async () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
     const existing = path.join(logDir, "keep.log");
     fs.writeFileSync(existing, "", { mode: 0o644 });
@@ -212,7 +235,7 @@ maybe("files written under the default location", () => {
 
   it("exec: refuses a group-writable default parent without running the command", async () => {
     const t = useTmpdir();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent);
     fs.chmodSync(parent, 0o775);
     const marker = path.join(t, "ran");
@@ -224,7 +247,7 @@ maybe("files written under the default location", () => {
 
   it("argv run: log file 0600", async () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const result = await runArgv(process.execPath, ["-e", "0"], { logDir });
     expect(mode(result.logPath)).toBe(0o600);
     expect(mode(logDir)).toBe(0o700);
@@ -232,7 +255,7 @@ maybe("files written under the default location", () => {
 
   it("guard: log file 0600", async () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const result = await guard({
       command: process.execPath,
       args: ["-e", "0"],
@@ -250,7 +273,7 @@ maybe("files written under the default location", () => {
 
   it("envelope: the full-result file is 0600", () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const { envelope } = buildEnvelope({
       version: "0.0.0",
       command: "x",
@@ -273,7 +296,7 @@ maybe("files written under the default location", () => {
     const target = path.join(work, ".env");
     fs.writeFileSync(target, "SECRET=1\n");
     fs.chmodSync(target, 0o644);
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const session = beginInplace(target, logDir, work);
     expect(mode(session.backupPath)).toBe(0o600);
     expect(mode(logDir)).toBe(0o700);
@@ -281,7 +304,7 @@ maybe("files written under the default location", () => {
 
   it("python cache isolation: the log directory and the cache directory are 0700", () => {
     const t = useTmpdir();
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     const result = beginPyCacheIsolation(logDir);
     expect(result.ok).toBe(true);
     expect(mode(logDir)).toBe(0o700);
@@ -293,10 +316,10 @@ maybe("files written under the default location", () => {
     const root = temp();
     const patchPath = path.join(root, "m.patch");
     fs.writeFileSync(patchPath, "");
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     await listPatchTouchedPaths(patchPath, logDir, { timeoutMs: 20_000 });
     expect(mode(logDir)).toBe(0o700);
-    expect(mode(path.join(t, "agent-primitives"))).toBe(0o700);
+    expect(mode(logParentIn(t))).toBe(0o700);
   });
 
   it("patch mutant: the dry-run scratch and every log under the log dir are private", async () => {
@@ -340,7 +363,7 @@ maybe("files written under the default location", () => {
         " }",
       ].join("\n") + "\n",
     );
-    const logDir = path.join(t, "agent-primitives", "run-x");
+    const logDir = path.join(logParentIn(t), "run-x");
     // Files written and later removed (the before/after copies) or
     // replaced by git (the dry-run scratch) cannot be seen on disk
     // afterwards: record the mode asked for at every write under logDir.
@@ -425,7 +448,7 @@ maybe("the CLI default log location", () => {
       expect(res.status, res.stdout + res.stderr).toBe(0);
       const envelope = JSON.parse(res.stdout);
       expect(envelope.logs.length).toBeGreaterThan(0);
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       expect(mode(parent)).toBe(0o700);
       for (const logPath of envelope.logs) {
         expect(mode(logPath)).toBe(0o600);
@@ -447,9 +470,9 @@ maybe("the CLI default log location", () => {
     expect(mode(full[0]!)).toBe(0o600);
   });
 
-  it("verify with a group-writable <tmpdir>/agent-primitives is refused and the directory is not chmod-ed", () => {
+  it("verify with a group-writable <tmpdir>/agent-primitives-<uid> is refused and the directory is not chmod-ed", () => {
     const t = temp();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent);
     fs.chmodSync(parent, 0o775);
     const res = runVerify("022", t);
@@ -479,12 +502,12 @@ maybe("the CLI default log location", () => {
       expect(mode(logPath)).toBe(0o600);
     }
     // The default location was not touched.
-    expect(fs.existsSync(path.join(t, "agent-primitives"))).toBe(false);
+    expect(fs.existsSync(logParentIn(t))).toBe(false);
   });
 
   it("a group-writable default parent does not block an explicit -l", () => {
     const t = temp();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     fs.mkdirSync(parent);
     fs.chmodSync(parent, 0o775);
     const mine = path.join(t, "mine");

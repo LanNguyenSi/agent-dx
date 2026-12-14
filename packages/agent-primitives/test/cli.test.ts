@@ -1813,7 +1813,7 @@ describe("cli verify", () => {
 
   it("checks[].logPath all nest under one verify/<id>/ parent whose <id> is the same run id embedded in the default log dir", async () => {
     const cwd = makeTmpDir();
-    // No -l: the default log dir is <tmpdir>/agent-primitives/<runId>, and
+    // No -l: the default log dir is <tmpdir>/agent-primitives-<uid>/<runId>, and
     // verify() nests its own logs under <logDir>/verify/<runId> using
     // that same run id, so the id appears twice in each check's logPath.
     const run = await spawnCli([
@@ -6723,7 +6723,7 @@ describe("cli: probe --plan", () => {
     // than beside it.
     //
     // Without an explicit `--log-dir`, the default log dir is
-    // `<os.tmpdir()>/agent-primitives/<run-id>`, and that path's length
+    // `<os.tmpdir()>/agent-primitives-<uid>/<run-id>`, and that path's length
     // eats into the same 900-char bound the reduction has to fit within
     // -- long enough on some hosts (a longer ambient `TMPDIR`) to drop
     // the bound below what `plan.summary` needs and fail this test for a

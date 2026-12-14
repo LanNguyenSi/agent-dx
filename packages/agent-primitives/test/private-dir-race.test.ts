@@ -7,6 +7,7 @@ import {
   ensurePrivateDir,
   PrivateDirError,
 } from "../src/private-dir.js";
+import { logParentIn } from "./helpers/log-parent.js";
 
 const posix = process.platform !== "win32";
 const maybe = posix ? describe : describe.skip;
@@ -63,7 +64,7 @@ maybe(
   () => {
     it("refuses a group-writable directory planted at the default parent, names the level and -l, and creates nothing inside it", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       const leaf = path.join(parent, "run-1");
       const hook = racing(parent, (p) => {
         fs.mkdirSync(p);
@@ -87,7 +88,7 @@ maybe(
     it("refuses a symbolic link planted at the default parent and writes nothing through it", () => {
       const t = useTmpdir();
       const elsewhere = temp();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       const leaf = path.join(parent, "run-1");
       const hook = racing(parent, (p) => fs.symlinkSync(elsewhere, p));
       expect(() => ensurePrivateDir(leaf, { mkdir: hook.mkdir })).toThrow(
@@ -101,7 +102,7 @@ maybe(
 
     it("refuses a group-writable leaf planted under an existing trusted default parent", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       fs.mkdirSync(parent, { mode: 0o700 });
       const leaf = path.join(parent, "run-1");
       const hook = racing(leaf, (p) => {
@@ -117,7 +118,7 @@ maybe(
       const t = useTmpdir();
       const mine = temp();
       fs.chmodSync(mine, 0o700);
-      const leaf = path.join(t, "agent-primitives", "run-1");
+      const leaf = path.join(logParentIn(t), "run-1");
       const hook = racing(leaf, (p) => fs.symlinkSync(mine, p));
       expect(() => ensurePrivateDir(leaf, { mkdir: hook.mkdir })).toThrow(
         /run-1 is a symbolic link/,
@@ -141,7 +142,7 @@ maybe(
 
     it("accepts a level that someone else made but that is a private directory of the current user", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       const leaf = path.join(parent, "run-1");
       const hook = racing(parent, (p) => fs.mkdirSync(p, { mode: 0o700 }));
       expect(ensurePrivateDir(leaf, { mkdir: hook.mkdir })).toBe(leaf);
@@ -150,7 +151,7 @@ maybe(
 
     it("refuses a level that is swapped for a symbolic link after it was checked, once the whole path exists", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       const leaf = path.join(parent, "run-1");
       const mkdir = (p: string, m: number): void => {
         fs.mkdirSync(p, { mode: m });
@@ -160,13 +161,13 @@ maybe(
         }
       };
       expect(() => ensurePrivateDir(leaf, { mkdir })).toThrow(
-        /agent-primitives is a symbolic link/,
+        /agent-primitives-\d+ is a symbolic link/,
       );
     });
 
     it("looks at a level that already existed once more at the end (default location)", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       fs.mkdirSync(parent, { mode: 0o700 });
       const leaf = path.join(parent, "run-1");
       const mkdir = (p: string, m: number): void => {
@@ -174,7 +175,7 @@ maybe(
         fs.chmodSync(parent, 0o777);
       };
       expect(() => ensurePrivateDir(leaf, { mkdir })).toThrow(
-        /agent-primitives is group- or world-writable/,
+        /agent-primitives-\d+ is group- or world-writable/,
       );
     });
 
@@ -202,7 +203,7 @@ maybe(
 
     it("refuses a group-writable default parent planted right after the first look at it, and creates nothing inside", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       const leaf = path.join(parent, "run-1");
       const spy = plantAfterFirstLook(parent, (p) => {
         fs.mkdirSync(p);
@@ -225,7 +226,7 @@ maybe(
 
     it("refuses a group-writable intermediate level planted right after the first look at it, under a trusted default parent", () => {
       const t = useTmpdir();
-      const parent = path.join(t, "agent-primitives");
+      const parent = logParentIn(t);
       fs.mkdirSync(parent, { mode: 0o700 });
       const mid = path.join(parent, "a");
       const leaf = path.join(mid, "b");
@@ -286,14 +287,14 @@ maybe("ensurePrivateDir: links and the happy path", () => {
     const t = useTmpdir();
     const before = process.umask(0o000);
     try {
-      const leaf = path.join(t, "agent-primitives", "run-1", "deep");
+      const leaf = path.join(logParentIn(t), "run-1", "deep");
       ensurePrivateDir(leaf);
       for (const level of [
-        "agent-primitives",
-        "agent-primitives/run-1",
-        "agent-primitives/run-1/deep",
+        logParentIn(t),
+        path.join(logParentIn(t), "run-1"),
+        path.join(logParentIn(t), "run-1", "deep"),
       ]) {
-        expect(mode(path.join(t, level))).toBe(0o700);
+        expect(mode(level)).toBe(0o700);
       }
     } finally {
       process.umask(before);
@@ -302,7 +303,7 @@ maybe("ensurePrivateDir: links and the happy path", () => {
 
   it("passes an existing trusted default location and leaves its modes alone", () => {
     const t = useTmpdir();
-    const parent = path.join(t, "agent-primitives");
+    const parent = logParentIn(t);
     const leaf = path.join(parent, "run-1");
     fs.mkdirSync(leaf, { recursive: true, mode: 0o700 });
     fs.chmodSync(parent, 0o755);
@@ -315,19 +316,19 @@ maybe("ensurePrivateDir: links and the happy path", () => {
     const t = useTmpdir();
     const target = temp();
     fs.chmodSync(target, 0o700);
-    fs.symlinkSync(target, path.join(t, "agent-primitives"));
-    expect(() =>
-      ensurePrivateDir(path.join(t, "agent-primitives", "run-1")),
-    ).toThrow(/agent-primitives is a symbolic link/);
+    fs.symlinkSync(target, logParentIn(t));
+    expect(() => ensurePrivateDir(path.join(logParentIn(t), "run-1"))).toThrow(
+      /agent-primitives-\d+ is a symbolic link/,
+    );
     expect(fs.readdirSync(target)).toEqual([]);
   });
 
   it("refuses a dangling symbolic link at the default parent", () => {
     const t = useTmpdir();
-    fs.symlinkSync(path.join(t, "nowhere"), path.join(t, "agent-primitives"));
-    expect(() =>
-      ensurePrivateDir(path.join(t, "agent-primitives", "run-1")),
-    ).toThrow(/symbolic link/);
+    fs.symlinkSync(path.join(t, "nowhere"), logParentIn(t));
+    expect(() => ensurePrivateDir(path.join(logParentIn(t), "run-1"))).toThrow(
+      /symbolic link/,
+    );
     expect(fs.existsSync(path.join(t, "nowhere"))).toBe(false);
   });
 
@@ -349,8 +350,8 @@ maybe("ensurePrivateDir: links and the happy path", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("x");
   });
 
-  it("the default parent is still <tmpdir>/agent-primitives", () => {
+  it("the default parent is <tmpdir>/agent-primitives-<uid>", () => {
     const t = useTmpdir();
-    expect(defaultLogParent()).toBe(path.join(t, "agent-primitives"));
+    expect(defaultLogParent()).toBe(logParentIn(t));
   });
 });

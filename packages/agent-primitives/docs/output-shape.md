@@ -98,7 +98,8 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   an escape. The JSON envelope, `--print` and `--report` are unchanged.
 - `-l, --log-dir <dir>`: directory for logs and full (untruncated)
   results (defaults to `$AGENT_PRIMITIVES_LOG_DIR`, or a fresh directory
-  under the OS temp dir otherwise). A relative value, from the option or
+  under the OS temp dir otherwise, `<tmpdir>/agent-primitives-<uid>/<run-id>`; the uid
+  keeps each user's logs in a level of their own). A relative value, from the option or
   from the environment variable, is resolved once against the directory
   the command was started in (`process.cwd()`), not against `-C, --cwd`,
   including `./` and `../`; every path the envelope's `logs` carries is
@@ -115,7 +116,7 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   `AGENT_PRIMITIVES_LOG_DIR` that already exists is used as given, without
   a check and without a `chmod`; only the levels the tool creates there are
   `0700`. The default location is different, because its parent
-  `<tmpdir>/agent-primitives` sits in a temp directory other users can
+  `<tmpdir>/agent-primitives-<uid>` sits in a temp directory other users can
   write to: if that directory, or the run directory under it, exists and is
   not a directory owned by the current user, or is group- or
   world-writable, the command refuses with an error that names `-l`
@@ -126,14 +127,33 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   (never `mkdir -p` in one call) and each is checked right after its
   creation and before the next is made inside it, so a level that another
   user creates between the check and the create is refused like one that
-  already existed; every level down from `<tmpdir>/agent-primitives` is checked once more
+  already existed; every level down from `<tmpdir>/agent-primitives-<uid>` is checked once more
   before the command goes on. What is left is the time between that last check and the first
   write by path (Node has no `openat`), which only someone who can
   already write the parent of the log directory could use. Under umask `002` (Debian and Ubuntu
-  user-private groups) an earlier run left that directory `0775`, so it is
-  refused too; remove it with `rm -rf "$(node -p
-  'require("os").tmpdir()')/agent-primitives"` (with `sudo` when another
-  user owns it) or pass `-l`.
+  user-private groups) an earlier release left the legacy
+  `<tmpdir>/agent-primitives` at `0775`, which that release then refused. That
+  directory may still hold an earlier release's `locks`, in-flight markers and
+  `-i inplace` backups, which `doctor` does not check there: when you own it and
+  no earlier-release probe is running or waiting for recovery, remove it with
+  `rm -rf "$(node -p 'require("os").tmpdir()')/agent-primitives"`; when another
+  user owns it, leave it to them (it may hold their pending recovery) and pass
+  `-l` if you still need it. The per-user
+  `agent-primitives-<uid>` is always created `0700`; do not remove it as
+  a whole, because it also holds `locks` (probe locks and in-flight
+  markers) and run directories that may hold the backup of an `-i
+  inplace` probe target. Run `agent-primitives doctor` first so that
+  `stale-probe-marker` shows no pending recovery, and remove only run
+  directories, never `locks`. Logs stay where they are: nothing is
+  removed automatically, and the default location grows with every run
+  until you clear it. `agent-primitives doctor` reports its path, the
+  number of run directories and their size in its `log-dir` check; remove
+  the run directories you no longer need with `rm -rf` on the path it
+  names (leave `locks` alone while a probe may be running). A shared
+  `<tmpdir>/agent-primitives` left by an earlier release is not written
+  to by this release (another user's older release may still write there);
+  `doctor` names it when it is still there, and you may remove it when
+  you own it.
 - `--json`: a no-op alias for `-f json` (already the default), for the
   common instinct to ask for JSON explicitly. Combined with an explicit
   `-f text` it is `status: "usage_error"`, `reason: "format_conflict"`,

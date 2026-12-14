@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The default log directory is per user: `<tmpdir>/agent-primitives-<uid>/<run-id>`.** It used to be `<tmpdir>/agent-primitives/<run-id>`, one level shared by every user of the host, so on a multi-user machine the first user to run a command owned that level and every other user's command was refused (the owner, mode and link checks of the default location, which are unchanged, rejected a level owned by someone else). The uid-named level is the one the probe lock directory already used (`locks` stays at `<tmpdir>/agent-primitives-<uid>/locks`), and a single helper now builds the path for the logs and the locks. Nothing is moved or removed: logs a release before this one wrote to `<tmpdir>/agent-primitives` stay there, and `-l` and `AGENT_PRIMITIVES_LOG_DIR` are unaffected. Logs are never cleaned up automatically; `docs/output-shape.md` says how to clear them.
+
+### Added
+
+- **`doctor` reports the log directory in a new always-ok `log-dir` check.** The detail names the per-user parent, how many run directories it holds and their total size (symbolic links are not followed, `locks` is not counted, the walk is bounded and says when the size is a lower bound, an unreadable entry is named and not fatal), and names a leftover shared `<tmpdir>/agent-primitives` from an earlier release. The check creates and removes nothing.
+
 ### Fixed
 
 - The README's `hygiene` JSON example now prints the package's own version (it had slipped one release behind the CHANGELOG entry that claimed the example showed the current version). A test (`test/readme-hygiene-version.test.ts`) reads README.md and package.json and fails whenever the example's version is not the package version, so the example cannot drift out of date unnoticed.

@@ -85,6 +85,33 @@ describe("acquireLock", () => {
     expect(fs.existsSync(result.lockPath)).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps the default lock directory at <tmpdir>/agent-primitives-<uid>/locks, the level the default log directories live under",
+    () => {
+      savedLockDir = process.env.AGENT_PRIMITIVES_LOCK_DIR;
+      delete process.env.AGENT_PRIMITIVES_LOCK_DIR;
+      const tmp = fs.realpathSync(makeTmpDir());
+      const savedTmpdir = process.env.TMPDIR;
+      process.env.TMPDIR = tmp;
+      try {
+        const result = acquireLock(path.join(makeTmpDir(), "target.js"));
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(path.dirname(result.lockPath)).toBe(
+          path.join(
+            tmp,
+            `agent-primitives-${String(process.getuid?.() ?? 0)}`,
+            "locks",
+          ),
+        );
+        result.release();
+      } finally {
+        if (savedTmpdir === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = savedTmpdir;
+      }
+    },
+  );
+
   it("names the lock file by the sha256 of the absolute target path", () => {
     useLockDir();
     const target = path.join(makeTmpDir(), "target.js");
