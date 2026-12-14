@@ -9,6 +9,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  SLOP_CHECK_PACKS_DESCRIPTION,
+  SLOP_CHECK_TOOL_DESCRIPTION,
+} from "../src/mcp-descriptions.js";
 
 // ── hoisted box so the vi.mock factory (which is hoisted too) can reference it
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
@@ -20,7 +24,11 @@ const box = vi.hoisted(() => {
   // returned object literal to the literal `null` (control-flow analysis on
   // the just-initialized `let`), so the later `box.handler = handler`
   // assignment in the McpServer mock below would not typecheck.
-  return { connectSpy, handler: handler as ToolHandler | null };
+  return {
+    connectSpy,
+    handler: handler as ToolHandler | null,
+    toolConfig: null as unknown,
+  };
 });
 
 // ── mock the MCP SDK: use a class so `new McpServer(...)` works ──────────────
@@ -29,9 +37,10 @@ vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => {
     McpServer: class MockMcpServer {
       registerTool(
         _name: string,
-        _schema: unknown,
+        schema: unknown,
         handler: (args: Record<string, unknown>) => Promise<unknown>,
       ) {
+        box.toolConfig = schema;
         box.handler = handler;
       }
       connect() {
@@ -77,6 +86,25 @@ describe("slop-detector MCP wiring — tool handler", () => {
 
   it("registers a slop_check tool (handler is captured)", () => {
     expect(box.handler).not.toBeNull();
+  });
+
+  it("registers slop_check bound to the description constants, not drifted literals", () => {
+    // The second registerTool argument is the tool schema an MCP client sees
+    // through tools/list. It must carry the two canonical strings from
+    // src/mcp-descriptions.ts: mcp-descriptions.test.ts pins those strings'
+    // own derivation from the pack registry, but nothing bound mcp.ts to
+    // importing them, so a hand-inlined copy there could drift the published
+    // schema out of sync with the registry unnoticed. Compare the registered
+    // value to the imported constant (the `packs` field's description is read
+    // through zod's `.description` getter, the same value `.describe()` set).
+    const config = box.toolConfig as {
+      description?: unknown;
+      inputSchema?: Record<string, { description?: unknown }>;
+    };
+    expect(config.description).toBe(SLOP_CHECK_TOOL_DESCRIPTION);
+    expect(config.inputSchema?.packs?.description).toBe(
+      SLOP_CHECK_PACKS_DESCRIPTION,
+    );
   });
 
   it("unwraps args and forwards them to runSlopCheck then summaryToToolResult", async () => {

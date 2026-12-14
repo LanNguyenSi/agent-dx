@@ -237,6 +237,14 @@ export function parseNulList(stdout: string): string[] {
  * Resolving the whole path instead of the prefix would defeat that last
  * point, so a path under an in-workspace symlink would be judged by where
  * the link leads rather than by how it was spelled.
+ *
+ * The spelling is settled lexically, not against the tree: `path.resolve`
+ * and the first containment check fold `.` and `..` segments away before
+ * anything is examined, so a dot-dot written into the input (for example a
+ * `link/..` back-out after an alias) collapses against the path as spelled
+ * and the symlink it names is never opened. That is what keeps the earlier
+ * promise intact: only whole prefixes are ever resolved, never a `..` left
+ * inside the spelling.
  */
 export function workspaceRelative(p: string, root: string): string {
   const abs = path.resolve(root, p);

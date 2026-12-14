@@ -25,6 +25,7 @@ let realRepo: string;
 let alias: string;
 let subAlias: string;
 let outside: string;
+let outsideAlias: string;
 
 function fresh(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "slop-wsalias-"));
@@ -45,6 +46,10 @@ function makeTree(b: string): void {
   fs.symlinkSync(repo, alias);
   subAlias = `${b}-subalias`;
   fs.symlinkSync(path.join(repo, "sub"), subAlias);
+  // An alias whose target is outside the workspace: it must never count as a
+  // way in, so a path spelled through it is handed to the CLI as given.
+  outsideAlias = `${b}-outsidealias`;
+  fs.symlinkSync(outside, outsideAlias);
   realRepo = fs.realpathSync.native(repo);
 }
 
@@ -94,8 +99,28 @@ describe("workspaceRelative maps every alias of the workspace", () => {
     expect(workspaceRelative(path.join(alias, "link"), repo)).toBe("link");
   });
 
+  it("a dot-dot written after an alias collapses lexically to the real file", () => {
+    // `path.join` folds `link/..` away before workspaceRelative ever sees the
+    // path, so the argument arrives as `<alias>/a.md` and the answer is the
+    // workspace-relative spelling `a.md`. Nothing is resolved through the
+    // in-tree `link`; the dot-dot is settled against the spelling, not the
+    // directory tree, so `link` is never entered to look for `..`'s target.
+    expect(
+      workspaceRelative(path.join(alias, "link", "..", "a.md"), repo),
+    ).toBe("a.md");
+  });
+
   it("a path outside every alias is passed as given", () => {
     const target = path.join(outside, "secret.md");
+    expect(workspaceRelative(target, repo)).toBe(target);
+  });
+
+  it("an alias that itself points outside the workspace is passed as given", () => {
+    // Unlike `alias` (a symlink into the checkout), `outsideAlias` leads out.
+    // Its real path is not inside the workspace, so no prefix of the path is
+    // the alias prefix and the workspace-relative map must not open through
+    // it; the path stays as spelled for the CLI to judge.
+    const target = path.join(outsideAlias, "secret.md");
     expect(workspaceRelative(target, repo)).toBe(target);
   });
 
