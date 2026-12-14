@@ -1701,11 +1701,36 @@ export interface GhRun {
   timedOut?: true;
 }
 
+/** The absolute path of the first executable `gh` in an absolute `PATH`
+ * directory; a relative or empty entry (which a lookup by name would
+ * resolve against the working directory, the repository) is skipped. */
+function resolveGhOnPath(): string | undefined {
+  const names = process.platform === "win32" ? ["gh.exe"] : ["gh"];
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (dir === "" || !path.isAbsolute(dir)) continue;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // not here: try the next one
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Runs `gh` with a bound, in a process group of its own that is killed
- * with it; `undefined` when it cannot be started. */
+ * with it; `undefined` when it cannot be started. `gh` has no `-C` and reads
+ * the repository from `cwd`, so it is started by an absolute path taken from
+ * `PATH`: a `gh` file inside the repository is never what runs. */
 export function runGh(cwd: string, args: readonly string[]): GhRun | undefined {
   const boundMs = effectiveBoundMs(GH_TIMEOUT_MS);
-  const run = boundedCommand("gh", args);
+  const ghPath = resolveGhOnPath();
+  if (ghPath === undefined) return undefined;
+  const run = boundedCommand(ghPath, args);
   const r = spawnSync(run.command, run.args, {
     cwd,
     encoding: "utf8",

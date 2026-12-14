@@ -2177,6 +2177,45 @@ describe("git() in a worktree command", () => {
     expect(verdict.reason).toContain("gh is not available");
   });
 
+  it.each([
+    {
+      label: "an absolute PATH entry: gh runs by its absolute path",
+      onPath: "abs",
+      outcome: "runs",
+    },
+    {
+      label: "a relative PATH entry holding a gh in the repository: not run",
+      onPath: "relative",
+      outcome: "undefined",
+    },
+    {
+      label: "an empty PATH entry holding a gh in the repository: not run",
+      onPath: "empty",
+      outcome: "undefined",
+    },
+  ])("runGh start, $label", ({ onPath, outcome }) => {
+    const f = makeFixture();
+    const wt = addWorktree(f, "feat", true);
+    const bin = scratchDir("abs-gh");
+    const stub = ["#!/bin/sh", 'echo "$0"', ""].join("\n");
+    // A gh inside the repository, which a lookup by name from there finds.
+    fs.writeFileSync(path.join(wt, "gh"), stub, { mode: 0o755 });
+    let pathValue: string;
+    if (onPath === "abs") {
+      fs.writeFileSync(path.join(bin, "gh"), stub, { mode: 0o755 });
+      pathValue = `${bin}${path.delimiter}${FIXED_BIN_DIR}`;
+    } else {
+      pathValue = `${onPath === "relative" ? "." : ""}${path.delimiter}${FIXED_BIN_DIR}`;
+    }
+    const r = withPath(pathValue, () => runGh(wt, ["--version"]));
+    if (outcome === "runs") {
+      expect(r?.status).toBe(0);
+      expect(r?.stdout.trim()).toBe(path.join(bin, "gh"));
+    } else {
+      expect(r).toBeUndefined();
+    }
+  });
+
   it("unpushedCommits reports a timeout instead of an empty listing", async () => {
     const f = makeFixture();
     const wt = addWorktree(f, "feat", true);
