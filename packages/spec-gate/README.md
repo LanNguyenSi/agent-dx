@@ -128,6 +128,7 @@ The options of the verbs that take git inputs or a host:
 ```
 spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>]
                           [--repo <dir>] [--default-ref <ref>] [--base <commit>]
+                          [--probe-commands <path>]
 spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate repo-check --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]

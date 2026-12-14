@@ -453,6 +453,43 @@ describe("spec-gate digest --probe-commands", () => {
     expect(probe.stderr).toBe(stamp("draft/commands.yaml", baseCommands));
   });
 
+  it("reads the probe file for a spec without static rows: a valid one is stamped, a missing one is refused", async () => {
+    const made = await makeRepo(scratch, [
+      [{ path: COMMANDS_FILE, content: baseCommands }],
+    ]);
+    const dir = path.join(made.dir, "specs", "no-static");
+    fs.cpSync(path.join(fixtures, "base"), dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "spec.md"),
+      baseSpec.replace(baseRef, made.shas[0]!),
+    );
+    const plan = fs.readFileSync(path.join(dir, "testplan.yaml"), "utf8");
+    const withoutStatic = plan.replace(/- id: TP-4\n(?: {2}.*\n)+/, "");
+    expect(withoutStatic).not.toContain("check_command_ref");
+    fs.writeFileSync(path.join(dir, "testplan.yaml"), withoutStatic);
+    put(made.dir, "draft/commands.yaml", laterCommands);
+
+    const bare = await cli(["digest", dir], made.dir);
+    expect(bare.code).toBe(0);
+    const probe = await cli(
+      ["digest", dir, "--probe-commands", "draft/commands.yaml"],
+      made.dir,
+    );
+    expect([probe.code, probe.stdout, probe.stderr]).toEqual([
+      0,
+      bare.stdout,
+      stamp("draft/commands.yaml", laterCommands),
+    ]);
+
+    const missing = await cli(
+      ["digest", dir, "--probe-commands", "draft/none.yaml"],
+      made.dir,
+    );
+    expect(missing.code).toBe(2);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("[input-missing]");
+  });
+
   // Each row: the probe file set up below the work tree, the path given
   // (relative to it), the exit code and the error code. Nothing is printed
   // on stdout for any of them.
