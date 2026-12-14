@@ -989,7 +989,7 @@ function logDirCheck(options: DoctorOptions): DoctorCheckItem {
   const parent = defaultLogParent(options);
   const legacy = legacyLogParent(options);
   const legacyNote = fs.existsSync(legacy)
-    ? `; ${legacy} from an earlier release still exists and this release no longer writes to it; if you own it, remove it once its logs are not needed`
+    ? `; ${legacy} from an earlier release still exists and this release no longer writes to it; if you own it, remove it once its logs are not needed and no earlier-release probe is running or waiting for recovery there`
     : "";
   let parentStat: fs.Stats | undefined;
   try {
