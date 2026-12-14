@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { withoutRepoSelectionEnv } from "../git-env.js";
+import {
+  gitChildCwd,
+  gitDirArgs,
+  withoutRepoSelectionEnv,
+} from "../git-env.js";
 import type { CheckStatus } from "./types.js";
 
 /** The `schema_version` every envelope carries; the shipped JSON Schema
@@ -326,8 +330,14 @@ export type GitState =
 function git(cwd: string, args: string[]): string | { error: string } {
   const result = spawnSync(
     "git",
-    ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, ...args],
+    gitDirArgs(cwd, [
+      "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      ...args,
+    ]),
     {
+      cwd: gitChildCwd(),
       env: withoutRepoSelectionEnv(),
       encoding: "utf8",
       timeout: 30_000,

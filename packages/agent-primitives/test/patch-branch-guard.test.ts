@@ -632,7 +632,12 @@ function withGitShim<T>(shimBody: string, fn: () => T): T {
   const script = path.join(bin, "git");
   fs.writeFileSync(
     script,
-    `#!/bin/sh\n${shimBody}\nexec ${JSON.stringify(real)} "$@"\n`,
+    // The package starts git as `git -C <repo> <subcommand> ...`: the shim
+    // bodies read the subcommand as `$1`, so the leading `-C <repo>` is set
+    // aside for them (the shim enters the repository, as a child started
+    // there would be, for the bodies that read `$PWD`) and put back for
+    // the real git.
+    `#!/bin/sh\nif [ "$1" = -C ]; then __repo="$2"; shift 2; cd "$__repo"; fi\n${shimBody}\nif [ -n "$__repo" ]; then exec ${JSON.stringify(real)} -C "$__repo" "$@"; fi\nexec ${JSON.stringify(real)} "$@"\n`,
     { mode: 0o755 },
   );
   const saved = process.env.PATH;

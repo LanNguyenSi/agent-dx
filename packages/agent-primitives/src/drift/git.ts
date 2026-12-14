@@ -5,7 +5,7 @@ import {
   endGroupIfAbnormal,
   isTimeoutError,
 } from "../bounded-spawn.js";
-import { withoutPathspecEnv } from "../git-env.js";
+import { gitChildCwd, gitDirArgs, withoutPathspecEnv } from "../git-env.js";
 
 /** Generous enough for a whole-repo diff or a doc file's contents without
  * truncating mid-line; this is a prototype tool run against one task-sized
@@ -21,7 +21,8 @@ export interface GitRunResult {
   timedOut?: true;
 }
 
-/** Runs `git <args>` in `cwd`, synchronously. Never throws: a spawn
+/** Runs `git <args>` on the repository at `cwd` (`-C`; the child itself
+ * starts beside the node binary, see `gitChildCwd`), synchronously. Never throws: a spawn
  * failure (git missing, cwd unreadable) comes back as `error` instead,
  * the same shape doctor's own `runWorktreeList` uses for its synchronous
  * git calls.
@@ -41,10 +42,10 @@ export function runGit(
   try {
     const run =
       timeoutMs !== undefined
-        ? boundedCommand("git", args)
-        : { command: "git", args };
+        ? boundedCommand("git", gitDirArgs(cwd, args))
+        : { command: "git", args: gitDirArgs(cwd, args) };
     const result = spawnSync(run.command, run.args, {
-      cwd,
+      cwd: gitChildCwd(),
       ...(env !== undefined ? { env } : {}),
       ...(timeoutMs !== undefined ? boundedSpawnOptions(timeoutMs) : {}),
       encoding: "utf8",
@@ -95,10 +96,10 @@ export function runGitBytes(
   try {
     const run =
       timeoutMs !== undefined
-        ? boundedCommand("git", args)
-        : { command: "git", args };
+        ? boundedCommand("git", gitDirArgs(cwd, args))
+        : { command: "git", args: gitDirArgs(cwd, args) };
     const result = spawnSync(run.command, run.args, {
-      cwd,
+      cwd: gitChildCwd(),
       ...(env !== undefined ? { env } : {}),
       ...(input !== undefined ? { input } : {}),
       ...(timeoutMs !== undefined ? boundedSpawnOptions(timeoutMs) : {}),

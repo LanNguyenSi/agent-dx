@@ -11,6 +11,8 @@ import {
   isTimeoutError,
 } from "../bounded-spawn.js";
 import {
+  gitChildCwd,
+  gitDirArgs,
   PATHSPEC_ENV_VARS,
   REF_FORMAT_ENV_VARS,
   REPO_SELECTION_ENV_VARS,
@@ -356,13 +358,13 @@ function runGit(
       : Math.min(limit.timeoutMs, Math.ceil(left));
   const budgetBound = timeoutMs < limit.timeoutMs;
   const options: SpawnSyncOptionsWithStringEncoding = {
-    cwd: root,
+    cwd: gitChildCwd(),
     env: branchGuardEnv(),
     encoding: "utf8",
     maxBuffer: BRANCH_GUARD_MAX_OUTPUT,
     ...boundedSpawnOptions(timeoutMs),
   };
-  const run = boundedCommand("git", [...args]);
+  const run = boundedCommand("git", gitDirArgs(root, args));
   const startedAt = performance.now();
   const res = spawnSync(run.command, run.args, options);
   const elapsedMs = performance.now() - startedAt;

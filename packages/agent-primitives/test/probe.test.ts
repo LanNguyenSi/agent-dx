@@ -4927,6 +4927,9 @@ describe("probe(): the emergency restore is the last write to the target", () =>
         // Only the `git apply` that writes the target: any other git call
         // from the repository root, and a `--numstat`/`--check` dry run,
         // passes straight through, so both markers belong to that apply.
+        // The package starts git as `git -C <repo> ...` from outside the
+        // repository: enter it, as a child started there would be.
+        'if [ "$1" = -C ]; then cd "$2"; fi',
         "is_apply=0",
         'for a in "$@"; do',
         '  case "$a" in',

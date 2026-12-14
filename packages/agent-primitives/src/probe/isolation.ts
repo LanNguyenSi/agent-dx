@@ -23,7 +23,7 @@ import {
   skippedLinkWarning,
   type LinkCandidate,
 } from "./link-policy.js";
-import { withoutPathspecEnv } from "../git-env.js";
+import { gitChildCwd, gitDirArgs, withoutPathspecEnv } from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { GIT_CONTENT_WRITE_CONFIG_ARGS } from "./mutant.js";
 import { runArgv, type RunArgvResult } from "./run.js";
@@ -1024,8 +1024,9 @@ function untrackedNestedBoundary(
   return undefined;
 }
 
-/** Runs `git argv...` in `cwd`, logging into `runDir` under
- * `logFileName`, under `signal` when one is given. */
+/** Runs `git argv...` on the repository at `cwd` (`-C`; the child itself
+ * starts beside the node binary, see `gitChildCwd`), logging into `runDir`
+ * under `logFileName`, under `signal` when one is given. */
 function gitArgv(
   args: string[],
   runDir: string,
@@ -1033,8 +1034,8 @@ function gitArgv(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<RunArgvResult> {
-  return runArgv("git", probeGitArgv(args), {
-    cwd,
+  return runArgv("git", gitDirArgs(cwd, probeGitArgv(args)), {
+    cwd: gitChildCwd(),
     logDir: runDir,
     logFileName,
     timeoutMs: 30_000,

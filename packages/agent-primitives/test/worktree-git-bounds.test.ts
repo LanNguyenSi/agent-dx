@@ -204,6 +204,11 @@ function hangingGit(hang: Hang, hangSeconds = HANG_SECONDS): Hanging {
     path.join(dir, "git"),
     [
       "#!/bin/sh",
+      // The package starts git as `git -C <repo> <options> <subcommand>`
+      // from outside the repository: the stand-in enters the repository and
+      // drops the pair, so the log and the patterns see the argv after it
+      // and the passed-on call gets it back.
+      `if [ "$1" = -C ]; then __repo="$2"; shift 2; cd "$__repo"; fi`,
       `echo "$*" >> '${callLog}'`,
       `case " $* " in`,
       `  *"${hang.match}"${tail})`,
@@ -226,6 +231,7 @@ function hangingGit(hang: Hang, hangSeconds = HANG_SECONDS): Hanging {
       `    fi`,
       `    ;;`,
       `esac`,
+      `if [ -n "$__repo" ]; then exec '${path.join(FIXED_BIN_DIR, "git")}' -C "$__repo" "$@"; fi`,
       `exec '${path.join(FIXED_BIN_DIR, "git")}' "$@"`,
       ``,
     ].join("\n"),
