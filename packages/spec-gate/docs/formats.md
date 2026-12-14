@@ -1016,7 +1016,8 @@ Findings, in the reader's own words.
   exactly `high` and `medium`, each a non-negative integer. It is optional
   like `round`, and together the two keys say how the loop ended; the lint
   warns when they are missing (`coldread-outcome-unknown`) or name open
-  findings (rules `coldread-outcome` and its `coldread-outcome-cap`, see
+  findings (rule `coldread-outcome`, codes `coldread-outcome-open` and
+  `coldread-outcome-cap`, see
   [lint.md](lint.md)).
 - The body is free text that no code reads, and it is not part of the digest.
   The read line at its start (`Read: full`, or `Read: delta, round <n>,

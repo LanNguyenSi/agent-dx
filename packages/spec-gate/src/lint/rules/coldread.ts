@@ -174,7 +174,7 @@ export function checkColdreadOutcome(ctx: RuleContext): RuleFinding[] {
         path: "frontmatter",
         id: OUTCOME_ACK_ID,
         code: "coldread-outcome-unknown",
-        message: `${file} does not record how the cold-read loop ended (${missing.join(" and ")} is missing from its frontmatter): the findings the cold read leaves open are unknown`,
+        message: `${file} does not record how the cold-read loop ended (${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} missing from its frontmatter): the findings the cold read leaves open are unknown`,
       },
     ];
   }

@@ -47,7 +47,7 @@ spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--fi
 | `triage.json` | no | the triage format; decides the profile |
 | `source/meta.json` | no (the full profile reports its absence through `ledger-complete`) | `base_commit` and `commands_ref` (each a full commit id, 40 or 64 lower-case hex digits, both required) and the source line list (`lines[]`, each `{ id, kind }`) |
 | `acks.yaml` | no | acknowledged warnings, see below |
-| `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open; a file that is there must parse in every profile and status) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent`, then free text that is never read |
+| `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open; a file that is there must parse in every profile and status) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent` and the optional `round` and `open`, then free text that is never read |
 | `evidence/` | no | the runner's evidence directory, one `TP-<n>.jsonl` per test-plan row, JSON Lines (see [formats.md](formats.md)); the layout itself is checked, see the evidence rules |
 | the file given to `--config` | no | repo-wide settings in `.spec-gate/config.yaml` format; it sits outside the spec directory and is only read for `--config`, which cannot be combined with git inputs |
 | `review/coldread.probe.md` | only in probe mode, in place of `review/coldread.md` (see "Probe mode") | the cold-read format, for the probe digest |

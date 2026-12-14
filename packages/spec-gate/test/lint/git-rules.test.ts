@@ -1958,7 +1958,7 @@ describe("coldread", () => {
     // Both keys must be there to judge the loop: a missing one says the
     // counts are unknown, whatever the other one holds.
     for (const [title, front, named] of [
-      ["neither key", "", "round and open is missing"],
+      ["neither key", "", "round and open are missing"],
       ["round without open", "round: 2\n", "open is missing"],
       [
         "open without round",
