@@ -510,7 +510,12 @@ const REMOVE_REFUSALS: RemoveRow[] = [
   },
   {
     name: "merge verdict: rev-parse of the worktree HEAD",
-    hang: { match: "gc.auto=0 rev-parse --verify --quiet HEAD^{commit}" },
+    // The first call that reads the graph for a verdict and names a commit:
+    // the removal asks for the commit it listed, not for `HEAD`.
+    hang: {
+      match:
+        "core.commitGraph=false -c maintenance.auto=false -c gc.auto=0 rev-parse --verify --quiet ",
+    },
     reason: "merge_state_unknown",
     message: TIMEOUT_TEXT,
     ahead: true,
@@ -547,13 +552,13 @@ const REMOVE_REFUSALS: RemoveRow[] = [
   },
   {
     name: "unpushed check: rev-list",
-    hang: { match: "gc.auto=0 rev-list HEAD --not" },
+    hang: { match: "gc.auto=0 rev-list " },
     reason: "unpushed_state_unknown",
     message: TIMEOUT_TEXT,
   },
   {
     name: "unpushed check: rev-list exits 0 while a descendant holds the pipes",
-    hang: { match: "gc.auto=0 rev-list HEAD --not", exitsZero: true },
+    hang: { match: "gc.auto=0 rev-list ", exitsZero: true },
     reason: "unpushed_state_unknown",
     message: TIMEOUT_TEXT,
   },
@@ -619,6 +624,7 @@ describe("worktree remove: a git call that does not finish ends in a refusal", (
     async () => {
       const f = makeFixture();
       const wt = addWorktree(f, "feat", true);
+      const sha = git2(wt, ["rev-parse", "HEAD"]).trim();
       // A stand-in that never hangs: it only records the calls.
       const spy = hangingGit({ match: "no-such-subcommand" });
       const r = await runCli(f.work, ["remove", wt, "--delete-branch"], {
@@ -636,11 +642,12 @@ describe("worktree remove: a git call that does not finish ends in a refusal", (
         "--no-replace-objects -c core.useReplaceRefs=false -c core.commitGraph=false";
       const withFlag = calls.filter((c) => c.startsWith(`${FLAG} `));
       // The unpushed walk, the ancestry and the sha a merged pull request
-      // must match: nothing else reads the graph for a verdict.
+      // must match: nothing else reads the graph for a verdict. All three
+      // name the commit the listing showed, not `HEAD`.
       expect(withFlag).toEqual([
-        `${FLAG} -c maintenance.auto=false -c gc.auto=0 merge-base --is-ancestor HEAD refs/remotes/origin/main`,
-        `${FLAG} -c maintenance.auto=false -c gc.auto=0 rev-parse --verify --quiet HEAD^{commit}`,
-        `${FLAG} -c maintenance.auto=false -c gc.auto=0 rev-list HEAD --not --exclude=origin/HEAD --remotes`,
+        `${FLAG} -c maintenance.auto=false -c gc.auto=0 merge-base --is-ancestor ${sha} refs/remotes/origin/main`,
+        `${FLAG} -c maintenance.auto=false -c gc.auto=0 rev-parse --verify --quiet ${sha}^{commit}`,
+        `${FLAG} -c maintenance.auto=false -c gc.auto=0 rev-list ${sha} --not --exclude=origin/HEAD --remotes`,
       ]);
       // Every other call keeps the argv it had, replace refs included.
       for (const call of calls) {

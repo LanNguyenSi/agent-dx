@@ -1324,12 +1324,16 @@ export function plausibleRefTarget(target: Buffer): boolean {
  * The comparison of the two listings (`privateStackRemoteRefs`) runs first
  * and refuses any difference, as a tripwire that fails closed.
  */
-function unpushedInCommonStack(cwd: string, commonDir: BytePath): GitRunResult {
+function unpushedInCommonStack(
+  cwd: string,
+  commonDir: BytePath,
+  rev: string,
+): GitRunResult {
   const leaked = privateStackRemoteRefs(cwd, commonDir);
   if (leaked !== undefined) return leaked;
   // Exact: `privateStackRemoteRefs` refuses a name that is not UTF-8.
   const commonText = commonDir.toString("utf8");
-  const head = git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], {
+  const head = git(cwd, ["rev-parse", "--verify", `${rev}^{commit}`], {
     ...REPORT_TIMEOUT,
     trustObjectsOnly: true,
   });
@@ -1456,8 +1460,15 @@ function unpushedInCommonStack(cwd: string, commonDir: BytePath): GitRunResult {
  * an `error` that says so, never as an empty listing; its `status` can be
  * git's own, 0 included (git had exited and only a process it started still
  * held the pipes), so a caller tells it by `error`, never by `status`.
+ *
+ * `rev` is the commit the walk starts from, `HEAD` by default. A caller that
+ * acts on a commit it named earlier passes that commit's sha, so that a
+ * `HEAD` which moved in between is not what is counted.
  */
-export function unpushedCommits(cwd: string): GitRunResult {
+export function unpushedCommits(
+  cwd: string,
+  rev: string = "HEAD",
+): GitRunResult {
   const commonDirResult = gitBytes(
     cwd,
     ["rev-parse", "--git-common-dir"],
@@ -1495,7 +1506,7 @@ export function unpushedCommits(cwd: string): GitRunResult {
       `${untrusted}; git reads the ref store as it finds it, so a link or another entry git does not write there can make a local branch and a remote-tracking ref one file, or keep a remote-tracking ref where removing the worktree deletes it, and the branch could look pushed`,
     );
   }
-  if (reftable) return unpushedInCommonStack(cwd, commonDir);
+  if (reftable) return unpushedInCommonStack(cwd, commonDir, rev);
   const refs = gitBytes(
     cwd,
     ["for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes"],
@@ -1519,7 +1530,7 @@ export function unpushedCommits(cwd: string): GitRunResult {
     // `--exclude` pattern; for `--remotes` it is relative to `refs/remotes/`.
     excludes.push(`--exclude=${text.replace(/^refs\/remotes\//, "")}`);
   }
-  return git(cwd, ["rev-list", "HEAD", "--not", ...excludes, "--remotes"], {
+  return git(cwd, ["rev-list", rev, "--not", ...excludes, "--remotes"], {
     ...REPORT_TIMEOUT_WALK,
     trustObjectsOnly: true,
   });
@@ -1756,7 +1767,9 @@ export function runGh(cwd: string, args: readonly string[]): GhRun | undefined {
  * that branch when it cannot be read off `baseRef` (a remote other than
  * `origin`, a full `refs/remotes/...` ref); by default `origin/` is stripped.
  * `baseLabel` is how the reasons name the base (default `baseRef`): the
- * measurement is always against `baseRef`.
+ * measurement is always against `baseRef`. `headLabel` is how the ancestry
+ * reason names `head` (default `head` itself): a caller that passes a sha to
+ * measure a commit it named earlier keeps the reason's `HEAD`.
  */
 export function mergeVerdict(
   cwd: string,
@@ -1765,9 +1778,18 @@ export function mergeVerdict(
   baseRef: string,
   baseBranchName?: string,
   baseLabel: string = baseRef,
+  headLabel: string = head,
 ): MergeVerdict {
   try {
-    return decideMerge(cwd, head, branch, baseRef, baseBranchName, baseLabel);
+    return decideMerge(
+      cwd,
+      head,
+      branch,
+      baseRef,
+      baseBranchName,
+      baseLabel,
+      headLabel,
+    );
   } catch (err) {
     // A git call that did not finish cannot say whether the branch is
     // merged: the verdict is unknown, which `remove --require-merged`
@@ -1784,6 +1806,7 @@ function decideMerge(
   baseRef: string,
   baseBranchName: string | undefined,
   baseLabel: string,
+  headLabel: string,
 ): MergeVerdict {
   // A grafted graph can make a branch look merged, and neither the
   // ancestry nor a pull request can be weighed against a graph that is not
@@ -1818,7 +1841,7 @@ function decideMerge(
     return {
       merged: "yes",
       via: "ancestry",
-      reason: `${head} is an ancestor of ${baseLabel}`,
+      reason: `${headLabel} is an ancestor of ${baseLabel}`,
     };
   }
   if (branch === undefined) {
