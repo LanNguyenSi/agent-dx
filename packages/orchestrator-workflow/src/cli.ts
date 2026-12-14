@@ -1793,6 +1793,21 @@ const validateReviewReportCommand = program
     process.exitCode = result.valid ? 0 : 1;
   });
 
+// Imported here, past the end of the cited line ranges of the okf docs, so the
+// import block above keeps its line numbers.
+import { escapeControlChars } from "./briefing.js";
+
+// Commander echoes the offending argument in its usage error. Mask control
+// characters in it so an argument cannot send a terminal escape or start a
+// line of its own; the trailing newline commander adds is kept.
+function writeMaskedUsageError(
+  message: string,
+  write: (text: string) => void,
+): void {
+  const body = message.endsWith("\n") ? message.slice(0, -1) : message;
+  write(`${escapeControlChars(body)}${body === message ? "" : "\n"}`);
+}
+
 // Commander's default for a parsing failure (a missing `<file>` argument,
 // an unknown option, excess arguments) is exit code 1, the same code this
 // command otherwise reserves for "structurally invalid" -- collapsing
@@ -1801,6 +1816,12 @@ const validateReviewReportCommand = program
 // other command's existing commander-parsing exit behavior is untouched:
 // commander already prints the error message itself before calling this
 // callback, so remapping the exit code is all that is needed here.
+// Commander hands every subcommand the output configuration object of its
+// parent, so this one call masks the usage errors of every command, the two
+// validate commands included.
+program.configureOutput({
+  outputError: writeMaskedUsageError,
+});
 validateReviewReportCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });

@@ -1150,6 +1150,13 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
     expect(result.stderr).toContain("missing required argument");
   });
 
+  it("masks control characters in the usage error for an unknown option", () => {
+    const result = run(["--no\u001b[31mpe"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("--no\\u001b[31mpe");
+    expect(result.stderr).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
+  });
+
   it("exits 2 for an unknown option, the same usage-error code as a missing argument", () => {
     const result = run([join(FIXTURES_DIR, "valid.yaml"), "--bogus"]);
     expect(result.status).toBe(2);

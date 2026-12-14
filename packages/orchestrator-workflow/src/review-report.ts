@@ -627,6 +627,73 @@ interface ExtractedYaml {
   warnings: string[];
 }
 
+/** A fenced block found by {@link scanFences}. */
+interface FencedBlock {
+  /** Offset of the opening fence. */
+  index: number;
+  /** The block from the opening fence to the end of the closing line. */
+  text: string;
+  /** The text after the opening backticks on the opening line. */
+  info: string;
+  /** The lines between the two fences. */
+  inner: string;
+}
+
+/**
+ * Finds the fenced blocks of a text in one pass over its lines. A fence
+ * opens on a line that starts, at column 0, with three or more backticks, and
+ * closes on the first later line that starts with at least as many backticks
+ * and has nothing but blanks after them. Indented backticks never open a
+ * fence, so a fence inside an indented block scalar is not a block of the
+ * text. A fence with no closing line is not a block. The time is linear in the
+ * text: a precomputed longest backtick run per suffix tells in constant time
+ * whether an opening fence can close at all.
+ */
+function scanFences(text: string): FencedBlock[] {
+  const lines: { start: number; body: string }[] = [];
+  let offset = 0;
+  for (const piece of text.split("\n")) {
+    lines.push({ start: offset, body: piece.replace(/\r$/, "") });
+    offset += piece.length + 1;
+  }
+  const runOf = (body: string): number => /^`*/.exec(body)?.[0].length ?? 0;
+  const closingRun = (body: string): number => {
+    const run = runOf(body);
+    return /^[ \t]*$/.test(body.slice(run)) ? run : 0;
+  };
+  // longestClose[i]: the longest closing-line run among lines i and later.
+  const longestClose: number[] = new Array(lines.length + 1).fill(0);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    longestClose[i] = Math.max(longestClose[i + 1], closingRun(lines[i].body));
+  }
+  const blocks: FencedBlock[] = [];
+  let i = 0;
+  while (i < lines.length - 1) {
+    const open = lines[i].body;
+    const width = runOf(open);
+    if (width < 3 || longestClose[i + 1] < width) {
+      i += 1;
+      continue;
+    }
+    let close = i + 1;
+    while (closingRun(lines[close].body) < width) close += 1;
+    const contentStart = lines[i + 1].start;
+    const closeStart = lines[close].start;
+    const closeEnd = closeStart + lines[close].body.length;
+    blocks.push({
+      index: lines[i].start,
+      text: text.slice(lines[i].start, closeEnd),
+      info: open.slice(width),
+      inner:
+        contentStart >= closeStart
+          ? ""
+          : text.slice(contentStart, closeStart).replace(/\r?\n$/, ""),
+    });
+    i = close + 1;
+  }
+  return blocks;
+}
+
 /**
  * A reviewer return is commonly wrapped in a single fenced code block.
  * Strips one leading/trailing fence when present, whatever language tag
@@ -709,16 +776,12 @@ export function extractYamlSource(raw: string): ExtractedYaml {
   // No BOM handling: the yaml parser accepts a leading U+FEFF and the
   // fenced path trims it away with the surrounding prose.
   const withoutBom = raw;
-  const fences = [
-    ...withoutBom.matchAll(
-      /(?<!`)(`{3,})(?!`)([^\r\n]*)\r?\n([\s\S]*?)\r?\n?^\1`*[ \t]*$/gm,
-    ),
-  ];
+  const fences = scanFences(withoutBom);
   if (fences.length > 0) {
     const fenceTag = (info: string): string =>
       info.trim().split(/\s+/, 1)[0] ?? "";
     const yamlTaggedIndex = fences.findIndex((match) =>
-      /^(?:yaml|yml)$/i.test(fenceTag(match[2])),
+      /^(?:yaml|yml)$/i.test(fenceTag(match.info)),
     );
     const chosenIndex = yamlTaggedIndex >= 0 ? yamlTaggedIndex : 0;
     const chosen = fences[chosenIndex];
@@ -727,24 +790,24 @@ export function extractYamlSource(raw: string): ExtractedYaml {
       const noun = skippedCount === 1 ? "block" : "blocks";
       const verb = skippedCount === 1 ? "was" : "were";
       warnings.push(
-        `${skippedCount} earlier fenced ${noun} without a yaml/yml tag ${verb} skipped in favor of the later \`${fenceTag(chosen[2])}\` fenced block; only that later block was validated`,
+        `${skippedCount} earlier fenced ${noun} without a yaml/yml tag ${verb} skipped in favor of the later \`${fenceTag(chosen.info)}\` fenced block; only that later block was validated`,
       );
     }
-    const start = chosen.index ?? 0;
+    const start = chosen.index;
     const before = withoutBom.slice(0, start);
     const beforeIsOnlySkippedFences =
       chosenIndex > 0 &&
       fences
         .slice(0, chosenIndex)
-        .reduce((text, skipped) => text.replace(skipped[0], ""), before)
+        .reduce((text, skipped) => text.replace(skipped.text, ""), before)
         .trim().length === 0;
     if (before.trim().length > 0 && !beforeIsOnlySkippedFences) {
       warnings.push(
         "prose found before the opening ```yaml fence; only the fenced block was validated",
       );
     }
-    const inner = chosen[3];
-    const after = withoutBom.slice(start + chosen[0].length);
+    const inner = chosen.inner;
+    const after = withoutBom.slice(start + chosen.text.length);
     if (after.trim().length > 0) {
       warnings.push(
         "prose found after the closing ```yaml fence; only the fenced block was validated",
