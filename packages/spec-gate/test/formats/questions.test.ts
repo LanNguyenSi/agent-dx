@@ -311,6 +311,19 @@ describe("questions.json", () => {
     }
   });
 
+  it("a history entry carrying a deeply nested history gives the one unknown-field error and no recursion", () => {
+    let nested: Record<string, unknown> = answer();
+    for (let i = 0; i < 2000; i++) nested = answer({ history: [nested] });
+    const doc = {
+      questions: [question()],
+      answers: [answer({ history: [nested] })],
+    };
+    expect(() => validateQuestions(doc)).not.toThrow();
+    expect(codes(doc)).toEqual([
+      "unknown-field @ answers.QN-1.history[0].history",
+    ]);
+  });
+
   it("still rejects an unknown key on an answer and a second answer of one question", () => {
     expect(
       codes({

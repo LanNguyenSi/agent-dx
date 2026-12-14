@@ -515,7 +515,7 @@ function parseAnswer(
     }
   }
   let history: AnswerRecord[] | undefined;
-  if (hasOwn(rec, "history")) {
+  if (entry === undefined && hasOwn(rec, "history")) {
     const raws = rec["history"];
     if (!Array.isArray(raws)) {
       sink.add(

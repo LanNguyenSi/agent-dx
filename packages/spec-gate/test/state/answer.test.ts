@@ -769,6 +769,16 @@ describe("answer: provisional answers", () => {
         "empty-until",
       ],
       [
+        "--until with a line break",
+        { answer: "a", provisional: true, until: "x\ny" },
+        "until-invalid",
+      ],
+      [
+        "--until with a control character",
+        { answer: "a", provisional: true, until: "x\u0007y" },
+        "until-invalid",
+      ],
+      [
         "--confirm with --answer",
         { confirm: true, answer: "a" },
         "confirm-conflict",

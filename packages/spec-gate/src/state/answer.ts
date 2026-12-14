@@ -41,6 +41,7 @@ import {
   type Question,
   type Questions,
 } from "../formats/index.js";
+import { findForbiddenCharacter } from "../formats/chars.js";
 import { ANSWER_CHANNELS } from "../formats/vocab.js";
 import { readSpecFile } from "../lint/files.js";
 import { QUESTIONS_FILE, SPEC_FILE } from "../lint/load.js";
@@ -93,6 +94,7 @@ export type AnswerRefusalCode =
   | "comment-url-channel"
   | "comment-url-https"
   | "empty-until"
+  | "until-invalid"
   | "until-without-provisional"
   | "confirm-conflict"
   | "not-provisional"
@@ -247,6 +249,12 @@ export function answerSpecDir(
     }
     if (request.until.trim() === "") {
       return refuse("empty-until", "--until must not be empty");
+    }
+    if (findForbiddenCharacter(request.until, { allowTab: false }) !== null) {
+      return refuse(
+        "until-invalid",
+        "--until must be one line without control or invisible characters",
+      );
     }
   }
   if (confirm) {

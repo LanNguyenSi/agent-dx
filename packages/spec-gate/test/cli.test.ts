@@ -319,6 +319,27 @@ describe("spec-gate questions, answer and status", () => {
       expect(run.code).toBe(0);
     });
 
+    it("exits 2 with the named error on a deeply nested history, not an unexpected error", async () => {
+      const ans = (history?: string) =>
+        `{"question":"QN-1","answer":"a","channel":"file","author":"x","time":"2000-01-31T12:00:00Z"${history ? `,"history":[${history}]` : ""}}`;
+      let nested = ans();
+      for (let i = 0; i < 2000; i++) nested = ans(nested);
+      const dir = specHome([qn("QN-1")], []);
+      fs.writeFileSync(
+        path.join(dir, "questions.json"),
+        `{"questions":[${JSON.stringify(qn("QN-1"))}],"answers":[${ans(nested)}]}`,
+      );
+      const run = await runCli(["questions", dir]);
+      expect(run.code).toBe(2);
+      expect(run.stderr + run.stdout).toContain(
+        "unknown-field at answers.QN-1.history[0].history",
+      );
+      expect(run.stderr + run.stdout).not.toContain("unexpected error");
+      const status = await runCli(["status", dir]);
+      expect(status.stderr).not.toContain("unexpected error");
+      expect(JSON.parse(status.stdout)).toMatchObject({ questions: null });
+    });
+
     it("exits 2 on a directory that is not one", async () => {
       const run = await runCli(["questions", path.join(scratch(), "nope")]);
       expect(run.code).toBe(2);

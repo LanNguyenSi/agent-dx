@@ -111,7 +111,9 @@ of a question:
   `--author` (both still required), optional `--comment-url` and the time of
   the confirming call, and appends the provisional answer to `history`.
   `--confirm` takes no `--answer`, `--accept-recommended`, `--option`,
-  `--provisional` or `--until` (`confirm-conflict`).
+  `--provisional` or `--until` (`confirm-conflict`). `--until` without
+  `--provisional` is refused first as `until-without-provisional`, also
+  together with `--confirm`.
 - A final answer is never replaced: `answer` on it is refused as
   `already-answered`, and `--confirm` on a final or an unanswered question is
   refused as `not-provisional`.
@@ -133,7 +135,8 @@ answered one, an `--option` that is not a label, `--accept-recommended`
 without a recommendation, both or neither of `--answer` and
 `--accept-recommended`, an empty answer or author, a `--comment-url` without
 `--channel comment` or not `https:`, an `--until` without `--provisional` or
-an empty one, `--confirm` together with an answer, option, `--provisional` or
+an empty one or one with a line break or a control character
+(`until-invalid`), `--confirm` together with an answer, option, `--provisional` or
 `--until`, `--confirm` on an answer that is not provisional, a missing, non-regular or invalid
 `questions.json`, a status that is not `draft`, a directory that is not
 `<root>/<name>`, or a `.spec-gate/config.yaml` in the working tree that cannot

@@ -74,6 +74,29 @@ describe("questions verb", () => {
     });
   });
 
+  it("counts a confirmed answer whose history holds a provisional entry as final, provisional 0", () => {
+    const dir = draftSpecDir({
+      "questions.json": questionsFile(
+        [question("QN-1")],
+        [
+          answerObj("QN-1", {
+            history: [answerObj("QN-1", { provisional: true, until: "x" })],
+          }),
+        ],
+      ),
+    });
+    const result = questionsSpecDir(dir);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.report.counts).toEqual({
+      total: 1,
+      answered: 1,
+      unanswered: 0,
+      blocking_unanswered: 0,
+      provisional: 0,
+    });
+  });
+
   it("reports no questions and no unanswered when the file holds none", () => {
     const result = questionsSpecDir(draftSpecDir());
     expect(result.ok).toBe(true);
