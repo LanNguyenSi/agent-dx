@@ -552,6 +552,50 @@ describe("links-resolve and symlinks", () => {
       expect(findings).toEqual([]);
     });
 
+    it("follows a symlink that stays inside the repository when the companion dir is spelled through an alias of it", () => {
+      const aliasHome = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-alias-")),
+      );
+      try {
+        fs.symlinkSync(tmp, path.join(aliasHome, "tmp"));
+        fs.mkdirSync(path.join(repo, "comp"));
+        fs.symlinkSync("../README.md", path.join(repo, "comp", "alias.md"));
+        const { findings } = runRule(
+          frontmatterRefsResolveRule,
+          compRef("alias.md"),
+          repo,
+          (ctx) => {
+            ctx.companions = new Map([
+              ["comp", path.join(aliasHome, "tmp", "repo", "comp")],
+            ]);
+          },
+        );
+        expect(findings).toEqual([]);
+      } finally {
+        fs.rmSync(aliasHome, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps the companion dir as the bound when it is an ancestor of the repository", () => {
+      // The symlink leaves the repository but stays inside the companion dir,
+      // which is the bound the user declared.
+      fs.symlinkSync(
+        path.join("..", "..", "..", "outside", "secret.md"),
+        path.join(bundle, "x.md"),
+      );
+      const { findings } = runRule(
+        frontmatterRefsResolveRule,
+        {
+          "doc.md": frontmatter("derived_from:\n  - comp:repo/docs/okf/x.md\n"),
+        },
+        repo,
+        (ctx) => {
+          ctx.companions = new Map([["comp", tmp]]);
+        },
+      );
+      expect(findings).toEqual([]);
+    });
+
     it("keeps the companion dir as the bound when no repo root is known", () => {
       fs.mkdirSync(path.join(repo, "comp"));
       fs.symlinkSync("../README.md", path.join(repo, "comp", "alias.md"));
@@ -683,6 +727,18 @@ describe("links-resolve and symlinks", () => {
           repo,
           undefined,
           aliasBundle,
+        );
+        expect(findings).toEqual([]);
+      });
+
+      it("follows a symlink that stays inside the repository when --repo-root is spelled as the alias", () => {
+        fs.symlinkSync("../../README.md", path.join(bundle, "readme.md"));
+        const { findings } = runRule(
+          frontmatterRefsResolveRule,
+          derivedFrom,
+          aliasRepo,
+          undefined,
+          bundle,
         );
         expect(findings).toEqual([]);
       });
