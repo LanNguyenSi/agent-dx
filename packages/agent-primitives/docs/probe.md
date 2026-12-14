@@ -2676,7 +2676,11 @@ What a run that stops early prints, by case:
   stands in for the envelope is decided from the raw argv, so a
   `--summary` token appearing after the failing argument still gets it,
   and any `--print` or `--report` token (in any form, even one whose
-  own value failed to parse) keeps the JSON envelope. The same line
+  own value failed to parse) keeps the JSON envelope. Only a token in
+  flag position counts: the argv is read left to right, the token after
+  a value-taking option is that option's value (`--base --summary` names
+  a ref called `--summary`; `--opt=v` carries its own value), and
+  everything after a bare `--` is an operand. The same line
   stands in for the JSON envelope of a `hygiene`, `drift` or `verify`
   usage error given `--summary` alone; `patch` has no `--summary` and
   always gets the envelope.
@@ -2692,7 +2696,13 @@ What a run that stops early prints, by case:
   later refusal too; the `note:` of a refused run names the refusal, not
   one of those. (A defaults-file refusal cannot be one of those later
   refusals: it is itself a refusal, and it returns before any manifest
-  link is read.) An unreadable plan file, a manifest-link refusal and a
+  link is read.) A refusal that has no message of its own to append
+  (`probe_in_progress`, a failed worktree sync, a baseline gate
+  refusal: `baseline_failed`, `aborted`, `baseline_evidence_not_matched`)
+  carries a short description of the refusal as its text, without adding
+  it to `warnings`: the note names the refusal (for a baseline gate, the
+  gate, not whichever of its warnings came first) and the envelope's
+  warnings are unchanged. An unreadable plan file, a manifest-link refusal and a
   single-probe `--file` outside the containment root each print their own
   refusal text as the note. A refused `--plan` whose never-run mutants
   are counted on the `totals:` line prints no `note:` line at all: the

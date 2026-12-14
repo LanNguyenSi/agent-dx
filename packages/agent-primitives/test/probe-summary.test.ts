@@ -3246,4 +3246,144 @@ describe("probe/probePlan refusal carry (table)", { timeout: 60000 }, () => {
       }
     });
   }
+
+  /** Refusals with no message of their own to append: the run carries a
+   * short description of the refusal (`refusal`) WITHOUT adding it to
+   * `warnings`, so the summary's note is that description and not the
+   * first warning the path happened to push. */
+  interface NoteOnlyCase {
+    name: string;
+    reason: string;
+    /** The exact refusal text carried. */
+    refusal: string;
+    /** One substring per warning the envelope keeps, in order (none of
+     * them the refusal): the count is the contract. */
+    warningParts: string[];
+    run: (repo: string, logs: string) => ReturnType<typeof probe>;
+  }
+  const baseOptions = (repo: string, logs: string) =>
+    ({
+      file: "fixture.js",
+      line: 1,
+      form: "replace",
+      replaceText: "x",
+      isolation: "inplace",
+      expect: "fail",
+      cwd: repo,
+      logDir: logs,
+    }) as const;
+  const noteOnlyCases: NoteOnlyCase[] = [
+    {
+      name: "baseline_failed with several warnings: the note names the gate, not the first warning",
+      reason: "baseline_failed",
+      refusal: "the baseline run did not pass",
+      warningParts: ["exited with 130", "--pass-regex (PASSED)"],
+      run: (repo, logs) =>
+        probe({
+          ...baseOptions(repo, logs),
+          testCommand: "echo nope; exit 130",
+          passRegex: /PASSED/,
+        }),
+    },
+    {
+      name: "baseline_evidence_not_matched on a failing baseline",
+      reason: "baseline_evidence_not_matched",
+      refusal: "the baseline output did not match --require-baseline-evidence",
+      warningParts: ["exited with 130", "--require-baseline-evidence"],
+      run: (repo, logs) =>
+        probe({
+          ...baseOptions(repo, logs),
+          testCommand: "echo nope; exit 130",
+          passRegex: /PASSED/,
+          requireBaselineEvidence: /RAN/,
+        }),
+    },
+    {
+      name: "baseline_evidence_not_matched on a passing baseline",
+      reason: "baseline_evidence_not_matched",
+      refusal: "the baseline output did not match --require-baseline-evidence",
+      warningParts: ["--require-baseline-evidence"],
+      run: (repo, logs) =>
+        probe({
+          ...baseOptions(repo, logs),
+          testCommand: "echo nope",
+          requireBaselineEvidence: /RAN/,
+        }),
+    },
+    {
+      name: "worktree_sync_failed: the isolated worktree could not be prepared",
+      reason: "worktree_sync_failed",
+      refusal:
+        "the isolated worktree could not be prepared (worktree_sync_failed)",
+      warningParts: ["git worktree add failed"],
+      run: (repo, logs) => {
+        // A tracked file whose blob is gone: the real tree still diffs
+        // clean (its stat data matches the index), but checking HEAD out
+        // into a fresh worktree cannot read it.
+        fs.writeFileSync(path.join(repo, "other.js"), "module.exports = 2;\n");
+        execFileSync("git", ["add", "other.js"], { cwd: repo });
+        execFileSync("git", ["commit", "-qm", "other"], { cwd: repo });
+        const blob = execFileSync("git", ["rev-parse", "HEAD:other.js"], {
+          cwd: repo,
+          encoding: "utf8",
+        }).trim();
+        fs.rmSync(
+          path.join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)),
+        );
+        return probe({
+          ...baseOptions(repo, logs),
+          isolation: "worktree",
+          testCommand: "true",
+        });
+      },
+    },
+    {
+      name: "probe_in_progress",
+      reason: "probe_in_progress",
+      refusal: "another probe is already running on this target",
+      warningParts: [],
+      run: async (repo, logs) => {
+        makeLockDir(0o700);
+        const first = probe({
+          ...baseOptions(repo, logs),
+          testCommand: "sleep 1",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        try {
+          return await probe({
+            ...baseOptions(repo, logs),
+            testCommand: "true",
+          });
+        } finally {
+          await first;
+        }
+      },
+    },
+  ];
+  for (const testCase of noteOnlyCases) {
+    it(`refusal without its own message: ${testCase.name}`, async () => {
+      const { repo, logs } = carryRepo();
+      const result = await testCase.run(repo, logs);
+      expect(result.status).toBe("inconclusive");
+      expect(result.reason).toBe(testCase.reason);
+      expect(result.refusal).toBe(testCase.refusal);
+      // The envelope's warnings keep their count and form: the carried
+      // description is not one of them.
+      expect(result.warnings).toHaveLength(testCase.warningParts.length);
+      testCase.warningParts.forEach((part, index) => {
+        expect(result.warnings[index]).toContain(part);
+      });
+      expect(result.warnings).not.toContain(testCase.refusal);
+      // The note of `--summary` is the carried description, whatever
+      // warning came first.
+      const text = renderProbeSummary({
+        status: result.status,
+        reason: result.reason,
+        refusal: result.refusal,
+        warnings: result.warnings,
+      });
+      const lines = text.trimEnd().split("\n");
+      expect(lines[lines.length - 1]).toBe(`note: ${testCase.refusal}`);
+    });
+  }
 });
