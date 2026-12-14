@@ -3,8 +3,10 @@
  * hand `path` and `config` inputs to the CLI. Beyond the workspace spelled as
  * given or through its real path, any third alias of the workspace (or of one
  * of its subdirectories) must map a path inside it, while a symlink that sits
- * inside the checkout stays unresolved (the CLI's to judge). Real symlinks
- * under a scratch directory are used. Control points are not involved here.
+ * inside the checkout stays unresolved (the CLI's to judge) and a dot-dot
+ * inside the spelling is folded against that spelling, never against the tree
+ * the symlinks lead to. Real symlinks under a scratch directory are used.
+ * Control points are not involved here.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -25,6 +27,7 @@ let realRepo: string;
 let alias: string;
 let subAlias: string;
 let outside: string;
+let outsideAlias: string;
 
 function fresh(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "slop-wsalias-"));
@@ -41,10 +44,21 @@ function makeTree(b: string): void {
   fs.writeFileSync(path.join(outside, "secret.md"), "outside secret\n");
   // A symlink that lives inside the checkout but points outside it.
   fs.symlinkSync(path.join(outside, "secret.md"), path.join(repo, "link"));
+  // A directory symlink inside the checkout that points at a directory
+  // outside it, plus the file a physical reading of `<dirlink>/..` lands on.
+  // The file has to exist so that resolving the path physically succeeds and
+  // reports a location, instead of failing and falling back to the spelling.
+  fs.mkdirSync(path.join(outside, "x"), { recursive: true });
+  fs.writeFileSync(path.join(outside, "a.md"), "# outside a\n");
+  fs.symlinkSync(path.join(outside, "x"), path.join(repo, "dirlink"));
   alias = `${b}-alias`;
   fs.symlinkSync(repo, alias);
   subAlias = `${b}-subalias`;
   fs.symlinkSync(path.join(repo, "sub"), subAlias);
+  // An alias whose target is outside the workspace: it must never count as a
+  // way in, so a path spelled through it is handed to the CLI as given.
+  outsideAlias = `${b}-outsidealias`;
+  fs.symlinkSync(outside, outsideAlias);
   realRepo = fs.realpathSync.native(repo);
 }
 
@@ -94,8 +108,30 @@ describe("workspaceRelative maps every alias of the workspace", () => {
     expect(workspaceRelative(path.join(alias, "link"), repo)).toBe("link");
   });
 
+  it("a dot-dot after an in-tree directory symlink folds against the spelling", () => {
+    // The path is spelled raw, with the dot-dot still inside it, so what the
+    // answer reports is how `workspaceRelative` settles that dot-dot. The two
+    // readings differ: folded against the spelling, `dirlink/..` cancels out
+    // and the answer is the workspace-relative spelling of the in-tree file,
+    // `a.md`; resolved against the tree, the path is taken into `dirlink`
+    // first, and the dot-dot comes back out under `outside`, where a file of
+    // the same name was planted so that reading succeeds and names a
+    // location. The answer `a.md` pins the lexical reading: the directory
+    // symlink is never opened to find where the dot-dot would lead.
+    expect(workspaceRelative(`${alias}/dirlink/../a.md`, repo)).toBe("a.md");
+  });
+
   it("a path outside every alias is passed as given", () => {
     const target = path.join(outside, "secret.md");
+    expect(workspaceRelative(target, repo)).toBe(target);
+  });
+
+  it("an alias that itself points outside the workspace is passed as given", () => {
+    // Unlike `alias` (a symlink into the checkout), `outsideAlias` leads out.
+    // Its real path is not inside the workspace, so no prefix of the path is
+    // the alias prefix and the workspace-relative map must not open through
+    // it; the path stays as spelled for the CLI to judge.
+    const target = path.join(outsideAlias, "secret.md");
     expect(workspaceRelative(target, repo)).toBe(target);
   });
 
