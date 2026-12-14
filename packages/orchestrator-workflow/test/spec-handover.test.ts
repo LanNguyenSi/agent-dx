@@ -169,7 +169,7 @@ describe("the reviewer's spec-check duty", () => {
 
   it("makes the spec check no gate and caps findings at medium for an advisory marker", () => {
     expect(reviewerMd).toContain(
-      "With an advisory `spec` marker (`advisory = <spec-dir>@<commit>`) the spec check is no gate, and spec-gate findings are capped at medium.",
+      'With an advisory `spec` marker (`advisory = <spec-dir>@<commit>`) the spec check is no gate ("spec check not run" does not apply): record the spec tool\'s findings, capped at medium.',
     );
   });
 
