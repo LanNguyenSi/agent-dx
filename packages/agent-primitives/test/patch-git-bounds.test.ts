@@ -450,8 +450,10 @@ describe.skipIf(process.platform === "win32")(
       ["HEAD", "HEAD"],
       ["origin/HEAD", "refs/remotes/origin/HEAD"],
     ] as const) {
-      it(`stops a symbolic-ref of ${label} that hangs at the bound, refuses with protected_branch_unresolved and leaves nothing running`, async () => {
-        const hung = fakeGit(
+      // The identity lookup answers (it fails fast), so the patch process
+      // reaches the branch guard and only its own symbolic-ref hangs.
+      const hungOnSymbolicRef = (): ReturnType<typeof fakeGit> =>
+        fakeGit(
           [
             'case "$1" in',
             "  rev-parse) exit 128 ;;",
@@ -463,6 +465,45 @@ describe.skipIf(process.platform === "win32")(
             HANGING,
           ].join("\n"),
         );
+
+      it(`a patch process killed while the symbolic-ref of ${label} hangs leaves no stand-in git behind`, async () => {
+        // The branch guard starts its git through the same watcher as the
+        // identity lookup, but only this case reaches it past the lookup:
+        // the bound (far above) never fires, and the kill of the patch
+        // process alone must end the stand-in, which sits in a group of
+        // its own.
+        const hung = hungOnSymbolicRef();
+        const dir = tmpDir();
+        fs.mkdirSync(path.join(dir, ".git"));
+        fs.writeFileSync(path.join(dir, "a.txt"), "a\n");
+        const live = startPatchChild(
+          { cwd: dir, edits: EDIT, gitTimeoutMs: 120_000 },
+          hung.env,
+        );
+        try {
+          const pids = await untilHung(hung.pids);
+          expect(alive(live.pid)).toBe(true);
+          try {
+            process.kill(live.pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+          await live.closed;
+          await expectGone(pids);
+        } finally {
+          killGroup(live.pid);
+          for (const pid of hung.pids()) {
+            try {
+              process.kill(pid, "SIGKILL");
+            } catch {
+              // Gone.
+            }
+          }
+        }
+      }, 60_000);
+
+      it(`stops a symbolic-ref of ${label} that hangs at the bound, refuses with protected_branch_unresolved and leaves nothing running`, async () => {
+        const hung = hungOnSymbolicRef();
         const dir = tmpDir();
         fs.mkdirSync(path.join(dir, ".git"));
         fs.writeFileSync(path.join(dir, "a.txt"), "a\n");

@@ -2102,6 +2102,10 @@ function writeValidPatch(patchPath: string, relPath: string): void {
   );
 }
 
+/** The dry-run git children work in a scratch directory under the log
+ * directory, named with `-C` in front of every other argument. */
+const SCRATCH_DIR_ARGS = ["-C", expect.stringContaining("mutant-dry-run-")];
+
 describe("git apply invocations", () => {
   it("puts `--` before the patch path in every git apply argv, so a patch file whose name begins with a dash is a path and not an option", async () => {
     const { root, relPath, absFile, content } = initRepoWithFile();
@@ -2118,7 +2122,14 @@ describe("git apply invocations", () => {
     expect(runner.mock.calls.map((c) => [c[0], c[1]])).toEqual([
       [
         "git",
-        [...PROBE_GIT_CONFIG_ARGS, "apply", "--numstat", "--", patchPath],
+        [
+          ...SCRATCH_DIR_ARGS,
+          ...PROBE_GIT_CONFIG_ARGS,
+          "apply",
+          "--numstat",
+          "--",
+          patchPath,
+        ],
       ],
       // The apply that actually writes the scratch file pins
       // `core.autocrlf=false` and `apply.whitespace=nowarn` (see the
@@ -2128,6 +2139,7 @@ describe("git apply invocations", () => {
       [
         "git",
         [
+          ...SCRATCH_DIR_ARGS,
           ...PROBE_GIT_CONFIG_ARGS,
           "-c",
           "core.autocrlf=false",
