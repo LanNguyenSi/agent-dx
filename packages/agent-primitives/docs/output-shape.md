@@ -132,9 +132,13 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   write by path (Node has no `openat`), which only someone who can
   already write the parent of the log directory could use. Under umask `002` (Debian and Ubuntu
   user-private groups) an earlier release left the legacy
-  `<tmpdir>/agent-primitives` at `0775`, which that release then refused; remove it
-  with `rm -rf "$(node -p 'require("os").tmpdir()')/agent-primitives"`
-  (with `sudo` when another user owns it) or pass `-l`. The per-user
+  `<tmpdir>/agent-primitives` at `0775`, which that release then refused. That
+  directory may still hold an earlier release's `locks`, in-flight markers and
+  `-i inplace` backups, which `doctor` does not check there: when you own it and
+  no earlier-release probe is running or waiting for recovery, remove it with
+  `rm -rf "$(node -p 'require("os").tmpdir()')/agent-primitives"`; when another
+  user owns it, leave it to them (it may hold their pending recovery) and pass
+  `-l` if you still need it. The per-user
   `agent-primitives-<uid>` is always created `0700`; do not remove it as
   a whole, because it also holds `locks` (probe locks and in-flight
   markers) and run directories that may hold the backup of an `-i

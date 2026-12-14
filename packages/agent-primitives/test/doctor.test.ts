@@ -2308,6 +2308,23 @@ describe("doctor: log-dir check", () => {
     expect(check.detail).toContain("a lower bound");
   });
 
+  it("shares one walk budget between the parent and the run directories", async () => {
+    // Each part alone stays under the limit; only their sum crosses it, so a
+    // walk that restarted its count for the run directories would report no
+    // lower bound.
+    const tmp = makeTmpDir();
+    const parent = parentIn(tmp);
+    const run = path.join(parent, "run-a");
+    fs.mkdirSync(run, { recursive: true });
+    for (let i = 0; i < 10001; i += 1) {
+      fs.writeFileSync(path.join(parent, `f${String(i)}`), "");
+      fs.writeFileSync(path.join(run, `f${String(i)}`), "");
+    }
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
+    expect(check.detail).toContain("a lower bound");
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "counts a run directory it cannot read as unreadable instead of failing",
     async () => {
