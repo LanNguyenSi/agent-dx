@@ -2654,7 +2654,7 @@ describe("runDoctor: run-pointer warnings", () => {
   });
 
   it("a target registered through a symbolic link is not scanned twice", () => {
-    const { repo } = makeGitRepoWithWorktree();
+    const { repo, worktree } = makeGitRepoWithWorktree();
     const link = `${repo}-alias`;
     symlinkSync(repo, link);
     repos.push(link);
@@ -2667,9 +2667,11 @@ describe("runDoctor: run-pointer warnings", () => {
       "utf8",
     );
     writePointer(repo, "relative\n");
+    const worktreeFile = writePointer(worktree, "relative\n");
     const warnings = runDoctor(home, {}).targets[0].pointerWarnings ?? [];
-    expect(warnings).toHaveLength(1);
+    expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain("does not hold an absolute path");
+    expect(warnings[1]).toBe(`${worktreeFile} does not hold an absolute path`);
   });
 
   it("human output escapes control characters in a warning", () => {
