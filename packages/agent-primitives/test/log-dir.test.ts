@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { logParentIn } from "./helpers/log-parent.js";
 import { buildSpawnEnv, CLI_PATH } from "./helpers/spawn-cli.js";
 
 const roots: string[] = [];
@@ -95,9 +96,9 @@ describe("relative -l / AGENT_PRIMITIVES_LOG_DIR resolve against the invocation 
 
 describe("an empty -l / AGENT_PRIMITIVES_LOG_DIR means unset", () => {
   /** The default log root the child computes for `TMPDIR=tmp`:
-   * `<tmpdir>/agent-primitives/<run-id>`. */
+   * `<tmpdir>/agent-primitives-<uid>/<run-id>`. */
   function defaultRoot(tmp: string): string {
-    return path.join(tmp, "agent-primitives");
+    return logParentIn(tmp);
   }
 
   it("-l '' from an invocation dir: logs land under the tmpdir default and the invocation dir holds nothing", () => {

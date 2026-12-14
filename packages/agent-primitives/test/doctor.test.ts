@@ -2165,3 +2165,137 @@ describe("doctor: stale-worktree check and the scratch owner record", () => {
     await exited;
   });
 });
+
+describe("doctor: log-dir check", () => {
+  const UID = 4242;
+
+  /** `<tmp>/agent-primitives-<UID>` spelled out, so the test pins the
+   * documented location and not the helper that derives it. */
+  function parentIn(tmp: string, uid: number = UID): string {
+    return path.join(tmp, `agent-primitives-${String(uid)}`);
+  }
+
+  async function logDirCheck(
+    tmp: string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    const result = await doctor({
+      required: [],
+      optional: [],
+      cwd: makeTmpDir(),
+      lockDir: makeTmpDir(),
+      tmpdir: () => tmp,
+      uid: () => UID,
+    });
+    const check = result.checks.find((c) => c.name === "log-dir");
+    expect(check).toBeDefined();
+    return check as { ok: boolean; detail?: string };
+  }
+
+  it("reports a missing parent as ok and creates nothing", async () => {
+    const tmp = makeTmpDir();
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
+    expect(check.detail).toContain(`no log directory at ${parentIn(tmp)}`);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it("counts the run directories and their total size, leaves `locks` out, and names only this uid's parent", async () => {
+    const tmp = makeTmpDir();
+    const parent = parentIn(tmp);
+    fs.mkdirSync(path.join(parent, "run-a"), { recursive: true });
+    fs.mkdirSync(path.join(parent, "run-b", "verify"), { recursive: true });
+    fs.mkdirSync(path.join(parent, "locks"));
+    fs.writeFileSync(path.join(parent, "run-a", "x.log"), "a".repeat(100));
+    fs.writeFileSync(
+      path.join(parent, "run-b", "verify", "y.log"),
+      "b".repeat(50),
+    );
+    fs.writeFileSync(path.join(parent, "locks", "big.lock"), "l".repeat(9000));
+    // Another uid's level in the same temp directory is not this user's.
+    fs.mkdirSync(path.join(parentIn(tmp, 7), "run-c"), { recursive: true });
+    fs.writeFileSync(path.join(parentIn(tmp, 7), "run-c", "z.log"), "z");
+
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
+    expect(check.detail).toContain(`${parent} holds 2 run directories, 150 B`);
+    expect(check.detail).toContain("nothing is removed automatically");
+    expect(check.detail).not.toContain("earlier release");
+  });
+
+  it("does not follow a symbolic link inside a run directory", async () => {
+    const tmp = makeTmpDir();
+    const parent = parentIn(tmp);
+    fs.mkdirSync(path.join(parent, "run-a"), { recursive: true });
+    const outside = makeTmpDir();
+    fs.writeFileSync(path.join(outside, "huge.bin"), "h".repeat(5000));
+    const link = path.join(parent, "run-a", "link");
+    fs.symlinkSync(outside, link, "dir");
+
+    const check = await logDirCheck(tmp);
+    expect(check.detail).toContain(
+      `holds 1 run directory, ${String(fs.lstatSync(link).size)} B in total`,
+    );
+  });
+
+  it("does not follow a parent that is a symbolic link", async () => {
+    const tmp = makeTmpDir();
+    const outside = makeTmpDir();
+    fs.mkdirSync(path.join(outside, "run-a"));
+    fs.symlinkSync(outside, parentIn(tmp), "dir");
+
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
+    expect(check.detail).toContain(`${parentIn(tmp)} is not a directory`);
+    expect(check.detail).not.toContain("holds");
+  });
+
+  it("names the shared directory an earlier release used, with and without a current parent", async () => {
+    const tmp = makeTmpDir();
+    const legacy = path.join(tmp, "agent-primitives");
+    fs.mkdirSync(path.join(legacy, "run-old"), { recursive: true });
+
+    const without = await logDirCheck(tmp);
+    expect(without.ok).toBe(true);
+    expect(without.detail).toContain(`no log directory at ${parentIn(tmp)}`);
+    expect(without.detail).toContain(`${legacy} from an earlier release`);
+
+    fs.mkdirSync(path.join(parentIn(tmp), "run-a"), { recursive: true });
+    const withParent = await logDirCheck(tmp);
+    expect(withParent.detail).toContain("holds 1 run directory");
+    expect(withParent.detail).toContain(`${legacy} from an earlier release`);
+    // The old directory is only named, never measured or touched.
+    expect(fs.existsSync(path.join(legacy, "run-old"))).toBe(true);
+  });
+
+  it("stops after a bounded walk and says the size is a lower bound", async () => {
+    const tmp = makeTmpDir();
+    const run = path.join(parentIn(tmp), "run-a");
+    fs.mkdirSync(run, { recursive: true });
+    for (let i = 0; i < 20001; i += 1) {
+      fs.writeFileSync(path.join(run, `f${String(i)}`), "");
+    }
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
+    expect(check.detail).toContain("holds 1 run directory");
+    expect(check.detail).toContain("a lower bound");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "counts a run directory it cannot read as unreadable instead of failing",
+    async () => {
+      const tmp = makeTmpDir();
+      const run = path.join(parentIn(tmp), "run-a");
+      fs.mkdirSync(path.join(run, "sealed"), { recursive: true });
+      fs.writeFileSync(path.join(run, "ok.log"), "o".repeat(10));
+      fs.chmodSync(path.join(run, "sealed"), 0o000);
+      try {
+        const check = await logDirCheck(tmp);
+        expect(check.ok).toBe(true);
+        expect(check.detail).toContain("holds 1 run directory");
+        expect(check.detail).toContain("1 entry could not be read");
+      } finally {
+        fs.chmodSync(path.join(run, "sealed"), 0o700);
+      }
+    },
+  );
+});

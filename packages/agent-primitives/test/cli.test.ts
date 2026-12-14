@@ -1813,7 +1813,7 @@ describe("cli verify", () => {
 
   it("checks[].logPath all nest under one verify/<id>/ parent whose <id> is the same run id embedded in the default log dir", async () => {
     const cwd = makeTmpDir();
-    // No -l: the default log dir is <tmpdir>/agent-primitives/<runId>, and
+    // No -l: the default log dir is <tmpdir>/agent-primitives-<uid>/<runId>, and
     // verify() nests its own logs under <logDir>/verify/<runId> using
     // that same run id, so the id appears twice in each check's logPath.
     const run = await spawnCli([

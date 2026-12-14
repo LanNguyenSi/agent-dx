@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -120,7 +119,11 @@ import {
   type RemoveWorktreeResult,
   type SweepWorktreesResult,
 } from "./worktree/index.js";
-import { ensurePrivateDir, PRIVATE_FILE_MODE } from "./private-dir.js";
+import {
+  defaultLogParent,
+  ensurePrivateDir,
+  PRIVATE_FILE_MODE,
+} from "./private-dir.js";
 
 function readVersion(): string {
   try {
@@ -666,7 +669,7 @@ function bestEffortGlobal(opts: GlobalOptions): ResolvedGlobal {
   const logDir =
     requestedLogDir !== undefined
       ? path.resolve(requestedLogDir)
-      : path.join(os.tmpdir(), "agent-primitives", currentRunId());
+      : path.join(defaultLogParent(), currentRunId());
   return { format: opts.format, cwd, maxChars, logDir };
 }
 
@@ -1118,7 +1121,7 @@ program
   )
   .option(
     "-l, --log-dir <dir>",
-    "directory for logs and full (untruncated) results (defaults to $AGENT_PRIMITIVES_LOG_DIR or <tmpdir>/agent-primitives/<run-id>/); a relative value resolves against the invocation directory, not --cwd; an empty value means unset and falls back to the default",
+    "directory for logs and full (untruncated) results (defaults to $AGENT_PRIMITIVES_LOG_DIR or <tmpdir>/agent-primitives-<uid>/<run-id>/); a relative value resolves against the invocation directory, not --cwd; an empty value means unset and falls back to the default",
   )
   .option(
     "--json",

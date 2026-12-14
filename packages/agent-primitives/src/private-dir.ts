@@ -18,6 +18,9 @@ export const PRIVATE_FILE_MODE = 0o600;
 export interface PrivateDirDeps {
   stat?: (path: string) => fs.Stats;
   tmpdir?: () => string;
+  /** The uid that names the per-user level of the default location; the
+   * ownership checks always compare against the real `process.getuid`. */
+  uid?: () => number;
   mkdir?: (path: string, mode: number) => void;
 }
 
@@ -179,19 +182,40 @@ export function createLevelsChecked(
   return undefined;
 }
 
-/** `<os tmpdir>/agent-primitives`: the shared parent of every default log
- * directory (`<parent>/<run id>`). */
+/** The base name of the per-user level under the temp directory. */
+const LOG_PARENT_NAME = "agent-primitives";
+
+/** The current uid, or `0` on a platform without `process.getuid` (only
+ * Windows; this package's tests and target platforms are POSIX). */
+export function currentUid(): number {
+  return typeof process.getuid === "function" ? process.getuid() : 0;
+}
+
+/** `<os tmpdir>/agent-primitives-<uid>`: the per-user parent of every
+ * default log directory (`<parent>/<run id>`) and of the default lock
+ * directory (`<parent>/locks`). The uid keeps one user's level from
+ * locking every other user out of a shared temp directory. */
 export function defaultLogParent(deps: PrivateDirDeps = {}): string {
-  return path.join((deps.tmpdir ?? os.tmpdir)(), "agent-primitives");
+  return path.join(
+    (deps.tmpdir ?? os.tmpdir)(),
+    `${LOG_PARENT_NAME}-${String((deps.uid ?? currentUid)())}`,
+  );
+}
+
+/** `<os tmpdir>/agent-primitives`: where earlier releases kept every
+ * user's logs in one shared level. Nothing is written there any more;
+ * `doctor` names it when it is still present. */
+export function legacyLogParent(deps: PrivateDirDeps = {}): string {
+  return path.join((deps.tmpdir ?? os.tmpdir)(), LOG_PARENT_NAME);
 }
 
 /**
  * Creates `dir` and every missing level above it with mode `0700`, and
  * returns `dir`.
  *
- * On the default location (`dir` is `<tmpdir>/agent-primitives` or below
- * it) the parent sits under a tmpdir that other users can write to, so
- * every level from `<tmpdir>/agent-primitives` down to `dir`, existing or
+ * On the default location (`dir` is `<tmpdir>/agent-primitives-<uid>` or
+ * below it) the parent sits under a tmpdir that other users can write to,
+ * so every level from `<tmpdir>/agent-primitives-<uid>` down to `dir`, existing or
  * freshly created, must be a directory owned by the current uid without
  * group or other write; anything else throws a `PrivateDirError` that
  * names `-l`. An existing directory is never chmod-ed.

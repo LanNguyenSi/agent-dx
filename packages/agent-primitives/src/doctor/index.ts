@@ -22,6 +22,7 @@ import {
   scratchOwnerPath,
 } from "../probe/isolation.js";
 import { DELETED_FILE_HASH } from "../probe/mutant.js";
+import { defaultLogParent, legacyLogParent } from "../private-dir.js";
 
 export interface ToolCheck {
   name: string;
@@ -75,6 +76,11 @@ export interface DoctorOptions {
   /** Test seam: overrides the probe lock/marker directory (defaults to
    * `lock.ts`'s own `$AGENT_PRIMITIVES_LOCK_DIR` / tmpdir resolution). */
   lockDir?: string;
+  /** Test seams: the temp directory and the uid that name the per-user
+   * log parent the `log-dir` check looks at (default: `os.tmpdir()` and
+   * the process's own uid, the same derivation the log writers use). */
+  tmpdir?: () => string;
+  uid?: () => number;
   /** Probe target file(s) to check for an existing CPython bytecode
    * cache (relative to `cwd` or absolute), the same `--file`/`-p`
    * targets an operator would hand `probe`. Only `.py` paths among
@@ -851,6 +857,8 @@ export async function doctor(
     });
   }
 
+  checks.push(logDirCheck(options));
+
   const hints: string[] = [];
   for (const tool of missingRequired) {
     const hint = GENERIC_HINTS[tool.name];
@@ -873,6 +881,146 @@ export async function doctor(
     checks,
     hints,
     warnings,
+  };
+}
+
+/** The most directory entries the `log-dir` check looks at before it
+ * stops and says its figures are a lower bound. */
+const LOG_DIR_WALK_LIMIT = 20000;
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${String(n)} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = n;
+  let unit = "B";
+  for (const u of units) {
+    if (value < 1024) break;
+    value /= 1024;
+    unit = u;
+  }
+  return `${value.toFixed(1)} ${unit}`;
+}
+
+interface LogDirUsage {
+  runs: number;
+  bytes: number;
+  truncated: boolean;
+  unreadable: number;
+}
+
+/** Counts the run directories directly under `parent` (`locks`, the
+ * probe lock directory, is not one) and sums the size of everything below
+ * them. Looks at each entry with `lstat`, so a symbolic link counts as
+ * itself and is never followed; a level it cannot read is counted as
+ * unreadable instead of failing. Creates nothing. */
+function measureLogParent(parent: string): LogDirUsage | undefined {
+  let top: fs.Dirent[];
+  try {
+    top = fs.readdirSync(parent, { withFileTypes: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    return { runs: 0, bytes: 0, truncated: false, unreadable: 1 };
+  }
+  const usage: LogDirUsage = {
+    runs: 0,
+    bytes: 0,
+    truncated: false,
+    unreadable: 0,
+  };
+  let seen = 0;
+  const pending: string[] = [];
+  for (const entry of top) {
+    if (entry.name === "locks") continue;
+    const full = path.join(parent, entry.name);
+    if (entry.isDirectory()) {
+      usage.runs += 1;
+      pending.push(full);
+    } else {
+      try {
+        usage.bytes += fs.lstatSync(full).size;
+      } catch {
+        usage.unreadable += 1;
+      }
+    }
+  }
+  while (pending.length > 0) {
+    const dir = pending.pop() as string;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      usage.unreadable += 1;
+      continue;
+    }
+    for (const entry of entries) {
+      if (seen >= LOG_DIR_WALK_LIMIT) {
+        usage.truncated = true;
+        return usage;
+      }
+      seen += 1;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(full);
+        continue;
+      }
+      try {
+        usage.bytes += fs.lstatSync(full).size;
+      } catch {
+        usage.unreadable += 1;
+      }
+    }
+  }
+  return usage;
+}
+
+function logDirCheck(options: DoctorOptions): DoctorCheckItem {
+  const parent = defaultLogParent(options);
+  const legacy = legacyLogParent(options);
+  const legacyNote = fs.existsSync(legacy)
+    ? `; ${legacy} from an earlier release still exists and is no longer written to, remove it yourself once its logs are not needed`
+    : "";
+  let parentStat: fs.Stats | undefined;
+  try {
+    parentStat = fs.lstatSync(parent);
+  } catch {
+    parentStat = undefined;
+  }
+  if (parentStat !== undefined && !parentStat.isDirectory()) {
+    return {
+      name: "log-dir",
+      ok: true,
+      detail: `${parent} is not a directory (a symbolic link is not followed), so the log writers will refuse it; remove it or pass -l <dir>${legacyNote}`,
+    };
+  }
+  const usage = parentStat === undefined ? undefined : measureLogParent(parent);
+  if (usage === undefined) {
+    return {
+      name: "log-dir",
+      ok: true,
+      detail: `no log directory at ${parent} yet; the first command that writes logs creates it${legacyNote}`,
+    };
+  }
+  const notes: string[] = [];
+  if (usage.truncated) {
+    notes.push(
+      `the walk stopped after ${String(LOG_DIR_WALK_LIMIT)} entries, so the size is a lower bound`,
+    );
+  }
+  if (usage.unreadable > 0) {
+    notes.push(
+      `${String(usage.unreadable)} entr${usage.unreadable === 1 ? "y" : "ies"} could not be read and ${usage.unreadable === 1 ? "is" : "are"} not counted`,
+    );
+  }
+  const noteText = notes.length > 0 ? ` (${notes.join("; ")})` : "";
+  return {
+    name: "log-dir",
+    ok: true,
+    detail:
+      `${parent} holds ${String(usage.runs)} run director${usage.runs === 1 ? "y" : "ies"}, ` +
+      `${formatBytes(usage.bytes)} in total${noteText}; ` +
+      `nothing is removed automatically, delete the run directories you no longer need` +
+      legacyNote,
   };
 }
 

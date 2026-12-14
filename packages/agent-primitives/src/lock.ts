@@ -1,26 +1,20 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import {
   createLevelsChecked,
+  defaultLogParent,
   firstUntrustedLevel,
   isUnder,
   planLevels,
   PRIVATE_FILE_MODE,
 } from "./private-dir.js";
 
-/** The current uid, or `0` on a platform without `process.getuid` (only
- * Windows; this package's tests and target platforms are POSIX). */
-function currentUid(): number {
-  return typeof process.getuid === "function" ? process.getuid() : 0;
-}
-
 /** `<tmpdir>/agent-primitives-<uid>`: the per-user level of the default
  * lock location, the one level that sits directly under the shared temp
- * directory. */
+ * directory (the same level the default log directories live under). */
 function defaultLockParent(): string {
-  return path.join(os.tmpdir(), `agent-primitives-${currentUid()}`);
+  return defaultLogParent();
 }
 
 function defaultLockDir(): string {

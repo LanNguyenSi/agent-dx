@@ -838,7 +838,7 @@ before it mutates the file) is private to the invoking user: directories
 the tool creates are `0700`, files are `0600`, so a backup of a
 secrets file is not readable by other users. An existing file that is
 appended to keeps its mode. The default `--log-dir` is refused, with an
-error naming `-l`, when `<tmpdir>/agent-primitives` or the run directory
+error naming `-l`, when `<tmpdir>/agent-primitives-<uid>` or the run directory
 exists and is a symbolic link, is owned by another user or is group- or
 world-writable; a directory given with `-l` that already exists is used
 as it is, never `chmod`-ed. The levels the tool creates are made one at a
