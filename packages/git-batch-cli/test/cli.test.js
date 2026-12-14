@@ -646,20 +646,88 @@ test("printResults includes skip reasons for sync output", () => {
   ]);
 });
 
-function slowFetchRunner(delays, tracker) {
+// Every fetch is held for a moment so a pool of them really runs at once.
+// Nothing that reads this hold depends on which fetch ends first.
+function slowFetchRunner(tracker) {
   const { runGitAsyncForTest } = tracker;
   return async (repoPath, args, extra) => {
     const isFetch = args[0] === "fetch";
     if (isFetch) {
       tracker.inFlight += 1;
       tracker.maxInFlight = Math.max(tracker.maxInFlight, tracker.inFlight);
-      await sleep(delays[path.basename(repoPath)] || 20);
+      await sleep(20);
       tracker.inFlight -= 1;
       tracker.finished.push(path.basename(repoPath));
     }
     tracker.commands.push(`${path.basename(repoPath)}: ${args.join(" ")}`);
     return runGitAsyncForTest(repoPath, args, extra);
   };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+// A fetch that ends when the test says so, so the order in which repositories
+// finish is the test's choice and never a race against the machine's load.
+// `gates` is filled for every repository before the run starts, so a fetch
+// pool smaller than the repository count cannot wait on a gate nobody opens:
+// a fetch that starts late simply passes a gate that is already open.
+// `ended[name]` settles once that repository's fetch has really run, so the
+// test can let the next one go only afterwards.
+function gatedFetchRunner(tracker, gates, ended) {
+  const { runGitAsyncForTest } = tracker;
+  return async (repoPath, args, extra) => {
+    const name = path.basename(repoPath);
+    if (args[0] === "fetch") {
+      tracker.inFlight += 1;
+      tracker.maxInFlight = Math.max(tracker.maxInFlight, tracker.inFlight);
+      await gates[name].promise;
+      const fetched = await runGitAsyncForTest(repoPath, args, extra);
+      tracker.inFlight -= 1;
+      tracker.finished.push(name);
+      ended[name].resolve();
+      tracker.commands.push(`${name}: ${args.join(" ")}`);
+      return fetched;
+    }
+    tracker.commands.push(`${name}: ${args.join(" ")}`);
+    return runGitAsyncForTest(repoPath, args, extra);
+  };
+}
+
+function fetchGatesFor(names) {
+  const gates = {};
+  const ended = {};
+  for (const name of names) {
+    gates[name] = deferred();
+    ended[name] = deferred();
+  }
+  return { gates, ended };
+}
+
+// Lets one fetch go after the other, each only when the previous one has
+// ended, so the recorded finish order is exactly the order of the list. A run
+// that ends before a gate is reached ends the wait too: the caller's await of
+// the run reports how it ended.
+async function releaseGates(run, gates, ended, order) {
+  const settled = Promise.resolve(run).then(
+    () => "ended",
+    () => "ended"
+  );
+  for (const name of order) {
+    gates[name].resolve();
+    const first = await Promise.race([
+      ended[name].promise.then(() => "fetched"),
+      settled
+    ]);
+    if (first === "ended") {
+      return;
+    }
+  }
 }
 
 function makeTracker() {
@@ -701,7 +769,7 @@ test("runSync overlaps fetches up to the concurrency cap", async () => {
   const results = await runSync(repos, {
     protectedBranches: ["main", "master"],
     fetchConcurrency: 3,
-    gitRunner: slowFetchRunner({}, tracker)
+    gitRunner: slowFetchRunner(tracker)
   });
   assert.equal(tracker.maxInFlight, 3);
   assert.ok(results.every((entry) => entry.outcome === "ok"));
@@ -711,7 +779,7 @@ test("runFetch overlaps fetches with the default concurrency", async () => {
   const { repos } = setupFiveRepos("git-batch-fetch-overlap-");
   const tracker = makeTracker();
   const results = await runFetch(repos, {
-    gitRunner: slowFetchRunner({}, tracker)
+    gitRunner: slowFetchRunner(tracker)
   });
   assert.equal(tracker.maxInFlight, 5);
   assert.ok(results.every((entry) => entry.outcome === "ok"));
@@ -720,20 +788,34 @@ test("runFetch overlaps fetches with the default concurrency", async () => {
 
 test("runFetch and runSync keep sorted repo order when later repos finish first", async () => {
   const { repos } = setupFiveRepos("git-batch-order-");
-  const delays = { "repo-a": 150, "repo-b": 100, "repo-c": 50 };
+  const names = ["repo-a", "repo-b", "repo-c", "repo-d", "repo-e"];
+  // the order the fetches are let end in: repo-c first, repo-a last. Each fetch
+  // is held at its gate from the start of the run, so this holds back the
+  // pool's own concurrency; it is not a fetch that finished early on its own.
+  const finishOrder = ["repo-c", "repo-b", "repo-a", "repo-d", "repo-e"];
+  const sorted = repos.map((repo) => repo.name);
+  assert.deepEqual(sorted, names);
 
   const fetchTracker = makeTracker();
-  const fetched = await runFetch(repos, { gitRunner: slowFetchRunner(delays, fetchTracker) });
-  assert.notEqual(fetchTracker.finished[0], "repo-a");
-  assert.deepEqual(fetched.map((entry) => entry.repo), repos.map((repo) => repo.name));
+  const fetchGates = fetchGatesFor(names);
+  const fetchRun = runFetch(repos, {
+    gitRunner: gatedFetchRunner(fetchTracker, fetchGates.gates, fetchGates.ended)
+  });
+  await releaseGates(fetchRun, fetchGates.gates, fetchGates.ended, finishOrder);
+  const fetched = await fetchRun;
+  assert.deepEqual(fetchTracker.finished, finishOrder);
+  assert.deepEqual(fetched.map((entry) => entry.repo), sorted);
 
   const syncTracker = makeTracker();
-  const synced = await runSync(repos, {
+  const syncGates = fetchGatesFor(names);
+  const syncRun = runSync(repos, {
     protectedBranches: ["main", "master"],
-    gitRunner: slowFetchRunner(delays, syncTracker)
+    gitRunner: gatedFetchRunner(syncTracker, syncGates.gates, syncGates.ended)
   });
-  assert.notEqual(syncTracker.finished[0], "repo-a");
-  assert.deepEqual(synced.map((entry) => entry.repo), repos.map((repo) => repo.name));
+  await releaseGates(syncRun, syncGates.gates, syncGates.ended, finishOrder);
+  const synced = await syncRun;
+  assert.deepEqual(syncTracker.finished, finishOrder);
+  assert.deepEqual(synced.map((entry) => entry.repo), sorted);
 });
 
 test("runSync fast-forwards with git merge instead of git pull", async () => {
@@ -782,7 +864,7 @@ test("runSync dry-run records the merge command and executes nothing", async () 
   const tracker = makeTracker();
   const [result] = await runSync(
     discoverRepositories(root, { includeCurrent: false, includeHidden: false }),
-    { protectedBranches: ["main"], dryRun: true, gitRunner: slowFetchRunner({}, tracker) }
+    { protectedBranches: ["main"], dryRun: true, gitRunner: slowFetchRunner(tracker) }
   );
   assert.equal(result.outcome, "ok");
   assert.equal(tracker.commands.length, 0);
@@ -884,7 +966,7 @@ test("--concurrency reaches the pool through main", async () => {
   const code = await main(["fetch", root, "--only", "/^repo-[a-e]$/", "--concurrency", "2", "--json"], {
     out: (line) => out.push(line),
     err: () => {},
-    gitRunner: slowFetchRunner({}, tracker)
+    gitRunner: slowFetchRunner(tracker)
   });
   assert.equal(code, 0);
   assert.equal(JSON.parse(out[0]).results.length, 5);
@@ -929,7 +1011,7 @@ test("fetch and sync share one fetch across linked worktrees of one repository",
   assert.equal(repos.length, 4);
 
   const fetchTracker = makeTracker();
-  const fetched = await runFetch(repos, { gitRunner: slowFetchRunner({}, fetchTracker) });
+  const fetched = await runFetch(repos, { gitRunner: slowFetchRunner(fetchTracker) });
   assert.ok(fetched.every((entry) => entry.outcome === "ok"), JSON.stringify(fetched));
   assert.equal(fetchTracker.commands.filter((command) => command.includes("fetch")).length, 1);
   const skipped = fetched.filter((entry) => entry.actions[0].skipped);
@@ -942,7 +1024,7 @@ test("fetch and sync share one fetch across linked worktrees of one repository",
     protectedBranches: ["main"],
     protectedBranchesExplicit: true,
     includeDirty: true,
-    gitRunner: slowFetchRunner({}, syncTracker)
+    gitRunner: slowFetchRunner(syncTracker)
   });
   // Siblings cannot check out main while main-wt holds it; that is not a fetch problem.
   assert.equal(synced.find((entry) => entry.repo === "main-wt").outcome, "ok");
