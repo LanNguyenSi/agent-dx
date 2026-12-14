@@ -17,7 +17,9 @@ diagnostic per missing or invalid field. Every element of a string-array
 field (`summary`, `missing_tests`, `residual_risks`, `runbook_notes`) must
 itself be a string; a non-string element (a number, a mapping, a boolean, or `null`
 (written as a bare or `~` bullet)) is its own diagnostic at
-`<field>[<index>]`. A fenced return ends at the first closing fence that
+`<field>[<index>]`. A fenced return opens at a line that starts at column 0
+with three or more backticks, so a fence inside an indented block scalar is
+not one, and ends at the first closing fence that
 starts at column 0, repeats at least as many backticks as the opening
 fence, and carries nothing but whitespace after that run, so neither a
 reviewer quoting a fenced snippet inside a value (a `description` block

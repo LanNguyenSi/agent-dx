@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+import { makeBound, reachWithin } from "../bounded-walk.js";
 import { parseFrontmatter } from "../bundle.js";
 import { runGit as defaultRunGit } from "../git.js";
 import {
@@ -113,6 +113,7 @@ export const sourcesFreshRule: Rule = {
         return epoch;
       });
 
+    const repoBound = makeBound(repoRoot);
     for (const { doc, sources } of docsWithSources) {
       const timestampEpoch = getTimestampEpoch(doc.frontmatter.parsed);
       if (timestampEpoch === undefined) {
@@ -201,8 +202,13 @@ export const sourcesFreshRule: Rule = {
 
       for (const source of sources) {
         // A missing path on disk is sources-shape's job to report; avoid a
-        // duplicate/confusing finding here.
-        if (!fs.existsSync(resolveRepoPath(repoRoot, source))) continue;
+        // duplicate/confusing finding here. So is a path that leaves the
+        // repository (through a symlink, or by its own `..` parts): it is
+        // not looked at, and not handed to git either.
+        if (
+          reachWithin(repoBound, resolveRepoPath(repoRoot, source)) !== "found"
+        )
+          continue;
 
         const commitEpoch = commitEpochFor(
           repoRelativeSource(repoRoot, source),

@@ -1,5 +1,10 @@
-import fs from "node:fs";
 import path from "node:path";
+import {
+  fileWithin,
+  isInside,
+  makeBound,
+  physicalDir,
+} from "../bounded-walk.js";
 import { ALIAS_PATTERN, URL_SCHEMES } from "../companions.js";
 import { isRecord } from "../util.js";
 import type { BundleContext, Finding, Rule } from "../types.js";
@@ -23,12 +28,15 @@ const RULE_ID = "frontmatter-refs-resolve";
  *   relative to the doc's own directory inside the checked bundle.
  * - The target must be an existing file ending in `.md`.
  *
- * Containment is lexical (`path.resolve` plus a relative-path check), the
- * same level of strictness `links-resolve` applies to body links: it does
- * not follow symlinks, so a symlink inside the bundle or companion dir that
- * points elsewhere is not detected. An unprefixed ref must stay inside the
- * bundle and an alias ref inside its companion dir, otherwise it is an
- * error even when the escaped path happens to exist.
+ * Containment is lexical (`path.resolve` plus a relative-path check): an
+ * unprefixed ref must stay inside the bundle and an alias ref inside its
+ * companion dir, otherwise it is an error even when the escaped path happens
+ * to exist.
+ *
+ * The lookup does not follow a symlink out of the repository (the bundle when
+ * no repo root is known, the companion dir for an alias ref): such a ref is a
+ * warning and the target behind the link is not looked at. A symlink that
+ * stays inside is followed as a plain file would be.
  *
  * Malformed shapes are errors, not crashes and not silent skips: `lessons`
  * present but not an array, an entry that is not a mapping, `runbook` present
@@ -121,6 +129,11 @@ function checkRef(
   let relPart: string;
   let scope: string;
   let root: string;
+  // What the symlink walk may touch: the repository when it is known and
+  // holds both the ref's root and the target, otherwise the root the ref is
+  // contained in.
+  let walkRoot: string;
+  let walkName: string;
 
   const colon = ref.indexOf(":");
   const prefix = colon === -1 ? "" : ref.slice(0, colon);
@@ -153,6 +166,8 @@ function checkRef(
     }
     baseDir = companionDir;
     root = companionDir;
+    walkRoot = companionDir;
+    walkName = `companion \`${prefix}\``;
     relPart = ref.slice(colon + 1);
     scope = `companion \`${prefix}\``;
   } else {
@@ -165,6 +180,8 @@ function checkRef(
     }
     baseDir = path.dirname(path.join(ctx.bundleDir, docRelPath));
     root = ctx.bundleDir;
+    walkRoot = ctx.bundleDir;
+    walkName = "the bundle";
     relPart = ref;
     scope = "the bundle";
   }
@@ -182,7 +199,36 @@ function checkRef(
     );
     return;
   }
-  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+  // A companion dir kept inside the repository is judged like the bundle: a
+  // symlink in it that stays in the repository is followed. A companion dir
+  // outside the repository (or with no repository known) keeps its own bound.
+  // Git reports the repository root physically while the bundle and companion
+  // paths keep the spelling they were given (`/tmp` for `/private/tmp`), so
+  // the containment is judged on the physical spellings of both.
+  let bound = makeBound(walkRoot);
+  let lookup = target;
+  if (ctx.repoRoot !== undefined) {
+    const repo = physicalDir(ctx.repoRoot);
+    const physicalRoot = physicalDir(root);
+    const physicalTarget = path.join(physicalRoot, path.relative(root, target));
+    if (
+      (root === ctx.bundleDir || isInside(repo, physicalRoot)) &&
+      isInside(repo, physicalTarget)
+    ) {
+      bound = { spelled: repo, physical: repo };
+      lookup = physicalTarget;
+      walkName = "the repository";
+    }
+  }
+  const found = fileWithin(bound, lookup);
+  if (found === "outside") {
+    report(
+      "warning",
+      `\`${field}\` reference leaves ${walkName}, not checked: \`${ref}\``,
+    );
+    return;
+  }
+  if (found !== "file") {
     report(
       "error",
       `\`${field}\` reference does not resolve to a file in ${scope}: \`${ref}\``,

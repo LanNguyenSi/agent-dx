@@ -77,8 +77,8 @@ and a passing check authorizes no spawn.
     lines.
 - **Look-alike labels are findings, in every briefing.** A line that starts
   like one of the labels (`round`, `time budget`, `mandatory probes`,
-  `replay scope`, `may leave out`, and `may skip` as another wording of the
-  last) but is not in the form above is a finding, whether the briefing is a
+  `replay scope`, `may leave out`, and `may skip`, `may omit`, `may drop`,
+  `may be left out` and `can leave out` as other wordings of the last) but is not in the form above is a finding, whether the briefing is a
   narrow round or not: read as a plain constraint, it would switch a check off
   without a trace. That covers a colon that is not the ASCII colon (a
   fullwidth colon, say), `=` or nothing in its place, a word between the label
@@ -128,10 +128,11 @@ and a passing check authorizes no spawn.
   touched, the bundle check, the hygiene checks, the reviewer's `review_method`
   duties, the reviewer's probe replay in run mode `single`) under one of the
   names the check knows for it (`mandatory probes`, `per-finding probes`,
-  `changed tests`, `bundle validation` and `pre-commit checks` among them,
+  `changed tests`, `the test files the round touched`, `bundle validation`,
+  `the bundle validator`, `class.closure` and `pre-commit checks` among them,
   singular or plural, with words joined by spaces, `_` or `-`), and when it
-  uses blanket wording (`all checks`, `all remaining checks`, `all tests`,
-  `everything`, `the rest`) instead of naming what is left out.
+  uses blanket wording (`all checks`, `all remaining checks`, `the other checks`, `all slow tests`,
+  `etc`, `everything`, `the rest`) instead of naming what is left out.
   This duty check is a denylist of names. It proves nothing about a line it
   does not flag: a duty described in other words passes it. It also flags a
   line that says a duty is kept, so word the line without the duty names.
@@ -228,8 +229,11 @@ value, a missing `<file>` argument, an unknown option, or an excess
 positional argument. Under `--format json`, an unreadable file, an unparsable
 briefing and a bad rules file print the JSON object with `valid: false`; the
 other usage errors print plain text to stderr only. A message of the option
-parser itself (an unknown option, an excess argument) repeats the argument as
-it was given, without the escapes above.
+parser itself (an unknown option, an excess argument), of this command or of
+any other command of the CLI, repeats the argument as it was given, with its
+control characters written as visible escapes like the other output; the
+parser's suggestion line ("Did you mean ...") is kept as it is (the exit
+code stays 2).
 
 The field list and the narrow-round line forms are hand-maintained in
 `src/briefing.ts` and pinned against the contract block and the Narrow rounds

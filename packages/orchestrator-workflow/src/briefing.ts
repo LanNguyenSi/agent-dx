@@ -135,13 +135,16 @@ export const NEVER_DROPPABLE_DUTIES: readonly NeverDroppableDuty[] = [
     pattern:
       /mutation probe|mandatory probe|per finding probe|probes? (?:per|for each|for every) (?:fixed )?finding/,
   },
-  { duty: "`class_closure`", pattern: /class ?closure/ },
+  { duty: "`class_closure`", pattern: /class[ .]?closure/ },
   {
     duty: "the tests the round touched",
     pattern:
-      /\b(?:touched|changed) tests?|\btests? (?:(?:that|which) )?(?:(?:the|this) round |it |they |we )?(?:touched|changed)/,
+      /\b(?:touched|changed) tests?|\btests?(?: files?)? (?:(?:that|which) )?(?:(?:the|this) round |it |they |we )?(?:touched|changed)/,
   },
-  { duty: "the bundle check", pattern: /bundle (?:check|validation)|okf/ },
+  {
+    duty: "the bundle check",
+    pattern: /bundle (?:check|validation|validator)|okf/,
+  },
   {
     duty: "the hygiene checks this kit requires before a commit and before handback",
     pattern: /hygiene|pre ?commit check/,
@@ -162,7 +165,7 @@ export const NEVER_DROPPABLE_DUTIES: readonly NeverDroppableDuty[] = [
  * like the duty patterns.
  */
 export const BLANKET_LEAVE_OUT =
-  /\b(?:all|every|any) (?:of )?(?:the )?(?:other |remaining )?(?:checks?|tests?)\b|everything|anything else|the rest\b/;
+  /\b(?:all|every|any) (?:of )?(?:the )?(?:(?:other|remaining|slow|long|full|heavy|expensive) )?(?:checks?|tests?)\b|\bthe (?:other|remaining) (?:checks?|tests?)\b|(?<![\/\w])etc\b(?!\/)|everything|anything else|the rest\b/;
 
 /**
  * Structural-only note, printed with every verdict.
@@ -686,6 +689,10 @@ const LABEL_SHAPES: readonly LabelShape[] = [
   labelShape("replay-scope", ["replay", "scope"]),
   labelShape("leave-out", ["may", "leave", "out"], { insertedWord: true }),
   labelShape("leave-out", ["may", "skip"], { insertedWord: true }),
+  labelShape("leave-out", ["may", "omit"], { insertedWord: true }),
+  labelShape("leave-out", ["may", "drop"], { insertedWord: true }),
+  labelShape("leave-out", ["may", "be", "left", "out"], { insertedWord: true }),
+  labelShape("leave-out", ["can", "leave", "out"], { insertedWord: true }),
 ];
 
 /**

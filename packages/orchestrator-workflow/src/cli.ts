@@ -6,6 +6,7 @@ import { Command } from "commander";
 import inquirer from "inquirer";
 
 import { PACKAGE_VERSION } from "./assets.js";
+import { escapeControlChars } from "./briefing.js";
 import { buildApplyInitInputs } from "./cli-apply.js";
 import { buildInitInitInputs } from "./cli-init.js";
 import {
@@ -1793,6 +1794,28 @@ const validateReviewReportCommand = program
     process.exitCode = result.valid ? 0 : 1;
   });
 
+// Commander echoes the offending argument in its usage error. Mask control
+// characters in it so an argument cannot send a terminal escape or start a
+// line of its own; the trailing newline commander adds is kept. The
+// suggestion line commander appends is "(Did you mean NAME?)" or "(Did you
+// mean one of NAME, NAME?)" with known command or option names, so it is
+// written as it is, on its own line, only when the whole final line has that
+// shape. Any other tail, such as one an argument forged, is masked with the
+// rest of the message.
+const SUGGESTION_LINE = /^\(Did you mean [A-Za-z0-9 ,._-]+\?\)$/;
+function writeMaskedUsageError(
+  message: string,
+  write: (text: string) => void,
+): void {
+  const body = message.endsWith("\n") ? message.slice(0, -1) : message;
+  const cut = body.lastIndexOf("\n(Did you mean ");
+  const masked =
+    cut >= 0 && SUGGESTION_LINE.test(body.slice(cut + 1))
+      ? `${escapeControlChars(body.slice(0, cut))}${body.slice(cut)}`
+      : escapeControlChars(body);
+  write(`${masked}${body === message ? "" : "\n"}`);
+}
+
 // Commander's default for a parsing failure (a missing `<file>` argument,
 // an unknown option, excess arguments) is exit code 1, the same code this
 // command otherwise reserves for "structurally invalid" -- collapsing
@@ -1801,6 +1824,12 @@ const validateReviewReportCommand = program
 // other command's existing commander-parsing exit behavior is untouched:
 // commander already prints the error message itself before calling this
 // callback, so remapping the exit code is all that is needed here.
+// Commander hands every subcommand the output configuration object of its
+// parent, so this one call masks the usage errors of every command, the two
+// validate commands included.
+program.configureOutput({
+  outputError: writeMaskedUsageError,
+});
 validateReviewReportCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });
@@ -1904,7 +1933,9 @@ validateBriefingCommand.exitOverride((err) => {
 
 const runCommand = program
   .command("run")
-  .description("Read-only checks of a run directory under .ai/runs/");
+  .description(
+    "Create, bind, close and check a run directory under .ai/runs/ and the .ai/run pointers that bind worktrees to it",
+  );
 
 const runCheckCommand = runCommand
   .command("check")
@@ -1951,12 +1982,182 @@ const runCheckCommand = runCommand
     }
   });
 
+const collectRepo = (value: string, previous: string[]): string[] => [
+  ...previous,
+  value,
+];
+
+/**
+ * Runs one writing `run` subcommand: its `RunCommandError` is printed on
+ * stderr and becomes its exit code (1 refusal, 2 usage); stdout gets `lines`.
+ */
+async function runWritingCommand(body: () => Promise<string[]>): Promise<void> {
+  const { RunCommandError } = await import("./run-pointer.js");
+  const { escapeControlChars } = await import("./briefing.js");
+  try {
+    for (const line of await body()) console.log(escapeControlChars(line));
+  } catch (error) {
+    if (!(error instanceof RunCommandError)) throw error;
+    console.error(`run: ${escapeControlChars(error.message)}`);
+    process.exitCode = error.exitCode;
+  }
+}
+
+function pointerLine(pointer: {
+  file: string;
+  action: "write" | "replace" | "unchanged";
+  previous?: string;
+}): string {
+  if (pointer.action === "unchanged") {
+    return `pointer: ${pointer.file} (already names this run)`;
+  }
+  return pointer.action === "write"
+    ? `pointer: ${pointer.file} (written)`
+    : `pointer: ${pointer.file} (replaced; it named ${pointer.previous ?? "nothing"})`;
+}
+
+const runNewCommand = runCommand
+  .command("new <slug>")
+  .description(
+    "Create .ai/runs/<YYYY-MM-DD>-<slug>/ from the installed templates, record the run-base, mode and outward markers in its 00-goal.md, and write the .ai/run pointer in each repository; writes no outward-grant record. <slug> is the run name after the date",
+  )
+  .option(
+    "--mode <mode>",
+    "run mode marker: single, delegated (default) or batch",
+  )
+  .option(
+    "--outward <classes>",
+    "outward marker: none (default) or a comma-separated subset of push-branch, open-pr; a class counts as granted only with the operator-instruction record in 03-decisions.md",
+  )
+  .option(
+    "--repo <path>",
+    "a repository or worktree the run binds (repeatable; the first gives the unkeyed run-base; default: the repository of the current directory)",
+    collectRepo,
+    [] as string[],
+  )
+  .option(
+    "--runs-dir <dir>",
+    "where the run directory is created (default: .ai/runs in the current directory)",
+  )
+  .option("--force", "replace a pointer that names another live run", false)
+  .allowExcessArguments(false)
+  .action(
+    async (
+      slug: string,
+      opts: {
+        mode?: string;
+        outward?: string;
+        repo: string[];
+        runsDir?: string;
+        force: boolean;
+      },
+    ) => {
+      const { runNew } = await import("./run-new.js");
+      await runWritingCommand(async () => {
+        const result = runNew({
+          slug,
+          mode: opts.mode,
+          outward: opts.outward,
+          repos: opts.repo,
+          runsDir: opts.runsDir,
+          force: opts.force,
+          cwd: process.cwd(),
+          now: new Date(),
+        });
+        const lines = [
+          `created: ${result.runDir}`,
+          `mode: ${result.mode}`,
+          `outward: ${result.outward.length === 0 ? "none" : result.outward.join(", ")}`,
+          ...result.repos.map(
+            (repo, index) =>
+              `run-base${index === 0 ? " and " : " "}run-base[${repo.key}]: ${repo.head} (${repo.root})`,
+          ),
+          ...result.pointers.map(pointerLine),
+        ];
+        if (result.outward.length > 0) {
+          lines.push(
+            `ACTION REQUIRED: 00-goal.md now carries outward classes ${result.outward.join(", ")}. They count as granted only when 03-decisions.md records the operator's instruction that grants them; add that entry now, or set the marker back to none.`,
+          );
+        }
+        return lines;
+      });
+    },
+  );
+
+const runBindCommand = runCommand
+  .command("bind <repo>")
+  .description(
+    "Bind a repository or worktree <repo> to a run: add its run-base[<basename>] marker to 00-goal.md and write its .ai/run pointer",
+  )
+  .option(
+    "--run <dir>",
+    "the run directory (default: the run the .ai/run pointer in the current directory names)",
+  )
+  .option("--force", "replace a pointer that names another live run", false)
+  .allowExcessArguments(false)
+  .action(async (repo: string, opts: { run?: string; force: boolean }) => {
+    const { runBind } = await import("./run-new.js");
+    await runWritingCommand(async () => {
+      const result = runBind({
+        repo,
+        run: opts.run,
+        force: opts.force,
+        cwd: process.cwd(),
+      });
+      return [
+        `run: ${result.runDir}`,
+        `run-base[${result.repo.key}]: ${result.repo.head} (${result.repo.root})`,
+        pointerLine(result.pointer),
+      ];
+    });
+  });
+
+const runCloseCommand = runCommand
+  .command("close [run-dir]")
+  .description(
+    "Remove the .ai/run pointers that name a run, matched by their text, in the --repo directories, the current directory and the repositories its keyed run-base markers name; works after the run directory is deleted. [run-dir] defaults to the run the .ai/run pointer in the current directory names",
+  )
+  .option(
+    "--repo <path>",
+    "a directory whose .ai/run pointer is checked too (repeatable)",
+    collectRepo,
+    [] as string[],
+  )
+  .allowExcessArguments(false)
+  .action(async (runDir: string | undefined, opts: { repo: string[] }) => {
+    const { runClose } = await import("./run-new.js");
+    await runWritingCommand(async () => {
+      const result = runClose({
+        run: runDir,
+        repos: opts.repo,
+        cwd: process.cwd(),
+      });
+      return [
+        `run: ${result.runDir}`,
+        ...result.removed.map((file) => `removed: ${file}`),
+        ...result.kept.map((k) => `kept: ${k.file} (${k.reason})`),
+        ...(result.removed.length === 0
+          ? ["no pointer naming this run was found"]
+          : []),
+      ];
+    });
+  });
+
 // A commander parsing failure (an unknown option, excess arguments, a missing
 // subcommand) is a usage error, exit 2, not a finding about a run.
 runCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });
 runCheckCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+runNewCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+runBindCommand.exitOverride((err) => {
+  process.exit(err.exitCode === 0 ? 0 : 2);
+});
+runCloseCommand.exitOverride((err) => {
   process.exit(err.exitCode === 0 ? 0 : 2);
 });
 

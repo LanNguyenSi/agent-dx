@@ -756,6 +756,141 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
     ).rejects.toThrow(/agent-tasks request timed out after 50 ms/);
   });
 
+  // A non-2xx answer whose body stream stays open until the signal aborts:
+  // the status is known, the body is not, so the sink only learns what this
+  // failure is after the deadline had already passed.
+  function fetchStatusWithHangingBody(status: number) {
+    return vi.fn(async (_url: string, init: RequestInit): Promise<Response> => {
+      const signal = init.signal as AbortSignal;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            signal.addEventListener(
+              "abort",
+              () => controller.error(signal.reason),
+              { once: true },
+            );
+          },
+        }),
+        { status, headers: { "content-type": "application/json" } },
+      );
+    });
+  }
+
+  // A 2xx answer that only arrives once the signal has aborted, with a body
+  // that cannot be parsed: the abort is a fact by the time the real failure
+  // (a parse error) is what the sink has to report.
+  function fetchUnparseableBodyAfterAbort() {
+    return vi.fn(async (_url: string, init: RequestInit): Promise<Response> => {
+      const signal = init.signal as AbortSignal;
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return new Response("[[[broken", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+  }
+
+  function fileAt(
+    site: "agent-tasks" | "linear" | "linear-state",
+    fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
+  ): Promise<unknown> {
+    if (site === "agent-tasks") {
+      return new AgentTasksSink(fetchImpl, () => {}).file(
+        fakeFriction,
+        fakeRendered,
+        {
+          sinkOpts: {
+            mode: "rest",
+            projectId: "p",
+            apiBase: "https://x.test",
+            token: "T",
+            timeoutMs: 50,
+          },
+        },
+      );
+    }
+    const sinkOpts =
+      site === "linear-state"
+        ? { teamId: "t", apiKey: "k", state: "Backlog", timeoutMs: 50 }
+        : { teamId: "t", apiKey: "k", timeoutMs: 50 };
+    return new LinearSink(fetchImpl).file(fakeFriction, fakeRendered, {
+      sinkOpts,
+    });
+  }
+
+  // What counts as a timeout is the deadline's own TimeoutError, never the
+  // signal being aborted on its own: an aborted signal plus a different
+  // failure is that failure, and only the warning that something may have
+  // been created is reserved for a real timeout.
+  interface SinkAbortClassRow {
+    label: string;
+    site: "agent-tasks" | "linear" | "linear-state";
+    fetch: () => (url: string, init: RequestInit) => Promise<Response>;
+    rejects: RegExp;
+    never?: RegExp;
+  }
+  it.each([
+    {
+      label: "agent-tasks answers 400 and its body hangs until the abort",
+      site: "agent-tasks",
+      fetch: () => fetchStatusWithHangingBody(400),
+      rejects: /agent-tasks REST returned 400: \(no body\)/,
+      never: /timed out/,
+    },
+    {
+      label: "linear create answers 400 and its body hangs until the abort",
+      site: "linear",
+      fetch: () => fetchStatusWithHangingBody(400),
+      rejects: /linear API returned 400: \(no body\)/,
+      never: /timed out/,
+    },
+    {
+      label:
+        "linear state lookup answers 404 and its body hangs until the abort",
+      site: "linear-state",
+      fetch: () => fetchStatusWithHangingBody(404),
+      rejects: /linear state lookup 404: \(no body\)/,
+      never: /timed out/,
+    },
+    {
+      label: "agent-tasks gets a body it cannot parse after the abort",
+      site: "agent-tasks",
+      fetch: fetchUnparseableBodyAfterAbort,
+      rejects: /is not valid JSON|Unexpected token/,
+      never: /timed out/,
+    },
+    {
+      label: "linear create gets a body it cannot parse after the abort",
+      site: "linear",
+      fetch: fetchUnparseableBodyAfterAbort,
+      rejects: /is not valid JSON|Unexpected token/,
+      never: /timed out/,
+    },
+    {
+      label: "linear state lookup gets a body it cannot parse after the abort",
+      site: "linear-state",
+      fetch: fetchUnparseableBodyAfterAbort,
+      rejects: /is not valid JSON|Unexpected token/,
+      never: /timed out/,
+    },
+    {
+      label: "linear state lookup with a body that never finishes is a timeout",
+      site: "linear-state",
+      fetch: fetchHangsBodyOnAbort,
+      rejects: /linear state lookup timed out after 50 ms/,
+    },
+  ] satisfies SinkAbortClassRow[])(
+    "sink failure after an abort is classified by its own error: $label",
+    async (row) => {
+      const run = fileAt(row.site, row.fetch());
+      await expect(run).rejects.toThrow(row.rejects);
+      if (row.never) await expect(run).rejects.not.toThrow(row.never);
+    },
+  );
+
   it("agent-tasks passes the 30000 ms default as an AbortSignal on the create request", async () => {
     const spy = vi.spyOn(AbortSignal, "timeout");
     const fetchSpy = vi.fn(

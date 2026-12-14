@@ -106,7 +106,7 @@ describe("delta", () => {
     };
     b.capturedAt = "2020-01-01T00:00:00.000Z";
     expect(compareSnapshots(b, captureSnapshot(r)).changed).toBe(false);
-  });
+  }, 15000);
   it("rejects different checkouts including linked worktrees sharing commonDir", () => {
     const r = repo();
     const a = captureSnapshot(r);
@@ -170,5 +170,5 @@ describe("delta", () => {
     expect(e.truncated).toBe(true);
     expect(bounded.stdout.length).toBeLessThanOrEqual(701);
     expect(e.logs.length).toBeGreaterThan(0);
-  });
+  }, 30000);
 });

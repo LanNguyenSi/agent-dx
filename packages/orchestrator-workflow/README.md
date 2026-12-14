@@ -338,13 +338,29 @@ the rules file, and the exit codes.
 ## Run check
 
 ```bash
+orchestrator-workflow run new <slug> [--mode single|delegated|batch] [--outward <classes>] [--repo <path>]... [--runs-dir <dir>] [--force]
+orchestrator-workflow run bind <repo-or-worktree> [--run <dir>] [--force]
+orchestrator-workflow run close [<run-dir>] [--repo <path>]...
 orchestrator-workflow run check [<run-dir>] [--format text|json]
 ```
+
+`run new` creates `.ai/runs/<YYYY-MM-DD>-<slug>/` from the installed
+templates, records each repository's HEAD as the `run-base` markers, sets the
+`mode` and `outward` markers, and writes the `.ai/run` pointer in each
+repository; `run bind` adds one more repository to a run; `run close` removes
+the pointers that name a run, also after its directory is deleted. A pointer
+is written only where git ignores `.ai/run`, never through a symbolic link,
+and a pointer to another live run is replaced only with `--force`. An
+`--outward` class counts as granted only with the operator-instruction record
+in `03-decisions.md`; `run new` prints that reminder and writes no such
+record. Exit codes: 0 done, 1 refused, 2 usage error. Details: the skill's
+`references/run-state-and-harness.md`, section "Creating and binding a run".
 
 Reads one run directory and reports, without writing: the run files its mode
 requires and the grammar of the `run-base`, `mode`, `outward` and `spec`
 markers in `00-goal.md`. With no `<run-dir>` it follows the `.ai/run` pointer
-in the current directory. A `run-base` still at `TODO` is a warning; every
+in the current directory, which must hold the absolute real path of a run
+directory with a `00-goal.md`. A `run-base` still at `TODO` is a warning; every
 other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
 error or unreadable input. The grammar is in the skill's
 `references/run-state-and-harness.md`, section "Checking a run". The check

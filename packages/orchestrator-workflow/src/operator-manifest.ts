@@ -915,6 +915,29 @@ export interface OperatorManifestRewriteNotice {
 }
 
 /**
+ * Counts the `targets` entries in the raw manifest text that the reader
+ * dropped without a trace (it drops an entry failing its shape check), as
+ * the raw array length minus the `keptCount` entries it kept, never below
+ * zero. A `targets` value that is not an array counts as zero. Returns
+ * `null` when the text is not JSON or not an object, so a caller can tell
+ * "nothing dropped" from "could not tell".
+ */
+export function countDroppedRawTargets(
+  rawText: string,
+  keptCount: number,
+): number | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null) return null;
+  const targets = (raw as Record<string, unknown>).targets;
+  return Array.isArray(targets) ? Math.max(0, targets.length - keptCount) : 0;
+}
+
+/**
  * Run inside the operator-manifest lock, just before a rewrite of an
  * existing manifest that `current` was read from: lists what the normalised
  * rewrite drops (the drop lines plus one count line for unreadable `targets`
@@ -939,15 +962,7 @@ export function backupBeforeDroppingRewriteUnlocked(
   const warnings = describeOperatorManifestDrops(rawText, written);
   // The reader drops a `targets` entry that fails its shape check without a
   // trace, so the raw count is compared with what it kept (count only).
-  let rawTargets: unknown;
-  try {
-    rawTargets = (JSON.parse(rawText) as Record<string, unknown>).targets;
-  } catch {
-    rawTargets = undefined;
-  }
-  const dropped = Array.isArray(rawTargets)
-    ? Math.max(0, rawTargets.length - current.targets.length)
-    : 0;
+  const dropped = countDroppedRawTargets(rawText, current.targets.length) ?? 0;
   if (dropped > 0) {
     warnings.push(
       `targets: ${dropped} ${dropped === 1 ? "entry" : "entries"} the reader could not validate, dropped (count only)`,

@@ -19,6 +19,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable input. The markers had no reader in the kit before; the grammar
   lives in the new `src/run-state.ts` and in the "Checking a run" section of
   `references/run-state-and-harness.md`.
+- `orchestrator-workflow run new <slug>`, `run bind <repo>` and
+  `run close [<run-dir>]`: create a run directory from the installed templates
+  with its `run-base`, keyed `run-base[<basename>]`, `mode` and `outward`
+  markers set (HEADs from git; an unborn HEAD or a non-git path is refused,
+  never written as `TODO`), bind a further repository to a run, and remove the
+  `.ai/run` pointers that name a run by their text, also after its directory
+  is deleted. Pointers are written only where git ignores `.ai/run`, never
+  through a symbolic link, as the run directory's real path with mode `0600`;
+  a pointer to another live run is replaced only with `--force`. `--outward`
+  accepts only the grantable classes and prints that the grant needs the
+  operator-instruction record in `03-decisions.md`. `run check` now reads the
+  pointer strictly (absolute real path of a directory with a `00-goal.md`;
+  only ASCII whitespace is trimmed, so a leading byte order mark is refused),
+  through the same reader in the new `src/run-pointer.ts`. A pointer is
+  written to a temporary file renamed over `.ai/run`, and when a later step
+  fails, `run new` and `run bind` put every replaced pointer and `00-goal.md`
+  back and remove what they created.
+
+### Fixed
+
+- `validate-briefing` flags more leave-out wordings: `the bundle validator`, `the test files the round
+  touched` and `class.closure` name never-droppable duties, and `etc`, `the
+  remaining checks`, `the other checks` and `all slow tests` are blanket
+  wording; `may omit`, `may drop`, `may be left out` and `can leave out` are
+  look-alikes of the `may leave out:` label.
+- The fence search shared by `validate-briefing` and `validate-review-report`
+  is one linear pass over the lines: a fence opens only at column 0, so a
+  fence inside an indented block scalar is no longer chosen, and a long run of
+  backticks no longer costs quadratic time.
+- The usage errors of every command print the offending argument with control
+  characters written as visible escapes, and keep the parser's suggestion line
+  ("Did you mean ...") as it is; the exit code stays 2.
 
 ## [0.59.1] - 2026-12-12
 

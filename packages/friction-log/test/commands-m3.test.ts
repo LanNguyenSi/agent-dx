@@ -481,7 +481,10 @@ describe("export command", () => {
   // a leading apostrophe so a spreadsheet that opens the export evaluates it as
   // text, not a formula. One row per trigger, plus `-` (not a trigger, so not
   // prefixed) and the pipe-joined tags column (prefixed by its first tag, and
-  // left alone when it is safe).
+  // left alone when it is safe). The same rule applies to every piece after an
+  // inner `;`, because a reader whose list separator is `;` evaluates what
+  // follows the split; a piece led by a space is no more a trigger than a cell
+  // led by a space is, so `a; =x` stays as it is.
   interface CsvPrefixRow {
     label: string;
     title: string;
@@ -528,10 +531,86 @@ describe("export command", () => {
       notContains: "'-keep",
     },
     {
+      label: "a negative number is not prefixed",
+      title: "-1",
+      tags: [],
+      contains: "-1",
+      notContains: "'-1",
+    },
+    {
+      label: "= after an inner ; is prefixed",
+      title: "a;=cmd",
+      tags: [],
+      contains: "a;'=cmd",
+    },
+    {
+      label: "+ after an inner ; is prefixed",
+      title: "a;+1",
+      tags: [],
+      contains: "a;'+1",
+    },
+    {
+      label: "@ after an inner ; is prefixed",
+      title: "a;@x",
+      tags: [],
+      contains: "a;'@x",
+    },
+    {
+      label: "TAB after an inner ; is prefixed",
+      title: "a;\tb",
+      tags: [],
+      contains: "a;'\tb",
+    },
+    {
+      label: "; alone changes nothing",
+      title: "a;;b",
+      tags: [],
+      contains: "a;;b",
+      notContains: "';",
+    },
+    {
+      label: "a piece led by a space is not prefixed",
+      title: "a; =x",
+      tags: [],
+      contains: "a; =x",
+      notContains: "a;'",
+    },
+    {
+      label: "- after an inner ; is not prefixed",
+      title: "a;-1",
+      tags: [],
+      contains: "a;-1",
+      notContains: "a;'",
+    },
+    {
+      label: "a leading trigger and an inner trigger are both prefixed",
+      title: "=a;+b",
+      tags: [],
+      contains: "'=a;'+b",
+    },
+    {
+      label: "an inner trigger plus a comma and a quote is quoted",
+      title: 'a;=b,"c',
+      tags: [],
+      contains: '"a;\'=b,""c"',
+    },
+    {
+      label: "a leading trigger, an inner trigger and a comma are quoted once",
+      title: "=x;+y,z",
+      tags: [],
+      contains: "\"'=x;'+y,z\"",
+    },
+    {
       label: "a pipe-joined tags cell is prefixed",
       title: "note",
       tags: ["+a", "b"],
       contains: "'+a|b",
+    },
+    {
+      label: "a pipe-joined tags cell is prefixed after an inner ;",
+      title: "note",
+      tags: ["a;@b"],
+      contains: "a;'@b",
     },
     {
       label: "a safe pipe-joined tags cell is not prefixed",

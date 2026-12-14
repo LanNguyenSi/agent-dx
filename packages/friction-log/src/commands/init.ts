@@ -285,18 +285,49 @@ export function mergeConfigYaml(
   // `syncExport` is omitted (the default `init` path), any existing
   // sync_export block is passed through untouched. config.ts's loadConfig
   // reads this exact `sync_export` shape (see parseSyncExportBlock).
+  // Comparison and write are per field (path, origin, peer_paths), never of
+  // the block as a whole: an existing block that spells the same values in a
+  // different key order, with comments or with keys init does not know, is
+  // left byte-for-byte alone, and changing one field keeps the rest of the
+  // block's comments and its unknown keys. A `peer_paths` the request does
+  // not ask for is removed, as a whole-block write always did.
   if (syncExport) {
-    const wanted = {
+    const wanted: Record<string, unknown> = {
       path: syncExport.path,
       origin: syncExport.origin,
-      ...(syncExport.peerPaths && syncExport.peerPaths.length
-        ? { peer_paths: syncExport.peerPaths }
-        : {}),
     };
-    const current = doc.getIn(["sync_export"], true);
-    const currentJson = isNode(current) ? current.toJSON() : current;
-    if (JSON.stringify(currentJson) !== JSON.stringify(wanted)) {
-      doc.set("sync_export", doc.createNode(wanted));
+    if (syncExport.peerPaths && syncExport.peerPaths.length) {
+      wanted.peer_paths = syncExport.peerPaths;
+    }
+    const block = doc.getIn(["sync_export"], true);
+    if (!isMap(block)) {
+      // Absent, null or not a mapping: there is no field to compare with, so
+      // the block is created. A null node keeps its comments (a
+      // `sync_export: # note` line or a commented-out block), like `sinks`.
+      const fresh = doc.createNode({});
+      carryComments(block, fresh);
+      doc.set("sync_export", fresh);
+      changed = true;
+    }
+    for (const key of ["path", "origin", "peer_paths"] as const) {
+      const value = wanted[key];
+      if (value === undefined) {
+        if (doc.hasIn(["sync_export", key])) {
+          doc.deleteIn(["sync_export", key]);
+          changed = true;
+        }
+        continue;
+      }
+      const prev = doc.getIn(["sync_export", key], true);
+      const prevJson = isNode(prev) ? JSON.stringify(prev.toJSON()) : undefined;
+      if (prevJson === JSON.stringify(value)) continue;
+      const next = doc.createNode(value);
+      // The field's own comments are its owner's, not init's to drop.
+      if (isNode(prev)) {
+        if (prev.commentBefore) next.commentBefore = prev.commentBefore;
+        if (prev.comment) next.comment = prev.comment;
+      }
+      doc.setIn(["sync_export", key], next);
       changed = true;
     }
   }

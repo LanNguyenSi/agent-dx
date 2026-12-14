@@ -28,7 +28,7 @@ Every finding below is reported with `ruleId` `prose-line-references`; the reaso
 |--------|---------|----------|
 | `out-of-bounds` | The bound reference's range is inverted, or its start (or end) line exceeds the bound file's line count. | Warning |
 | `blank-start-line` | The bound reference's start line is blank. | Warning |
-| `unresolvable` | No file mention could be bound (no candidate in the sentence or paragraph, the nearest candidate does not resolve to a real file, or the resolved target could not be read). | Notice |
+| `unresolvable` | No file mention could be bound (no candidate in the sentence or paragraph, the nearest candidate does not resolve to a real file, or the resolved target could not be read). When the only candidates lead out of the repository through a symlink, the finding says `nearest file mention ... leaves the repository, not checked`; that candidate is never looked at. | Notice, or Warning for the leaves-the-repository case |
 | `ambiguous` | The nearest file mention's basename resolves to more than one real file; not evaluated. The finding names both (or all) candidates. | Notice |
 
 Like `citations-resolve`, this rule needs a repo root (explicit `--repo-root` or auto-detected); without one it emits a single bundle-level notice (`prose line reference resolution skipped: not inside a git work tree`) instead of reporting nothing.

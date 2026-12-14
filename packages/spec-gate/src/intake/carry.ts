@@ -104,10 +104,12 @@ function isInside(realRepo: string, real: string): boolean {
 
 /**
  * Checks one path below the repository before it is read. A missing path
- * returns false. A path whose real location is outside the repository, or
+ * returns `null`. A path whose real location is outside the repository, or
  * that is a symlink itself, is refused as `carry-source-invalid`; the
  * containment check comes first, so a symlink that leaves the repository is
  * named as leaving it. A file of another kind is refused with `fileCode`.
+ * The lstat of a path that passed is returned, so a file can be read only
+ * if it is still the one that was checked.
  */
 function checkComponent(
   realRepo: string,
@@ -115,12 +117,12 @@ function checkComponent(
   shown: string,
   kind: "directory" | "file",
   fileCode: CarryFileCode = "carry-file-invalid",
-): boolean {
+): fs.Stats | null {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(abs);
   } catch {
-    return false;
+    return null;
   }
   let real: string;
   try {
@@ -141,7 +143,7 @@ function checkComponent(
       ? invalid(message)
       : new IntakeError(fileCode, message);
   }
-  return true;
+  return stat;
 }
 
 /**
@@ -150,15 +152,55 @@ function checkComponent(
  */
 type CarryFileCode = "carry-file-invalid" | "carry-source-differs";
 
+/**
+ * Reads a file `checkComponent` passed. No link is followed at the open, so a
+ * path swapped for a symlink after the check fails here instead of being
+ * read; the opened file must be the one that was checked (same device and
+ * inode) and must have no second hard link, which would let a file outside
+ * the repository be read through a name inside it.
+ */
 function readChecked(
   abs: string,
   shown: string,
+  checked: fs.Stats,
   code: CarryFileCode = "carry-file-invalid",
 ): Buffer {
+  const noFollow: unknown = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== "number" || noFollow <= 0) {
+    throw new IntakeError(
+      code,
+      `${shown} cannot be read: this platform has no O_NOFOLLOW, so a link cannot be refused at the open`,
+    );
+  }
+  let fd: number;
   try {
-    return fs.readFileSync(abs);
+    // O_NONBLOCK: a FIFO swapped in after the check must not block the open.
+    fd = fs.openSync(
+      abs,
+      fs.constants.O_RDONLY | noFollow | (fs.constants.O_NONBLOCK ?? 0),
+    );
   } catch (err) {
+    // A path swapped for a link after the check is a link to refuse, which
+    // is the same refusal as a link found by the check.
+    if (errnoCode(err) === "ELOOP") {
+      throw invalid(`${shown} is a symlink; a regular file is required`);
+    }
     throw new IntakeError(code, `${shown} cannot be read (${errnoCode(err)})`);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== checked.dev || opened.ino !== checked.ino) {
+      throw invalid(`${shown} changed while it was being read`);
+    }
+    if (opened.nlink > 1) {
+      throw invalid(`${shown} has more than one hard link`);
+    }
+    return fs.readFileSync(fd);
+  } catch (err) {
+    if (err instanceof IntakeError) throw err;
+    throw new IntakeError(code, `${shown} cannot be read (${errnoCode(err)})`);
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -223,7 +265,7 @@ export function readCarrySource(
     [oldDir, shownDir],
   ];
   for (const [abs, shown] of components) {
-    if (!checkComponent(realRepo, abs, shown, "directory")) {
+    if (checkComponent(realRepo, abs, shown, "directory") === null) {
       throw invalid(`${shown} does not exist`);
     }
   }
@@ -232,7 +274,8 @@ export function readCarrySource(
   for (const name of CARRY_FILES) {
     const abs = path.join(oldDir, name);
     const shown = path.posix.join(shownDir, name);
-    if (!checkComponent(realRepo, abs, shown, "file")) {
+    const checked = checkComponent(realRepo, abs, shown, "file");
+    if (checked === null) {
       if ((CARRY_REQUIRED_FILES as readonly string[]).includes(name)) {
         throw new IntakeError(
           "carry-file-invalid",
@@ -241,7 +284,7 @@ export function readCarrySource(
       }
       continue;
     }
-    files.set(name, readChecked(abs, shown));
+    files.set(name, readChecked(abs, shown, checked));
   }
 
   const decoded = new Map<string, unknown>();
@@ -284,7 +327,7 @@ export function readCarrySource(
 
   const sourceDir = path.join(oldDir, "source");
   const shownSource = `${shownDir}/source`;
-  if (!checkComponent(realRepo, sourceDir, shownSource, "directory")) {
+  if (checkComponent(realRepo, sourceDir, shownSource, "directory") === null) {
     throw new IntakeError(
       "carry-source-differs",
       `${shownSource} does not exist; the old source cannot be compared`,
@@ -297,19 +340,23 @@ export function readCarrySource(
       "carry-source-differs",
       `${metaShown} ${why}; the old source cannot be compared`,
     );
-  if (
-    !checkComponent(
-      realRepo,
-      metaAbs,
-      metaShown,
-      "file",
-      "carry-source-differs",
-    )
-  ) {
+  const metaChecked = checkComponent(
+    realRepo,
+    metaAbs,
+    metaShown,
+    "file",
+    "carry-source-differs",
+  );
+  if (metaChecked === null) {
     throw cannotCompare("does not exist");
   }
   const decodedMeta = parseJsonText(
-    readChecked(metaAbs, metaShown, "carry-source-differs").toString("utf8"),
+    readChecked(
+      metaAbs,
+      metaShown,
+      metaChecked,
+      "carry-source-differs",
+    ).toString("utf8"),
   );
   if (!decodedMeta.ok) {
     throw cannotCompare(
@@ -323,16 +370,20 @@ export function readCarrySource(
   let ticket: Buffer | null = null;
   const ticketAbs = path.join(sourceDir, "ticket.md");
   const ticketShown = `${shownSource}/ticket.md`;
-  if (
-    checkComponent(
-      realRepo,
+  const ticketChecked = checkComponent(
+    realRepo,
+    ticketAbs,
+    ticketShown,
+    "file",
+    "carry-source-differs",
+  );
+  if (ticketChecked !== null) {
+    ticket = readChecked(
       ticketAbs,
       ticketShown,
-      "file",
+      ticketChecked,
       "carry-source-differs",
-    )
-  ) {
-    ticket = readChecked(ticketAbs, ticketShown, "carry-source-differs");
+    );
   }
   return {
     oldId,

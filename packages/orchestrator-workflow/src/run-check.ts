@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { escapeControlChars, escapeJsonOutput } from "./briefing.js";
 import {
@@ -8,6 +8,7 @@ import {
   type MarkerIssue,
   type RunMode,
 } from "./run-state.js";
+import { readRunPointer } from "./run-pointer.js";
 
 /** The input could not be read: no run directory, no pointer, unreadable file. Exit 2. */
 export class RunCheckInputError extends Error {}
@@ -37,39 +38,23 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /**
- * The run directory to check: the argument when given, else the target of the
- * `.ai/run` pointer in `cwd` (the absolute path on its first non-empty line).
+ * The run directory to check: the argument when given, else the run the
+ * `.ai/run` pointer in `cwd` names, read strictly (an absolute real path on its
+ * first non-empty line, naming a directory with a regular `00-goal.md`).
  * Reads only.
  */
 export function resolveRunDir(arg: string | undefined, cwd: string): string {
   if (arg !== undefined) return resolve(cwd, arg);
-  const pointer = join(cwd, ".ai", "run");
-  let content: string;
-  try {
-    content = readFileSync(pointer, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      throw new RunCheckInputError(
-        `no <run-dir> given and no .ai/run pointer in ${cwd}`,
-      );
-    }
+  const read = readRunPointer(cwd);
+  if (read.status === "missing") {
     throw new RunCheckInputError(
-      `cannot read the pointer ${pointer}: ${error instanceof Error ? error.message : String(error)}`,
+      `no <run-dir> given and no .ai/run pointer in ${cwd}`,
     );
   }
-  const first = content
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "");
-  if (first === undefined) {
-    throw new RunCheckInputError(`the pointer ${pointer} is empty`);
+  if (read.status === "invalid") {
+    throw new RunCheckInputError(`the pointer ${read.file} ${read.reason}`);
   }
-  if (!isAbsolute(first)) {
-    throw new RunCheckInputError(
-      `the pointer ${pointer} does not hold an absolute path`,
-    );
-  }
-  return first;
+  return read.runDir;
 }
 
 function fromMarker(issue: MarkerIssue): RunCheckIssue {

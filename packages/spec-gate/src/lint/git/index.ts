@@ -9,6 +9,7 @@
  * fixed message; it never carries git's stderr, an argument or a path.
  */
 import { COMMIT_RE } from "../../formats/validate.js";
+import { isRepoPath } from "../../git/repo-path.js";
 import { LintGitError, runGit } from "./exec.js";
 
 export {
@@ -22,9 +23,6 @@ export {
 
 /** A full ref name: under `refs/`, never starting with a dash. */
 const REF_NAME_RE = /^refs\/[A-Za-z0-9._+/-]+$/;
-
-/** A repository path: `/` separated names, no `.` or `..`, no glob or option characters. */
-const REPO_PATH_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 
 /** The modes of a regular file in a git tree. */
 const FILE_MODES = new Set(["100644", "100755"]);
@@ -43,11 +41,7 @@ function requireId(id: string): void {
 }
 
 function requirePath(repoPath: string): void {
-  if (
-    !REPO_PATH_RE.test(repoPath) ||
-    repoPath.startsWith("-") ||
-    repoPath.split("/").some((part) => part === "." || part === "..")
-  ) {
+  if (!isRepoPath(repoPath)) {
     throw new LintGitError("path-invalid", "a repository path is not valid");
   }
 }

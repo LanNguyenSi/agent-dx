@@ -662,13 +662,17 @@ export class FrictionDb {
    * `MAX_LIST_LIMIT` rows newest-first, silently dropping the oldest notes'
    * hashes past the cap and letting a re-import duplicate them. The
    * `source = 'import'` filter is deliberate: an `import-hash:` tag on a
-   * non-import row is ignored, matching how dedup always behaved.
+   * non-import row is ignored, matching how dedup always behaved. The prefix
+   * is matched with `substr` and `=`, not `LIKE`: `LIKE` is case-insensitive
+   * in SQLite, so it would also return a hand-written `Import-Hash:x` tag,
+   * and `import` slices a fixed-length prefix off every row it gets here and
+   * would treat that `x` as a hash it wrote itself.
    */
   importHashes(): string[] {
     const rows = this.db
       .prepare(
         `SELECT t.tag FROM tags t JOIN frictions f ON f.id = t.friction_id
-         WHERE f.source = 'import' AND t.tag LIKE 'import-hash:%'`,
+         WHERE f.source = 'import' AND substr(t.tag, 1, 12) = 'import-hash:'`,
       )
       .all() as Array<{ tag: string }>;
     return rows.map((r) => r.tag);

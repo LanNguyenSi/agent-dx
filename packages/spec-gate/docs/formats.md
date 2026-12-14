@@ -428,7 +428,7 @@ code on stderr and writes nothing:
 
 | Code | Refused when |
 |---|---|
-| `carry-source-invalid` | `<old-id>` is not a spec ID; `specs` or `specs/<old-id>` is missing or not a directory, or its `source/` exists but is not a directory; `specs`, `specs/<old-id>` or a file read from it resolves outside the repository or is a symlink |
+| `carry-source-invalid` | `<old-id>` is not a spec ID; `specs` or `specs/<old-id>` is missing or not a directory, or its `source/` exists but is not a directory; `specs`, `specs/<old-id>` or a file read from it resolves outside the repository, is a symlink, or has more than one hard link; also a file swapped for a link or for another file while it is being read |
 | `carry-not-draft` | the old `spec.md` has a status other than `draft` |
 | `carry-not-greenfield` | the old spec has no default with reason `greenfield per discovery` and `affects_behavior: true` that a `static` test-plan row with a `check_command_ref` covers |
 | `carry-file-invalid` | `spec.md`, `testplan.yaml` or `bindings.yaml` is missing, a carried file (also `questions.json` or `triage.json` when present) is not a regular file, cannot be read or does not parse, or `spec.md` is not valid UTF-8 |

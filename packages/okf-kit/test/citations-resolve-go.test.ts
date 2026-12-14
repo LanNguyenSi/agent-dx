@@ -291,6 +291,12 @@ describe("citations-resolve Go subtest and suite-method test heads", () => {
       const f = findingFor(findings, citation);
       expect(f, `expected start-not-head for ${citation}`).toBeDefined();
       expect(f?.message).toContain("[test-range-start-not-head]");
+      // The message names the subtest form the grammar accepts, not just
+      // `t.Run(` (the receiver is any identifier and a func literal is
+      // required on the head line).
+      expect(f?.message).toContain(
+        'or "<ident>.Run(..., func(" subtest head line',
+      );
       expect(f?.severity).toBe("warning");
     }
   });
@@ -342,6 +348,9 @@ describe("citations-resolve Go subtest and suite-method test heads", () => {
     );
     expect(f).toBeDefined();
     expect(f?.message).toContain("[test-range-start-not-head]");
+    expect(f?.message).toContain(
+      'or "<ident>.Run(..., func(" subtest head line',
+    );
     expect(f?.severity).toBe("warning");
   });
 

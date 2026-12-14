@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `intake file --carry-from` refuses a source file that has more than one hard
+  link (`carry-source-invalid`) and opens each file it reads without following
+  a link, then checks that the opened file is the one it had checked (same
+  device and inode). A path swapped for a link between the check and the read,
+  or a hard link to a file outside the repository, is no longer read. On a
+  platform without `O_NOFOLLOW` the carry-over is refused instead of reading
+  without that guard. A path swapped for a link or for another file in that
+  window is refused as `carry-source-invalid`.
+
+### Changed
+
+- The rule for a repository path that reaches a git read is now one function,
+  `isRepoPath` in `src/git/repo-path.ts`, used by the lint git primitives, the
+  bindings and tree readers, the closing check and the ignore check. Before,
+  four copies of the rule had to be kept in step. The accepted paths are
+  unchanged.
+
 ## [0.4.0] - 2026-12-09
 
 ### Changed
