@@ -34,13 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed in `docs/export.md`, `docs/closure.md` and `docs/approve.md`.
   `intake file --carry-from` does not carry the file.
 
-### Docs
-
-- `docs/roles.md` gains "Trying spec-gate before you have a command set": what
-  steps [0] to [5] give without a command set, how `--probe-commands` lets a
-  team run the cold-read loop and the final lint, what a probe run proves and
-  what it never proves, and that evidence stamping is out of scope.
-
 ### Security
 
 - `intake file --carry-from` refuses a source file that has more than one hard
@@ -87,6 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 
+- `docs/roles.md` gains "Trying spec-gate before you have a command set": what
+  steps [0] to [5] give without a command set, how `--probe-commands` lets a
+  team run the cold-read loop and the final lint, what a probe run proves and
+  what it never proves, and that evidence stamping is out of scope.
 - `docs/export.md` now says that `export --check` needs no git and no
   merge: it reads `spec.md` and `testplan.yaml` from the work tree, so it
   works on a draft spec directory, and a bare `AC-1` in a slicer return
