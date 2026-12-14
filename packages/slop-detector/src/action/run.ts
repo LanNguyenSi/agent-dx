@@ -240,11 +240,13 @@ export function parseNulList(stdout: string): string[] {
  *
  * The spelling is settled lexically, not against the tree: `path.resolve`
  * and the first containment check fold `.` and `..` segments away before
- * anything is examined, so a dot-dot written into the input (for example a
- * `link/..` back-out after an alias) collapses against the path as spelled
- * and the symlink it names is never opened. That is what keeps the earlier
- * promise intact: only whole prefixes are ever resolved, never a `..` left
- * inside the spelling.
+ * anything is examined, so a dot-dot written into the input (for example the
+ * back-out in `<alias>/dirlink/../a.md`, where `dirlink` is an in-tree
+ * symlink to a directory outside the workspace) collapses against the path as
+ * spelled and the symlink it names is never opened to look for the `..`'s
+ * target: the dot-dot is settled against the spelling, never against where
+ * the link leads. That is what keeps the earlier promise intact: only whole
+ * prefixes are ever resolved, never a `..` left inside the spelling.
  */
 export function workspaceRelative(p: string, root: string): string {
   const abs = path.resolve(root, p);
