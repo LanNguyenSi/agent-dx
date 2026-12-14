@@ -2180,34 +2180,84 @@ describe("git() in a worktree command", () => {
   it.each([
     {
       label: "an absolute PATH entry: gh runs by its absolute path",
-      onPath: "abs",
+      first: "none",
       outcome: "runs",
     },
     {
       label: "a relative PATH entry holding a gh in the repository: not run",
-      onPath: "relative",
+      first: "relative-only",
       outcome: "undefined",
     },
     {
       label: "an empty PATH entry holding a gh in the repository: not run",
-      onPath: "empty",
+      first: "empty-only",
       outcome: "undefined",
     },
-  ])("runGh start, $label", ({ onPath, outcome }) => {
+    {
+      label:
+        "a relative entry before an absolute one: the absolute gh runs, not the repository's",
+      first: "relative",
+      outcome: "runs",
+    },
+    {
+      label:
+        "an empty entry before an absolute one: the absolute gh runs, not the repository's",
+      first: "empty",
+      outcome: "runs",
+    },
+    {
+      label:
+        "a non-executable gh in the first absolute entry: the later valid gh runs",
+      first: "non-executable",
+      outcome: "runs",
+    },
+    {
+      label:
+        "a directory named gh in the first absolute entry: the later valid gh runs",
+      first: "directory",
+      outcome: "runs",
+    },
+  ])("runGh start, $label", ({ first, outcome }) => {
     const f = makeFixture();
     const wt = addWorktree(f, "feat", true);
     const bin = scratchDir("abs-gh");
+    const decoy = scratchDir("decoy-gh");
     const stub = ["#!/bin/sh", 'echo "$0"', ""].join("\n");
     // A gh inside the repository, which a lookup by name from there finds.
-    fs.writeFileSync(path.join(wt, "gh"), stub, { mode: 0o755 });
-    let pathValue: string;
-    if (onPath === "abs") {
-      fs.writeFileSync(path.join(bin, "gh"), stub, { mode: 0o755 });
-      pathValue = `${bin}${path.delimiter}${FIXED_BIN_DIR}`;
-    } else {
-      pathValue = `${onPath === "relative" ? "." : ""}${path.delimiter}${FIXED_BIN_DIR}`;
+    fs.writeFileSync(path.join(wt, "gh"), "#!/bin/sh\necho planted\n", {
+      mode: 0o755,
+    });
+    const entries: string[] = [];
+    switch (first) {
+      case "relative-only":
+        entries.push(".");
+        break;
+      case "empty-only":
+        entries.push("");
+        break;
+      case "relative":
+        entries.push(".");
+        break;
+      case "empty":
+        entries.push("");
+        break;
+      case "non-executable":
+        fs.writeFileSync(path.join(decoy, "gh"), stub, { mode: 0o644 });
+        entries.push(decoy);
+        break;
+      case "directory":
+        fs.mkdirSync(path.join(decoy, "gh"));
+        entries.push(decoy);
+        break;
     }
-    const r = withPath(pathValue, () => runGh(wt, ["--version"]));
+    if (outcome === "runs") {
+      fs.writeFileSync(path.join(bin, "gh"), stub, { mode: 0o755 });
+      entries.push(bin);
+    }
+    entries.push(FIXED_BIN_DIR);
+    const r = withPath(entries.join(path.delimiter), () =>
+      runGh(wt, ["--version"]),
+    );
     if (outcome === "runs") {
       expect(r?.status).toBe(0);
       expect(r?.stdout.trim()).toBe(path.join(bin, "gh"));

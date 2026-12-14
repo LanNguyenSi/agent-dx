@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- `worktree` runs `gh` by the absolute path of the first `gh` found in an absolute `PATH` directory. A `gh` file inside the repository it works in, reached through a relative or empty `PATH` entry, is no longer run. When no `gh` is found the merge lookup reports `gh is not available` as before.
+- `worktree` runs `gh` by the absolute path of the first `gh` found in an absolute `PATH` directory. A `gh` file inside the repository it works in, reached through a relative or empty `PATH` entry, is no longer run. A quoted `PATH` entry on Windows, a literal `~` entry and an unset `PATH` find no `gh`, so the lookup fails closed. When no `gh` is found the merge lookup reports `gh is not available` as before.
 
 ### Changed
 

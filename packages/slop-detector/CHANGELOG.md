@@ -9,8 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- The GitHub Action no longer starts `git diff` inside the checkout it scans. It names the checkout with `git -C <workspace>` and starts git from the directory of the running Node binary, so a program or config placed in the pull request checkout is not picked up by the lookup. The list of changed files is unchanged.
-
+- The GitHub Action no longer starts `git diff` inside the checkout it scans. It names the checkout with `git -C <workspace>` and starts git from the directory of the running Node binary, so a program placed in the pull request checkout is not picked up by the lookup. The list of changed files is unchanged.
 
 ## [0.10.1] - 2026-12-09
 
