@@ -543,6 +543,21 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
     },
     {
+      // A pointer --force would replace, in an .ai that cannot be written:
+      // refused before anything is created.
+      name: "a read-only .ai with a dead pointer",
+      setup: (ws) => {
+        const dir = repo(ws, "alpha");
+        mkdirSync(join(dir, ".ai"));
+        writeFileSync(pointerOf(dir), `${join(ws, "gone")}\n`);
+        makeReadOnly(join(dir, ".ai"));
+        return { args: ["--repo", dir, "--force"], pointerDir: dir };
+      },
+      status: 1,
+      message: "is not writable",
+      skip: isRoot ? "chmod has no effect for root" : undefined,
+    },
+    {
       // Fails after the run directory was created, on every platform: the
       // run directory and the runs directories this call created are removed.
       name: "an installed template that cannot be read",
