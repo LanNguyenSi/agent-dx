@@ -174,7 +174,7 @@ Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, th
 
 ## Repositories git-batch scans
 
-`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts. Every git process `git-batch` starts (all commands, one shared place in the code) is therefore prepared by the procedure below. It was measured with git 2.54: every row and rule that says a program is stopped was checked against a repository that starts that program under plain git.
+`git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts. Every git process `git-batch` starts (all commands, one shared place in the code) is therefore prepared by the procedure below. git itself is started from the directory of the node binary with `-C <repository>` in front of everything else, so on Windows, which looks for `git.exe` in the child's working directory first, a `git.exe` planted in a scanned repository is not found. It was measured with git 2.54: every row and rule that says a program is stopped was checked against a repository that starts that program under plain git.
 
 ### Fixed overrides
 

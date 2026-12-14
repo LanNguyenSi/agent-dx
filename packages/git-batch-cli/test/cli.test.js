@@ -1804,7 +1804,7 @@ function shimSubcommands(calls) {
   return calls.map((call) => {
     const tokens = call.split(" ");
     for (let i = 0; i < tokens.length; i += 1) {
-      if (tokens[i] === "-c") {
+      if (tokens[i] === "-c" || tokens[i] === "-C") {
         i += 1;
         continue;
       }
