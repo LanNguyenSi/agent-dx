@@ -80,7 +80,7 @@ All state for one unit of work lives in a run directory:
   evidence/
 ```
 
-Create it at the start of a run by copying `.ai/workflow/templates/` and fill
+Create it at the start of a run by copying `.ai/workflow/templates/` (or with `orchestrator-workflow run new`, see "Creating and binding a run" below) and fill
 the files as the run progresses. The newest run directory is the active one
 unless a `.ai/run` pointer names one (see below);
 older directories are the auditable history. Do not edit past runs.
@@ -98,14 +98,14 @@ The run directory may live in the workspace's own `.ai/runs/` or in one
 repository's `.ai/runs/`. Either way, bind every repository or worktree the
 run touches to it with a pointer file, `<worktree-root>/.ai/run`:
 
-- Content: the absolute path of the run directory (a `YYYY-MM-DD-<slug>`
-  directory) on the first non-empty line; nothing else is read.
-- Write it before the first implementation commit, and overwrite it at the
-  start of every later run; remove it when no run is active, since a
-  pointer left behind keeps binding that worktree to the old run.
+- Content: the absolute real path (no symbolic link, no `.` or `..`) of a
+  directory holding `00-goal.md`, on the first non-empty line; nothing else is read.
+- Write it before the first implementation commit; `run close` removes it at
+  the end of a run, and `run new` refuses a pointer to a run still on disk
+  unless `--force`, since a pointer left behind keeps binding that worktree to the old run.
 - Before writing it, make sure it is ignored (the repository's `.gitignore`
   or `.git/info/exclude`); never commit it, it carries a machine-local
-  absolute path.
+  absolute path. `orchestrator-workflow run new` and `run bind` write it and `run close` removes it, with the checks in "Creating and binding a run" below.
 
 When a task runs in its own linked worktree, create it with
 `agent-primitives worktree create --setup '<install command>'` and `--smoke
@@ -271,12 +271,64 @@ and update the marker; never start a new run for it. The reviewer is
 mandatory in all three modes: the mode decides who implements, never whether
 an independent review happens.
 
+### Creating and binding a run
+
+Three commands write what the sections above describe; none of them writes
+an outward-grant record, edits an ignore file, or commits anything. Exit 0:
+done; 1: refused (the message names the reason); 2: usage error.
+
+- `orchestrator-workflow run new <slug> [--mode single|delegated|batch]
+  [--outward <classes>] [--repo <path>]... [--runs-dir <dir>] [--force]`
+  creates `<runs-dir>/<YYYY-MM-DD>-<slug>/` (default runs directory:
+  `.ai/runs` in the current directory) from the templates installed at
+  `.ai/workflow/templates/` in the current directory; without them it
+  refuses and names `init` and `apply`. In `00-goal.md` it replaces the
+  `run-base = TODO` line with the HEAD of the first repository, the keyed
+  placeholder line with one `run-base[<basename>]` line per repository (the
+  basename of its work-tree root), and sets the mode marker (default
+  `delegated`) and the outward marker (default `none`; `--outward` takes
+  only `push-branch` and `open-pr`, anything else is a usage error). Each
+  repository's HEAD comes from `git rev-parse HEAD`; a path outside a git
+  work tree or an unborn HEAD is refused, never written as `TODO`. The
+  result must read back as those markers and pass `run check` without a
+  finding or a warning. Without `--repo` the repository of the current
+  directory is bound. With an outward class, stdout says that the class
+  counts as granted only once `03-decisions.md` records the operator's
+  instruction (see [trust and outward](trust-and-outward.md)).
+- `orchestrator-workflow run bind <repo-or-worktree> [--run <dir>] [--force]`
+  adds `run-base[<basename>]` with that repository's HEAD after the run-base
+  lines of an existing run (default: the run the pointer in the current
+  directory names) and writes its pointer. A key the run already has is
+  refused.
+- `orchestrator-workflow run close [<run-dir>] [--repo <path>]...` removes
+  every pointer whose first non-empty line names the run (default: the run
+  the pointer in the current directory names), in the `--repo` directories,
+  the current directory, and, while `00-goal.md` can still be read, the
+  directories its keyed markers name beside the current directory or in
+  the workspace that holds the run (`<root>/<key>` and
+  `<root>/<dir>/<key>`). It compares the pointer text only, so it works
+  after the run directory is deleted, reports each removed pointer, and
+  exits 0 when none matched.
+
+Both writers check every repository (including that `.ai` can be written) before `run new` creates anything, and
+`run new` removes the run directory, the runs directories it created and the pointers it wrote, and puts back the ones it replaced, when a later step fails. A pointer
+is written only when `git check-ignore --no-index` says `.ai/run` is ignored
+(otherwise the message names the line to add), never through a symbolic link
+at `.ai` or `.ai/run`, only when the real path of `.ai` lies in the work
+tree, as a temporary file of mode `0600` renamed over `.ai/run` (a crash between the write and the rename can leave a `.ai/.run.*.tmp` file behind), holding the real path of the run
+directory. An existing pointer that names a run that is gone (no directory,
+or no `00-goal.md` in it) is replaced; one that names a live run (its directory still holds `00-goal.md`) is refused
+unless `--force` is given.
+
 ### Checking a run
 
 `orchestrator-workflow run check [<run-dir>] [--format text|json]` reads one
 run directory and reports; it never writes and never authorizes anything. With
-no `<run-dir>` it follows the `.ai/run` pointer in the current directory (the
-absolute path on its first non-empty line). Exit 0: no finding (warnings
+no `<run-dir>` it follows the `.ai/run` pointer in the current directory, read
+strictly: the first non-empty line must be an absolute path that is its own
+real path (no symbolic link on the way, no `.` or `..` segment) and name a
+directory holding a regular `00-goal.md`, otherwise the pointer is unreadable
+input. Exit 0: no finding (warnings
 allowed); 1: at least one finding; 2: usage error or unreadable input (no
 pointer, no such directory, an unreadable file). It checks the run files the
 mode requires (above) and the markers of `00-goal.md` against one grammar,

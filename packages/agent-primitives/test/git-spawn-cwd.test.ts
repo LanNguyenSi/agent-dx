@@ -19,7 +19,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { revExists, runGitBytes } from "../src/drift/git.js";
 import { patch } from "../src/patch/index.js";
 import { listRegisteredWorktrees } from "../src/probe/isolation.js";
-import { applyPatchForReal } from "../src/probe/mutant.js";
+import {
+  applyPatchForReal,
+  computeMutant,
+  listPatchTouchedPaths,
+} from "../src/probe/mutant.js";
 import { checkoutIdentity } from "../src/snapshot/git.js";
 import { readGitState } from "../src/verify/evidence.js";
 import { gitBytes, gitText } from "../src/worktree/git.js";
@@ -52,8 +56,9 @@ function gitSpawns(): GitSpawn[] {
   );
 }
 
-/** A child that has already exited 0 with no output, for the argv runner. */
-function exitedChild(): ReturnType<typeof spawn> {
+/** A child that has already exited with `code` and no output, for the argv
+ * runner. */
+function exitedChild(code = 0): ReturnType<typeof spawn> {
   const child = new EventEmitter() as EventEmitter & {
     stdout: EventEmitter;
     stderr: EventEmitter;
@@ -62,7 +67,7 @@ function exitedChild(): ReturnType<typeof spawn> {
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
   child.pid = 0;
-  setImmediate(() => child.emit("close", 0));
+  setImmediate(() => child.emit("close", code));
   return child as unknown as ReturnType<typeof spawn>;
 }
 
@@ -93,7 +98,18 @@ interface Row {
   stdout: (repo: string) => string | Buffer;
   /** The repository path as the caller spells it. */
   spell: (repo: string) => string;
-  run: (repo: string) => void | Promise<unknown>;
+  /** `logs` is a fresh directory outside the repository for the log files
+   * and scratch directories of the probe's argv runner. */
+  run: (repo: string, logs: string) => void | Promise<unknown>;
+  /** For the sites that run git in a scratch directory under `logs` instead
+   * of in the repository: the name prefix of that directory. Its absolute
+   * path, a direct child of `logs`, is then what `-C` must name instead of
+   * the repository. */
+  scratchPrefix?: string;
+  /** Stands in for the git process the probe's argv runner starts: its exit
+   * code (default 0), after any change it makes to the scratch directory
+   * named by `-C`. */
+  git?: (gitArgs: string[]) => number;
 }
 
 const absolute = (repo: string): string => repo;
@@ -199,6 +215,76 @@ const ROWS: Row[] = [
       applyPatchForReal(path.join(repo, "m.patch"), repo, logDir()),
   },
   {
+    entry: "probe/mutant listPatchTouchedPaths (patch listing)",
+    subcommand: "apply",
+    stdout: () => "",
+    spell: absolute,
+    scratchPrefix: "patch-list-",
+    run: (repo, logs) =>
+      listPatchTouchedPaths(path.join(repo, "m.patch"), logs, {}),
+  },
+  {
+    // The numstat call fails, so the dry run ends there.
+    entry: "probe/mutant computePatch numstat (computeMutant)",
+    subcommand: "--numstat",
+    stdout: () => "",
+    spell: absolute,
+    scratchPrefix: "mutant-dry-run-",
+    git: (gitArgs) => (gitArgs.includes("--numstat") ? 1 : 0),
+    run: (repo, logs) =>
+      computeMutant(
+        {
+          form: "patch",
+          file: path.join(repo, "a.txt"),
+          patchPath: path.join(repo, "m.patch"),
+        },
+        { root: repo, logDir: logs, originalContent: "a\n" },
+      ),
+  },
+  {
+    // The numstat call lists nothing, the dry-run apply itself fails.
+    entry: "probe/mutant computePatch dry-run apply (computeMutant)",
+    subcommand: "apply",
+    stdout: () => "",
+    spell: absolute,
+    scratchPrefix: "mutant-dry-run-",
+    git: (gitArgs) => (gitArgs.includes("--numstat") ? 0 : 1),
+    run: (repo, logs) =>
+      computeMutant(
+        {
+          form: "patch",
+          file: path.join(repo, "a.txt"),
+          patchPath: path.join(repo, "m.patch"),
+        },
+        { root: repo, logDir: logs, originalContent: "a\n" },
+      ),
+  },
+  {
+    // The dry-run apply "writes" a result that differs by more than one
+    // line, which is what makes the probe read the change back through
+    // `git diff --no-index`.
+    entry: "probe/mutant applied-diff excerpt (computeMutant)",
+    subcommand: "diff",
+    stdout: () => "",
+    spell: absolute,
+    scratchPrefix: "mutant-diff-",
+    git: (gitArgs) => {
+      if (gitArgs.includes("apply") && !gitArgs.includes("--numstat")) {
+        fs.writeFileSync(path.join(gitArgs[1], "a.txt"), "b\nc\n");
+      }
+      return 0;
+    },
+    run: (repo, logs) =>
+      computeMutant(
+        {
+          form: "patch",
+          file: path.join(repo, "a.txt"),
+          patchPath: path.join(repo, "m.patch"),
+        },
+        { root: repo, logDir: logs, originalContent: "a\nb\n" },
+      ),
+  },
+  {
     entry: "verify/evidence git (readGitState)",
     subcommand: "rev-parse",
     stdout: () => "abc\n",
@@ -211,11 +297,15 @@ describe("git children never start in the target repository", () => {
   beforeEach(() => {
     mockedSpawnSync.mockReset();
     mockedSpawn.mockReset();
-    mockedSpawn.mockImplementation(() => exitedChild());
   });
 
   it.each(ROWS)("$entry", async (row) => {
     const repo = tmpRepo();
+    const logs = logDir();
+    mockedSpawn.mockImplementation((_command, args) => {
+      const gitArgs = [...((args as readonly string[] | undefined) ?? [])];
+      return exitedChild(row.git?.(gitArgs) ?? 0);
+    });
     mockedSpawnSync.mockReturnValue({
       status: 0,
       signal: null,
@@ -225,7 +315,7 @@ describe("git children never start in the target repository", () => {
       pid: 0,
     } as unknown as ReturnType<typeof spawnSync>);
 
-    await row.run(row.spell(repo));
+    await row.run(row.spell(repo), logs);
 
     const spawns = gitSpawns().filter(
       (s) => s.command === "git" && s.gitArgs.includes(row.subcommand),
@@ -233,14 +323,24 @@ describe("git children never start in the target repository", () => {
     expect(spawns.length).toBeGreaterThan(0);
     for (const spawn of spawns) {
       // `-C` comes first, before every other argument (`-c` included),
-      // and names the repository as an absolute path, whatever way the
-      // caller spelled it.
+      // and names the directory git works in as an absolute path, whatever
+      // way the caller spelled it: the repository, or for the probe's
+      // scratch directories that directory.
       expect(spawn.gitArgs[0]).toBe("-C");
-      expect(spawn.gitArgs[1]).toBe(repo);
       expect(path.isAbsolute(spawn.gitArgs[1])).toBe(true);
-      // The child starts beside the running node binary, not in the repo.
+      if (row.scratchPrefix === undefined) {
+        expect(spawn.gitArgs[1]).toBe(repo);
+      } else {
+        expect(path.dirname(spawn.gitArgs[1])).toBe(logs);
+        expect(
+          path.basename(spawn.gitArgs[1]).startsWith(row.scratchPrefix),
+        ).toBe(true);
+      }
+      // The child starts beside the running node binary, not in the repo
+      // and not in the scratch directory.
       expect(spawn.cwd).toBe(path.dirname(process.execPath));
       expect(path.resolve(spawn.cwd as string)).not.toBe(repo);
+      expect(path.resolve(spawn.cwd as string)).not.toBe(spawn.gitArgs[1]);
     }
     // No git child of the entry escapes the rule: none lacks `-C`.
     for (const spawn of gitSpawns().filter((s) => s.command === "git")) {

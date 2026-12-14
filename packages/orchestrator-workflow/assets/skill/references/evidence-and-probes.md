@@ -12,7 +12,7 @@ directory and the subagents.
 1. **Understand the goal.** Create the run directory and fill `00-goal.md`,
    including the run-base marker (see Run state): operator request, goal,
    non-goals, constraints, assumptions, open questions. Write the `.ai/run`
-   pointer (see Run state) in every worktree the run touches.
+   pointer (see Run state) in every worktree the run touches. `orchestrator-workflow run new` and `run bind` do both.
    If the task can proceed on reasonable assumptions, proceed without blocking.
 2. **Discover (optional, read-only).** When the goal, the solution, or the
    terrain is unclear, send the explorer subagent before planning. Have it

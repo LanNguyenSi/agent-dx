@@ -134,9 +134,13 @@ a missing or unreadable operator manifest for `apply`, a symbolic link on a
 path the installer would touch (see "Ownership and re-runs"), or `uninstall`
 without `--yes` in a non-interactive session. Every other run exits `0`, including an
 `apply` skipped by a pin and an install that reported conflicts. `doctor`,
-`adopt`, `validate-review-report`, `validate-briefing`, and `run check` have
-their own exit codes, listed in [Operator-level install](operator-install.md), the
+`adopt`, `validate-review-report`, `validate-briefing`, and the `run`
+commands have their own exit codes, listed in [Operator-level install](operator-install.md), the
 [`validate-review-report` CLI reference](validate-review-report.md), the
 [`validate-briefing` CLI reference](validate-briefing.md), and, for `run check`
 (0 no finding, warnings allowed; 1 at least one finding; 2 usage error or
-unreadable input), the [README "Run check" section](../README.md#run-check).
+unreadable input) and `run new`, `run bind` and `run close` (0 done; 1
+refused, for example missing templates, a path outside a git work tree, an
+unborn HEAD, a pointer git does not ignore, a symbolic link at `.ai` or
+`.ai/run`, or a pointer to another live run without `--force`; 2 usage error,
+including an unknown `--outward` class), the [README "Run check" section](../README.md#run-check).

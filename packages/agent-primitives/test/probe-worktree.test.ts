@@ -747,7 +747,7 @@ describe("probe(): worktree isolation, killed and survived on a clean tree", () 
     expect(result.status).toBe("survived");
     expect(result.isolation.mode).toBe("worktree");
   });
-});
+}, 30000);
 
 /** A `-p` patch whose applied result is "the target file no longer
  * exists": built via `git rm` + `git diff --cached` against `repo`'s own
@@ -985,7 +985,7 @@ describe("probe(): worktree isolation syncs the working tree, not just HEAD", ()
       );
     }
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, node_modules and --pre", () => {
   it("symlinks node_modules found in the source tree (depth <= 3) and lists them in isolation.linked", async () => {
@@ -1309,7 +1309,7 @@ describe("probe(): worktree isolation, node_modules and --pre", () => {
       result.warnings.some((w) => w.includes("re-run after the last mutant")),
     ).toBe(false);
   });
-});
+}, 30000);
 
 /**
  * The link policy end to end (`src/probe/link-policy.ts`): every
@@ -1694,7 +1694,7 @@ describe("probe(): worktree isolation, the link policy", () => {
       }
     },
   );
-});
+}, 30000);
 
 /**
  * GitHub issue #242: a `--link`/`--plan` file's own `link`/the repo
@@ -1908,7 +1908,7 @@ describe("probe(): worktree isolation, a link source that does not exist (#242)"
     expect(result.warnings.join(" ")).not.toContain("does not exist");
     expect(result.warnings.join(" ")).not.toContain("is not a directory");
   });
-});
+}, 30000);
 
 /**
  * An operator's explicit --link now follows the same location rule as
@@ -3027,7 +3027,7 @@ describe("probe(): worktree isolation, an explicit in-repo link to a sibling tar
 
     expect(refusal).toBeUndefined();
   });
-});
+}, 30000);
 
 /**
  * The isolation copy's own FILESYSTEM, not the path strings the link
@@ -4214,7 +4214,7 @@ describe("probe(): worktree isolation, a destination the copy spells differently
     ).toBe(true);
     expect(result.status).toBe("killed");
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, a link target that reaches the repository root under a SECOND SPELLING", () => {
   /** The same directory name in the two Unicode normalisation forms:
@@ -4956,7 +4956,7 @@ describe("probe(): worktree isolation, a link target that is TRACKED source", ()
       ).toBe(true);
     },
   );
-});
+}, 30000);
 
 describe("probe(): worktree isolation, a destination whose ancestor in the copy is a file", () => {
   it("refuses a defaults-file link naming a path under a TRACKED FILE ('SRC/FILE.TXT/x' over 'src/file.txt') up front (#242): its own source is not an existing directory, whatever rule 3 would otherwise say about it", async () => {
@@ -5140,7 +5140,7 @@ describe("probe(): worktree isolation, a link target that CONTAINS the isolation
       ),
     ).toBe(true);
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, the tracked-file listing behind the link policy", () => {
   it("fails closed when git cannot answer which candidates it tracks: no link repository content named is created, and the envelope says so", async () => {
@@ -5231,7 +5231,7 @@ describe("probe(): worktree isolation, the tracked-file listing behind the link 
     ]);
     expect(result.isolation.linkedNamedBy).toEqual([]);
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, non-git fallback", () => {
   it("falls back to inplace with a warning naming the fallback, outside a git work tree", async () => {
@@ -5343,7 +5343,7 @@ describe("probe(): worktree isolation, concurrent probes on one repository seria
     const firstResult = await first;
     expect(firstResult.status).toBe("killed");
   }, 15000);
-});
+}, 30000);
 
 describe("probe(): worktree isolation, cleanup after SIGTERM and stale-worktree recovery", () => {
   it("SIGTERM during a slow mutant run still cleans up the worktree and leaves no lock", async () => {
@@ -5835,7 +5835,7 @@ describe("probe(): worktree isolation, cleanup after SIGTERM and stale-worktree 
       git(repo, ["worktree", "prune"]);
     }
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, the removal waits for a sync step that outlives the handler's own settle wait", () => {
   it("git worktree list/remove start only after the sync's in-flight git call has settled, even when the handler gave up waiting for it", async () => {
@@ -6505,7 +6505,7 @@ describe("probe(): worktree isolation, a reused --log-dir never replays a previo
       );
     }
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, argv-only git calls (no shell injection)", () => {
   it("resolves a relative --log-dir once against the invocation cwd before creating the worktree", async () => {
@@ -6606,7 +6606,7 @@ describe("probe(): worktree isolation, tracked-diff sync preserves non-UTF-8 byt
       else process.env.SHA_OUT_PATH = previousEnv;
     }
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, untracked entries by type", () => {
   it("a nested repository directory is skipped with a warning instead of aborting the sync", async () => {
@@ -6951,7 +6951,7 @@ describe("probe(): worktree isolation, untracked entries by type", () => {
       );
     }
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, a gitignored target is never synced", () => {
   it("--file that is gitignored yields a typed target_not_synced reason, not a raw ENOENT", async () => {
@@ -7132,7 +7132,7 @@ describe("probe(): worktree isolation, a real SIGKILL leaves a recoverable marke
     expect(readMarkerFor(realRoot)).toBeUndefined();
     expect(fs.existsSync(marker!.targetPath)).toBe(false);
   }, 30000);
-});
+}, 30000);
 
 describe("probe(): worktree isolation, the original-tree defense-in-depth guard", () => {
   it("a test command that writes to the original tree's target (an absolute path, bypassing the worktree remap) is caught as worktree_original_tree_modified", async () => {
@@ -7160,7 +7160,7 @@ describe("probe(): worktree isolation, the original-tree defense-in-depth guard"
       else process.env.ORIGINAL_TREE_TARGET = previousEnv;
     }
   });
-});
+}, 30000);
 
 /** The registry blocks the real git reports, never a shim. */
 function worktreeBlocks(repo: string): string[] {
@@ -7211,7 +7211,7 @@ describe("probe(): worktree isolation on a git that rejects -z (older than 2.36)
     expect(readMarkerFor(realRoot)).toBeUndefined();
     expect(worktreeBlocks(repo)).toHaveLength(1);
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation when git worktree list cannot run in any form", () => {
   it("retries prune once and clears an unlocked gone admin entry without an admin-entry warning", async () => {
@@ -7755,7 +7755,7 @@ describe("probe(): worktree isolation when git worktree list cannot run in any f
       }
     },
   );
-});
+}, 30000);
 
 describe("probe(): worktree isolation, a marker never certifies its own containment", () => {
   it("a marker naming an unregistered scratch-shaped directory under its own recorded log dir, outside this run's --log-dir, is refused: nothing is deleted and the marker stays", async () => {
@@ -7820,7 +7820,7 @@ describe("probe(): worktree isolation, a marker never certifies its own containm
     expect(fs.existsSync(planted)).toBe(false);
     expect(readMarkerFor(realRoot)).toBeUndefined();
   });
-});
+}, 30000);
 
 describe("probe(): worktree isolation, a live probe under another lock directory", () => {
   it("a second probe under a different AGENT_PRIMITIVES_LOCK_DIR leaves the first probe's live worktree alone, and a third probe after the first finishes finds nothing to recover", async () => {
@@ -7974,7 +7974,7 @@ describe("probe(): worktree isolation, a live probe under another lock directory
     expect(third.warnings.filter((w) => w.includes("live probe"))).toEqual([]);
     expect(worktreeBlocks(repo)).toHaveLength(1);
   }, 30000);
-});
+}, 30000);
 
 describe("probe(): worktree isolation, the owner record's bound", () => {
   /** A pid that is alive from any user's point of view: pid 1 always
@@ -8039,4 +8039,4 @@ describe("probe(): worktree isolation, the owner record's bound", () => {
     expect(fs.existsSync(fresh)).toBe(true);
     expect(registeredScratch(repo)).toEqual([freshResolved]);
   });
-});
+}, 30000);

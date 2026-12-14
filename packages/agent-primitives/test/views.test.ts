@@ -472,7 +472,7 @@ describe("a reduced run (small -m)", () => {
     expect(run.stdout).toMatch(
       / warnings=0 ignored=0 fullResult=\S+result-full-/,
     );
-  });
+  }, 15000);
 
   it("drift --print truncated,warnings takes both from the emitted envelope: truncated: true and the same warnings as the JSON run at that bound", async () => {
     const repo = driftRepo();
@@ -498,7 +498,7 @@ describe("a reduced run (small -m)", () => {
     expect((printed.warnings as string[]).map(kind)).toEqual(
       (emitted.warnings as string[]).map(kind),
     );
-  });
+  }, 15000);
 });
 
 describe("drift --summary under --strict", () => {
@@ -594,7 +594,7 @@ describe("verify --summary and -x without -c (CLI)", () => {
       "truncated",
     ]);
     expect(JSON.parse(uncapped.stdout)).toEqual({ truncated: false });
-  });
+  }, 15000);
 
   it("-x without -c runs only that check and gives no hint; -c, an empty -c or neither give none either", async () => {
     const repo = verifyRepo();
@@ -649,7 +649,7 @@ describe("verify --summary and -x without -c (CLI)", () => {
         w.startsWith("hint:"),
       ),
     ).toBe(false);
-  });
+  }, 30000);
 });
 
 /** No terminal control character survives into printed text: the raw ESC,

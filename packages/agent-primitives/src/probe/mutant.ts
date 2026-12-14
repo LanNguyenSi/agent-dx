@@ -582,11 +582,12 @@ export type PatchTouchedPathsResult =
  * shaped extra-path check once `--file` (explicit or derived) is known,
  * since that one also has to compare each touched path against it.
  *
- * Run from a scratch directory rather than the containment root: like
- * `computePatch`'s own numstat call, this only parses the patch's own
- * recorded paths and never touches disk, so `git apply --numstat` does
- * not require its cwd to be a git repository, or to contain anything the
- * patch names.
+ * Run against a scratch directory (`-C`) rather than the containment
+ * root: like `computePatch`'s own numstat call, this only parses the
+ * patch's own recorded paths and never touches disk, so `git apply
+ * --numstat` does not require that directory to be a git repository, or
+ * to contain anything the patch names. The child itself starts beside
+ * the node binary (`gitChildCwd`), like every other git child.
  */
 export async function listPatchTouchedPaths(
   patchPath: string,
@@ -598,9 +599,12 @@ export async function listPatchTouchedPaths(
   const absPatchPath = path.resolve(patchPath);
   const numstatResult = await runArgv(
     "git",
-    probeGitArgv(["apply", "--numstat", "--", absPatchPath]),
+    gitDirArgs(
+      scratchDir,
+      probeGitArgv(["apply", "--numstat", "--", absPatchPath]),
+    ),
     {
-      cwd: scratchDir,
+      cwd: gitChildCwd(),
       env: scratchGitEnv(scratchDir),
       logDir: scratchDir,
       timeoutMs: gitApply.timeoutMs ?? DEFAULT_GIT_APPLY_TIMEOUT_MS,
@@ -764,18 +768,21 @@ async function computeAppliedDiffExcerpt(
     });
     const diffResult = await runArgv(
       "git",
-      probeGitArgv([
-        ...GIT_DIFF_READ_CONFIG_ARGS,
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-index",
-        "--unified=0",
-        "--",
-        `before/${base}`,
-        `after/${base}`,
-      ]),
-      { ...runOptions, cwd: diffDir, logDir: diffDir },
+      gitDirArgs(
+        diffDir,
+        probeGitArgv([
+          ...GIT_DIFF_READ_CONFIG_ARGS,
+          "diff",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-index",
+          "--unified=0",
+          "--",
+          `before/${base}`,
+          `after/${base}`,
+        ]),
+      ),
+      { ...runOptions, cwd: gitChildCwd(), logDir: diffDir },
     );
     cleanupScratchContent();
     // `git diff --no-index` exits 0 for "no difference" (unreachable
@@ -1201,8 +1208,11 @@ async function computePatch(
   };
   const numstatResult = await runArgv(
     "git",
-    probeGitArgv(["apply", "--numstat", "--", absPatchPath]),
-    { cwd: scratchDir, env: scratchGitEnv(scratchDir), ...runOptions },
+    gitDirArgs(
+      scratchDir,
+      probeGitArgv(["apply", "--numstat", "--", absPatchPath]),
+    ),
+    { cwd: gitChildCwd(), env: scratchGitEnv(scratchDir), ...runOptions },
   );
   if (numstatResult.exitCode !== 0) {
     const stopped = stoppedReason(numstatResult);
@@ -1258,13 +1268,16 @@ async function computePatch(
   // back as "no content change" on that machine and not on another.
   const result = await runArgv(
     "git",
-    probeGitArgv([
-      ...GIT_CONTENT_WRITE_CONFIG_ARGS,
-      "apply",
-      "--",
-      absPatchPath,
-    ]),
-    { cwd: scratchDir, env: scratchGitEnv(scratchDir), ...runOptions },
+    gitDirArgs(
+      scratchDir,
+      probeGitArgv([
+        ...GIT_CONTENT_WRITE_CONFIG_ARGS,
+        "apply",
+        "--",
+        absPatchPath,
+      ]),
+    ),
+    { cwd: gitChildCwd(), env: scratchGitEnv(scratchDir), ...runOptions },
   );
   const logPaths = [numstatResult.logPath, result.logPath];
   if (result.exitCode !== 0) {
