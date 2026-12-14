@@ -69,7 +69,8 @@ interface Fixture {
   work: string;
 }
 
-function makeFixture(): Fixture {
+/** `refFormat` is handed to `git init --ref-format` for the main checkout. */
+function makeFixture(refFormat?: "reftable"): Fixture {
   const base = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "agent-primitives-wt-sweep-")),
   );
@@ -82,7 +83,14 @@ function makeFixture(): Fixture {
   fs.mkdirSync(root);
   fs.mkdirSync(work);
   git(base, ["init", "-q", "--bare", "-b", "main", origin]);
-  git(base, ["init", "-q", "-b", "main", repo]);
+  git(base, [
+    "init",
+    "-q",
+    ...(refFormat === undefined ? [] : [`--ref-format=${refFormat}`]),
+    "-b",
+    "main",
+    repo,
+  ]);
   write(repo, "a.txt", "one\n");
   write(repo, "shared.txt", "base\n");
   write(repo, ".gitignore", "*.log\n");
@@ -1401,6 +1409,188 @@ describe("worktree remove and sweep: a branch that moves after the checks", () =
   });
 });
 
+/**
+ * Every check of a removal measures the commit `git worktree list` showed
+ * for the worktree before the first check, the one the deletion is pinned
+ * to, not whatever `HEAD` is when a check runs. A `git` stand-in moves the
+ * worktree's HEAD to another commit on the removal's status call and back on
+ * the call of the last check before the final read of HEAD, so that, if the
+ * checks pass, the final read sees the listed commit again and `head_moved`
+ * cannot catch it.
+ */
+describe("worktree remove and sweep: a HEAD that moves away and back during the checks", () => {
+  interface Aba {
+    f: Fixture;
+    wt: string;
+    /** The listed commit. */
+    listed: string;
+    PATH: string;
+  }
+
+  /** The stand-in's PATH: HEAD of `wt` is detached at `mid` when the
+   * `statusCall`-th status runs, and switched back to `branch` when the
+   * listing of ignored files runs, the last git call before the read. */
+  function movingGit(
+    f: Fixture,
+    wt: string,
+    branch: string,
+    mid: string,
+    statusCall: number,
+    ghPath: string,
+  ): string {
+    const bin = path.join(f.base, "abagitbin");
+    fs.mkdirSync(bin);
+    const realGit = path.join(FIXED_BIN_DIR, "git");
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        'case " $* " in',
+        '  *" status --porcelain "*)',
+        "    n=0",
+        `    if [ -f '${f.base}/status.count' ]; then read -r n < '${f.base}/status.count'; fi`,
+        "    n=$((n + 1))",
+        `    echo "$n" > '${f.base}/status.count'`,
+        `    if [ "$n" = '${String(statusCall)}' ]; then`,
+        `      (cd '${wt}' && '${realGit}' checkout -q --detach '${mid}') || exit 3`,
+        `      : > '${f.base}/away'`,
+        "    fi",
+        "    ;;",
+        '  *" --others --ignored "*)',
+        `    if [ -f '${f.base}/away' ] && [ ! -f '${f.base}/back' ]; then`,
+        `      : > '${f.base}/back'`,
+        `      (cd '${wt}' && '${realGit}' checkout -q '${branch}') || exit 3`,
+        "    fi",
+        "    ;;",
+        "esac",
+        `exec '${realGit}' "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    return `${bin}${path.delimiter}${ghPath}`;
+  }
+
+  /** `feat` has a commit no remote has and that is not merged; HEAD goes
+   * to the pushed tip of the base meanwhile. */
+  function unpushedFeature(refFormat?: "reftable"): Aba {
+    const f = makeFixture(refFormat);
+    const wt = addWorktree(f, "feat", path.join(f.root, "feat"));
+    commitHere(wt, "own.txt", "own work");
+    const listed = head(wt);
+    const mid = git(f.repo, ["rev-parse", "origin/main"]).trim();
+    const ghPath = ghStub(f);
+    return {
+      f,
+      wt,
+      listed,
+      PATH: movingGit(f, wt, "feat", mid, 1, ghPath),
+    };
+  }
+
+  /** `feat` sits on the tip of the base (merged, nothing unpushed, no
+   * commit of its own); HEAD goes to an unpushed commit off the commit
+   * before that tip meanwhile. */
+  function freshFeature(statusCall: number): Aba {
+    const f = makeFixture();
+    serverCommit(f, "server.txt", "server\n");
+    fetchPrune(f);
+    const wt = addWorktree(f, "feat", path.join(f.root, "feat"));
+    const listed = head(wt);
+    const first = git(f.repo, ["rev-parse", "main"]).trim();
+    const mid = git(f.repo, [
+      "commit-tree",
+      "-p",
+      first,
+      "-m",
+      "elsewhere",
+      `${first}^{tree}`,
+    ]).trim();
+    const ghPath = ghStub(f);
+    return {
+      f,
+      wt,
+      listed,
+      PATH: movingGit(f, wt, "feat", mid, statusCall, ghPath),
+    };
+  }
+
+  function expectKept(a: Aba): void {
+    expect(fs.existsSync(a.wt)).toBe(true);
+    expect(git(a.f.repo, ["rev-parse", "feat"]).trim()).toBe(a.listed);
+  }
+
+  /** The stand-in really moved HEAD away, and, when the checks passed far
+   * enough to reach its second call, back. */
+  function expectMoved(a: Aba, back: boolean): void {
+    expect(fs.existsSync(path.join(a.f.base, "away"))).toBe(true);
+    expect(fs.existsSync(path.join(a.f.base, "back"))).toBe(back);
+  }
+
+  interface Row {
+    name: string;
+    make: () => Aba;
+    args: (a: Aba) => string[];
+    /** The removal's refusal, or `undefined` when it goes through. */
+    refusal: string | undefined;
+  }
+  const rows: Row[] = [
+    {
+      name: "remove --require-merged refuses a commit that is not merged, though HEAD was at the merged tip of the base while it was checked",
+      make: unpushedFeature,
+      args: (a) => ["remove", a.wt, "--require-merged"],
+      refusal: "branch_not_merged",
+    },
+    {
+      name: "remove refuses a commit that no remote has, though HEAD was at a pushed commit while it was counted",
+      make: unpushedFeature,
+      args: (a) => ["remove", a.wt],
+      refusal: "unpushed_commits",
+    },
+    {
+      name: "remove in a reftable store refuses a commit that no remote has, though HEAD was at a pushed commit while it was counted",
+      make: () => unpushedFeature("reftable"),
+      args: (a) => ["remove", a.wt],
+      refusal: "unpushed_commits",
+    },
+    {
+      name: "remove removes a worktree whose listed commit is pushed, though HEAD was at an unpushed commit while it was counted",
+      make: () => freshFeature(1),
+      args: (a) => ["remove", a.wt],
+      refusal: undefined,
+    },
+    {
+      // The sweep's listing runs the first status, the removal the second.
+      name: "sweep leaves a worktree with no commit of its own alone, though HEAD was off the fork point while that was measured",
+      make: () => freshFeature(2),
+      args: (a) => ["sweep", "--root", a.f.root],
+      refusal: "no_own_commits",
+    },
+  ];
+
+  it.each(rows)("$name", async (row) => {
+    const a = row.make();
+    const sweep = row.args(a)[0] === "sweep";
+    const r = await cli(a.f.work, row.args(a), { PATH: a.PATH });
+    if (row.refusal === undefined) {
+      expect(r.code, r.stdout + r.stderr).toBe(0);
+      expect(fs.existsSync(a.wt)).toBe(false);
+    } else if (sweep) {
+      expect(r.code, r.stdout + r.stderr).toBe(1);
+      expect(entryFor(r, a.wt)).toMatchObject({
+        action: "skipped",
+        refusal: row.refusal,
+      });
+      expectKept(a);
+    } else {
+      expect(r.code, r.stdout + r.stderr).toBe(2);
+      expect(r.json.reason).toBe(row.refusal);
+      expectKept(a);
+    }
+    expectMoved(a, row.refusal === undefined);
+  });
+});
+
 describe("worktree remove and sweep: files whose edits git status does not show", () => {
   const flags = ["assume-unchanged", "skip-worktree"] as const;
 
@@ -1672,6 +1862,172 @@ describe("worktree remove and sweep: files whose edits git status does not show"
     const r = await cli(f.work, ["remove", wt]);
     expect(r.code, r.stdout + r.stderr).toBe(0);
     expect(fs.existsSync(wt)).toBe(false);
+  });
+
+  /** A pushed `feat` worktree that tracks `sub` as a gitlink (mode 160000)
+   * to `commit`, which is the commit of a repository nested at `sub` when
+   * `nested` is set. */
+  function gitlinkWorktree(nested: boolean): { f: Fixture; wt: string } {
+    return pushedWorktree((dir) => {
+      let commit = head(dir);
+      if (nested) {
+        git(dir, ["init", "-q", "-b", "main", "sub"]);
+        commitHere(path.join(dir, "sub"), "inner.txt", "inner");
+        commit = head(path.join(dir, "sub"));
+      }
+      git(dir, [
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${commit},sub`,
+      ]);
+      git(dir, ["commit", "-q", "-m", "gitlink"]);
+    });
+  }
+
+  interface GitlinkRow {
+    name: string;
+    nested: boolean;
+    /** What the work tree has at `sub`. */
+    fill: (wt: string) => void;
+    flag?: "assume-unchanged" | "skip-worktree";
+    args: string[];
+    /** `removed`, or the reason of the refusal. */
+    outcome: "removed" | "worktree_dirty" | "worktree_remove_failed";
+  }
+  const filesInSub = (wt: string): void => write(wt, "sub/f.txt", "work\n");
+  const gitlinkRows: GitlinkRow[] = [
+    {
+      name: "a directory with files and no .git entry, which git status does not show",
+      nested: false,
+      fill: filesInSub,
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a directory with files and no .git entry, flagged assume-unchanged",
+      nested: false,
+      fill: filesInSub,
+      flag: "assume-unchanged",
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a directory with files and no .git entry, flagged skip-worktree",
+      nested: false,
+      fill: filesInSub,
+      flag: "skip-worktree",
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a directory with files and no .git entry, and --force removes it",
+      nested: false,
+      fill: filesInSub,
+      args: ["--force"],
+      outcome: "removed",
+    },
+    {
+      name: "a directory with files and a dangling symbolic link named .git",
+      nested: false,
+      fill: (wt) => {
+        filesInSub(wt);
+        fs.symlinkSync("no-such-target", path.join(wt, "sub/.git"));
+      },
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a directory with files and a fifo named .git",
+      nested: false,
+      fill: (wt) => {
+        filesInSub(wt);
+        execFileSync("mkfifo", [path.join(wt, "sub/.git")]);
+      },
+      args: [],
+      outcome: "worktree_dirty",
+    },
+    {
+      name: "a repository of its own whose .git is a file that names its git directory, as in a submodule checkout",
+      nested: true,
+      fill: (wt) => {
+        const gitDir = path.join(path.dirname(wt), "sub-gitdir");
+        fs.renameSync(path.join(wt, "sub/.git"), gitDir);
+        write(wt, "sub/.git", `gitdir: ${gitDir}\n`);
+      },
+      args: [],
+      outcome: "worktree_remove_failed",
+    },
+    {
+      name: "an empty directory, an unpopulated submodule",
+      nested: false,
+      fill: (wt) => fs.mkdirSync(path.join(wt, "sub")),
+      args: [],
+      outcome: "removed",
+    },
+    {
+      name: "a directory that is a repository of its own, with a .git entry, which git itself refuses to remove",
+      nested: true,
+      fill: () => undefined,
+      args: [],
+      outcome: "worktree_remove_failed",
+    },
+  ];
+
+  it.each(gitlinkRows)(
+    "remove, for a gitlink path that is $name",
+    async (row) => {
+      const { f, wt } = gitlinkWorktree(row.nested);
+      row.fill(wt);
+      if (row.flag !== undefined) {
+        git(wt, ["update-index", `--${row.flag}`, "sub"]);
+      }
+      expect(git(wt, ["status", "--porcelain", "--untracked-files=all"])).toBe(
+        "",
+      );
+
+      const r = await cli(f.work, ["remove", wt, ...row.args]);
+      if (row.outcome === "removed") {
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(fs.existsSync(wt)).toBe(false);
+        return;
+      }
+      expect(r.code, r.stdout + r.stderr).toBe(2);
+      expect(r.json.reason).toBe(row.outcome);
+      if (row.outcome === "worktree_dirty") {
+        expect(r.json.details.gitlinks).toEqual(["sub"]);
+        expect(r.json.message).toContain("sub is tracked as a submodule");
+        expect(r.json.message).toContain("--force");
+        expect(fs.readFileSync(path.join(wt, "sub/f.txt"), "utf8")).toBe(
+          "work\n",
+        );
+      }
+      expect(fs.existsSync(wt)).toBe(true);
+    },
+  );
+
+  it("names every gitlink directory that holds files and no .git entry, the first three in the message", async () => {
+    const { f, wt } = pushedWorktree((dir) => {
+      for (const name of ["s1", "s2", "s3", "s4"]) {
+        git(dir, [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          `160000,${head(dir)},${name}`,
+        ]);
+      }
+      git(dir, ["commit", "-q", "-m", "gitlinks"]);
+    });
+    for (const name of ["s1", "s2", "s3", "s4"]) {
+      write(wt, `${name}/f.txt`, "work\n");
+    }
+
+    const r = await cli(f.work, ["remove", wt]);
+    expect(r.code, r.stdout + r.stderr).toBe(2);
+    expect(r.json.reason).toBe("worktree_dirty");
+    expect(r.json.details.gitlinks).toEqual(["s1", "s2", "s3", "s4"]);
+    expect(r.json.message).toContain("s1, s2, s3, and 1 more are tracked");
+    expect(fs.existsSync(path.join(wt, "s4/f.txt"))).toBe(true);
   });
 });
 

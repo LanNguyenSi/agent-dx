@@ -5331,7 +5331,7 @@ esac`,
       expect(r.code, r.stdout + r.stderr).toBe(2);
       expect(r.json.reason).toBe("unpushed_state_unknown");
       expect(r.json.message).toContain(
-        "git cannot name the commit HEAD points at in this worktree",
+        "git cannot name the commit being measured in this worktree",
       );
       expect(listedWorktrees(f.repo)).toContain(wt);
     });
@@ -5340,13 +5340,14 @@ esac`,
       const f = makeFixture({ refFormat: "reftable" });
       const { wt, sha } = makeUnpushed(f);
       // An answer the walk would read as an option that selects no commit,
-      // so a walk from it would count nothing as unpushed.
+      // so a walk from it would count nothing as unpushed. The walk names
+      // the commit by the sha the listing showed, not as `HEAD`.
       const env = {
         PATH: gitWrapper(
           f,
           "git-head-not-an-oid",
           `case " $* " in
-  *' rev-parse --verify HEAD^{commit} '*)
+  *' rev-parse --verify ${sha}^{commit} '*)
     printf '%s\\n' '--branches=no-such-branch'
     exit 0;;
 esac`,
@@ -5365,7 +5366,7 @@ esac`,
         env,
       );
       expect(r.json.message).toContain(
-        'git named "--branches=no-such-branch" as the commit HEAD points at in this worktree',
+        'git named "--branches=no-such-branch" as the commit being measured in this worktree',
       );
     });
 

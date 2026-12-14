@@ -50,7 +50,8 @@ export interface RemoveWorktreeOptions {
    * has happened by then, and the outcome is `sync` in the result. */
   syncMain?: boolean;
   /** Refuse (`no_own_commits`) a branch whose tip is its fork point with
-   * the base (`merge-base HEAD <base>` is `HEAD`): it has no commit of its
+   * the base (the merge base of the commit being measured and `<base>` is that
+   * commit): it has no commit of its
    * own, which is what a worktree created a moment ago looks like, and an
    * ancestry verdict cannot tell it from finished work. Set by `worktree
    * sweep` only; a plain `remove` keeps taking such a branch. */
@@ -227,7 +228,8 @@ function deleteCheckedBranch(
  * skip-worktree that is present in the work tree, as `<path> is flagged
  * <flag>`, or why that could not be told. */
 type FlaggedFiles =
-  { ok: true; flagged: string[] } | { ok: false; why: string };
+  | { ok: true; flagged: string[]; gitlinkDirs: string[] }
+  | { ok: false; why: string };
 
 /**
  * Tracked paths whose edits `git status` does not show. A path flagged
@@ -238,10 +240,21 @@ type FlaggedFiles =
  * present in the work tree (a file, a link, a directory, anything `lstat`
  * finds) is listed, edited or not. A flagged path that is absent (a sparse
  * checkout leaves it out) has nothing in it to lose and is not listed, nor
- * is a submodule entry (mode 160000): git's own `worktree remove` refuses
- * a populated submodule without --force (worktree_remove_failed), and an
- * unpopulated one has nothing tracked in it. The paths are read from `git ls-files -s -v -z`; a listing that
- * cannot be read, or a path that cannot be inspected, is `ok: false`.
+ * is a submodule entry (mode 160000) that is flagged: git's own `worktree
+ * remove` refuses a populated submodule without --force
+ * (worktree_remove_failed), and an unpopulated one has nothing tracked in
+ * it.
+ *
+ * One more kind of path is listed whether flagged or not: a gitlink entry
+ * (mode 160000) whose path is a directory that is not empty and holds no
+ * `.git` entry. It is no submodule checkout, so git neither refuses to
+ * remove it nor reports what is in it as untracked, and everything in it
+ * would go with the worktree unseen (`gitlinkDirs`). An empty directory
+ * (an unpopulated submodule) and a directory with a `.git` entry (a
+ * populated one) are not listed.
+ *
+ * The paths are read from `git ls-files -s -v -z`; a listing that cannot be
+ * read, or a path that cannot be inspected, is `ok: false`.
  */
 function flaggedFiles(target: string): FlaggedFiles {
   const listing = gitBytes(target, ["ls-files", "-s", "-v", "-z"], {
@@ -254,6 +267,7 @@ function flaggedFiles(target: string): FlaggedFiles {
     };
   }
   const flagged: string[] = [];
+  const gitlinkDirs: string[] = [];
   const records = listing.stdout.toString("latin1").split("\0");
   let offset = 0;
   for (const record of records) {
@@ -276,9 +290,14 @@ function flaggedFiles(target: string): FlaggedFiles {
     }
     const assumeUnchanged = tag !== tag.toUpperCase();
     const skipWorktree = tag.toUpperCase() === "S";
-    if (!assumeUnchanged && !skipWorktree) continue;
-    if (mode === "160000") continue;
     const rel = bytes.subarray(tab + 1);
+    if (mode === "160000") {
+      const plain = plainDirectoryAt(target, rel);
+      if (typeof plain === "string") return { ok: false, why: plain };
+      if (plain) gitlinkDirs.push(renderBytes(rel));
+      continue;
+    }
+    if (!assumeUnchanged && !skipWorktree) continue;
     const label = `${renderBytes(rel)} is flagged ${[
       ...(assumeUnchanged ? ["assume-unchanged"] : []),
       ...(skipWorktree ? ["skip-worktree"] : []),
@@ -294,7 +313,38 @@ function flaggedFiles(target: string): FlaggedFiles {
     }
     flagged.push(label);
   }
-  return { ok: true, flagged };
+  return { ok: true, flagged, gitlinkDirs };
+}
+
+/**
+ * Whether the tracked path `rel` below `target` is a directory that holds
+ * something and no submodule checkout marker (`true`), is not (`false`:
+ * absent, not a directory, empty, or with a marker), or cannot be inspected
+ * (the reason, as a string). A link is not followed. The marker is a `.git`
+ * entry that is a directory or a regular file (a repository, or the
+ * `gitdir:` file of a submodule): a link, a fifo or another kind of entry
+ * named `.git` is none, since git does not treat the directory as a
+ * checkout then and the files in it would go unseen.
+ */
+function plainDirectoryAt(target: string, rel: Buffer): boolean | string {
+  const full = Buffer.concat([Buffer.from(target), Buffer.from(path.sep), rel]);
+  try {
+    if (!fs.lstatSync(full).isDirectory()) return false;
+    if (fs.readdirSync(full).length === 0) return false;
+    try {
+      const marker = fs.lstatSync(
+        Buffer.concat([full, Buffer.from(`${path.sep}.git`)]),
+      );
+      return !(marker.isDirectory() || marker.isFile());
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw err;
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    return `cannot inspect ${renderBytes(rel)}, a gitlink path: ${messageOf(err)}`;
+  }
 }
 
 /**
@@ -416,6 +466,19 @@ export async function removeWorktree(
     );
   }
 
+  // The commit `git worktree list` showed for the worktree before the first
+  // check (an unborn branch is the zero id: none). Every check that reads
+  // HEAD below reads this commit instead, because the branch deletion at the
+  // end is pinned to it: a HEAD that moved away and back while the checks
+  // ran must not be what they measured. Without one, they read `HEAD`.
+  const listedHead =
+    entry.head !== undefined &&
+    /^[0-9a-f]{40,64}$/.test(entry.head) &&
+    !/^0+$/.test(entry.head)
+      ? entry.head
+      : undefined;
+  const headRev = listedHead ?? "HEAD";
+
   // A status that did not finish is a failed status: `status_unknown`
   // below, which `--force` overrides like any other unknown state.
   const status = git(
@@ -452,6 +515,15 @@ export async function removeWorktree(
         `${target}: ${flags.flagged.slice(0, 3).join(", ")}${more > 0 ? `, and ${String(more)} more` : ""}, so git status does not show edits to ${one ? "it" : "them"}; clear the flag (\`git update-index --no-assume-unchanged\` or \`--no-skip-worktree\`) or pass --force to remove the worktree with ${one ? "it" : "them"}`,
         "worktree_dirty",
         { flagged: flags.flagged.slice(0, DIRTY_DETAIL_LINES) },
+      );
+    }
+    if (flags.gitlinkDirs.length > 0) {
+      const one = flags.gitlinkDirs.length === 1;
+      const more = flags.gitlinkDirs.length - 3;
+      throw new WorktreeRefusal(
+        `${target}: ${flags.gitlinkDirs.slice(0, 3).join(", ")}${more > 0 ? `, and ${String(more)} more` : ""} ${one ? "is" : "are"} tracked as a submodule but ${one ? "is a directory" : "are directories"} with files in ${one ? "it" : "them"} and no .git entry (no submodule checkout), so git status does not show what is in ${one ? "it" : "them"} and removing the worktree would delete ${one ? "it" : "them"} unseen; move or delete ${one ? "it" : "them"} first, or pass --force to remove the worktree with ${one ? "it" : "them"}`,
+        "worktree_dirty",
+        { gitlinks: flags.gitlinkDirs.slice(0, DIRTY_DETAIL_LINES) },
       );
     }
   }
@@ -491,11 +563,12 @@ export async function removeWorktree(
           }
         : mergeVerdict(
             target,
-            "HEAD",
+            headRev,
             entry.branch,
             base.ref,
             base.ghBase,
             base.label,
+            "HEAD",
           );
   if (o.requireMerged === true && o.force !== true && merged !== null) {
     if (merged.merged === "no") {
@@ -514,7 +587,7 @@ export async function removeWorktree(
     }
   }
 
-  const unpushed = unpushedCommits(target);
+  const unpushed = unpushedCommits(target, headRev);
   if (
     (unpushed.error !== undefined || unpushed.status !== 0) &&
     o.force !== true
@@ -540,11 +613,12 @@ export async function removeWorktree(
           }
         : mergeVerdict(
             target,
-            "HEAD",
+            headRev,
             entry.branch,
             base.ref,
             base.ghBase,
             base.label,
+            "HEAD",
           );
   }
   const mergedIntoBase = merged !== null && merged.merged === "yes";
@@ -579,11 +653,11 @@ export async function removeWorktree(
 
   if (o.requireOwnCommits === true) {
     // Fails closed: a fork point or a tip that cannot be read is a refusal.
-    const tip = commitSha(target, "HEAD", { trustObjectsOnly: true });
+    const tip = commitSha(target, headRev, { trustObjectsOnly: true });
     const fork =
       base === undefined
         ? undefined
-        : git(target, ["merge-base", "HEAD", base.ref], {
+        : git(target, ["merge-base", headRev, base.ref], {
             boundMs: GIT_WALK_BOUND_MS,
             trustObjectsOnly: true,
           });
@@ -624,19 +698,14 @@ export async function removeWorktree(
 
   // The last read before the first change: the worktree's HEAD must still
   // be the commit `git worktree list` showed before the first check, which
-  // is also the one the branch deletion compares against. A HEAD that can
-  // be read and moved while the checks ran, and is still moved, refuses
-  // here, with or without --force; one moved away and back before this read
-  // is not seen. When the listing showed no commit (an unborn branch is the
+  // is also the one the checks measured and the branch deletion compares
+  // against. A HEAD that can be read and moved while the checks ran, and is
+  // still moved, refuses here, with or without --force; one moved away and
+  // back before this read is not seen, and the checks did not see it
+  // either. When the listing showed no commit (an unborn branch is the
   // zero id) or HEAD names none now (unborn, or a commit object that is
   // missing), whether it moved cannot be told: a refusal without --force,
   // which fails closed, and nothing to refuse with it.
-  const listedHead =
-    entry.head !== undefined &&
-    /^[0-9a-f]{40,64}$/.test(entry.head) &&
-    !/^0+$/.test(entry.head)
-      ? entry.head
-      : undefined;
   const headNow = commitSha(target, "HEAD", { trustObjectsOnly: true });
   if (
     headNow !== undefined &&
