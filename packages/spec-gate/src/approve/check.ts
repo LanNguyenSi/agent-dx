@@ -79,6 +79,11 @@ import {
 import { checkSpecChangesConfig } from "../lint/rules/refs.js";
 import { checkBindingsLogAt, lintSpecDir } from "../lint/run.js";
 import type { GitInputs, Loaded, RuleContext } from "../lint/types.js";
+import {
+  PROBE_ARTEFACT_CODE,
+  PROBE_ARTEFACT_FILE,
+  probeArtefactAtCommit,
+} from "../probe-artefact.js";
 import { checkRepository, type RepoCheckFinding } from "../repo/index.js";
 import {
   decodeUtf8,
@@ -1162,6 +1167,22 @@ function proposedAndClean(
     return fails(
       "status-not-proposed",
       `the status at ${whereOf(s)} is ${state.status}; only a proposed spec is approved`,
+    );
+  }
+  let probed: boolean;
+  try {
+    probed = probeArtefactAtCommit(s.git.repo, s.at, s.specPath);
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return fails(
+      "git-failed",
+      `whether ${whereOf(s)} holds ${PROBE_ARTEFACT_FILE} could not be read`,
+    );
+  }
+  if (probed) {
+    return fails(
+      PROBE_ARTEFACT_CODE,
+      `${PROBE_ARTEFACT_FILE} exists in the spec directory at ${whereOf(s)}: the spec was tried against a probe command set and is not approved on it`,
     );
   }
   if (s.mode === "merged" && s.git.head !== s.defaultCommit) {

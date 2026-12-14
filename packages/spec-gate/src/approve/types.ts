@@ -135,6 +135,7 @@ export const FAILURE_CODES = {
   "head-moved": [4],
   "default-ref-moved": [4],
   "bindings-after-merge": [4],
+  "probe-artefact-present": [4],
   "approval-not-verifiable": [5],
   "approval-not-enforced": [6],
   "spec-changes-config": [7],

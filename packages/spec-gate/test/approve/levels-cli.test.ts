@@ -28,7 +28,7 @@ import {
   Stub,
   TOKEN,
 } from "../host/stub.js";
-import { REMOTE_MAIN } from "../lint/git-helpers.js";
+import { REMOTE_MAIN, SPEC_REL } from "../lint/git-helpers.js";
 import {
   CONFIG,
   OFF_CHAIN,
@@ -323,3 +323,24 @@ describe("spec-gate approve-check and approval", { timeout: 120_000 }, () => {
     expect(gapCodes(report)).toEqual(["approval-disabled"]);
   });
 });
+
+describe(
+  "spec-gate approve-check and a probe artefact in the spec directory",
+  { timeout: 120_000 },
+  () => {
+    it("committed at the head: exit 1, condition 4 says probe-artefact-present, the rest holds", async () => {
+      const built = await build();
+      const head = await built.repo.commit(
+        { [`${SPEC_REL}/review/coldread.probe.md`]: "a probe cold read\n" },
+        "probe artefact",
+      );
+      const s = keep({ ...built, head });
+      hostOf(s, "enforced");
+      const run = await approveCheck(s);
+      expect(run.code).toBe(1);
+      const report = reportOf(run);
+      expect(cond(report, 4).code).toBe("probe-artefact-present");
+      expect(report.approved).toBe(false);
+    });
+  },
+);

@@ -63,6 +63,7 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `ci-pairs-too-many` | `--github-repo` was given and the counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs (the refusal is made before the host is asked, and repeats nothing from the evidence) |
 | `start-invalid`, `head-invalid` | `--start` or `--head` is not a full commit id (40 or 64 lower-case hex digits) |
 | `spec-dir-invalid` | the spec directory is a symbolic link, not a directory, or a path that cannot be read from a commit |
+| `probe-artefact-present` | the spec directory holds an entry at `review/coldread.probe.md` (a file, a link or a directory), or the path cannot be checked: the spec was tried against a probe command set, see [roles.md](roles.md); checked once the directory is known to be a directory, before `bindings.yaml` and `evidence/` are read |
 | the loader's codes | `bindings.yaml` exists and does not load, or a file under `evidence/` does not load (no row is judged from half-read evidence; `lint` names the findings) |
 | `git-input-invalid` | `--repo` or `--default-ref` does not resolve, validated as for `lint`; unlike `lint`, a shallow repository and several merge bases are not refused, since the check measures no range |
 | `start-not-a-commit`, `head-not-a-commit` | the id is no commit of the repository |

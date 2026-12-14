@@ -43,6 +43,11 @@ async function cli(
   return { code: run.code, stdout: run.stdout, stderr: run.stderr };
 }
 
+/** Puts a probe artefact of one kind at the path it is given. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type MakeProbe = (file: string) => void;
+
 function argsOf(
   s: Scenario,
   options: { start?: string; head?: string; defaultRef?: string } = {},
@@ -75,6 +80,48 @@ function specFile(s: Scenario, name: string): string {
 }
 
 describe("spec-gate closure: refusals", { timeout: 60_000 }, () => {
+  it.each<[string, MakeProbe]>([
+    ["a regular file", (file) => fs.writeFileSync(file, "a probe cold read\n")],
+    ["a dangling symlink", (file) => fs.symlinkSync("no-such-target", file)],
+    ["a directory", (file) => fs.mkdirSync(file)],
+  ])(
+    "refuses a review/coldread.probe.md in the spec directory, %s",
+    async (_what, make) => {
+      const s = await scenario();
+      fs.mkdirSync(specFile(s, "review"), { recursive: true });
+      make(specFile(s, "review/coldread.probe.md"));
+      const run = await cli(argsOf(s));
+      expect(run.stdout).toBe("");
+      expect(run.code).toBe(2);
+      expect(run.stderr).toMatch(
+        /^spec-gate: closure: probe-artefact-present: review\/coldread\.probe\.md is present or cannot be checked: [^\n]+\n$/,
+      );
+    },
+  );
+
+  it("a review entry that is not a directory holds no probe artefact: the report is printed", async () => {
+    const s = await scenario();
+    fs.rmSync(specFile(s, "review"), { recursive: true, force: true });
+    fs.writeFileSync(specFile(s, "review"), "not a directory\n");
+    const run = await cli(argsOf(s));
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain('"format":"spec-gate-closure/1"');
+  });
+
+  it.runIf(process.getuid?.() !== 0)(
+    "a review directory that cannot be searched is not taken for an absent probe artefact",
+    async () => {
+      const s = await scenario();
+      fs.mkdirSync(specFile(s, "review"), { recursive: true });
+      fs.chmodSync(specFile(s, "review"), 0o000);
+      try {
+        await refused(argsOf(s), "probe-artefact-present");
+      } finally {
+        fs.chmodSync(specFile(s, "review"), 0o755);
+      }
+    },
+  );
+
   it("refuses a spec.md at the merged spec commit that is not a valid spec", async () => {
     const s = await scenario({ spec: "no frontmatter\n" });
     await refused(argsOf(s), "spec-invalid");

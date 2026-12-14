@@ -329,6 +329,12 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   tree, so its verdict is about the head only when the two are the same. An
   edited, added or removed file fails this, and so does a file the repository
   ignores, a link, and a checkout that rewrites line ends.
+- The spec directory at the commit that is judged holds no entry at
+  `review/coldread.probe.md`, of any type (`probe-artefact-present`; `git-failed`
+  when the tree cannot be read). Such a spec was tried against a probe command
+  set (see [roles.md](roles.md)) and is not approved on it. The tree of the
+  commit is read, never the work tree, so a probe file that only the work tree
+  holds is `worktree-not-head`.
 - There is a measuring base (`ambiguous-merge-base` and `git-failed`
   otherwise, see "The measuring base"); the lint does not run without one.
 - The final lint (`lint --final` with `--repo` and `--default-ref`, never
@@ -351,7 +357,8 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
   `default-ref-moved`.
 
-Codes: `spec-unreadable`, `status-not-proposed`, `worktree-not-head`,
+Codes: `spec-unreadable`, `status-not-proposed`, `probe-artefact-present`,
+`worktree-not-head`,
 `ambiguous-merge-base`, `lint-failed`, `lint-errors`, `head-moved`,
 `default-ref-moved`, `git-failed`, `shallow-repository`; after the merge also
 `checkout-not-default-tip`, `bindings-after-merge`, and, when where the

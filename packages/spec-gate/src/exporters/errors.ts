@@ -14,6 +14,7 @@ export type ExportErrorCode =
   | "not-proposed"
   | "not-merged"
   | "not-regular"
+  | "probe-artefact-present"
   | "not-utf8"
   | "input-missing"
   | "input-too-large"

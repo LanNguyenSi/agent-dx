@@ -63,6 +63,11 @@ import {
   type FindingSink,
 } from "../lint/load.js";
 import type { EvidenceFiles, RuleFinding } from "../lint/types.js";
+import {
+  PROBE_ARTEFACT_CODE,
+  PROBE_ARTEFACT_MESSAGE,
+  probeArtefactInWorkTree,
+} from "../probe-artefact.js";
 import { isRepoPath, lastFirstParentChange } from "./git.js";
 import { judgeRow, kindNeedsEnvelopes, type CountedEnvelope } from "./rules.js";
 import {
@@ -239,6 +244,9 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   }
   if (dirState !== "directory") {
     refuse("spec-dir-invalid", `${specDir} is not a directory`);
+  }
+  if (probeArtefactInWorkTree(specDir)) {
+    refuse(PROBE_ARTEFACT_CODE, PROBE_ARTEFACT_MESSAGE);
   }
   const findings: RuleFinding[] = [];
   const sink: FindingSink = {

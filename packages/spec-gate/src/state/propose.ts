@@ -6,7 +6,9 @@
  * the lint), the spec directory is `<root>/<name>`, one level below the spec
  * root of the repository (`specs`, or the `specs_root` of the config at the
  * reference commit), the frontmatter status is `draft`, no
- * `bindings.log` exists, and every file the final lint reads from the work
+ * `bindings.log` exists, the spec directory carries no probe artefact
+ * (`review/coldread.probe.md`, an entry of any type: `probe-artefact-present`),
+ * and every file the final lint reads from the work
  * tree is, at its exact path, byte for byte the file at `HEAD` (the propose
  * entry hashes the committed `bindings.yaml`, so the work tree must not hold
  * another one). The lint reads these (`loadInputs`, `loadAcks` and
@@ -42,6 +44,11 @@ import {
   type Spec,
 } from "../formats/index.js";
 import { LintGitError, checkIgnore, describeIgnore } from "../lint/git/exec.js";
+import {
+  PROBE_ARTEFACT_CODE,
+  PROBE_ARTEFACT_MESSAGE,
+  probeArtefactInWorkTree,
+} from "../probe-artefact.js";
 import { resolveHead } from "../lint/git/index.js";
 import {
   hasGitInputs,
@@ -422,6 +429,11 @@ export function proposeSpecDir(
   }
   const evidenceProblem = compareEvidence(dir, git, specPath);
   if (evidenceProblem !== null) return refuse(evidenceProblem);
+  // Every other refusal about the files the lint reads comes first, so a spec
+  // directory that cannot be read is reported as that and not as a probe.
+  if (probeArtefactInWorkTree(dir)) {
+    return refuse(`${PROBE_ARTEFACT_CODE}: ${PROBE_ARTEFACT_MESSAGE}`);
+  }
 
   let specText: string;
   try {
