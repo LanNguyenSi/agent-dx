@@ -65,6 +65,7 @@ import {
   readCarrySource,
   assertCarryId,
 } from "../intake/index.js";
+import { requireCheckedRepo } from "../intake/git.js";
 import type {
   CarrySource,
   SourceAttachment,
@@ -185,6 +186,7 @@ async function resolveRepoDir(
       `--repo ${JSON.stringify(repo)} is not a directory${err instanceof IntakeError ? "" : ` (${errnoCode(err)})`}`,
     );
   }
+  await requireCheckedRepo(repo, timeoutMs);
   return path.resolve(repo);
 }
 

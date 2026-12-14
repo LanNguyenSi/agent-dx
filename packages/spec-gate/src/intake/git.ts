@@ -17,6 +17,11 @@ import {
   runProcess,
   type ProcessRun,
 } from "../git/runner.js";
+import {
+  REPO_LAYOUT_ARGS,
+  gitDirProblem,
+  parseRepoLayout,
+} from "../canonical/git-hardening.js";
 import { IntakeError } from "./errors.js";
 import { DEFAULT_GIT_TIMEOUT_SECONDS } from "./timeout.js";
 
@@ -93,20 +98,60 @@ function failureReason(err: unknown): string {
   return err instanceof ProcessFailure ? err.message : "git did not run";
 }
 
-/** The git toplevel of `cwd`, or a `no-git-toplevel` error. */
+/**
+ * The top level of the work tree git finds from `dir`, once the repository it
+ * found there passed the layout check of `gitDirProblem` (the check the
+ * digest and the lint make). The paths come from one lookup that starts at
+ * `dir`, so a git directory found by walking up is the one that is checked.
+ * `null` when `dir` is not inside a work tree, or git printed no layout.
+ * Needs a git that knows `--path-format=absolute` (2.31 or newer).
+ */
+async function checkedLayout(
+  dir: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  const out = await gitOrNull(dir, [...REPO_LAYOUT_ARGS], timeoutMs);
+  const layout = out === null ? null : parseRepoLayout(out);
+  if (layout === null) return null;
+  const problem = gitDirProblem(
+    layout.toplevel,
+    layout.gitDir,
+    layout.commonDir,
+  );
+  if (problem !== null) {
+    throw new IntakeError(
+      "repo-invalid",
+      `the repository at the current or given directory is not a plain git checkout: ${problem}`,
+    );
+  }
+  return layout.toplevel;
+}
+
+/** The git toplevel of `cwd`, or a `no-git-toplevel` or `repo-invalid` error. */
 export async function gitToplevel(
   cwd: string,
   timeoutMs: number,
 ): Promise<string> {
-  const out = await gitOrNull(cwd, ["rev-parse", "--show-toplevel"], timeoutMs);
-  const toplevel = out?.trim() ?? "";
-  if (toplevel === "") {
+  const toplevel = await checkedLayout(cwd, timeoutMs);
+  if (toplevel === null) {
     throw new IntakeError(
       "no-git-toplevel",
       "the current directory is not inside a git repository; pass --repo",
     );
   }
   return toplevel;
+}
+
+/**
+ * The layout check for a `--repo` directory: a repository that fails it is
+ * refused as `repo-invalid`. A directory git reports no layout for is left to
+ * the git calls that follow, which fail on it as they always did.
+ */
+export async function requireCheckedRepo(
+  repoDir: string,
+  timeoutMs: number,
+): Promise<void> {
+  await checkedLayout(repoDir, timeoutMs);
 }
 
 const REMOTE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;

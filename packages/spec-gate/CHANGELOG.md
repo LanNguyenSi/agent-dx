@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   platform without `O_NOFOLLOW` the carry-over is refused instead of reading
   without that guard. A path swapped for a link or for another file in that
   window is refused as `carry-source-invalid`.
+- `intake file` and `intake github` now check the layout of the repository
+  before the first fetch, both for the repository found from the current
+  directory and for `--repo`, with the check `digest` and `lint` make: a `.git`
+  entry that is a symbolic link or a gitdir file that leads to another git
+  directory, or a common git directory inside the work tree, is refused as
+  `repo-invalid`. A linked worktree and a separate git directory outside the
+  work tree are still accepted. The check compares paths in the form the file
+  system reports (`realpath.native`), so a spelling in another case on a
+  case-insensitive volume no longer makes a gitdir file that names the right
+  directory look like it names another one; this applies to `digest` and
+  `lint` too. The check needs git 2.31 or newer for `--path-format=absolute`,
+  which the existing requirement of git 2.38 for the other protections already
+  covers.
 
 ### Changed
 

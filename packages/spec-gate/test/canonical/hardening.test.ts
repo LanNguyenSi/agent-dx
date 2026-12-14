@@ -267,6 +267,17 @@ describe("gitDirProblem and parseRepoLayout", () => {
     expect(gitDirProblem(top, dir, common)).toBe(elsewhere);
   });
 
+  it("part 2, a gitdir file: a spelling of its path in another case leads to the git directory on a case-insensitive volume", (ctx) => {
+    const { top, o, gitfile } = pair();
+    const store = o("store");
+    if (!fs.existsSync(path.join(path.dirname(store), "STORE"))) {
+      // a spelling in another case cannot be produced on a case-sensitive volume
+      ctx.skip();
+    }
+    gitfile(`gitdir: ${path.join(path.dirname(store), "STORE")}\n`);
+    expect(gitDirProblem(top, store, store)).toBeNull();
+  });
+
   it("part 2: a .git file that is not a gitdir file is refused", () => {
     const { top, o, gitfile } = pair();
     const store = o("store");
@@ -611,6 +622,32 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       expect(found.stderr).toContain(layout.why);
       expect(found.stdout).toBe("");
       expect(found.code).toBe(2);
+      // intake refuses the same layout, from the current directory and with --repo
+      const ticket = path.join(scratch, "ticket.txt");
+      fs.writeFileSync(ticket, "Goal: a ticket\n");
+      for (const where of [
+        { args: [], cwd: evil },
+        { args: ["--repo", evil], cwd: scratch },
+      ]) {
+        const run = await runBounded(
+          process.execPath,
+          [
+            cliPath,
+            "intake",
+            "file",
+            ticket,
+            "--id",
+            "sg-layout",
+            ...where.args,
+          ],
+          { cwd: where.cwd, env },
+        );
+        const label = `intake ${where.args.join(" ")}`;
+        expect(run.stderr, label).toContain("repo-invalid");
+        expect(run.stderr, label).toContain(layout.why);
+        expect(run.stdout, label).toBe("");
+        expect(run.code, label).not.toBe(0);
+      }
       // git was reached, and no call carried the dropped setting
       const calls = shimCalls(shim.log);
       expect(calls.some((c) => c.includes("--absolute-git-dir"))).toBe(true);
@@ -632,6 +669,25 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       expect(run.stderr, args.join(" ")).toContain(
         "its common git directory lies inside the work tree",
       );
+    }
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      for (const [args, cwd] of [
+        [[], repo],
+        [["--repo", repo], scratch],
+      ] as const) {
+        const label = `${verb.join(" ")} ${args.join(" ")}`;
+        const run = await cli([...verb, "--id", "sg-inside", ...args], cwd);
+        expect(run.stdout, label).toBe("");
+        expect(run.stderr, label).toContain("repo-invalid");
+        expect(run.stderr, label).toContain(
+          "its common git directory lies inside the work tree",
+        );
+      }
     }
   });
 

@@ -72,7 +72,9 @@ export function applyGitSwitches(
 
 function real(p: string): string | null {
   try {
-    return fs.realpathSync(p);
+    // The native form so a spelling in another case on a case-insensitive
+    // volume is compared with the case on disk.
+    return fs.realpathSync.native(p);
   } catch {
     return null;
   }
