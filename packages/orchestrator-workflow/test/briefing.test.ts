@@ -577,6 +577,82 @@ describe("validateBriefing: the input text", () => {
       "prose found after the closing ```yaml fence; only the fenced block was validated",
     ]);
   });
+
+  const REFERENCES = {
+    test: readFileSync(
+      join(PACKAGE_DIR, "assets/skill/references/test-rules.md"),
+      "utf8",
+    ),
+    verification: readFileSync(
+      join(PACKAGE_DIR, "assets/skill/references/verification-set-rules.md"),
+      "utf8",
+    ),
+    replay: readFileSync(
+      join(PACKAGE_DIR, "assets/skill/references/github-actions-replay.md"),
+      "utf8",
+    ),
+  };
+  const AFTER_WARNING =
+    "prose found after the closing ```yaml fence; only the fenced block was validated";
+
+  it.each([
+    ["test rules alone", [REFERENCES.test]],
+    ["verification set rules alone", [REFERENCES.verification]],
+    ["github actions replay rules alone", [REFERENCES.replay]],
+    [
+      "all three, one order",
+      [REFERENCES.test, REFERENCES.verification, REFERENCES.replay],
+    ],
+    [
+      "all three, another order",
+      [REFERENCES.replay, REFERENCES.test, REFERENCES.verification],
+    ],
+    [
+      "test rules heading with trailing spaces",
+      [REFERENCES.test.replace(/^(.*)\n/, "$1   \n")],
+    ],
+    [
+      "test rules then an extra section",
+      [REFERENCES.test, "## Something\n\nextra consumer text\n"],
+    ],
+  ])("accepts the appended kit references silently: %s", (_name, sections) => {
+    const yaml = stringifyYaml(briefing("explorer"));
+    const result = validateBriefing(
+      `\`\`\`yaml\n${yaml}\`\`\`\n\n${sections.join("\n")}`,
+    );
+    expect(result.valid).toBe(true);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["plain prose", "thanks\n", [AFTER_WARNING]],
+    [
+      "prose and then a recognised heading",
+      `thanks\n\n${REFERENCES.test}`,
+      [AFTER_WARNING],
+    ],
+    [
+      "an indented recognised heading",
+      REFERENCES.test.replace(/^/, "    "),
+      [AFTER_WARNING],
+    ],
+    ["an unrecognised heading", "## Something\n\ntext\n", [AFTER_WARNING]],
+  ])("still warns for trailing text: %s", (_name, trailing, warnings) => {
+    const yaml = stringifyYaml(briefing("explorer"));
+    const result = validateBriefing(`\`\`\`yaml\n${yaml}\`\`\`\n${trailing}`);
+    expect(result.valid).toBe(true);
+    expect(result.warnings).toEqual(warnings);
+  });
+
+  it("keeps the before-warning when a reference follows prose before the fence", () => {
+    const yaml = stringifyYaml(briefing("explorer"));
+    const result = validateBriefing(
+      `Briefing:\n\`\`\`yaml\n${yaml}\`\`\`\n\n${REFERENCES.test}`,
+    );
+    expect(result.warnings).toEqual([
+      "prose found before the opening ```yaml fence; only the fenced block was validated",
+    ]);
+  });
 });
 
 describe("parseBriefingRules and loadBriefingRules", () => {

@@ -3,6 +3,7 @@ import { resolve as resolvePath } from "node:path";
 
 import { parseDocument } from "yaml";
 
+import { readAsset } from "./assets.js";
 import { extractYamlSource } from "./review-report.js";
 import type { Diagnostic } from "./review-report.js";
 
@@ -1090,6 +1091,24 @@ function applyRules(
   });
 }
 
+/** Shipped references the kit appends after a briefing's YAML block. */
+const TRAILING_REFERENCES = [
+  "skill/references/test-rules.md",
+  "skill/references/verification-set-rules.md",
+  "skill/references/github-actions-replay.md",
+] as const;
+
+/** First non-empty line of each shipped reference, read at runtime. */
+function trailingReferenceHeadings(): string[] {
+  return TRAILING_REFERENCES.map(
+    (path) =>
+      readAsset(path)
+        .split(/\r?\n/)
+        .find((line) => line.trim().length > 0)
+        ?.trimEnd() ?? "",
+  ).filter((heading) => heading.length > 0);
+}
+
 /**
  * Validates a briefing against the Subagent input contract's structure, the
  * narrow-round line forms when `constraints` declare a narrow round, and the
@@ -1100,7 +1119,10 @@ export function validateBriefing(
   rules: readonly BriefingRule[] = [],
 ): BriefingResult {
   const diagnostics: Diagnostic[] = [];
-  const { yamlText, warnings } = extractYamlSource(raw);
+  const { yamlText, warnings } = extractYamlSource(
+    raw,
+    trailingReferenceHeadings(),
+  );
   const unreadable = (diagnostic: Diagnostic): BriefingResult => ({
     valid: false,
     diagnostics: [diagnostic],
