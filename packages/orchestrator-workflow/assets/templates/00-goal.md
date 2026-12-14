@@ -13,7 +13,7 @@
      recorded in 03-decisions.md. See AGENTS.md's Outward-facing
      actions rule. -->
 <!-- spec: ref = none -->
-<!-- Spec binding for this run, at most one spec: none, or ref = <spec-dir>@<commit>, digest = sha256:<hex> (the two values the spec tool's export for this workflow prints); a malformed or duplicated marker blocks the run, and no task edits the bound spec. Grammar and handling: the skill's spec-handover reference. -->
+<!-- Spec marker for this run, at most one: ref = none, ref = <spec-dir>@<commit>, digest = sha256:<hex> (bound; the two values the spec tool's export prints), or advisory = <spec-dir>@<commit> (extra verification, no digest); a malformed or duplicated marker blocks the run, and no task edits a bound spec. Grammar and handling: the skill's spec-handover reference. -->
 
 ## Operator Request
 

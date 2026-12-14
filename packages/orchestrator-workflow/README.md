@@ -237,7 +237,9 @@ A run can bind itself to one approved spec with the `spec` marker in
 nothing, and the bound form
 `<!-- spec: ref = <spec-dir>@<commit>, digest = sha256:<hex> -->` names the
 spec directory, the commit the spec is read at, and the digest of the spec's
-normative layer at that commit. One spec per run, and no task of the run edits
+normative layer at that commit. A third form,
+`<!-- spec: advisory = <spec-dir>@<commit> -->`, uses a spec as an extra
+verification layer without binding it. One spec per run, and no task of the run edits
 the bound spec's normative files. When the spec itself is the problem the
 implementer stops and returns `status: blocked` with `interrupt_reason` set to
 one of `contradicts-acceptance`, `unsolvable`, or `too-many-open-questions`

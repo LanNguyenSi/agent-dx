@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A third `spec` marker form, `<!-- spec: advisory = <spec-dir>@<7 to 40
+  lower-case hex> -->`, uses a spec as an advisory extra verification layer:
+  `run check` accepts it, a digest suffix, `advisory = none`, upper-case hex or
+  a commit of fewer than 7 digits is `spec-malformed`, and an advisory line
+  next to another `spec` line is `spec-duplicate`. The spec-handover reference
+  gains an "The advisory marker" subsection (no interrupt, no digest duty,
+  spec findings at most medium, completeness check of the slicer return with
+  `spec-gate export <draft-dir> --check <file>`), and the reviewer's spec check
+  is no gate for an advisory run.
+
 ## [0.60.0] - 2026-12-14
 
 ### Added

@@ -32,7 +32,9 @@ the operator may authorize a critical waiver.
 ## Spec handover
 
 A run whose `00-goal.md` carries a bound `spec` marker (the shipped default
-`<!-- spec: ref = none -->` binds nothing; the bound form names a spec directory
+`<!-- spec: ref = none -->` binds nothing; the advisory form
+`<!-- spec: advisory = <spec-dir>@<commit> -->` binds nothing either and the
+spec check is no gate; the bound form names a spec directory
 and the commit the spec is read at, with the digest of the spec's normative
 layer there) uses the two contracts above unchanged in shape and gains spec
 touch points. Its `acceptance_criteria` and its test-plan rows arrive as data

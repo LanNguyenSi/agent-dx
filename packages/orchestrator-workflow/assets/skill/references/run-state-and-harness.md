@@ -348,7 +348,7 @@ the strictest the readers share:
 | `<!-- solution-acceptance: run-base[<repo>] = <40 lower-case hex> -->` | one per repository, none allowed | repeated key, value not 40 lower-case hex (`TODO` included), any other shape; a key of the form `<...>` is the template's placeholder and is ignored |
 | `<!-- solution-acceptance: mode = single\|delegated\|batch -->` | exactly one | missing, repeated, any other value |
 | `<!-- outward: classes = none -->` or `... = push-branch, open-pr -->` (a comma-separated subset) | exactly one | missing, repeated, an empty entry, an unknown class, `none` next to another entry |
-| `<!-- spec: ref = none -->` or `... = <spec-dir>@<7 to 40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` | at most one | repeated, any other value |
+| `<!-- spec: ref = none -->`, `... = <spec-dir>@<7 to 40 lower-case hex>, digest = sha256:<64 lower-case hex> -->` or `<!-- spec: advisory = <spec-dir>@<7 to 40 lower-case hex> -->` | at most one | repeated, any other value (an advisory line with a digest, with `none`, or with fewer than 7 hex digits included) |
 
 A line counts as a marker only outside fenced code blocks and outside HTML
 comments that started on an earlier line. Where the consumers above fall

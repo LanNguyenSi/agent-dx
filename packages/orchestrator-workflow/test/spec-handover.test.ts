@@ -167,6 +167,12 @@ describe("the reviewer's spec-check duty", () => {
     expect(reviewerMd).toContain("beyond its `fail_match`");
   });
 
+  it("makes the spec check no gate and caps findings at medium for an advisory marker", () => {
+    expect(reviewerMd).toContain(
+      "With an advisory `spec` marker (`advisory = <spec-dir>@<commit>`) the spec check is no gate, and spec-gate findings are capped at medium.",
+    );
+  });
+
   it("makes a spec check that could not run a high finding, never a pass", () => {
     expect(reviewerMd).toContain(
       'A spec check that could not run is a high finding (named "spec check not run"), never a pass.',
@@ -186,6 +192,16 @@ describe("the definition site repeats the reviewer and closure rules", () => {
   it("makes a final-lint error or a foreign digest a high finding", () => {
     expect(specHandover).toContain(
       "A final-lint error at the head, or a digest other than the marker's, is a high finding that blocks acceptance, waivable only with the recorded rationale the review gate requires for a high.",
+    );
+  });
+
+  it("defines the advisory marker in its own subsection with the capped severity and the completeness gate", () => {
+    expect(specHandover).toContain("### The advisory marker");
+    expect(specHandover).toContain(
+      "Findings the spec tool raises are recorded in `05-review-findings.md` at most as `medium`.",
+    );
+    expect(specHandover).toContain(
+      "`spec-gate export <draft-dir> --check <file>`",
     );
   });
 
@@ -237,7 +253,7 @@ describe("the route and the definition site", () => {
 
   it("the definition site blocks a malformed or duplicated marker", () => {
     expect(unwrap(specHandover)).toContain(
-      "more than one `spec` line, or a line that is neither `none` nor the bound form, blocks the run rather than being ignored",
+      "more than one `spec` line, or a line that is none of the `none` form, the bound form and the advisory form below, blocks the run rather than being ignored",
     );
   });
 });
