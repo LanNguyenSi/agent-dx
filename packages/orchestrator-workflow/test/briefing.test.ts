@@ -608,6 +608,10 @@ describe("validateBriefing: the input text", () => {
       [REFERENCES.replay, REFERENCES.test, REFERENCES.verification],
     ],
     [
+      "test rules heading with trailing spaces",
+      [REFERENCES.test.replace(/^(.*)\n/, "$1   \n")],
+    ],
+    [
       "test rules then an extra section",
       [REFERENCES.test, "## Something\n\nextra consumer text\n"],
     ],
@@ -625,6 +629,11 @@ describe("validateBriefing: the input text", () => {
     [
       "prose and then a recognised heading",
       `thanks\n\n${REFERENCES.test}`,
+      [AFTER_WARNING],
+    ],
+    [
+      "an indented recognised heading",
+      REFERENCES.test.replace(/^/, "    "),
       [AFTER_WARNING],
     ],
     ["an unrecognised heading", "## Something\n\ntext\n", [AFTER_WARNING]],

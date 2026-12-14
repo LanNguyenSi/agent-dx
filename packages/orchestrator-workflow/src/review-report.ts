@@ -816,7 +816,9 @@ export function extractYamlSource(
     }
     const inner = chosen.inner;
     const after = withoutBom.slice(start + chosen.text.length);
-    const firstAfterLine = after.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+    const firstAfterLine = (
+      after.split(/\r?\n/).find((line) => line.trim().length > 0) ?? ""
+    ).trimEnd();
     if (after.trim().length > 0 && !trailingHeadings.includes(firstAfterLine)) {
       warnings.push(
         "prose found after the closing ```yaml fence; only the fenced block was validated",

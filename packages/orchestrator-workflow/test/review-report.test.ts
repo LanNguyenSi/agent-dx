@@ -319,7 +319,7 @@ describe("validateReviewReport: fence handling", () => {
   });
 
   it("still warns for a report followed by a kit reference heading, which only validate-briefing exempts", () => {
-    const raw = `\`\`\`yaml\n${fixture("valid.yaml")}\n\`\`\`\n\n## Test rules\n\nbody\n`;
+    const raw = `${fixture("valid.yaml")}\n## Test rules\n\nbody\n`;
     expect(validateReviewReport(raw).warnings).toContain(
       "prose found after the closing ```yaml fence; only the fenced block was validated",
     );
