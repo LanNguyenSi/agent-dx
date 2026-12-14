@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Three hardening changes. `export --format csv` now prefixes a leading `'` to any cell that would otherwise start a spreadsheet formula (leading `=`, `+`, `@`, TAB or CR), so an exported title, description or tag that starts with one of those is read as text by a program that opens the CSV. A leading `-` is deliberately left alone to keep negative numbers and dash-led text verbatim, and spreadsheets can still evaluate such a cell (for example `-1+1`); only the first character is checked, so a reader that splits on `;` can still find a formula after an inner `;`. The quoting rule is otherwise unchanged, and `json`, `md` and `sync-export` files stay raw data. `import` no longer follows symbolic links inside the tree: a link to a file or to a directory is counted in `skipped` and never imported, so a stray or hostile link cannot pull files in from outside the path, while the root path you name is still resolved and read. The `markdown-file` sink now writes a note file it creates `0600` and every directory level it has to create `0700`; a directory that already existed (including one given by `--sink-target`) and a note that already existed (filing the same friction again) keep the mode they had; notes and directories an earlier release created keep their old `0644`/`0755` modes, so run `chmod 700 <dir>` and `chmod 600 <dir>/*.md` once after upgrading. `import` counts every skipped link in both `scanned` and `skipped`, whatever its extension (entries whose name starts with a dot are ignored entirely). See [Sinks](docs/sinks.md), [Storage](docs/storage.md) and [Command reference](docs/commands.md).
+
 ## [0.7.1] - 2026-12-09
 
 ### Fixed

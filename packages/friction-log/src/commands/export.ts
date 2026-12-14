@@ -203,13 +203,29 @@ function renderCsv(records: ExportRecord[]): string {
   return [header, ...rows].join("\n") + "\n";
 }
 
+/**
+ * Formula-injection guard: a spreadsheet program (or a CSV importer feeding
+ * one) evaluates a cell that begins with `=`, `+`, `@` or a TAB/CR separator
+ * as a formula, so an exported field that came from a hostile transcript or an
+ * imported note could run a formula on the machine that opens the CSV. Every
+ * cell that starts with one of those gets a leading `'`, which the reader
+ * shows verbatim. A leading `-` is deliberately not neutralised, so negative
+ * numbers and dash-led text stay verbatim; a spreadsheet can still evaluate
+ * such a cell (for example `-1+1`), so it remains a formula vector. Only the
+ * first character is checked: a reader whose list separator is `;` can split a
+ * value at an inner `;` and evaluate the piece that follows.
+ * The prefix is applied before the quote check, so the quoting rule below is
+ * unchanged; it applies to stdout and `--out` alike. `md` and `json` render
+ * raw data and are left alone.
+ */
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s = Array.isArray(v) ? v.join("|") : String(v);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
+  const cell = /^[=+@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\n\r]/.test(cell)) {
+    return `"${cell.replace(/"/g, '""')}"`;
   }
-  return s;
+  return cell;
 }
 
 function renderMarkdown(records: ExportRecord[]): string {

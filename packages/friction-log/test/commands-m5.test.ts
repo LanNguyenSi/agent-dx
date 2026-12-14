@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -149,6 +156,113 @@ describe("import markdown-frontmatter", () => {
     expect(second.imported).toBe(0);
     expect(second.skipped).toBe(3);
   });
+
+  // Symlinks inside the tree are never followed: a link to a file or to a
+  // directory outside the root is counted in `skipped` and not imported, so a
+  // stray or hostile link cannot pull files in from outside (or recurse out of
+  // the root). The root itself is different: the user named it, so a symlinked
+  // root is resolved and read.
+  interface SymlinkRow {
+    label: string;
+    setup: (root: string) => void;
+    scanned: number;
+    imported: number;
+    skipped: number;
+    titles: string[];
+  }
+  it.each([
+    {
+      label: "a file symlink to a file outside the tree is skipped",
+      setup: (root) => {
+        mkdirSync(root, { recursive: true });
+        writeFileSync(
+          join(root, "real.md"),
+          "---\ntitle: real note\n---\nbody\n",
+        );
+        const outside = join(workDir, "outside-target.md");
+        writeFileSync(outside, "---\ntitle: outside secret\n---\nbody\n");
+        symlinkSync(outside, join(root, "link.md"));
+      },
+      scanned: 2,
+      imported: 1,
+      skipped: 1,
+      titles: ["real note"],
+    },
+    {
+      label: "a directory symlink to a directory outside the tree is skipped",
+      setup: (root) => {
+        mkdirSync(root, { recursive: true });
+        writeFileSync(
+          join(root, "real.md"),
+          "---\ntitle: real note\n---\nbody\n",
+        );
+        const outsideDir = join(workDir, "outside-dir");
+        mkdirSync(outsideDir, { recursive: true });
+        writeFileSync(
+          join(outsideDir, "deep.md"),
+          "---\ntitle: deep outside\n---\nbody\n",
+        );
+        symlinkSync(outsideDir, join(root, "linkdir"));
+      },
+      scanned: 2,
+      imported: 1,
+      skipped: 1,
+      titles: ["real note"],
+    },
+    {
+      label: "a symlinked root path is resolved and read",
+      setup: (root) => {
+        const realDir = join(workDir, "real-tree");
+        mkdirSync(realDir, { recursive: true });
+        writeFileSync(
+          join(realDir, "a.md"),
+          "---\ntitle: from real tree\n---\nbody\n",
+        );
+        symlinkSync(realDir, root);
+      },
+      scanned: 1,
+      imported: 1,
+      skipped: 0,
+      titles: ["from real tree"],
+    },
+    {
+      label:
+        "a symlinked root path to a single markdown file is resolved and read",
+      setup: (root) => {
+        const realFile = join(workDir, "single.md");
+        writeFileSync(realFile, "---\ntitle: single file root\n---\nbody\n");
+        symlinkSync(realFile, root);
+      },
+      scanned: 1,
+      imported: 1,
+      skipped: 0,
+      titles: ["single file root"],
+    },
+  ] satisfies SymlinkRow[])(
+    "import walks the tree without following symlinks: $label",
+    (row) => {
+      const root = join(workDir, "memory");
+      row.setup(root);
+      const res = runImport({
+        format: "markdown-frontmatter",
+        path: root,
+        dbPath,
+      });
+      expect(res.scanned).toBe(row.scanned);
+      expect(res.imported).toBe(row.imported);
+      expect(res.skipped).toBe(row.skipped);
+      const db = new FrictionDb(dbPath);
+      try {
+        const titles = db
+          .listFrictions({ source: "import" })
+          .map((f) => f.title)
+          .sort();
+        expect(titles).toEqual([...row.titles].sort());
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it("rejects unknown formats", () => {
     expect(() =>
