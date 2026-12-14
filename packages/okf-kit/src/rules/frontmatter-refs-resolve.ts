@@ -1,5 +1,10 @@
 import path from "node:path";
-import { fileWithin, isInside, makeBound } from "../bounded-walk.js";
+import {
+  fileWithin,
+  isInside,
+  makeBound,
+  physicalDir,
+} from "../bounded-walk.js";
 import { ALIAS_PATTERN, URL_SCHEMES } from "../companions.js";
 import { isRecord } from "../util.js";
 import type { BundleContext, Finding, Rule } from "../types.js";
@@ -125,12 +130,10 @@ function checkRef(
   let scope: string;
   let root: string;
   // What the symlink walk may touch: the repository when it is known and
-  // holds the target, otherwise the root the ref is contained in.
+  // holds both the ref's root and the target, otherwise the root the ref is
+  // contained in.
   let walkRoot: string;
   let walkName: string;
-  // An unprefixed ref may use the repository as the walk's bound; an alias
-  // ref stays in its companion dir.
-  let unprefixed = false;
 
   const colon = ref.indexOf(":");
   const prefix = colon === -1 ? "" : ref.slice(0, colon);
@@ -179,7 +182,6 @@ function checkRef(
     root = ctx.bundleDir;
     walkRoot = ctx.bundleDir;
     walkName = "the bundle";
-    unprefixed = true;
     relPart = ref;
     scope = "the bundle";
   }
@@ -197,15 +199,28 @@ function checkRef(
     );
     return;
   }
-  if (
-    unprefixed &&
-    ctx.repoRoot !== undefined &&
-    isInside(ctx.repoRoot, target)
-  ) {
-    walkRoot = ctx.repoRoot;
-    walkName = "the repository";
+  // A companion dir kept inside the repository is judged like the bundle: a
+  // symlink in it that stays in the repository is followed. A companion dir
+  // outside the repository (or with no repository known) keeps its own bound.
+  // Git reports the repository root physically while the bundle and companion
+  // paths keep the spelling they were given (`/tmp` for `/private/tmp`), so
+  // the containment is judged on the physical spellings of both.
+  let bound = makeBound(walkRoot);
+  let lookup = target;
+  if (ctx.repoRoot !== undefined) {
+    const repo = physicalDir(ctx.repoRoot);
+    const physicalRoot = physicalDir(root);
+    const physicalTarget = path.join(physicalRoot, path.relative(root, target));
+    if (
+      (root === ctx.bundleDir || isInside(repo, physicalRoot)) &&
+      isInside(repo, physicalTarget)
+    ) {
+      bound = { spelled: repo, physical: repo };
+      lookup = physicalTarget;
+      walkName = "the repository";
+    }
   }
-  const found = fileWithin(makeBound(walkRoot), target);
+  const found = fileWithin(bound, lookup);
   if (found === "outside") {
     report(
       "warning",

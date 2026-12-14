@@ -26,8 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sources-shape` reports it. A symlink that stays inside the repository is
   followed and gives the findings a plain file gets. For
   `frontmatter-refs-resolve` the bound is the repository (the bundle when no
-  repo root is known, the companion dir for an alias ref), so a symlink in a
-  bundle that points at another file in the same repository is still followed.
+  repo root is known, the companion dir for an alias ref whose companion lies
+  outside the repository or when no repo root is known), so a symlink in a
+  bundle or in a companion dir that points at another file in the same
+  repository is still followed. A bundle path or `--repo-root` spelled through
+  an alias of the repository (`/tmp` for `/private/tmp` on macOS, a symlinked
+  checkout) is matched to the repository by its physical ancestors, so the
+  same bound holds for it. One exception to "a symlink that stays inside is
+  followed": an absolute symlink target spelled through such an alias is not
+  followed, because it cannot be judged without looking the alias up on disk,
+  so it counts as leaving the repository (`links-resolve` already treated it
+  this way).
 
 ### Fixed
 

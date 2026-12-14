@@ -72,6 +72,7 @@ describe("links-resolve and symlinks", () => {
     files: Record<string, string>,
     repoRoot: string | null = repo,
     prepare?: (ctx: BundleContext) => void,
+    bundleDir: string = bundle,
   ) {
     for (const [rel, content] of Object.entries(files)) {
       fs.writeFileSync(path.join(bundle, rel), content);
@@ -90,7 +91,7 @@ describe("links-resolve and symlinks", () => {
         return original.apply(fs, args);
       });
     }
-    const ctx = loadBundle(bundle, repoRoot ?? undefined);
+    const ctx = loadBundle(bundleDir, repoRoot ?? undefined);
     prepare?.(ctx);
     const findings = rule.run(ctx);
     vi.restoreAllMocks();
@@ -407,7 +408,7 @@ describe("links-resolve and symlinks", () => {
         finding(
           "frontmatter-refs-resolve",
           "warning",
-          `\`derived_from[0]\` reference leaves companion \`comp\`, not checked: \`comp:${t}\``,
+          `\`derived_from[0]\` reference leaves the repository, not checked: \`comp:${t}\``,
         ),
       ],
       inside: () => [],
@@ -528,6 +529,254 @@ describe("links-resolve and symlinks", () => {
         ),
       ]);
       expectNoOutsideAccess(touched, bundle);
+    });
+  });
+
+  describe("frontmatter-refs-resolve: a companion dir inside the repository", () => {
+    const companion = (ctx: BundleContext) => {
+      ctx.companions = new Map([["comp", path.join(repo, "comp")]]);
+    };
+    const compRef = (name: string) => ({
+      "doc.md": frontmatter(`derived_from:\n  - comp:${name}\n`),
+    });
+
+    it("follows a symlink that leaves the companion dir but stays inside the repository", () => {
+      fs.mkdirSync(path.join(repo, "comp"));
+      fs.symlinkSync("../README.md", path.join(repo, "comp", "alias.md"));
+      const { findings } = runRule(
+        frontmatterRefsResolveRule,
+        compRef("alias.md"),
+        repo,
+        companion,
+      );
+      expect(findings).toEqual([]);
+    });
+
+    it("keeps the companion dir as the bound when no repo root is known", () => {
+      fs.mkdirSync(path.join(repo, "comp"));
+      fs.symlinkSync("../README.md", path.join(repo, "comp", "alias.md"));
+      const { findings } = runRule(
+        frontmatterRefsResolveRule,
+        compRef("alias.md"),
+        null,
+        companion,
+      );
+      expect(findings).toEqual([
+        finding(
+          "frontmatter-refs-resolve",
+          "warning",
+          "`derived_from[0]` reference leaves companion `comp`, not checked: `comp:alias.md`",
+        ),
+      ]);
+    });
+
+    it("keeps the companion dir as the bound when it lies outside the repository", () => {
+      fs.mkdirSync(path.join(outside, "comp"));
+      fs.symlinkSync("../secret.md", path.join(outside, "comp", "alias.md"));
+      const { findings, touched } = runRule(
+        frontmatterRefsResolveRule,
+        compRef("alias.md"),
+        repo,
+        (ctx) => {
+          ctx.companions = new Map([["comp", path.join(outside, "comp")]]);
+        },
+      );
+      expect(findings).toEqual([
+        finding(
+          "frontmatter-refs-resolve",
+          "warning",
+          "`derived_from[0]` reference leaves companion `comp`, not checked: `comp:alias.md`",
+        ),
+      ]);
+      expect(touched).not.toContain(path.join(outside, "secret.md"));
+    });
+  });
+
+  // The bundle path or --repo-root may be spelled through an alias of the
+  // repository (`/tmp` for `/private/tmp`, a symlinked checkout) while git
+  // reports the root physically. Candidates built from the spelled path must
+  // still never reach outside the repository.
+  describe("a bundle spelled through an alias of the repository", () => {
+    let aliasHome: string;
+    let aliasBundle: string;
+    let aliasRepo: string;
+
+    beforeEach(() => {
+      aliasHome = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-alias-")),
+      );
+      fs.symlinkSync(tmp, path.join(aliasHome, "tmp"));
+      aliasRepo = path.join(aliasHome, "tmp", "repo");
+      aliasBundle = path.join(aliasRepo, "docs", "okf");
+    });
+
+    afterEach(() => {
+      fs.rmSync(aliasHome, { recursive: true, force: true });
+    });
+
+    // Looking up the ancestors of the repository (to learn it is the same
+    // directory) is the only access above it that is allowed.
+    const expectNothingOutsideTheRepository = (touched: string[]) => {
+      expect(touched.length).toBeGreaterThan(0);
+      const physical = (p: string) => {
+        const abs = path.resolve(p);
+        return abs === aliasHome || abs.startsWith(aliasHome + path.sep)
+          ? path.join(tmp, path.relative(path.join(aliasHome, "tmp"), abs))
+          : abs;
+      };
+      for (const p of touched.map(physical)) {
+        const rel = path.relative(repo, p);
+        const inside = rel !== ".." && !rel.startsWith(".." + path.sep);
+        const ancestor = path.relative(p, repo).split(path.sep)[0] !== "..";
+        expect(inside || ancestor).toBe(true);
+      }
+    };
+
+    const ROWS = OTHER_RULES.filter((row) =>
+      [
+        "citations-resolve",
+        "citations-resolve (short-form citation)",
+        "prose-line-references",
+      ].includes(row.name),
+    );
+
+    describe.each(ROWS)("$name", (row) => {
+      it("warns for a symlink that leaves the repository and does not look at its target", () => {
+        fs.symlinkSync(
+          path.join("..", "..", "..", "outside", "secret.md"),
+          path.join(bundle, "leak.md"),
+        );
+        const { findings, touched } = runRule(
+          row.rule,
+          row.files("leak.md"),
+          repo,
+          row.prepare,
+          aliasBundle,
+        );
+        expect(findings).toEqual(row.outside("leak.md"));
+        expectNothingOutsideTheRepository(touched);
+      });
+
+      it("follows a symlink that stays inside the repository like a plain file", () => {
+        fs.symlinkSync("a.md", path.join(bundle, "alias.md"));
+        const { findings } = runRule(
+          row.rule,
+          row.files("alias.md"),
+          repo,
+          row.prepare,
+          aliasBundle,
+        );
+        expect(findings).toEqual(row.inside("alias.md"));
+      });
+    });
+
+    describe("frontmatter-refs-resolve", () => {
+      const derivedFrom = {
+        "doc.md": frontmatter("derived_from:\n  - readme.md\n"),
+      };
+
+      it("follows a symlink that leaves the bundle but stays inside the repository", () => {
+        fs.symlinkSync("../../README.md", path.join(bundle, "readme.md"));
+        const { findings } = runRule(
+          frontmatterRefsResolveRule,
+          derivedFrom,
+          repo,
+          undefined,
+          aliasBundle,
+        );
+        expect(findings).toEqual([]);
+      });
+
+      it("warns for a symlink that leaves the repository and does not look at its target", () => {
+        fs.symlinkSync(
+          path.join("..", "..", "..", "outside", "secret.md"),
+          path.join(bundle, "readme.md"),
+        );
+        const { findings, touched } = runRule(
+          frontmatterRefsResolveRule,
+          derivedFrom,
+          repo,
+          undefined,
+          aliasBundle,
+        );
+        expect(findings).toEqual([
+          finding(
+            "frontmatter-refs-resolve",
+            "warning",
+            "`derived_from[0]` reference leaves the repository, not checked: `readme.md`",
+          ),
+        ]);
+        expectNothingOutsideTheRepository(touched);
+      });
+    });
+
+    it("judges a --repo-root spelled as the alias the same way", () => {
+      fs.symlinkSync(
+        path.join("..", "..", "..", "outside", "secret.md"),
+        path.join(bundle, "leak.md"),
+      );
+      const row = ROWS[0];
+      const { findings, touched } = runRule(
+        row.rule,
+        row.files("leak.md"),
+        aliasRepo,
+        row.prepare,
+        bundle,
+      );
+      expect(findings).toEqual(row.outside("leak.md"));
+      expectNothingOutsideTheRepository(touched);
+    });
+
+    it("counts an absolute symlink target spelled through the alias as leaving, as links-resolve does", () => {
+      fs.symlinkSync(
+        path.join(aliasRepo, "README.md"),
+        path.join(bundle, "abs.md"),
+      );
+      const row = ROWS[0];
+      const { findings } = runRule(
+        row.rule,
+        row.files("abs.md"),
+        repo,
+        row.prepare,
+        aliasBundle,
+      );
+      expect(findings).toEqual(row.outside("abs.md"));
+    });
+  });
+
+  describe("citations-resolve for a bundle outside the repository root", () => {
+    it("still resolves a citation relative to the bundle, without the repository's bound", () => {
+      // The bundle sits next to the repository, not in it: its candidates
+      // are not under the repo root and are looked up as they always were,
+      // a symlink in it that points anywhere included.
+      const detached = path.join(tmp, "detached");
+      fs.mkdirSync(detached);
+      fs.writeFileSync(path.join(outside, "lines.ts"), "one\ntwo\nthree\n");
+      fs.symlinkSync(
+        path.join("..", "outside", "lines.ts"),
+        path.join(detached, "lines.ts"),
+      );
+      fs.writeFileSync(
+        path.join(detached, "doc.md"),
+        frontmatter("", "# doc\n\nSee `lines.ts:9`.\n"),
+      );
+      const { findings } = runRule(
+        citationsResolveRule,
+        {},
+        repo,
+        undefined,
+        detached,
+      );
+      expect(findings).toEqual([
+        {
+          ...finding(
+            "citations-resolve",
+            "warning",
+            "`lines.ts:9`: citation exceeds file length (3 line(s)) [range-exceeds-file]",
+          ),
+          detail: "resolvedTo: ../detached/lines.ts",
+        },
+      ]);
     });
   });
 

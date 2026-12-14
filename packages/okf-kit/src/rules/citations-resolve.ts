@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileWithin, isInside, makeBound } from "../bounded-walk.js";
+import {
+  type Bound,
+  fileWithin,
+  isInside,
+  makeBound,
+} from "../bounded-walk.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -1362,24 +1367,109 @@ function isFile(p: string): boolean {
  * `isFile` for a candidate under the repository root, without ever naming a
  * path outside it: a symlink on the way that leads out of the repository (see
  * `bounded-walk`) makes the candidate not a file, sets `outside`, and the
- * target behind it is not looked at. A candidate that is not lexically inside
- * `root` at all (a bundle kept outside the repository root climbing up from
- * its own directory) is not reached through a symlink in the repository and
- * is looked up as it always was.
+ * target behind it is not looked at.
+ *
+ * A candidate is built from the paths as the caller spelled them, and git
+ * reports the repository root as a physical path while an operator-typed
+ * bundle path keeps its spelling (`/tmp` for `/private/tmp` on macOS, a
+ * symlinked checkout, a differently spelled `--repo-root`). A candidate that
+ * is not lexically under `root` is therefore first matched against the
+ * repository by its physical ancestors (`aliasUnder`) and, when one of them
+ * is the repository, walked from the physical root like any other. Only a
+ * candidate that is not under the repository at all (a bundle kept outside
+ * the repository root climbing up from its own directory) is looked up as it
+ * always was.
  */
 interface FileProbe {
   isFile(p: string): boolean;
   /** True once any candidate was refused because it leaves the repository. */
   outside: boolean;
+  /** Whether `dir` is the repository root, spelled however it was spelled. */
+  atRoot(dir: string): boolean;
 }
 
-function makeFileProbe(root: string): FileProbe {
-  const bound = makeBound(root);
+/** What a probe keeps for one repository root: built once per run. */
+interface ProbeRoot {
+  root: string;
+  bound: Bound;
+  /** The physical root as its own bound, for a candidate spelled as an alias. */
+  physicalBound: Bound;
+  /** `realpath` of a spelled path, or `null` when it cannot be resolved. */
+  real: Map<string, string | null>;
+}
+
+const probeRoots = new WeakMap<BasenameCache, Map<string, ProbeRoot>>();
+
+function probeRootFor(root: string, cache: BasenameCache): ProbeRoot {
+  let byRoot = probeRoots.get(cache);
+  if (!byRoot) {
+    byRoot = new Map();
+    probeRoots.set(cache, byRoot);
+  }
+  let entry = byRoot.get(root);
+  if (!entry) {
+    const bound = makeBound(root);
+    entry = {
+      root,
+      bound,
+      physicalBound: { spelled: bound.physical, physical: bound.physical },
+      real: new Map(),
+    };
+    byRoot.set(root, entry);
+  }
+  return entry;
+}
+
+/**
+ * `candidate` spelled under the repository's physical root, when one of its
+ * ancestors (shallowest first, so before anything inside the repository) is
+ * the repository under another spelling; `null` when none is. Only the
+ * ancestors of the repository root are ever resolved on disk, never a part
+ * that lies inside it.
+ */
+function aliasUnder(pr: ProbeRoot, candidate: string): string | null {
+  const top = path.parse(candidate).root;
+  const parts = candidate
+    .slice(top.length)
+    .split(path.sep)
+    .filter((part) => part !== "");
+  let spelled = top;
+  for (let i = 0; i < parts.length; i += 1) {
+    spelled = path.join(spelled, parts[i]);
+    let real = pr.real.get(spelled);
+    if (real === undefined) {
+      try {
+        real = fs.realpathSync(spelled);
+      } catch {
+        real = null;
+      }
+      pr.real.set(spelled, real);
+    }
+    if (real === null) return null;
+    if (real === pr.bound.physical) {
+      return path.join(pr.bound.physical, ...parts.slice(i + 1));
+    }
+  }
+  return null;
+}
+
+function makeFileProbe(root: string, cache: BasenameCache): FileProbe {
+  const pr = probeRootFor(root, cache);
   const probe: FileProbe = {
     outside: false,
+    atRoot(dir) {
+      if (path.resolve(dir) === path.resolve(root)) return true;
+      return !isInside(root, dir) && aliasUnder(pr, dir) === pr.bound.physical;
+    },
     isFile(p) {
-      if (!isInside(root, p)) return isFile(p);
-      const kind = fileWithin(bound, p);
+      let kind: ReturnType<typeof fileWithin>;
+      if (isInside(root, p)) {
+        kind = fileWithin(pr.bound, p);
+      } else {
+        const physical = aliasUnder(pr, p);
+        if (physical === null) return isFile(p);
+        kind = fileWithin(pr.physicalBound, physical);
+      }
       if (kind === "outside") {
         probe.outside = true;
         return false;
@@ -1524,7 +1614,7 @@ function resolveViaAncestorClimb(
   for (;;) {
     const candidate = path.resolve(dir, citedPath);
     if (probe.isFile(candidate)) return candidate;
-    if (path.resolve(dir) === resolvedRoot) return null;
+    if (path.resolve(dir) === resolvedRoot || probe.atRoot(dir)) return null;
     const parent = path.dirname(dir);
     if (parent === dir) return null; // reached the filesystem root
     dir = parent;
@@ -1564,7 +1654,7 @@ export function resolveCitation(
     return { skip: true };
   }
 
-  const probe = makeFileProbe(root);
+  const probe = makeFileProbe(root, cache);
   const sourceMatches = docSources.filter(
     (s) => s === citedPath || s.endsWith("/" + citedPath),
   );
@@ -3817,7 +3907,7 @@ function scanDoc(
   }
 
   if (specVersion !== undefined && isV02OrLater(specVersion)) {
-    scanFootnoteLineCitations(root, doc, findings);
+    scanFootnoteLineCitations(cache, root, doc, findings);
   }
 
   return findings;
@@ -3846,6 +3936,7 @@ function scanDoc(
  */
 const FOOTNOTE_LINE_RE = /`L?(\d+)(?:-L?(\d+))?`/g;
 function scanFootnoteLineCitations(
+  cache: BasenameCache,
   root: string,
   doc: BundleDoc,
   findings: Finding[],
@@ -3861,7 +3952,7 @@ function scanFootnoteLineCitations(
   if (byId.size === 0) return;
   // A resource that leaves the repository through a symlink is not a file
   // here (and not looked at); `sources-shape` reports it.
-  const probe = makeFileProbe(root);
+  const probe = makeFileProbe(root, cache);
   for (const def of scanFootnotes(doc.body).definitions) {
     const entry = byId.get(def.id);
     if (!entry || !isWithinRepoRoot(root, entry.resource)) continue;
