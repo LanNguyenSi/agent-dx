@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { defaultMarkdownSinkDir } from "../paths.js";
 import type {
   FileOptions,
@@ -29,12 +29,18 @@ export class MarkdownFileSink implements Sink {
     opts: FileOptions,
   ): Promise<FileResult> {
     const targetDir = opts.sinkTarget ? resolve(opts.sinkTarget) : this.baseDir;
-    mkdirSync(targetDir, { recursive: true });
+    // A note is as sensitive as the local db, so anything this sink creates is
+    // private from the start: a directory level it has to create is 0700, and
+    // a note it creates is 0600. `recursive` leaves a directory that already
+    // exists (including an explicit `--sink-target`) exactly as it is, so its
+    // mode stays the operator's choice, and `mode` on the write only applies
+    // to a newly created file, so re-filing the same friction keeps the mode
+    // of an existing note rather than narrowing it.
+    mkdirSync(targetDir, { recursive: true, mode: 0o700 });
     const filename = buildFilename(friction);
     const fullPath = join(targetDir, filename);
     const content = renderMarkdown(friction, rendered);
-    mkdirSync(dirname(fullPath), { recursive: true });
-    writeFileSync(fullPath, content, "utf8");
+    writeFileSync(fullPath, content, { encoding: "utf8", mode: 0o600 });
     return {
       ok: true,
       sinkTarget: fullPath,

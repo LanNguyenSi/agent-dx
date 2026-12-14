@@ -477,6 +477,87 @@ describe("export command", () => {
     expect(out.rendered).toContain("audit|urgent");
   });
 
+  // CSV formula-injection guard: a cell that begins with a formula trigger gets
+  // a leading apostrophe so a spreadsheet that opens the export evaluates it as
+  // text, not a formula. One row per trigger, plus `-` (not a trigger, so not
+  // prefixed) and the pipe-joined tags column (prefixed by its first tag, and
+  // left alone when it is safe).
+  interface CsvPrefixRow {
+    label: string;
+    title: string;
+    tags: string[];
+    contains: string;
+    notContains?: string;
+  }
+  it.each([
+    {
+      label: "= is prefixed",
+      title: "=SUM",
+      tags: [],
+      contains: "'=SUM",
+    },
+    {
+      label: "+ is prefixed",
+      title: "+A1",
+      tags: [],
+      contains: "'+A1",
+    },
+    {
+      label: "@ is prefixed",
+      title: "@cmd",
+      tags: [],
+      contains: "'@cmd",
+    },
+    {
+      label: "TAB is prefixed",
+      title: "\tTabbed",
+      tags: [],
+      contains: "'\tTabbed",
+    },
+    {
+      label: "CR is prefixed",
+      title: "\rCarriage",
+      tags: [],
+      contains: "'\rCarriage",
+    },
+    {
+      label: "- is not prefixed",
+      title: "-keep",
+      tags: [],
+      contains: "-keep",
+      notContains: "'-keep",
+    },
+    {
+      label: "a pipe-joined tags cell is prefixed",
+      title: "note",
+      tags: ["+a", "b"],
+      contains: "'+a|b",
+    },
+    {
+      label: "a safe pipe-joined tags cell is not prefixed",
+      title: "note",
+      tags: ["audit", "urgent"],
+      contains: "audit|urgent",
+      notContains: "'audit",
+    },
+  ] satisfies CsvPrefixRow[])(
+    "csv guards the formula prefix: $label",
+    (row) => {
+      const db = new FrictionDb(dbPath);
+      try {
+        const f = db.insertFriction({ title: row.title, source: "manual" });
+        for (const t of row.tags) db.addTag(f.id, t);
+      } finally {
+        db.close();
+      }
+      const csv = runExport({ format: "csv", dbPath }).rendered;
+      expect(csv).toContain(row.contains);
+      if (row.notContains !== undefined) {
+        expect(csv).not.toContain(row.notContains);
+      }
+    },
+  );
+
   it("exports markdown with id-prefixed section headings", () => {
     seedForExport();
     const out = runExport({ format: "md", dbPath });

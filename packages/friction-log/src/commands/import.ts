@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { FrictionDb, type InsertFrictionInput } from "../db.js";
@@ -36,11 +36,11 @@ export function runImport(input: ImportCommandInput): ImportCommandOutput {
       `friction-log: import format "${input.format}" is not supported in M5`,
     );
   }
-  const files = walkMarkdown(input.path);
+  const { files, skipped: symlinkSkips } = walkMarkdown(input.path);
   const dbPath = input.dbPath ?? defaultDbPath();
   const db = new FrictionDb(dbPath);
   let imported = 0;
-  let skipped = 0;
+  let skipped = symlinkSkips;
   const errors: ImportCommandOutput["errors"] = [];
   try {
     // Build the set of known import-hashes up front so dedup is O(1) per
@@ -94,7 +94,12 @@ export function runImport(input: ImportCommandInput): ImportCommandOutput {
   } finally {
     db.close();
   }
-  return { scanned: files.length, imported, skipped, errors };
+  return {
+    scanned: files.length + symlinkSkips,
+    imported,
+    skipped,
+    errors,
+  };
 }
 
 interface ParsedRecord {
@@ -108,8 +113,20 @@ interface ParsedRecord {
   extraTags: string[];
 }
 
-function walkMarkdown(root: string): string[] {
+/**
+ * Collect the markdown files under `root`. The explicitly named root is
+ * stat-ed through (a symlink the user pointed at is followed: they named it),
+ * but every entry found while descending is `lstat`-ed: a symlink inside the
+ * tree (to a file or to a directory) is never followed, so a hostile or stray
+ * link cannot drag files from outside `root` into the import (or recurse out
+ * of it). Each such link is counted in `skipped` and not returned; a link to a
+ * directory is not descended. `scanned` in the caller adds these skips to the
+ * returned files, so the status line stays `scanned = imported + skipped` when
+ * nothing errored.
+ */
+function walkMarkdown(root: string): { files: string[]; skipped: number } {
   const out: string[] = [];
+  let skipped = 0;
   function visit(dir: string): void {
     let entries: string[];
     try {
@@ -122,8 +139,12 @@ function walkMarkdown(root: string): string[] {
       const full = join(dir, name);
       let st;
       try {
-        st = statSync(full);
+        st = lstatSync(full);
       } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) {
+        skipped++;
         continue;
       }
       if (st.isDirectory()) {
@@ -147,7 +168,7 @@ function walkMarkdown(root: string): string[] {
   } else {
     visit(root);
   }
-  return out;
+  return { files: out, skipped };
 }
 
 const FRONTMATTER_PATTERN = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
