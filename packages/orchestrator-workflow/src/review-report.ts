@@ -770,8 +770,16 @@ function scanFences(text: string): FencedBlock[] {
  * and whitespace, since calling a legitimate (if unpreferred) fenced
  * block "prose" alongside the skip warning that already names it is
  * redundant; real prose ahead of a skipped fence still warns as before.
+ *
+ * `trailingHeadings` is an opt-in exception to the after-warning: when the
+ * text after the chosen fence starts (first non-blank line, trailing
+ * whitespace ignored) with one of these headings, the whole trailing text
+ * is accepted silently. Callers that pass nothing keep the warning.
  */
-export function extractYamlSource(raw: string): ExtractedYaml {
+export function extractYamlSource(
+  raw: string,
+  trailingHeadings: readonly string[] = [],
+): ExtractedYaml {
   const warnings: string[] = [];
   // No BOM handling: the yaml parser accepts a leading U+FEFF and the
   // fenced path trims it away with the surrounding prose.
@@ -808,7 +816,8 @@ export function extractYamlSource(raw: string): ExtractedYaml {
     }
     const inner = chosen.inner;
     const after = withoutBom.slice(start + chosen.text.length);
-    if (after.trim().length > 0) {
+    const firstAfterLine = after.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+    if (after.trim().length > 0 && !trailingHeadings.includes(firstAfterLine)) {
       warnings.push(
         "prose found after the closing ```yaml fence; only the fenced block was validated",
       );

@@ -318,6 +318,16 @@ describe("validateReviewReport: fence handling", () => {
     ]);
   });
 
+  it("still warns for a report followed by a kit reference heading, which only validate-briefing exempts", () => {
+    const raw = `\`\`\`yaml\n${fixture("valid.yaml")}\n\`\`\`\n\n## Test rules\n\nbody\n`;
+    expect(validateReviewReport(raw).warnings).toContain(
+      "prose found after the closing ```yaml fence; only the fenced block was validated",
+    );
+    expect(extractYamlSource(raw).warnings).toEqual([
+      "prose found after the closing ```yaml fence; only the fenced block was validated",
+    ]);
+  });
+
   it("treats a lone ```js title=x fence as a fence, not as unfenced literal YAML", () => {
     const raw = "```js title=x\nstatus: reviewed\n```\n";
     const { yamlText, warnings } = extractYamlSource(raw);

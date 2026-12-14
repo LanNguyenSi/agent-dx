@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<spec-id>#AC-n` and `<spec-id>#TP-n` id in it), and the reviewer's spec check
   is no gate for an advisory run.
 
+### Fixed
+
+- `validate-briefing` no longer warns "prose found after the closing
+  ```yaml fence" for a briefing followed by the copied `## Test rules`,
+  `## Verification set rules` or `## GitHub Actions replay rules`
+  references. The recognised headings are read from the shipped
+  references; trailing text that does not start with one still warns, and
+  `validate-review-report` is unchanged.
+
 ## [0.60.0] - 2026-12-14
 
 ### Added

@@ -15,7 +15,12 @@ Subagent input contract (the "Subagent input contract" section of
 `assets/skill/references/contracts.md`), fenced in a code block or given
 unfenced; the fence is located with the same rules `validate-review-report`
 uses (see its [reference](validate-review-report.md)), including its warnings
-about prose around the fence.
+about prose around the fence. One exception: trailing text that starts with
+the heading of a shipped reference the kit appends to a briefing (`## Test
+rules`, `## Verification set rules`, `## GitHub Actions replay rules`, read
+from `assets/skill/references/`) draws no warning after the fence, in any
+order and with any further sections after it. Text before the first such
+heading still warns, and `validate-review-report` has no such exception.
 
 This check is structural only. It never reads the files, docs or runbooks the
 briefing names, never judges whether the briefing is adequate for its task,
