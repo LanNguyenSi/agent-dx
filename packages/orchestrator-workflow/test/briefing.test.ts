@@ -473,39 +473,46 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
   });
 
   describe("a leave-out line that names a never-droppable duty", () => {
-    const samples: Record<string, string> = {
-      "the mutation probe per fixed finding": "the mutation probe per finding",
-      "`class_closure`": "class_closure",
-      "the tests the round touched": "the tests the round touched",
-      "the bundle check": "the bundle check",
+    const samples: Record<string, string[]> = {
+      "the mutation probe per fixed finding": [
+        "the mutation probe per finding",
+      ],
+      "`class_closure`": ["class_closure", "class.closure"],
+      "the tests the round touched": [
+        "the tests the round touched",
+        "the test files the round touched",
+      ],
+      "the bundle check": ["the bundle check", "the bundle validator"],
       "the hygiene checks this kit requires before a commit and before handback":
-        "hygiene checks",
-      "the reviewer's `review_method` duties": "review_method duties",
-      "the reviewer's probe replay in run mode `single`":
+        ["hygiene checks"],
+      "the reviewer's `review_method` duties": ["review_method duties"],
+      "the reviewer's probe replay in run mode `single`": [
         "the probe replay in run mode single",
+      ],
     };
 
-    it.each(NEVER_DROPPABLE_DUTIES.map((entry) => entry.duty))(
-      "reports %s",
-      (duty) => {
-        const sample = samples[duty];
-        expect(sample, `no sample for ${duty}`).toBeDefined();
-        const lines = NARROW_CONSTRAINTS.map((line) =>
-          line.startsWith("may leave out:")
-            ? `may leave out: the full suite, ${sample}`
-            : line,
-        );
-        const result = check(narrowBriefing(lines));
-        expect(result.valid).toBe(false);
-        expect(result.diagnostics).toEqual([
-          {
-            path: `constraints[${lines.length - 1}]`,
-            expected: `a leave-out list that does not name ${duty}, which is never droppable`,
-            got: "names it",
-          },
-        ]);
-      },
-    );
+    it.each(
+      NEVER_DROPPABLE_DUTIES.flatMap((entry) => {
+        const forms = samples[entry.duty];
+        expect(forms, `no sample for ${entry.duty}`).toBeDefined();
+        return forms.map((sample) => [entry.duty, sample] as const);
+      }),
+    )("reports %s written as %j", (duty, sample) => {
+      const lines = NARROW_CONSTRAINTS.map((line) =>
+        line.startsWith("may leave out:")
+          ? `may leave out: the full suite, ${sample}`
+          : line,
+      );
+      const result = check(narrowBriefing(lines));
+      expect(result.valid).toBe(false);
+      expect(result.diagnostics).toEqual([
+        {
+          path: `constraints[${lines.length - 1}]`,
+          expected: `a leave-out list that does not name ${duty}, which is never droppable`,
+          got: "names it",
+        },
+      ]);
+    });
 
     it("does not report the permitted leave-outs", () => {
       const lines = NARROW_CONSTRAINTS.map((line) =>
@@ -545,6 +552,18 @@ describe("validateBriefing: the input text", () => {
     const result = validateBriefing("role: explorer\n");
     expect(result.valid).toBe(false);
     expect(result.unreadable).toBe(false);
+  });
+
+  it("does not read a fence inside an indented block scalar as the briefing", () => {
+    const raw = stringifyYaml(
+      briefing("explorer", {
+        goal: "quote:\n```yaml\nrole: planner\n```\ndone",
+      }),
+    );
+    expect(raw).toContain("\n  ```yaml\n");
+    const result = validateBriefing(raw);
+    expect(result.valid).toBe(true);
+    expect(result.warnings).toEqual([]);
   });
 
   it("reads a fenced block and warns about prose around it", () => {
@@ -1023,6 +1042,40 @@ describe(
       expect(badFormat.status).toBe(2);
       expect(badFormat.stderr).toContain("Unknown --format value");
       expect(badFormat.stdout).toBe("");
+    });
+
+    it.each([
+      ["an unknown option", ["--no\u001b[31mpe"], "--no\\u001b[31mpe"],
+      [
+        "an unknown option with a line break and a bidirectional mark",
+        ["--x\u202e\nerror: forged"],
+        "--x\\u202e\\nerror: forged",
+      ],
+    ])(
+      "masks control characters in the usage error for %s",
+      (_name, args, masked) => {
+        const result = run(args);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(masked);
+        expect(result.stderr).not.toMatch(UNSAFE_IN_OUTPUT);
+        expect(result.stderr.endsWith("\n")).toBe(true);
+      },
+    );
+
+    it("masks a forged suggestion line that carries a control character", () => {
+      const result = run(["--x\n(Did you mean \u001b[31mEVIL", "-"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).not.toMatch(UNSAFE_IN_OUTPUT);
+      expect(result.stderr).toContain("--x\\n(Did you mean \\u001b[31mEVIL");
+      expect(
+        result.stderr.split("\n").filter((l) => l.startsWith("(Did")),
+      ).toEqual([]);
+    });
+
+    it("keeps the suggestion line of the option parser on its own line", () => {
+      const result = run(["--formt"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("--formt'\n(Did you mean --format?)\n");
     });
 
     it("reads no rules when the default path is absent", () => {
@@ -1708,6 +1761,18 @@ const SPELLINGS: Spelling[] = [
     f.id === "round" ? `round-kind-: ${f.body}` : undefined,
   ),
   lookalike("a near miss of the label", (f) => line(f, f.near)),
+  lookalike("the synonym may omit", (f) =>
+    f.id === "leave-out" ? line(f, "may omit") : undefined,
+  ),
+  lookalike("the synonym may drop", (f) =>
+    f.id === "leave-out" ? line(f, "may drop") : undefined,
+  ),
+  lookalike("the synonym may be left out", (f) =>
+    f.id === "leave-out" ? line(f, "may be left out") : undefined,
+  ),
+  lookalike("the synonym can leave out", (f) =>
+    f.id === "leave-out" ? line(f, "can leave out") : undefined,
+  ),
   // Markers the normaliser does not know, and a label that is not first.
   lookalike("a quote marker", (f) => `> ${line(f)}`),
   lookalike("a bullet character", (f) => `\u2022 ${line(f)}`),
@@ -2106,6 +2171,18 @@ describe("validateBriefing: one line form per line", () => {
       form,
     })),
     { name: "may skip", text: "may skip: the slow suite", form: leaveOut },
+    { name: "may omit", text: "may omit: the slow suite", form: leaveOut },
+    { name: "may drop", text: "may drop: the slow suite", form: leaveOut },
+    {
+      name: "may be left out",
+      text: "may be left out: the slow suite",
+      form: leaveOut,
+    },
+    {
+      name: "can leave out",
+      text: "can leave out: the slow suite",
+      form: leaveOut,
+    },
   ];
   const PAIRS = FORM_SAMPLES.flatMap((first) =>
     SECOND.filter(
@@ -2129,7 +2206,7 @@ describe("validateBriefing: one line form per line", () => {
 
   it("pairs every line form with every label but the round line with itself", () => {
     expect(leaveOut.id).toBe("leave-out");
-    expect(PAIRS).toHaveLength(29);
+    expect(PAIRS).toHaveLength(49);
   });
 
   it.each(PAIRS)(
@@ -2863,9 +2940,8 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
       expect(result.narrow).toBe(true);
     });
 
-    // A long run of backticks is slow in the fence detection that this
-    // command shares with `validate-review-report`, before any line is
-    // read; the line checks themselves are timed here.
+    // The line checks are timed here; the fence detection that runs before
+    // them is timed below.
     it.each([
       ["a run of backticks", `${"`".repeat(300_000)}x`],
       ["a run of wrapper characters", `${fill("`\"'*_ ")}x`],
@@ -2883,6 +2959,38 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
         undefined,
       ]);
       expect(lines[5].text).toBe("x");
+    });
+
+    // Fence detection is shared with `validate-review-report` and runs before
+    // any line is read. The time of a long input is compared with the time of
+    // an input a tenth its size, so a slow machine does not fail a linear
+    // scan and a quadratic one cannot pass.
+    it.each([
+      ["a run of backticks at the start", (n: number) => `${"`".repeat(n)}\n`],
+      [
+        "an opening fence that never closes, then a run",
+        (n: number) => `\`\`\`yaml\n${"`".repeat(n)}x\n`,
+      ],
+      [
+        "many opening fences and no closing line",
+        (n: number) => "```x\n".repeat(Math.ceil(n / 5)),
+      ],
+      [
+        "many fences opened and closed",
+        (n: number) => "```\nx\n```\n".repeat(Math.ceil(n / 12)),
+      ],
+    ])("finds the fences in time linear in the input: %s", (_name, build) => {
+      const timeOf = (n: number): number => {
+        const raw = `${build(n)}${stringifyYaml(narrowBriefing(NARROW_CONSTRAINTS))}`;
+        const started = performance.now();
+        validateBriefing(raw);
+        return performance.now() - started;
+      };
+      const best = (n: number): number =>
+        Math.min(timeOf(n), timeOf(n), timeOf(n));
+      timeOf(2_000);
+      const small = Math.max(best(20_000), 20);
+      expect(best(200_000)).toBeLessThan(small * 40);
     });
 
     it("still finds a duty named at the end of it", () => {
@@ -3146,6 +3254,11 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "anything else",
     "all_checks",
     "all-checks",
+    "the full suite, etc.",
+    "etc",
+    "the remaining checks",
+    "the other checks",
+    "all slow tests",
   ])("reports the blanket wording %j", (wording) => {
     const lines = NARROW_CONSTRAINTS.map((line) =>
       line.startsWith("may leave out:") ? `may leave out: ${wording}` : line,
@@ -3176,6 +3289,8 @@ describe("validateBriefing: the never-droppable duty names", () => {
     "a replay of the slow suite; the run mode is batch",
     "any testbed check in a real environment",
     "every checksum comparison",
+    "the hosts in /etc/hosts",
+    "the etc/ folder",
     `the replay of ${"x ".repeat(110)}in run mode single`,
   ])("does not report the permitted leave-out %j", (wording) => {
     const lines = NARROW_CONSTRAINTS.map((line) =>
@@ -3293,6 +3408,10 @@ describe("validateBriefing: a quoted line versus a mapping", () => {
     ["`round`", { "`round`": "narrow F1" }],
     ["may_leave_out", { may_leave_out: "the full suite" }],
     ["may skip", { "may skip": "the full suite" }],
+    ["may omit", { "may omit": "the full suite" }],
+    ["may drop", { "may drop": "the full suite" }],
+    ["may be left out", { "may be left out": "the full suite" }],
+    ["can leave out", { "can leave out": "the full suite" }],
     ["timeBudget", { timeBudget: "20 min" }],
     ["time budget", { "time budget": "20 min" }],
     ["Mandatory  Probes", { "Mandatory  Probes": "one per finding" }],

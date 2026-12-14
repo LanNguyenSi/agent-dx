@@ -20,6 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lives in the new `src/run-state.ts` and in the "Checking a run" section of
   `references/run-state-and-harness.md`.
 
+### Fixed
+
+- `validate-briefing` flags more leave-out wordings: `the bundle validator`, `the test files the round
+  touched` and `class.closure` name never-droppable duties, and `etc`, `the
+  remaining checks`, `the other checks` and `all slow tests` are blanket
+  wording; `may omit`, `may drop`, `may be left out` and `can leave out` are
+  look-alikes of the `may leave out:` label.
+- The fence search shared by `validate-briefing` and `validate-review-report`
+  is one linear pass over the lines: a fence opens only at column 0, so a
+  fence inside an indented block scalar is no longer chosen, and a long run of
+  backticks no longer costs quadratic time.
+- The usage errors of every command print the offending argument with control
+  characters written as visible escapes, and keep the parser's suggestion line
+  ("Did you mean ...") as it is; the exit code stays 2.
+
 ## [0.59.1] - 2026-12-12
 
 ### Changed

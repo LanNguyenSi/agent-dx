@@ -164,6 +164,19 @@ describe("validateReviewReport: fence handling", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("a fence closed by a longer run of backticks still ends at that line and the yaml text is extracted", () => {
+    const { yamlText, warnings } = extractYamlSource(
+      "```yaml\nstatus: reviewed\n`````\n",
+    );
+    expect(yamlText).toBe("status: reviewed");
+    expect(warnings).toEqual([]);
+  });
+
+  it("an indented opening fence is not a fence, so a column-0 closer after it is not paired with it", () => {
+    const raw = "  ```yaml\nstatus: reviewed\n`````\n";
+    expect(extractYamlSource(raw).yamlText).toBe(raw);
+  });
+
   it("prefers a later ```yaml fence over an earlier untagged fence, warns the earlier fence was skipped, and does not also call it prose", () => {
     const raw = "```bash\necho not yaml\n```\n```yaml\nstatus: reviewed\n```\n";
     const { yamlText, warnings } = extractYamlSource(raw);
@@ -1148,6 +1161,13 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
     const result = run([]);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("missing required argument");
+  });
+
+  it("masks control characters in the usage error for an unknown option", () => {
+    const result = run(["--no\u001b[31mpe"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("--no\\u001b[31mpe");
+    expect(result.stderr).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
   });
 
   it("exits 2 for an unknown option, the same usage-error code as a missing argument", () => {
