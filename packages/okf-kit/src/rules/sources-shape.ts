@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { makeBound, reachWithin } from "../bounded-walk.js";
 import {
   analyzeSources,
   getValidAppliesTo,
@@ -114,6 +114,7 @@ function checkPathsExist(
   label: string,
   entries: string[],
 ): void {
+  const bound = makeBound(repoRoot);
   for (const entry of entries) {
     if (!isWithinRepoRoot(repoRoot, entry)) {
       findings.push({
@@ -125,7 +126,17 @@ function checkPathsExist(
       continue;
     }
     const target = resolveRepoPath(repoRoot, entry);
-    if (!fs.existsSync(target)) {
+    // A symlink on the way that leads out of the repository is not followed:
+    // the target behind it is not looked at, only reported as not checked.
+    const reach = reachWithin(bound, target);
+    if (reach === "outside") {
+      findings.push({
+        ruleId: RULE_ID,
+        severity: "warning",
+        file,
+        message: `${label} path leaves the repository, not checked: \`${entry}\``,
+      });
+    } else if (reach === "missing") {
       findings.push({
         ruleId: RULE_ID,
         severity: "error",

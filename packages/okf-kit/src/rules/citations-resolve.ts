@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileWithin, isInside, makeBound } from "../bounded-walk.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -1341,7 +1342,13 @@ type Atom =
 
 // Exported alongside resolveCitation below for prose-line-references' reuse.
 export type Resolution =
-  { skip: true } | { path: string } | { ambiguous: true; candidates: string[] };
+  | { skip: true }
+  | { path: string }
+  | { ambiguous: true; candidates: string[] }
+  // No candidate resolved, and at least one led out of the repository through
+  // a symlink: that candidate was not looked at, so the citation is reported
+  // as not checked rather than as a missing file.
+  | { outside: true };
 
 function isFile(p: string): boolean {
   try {
@@ -1349,6 +1356,38 @@ function isFile(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * `isFile` for a candidate under the repository root, without ever naming a
+ * path outside it: a symlink on the way that leads out of the repository (see
+ * `bounded-walk`) makes the candidate not a file, sets `outside`, and the
+ * target behind it is not looked at. A candidate that is not lexically inside
+ * `root` at all (a bundle kept outside the repository root climbing up from
+ * its own directory) is not reached through a symlink in the repository and
+ * is looked up as it always was.
+ */
+interface FileProbe {
+  isFile(p: string): boolean;
+  /** True once any candidate was refused because it leaves the repository. */
+  outside: boolean;
+}
+
+function makeFileProbe(root: string): FileProbe {
+  const bound = makeBound(root);
+  const probe: FileProbe = {
+    outside: false,
+    isFile(p) {
+      if (!isInside(root, p)) return isFile(p);
+      const kind = fileWithin(bound, p);
+      if (kind === "outside") {
+        probe.outside = true;
+        return false;
+      }
+      return kind === "file";
+    },
+  };
+  return probe;
 }
 
 /**
@@ -1478,12 +1517,13 @@ function resolveViaAncestorClimb(
   root: string,
   docAbsPath: string,
   citedPath: string,
+  probe: FileProbe,
 ): string | null {
   const resolvedRoot = path.resolve(root);
   let dir = path.dirname(docAbsPath);
   for (;;) {
     const candidate = path.resolve(dir, citedPath);
-    if (isFile(candidate)) return candidate;
+    if (probe.isFile(candidate)) return candidate;
     if (path.resolve(dir) === resolvedRoot) return null;
     const parent = path.dirname(dir);
     if (parent === dir) return null; // reached the filesystem root
@@ -1495,7 +1535,9 @@ function resolveViaAncestorClimb(
  * Resolves a citation's path to a single real file. Returns `{ skip: true }`
  * for a citedPath out of scope (leading `/`), `{ path }` on a definitive
  * single resolution, `{ ambiguous: true, candidates }` when more than one
- * plausible target exists, or `null` when nothing matches. Callers must
+ * plausible target exists, `{ outside: true }` when nothing matches and a
+ * candidate was refused because a symlink leads out of the repository, or
+ * `null` when nothing matches. Callers must
  * reject a citedPath with a `..` segment (see hasParentSegment) before
  * calling this; it is not re-checked here.
  *
@@ -1522,6 +1564,7 @@ export function resolveCitation(
     return { skip: true };
   }
 
+  const probe = makeFileProbe(root);
   const sourceMatches = docSources.filter(
     (s) => s === citedPath || s.endsWith("/" + citedPath),
   );
@@ -1532,19 +1575,24 @@ export function resolveCitation(
     // filesystem root). The outer `path.resolve` only keeps the returned
     // path absolute, as every other resolution step below returns it.
     const candidate = path.resolve(resolveRepoPath(root, sourceMatches[0]));
-    if (isFile(candidate)) return { path: candidate };
+    if (probe.isFile(candidate)) return { path: candidate };
   }
 
   if (!citedPath.includes("/")) {
-    const viaAncestor = resolveViaAncestorClimb(root, docAbsPath, citedPath);
+    const viaAncestor = resolveViaAncestorClimb(
+      root,
+      docAbsPath,
+      citedPath,
+      probe,
+    );
     if (viaAncestor) return { path: viaAncestor };
   }
 
   const rootRelative = path.resolve(root, citedPath);
-  if (isFile(rootRelative)) return { path: rootRelative };
+  if (probe.isFile(rootRelative)) return { path: rootRelative };
 
   const docRelative = path.resolve(path.dirname(docAbsPath), citedPath);
-  if (isFile(docRelative)) return { path: docRelative };
+  if (probe.isFile(docRelative)) return { path: docRelative };
 
   const prior = findPriorQualifiedCitation(
     docContent,
@@ -1554,7 +1602,7 @@ export function resolveCitation(
   );
   if (prior) {
     const candidate = path.resolve(root, prior);
-    if (isFile(candidate)) return { path: candidate };
+    if (probe.isFile(candidate)) return { path: candidate };
   }
 
   const base = citedPath.includes("/")
@@ -1576,7 +1624,7 @@ export function resolveCitation(
     };
   }
 
-  return null;
+  return probe.outside ? { outside: true } : null;
 }
 
 export function splitLines(content: string): string[] {
@@ -1623,7 +1671,8 @@ function checkRangeBound(
  * Reads a resolved target's content, or reports why it couldn't be read
  * (permission denied, and similar OS-level failures short of the file not
  * existing at all -- `resolveCitation` already confirmed the target exists
- * via `isFile`/`fs.statSync`, which does not require read permission).
+ * via the bounded `isFile` lookup, which does not require read permission,
+ * and a symlink that leaves the repository never gets this far).
  * Returned as a `Problem` with `rule: "unreadable-target"` and `code` set to
  * the OS error code, so callers can route it to a `notice`-severity finding
  * (see pushUnreadable) instead of the usual `warning`-severity drift finding
@@ -2190,7 +2239,7 @@ function checkRangeBoundary(
         message: phpTarget
           ? `range start is not a test-method head line (a "function testXxx(" method, or one marked #[Test] or @test; the head is the "function" line) ("${startText.trim()}")`
           : goTarget
-            ? `range start is not a "func TestXxx(", suite-method or "t.Run(" head line ("${startText.trim()}")`
+            ? `range start is not a "func TestXxx(", suite-method or "<ident>.Run(..., func(" subtest head line ("${startText.trim()}")`
             : `range start is not a "describe(" or "it(" head line ("${startText.trim()}")`,
       };
     }
@@ -2876,6 +2925,20 @@ function pushDrift(
   });
 }
 
+function pushOutside(
+  findings: Finding[],
+  file: string,
+  citation: string,
+  citedPath: string,
+): void {
+  pushDrift(
+    findings,
+    file,
+    citation,
+    "target-outside-repository",
+    `${citedPath} leaves the repository, not checked`,
+  );
+}
 function pushAmbiguous(
   findings: Finding[],
   file: string,
@@ -3361,6 +3424,13 @@ function scanDoc(
       governingScopeStart = null;
       continue;
     }
+    if ("outside" in resolution) {
+      pushOutside(findings, doc.relPath, citation, citedPath);
+      governing = null;
+      lastStartLine = null;
+      governingScopeStart = null;
+      continue;
+    }
 
     // anchor-malformed (notice): only reached for a citation that resolved
     // to a real file -- see `malformedAnchorRaw`'s doc comment above for
@@ -3502,6 +3572,10 @@ function scanDoc(
     if ("skip" in resolution) continue;
     if ("ambiguous" in resolution) {
       pushAmbiguous(findings, doc.relPath, citation, resolution.candidates);
+      continue;
+    }
+    if ("outside" in resolution) {
+      pushOutside(findings, doc.relPath, citation, citedPath);
       continue;
     }
 
@@ -3665,6 +3739,10 @@ function scanDoc(
         pushAmbiguous(findings, doc.relPath, citation, resolution.candidates);
         continue;
       }
+      if ("outside" in resolution) {
+        pushOutside(findings, doc.relPath, citation, targetPath);
+        continue;
+      }
 
       sink?.push({
         docRelPath: doc.relPath,
@@ -3781,11 +3859,14 @@ function scanFootnoteLineCitations(
       byId.set(entry.id, entry);
   }
   if (byId.size === 0) return;
+  // A resource that leaves the repository through a symlink is not a file
+  // here (and not looked at); `sources-shape` reports it.
+  const probe = makeFileProbe(root);
   for (const def of scanFootnotes(doc.body).definitions) {
     const entry = byId.get(def.id);
     if (!entry || !isWithinRepoRoot(root, entry.resource)) continue;
     const resolved = path.resolve(resolveRepoPath(root, entry.resource));
-    if (!isFile(resolved)) continue;
+    if (!probe.isFile(resolved)) continue;
     const re = new RegExp(FOOTNOTE_LINE_RE.source, "g");
     let m: RegExpExecArray | null;
     while ((m = re.exec(def.text)) !== null) {

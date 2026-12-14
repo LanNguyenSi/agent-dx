@@ -3,7 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadBundle } from "../src/bundle.js";
+import { citationsResolveRule } from "../src/rules/citations-resolve.js";
+import { frontmatterRefsResolveRule } from "../src/rules/frontmatter-refs-resolve.js";
 import { linksResolveRule } from "../src/rules/links-resolve.js";
+import { proseLineReferencesRule } from "../src/rules/prose-line-references.js";
+import { sourcesFreshRule } from "../src/rules/sources-fresh.js";
+import { sourcesShapeRule } from "../src/rules/sources-shape.js";
+import type { BundleContext, Finding, Rule } from "../src/types.js";
 import { runCli } from "./helpers.js";
 
 // Every `fs` function the rule (or the bundle loader) could use to look a
@@ -56,12 +62,20 @@ describe("links-resolve and symlinks", () => {
     fs.symlinkSync(target, path.join(bundle, name));
 
   /**
-   * Runs the rule over a bundle whose doc.md holds `body`, with spies on every
-   * lookup function. `touched` is every path string the spied functions saw
-   * after the spies were installed.
+   * Runs `rule` over a bundle holding `files` (paths relative to the bundle),
+   * with spies on every lookup function. `touched` is every path string the
+   * spied functions saw after the spies were installed. `prepare` adjusts the
+   * loaded context (a companion map, an opt-in flag) before the rule runs.
    */
-  function run(body: string, repoRoot: string | null = repo) {
-    fs.writeFileSync(path.join(bundle, "doc.md"), `# doc\n\n${body}\n`);
+  function runRule(
+    rule: Rule,
+    files: Record<string, string>,
+    repoRoot: string | null = repo,
+    prepare?: (ctx: BundleContext) => void,
+  ) {
+    for (const [rel, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(bundle, rel), content);
+    }
     const touched: string[] = [];
     for (const name of LOOKUPS) {
       const table = fs as unknown as Record<
@@ -76,11 +90,20 @@ describe("links-resolve and symlinks", () => {
         return original.apply(fs, args);
       });
     }
-    const findings = linksResolveRule.run(
-      loadBundle(bundle, repoRoot ?? undefined),
-    );
+    const ctx = loadBundle(bundle, repoRoot ?? undefined);
+    prepare?.(ctx);
+    const findings = rule.run(ctx);
     vi.restoreAllMocks();
     return { findings, touched };
+  }
+
+  /** `runRule` for the link rule over a doc.md holding `body`. */
+  function run(body: string, repoRoot: string | null = repo) {
+    return runRule(
+      linksResolveRule,
+      { "doc.md": `# doc\n\n${body}\n` },
+      repoRoot,
+    );
   }
 
   function expectNoOutsideAccess(touched: string[], root: string = repo) {
@@ -231,6 +254,280 @@ describe("links-resolve and symlinks", () => {
 
     it("flags a link through a regular file as an error", () => {
       expect(run("[x](a.md/b.md)").findings).toEqual([error("a.md/b.md")]);
+    });
+  });
+
+  // The other rules that look a repository path up on disk share the walk.
+  // A symlink inside the bundle that leads out of the repository is a warning
+  // (never an error) and its target is not looked at; one that stays inside
+  // is followed, with the findings a plain file gets. The rows differ only in
+  // the rule, the doc that names the link, and what that rule says.
+  interface OtherRule {
+    name: string;
+    rule: Rule;
+    files: (target: string) => Record<string, string>;
+    prepare?: (ctx: BundleContext) => void;
+    /** Extra fixture, run before the rule: files only this row needs. */
+    setup?: (target: string) => void;
+    outside: (target: string) => Finding[];
+    inside: (target: string) => Finding[];
+  }
+
+  const frontmatter = (fields: string, body = "# doc\n") =>
+    `---\ntype: reference\n${fields}---\n\n${body}`;
+  const finding = (
+    ruleId: string,
+    severity: Finding["severity"],
+    message: string,
+  ): Finding => ({ ruleId, severity, file: "doc.md", message });
+  const enableProse = (ctx: BundleContext) => {
+    ctx.proseLineReferences = { strict: false };
+  };
+
+  const OTHER_RULES: OtherRule[] = [
+    {
+      name: "citations-resolve",
+      rule: citationsResolveRule,
+      files: (t) => ({ "doc.md": `# doc\n\nSee \`${t}:1\`.\n` }),
+      outside: (t) => [
+        finding(
+          "citations-resolve",
+          "warning",
+          `\`${t}:1\`: ${t} leaves the repository, not checked [target-outside-repository]`,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "citations-resolve (heading-section citation)",
+      rule: citationsResolveRule,
+      files: (t) => ({ "doc.md": `# doc\n\nSee \`${t}:#a\`.\n` }),
+      outside: (t) => [
+        finding(
+          "citations-resolve",
+          "warning",
+          `\`${t}:#a\`: ${t} leaves the repository, not checked [target-outside-repository]`,
+        ),
+      ],
+      // The file behind the link is read like a plain file's: a.md is a
+      // lone heading, so its section is empty.
+      inside: (t) => [
+        {
+          ...finding(
+            "citations-resolve",
+            "warning",
+            `\`${t}:#a\`: section under heading "a" (line 1) has no non-blank content before the next heading [heading-section-empty]`,
+          ),
+          detail: `resolvedTo: docs/okf/${t}`,
+        },
+      ],
+    },
+    {
+      name: "citations-resolve (short-form citation)",
+      rule: citationsResolveRule,
+      files: (t) => ({ "doc.md": `# doc\n\nSee \`${t}:1\` and :1-1.\n` }),
+      outside: (t) => [
+        finding(
+          "citations-resolve",
+          "warning",
+          `\`${t}:1\`: ${t} leaves the repository, not checked [target-outside-repository]`,
+        ),
+        finding(
+          "citations-resolve",
+          "warning",
+          `\`${t}:1-1 (short-form)\`: ${t} leaves the repository, not checked [target-outside-repository]`,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "citations-resolve (footnote line citation)",
+      rule: citationsResolveRule,
+      files: (t) => ({
+        "index.md": '---\nokf_version: "0.2"\n---\n\n# idx\n',
+        "doc.md": frontmatter(
+          `sources:\n  - id: s\n    resource: docs/okf/${t}\n`,
+          "# doc\n\nCited.[^s]\n\n[^s]: Lines, `L99`.\n",
+        ),
+      }),
+      // The footnote form skips what sources-shape reports; behind the link
+      // (one line long) line 99 would otherwise be drift.
+      outside: () => [],
+      inside: (t) => [
+        {
+          ...finding(
+            "citations-resolve",
+            "warning",
+            `\`docs/okf/${t}:99 (footnote [^s])\`: citation exceeds file length (1 line(s)) [range-exceeds-file]`,
+          ),
+          detail: `resolvedTo: docs/okf/${t}`,
+        },
+      ],
+    },
+    {
+      name: "prose-line-references",
+      rule: proseLineReferencesRule,
+      files: (t) => ({
+        "doc.md": frontmatter("", `# doc\n\nSee \`${t}\` line 1 here.\n`),
+      }),
+      prepare: enableProse,
+      outside: (t) => [
+        finding(
+          "prose-line-references",
+          "warning",
+          `\`line 1\` (doc line 7): nearest file mention \`${t}\` leaves the repository, not checked [unresolvable]`,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "frontmatter-refs-resolve",
+      rule: frontmatterRefsResolveRule,
+      files: (t) => ({ "doc.md": frontmatter(`derived_from:\n  - ${t}\n`) }),
+      outside: (t) => [
+        finding(
+          "frontmatter-refs-resolve",
+          "warning",
+          `\`derived_from[0]\` reference leaves the repository, not checked: \`${t}\``,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "frontmatter-refs-resolve (companion ref)",
+      rule: frontmatterRefsResolveRule,
+      files: (t) => ({
+        "doc.md": frontmatter(`derived_from:\n  - comp:${t}\n`),
+      }),
+      prepare: (ctx) => {
+        ctx.companions = new Map([["comp", path.join(repo, "comp")]]);
+      },
+      setup: () => fs.mkdirSync(path.join(repo, "comp")),
+      outside: (t) => [
+        finding(
+          "frontmatter-refs-resolve",
+          "warning",
+          `\`derived_from[0]\` reference leaves companion \`comp\`, not checked: \`comp:${t}\``,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "sources-shape",
+      rule: sourcesShapeRule,
+      files: (t) => ({
+        "doc.md": frontmatter(`sources:\n  - docs/okf/${t}\n`),
+      }),
+      outside: (t) => [
+        finding(
+          "sources-shape",
+          "warning",
+          `Source path leaves the repository, not checked: \`docs/okf/${t}\``,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
+      name: "sources-fresh",
+      rule: sourcesFreshRule,
+      files: (t) => ({
+        "doc.md": frontmatter(
+          `timestamp: "2026-01-01T00:00:00Z"\nsources:\n  - docs/okf/${t}\n`,
+        ),
+      }),
+      // An outside source is skipped like a missing one (sources-shape owns
+      // the report); an inside one is looked up in git like a plain file,
+      // and this fixture is not under version control.
+      outside: () => [],
+      inside: (t) => [
+        finding(
+          "sources-fresh",
+          "notice",
+          `untracked by git, staleness unknown: \`docs/okf/${t}\``,
+        ),
+      ],
+    },
+  ];
+
+  describe.each(OTHER_RULES)("$name", (row) => {
+    // Where the row's link lives: the bundle, or the companion dir.
+    const linkDir = () =>
+      row.name.includes("companion") ? path.join(repo, "comp") : bundle;
+    const place = (target: string) => {
+      row.setup?.(target);
+      const dir = linkDir();
+      fs.mkdirSync(dir, { recursive: true });
+      return (name: string, to: string) =>
+        fs.symlinkSync(to, path.join(dir, name));
+    };
+    const relOutside = () => path.relative(linkDir(), outside);
+
+    it("warns for a symlink that leaves the repository and does not look at its target", () => {
+      const mk = place("leak.md");
+      mk("leak.md", path.join(relOutside(), "secret.md"));
+      const { findings, touched } = runRule(
+        row.rule,
+        row.files("leak.md"),
+        repo,
+        row.prepare,
+      );
+      expect(findings).toEqual(row.outside("leak.md"));
+      expectNoOutsideAccess(touched);
+    });
+
+    it("warns for a symlinked directory in the middle of the path", () => {
+      const mk = place("dir/x.md");
+      mk("dir", path.join(relOutside(), "deep"));
+      const { findings, touched } = runRule(
+        row.rule,
+        row.files("dir/x.md"),
+        repo,
+        row.prepare,
+      );
+      expect(findings).toEqual(row.outside("dir/x.md"));
+      expectNoOutsideAccess(touched);
+    });
+
+    it("follows a symlink that stays inside the repository like a plain file", () => {
+      const mk = place("alias.md");
+      fs.writeFileSync(path.join(linkDir(), "a.md"), "# a\n");
+      mk("alias.md", "a.md");
+      const { findings } = runRule(
+        row.rule,
+        row.files("alias.md"),
+        repo,
+        row.prepare,
+      );
+      expect(findings).toEqual(row.inside("alias.md"));
+    });
+  });
+
+  describe("frontmatter-refs-resolve: the bound is the repository when one is known", () => {
+    const derivedFrom = {
+      "doc.md": frontmatter("derived_from:\n  - readme.md\n"),
+    };
+
+    it("follows a symlink that leaves the bundle but stays inside the repository", () => {
+      link("readme.md", "../../README.md");
+      const { findings } = runRule(frontmatterRefsResolveRule, derivedFrom);
+      expect(findings).toEqual([]);
+    });
+
+    it("judges the same symlink against the bundle when no repo root is known", () => {
+      link("readme.md", "../../README.md");
+      const { findings, touched } = runRule(
+        frontmatterRefsResolveRule,
+        derivedFrom,
+        null,
+      );
+      expect(findings).toEqual([
+        finding(
+          "frontmatter-refs-resolve",
+          "warning",
+          "`derived_from[0]` reference leaves the bundle, not checked: `readme.md`",
+        ),
+      ]);
+      expectNoOutsideAccess(touched, bundle);
     });
   });
 

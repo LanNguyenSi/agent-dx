@@ -7,6 +7,7 @@ Every finding in this table is reported with `ruleId` `citations-resolve`; the f
 | Finding id | Meaning |
 |---------|---------|
 | `missing-file` | The cited path could not be resolved to a real file (see path resolution below). |
+| `target-outside-repository` | No candidate resolved, and at least one led out of the repository through a symlink (a link in the repository whose target, or a `..` after it, is outside). That candidate is never looked at, so the citation is reported as not checked instead of as a missing file: `<path> leaves the repository, not checked`. A symlink that stays inside the repository is followed like a plain file, and when another candidate resolves inside the repository the citation uses it and no finding is made. Warning. |
 | `path-traversal-rejected` | The cited path contains a `..` segment; rejected without ever being resolved. |
 | `inverted-range` | A range's end line is before its start line. |
 | `range-exceeds-file` | The cited line (or the end of a range) is past the end of the resolved file. |
