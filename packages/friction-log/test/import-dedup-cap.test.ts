@@ -69,6 +69,13 @@ describe("FrictionDb.importHashes", () => {
       const imp = db.insertFriction({ title: "imp", source: "import" });
       db.addTag(imp.id, "import-hash:aaa");
       db.addTag(imp.id, "imported-from:a.md");
+      // The prefix is matched exactly, not with LIKE: SQLite's LIKE ignores
+      // case, so a hand-written `Import-Hash:` tag on an import row would
+      // otherwise be sliced and added to the dedup set as if import had
+      // written it.
+      db.addTag(imp.id, "Import-Hash:aaa");
+      db.addTag(imp.id, "IMPORT-HASH:");
+      db.addTag(imp.id, "import-hash");
       // A non-import row that happens to carry an import-hash tag is not
       // counted, exactly as the old capped read (which filtered on
       // source='import') behaved.
