@@ -41,6 +41,7 @@ describe("status verb", () => {
       propose_commit: null,
     });
     expect(report.acks).toBe(0);
+    expect(report.coldread).toBeUndefined();
     expect(report.errors).toEqual([]);
     expect(report.error_details).toEqual([]);
   });
@@ -122,6 +123,60 @@ describe("status verb", () => {
     expect(report.questions).toMatchObject({
       total: 1,
       blocking_unanswered: 1,
+    });
+  });
+
+  it.each([
+    {
+      name: "both keys",
+      front: "round: 2\nopen:\n  high: 1\n  medium: 0\n",
+      expected: { round: 2, open: { high: 1, medium: 0 } },
+    },
+    {
+      name: "round only",
+      front: "round: 3\n",
+      expected: { round: 3, open: null },
+    },
+    {
+      name: "open only",
+      front: "open:\n  high: 0\n  medium: 2\n",
+      expected: { round: null, open: { high: 0, medium: 2 } },
+    },
+    {
+      name: "neither key",
+      front: "",
+      expected: { round: null, open: null },
+    },
+  ])(
+    "reads the cold-read outcome from the work tree: $name",
+    ({ front, expected }) => {
+      const coldread =
+        `---\ndigest: sha256:${"0".repeat(64)}\nindependent: true\n` +
+        `${front}---\n\nNo findings.\n`;
+      const report = read(draftSpecDir({ "review/coldread.md": coldread }));
+      expect(report.coldread).toEqual(expected);
+      expect(report.errors).toEqual([]);
+      expect(JSON.parse(JSON.stringify(report)).coldread).toEqual(expected);
+    },
+  );
+
+  it("no cold read: no coldread field in the JSON line", () => {
+    const report = read(draftSpecDir());
+    expect(report.coldread).toBeUndefined();
+    expect(JSON.stringify(report)).not.toContain("coldread");
+  });
+
+  it("a cold read that does not load is null with its code and file listed", () => {
+    const dir = draftSpecDir();
+    fs.mkdirSync(path.join(dir, "review"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "real.json"), "{}");
+    fs.symlinkSync("../real.json", path.join(dir, "review", "coldread.md"));
+    const report = read(dir);
+    expect(report.coldread).toBeNull();
+    expect(report.errors).toContain("input-not-regular");
+    expect(report.error_details).toContainEqual({
+      code: "input-not-regular",
+      file: "review/coldread.md",
     });
   });
 

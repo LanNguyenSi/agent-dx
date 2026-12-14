@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `review/coldread.md` frontmatter gains two optional keys that record how
+  the cold-read loop ended: `round` (a positive integer, 3 being the cap of
+  the loop) and `open`, a mapping of exactly `high` and `medium` with
+  non-negative integer counts. The new lint rule `coldread-outcome` (warning,
+  gated, full profile, acknowledgeable with id `open`) warns when the read
+  leaves open findings, with a distinct message once the round reaches the
+  cap, and when the keys are missing so the counts are unknown; a read that
+  names zero open findings raises nothing. `spec-gate status` gains an
+  additive `coldread` field read from the work tree: `{round, open}` with
+  `null` for a key the file leaves out, absent when there is no cold read.
+  `parseColdRead` splits the required keys (`digest`, `independent`) from the
+  optional ones; unknown keys are still refused.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

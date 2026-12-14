@@ -2,12 +2,15 @@
  * `review/coldread.md`: the record that a cold reader read one version of
  * the normative layer.
  *
- * Layout: YAML frontmatter with exactly two keys, then free text. The
+ * Layout: YAML frontmatter with the two required keys, then free text. The
  * frontmatter says which digest the cold reader read (`digest`, the output
  * of `spec-gate digest` for the spec the reader was given) and whether the
- * reader worked without the author's context (`independent`). The body holds
- * the findings in the reader's own words; no code reads it, and it is not
- * part of the digest.
+ * reader worked without the author's context (`independent`). Two keys are
+ * optional and say how the cold-read loop ended: `round` (the round of the
+ * loop this read is of, a positive integer) and `open` (the findings the
+ * read leaves open, a mapping of exactly `high` and `medium`, non-negative
+ * integers). The body holds the findings in the reader's own words; no code
+ * reads it, and it is not part of the digest.
  *
  * The file proves one thing: it was written for the normative layer as it is
  * now (the lint compares `digest` with the digest it computes). It does not
@@ -25,6 +28,7 @@ import { MAX_INPUT_LENGTH, parseYamlText, stripBom } from "./input.js";
 import {
   boolValue,
   describeType,
+  intValue,
   isRecord,
   rejectUnknownKeys,
 } from "./validate.js";
@@ -32,11 +36,31 @@ import {
 /** Where the file lives, relative to the spec directory (`/` separated). */
 export const COLDREAD_FILE = "review/coldread.md";
 
+/** The keys every cold read must have. */
+export const COLDREAD_REQUIRED_KEYS = ["digest", "independent"] as const;
+
+/** The keys a cold read may add; both are missing from a cold read of a loop that does not record its outcome. */
+export const COLDREAD_OPTIONAL_KEYS = ["round", "open"] as const;
+
 /** The only keys of the frontmatter. */
-export const COLDREAD_KEYS = ["digest", "independent"] as const;
+export const COLDREAD_KEYS = [
+  ...COLDREAD_REQUIRED_KEYS,
+  ...COLDREAD_OPTIONAL_KEYS,
+] as const;
+
+/** The exactly-two keys of the optional `open` mapping. */
+export const COLDREAD_OPEN_KEYS = ["high", "medium"] as const;
 
 /** What `spec-gate digest` prints: `sha256:` and 64 lower-case hex digits. */
 export const COLDREAD_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+/** The findings a cold read leaves open, counted by severity. */
+export interface ColdReadOpen {
+  /** Openings rated high by the cold reader. */
+  high: number;
+  /** Openings rated medium by the cold reader. */
+  medium: number;
+}
 
 export interface ColdRead {
   /** The digest of the normative layer the cold reader read. */
@@ -47,6 +71,16 @@ export interface ColdRead {
    * by the lint and as a gap by the approval check.
    */
   independent: boolean;
+  /**
+   * The round of the cold-read loop this read is of, a positive integer;
+   * absent when the read does not record one. 3 is the cap of the loop.
+   */
+  round?: number;
+  /**
+   * The findings this read leaves open, by severity; absent when the read
+   * does not record them.
+   */
+  open?: ColdReadOpen;
 }
 
 /** Parses the text of a `review/coldread.md`; the body is never read. */
@@ -122,7 +156,7 @@ export function parseColdRead(input: string): ParseResult<ColdRead> {
     return failResult(sink.errors);
   }
   rejectUnknownKeys(sink, rec, COLDREAD_KEYS, "frontmatter", "frontmatter");
-  for (const key of COLDREAD_KEYS) {
+  for (const key of COLDREAD_REQUIRED_KEYS) {
     if (!Object.hasOwn(rec, key)) {
       sink.add(
         "missing-field",
@@ -158,8 +192,55 @@ export function parseColdRead(input: string): ParseResult<ColdRead> {
         "independent",
       )
     : undefined;
+  const round = Object.hasOwn(rec, "round")
+    ? intValue(sink, rec["round"], "frontmatter.round", "round", 1)
+    : undefined;
+  let open: ColdReadOpen | undefined;
+  if (Object.hasOwn(rec, "open")) {
+    const mapping = rec["open"];
+    if (!isRecord(mapping)) {
+      sink.add(
+        "wrong-type",
+        "frontmatter.open",
+        `open must be a mapping of high and medium, got ${describeType(mapping)}`,
+      );
+    } else {
+      rejectUnknownKeys(
+        sink,
+        mapping,
+        COLDREAD_OPEN_KEYS,
+        "frontmatter.open",
+        "open",
+      );
+      const counts: Partial<ColdReadOpen> = {};
+      for (const key of COLDREAD_OPEN_KEYS) {
+        if (!Object.hasOwn(mapping, key)) {
+          sink.add(
+            "missing-field",
+            `frontmatter.open.${key}`,
+            `open is missing required field ${key}`,
+          );
+          continue;
+        }
+        const count = intValue(
+          sink,
+          mapping[key],
+          `frontmatter.open.${key}`,
+          `open.${key}`,
+          0,
+        );
+        if (count !== undefined) counts[key] = count;
+      }
+      if (counts.high !== undefined && counts.medium !== undefined) {
+        open = { high: counts.high, medium: counts.medium };
+      }
+    }
+  }
   if (!sink.empty || digest === undefined || independent === undefined) {
     return failResult(sink.errors);
   }
-  return okResult({ digest, independent });
+  const value: ColdRead = { digest, independent };
+  if (round !== undefined) value.round = round;
+  if (open !== undefined) value.open = open;
+  return okResult(value);
 }

@@ -12,6 +12,12 @@
  *   took place.
  * - `coldread-not-independent` (warning, gated, full profile): the cold read
  *   says `independent: false`. It cannot be acknowledged.
+ * - `coldread-outcome` (warning, gated, full profile, ackable): the cold
+ *   read records how the cold-read loop ended, and the loop did not end
+ *   clean. `round` and `open` name the counts; when both are there and
+ *   `high + medium` is above 0 the warning names the counts and the round,
+ *   with its own message once the round reaches `COLDREAD_LOOP_CAP`, the
+ *   cap of the loop; when a key is missing the counts are unknown.
  *
  * The file's own problems (a link, not UTF-8, too large; a frontmatter that
  * does not parse) are the loader's `file` and `format` findings, and this
@@ -142,6 +148,59 @@ export function checkColdreadNotIndependent(ctx: RuleContext): RuleFinding[] {
   ];
 }
 
+/**
+ * The cap of the cold-read loop: the cold-reader role reads at most this
+ * many times, so a cold read that names this round or a later one says the
+ * loop ended at the cap.
+ */
+export const COLDREAD_LOOP_CAP = 3;
+
+/** The id an ack of `coldread-outcome` names. */
+const OUTCOME_ACK_ID = "open";
+
+export function checkColdreadOutcome(ctx: RuleContext): RuleFinding[] {
+  const file = coldreadFile(ctx);
+  const cold = ctx.inputs.coldread;
+  if (cold?.state !== "ok") return [];
+  const { round, open } = cold.value;
+  if (round === undefined || open === undefined) {
+    const missing = [
+      ...(round === undefined ? ["round"] : []),
+      ...(open === undefined ? ["open"] : []),
+    ];
+    return [
+      {
+        file,
+        path: "frontmatter",
+        id: OUTCOME_ACK_ID,
+        code: "coldread-outcome-unknown",
+        message: `${file} does not record how the cold-read loop ended (${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} missing from its frontmatter): the findings the cold read leaves open are unknown`,
+      },
+    ];
+  }
+  if (open.high + open.medium === 0) return [];
+  const counts = `high ${open.high}, medium ${open.medium}`;
+  if (round >= COLDREAD_LOOP_CAP) {
+    return [
+      {
+        file,
+        path: "frontmatter.open",
+        id: OUTCOME_ACK_ID,
+        code: "coldread-outcome-cap",
+        message: `${file} says the cold read at round ${round} leaves open findings (${counts}): the cold-read loop ended at the cap of ${COLDREAD_LOOP_CAP} rounds with open findings still open`,
+      },
+    ];
+  }
+  return [
+    {
+      file,
+      path: "frontmatter.open",
+      id: OUTCOME_ACK_ID,
+      code: "coldread-outcome-open",
+      message: `${file} says the cold read at round ${round} leaves open findings (${counts}): the cold read is not clean yet`,
+    },
+  ];
+}
 /** The cold-read rules, in the order of `docs/lint.md`. */
 export const COLDREAD_RULES: readonly RuleDef[] = [
   {
@@ -168,5 +227,17 @@ export const COLDREAD_RULES: readonly RuleDef[] = [
     needs: [],
     uses: ["coldread"],
     check: checkColdreadNotIndependent,
+  },
+  {
+    id: "coldread-outcome",
+    level: "warning",
+    profiles: FULL,
+    gated: true,
+    ackable: true,
+    summary:
+      "review/coldread.md records how the cold-read loop ended and did not end clean: open findings (high and medium above 0) below the cap of 3 rounds (coldread-outcome-open), at the cap or later (coldread-outcome-cap: the loop ended there with open findings), or with the round and open keys missing so the counts are unknown (coldread-outcome-unknown). Acknowledge with id open.",
+    needs: [],
+    uses: ["coldread"],
+    check: checkColdreadOutcome,
   },
 ];

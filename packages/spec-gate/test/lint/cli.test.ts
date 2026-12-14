@@ -58,6 +58,7 @@ describe("spec-gate lint", () => {
         { rule: "bindings-log", reason: "gate" },
         { rule: "coldread", reason: "gate" },
         { rule: "coldread-not-independent", reason: "gate" },
+        { rule: "coldread-outcome", reason: "gate" },
         { rule: "commands-ref-not-ancestor", reason: "no-git" },
         { rule: "residual-open", reason: "gate" },
         { rule: "selector-command-trap", reason: "no-git" },

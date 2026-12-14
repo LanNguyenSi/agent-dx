@@ -453,7 +453,7 @@ spec-gate lint specs/truncate-ellipsis --repo . --default-ref refs/remotes/origi
 ```
 
 ```
-{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"self-reported","level":"warning","file":"evidence/TP-2.jsonl","path":"$","id":"TP-2","message":"TP-2 has an envelope of producer local: ..."}],"acked":[],"skipped":[{"rule":"binding-status","reason":"gate"},{"rule":"bindings-log","reason":"gate"},{"rule":"coldread","reason":"gate"},{"rule":"coldread-not-independent","reason":"gate"},{"rule":"residual-open","reason":"gate"}],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"<version>"}
+{"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"self-reported","level":"warning","file":"evidence/TP-2.jsonl","path":"$","id":"TP-2","message":"TP-2 has an envelope of producer local: ..."}],"acked":[],"skipped":[{"rule":"binding-status","reason":"gate"},{"rule":"bindings-log","reason":"gate"},{"rule":"coldread","reason":"gate"},{"rule":"coldread-not-independent","reason":"gate"},{"rule":"coldread-outcome","reason":"gate"},{"rule":"residual-open","reason":"gate"}],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"<version>"}
 ```
 
 Exit 0. `unproven` is gone and the git rules ran. The new warning,
@@ -552,7 +552,7 @@ spec-gate propose specs/truncate-ellipsis --repo . --default-ref refs/remotes/or
 ```
 
 ```
-proposed truncate-ellipsis at 0f22c53691d76589d7b1a1f6215bb4505c5c6aaa
+proposed truncate-ellipsis at 54d88d44264a58cee2e10f25428800f67458111f
 ```
 
 Exit 0. `propose` ran the final lint again, and since it was clean it did two
@@ -560,7 +560,7 @@ things: set `status: proposed` in `spec.md`, and created `bindings.log`, whose
 first line records the commit it ran at and a hash of `bindings.yaml` there:
 
 ```json
-{"seq":1,"kind":"propose","commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa","bindings":"sha256:af2a29d491587f69efff33ab87a5ac75bf6e59854a5d712573e48a92d872b09e"}
+{"seq":1,"kind":"propose","commit":"54d88d44264a58cee2e10f25428800f67458111f","bindings":"sha256:af2a29d491587f69efff33ab87a5ac75bf6e59854a5d712573e48a92d872b09e"}
 ```
 
 From now on a binding changes only through `spec-gate bind`, which appends to
@@ -577,7 +577,7 @@ spec-gate status specs/truncate-ellipsis
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"0f22c53691d76589d7b1a1f6215bb4505c5c6aaa"},"acks":1,"errors":[],"error_details":[],"gate_version":"<version>"}
+{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"54d88d44264a58cee2e10f25428800f67458111f"},"acks":1,"coldread":{"round":1,"open":{"high":0,"medium":0}},"errors":[],"error_details":[],"gate_version":"<version>"}
 ```
 
 ```sh
@@ -585,7 +585,7 @@ spec-gate repo-check --repo . --default-ref refs/remotes/origin/main
 ```
 
 ```
-{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"ee267f287a8bcc4ec99904a0e6498077f8fd34d7","spec_files":0,"findings":[],"gate_version":"<version>"}
+{"format":"spec-gate-repo-check/1","ok":true,"reference":"314c29eb47640fada5ea245c5a94b40f905103c9","diff_base":"314c29eb47640fada5ea245c5a94b40f905103c9","head":"72e4a2a8d601346184a657025bc446cad08c40f7","spec_files":0,"findings":[],"gate_version":"<version>"}
 ```
 
 `repo-check` looks at the whole repository, not at one spec: here it found no
@@ -666,7 +666,7 @@ spec-gate export specs/truncate-ellipsis --format ow --repo . --default-ref refs
 ```
 
 ```
-spec_ref: specs/truncate-ellipsis@ee267f287a8bcc4ec99904a0e6498077f8fd34d7
+spec_ref: specs/truncate-ellipsis@72e4a2a8d601346184a657025bc446cad08c40f7
 digest: sha256:583e2257fe5fc4466164c937dbc9ac2ca0ab00e36c359a53370a40ca940d3fc0
 goal: A caller of `truncate` can tell from the result that the text was cut.
 acceptance_criteria:
@@ -699,11 +699,11 @@ Last, before the implementation starts, `drift` asks whether the repository move
 under the spec since `base_commit`:
 
 ```sh
-spec-gate drift specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --to ee267f287a8bcc4ec99904a0e6498077f8fd34d7
+spec-gate drift specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --to 72e4a2a8d601346184a657025bc446cad08c40f7
 ```
 
 ```
-{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"ee267f287a8bcc4ec99904a0e6498077f8fd34d7","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"<version>"}
+{"format":"spec-gate-drift/1","spec":"truncate-ellipsis","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","to":"72e4a2a8d601346184a657025bc446cad08c40f7","hits":[],"interrupt_candidates":[],"review_only":["NG-1","NG-2","NG-3"],"gaps":["discovery-not-read"],"gate_version":"<version>"}
 ```
 
 Exit 0: no path that a binding or a path-bearing non-goal covers has changed.

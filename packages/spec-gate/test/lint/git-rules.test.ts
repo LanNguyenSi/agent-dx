@@ -997,6 +997,7 @@ describe("a valid spec on a plain history passes every rule", () => {
         "gate",
         "gate",
         "gate",
+        "gate",
       ]);
     }
   });
@@ -1628,6 +1629,10 @@ describe("coldread", () => {
   const FINAL = { final: true };
   const TOO_LONG = "f".repeat(64);
 
+  /** A cold read whose frontmatter adds the loop outcome `front` verbatim. */
+  const outcomeText = (digest: string, front: string): string =>
+    `---\ndigest: ${digest}\nindependent: true\n${front}---\n\nNo findings.\n`;
+
   /** A repository whose HEAD holds the spec of `plan`, with `extra` files on top. */
   async function specWith(
     options: {
@@ -1891,6 +1896,149 @@ describe("coldread", () => {
     });
   });
 
+  describe("coldread-outcome: the counts the cold read says the loop ended with", () => {
+    /** A fresh cold read whose outcome frontmatter is `front`, written into the work tree. */
+    async function withOutcome(front: string): Promise<Repo> {
+      const { repo } = await specWith({ fresh: false });
+      const file = path.join(repo.spec, COLDREAD_FILE);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, outcomeText(computeSpecDigest(repo.spec), front));
+      return repo;
+    }
+
+    const outcomeOf = (r: LintReport) => ofRule(r, "coldread-outcome");
+
+    it("open medium 2 at round 2: a warning naming the counts and the round", async () => {
+      const repo = await withOutcome(
+        "round: 2\nopen:\n  high: 0\n  medium: 2\n",
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(coldErrors(report)).toEqual([]);
+      expect(outcomeOf(report)).toEqual([
+        expect.objectContaining({
+          level: "warning",
+          file: COLDREAD_FILE,
+          path: "frontmatter.open",
+          code: "coldread-outcome-open",
+          id: "open",
+          message: expect.stringMatching(/round 2.*\(high 0, medium 2\)/),
+        }),
+      ]);
+      expect(report.counts.warnings).toBe(1);
+      expect(report.ok).toBe(true);
+    });
+
+    it("open high 1 at the third read, the cap: the message says the loop ended there with open findings", async () => {
+      const repo = await withOutcome(
+        "round: 3\nopen:\n  high: 1\n  medium: 0\n",
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(outcomeOf(report)).toEqual([
+        expect.objectContaining({
+          level: "warning",
+          file: COLDREAD_FILE,
+          code: "coldread-outcome-cap",
+          message: expect.stringMatching(
+            /round 3.*cap of 3.*open findings still open/,
+          ),
+        }),
+      ]);
+    });
+
+    it("both keys present and nothing open: no finding", async () => {
+      const repo = await withOutcome(
+        "round: 1\nopen:\n  high: 0\n  medium: 0\n",
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(outcomeOf(report)).toEqual([]);
+      expect(report.counts.warnings).toBe(0);
+      expect(report.ok).toBe(true);
+    });
+
+    // Both keys must be there to judge the loop: a missing one says the
+    // counts are unknown, whatever the other one holds.
+    for (const [title, front, named] of [
+      ["neither key", "", "round and open are missing"],
+      ["round without open", "round: 2\n", "open is missing"],
+      [
+        "open without round",
+        "open:\n  high: 1\n  medium: 0\n",
+        "round is missing",
+      ],
+    ] as [string, string, string][]) {
+      it(`${title}: the finding says the open counts are unknown`, async () => {
+        const repo = await withOutcome(front);
+        const report = lintIn(repo, DEFAULT, FINAL);
+        expect(outcomeOf(report)).toEqual([
+          expect.objectContaining({
+            level: "warning",
+            file: COLDREAD_FILE,
+            path: "frontmatter",
+            code: "coldread-outcome-unknown",
+            id: "open",
+            message: expect.stringContaining(named),
+          }),
+        ]);
+      });
+    }
+
+    it("an ack with id open acknowledges the warning", async () => {
+      const repo = await withOutcome(
+        "round: 2\nopen:\n  high: 0\n  medium: 2\n",
+      );
+      fs.writeFileSync(
+        path.join(repo.spec, "acks.yaml"),
+        '- rule: "coldread-outcome"\n  id: "open"\n  reason: "accepted by the approver"\n',
+      );
+      const report = lintIn(repo, DEFAULT, FINAL);
+      expect(outcomeOf(report)).toEqual([]);
+      expect(report.acked.map((f) => [f.rule, f.id])).toEqual([
+        ["coldread-outcome", "open"],
+      ]);
+      expect(report.counts.acked).toBe(1);
+    });
+
+    it("in probe mode the probe cold read carries the outcome", async () => {
+      const { repo, c0, c1 } = await plainHistory();
+      await repo.commit(
+        specFiles({ base: c1, ref: c0, plan: STATIC_PLAN }),
+        "spec",
+      );
+      const probe = path.join(repo.dir, "probe", "commands.yaml");
+      fs.mkdirSync(path.dirname(probe), { recursive: true });
+      fs.writeFileSync(probe, COMMANDS_OK);
+      const file = path.join(repo.spec, "review", "coldread.probe.md");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, coldreadText("sha256:" + "0".repeat(64)));
+      const first = lintIn(repo, DEFAULT, {
+        final: true,
+        probeCommands: probe,
+      });
+      const stale = ofRule(first, "coldread")[0]!;
+      expect(stale.code).toBe("coldread-stale");
+      const digest = stale.message.match(
+        /current normative layer has digest (sha256:[0-9a-f]{64})/,
+      )?.[1];
+      expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      fs.writeFileSync(
+        file,
+        outcomeText(digest!, "round: 1\nopen:\n  high: 0\n  medium: 1\n"),
+      );
+      const report = lintIn(repo, DEFAULT, {
+        final: true,
+        probeCommands: probe,
+      });
+      expect(ofRule(report, "coldread")).toEqual([]);
+      expect(ofRule(report, "coldread-outcome")).toEqual([
+        expect.objectContaining({
+          file: "review/coldread.probe.md",
+          code: "coldread-outcome-open",
+          message: expect.stringContaining("medium 1"),
+        }),
+      ]);
+    });
+  });
+
   describe("a file the reader refuses, or that does not parse, is the loader's finding and the rule skips", () => {
     const skipped = (r: LintReport) => skipReasonOf(r, "coldread");
 
@@ -2013,6 +2161,7 @@ describe("coldread", () => {
       const report = lintIn(repo, DEFAULT);
       expect(skipReasonOf(report, "coldread")).toBe("gate");
       expect(skipReasonOf(report, "coldread-not-independent")).toBe("gate");
+      expect(skipReasonOf(report, "coldread-outcome")).toBe("gate");
       expect(coldErrors(report)).toEqual([]);
     });
 
@@ -2072,6 +2221,7 @@ describe("coldread", () => {
       const report = lintIn(repo, DEFAULT, { final: true, profile: "light" });
       expect(skipReasonOf(report, "coldread")).toBe("profile");
       expect(skipReasonOf(report, "coldread-not-independent")).toBe("profile");
+      expect(skipReasonOf(report, "coldread-outcome")).toBe("profile");
       expect(coldErrors(report)).toEqual([]);
     });
 

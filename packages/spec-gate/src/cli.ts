@@ -855,7 +855,7 @@ program
   .command("status")
   .description(
     "print one offline JSON line (spec-gate-status/1) with a spec's status, triage class stored and derived, " +
-      "question counts, open residuals, bindings by status, bindings.log entry count and propose commit, and ack count; " +
+      "question counts, open residuals, bindings by status, bindings.log entry count and propose commit, ack count, and the cold-read outcome; " +
       "a file that does not load is null with its code listed; exits 0 for a report, 2 on usage errors",
   )
   .argument("<spec-dir>", "directory with spec.md")

@@ -139,9 +139,10 @@ describe("an ackable rule must name its target", () => {
 });
 
 /**
- * The rules the registry itself skips in a plain run: five gated at
+ * The rules the registry itself skips in a plain run: six gated at
  * `draft` (bindings-log, which also needs a repository and runs in both
- * profiles, and coldread, which needs one too), four reference-state rules
+ * profiles, and the three cold-read rules, of which `coldread` needs one
+ * too), four reference-state rules
  * that need a repository, and stale-evidence, which needs a repository and
  * runs in the full profile only.
  */
@@ -158,6 +159,7 @@ const REGISTRY_SKIPS = new Set([
   "residual-open",
   "coldread",
   "coldread-not-independent",
+  "coldread-outcome",
   ...GATED_IN_BOTH_PROFILES,
   ...NEEDS_GIT,
   "stale-evidence",
@@ -287,6 +289,7 @@ describe("ack-unused only for a rule that was evaluated", () => {
       "gate",
       "gate",
       "gate",
+      "gate",
     ]);
   });
 
@@ -404,6 +407,7 @@ describe("the skipped list", () => {
       { rule: "bindings-log", reason: "gate" },
       { rule: "coldread", reason: "gate" },
       { rule: "coldread-not-independent", reason: "gate" },
+      { rule: "coldread-outcome", reason: "gate" },
       { rule: "commands-ref-not-ancestor", reason: "no-git" },
       { rule: "residual-open", reason: "gate" },
       { rule: "selector-command-trap", reason: "no-git" },

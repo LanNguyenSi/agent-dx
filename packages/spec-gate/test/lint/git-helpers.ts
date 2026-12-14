@@ -199,9 +199,16 @@ export function digestOf(repoDir: string, spec: string, plan: string): string {
   });
 }
 
-/** The text of a `review/coldread.md` with the given digest and a findings body. */
+/**
+ * The text of a `review/coldread.md` with the given digest and a findings
+ * body. It records the loop outcome of a clean first round (`round: 1`, no
+ * open findings) so the cold-read rules see a cold read that ended clean.
+ */
 export function coldreadText(digest: string, independent = true): string {
-  return `---\ndigest: ${digest}\nindependent: ${independent}\n---\n\nNo findings.\n`;
+  return (
+    `---\ndigest: ${digest}\nindependent: ${independent}\nround: 1\n` +
+    "open:\n  high: 0\n  medium: 0\n---\n\nNo findings.\n"
+  );
 }
 
 /**

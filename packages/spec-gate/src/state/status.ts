@@ -12,13 +12,17 @@
  *
  * The triage class is reported both as the file stored it and as
  * `src/triage/` derives it from the fields, so a stale stored class shows
- * without running the lint.
+ * without running the lint. The cold-read outcome (`coldread`) echoes what
+ * `review/coldread.md` records for the loop's round and open counts; the
+ * field is absent when there is no cold read.
  */
 import fs from "node:fs";
 import path from "node:path";
 import {
+  COLDREAD_FILE,
   parseBindings,
   parseBindingsLog,
+  parseColdRead,
   parseQuestions,
   parseSpec,
   parseTestPlan,
@@ -26,6 +30,7 @@ import {
   type Binding,
   type BindingStatus,
   type BindingsLog,
+  type ColdRead,
   type ParseResult,
   type Questions,
   type Spec,
@@ -59,6 +64,12 @@ export interface StatusErrorDetail {
   file: string;
 }
 
+/** Where the cold-read loop ended, as `review/coldread.md` records it. */
+export interface ColdReadState {
+  round: number | null;
+  open: { high: number; medium: number } | null;
+}
+
 export interface StatusReport {
   format: typeof STATUS_REPORT_FORMAT;
   spec: string | null;
@@ -71,6 +82,13 @@ export interface StatusReport {
   rows_without_binding: string[] | null;
   bindings_log: { entries: number; propose_commit: string | null } | null;
   acks: number | null;
+  /**
+   * The cold-read outcome as the work tree's `review/coldread.md` records
+   * it, with null for the keys the file leaves out; `undefined` when there
+   * is no cold read (which leaves the key out of the JSON line) and null
+   * when the file does not load.
+   */
+  coldread: ColdReadState | null | undefined;
   errors: string[];
   error_details: StatusErrorDetail[];
 }
@@ -182,6 +200,9 @@ export function statusSpecDir(specDir: string): StatusResult {
   const acks = load1<Ack[]>(dir, "acks.yaml", parseAcks, false);
   if (acks.state === "error") pushError(acks.code, "acks.yaml");
 
+  const coldread = load1<ColdRead>(dir, COLDREAD_FILE, parseColdRead, false);
+  if (coldread.state === "error") pushError(coldread.code, COLDREAD_FILE);
+
   const questionsValue: Questions | null =
     questions.state === "ok"
       ? questions.value
@@ -250,6 +271,15 @@ export function statusSpecDir(specDir: string): StatusResult {
           : acks.state === "ok"
             ? acks.value.length
             : 0,
+      coldread:
+        coldread.state === "ok"
+          ? {
+              round: coldread.value.round ?? null,
+              open: coldread.value.open ?? null,
+            }
+          : coldread.state === "error"
+            ? null
+            : undefined,
       errors,
       error_details: errorDetails,
     },
