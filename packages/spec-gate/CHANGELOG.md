@@ -17,6 +17,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   platform without `O_NOFOLLOW` the carry-over is refused instead of reading
   without that guard. A path swapped for a link or for another file in that
   window is refused as `carry-source-invalid`.
+- `intake file` and `intake github` now check the layout of the repository
+  before the first fetch, both for the repository found from the current
+  directory and for `--repo`, with the check `digest` and `lint` make: a `.git`
+  entry that is a symbolic link or a gitdir file that leads to another git
+  directory, or a common git directory inside the work tree, is refused as
+  `repo-invalid`. A linked worktree and a separate git directory outside the
+  work tree are still accepted. The check compares paths in the form the file
+  system reports (`realpath.native`), so a spelling in another case on a
+  case-insensitive volume no longer makes a gitdir file that names the right
+  directory look like it names another one; this applies to `digest` and
+  `lint` too. The check needs git 2.31 or newer for `--path-format=absolute`,
+  which the existing requirement of git 2.38 for the other protections already
+  covers.
+- `intake file --repo` and `intake github --repo` are now strict. A directory
+  that is not inside a git work tree is refused as `repo-invalid` before any
+  fetch (in 0.4.0 it ended as
+  `no-remote`, or as `meta-missing` with `--check`). A work tree whose `.git`
+  file leads to a bare or foreign git directory, which git gives no top level
+  for, is refused as `repo-invalid` too; 0.4.0 accepted it and recorded the
+  base commit of that git directory's remote. A layout lookup that times out
+  is `repo-invalid` as well. From the current directory, a layout git refuses
+  or times out on, in a directory with a `.git` entry on the way up, is
+  reported as `repo-invalid` with the reason, not as the hint to pass
+  `--repo`. `intake github` now reports input errors (`bad-github-input`, the
+  token, the reader) before directory errors.
 
 ### Changed
 

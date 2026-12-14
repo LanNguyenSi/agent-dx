@@ -149,12 +149,13 @@ export const COMMANDS_FILE = ".spec-gate/commands.yaml";
  * from the environment: a git that does not know a switch the package sets
  * (an older git ignores `safe.bareRepository` and `GIT_NO_LAZY_FETCH`). The
  * file `<dir>/calls.log` gets one tab-separated line per call, with the
- * arguments git was given after the drop. Returns the directory and the
+ * arguments git was given after the drop. A call with the argument `hang`
+ * sleeps instead of answering (the caller's timeout ends it). Returns the directory and the
  * `PATH` value that puts it first.
  */
 export function shimGit(
   parent: string,
-  options: { drop?: string[]; unset?: string[] } = {},
+  options: { drop?: string[]; unset?: string[]; hang?: string } = {},
 ): { dir: string; log: string; path: string } {
   const dir = fs.mkdtempSync(path.join(parent, "git-shim-"));
   const log = path.join(dir, "calls.log");
@@ -177,6 +178,11 @@ export function shimGit(
       '  args+=("$1"); shift',
       "done",
       ...(options.unset ?? []).map((name) => `unset ${name}`),
+      // a call whose arguments hold this text never answers (the caller's
+      // timeout kills the whole process group)
+      ...(options.hang === undefined
+        ? []
+        : [`case " \${args[*]} " in *" ${options.hang} "*) sleep 60;; esac`]),
       `printf '%s\\t' "\${args[@]}" >> "${log}"`,
       `printf '\\n' >> "${log}"`,
       `exec "${real}" "\${args[@]}"`,

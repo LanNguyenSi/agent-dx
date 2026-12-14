@@ -267,6 +267,17 @@ describe("gitDirProblem and parseRepoLayout", () => {
     expect(gitDirProblem(top, dir, common)).toBe(elsewhere);
   });
 
+  it("part 2, a gitdir file: a spelling of its path in another case leads to the git directory on a case-insensitive volume", (ctx) => {
+    const { top, o, gitfile } = pair();
+    const store = o("store");
+    if (!fs.existsSync(path.join(path.dirname(store), "STORE"))) {
+      // a spelling in another case cannot be produced on a case-sensitive volume
+      ctx.skip();
+    }
+    gitfile(`gitdir: ${path.join(path.dirname(store), "STORE")}\n`);
+    expect(gitDirProblem(top, store, store)).toBeNull();
+  });
+
   it("part 2: a .git file that is not a gitdir file is refused", () => {
     const { top, o, gitfile } = pair();
     const store = o("store");
@@ -611,6 +622,32 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       expect(found.stderr).toContain(layout.why);
       expect(found.stdout).toBe("");
       expect(found.code).toBe(2);
+      // intake refuses the same layout, from the current directory and with --repo
+      const ticket = path.join(scratch, "ticket.txt");
+      fs.writeFileSync(ticket, "Goal: a ticket\n");
+      for (const where of [
+        { args: [], cwd: evil },
+        { args: ["--repo", evil], cwd: scratch },
+      ]) {
+        const run = await runBounded(
+          process.execPath,
+          [
+            cliPath,
+            "intake",
+            "file",
+            ticket,
+            "--id",
+            "sg-layout",
+            ...where.args,
+          ],
+          { cwd: where.cwd, env },
+        );
+        const label = `intake ${where.args.join(" ")}`;
+        expect(run.stderr, label).toContain("repo-invalid");
+        expect(run.stderr, label).toContain(layout.why);
+        expect(run.stdout, label).toBe("");
+        expect(run.code, label).not.toBe(0);
+      }
       // git was reached, and no call carried the dropped setting
       const calls = shimCalls(shim.log);
       expect(calls.some((c) => c.includes("--absolute-git-dir"))).toBe(true);
@@ -632,6 +669,142 @@ describe("spec-gate digest and a hostile repository", SUITE, () => {
       expect(run.stderr, args.join(" ")).toContain(
         "its common git directory lies inside the work tree",
       );
+    }
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      for (const [args, cwd] of [
+        [[], repo],
+        [["--repo", repo], scratch],
+      ] as const) {
+        const label = `${verb.join(" ")} ${args.join(" ")}`;
+        const run = await cli([...verb, "--id", "sg-inside", ...args], cwd);
+        expect(run.stdout, label).toBe("");
+        expect(run.stderr, label).toContain("repo-invalid");
+        expect(run.stderr, label).toContain(
+          "its common git directory lies inside the work tree",
+        );
+      }
+    }
+  });
+
+  it("intake --repo refuses a work tree git gives no top level for, whose .git names a bare git directory with a reachable remote", async () => {
+    const { repo } = await goldenRepo();
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "spec"], 2);
+    // the foreign git directory: bare, with a remote that fetches fine
+    const foreign = path.join(
+      fs.mkdtempSync(path.join(scratch, "foreign-")),
+      "store.git",
+    );
+    await git(scratch, ["clone", "-q", "--bare", repo, foreign]);
+    const work = fs.mkdtempSync(path.join(scratch, "foreign-work-"));
+    fs.writeFileSync(path.join(work, ".git"), `gitdir: ${foreign}\n`);
+    // control: git itself finds no work tree there
+    const probe = await runBounded("git", ["-C", work, ...REPO_LAYOUT_ARGS], {
+      env: plainEnv(),
+    });
+    expect(probe.code).not.toBe(0);
+    fs.mkdirSync(path.join(work, "sub"));
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      const label = verb.join(" ");
+      // with --repo, and from the directory itself: a refused layout is
+      // repo-invalid, never the hint to pass --repo
+      for (const [args, cwd] of [
+        [["--repo", work], scratch],
+        [[], work],
+        // the .git entry lies above the current directory
+        [[], path.join(work, "sub")],
+      ] as const) {
+        const where = `${label} ${cwd === scratch ? "" : path.basename(cwd)} ${args.join(" ")}`;
+        const run = await cli([...verb, "--id", "sg-foreign", ...args], cwd);
+        expect(run.stdout, where).toBe("");
+        expect(run.stderr, where).toContain("repo-invalid");
+        expect(run.stderr, where).toContain("is not inside a git work tree");
+        expect(run.stderr, where).not.toContain("no-git-toplevel");
+        expect(run.code, where).not.toBe(0);
+        expect(fs.existsSync(path.join(work, "specs")), where).toBe(false);
+      }
+    }
+  });
+
+  it("intake refuses a repository whose layout lookup times out, with --repo and from the directory", async () => {
+    const { repo } = await goldenRepo();
+    const shim = shimGit(scratch, { hang: "--absolute-git-dir" });
+    const env = { ...process.env, PATH: shim.path };
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const verb of [
+      ["intake", "file", ticket],
+      ["intake", "github", "acme/widgets#5"],
+    ]) {
+      for (const [args, cwd] of [
+        [["--repo", repo], scratch],
+        [[], repo],
+      ] as const) {
+        const where = `${verb.join(" ")} ${args.join(" ")}`;
+        const run = await runBounded(
+          process.execPath,
+          [cliPath, ...verb, "--id", "sg-hang", "--git-timeout", "1", ...args],
+          { cwd, env, timeoutMs: 30_000 },
+        );
+        expect(run.timedOut, where).toBe(false);
+        expect(run.stdout, where).toBe("");
+        expect(run.stderr, where).toContain("repo-invalid");
+        expect(run.stderr, where).toContain("is not inside a git work tree");
+        expect(run.code, where).not.toBe(0);
+        expect(fs.existsSync(path.join(repo, "specs", "sg-hang")), where).toBe(
+          false,
+        );
+      }
+    }
+  });
+
+  it("intake runs in a linked worktree, from its directory and with --repo", async () => {
+    const { repo } = await goldenRepo();
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "spec"], 2);
+    const bare = path.join(
+      fs.mkdtempSync(path.join(scratch, "origin-")),
+      "origin.git",
+    );
+    await git(scratch, ["clone", "-q", "--bare", repo, bare]);
+    await git(repo, ["remote", "add", "origin", bare]);
+    const ticket = path.join(scratch, "ticket.txt");
+    fs.writeFileSync(ticket, "Goal: a ticket\n");
+    for (const [name, viaFlag] of [
+      ["cwd", false],
+      ["flag", true],
+    ] as const) {
+      const linked = path.join(scratch, `intake-wt-${name}`);
+      await git(repo, ["worktree", "add", "-q", "--detach", linked, "HEAD"]);
+      const run = await cli(
+        [
+          "intake",
+          "file",
+          ticket,
+          "--id",
+          `sg-linked-${name}`,
+          ...(viaFlag ? ["--repo", linked] : []),
+        ],
+        viaFlag ? scratch : linked,
+      );
+      expect(run.stderr, name).toBe("");
+      expect(run.code, name).toBe(0);
+      expect(
+        fs.existsSync(
+          path.join(linked, "specs", `sg-linked-${name}`, "source"),
+        ),
+        name,
+      ).toBe(true);
     }
   });
 

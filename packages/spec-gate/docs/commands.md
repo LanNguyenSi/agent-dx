@@ -57,6 +57,27 @@ exit 2 before its first git call, and the message names the setting and not its
 value. A git call that runs past its limit fails as a git failure of the verb,
 and its message names the limit and the setting.
 
+Before its first fetch, `intake file` and `intake github` check the layout of
+the repository, as `digest` and `lint` do: from the current directory, or from
+the directory `--repo` names. The work tree, the git directory and the common
+git directory come from one `git rev-parse` call that starts there. The `.git`
+entry of the work tree must be a directory or a `gitdir:` file (never a
+symbolic link) that leads to that git directory, and the common git directory
+must not lie inside the work tree; otherwise the verb stops with `repo-invalid`
+and the reason. A linked worktree and a separate git directory outside the work
+tree pass. Paths are compared in the form the file system reports, so a
+spelling in another case on a case-insensitive volume is the same path. The
+check needs git 2.31 or newer (`--path-format=absolute`); the other protections
+of these calls already need git 2.38.
+
+`--repo` is strict: a directory that is not inside a git work tree, one git
+gives no top level for (for example a work tree whose `.git` file leads to a
+bare git directory), and a lookup that times out are refused as `repo-invalid`
+and nothing is fetched. From the current directory, a directory with a `.git`
+entry that git gives no work tree for is reported as `repo-invalid` with the
+reason, not as `no-git-toplevel`. In `intake github`, input errors (spec ID,
+issue, token, API URL) are reported before a directory error.
+
 ## Integration branch other than main
 
 A repository that integrates on another branch than its host default branch

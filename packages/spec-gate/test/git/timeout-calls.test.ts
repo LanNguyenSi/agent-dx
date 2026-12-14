@@ -193,7 +193,15 @@ describe("intake: every git call of one run gets the same limit", () => {
     ]) {
       expect(names, name).toContain(name);
     }
-    expect(names.filter((n) => n === "rev-parse")).toHaveLength(2);
+    // two rev-parse reads and the layout check of the repository, which gets
+    // the limit like the rest
+    expect(names.filter((n) => n === "rev-parse")).toHaveLength(3);
+    const layout = asyncCalls.filter((call) =>
+      call[1].includes("--absolute-git-dir"),
+    );
+    expect(layout).toHaveLength(1);
+    expect(layout[0]![1]).toContain("--show-toplevel");
+    expect(layout[0]![2].timeoutMs).toBe(ms);
     expect(asyncCalls.map((call) => call[1].join(" ")).join("\n")).toContain(
       "--git-path",
     );

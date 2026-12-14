@@ -17,6 +17,11 @@ import {
   runProcess,
   type ProcessRun,
 } from "../git/runner.js";
+import {
+  REPO_LAYOUT_ARGS,
+  gitDirProblem,
+  parseRepoLayout,
+} from "../canonical/git-hardening.js";
 import { IntakeError } from "./errors.js";
 import { DEFAULT_GIT_TIMEOUT_SECONDS } from "./timeout.js";
 
@@ -93,20 +98,109 @@ function failureReason(err: unknown): string {
   return err instanceof ProcessFailure ? err.message : "git did not run";
 }
 
-/** The git toplevel of `cwd`, or a `no-git-toplevel` error. */
+/** What the layout lookup at `dir` found: the checked top level, or why none. */
+type LayoutResult = { toplevel: string } | { toplevel: null; reason: string };
+
+/**
+ * The top level of the work tree git finds from `dir`, once the repository it
+ * found there passed the layout check of `gitDirProblem` (the check the
+ * digest and the lint make). The paths come from one lookup that starts at
+ * `dir`, so a git directory found by walking up is the one that is checked.
+ * `toplevel` is null, with a reason that holds no argv, stderr or URL, when
+ * `dir` is not inside a work tree, git timed out, or git printed no layout.
+ * Needs a git that knows `--path-format=absolute` (2.31 or newer).
+ */
+async function checkedLayout(
+  dir: string,
+  timeoutMs: number,
+): Promise<LayoutResult> {
+  let out: string;
+  try {
+    const run = await runGitWithin(dir, [...REPO_LAYOUT_ARGS], timeoutMs);
+    if (run.status !== 0) {
+      return { toplevel: null, reason: "git refused it" };
+    }
+    out = run.stdout;
+  } catch (err) {
+    return { toplevel: null, reason: failureReason(err) };
+  }
+  const layout = parseRepoLayout(out);
+  if (layout === null) {
+    return { toplevel: null, reason: "git printed no layout" };
+  }
+  const problem = gitDirProblem(
+    layout.toplevel,
+    layout.gitDir,
+    layout.commonDir,
+  );
+  if (problem !== null) {
+    throw new IntakeError(
+      "repo-invalid",
+      `the repository at the current or given directory is not a plain git checkout: ${problem}`,
+    );
+  }
+  return { toplevel: layout.toplevel };
+}
+
+/** True when `dir` or a directory above it holds a `.git` entry. */
+function hasGitEntryAbove(dir: string): boolean {
+  let at = path.resolve(dir);
+  for (;;) {
+    try {
+      fs.lstatSync(path.join(at, ".git"));
+      return true;
+    } catch {
+      // no entry here
+    }
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
+}
+
+/**
+ * The git toplevel of `cwd`, or a `no-git-toplevel` or `repo-invalid` error.
+ * A directory with a `.git` entry on the way up that git still gives no work
+ * tree for (a refused layout, a timeout) is `repo-invalid`, not a hint to
+ * pass `--repo`.
+ */
 export async function gitToplevel(
   cwd: string,
   timeoutMs: number,
 ): Promise<string> {
-  const out = await gitOrNull(cwd, ["rev-parse", "--show-toplevel"], timeoutMs);
-  const toplevel = out?.trim() ?? "";
-  if (toplevel === "") {
+  const found = await checkedLayout(cwd, timeoutMs);
+  if (found.toplevel === null) {
+    if (hasGitEntryAbove(cwd)) {
+      throw new IntakeError(
+        "repo-invalid",
+        `the current directory is not inside a git work tree (${found.reason})`,
+      );
+    }
     throw new IntakeError(
       "no-git-toplevel",
       "the current directory is not inside a git repository; pass --repo",
     );
   }
-  return toplevel;
+  return found.toplevel;
+}
+
+/**
+ * The layout check for a `--repo` directory: a repository that fails it, and
+ * a directory git gives no work tree for (a refused layout, a timeout), is
+ * refused as `repo-invalid`. Without it the later git calls, which can work
+ * in a repository `rev-parse --show-toplevel` refuses, would run against it.
+ */
+export async function requireCheckedRepo(
+  repoDir: string,
+  timeoutMs: number,
+): Promise<void> {
+  const found = await checkedLayout(repoDir, timeoutMs);
+  if (found.toplevel === null) {
+    throw new IntakeError(
+      "repo-invalid",
+      `--repo ${JSON.stringify(repoDir)} is not inside a git work tree (${found.reason})`,
+    );
+  }
 }
 
 const REMOTE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
