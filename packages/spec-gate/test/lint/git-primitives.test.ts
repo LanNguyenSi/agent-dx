@@ -17,9 +17,18 @@ import {
   resolveRef,
   type LintGitCode,
 } from "../../src/lint/git/index.js";
-import { runGit } from "../../src/lint/git/exec.js";
+import { checkIgnore, runGit } from "../../src/lint/git/exec.js";
+import {
+  dirEntriesAt,
+  readBlobBytes,
+  regularBlobBytes,
+} from "../../src/lint/git/blobs.js";
+import { lastFirstParentChange } from "../../src/closure/git.js";
 import { Repo, plainHistory } from "./git-helpers.js";
 import { scratch } from "./helpers.js";
+
+// eslint-disable-next-line no-unused-vars
+type PathRead = (repoPath: string) => unknown;
 
 function codeOf(fn: () => unknown): LintGitCode | "no error" {
   try {
@@ -375,6 +384,27 @@ describe("readBlobAtCommit", () => {
     expect(codeOf(() => readBlobAtCommit(repo.dir, linked, FILE))).toBe(
       "path-missing",
     );
+  });
+
+  it("every git read that takes a repository path refuses pathspec magic with the same code", async () => {
+    const { repo, c1 } = await plainHistory();
+    const entries: [string, PathRead][] = [
+      ["readBlobAtCommit", (p) => readBlobAtCommit(repo.dir, c1, p)],
+      ["readBlobBytes", (p) => readBlobBytes(repo.dir, c1, p)],
+      ["regularBlobBytes", (p) => regularBlobBytes(repo.dir, c1, p)],
+      ["dirEntriesAt", (p) => dirEntriesAt(repo.dir, c1, p)],
+      [
+        "lastFirstParentChange",
+        (p) => lastFirstParentChange(repo.dir, c1, [p]),
+      ],
+      ["checkIgnore", (p) => checkIgnore(repo.dir, p)],
+    ];
+    for (const [name, read] of entries) {
+      expect(
+        codeOf(() => read(":(top)x")),
+        name,
+      ).toBe("path-invalid");
+    }
   });
 
   it("a missing path, a bad path and a bad commit are named", async () => {

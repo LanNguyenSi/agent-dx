@@ -243,6 +243,8 @@ async function greenfield(o: CarryOptions = {}): Promise<Carry> {
 /** The path to replace by a symlink, and the name its real content moves to. */
 // eslint-disable-next-line no-unused-vars
 type PickPath = (c: Carry) => string[];
+// eslint-disable-next-line no-unused-vars
+type PickFile = (c: Carry) => string;
 
 function carryOptions(
   c: Carry,
@@ -540,6 +542,28 @@ describe("carry-source-invalid", () => {
       fs.symlinkSync(real, linked);
       const err = await expectRefused(c, "carry-source-invalid");
       expect(err.message).toContain("is a symlink");
+    },
+  );
+
+  it.each([
+    ["spec.md", (c: Carry) => path.join(c.oldDir, "spec.md")],
+    [
+      "source/meta.json",
+      (c: Carry) => path.join(c.oldDir, "source", "meta.json"),
+    ],
+    [
+      "source/ticket.md",
+      (c: Carry) => path.join(c.oldDir, "source", "ticket.md"),
+    ],
+  ])(
+    "%s has a second hard link, so it may be a file outside the repository",
+    async (_label, pick: PickFile) => {
+      const c = await greenfield();
+      // A name outside the work tree for the same file: the read through the
+      // name inside the repository would read it.
+      fs.linkSync(pick(c), path.join(c.root, "outside-link"));
+      const err = await expectRefused(c, "carry-source-invalid");
+      expect(err.message).toContain("more than one hard link");
     },
   );
 
