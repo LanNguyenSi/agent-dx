@@ -2237,6 +2237,22 @@ describe("doctor: log-dir check", () => {
     );
   });
 
+  it("counts a top-level symbolic link in the parent as itself, not its target", async () => {
+    const tmp = makeTmpDir();
+    const parent = parentIn(tmp);
+    fs.mkdirSync(path.join(parent, "run-a"), { recursive: true });
+    const outside = makeTmpDir();
+    const target = path.join(outside, "huge.bin");
+    fs.writeFileSync(target, "h".repeat(5000));
+    const link = path.join(parent, "stray-link");
+    fs.symlinkSync(target, link, "file");
+
+    const check = await logDirCheck(tmp);
+    expect(check.detail).toContain(
+      `holds 1 run directory, ${String(fs.lstatSync(link).size)} B in total`,
+    );
+  });
+
   it("does not follow a parent that is a symbolic link", async () => {
     const tmp = makeTmpDir();
     const outside = makeTmpDir();
@@ -2277,6 +2293,18 @@ describe("doctor: log-dir check", () => {
     const check = await logDirCheck(tmp);
     expect(check.ok).toBe(true);
     expect(check.detail).toContain("holds 1 run directory");
+    expect(check.detail).toContain("a lower bound");
+  });
+
+  it("bounds the top-level entries of the parent too", async () => {
+    const tmp = makeTmpDir();
+    const parent = parentIn(tmp);
+    fs.mkdirSync(parent, { recursive: true });
+    for (let i = 0; i < 20001; i += 1) {
+      fs.writeFileSync(path.join(parent, `f${String(i)}`), "");
+    }
+    const check = await logDirCheck(tmp);
+    expect(check.ok).toBe(true);
     expect(check.detail).toContain("a lower bound");
   });
 

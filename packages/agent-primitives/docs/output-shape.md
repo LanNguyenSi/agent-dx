@@ -131,17 +131,25 @@ those fixed fields)`, not `-m` unconditionally; when even that cannot be
   before the command goes on. What is left is the time between that last check and the first
   write by path (Node has no `openat`), which only someone who can
   already write the parent of the log directory could use. Under umask `002` (Debian and Ubuntu
-  user-private groups) an earlier run left that directory `0775`, so it is
-  refused too; remove it with `rm -rf "$(node -p
-  'require("os").tmpdir()')/agent-primitives-$(id -u)"` (with `sudo` when
-  another user owns it) or pass `-l`. Logs stay where they are: nothing is
+  user-private groups) an earlier release left the legacy
+  `<tmpdir>/agent-primitives` at `0775`, which that release then refused; remove it
+  with `rm -rf "$(node -p 'require("os").tmpdir()')/agent-primitives"`
+  (with `sudo` when another user owns it) or pass `-l`. The per-user
+  `agent-primitives-<uid>` is always created `0700`; do not remove it as
+  a whole, because it also holds `locks` (probe locks and in-flight
+  markers) and run directories that may hold the backup of an `-i
+  inplace` probe target. Run `agent-primitives doctor` first so that
+  `stale-probe-marker` shows no pending recovery, and remove only run
+  directories, never `locks`. Logs stay where they are: nothing is
   removed automatically, and the default location grows with every run
   until you clear it. `agent-primitives doctor` reports its path, the
   number of run directories and their size in its `log-dir` check; remove
   the run directories you no longer need with `rm -rf` on the path it
   names (leave `locks` alone while a probe may be running). A shared
-  `<tmpdir>/agent-primitives` left by an earlier release is no longer
-  written to; `doctor` names it when it is still there.
+  `<tmpdir>/agent-primitives` left by an earlier release is not written
+  to by this release (another user's older release may still write there);
+  `doctor` names it when it is still there, and you may remove it when
+  you own it.
 - `--json`: a no-op alias for `-f json` (already the default), for the
   common instinct to ask for JSON explicitly. Combined with an explicit
   `-f text` it is `status: "usage_error"`, `reason: "format_conflict"`,

@@ -914,9 +914,9 @@ interface LogDirUsage {
  * itself and is never followed; a level it cannot read is counted as
  * unreadable instead of failing. Creates nothing. */
 function measureLogParent(parent: string): LogDirUsage | undefined {
-  let top: fs.Dirent[];
+  let top: fs.Dir;
   try {
-    top = fs.readdirSync(parent, { withFileTypes: true });
+    top = fs.opendirSync(parent);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return undefined;
@@ -930,19 +930,30 @@ function measureLogParent(parent: string): LogDirUsage | undefined {
   };
   let seen = 0;
   const pending: string[] = [];
-  for (const entry of top) {
-    if (entry.name === "locks") continue;
-    const full = path.join(parent, entry.name);
-    if (entry.isDirectory()) {
-      usage.runs += 1;
-      pending.push(full);
-    } else {
-      try {
-        usage.bytes += fs.lstatSync(full).size;
-      } catch {
-        usage.unreadable += 1;
+  try {
+    for (let entry = top.readSync(); entry !== null; entry = top.readSync()) {
+      if (seen >= LOG_DIR_WALK_LIMIT) {
+        usage.truncated = true;
+        return usage;
+      }
+      seen += 1;
+      if (entry.name === "locks") continue;
+      const full = path.join(parent, entry.name);
+      if (entry.isDirectory()) {
+        usage.runs += 1;
+        pending.push(full);
+      } else {
+        try {
+          usage.bytes += fs.lstatSync(full).size;
+        } catch {
+          usage.unreadable += 1;
+        }
       }
     }
+  } catch {
+    usage.unreadable += 1;
+  } finally {
+    top.closeSync();
   }
   while (pending.length > 0) {
     const dir = pending.pop() as string;
@@ -978,7 +989,7 @@ function logDirCheck(options: DoctorOptions): DoctorCheckItem {
   const parent = defaultLogParent(options);
   const legacy = legacyLogParent(options);
   const legacyNote = fs.existsSync(legacy)
-    ? `; ${legacy} from an earlier release still exists and is no longer written to, remove it yourself once its logs are not needed`
+    ? `; ${legacy} from an earlier release still exists and this release no longer writes to it; if you own it, remove it once its logs are not needed`
     : "";
   let parentStat: fs.Stats | undefined;
   try {

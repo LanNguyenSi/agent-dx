@@ -187,7 +187,7 @@ const LOG_PARENT_NAME = "agent-primitives";
 
 /** The current uid, or `0` on a platform without `process.getuid` (only
  * Windows; this package's tests and target platforms are POSIX). */
-export function currentUid(): number {
+function currentUid(): number {
   return typeof process.getuid === "function" ? process.getuid() : 0;
 }
 

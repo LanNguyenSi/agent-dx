@@ -6723,7 +6723,7 @@ describe("cli: probe --plan", () => {
     // than beside it.
     //
     // Without an explicit `--log-dir`, the default log dir is
-    // `<os.tmpdir()>/agent-primitives/<run-id>`, and that path's length
+    // `<os.tmpdir()>/agent-primitives-<uid>/<run-id>`, and that path's length
     // eats into the same 900-char bound the reduction has to fit within
     // -- long enough on some hosts (a longer ambient `TMPDIR`) to drop
     // the bound below what `plan.summary` needs and fail this test for a
