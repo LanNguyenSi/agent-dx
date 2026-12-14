@@ -490,14 +490,20 @@ sha256:583e2257fe5fc4466164c937dbc9ac2ca0ab00e36c359a53370a40ca940d3fc0
 ```
 
 The cold-reader role reads the spec directory without the author's context
-(it never opens `discovery.md`) and reports, per duty, what a builder could not
-implement or a reviewer could not check. It writes no file; its return holds the
-text of `review/coldread.md`, and the main agent saves that text:
+(it never opens `discovery.md`, `drafts/` or anything below `review/`: this is
+the blind read of a round) and reports, per duty, what a builder could not
+implement or a reviewer could not check. It fills `round` and `open` in the
+frontmatter. It writes no file; its return holds the text of
+`review/coldread.md`, and the main agent saves that text:
 
 ```markdown
 ---
 digest: sha256:583e2257fe5fc4466164c937dbc9ac2ca0ab00e36c359a53370a40ca940d3fc0
 independent: false
+round: 1
+open:
+  high: 0
+  medium: 0
 ---
 
 This read was done by the main agent itself, following the cold-reader role
@@ -509,7 +515,12 @@ builder guessing whether a `max` below 1 must keep its old result. The
 translator reworded `NG-2` and `NG-3` (the cold-read file says the same; `NG-3`
 states the unit of `max`); that changed the digest, so the cold read was done again for the new one (the digest
 above is the new one). A cold read is only valid for the digest
-it names. And `independent: false` is honest here: the same session wrote the
+it names. In a loop that goes on, the main agent first archives the previous
+round with `spec-gate coldread archive specs/truncate-ellipsis`, which moves
+`review/coldread.md` to `review/history/coldread.r1.md`; the new blind read is
+saved as `review/coldread.md`, and a separate delta step records which earlier
+findings are fixed. This example keeps the file of the read that ended the loop
+only, so it holds no `review/history/`. And `independent: false` is honest here: the same session wrote the
 spec and read it. With an agent session that has subagents, the cold-reader runs
 in a fresh context and the file says `independent: true`.
 

@@ -33,6 +33,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `counts` of `questions` and `status` gain `provisional`, and the new lint
   rule `dc-provisional` (warning, gated, full profile, ackable) warns once per
   DC that rests on a provisional answer.
+- `spec-gate coldread archive <spec-dir> [--probe]` moves the cold read of a
+  draft spec to `review/history/coldread.r<n>.md` (the probe artefact to
+  `coldread.probe.r<n>.md`) before the next round saves a new one. `n` is the
+  `round` the file records, or one more than the highest archive number of its
+  kind when it records none. An existing archive is never replaced; a missing
+  source, a spec that is not a draft, a spec directory that is not
+  `<root>/<name>` and a cold read that does not parse are refused with exit 2.
+  The lint, `digest`, `status` and the probe-artefact checks never read
+  `review/history/`. The init ledger gains an entry for 0.6.0.
+
+### Changed
+
+- The cold-read procedure reads blind first: in every round the cold-reader
+  excludes `review/` from its input, reports the findings it sees and fills
+  `round` and `open`. From round 2 a separate delta step (the main agent, or
+  the cold-reader as a second pass) compares the new read with the archived
+  previous round and records which earlier findings are fixed. The main agent
+  archives the previous round with `coldread archive` before saving the new
+  read. The skill, the cold-reader role file and the docs follow, and the skill
+  names `answer --provisional` and `--confirm`.
 
 ## [0.5.0] - 2026-12-14
 

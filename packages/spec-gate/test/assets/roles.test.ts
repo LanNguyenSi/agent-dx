@@ -149,7 +149,14 @@ beforeAll(async () => {
   const intakeSubs = new Set(listed(await help(["intake"])));
   const options = new Map<string, Set<string>>();
   for (const verb of verbs) {
-    const args = verb === "intake" ? ["intake", "file"] : [verb];
+    // A verb with sub-verbs is helped through its first sub-verb; its
+    // options are the ones the sub-verb lists.
+    const args =
+      verb === "intake"
+        ? ["intake", "file"]
+        : verb === "coldread"
+          ? ["coldread", "archive"]
+          : [verb];
     const text = await help(args);
     options.set(
       verb === "intake" ? "intake file" : verb,
@@ -207,7 +214,9 @@ describe("the files exist and parse", () => {
     );
     const md = String(doc["coldread_md"]);
     expect(md.startsWith("---\ndigest: sha256:")).toBe(true);
-    expect(md).toMatch(/\nindependent: true \| false\n---\n/);
+    expect(md).toMatch(
+      /\nindependent: true \| false\nround: <n>\nopen:\n {2}high: <count>\n {2}medium: <count>\n---\n/,
+    );
   });
 
   it("the discoverer and translator returns name the facts the next step reads", () => {
@@ -414,24 +423,57 @@ describe("the skill routes the pipeline", () => {
     );
   });
 
-  it("from the second round the cold reader gets the previous cold read and the normative diff", () => {
+  it("each round reads blind with review/ excluded, and from the second round a separate delta step follows the archive", () => {
     const step = flat(stepText("6"));
+    // The previous round is archived first, then the digest, then the save.
+    const archive = step.indexOf(
+      "`spec-gate coldread archive <spec-dir>` moves `review/coldread.md` to `review/history/coldread.r<n>.md`",
+    );
+    const digest = step.indexOf("Run `spec-gate digest <spec-dir>");
+    const save = step.indexOf("The main agent saves that text verbatim");
+    expect(archive).toBeGreaterThan(-1);
+    expect(digest).toBeGreaterThan(archive);
+    expect(save).toBeGreaterThan(digest);
     expect(step).toContain(
-      "From the second round the main agent briefs the cold-reader with the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+      "Each round reads blind first and, from round 2, runs a separate delta step.",
     );
     expect(step).toContain(
-      "The cold-reader still runs `spec-gate digest` first.",
+      "and `review/`, which is excluded from its input so that no earlier finding steers it",
     );
-    expect(step).toContain("so a delta read can still say `independent: true`");
+    expect(step).toContain("fills `round` and `open` in the frontmatter");
+    expect(step).toContain(
+      "Delta step, from round 2: a separate step, run by the main agent or by the cold-reader as a second pass with its own briefing.",
+    );
+    expect(step).toContain(
+      "It compares the saved blind read with the archived previous round `review/history/coldread.r<n>.md`",
+    );
+    expect(step).toContain(
+      "When the cold-reader runs the delta step it still runs `spec-gate digest` first",
+    );
+    expect(step).toContain("so it can say `independent: true`");
     const doc = flat(read(ROLES_DOC));
     expect(doc).toContain(
-      "From the second round the cold-reader gets the previous `review/coldread.md` and the diff of the normative layer since the previous read (a delta read), and still runs `spec-gate digest` first.",
+      "The cold-reader reads the spec directory with `review/` excluded from its input",
+    );
+    expect(doc).toContain(
+      "From the second round a separate delta step follows. The main agent runs it, or sends the cold-reader for a second pass with its own briefing, which also runs `spec-gate digest` first.",
+    );
+    expect(doc).toContain(
+      "the main agent archives the previous round with `spec-gate coldread archive <spec-dir>`",
     );
     const role = flat(read(roleFile("cold-reader")));
     expect(role).toContain(
-      "From the second round the main agent gives you the previous `review/coldread.md` and the diff of the normative layer since the previous read",
+      "In the blind read nothing else: `review/` is excluded from your input.",
     );
-    expect(role).toContain("You still run `spec-gate digest` first");
+    expect(role).toContain(
+      "The delta step, from round 2 only. It is a separate step: the main agent runs it itself, or sends this role for a second pass with its own briefing.",
+    );
+    expect(role).toContain(
+      "The main agent archives the previous round with `spec-gate coldread archive` before it saves the new read",
+    );
+    expect(role).toContain(
+      "When this role runs the delta step, you still run `spec-gate digest` first",
+    );
   });
 
   it("the delta diff comes from a kept copy and a later change needs one more read", () => {
@@ -443,18 +485,22 @@ describe("the skill routes the pipeline", () => {
         "keeps a copy of the normative files the digest covers, outside the spec directory",
       );
       expect(text).toContain(
-        "a mechanical unified diff of that copy against the current files, with no commentary added",
+        "a mechanical unified diff of that copy against the current files",
       );
+      expect(text).toContain("with no commentary added");
       expect(text).toContain(
-        "Without such a copy the next read is a full read.",
+        "Without such a copy the delta step works from the two reads alone.",
       );
       expect(text).toContain("the normative layer stays as read");
       expect(text).toContain(
-        "makes the cold read stale (`coldread-stale` blocks the final lint) and needs one more read, a delta read being enough, before `propose`",
+        "makes the cold read stale (`coldread-stale` blocks the final lint) and needs one more read, a blind read, before `propose`",
       );
       expect(text).toContain("the briefing names the round number");
+      expect(text).toContain("is saved over the stale file without an archive");
     }
-    expect(role).toContain("The briefing names the round number.");
+    expect(role).toContain(
+      "The briefing says which of the two you are asked for and names the round number.",
+    );
     expect(role).toContain(
       "Findings left when the loop ends stay in `review/coldread.md` for the approver, and the normative layer stays as you read it: any later change makes this cold read stale and needs one more read.",
     );
@@ -465,20 +511,24 @@ describe("the skill routes the pipeline", () => {
     );
   });
 
-  it("the cold-reader template records a full or a delta read and a severity per finding", () => {
+  it("the cold-reader template records round and open, a full read line and a delta section", () => {
     const role = flat(read(roleFile("cold-reader")));
+    expect(role).toContain("Read: full, round <n>");
     expect(role).toContain(
-      "Read: full | delta, round <n>, previous digest sha256:<64 lower-case hex digits>",
+      "Delta against round <p>, previous digest sha256:<64 lower-case hex digits>",
     );
-    expect(role).toContain("`Read: full`");
+    expect(role).toContain("`round` and `open`");
     expect(role).toContain(
-      "Read: delta, round <n>, previous digest sha256:<...>",
+      "a frontmatter of exactly `digest`, `independent`, `round` and `open`",
     );
     expect(role).toContain(
       "Each finding starts with its severity: high, medium or low.",
     );
     expect(flat(read(ROLES_DOC))).toContain(
-      "`Read: full` or `Read: delta, round <n>, previous digest sha256:<...>`",
+      "The body of the file starts with a read line, `Read: full, round <n>`.",
+    );
+    expect(flat(read(ROLES_DOC))).toContain(
+      "adds that as a section `Delta against round <p>, previous digest sha256:<...>` to the body",
     );
   });
 

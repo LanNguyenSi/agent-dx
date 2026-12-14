@@ -23,7 +23,9 @@ need judgement; people answer questions and approve.
  [4] questions ....... CLI + people  answers recorded, translator turns them into decisions
  [4b] evidence ....... host runner   baseline envelopes (never a model, no verb)
  [5] lint ............ CLI           errors go back to the translator
- [6] cold read ....... cold-reader   then the main agent saves it; lint --final
+ [6] cold read ....... cold-reader   blind read each round, then the main agent saves it;
+        |                            from round 2 a delta step, after coldread archive
+        |                            moved the previous round; lint --final
         |
  [7] propose ......... CLI           then commit, pull request, review, merge:
         |                            host actions, an approver; CI runs
@@ -116,6 +118,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |
 | `questions` | lists the unanswered questions (`--comment-draft`: the same list as a comment draft in a new file) | [questions.md](docs/questions.md) |
 | `answer` | records one answer with its channel and author (`--provisional` for a working answer, `--confirm` to make it final) | [questions.md](docs/questions.md) |
+| `coldread archive` | moves `review/coldread.md` (or, with `--probe`, the probe artefact) of a draft spec to `review/history/coldread.r<n>.md` before the next round | [commands.md](docs/commands.md) |
 | `status` | prints status, class, question counts, residuals, bindings and acks, offline | [questions.md](docs/questions.md) |
 | `approve-check` | says whether the proposed spec of a GitHub pull request is approved; `--merged` checks after the merge | [approve.md](docs/approve.md) |
 | `export` | prints the slicer briefing of a merged spec; `--check` verifies a slicer return | [export.md](docs/export.md) |

@@ -25,9 +25,11 @@ flowchart TD
   EV --> L["[5] lint, lint-ack<br/>(CLI)"]
   L -->|"errors go back"| TL2
   L -->|"light profile: no cold read"| FL
-  L --> CR["[6] digest (CLI), cold-reader<br/>(agent role), main agent<br/>saves review/coldread.md"]
+  L --> CR["[6] digest (CLI), cold-reader<br/>(agent role, blind read), main agent<br/>saves review/coldread.md"]
   CR --> FL["[6] lint --final<br/>(CLI)"]
-  FL -->|"findings change the digest:<br/>read again"| TL2
+  CR -->|"from round 2"| CD["[6] delta step<br/>(main agent or cold-reader):<br/>earlier findings fixed?"]
+  CD --> FL
+  FL -->|"findings change the digest:<br/>coldread archive (CLI), read again"| TL2
   FL --> P["[7] propose<br/>(CLI, then commit, push, pull request:<br/>host actions)"]
   P --> CI["[7] repo-check and approve-check<br/>(CI on the pull request)"]
   CI --> AP["Review and approval, merge<br/>(an approver on the host)"]
@@ -54,9 +56,13 @@ The same chain as a list. Who acts is in brackets.
    writes it and the CLI has no verb for it.
 8. [5] [CLI] `lint` (and `lint-ack` for a warning with a real reason). Errors
    go back to the translator.
-9. [6] [CLI, cold-reader, main agent] `digest`, the cold read, then the main
-   agent saves `review/coldread.md`; `lint --final` must be clean. A change to
-   the normative layer changes the digest and repeats the cold read.
+9. [6] [CLI, cold-reader, main agent] `digest`, the blind read (it never opens
+   `review/`; it fills `round` and `open`), then the main agent saves
+   `review/coldread.md`; from the second round a separate delta step records which
+   earlier findings are fixed. `lint --final` must be clean. A change to the
+   normative layer changes the digest and repeats the cold read: the main
+   agent first archives the previous round with `coldread archive`, which
+   moves `review/coldread.md` to `review/history/`.
 10. [7] [CLI, host] `propose` sets `status: proposed` and writes
     `bindings.log`; committing, pushing and opening the pull request are host
     actions.

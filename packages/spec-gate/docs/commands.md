@@ -22,7 +22,7 @@ that wrote it.
 ## The git calls of every verb
 
 Every verb that starts git (`intake file`, `intake github`, `digest`, `lint`,
-`propose`, `bind`, `answer`, `repo-check`, `export`, `closure`, `drift` and
+`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `export`, `closure`, `drift` and
 `approve-check`) starts it the same way. The program is the first `git` on
 `PATH` that is found at an absolute entry; an empty entry, `.` and any other
 relative entry of `PATH` are skipped, and no `git` is looked for in the
@@ -381,6 +381,32 @@ load is `null` with its code in `errors` and the same code beside its file
 name in `error_details`. The frontier rule, the provenance and the exit codes
 are described in
 [questions.md](questions.md); the code lives in `src/state/`.
+
+## coldread archive
+
+`spec-gate coldread archive <spec-dir> [--probe]` moves the cold read of a
+draft spec out of the way before the next round of the cold-read loop saves a
+new one. `review/coldread.md` becomes `review/history/coldread.r<n>.md`; `n` is
+the `round` the file records, and a file that records none takes one more than
+the highest archive number of its kind already in `review/history/` (1 when
+there is none). With `--probe`, or without it when `review/coldread.md` does
+not exist and `review/coldread.probe.md` does, the probe artefact becomes
+`review/history/coldread.probe.r<n>.md` the same way; with both files present
+and no `--probe`, only `review/coldread.md` moves. The archive is created
+through the same exclusive write the other state verbs use, then the source is
+removed, so an archive is never replaced and a refusal leaves both files as
+they were. The verb prints `archived <from> as <to> (round <n>)` and exits 0.
+
+It exits 2 on a usage error and on every refusal, with one line on stderr and
+nothing on stdout: `<spec-dir>` is not a directory, is a symlink or is not
+`<root>/<name>` under the spec root of the work tree; `spec.md` cannot be
+read or its status is not `draft`; the file to move does not exist, cannot be
+read as a regular file or is not a valid cold read; `review/history` is not a
+real directory; the archive name already exists. Nothing in `review/history/`
+is read by the lint, `digest`, `status` or the probe-artefact checks (so an
+archived probe cold read does not stop `propose`). The procedure the verb
+belongs to is in [roles.md](roles.md). The code lives in
+`src/state/coldread-archive.ts`.
 
 ## approve-check
 

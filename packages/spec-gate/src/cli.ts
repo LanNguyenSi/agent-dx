@@ -22,6 +22,7 @@ import { ACKS_FILE, lintSpecDir, writeAck } from "./lint/index.js";
 import { repoCheck } from "./repo/index.js";
 import {
   answerSpecDir,
+  archiveColdRead,
   bindSpecDir,
   commentDraft,
   proposeSpecDir,
@@ -70,6 +71,7 @@ const GIT_VERBS: ReadonlySet<string> = new Set([
   "propose",
   "bind",
   "answer",
+  "coldread",
   "repo-check",
   "export",
   "closure",
@@ -78,7 +80,14 @@ const GIT_VERBS: ReadonlySet<string> = new Set([
 ]);
 
 program.hook("preAction", (_program, action) => {
-  if (action.parent !== program || !GIT_VERBS.has(action.name())) return;
+  // `coldread archive` is the one verb below a group that starts git.
+  const verb =
+    action.parent === program
+      ? action.name()
+      : action.parent?.parent === program
+        ? action.parent.name()
+        : "";
+  if (!GIT_VERBS.has(verb)) return;
   try {
     defaultGitTimeoutMs(process.env);
   } catch (err) {
@@ -870,6 +879,47 @@ program
     },
   );
 
+// `coldread archive` follows the exit codes of `answer`: 0 when the read was
+// moved, 2 on a usage error and every refusal.
+const coldread = program
+  .command("coldread")
+  .description("work with the cold-read files of a draft spec")
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  });
+
+coldread
+  .command("archive")
+  .description(
+    "move <spec-dir>/review/coldread.md to review/history/coldread.r<n>.md for a draft spec, n being the round recorded in the file " +
+      "(one more than the highest archive number when it records none); with --probe, or when only the probe artefact exists, " +
+      "review/coldread.probe.md to review/history/coldread.probe.r<n>.md; never replaces an archive; exits 0 when moved, 2 on any refusal",
+  )
+  .argument(
+    "<spec-dir>",
+    "directory <root>/<name> under the spec root (specs_root in .spec-gate/config.yaml of the working tree, default specs/), with a draft spec.md",
+  )
+  .option(
+    "--probe",
+    "archive review/coldread.probe.md instead of review/coldread.md",
+  )
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action((specDir: string, opts: { probe?: boolean }) => {
+    const result = archiveColdRead(specDir, {
+      ...(opts.probe === true ? { probe: true } : {}),
+    });
+    if (!result.ok) {
+      process.stderr.write(`${result.message}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    process.stdout.write(
+      `archived ${result.from} as ${result.to} (round ${result.round})\n`,
+    );
+  });
+
 program
   .command("status")
   .description(
@@ -1255,7 +1305,7 @@ try {
   await program.parseAsync();
 } catch (err) {
   // Only `intake file`, `intake github`, `digest`, `triage`, `lint`, `lint-ack`, `propose`, `bind`,
-  // `repo-check`, `export`, `questions`, `answer`, `status`, `approve-check`, `closure` and
+  // `repo-check`, `export`, `questions`, `answer`, `coldread archive`, `status`, `approve-check`, `closure` and
   // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.
