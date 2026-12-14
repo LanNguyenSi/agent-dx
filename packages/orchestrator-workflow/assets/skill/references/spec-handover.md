@@ -26,7 +26,7 @@ files. When the orchestrator briefs the roles, it names `spec_ref` and the
 digest in every briefing's `constraints`, briefs the task slicer with the
 spec tool's export itself so the acceptance criteria and test-plan rows
 arrive as data, and lists the spec's files in every task's
-`forbidden_changes`. Only `run check` reads the marker, for its shape: the orchestrator and
+`forbidden_changes`. Only `run check` reads the marker, for its shape (and, for an advisory marker with `--spec-repo`, its freshness in git): the orchestrator and
 the roles act on it, exactly as with the other record markers.
 
 ### The advisory marker
@@ -39,7 +39,10 @@ extra verification layer: the spec is not the implementation contract and
 need not be merged. A digest
 suffix, upper-case hex, a commit of fewer than 7 digits, or `advisory = none`
 is malformed, and an advisory line next to any other `spec` line is a
-duplicate; both block the run.
+duplicate; both block the run. `orchestrator-workflow run check --spec-repo
+<dir>` warns, never blocks, when the pinned commit is unknown, not an ancestor
+of HEAD, or older than a later commit that touched the spec directory, so a
+spec that moved after the pin shows up before the briefings quote it.
 
 An advisory run has no spec interrupt, no digest duty, no `spec_ref` in
 briefings and no `forbidden_changes` entry for the spec's files, and the

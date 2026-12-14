@@ -343,7 +343,7 @@ the rules file, and the exit codes.
 orchestrator-workflow run new <slug> [--mode single|delegated|batch] [--outward <classes>] [--repo <path>]... [--runs-dir <dir>] [--force]
 orchestrator-workflow run bind <repo-or-worktree> [--run <dir>] [--force]
 orchestrator-workflow run close [<run-dir>] [--repo <path>]...
-orchestrator-workflow run check [<run-dir>] [--format text|json]
+orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>]
 ```
 
 `run new` creates `.ai/runs/<YYYY-MM-DD>-<slug>/` from the installed
@@ -364,7 +364,12 @@ markers in `00-goal.md`. With no `<run-dir>` it follows the `.ai/run` pointer
 in the current directory, which must hold the absolute real path of a run
 directory with a `00-goal.md`. A `run-base` still at `TODO` is a warning; every
 other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
-error or unreadable input. The grammar is in the skill's
+error or unreadable input. With `--spec-repo <dir>` (a directory inside the
+git work tree that holds the spec) an advisory `spec` marker is also checked
+against git, read only: a pinned commit that is unknown, not an ancestor of
+HEAD, or followed by a commit that touched the spec directory is a warning,
+never a finding. Without `--spec-repo` no git command runs and an advisory
+marker only gets a `note:` line that it was not checked. The grammar is in the skill's
 `references/run-state-and-harness.md`, section "Checking a run". The check
 never grants an outward class.
 
