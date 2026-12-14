@@ -602,7 +602,7 @@
   paragraph in `operator-install-and-registry.md` was re-verified against the
   code and rewritten, its `doctor.ts` citations were re-pointed by locating
   each anchor on its new line (a uniform +8 below the budget code), the two
-  `doctor.ts:1091-1099` allowlist entries in `docs-consistency.test.ts`
+  `doctor.ts:1069-1077` allowlist entries in `docs-consistency.test.ts`
   followed, and this log's `CHANGELOG.md` self-citations moved by the
   bullet's +3 lines to `CHANGELOG.md:1771#"The implementer"` and
   `CHANGELOG.md:2148#"Citation scanning is paragraph-joined"`. Re-stamped:
@@ -637,7 +637,7 @@
   its anchor text on the new line (a uniform +1 above the budget code and
   +54 to +56 below it), the two geometry-bearing allowlist entries in
   `docs-consistency.test.ts` (`doctor.ts:150-160` wrong-sibling-anchor,
-  `doctor.ts:1083-1091` distant-duplicate-anchor twice) were re-pointed to
+  `doctor.ts:1061-1069` distant-duplicate-anchor twice) were re-pointed to
   the same shift, this log's `CHANGELOG.md` self-citations moved by the
   bullet's +3 lines to `CHANGELOG.md:1771#"The implementer"` and
   `CHANGELOG.md:2148#"Citation scanning is paragraph-joined"` across every

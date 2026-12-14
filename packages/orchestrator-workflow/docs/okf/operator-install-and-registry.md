@@ -259,7 +259,7 @@ each target's status against the operator's defaults; the citation below is
 the plain path, and under `--prune` the same per-target walk runs inside
 the locked read-modify-write described further down
 (cli.ts:1140-1141#"Report each operator-registered target's status",
-doctor.ts:1082-1084#"state.manifest,").
+doctor.ts:1060-1062#"state.manifest,").
 The vocabulary is a seven-member union, `TargetStatus`
 (doctor.ts:50#"export type TargetStatus ="): `clean`, `divergent`,
 `version-lag`, `drift`, `missing`, `no-manifest`, `unverifiable`.
@@ -281,7 +281,7 @@ detail lines without recomputing values `inspectTarget` already worked out
 
 Exit codes: `2` when no operator manifest exists at all (nothing else is
 evaluated), whether the file is simply absent or present-but-unreadable
-(doctor.ts:958-969#"a possibly-fine targets array sitting next to the unreadable");
+(doctor.ts:935-946#"a possibly-fine targets array sitting next to the unreadable");
 also `2`, via a separate path in `cli.ts` rather than in `runDoctor` itself,
 when a `--prune` run's locked read-modify-write throws instead of returning
 a report (a foreign lock held past its timeout, or any other error
@@ -292,7 +292,7 @@ differently-shaped JSON object with `error: "operator-manifest-locked"` or
 `unvalidatedDropped` field at all (cli.ts:1170-1198#"error: doctorError,").
 Otherwise: `1` if any remaining target (after an optional prune) is
 `drift`, `missing`, `no-manifest`, or `unverifiable`; else `0`
-(doctor.ts:1091-1099#": 0;"). Outside that thrown-lock-error path, `--json`
+(doctor.ts:1069-1077#": 0;"). Outside that thrown-lock-error path, `--json`
 prints the `DoctorReport` as one JSON object with each target projected to
 its `TargetReportJson` subset
 (cli.ts:1229#"targets: report.targets.map(targetReportToJson),"), including the
@@ -319,7 +319,7 @@ The prune's own re-read, recompute, and write run inside
 registry write.
 Inside that locked section `--prune` copies the current file to `manifest.json.bak`
 first (one generation; a failed copy aborts with exit 2, manifest unchanged;
-doctor.ts:1027#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
+doctor.ts:1004#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
 values and unknown keys get one `warning:` stderr line naming the field path, never the value
 (operator-manifest.ts:809#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
 `setup`, `apply` and `adopt` share that rule through `updateManifestWithBackup`, a wrapper around
@@ -327,7 +327,7 @@ values and unknown keys get one `warning:` stderr line naming the field path, ne
 plus one count line for unreadable `targets` entries), the same backup is written first
 inside the lock and each line is printed as `warning:` on stderr; a clean rewrite writes no
 backup, and a failed backup throws `OperatorManifestBackupError` before the write
-(operator-manifest.ts:982#"export function updateManifestWithBackup(").
+(operator-manifest.ts:997#"export function updateManifestWithBackup(").
 
 ## `adopt`: register an already-installed target verbatim
 
@@ -354,11 +354,11 @@ test/adopt.test.ts:564-565#"maps all seven TargetStatus values to adopt").
 This three-way, per-status split is deliberately finer than `doctor`'s own
 two-way `0`/`1` aggregate exit code over all registered targets (above),
 which never derives a `2` from any individual target's status
-(doctor.ts:1091-1099#": 0;"). The same `adoptExitCodeForStatus` mapping also
+(doctor.ts:1069-1077#": 0;"). The same `adoptExitCodeForStatus` mapping also
 drives whether the success line is suppressed
 (doctor.ts:225-226#"return adoptExitCodeForStatus(status) === 2;") and
 whether the `--json` output carries an `unexpected-target-status` error key
-(doctor.ts:1153-1156#"return adoptExitCodeForStatus(status) === 2"), both
+(doctor.ts:1131-1134#"return adoptExitCodeForStatus(status) === 2"), both
 wired into `adopt`'s own action
 (cli.ts:1673-1674#"const unexpectedStatus = suppressSuccessLine(targetReport.status);").
 Every failure `adopt` can report before it has a target report to return
