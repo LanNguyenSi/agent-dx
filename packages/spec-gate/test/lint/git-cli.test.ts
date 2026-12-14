@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,11 +8,14 @@ import {
   type GitRequest,
   type LintReport,
 } from "../../src/lint/index.js";
+import { COLDREAD_FILE } from "../../src/formats/index.js";
 import {
+  COMMANDS_OK,
   REMOTE_MAIN,
   Repo,
   SPEC_REL,
   STATIC_PLAN,
+  coldreadText,
   lintIn,
   ofRule,
   plainHistory,
@@ -914,5 +918,144 @@ describe("a git rule that cannot read the repository", SUITE, () => {
     const { repo } = await committed();
     fs.rmSync(path.join(repo.dir, ".git", "HEAD"));
     expect(lintSpecDir(repo.spec, { git: DEFAULT }).ok).toBe(false);
+  });
+});
+
+describe("probe mode: --probe-commands", SUITE, () => {
+  const PROBE_COLDREAD = "review/coldread.probe.md";
+  const sha = (text: string) =>
+    `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+  /**
+   * A spec whose commands_ref (c0) has no .spec-gate/commands.yaml, with a
+   * static row naming `typecheck`, and an untracked probe file in the work
+   * tree that defines it. `cold` names the cold-read files written for the
+   * probe digest.
+   */
+  async function probeSpec(cold: string[]) {
+    const { repo, c0, c1 } = await plainHistory();
+    await repo.commit(
+      specFiles({ base: c1, ref: c0, plan: STATIC_PLAN }),
+      "spec",
+    );
+    const probe = path.join(repo.dir, "probe", "commands.yaml");
+    fs.mkdirSync(path.dirname(probe), { recursive: true });
+    fs.writeFileSync(probe, COMMANDS_OK);
+    const digest = await runCli([
+      "digest",
+      repo.spec,
+      "--probe-commands",
+      probe,
+    ]);
+    expect(digest.code).toBe(0);
+    for (const name of cold) {
+      const file = path.join(repo.spec, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, coldreadText(digest.stdout.trim()));
+    }
+    const lint = (...extra: string[]) =>
+      runCli([
+        "lint",
+        repo.spec,
+        "--final",
+        "--repo",
+        repo.dir,
+        "--default-ref",
+        REMOTE_MAIN,
+        ...extra,
+      ]);
+    return { repo, probe, lint };
+  }
+
+  it("reads the command set and the cold read of the probe, and stamps the report and stderr", async () => {
+    const { lint, probe } = await probeSpec([PROBE_COLDREAD]);
+    const run = await lint("--probe-commands", probe);
+    const report = JSON.parse(run.stdout) as LintReport;
+    expect(report.errors).toEqual([]);
+    expect(run.code).toBe(0);
+    expect(report.probe).toBe(true);
+    expect(report.probe_commands_sha256).toBe(sha(COMMANDS_OK));
+    expect(run.stderr).toBe(
+      `spec-gate lint: probe mode: the command set was read from probe/commands.yaml (${sha(COMMANDS_OK)}), ` +
+        "not from .spec-gate/commands.yaml at commands_ref; this report is not valid " +
+        "for propose, approve-check, export or closure\n",
+    );
+  });
+
+  // Each row: the cold-read files on disk, whether the run is in probe mode,
+  // and the rule and file of the findings expected (none: a clean run).
+  const rows: [string, string[], boolean, [string, string, string][]][] = [
+    [
+      "outside probe mode the set at commands_ref is read and coldread.probe.md alone is no cold read",
+      [PROBE_COLDREAD],
+      false,
+      [
+        ["coldread", "review/coldread.md", "coldread-missing"],
+        [
+          "static-command-unknown",
+          "repo:.spec-gate/commands.yaml",
+          "commands-file-missing",
+        ],
+      ],
+    ],
+    [
+      "in probe mode coldread.md alone is no cold read",
+      [COLDREAD_FILE],
+      true,
+      [["coldread", PROBE_COLDREAD, "coldread-missing"]],
+    ],
+    [
+      "in probe mode with both files the probe cold read is the one read",
+      [COLDREAD_FILE, PROBE_COLDREAD],
+      true,
+      [],
+    ],
+  ];
+
+  it.each(rows)("%s", async (_title, cold, probeMode, findings) => {
+    const { lint, probe } = await probeSpec(cold);
+    const run = await lint(...(probeMode ? ["--probe-commands", probe] : []));
+    const report = JSON.parse(run.stdout) as LintReport;
+    expect(report.errors.map((f) => [f.rule, f.file, f.code]).sort()).toEqual(
+      findings.sort(),
+    );
+    expect(run.code).toBe(findings.length === 0 ? 0 : 1);
+    // the probe keys are there in probe mode only
+    expect(Object.keys(report).includes("probe"), "probe").toBe(probeMode);
+    expect(
+      Object.keys(report).includes("probe_commands_sha256"),
+      "probe_commands_sha256",
+    ).toBe(probeMode);
+    expect(run.stderr.includes("probe mode")).toBe(probeMode);
+  });
+
+  it("refuses a probe file it cannot use, and a probe run without git inputs, as usage errors", async () => {
+    const { repo, lint, probe } = await probeSpec([PROBE_COLDREAD]);
+    fs.symlinkSync("commands.yaml", path.join(repo.dir, "probe", "link.yaml"));
+    for (const [given, text] of [
+      ["probe/none.yaml", "(input-missing)"],
+      ["probe/link.yaml", "(input-not-regular)"],
+      ["probe", "(input-not-regular)"],
+      [path.join(scratch(), "elsewhere.yaml"), "(probe-outside-work-tree)"],
+    ] as const) {
+      const run = await lint(
+        "--probe-commands",
+        path.isAbsolute(given) ? given : path.join(repo.dir, given),
+      );
+      expect(run.code, given).toBe(2);
+      expect(run.stdout, given).toBe("");
+      expect(run.stderr, given).toContain(text);
+      expect(run.stderr.trim().split("\n"), given).toHaveLength(1);
+    }
+    const noGit = await runCli([
+      "lint",
+      repo.spec,
+      "--final",
+      "--probe-commands",
+      probe,
+    ]);
+    expect(noGit.code).toBe(2);
+    expect(noGit.stdout).toBe("");
+    expect(noGit.stderr).toContain("--probe-commands needs git inputs");
   });
 });

@@ -1,6 +1,6 @@
 # Digest
 
-`spec-gate digest <spec-dir> [--repo <path>]` prints one line, `sha256:<64
+`spec-gate digest <spec-dir> [--repo <path>] [--probe-commands <path>]` prints one line, `sha256:<64
 lower-case hex digits>`, the digest of the normative layer of a spec. The
 digest is not stored in any file. A pull request, a cold read and the
 implementation workflow refer to a spec by this value, and a later step
@@ -152,6 +152,39 @@ fetched. The commands file is
 read only when at least one row refers to a command; a spec without static
 rows has a digest even if the file is missing or broken at `commands_ref`.
 
+## Probe mode
+
+`--probe-commands <path>` reads the command set from a file in the work tree
+instead of `.spec-gate/commands.yaml` at `commands_ref`, so that a command set
+can be tried before it is committed. Everything else is read as without the
+option: the repository must still be a work tree and `commands_ref` a commit
+in it, but the commands file at `commands_ref` is not read. For the same
+command set the digest is the one the committed file gives.
+
+The file is read like an input of the spec directory: the path (relative to
+the current directory, or absolute) must lie inside the work tree of the
+repository (`probe-outside-work-tree` otherwise), every component from the
+top level of the work tree down to the file must be a real directory and the
+file a regular file (a symbolic link anywhere below the top level is
+refused, `input-not-regular`), it must not be over 4 MiB and it must be valid
+UTF-8. It is read whether or not a row refers to a command, and parsed like
+the committed file (`commands-file-invalid`, `command-ref-unknown`).
+
+stdout stays the bare digest line. stderr gets one line that says the run
+was in probe mode, names the file relative to the work tree and the
+`sha256:<hex>` of its bytes, and says that the digest is not valid for
+`propose`, `approve-check`, `export --format ow` or `closure`:
+
+```text
+spec-gate digest: probe mode: the command set was read from <file> (sha256:<hex>), not from .spec-gate/commands.yaml at commands_ref; this digest is not valid for propose, approve-check, export or closure
+```
+
+None of those verbs takes the option or reads a probe file, so a probe
+digest is never accepted by them: they recompute the digest from the file at
+`commands_ref`. A cold read written for a probe digest belongs in
+`review/coldread.probe.md`, which only `lint --probe-commands` reads (see
+[lint.md](lint.md#probe-mode)).
+
 ## Errors
 
 Any error means no digest: nothing is written to stdout and a report goes to
@@ -170,8 +203,9 @@ reports it as a finding with exit 1.
   (`spec-dir-invalid`, `input-missing`, `input-not-regular`,
   `input-too-large`, `input-not-utf8`, `input-unreadable`), a repository or
   commit that cannot be used (`repo-not-found`, `repo-invalid`, `git-failed`,
-  `commands-ref-unresolvable`) or a commands file that is not there
-  (`commands-file-missing`); and a usage error (a missing argument, an unknown
+  `commands-ref-unresolvable`), a commands file that is not there
+  (`commands-file-missing`) or a probe file outside the work tree
+  (`probe-outside-work-tree`); and a usage error (a missing argument, an unknown
   option), which the option parser reports on stderr.
 
 A script that treated every non-zero exit alike keeps working; one that tested
@@ -181,7 +215,7 @@ error.
 | Code                        | Meaning                                                                                                                                                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `spec-dir-invalid`          | `<spec-dir>` is not a directory, or is a symlink                                                                                                                  |
-| `input-missing`             | `spec.md` or `testplan.yaml` does not exist                                                                                                                       |
+| `input-missing`             | `spec.md`, `testplan.yaml` or the `--probe-commands` file does not exist                                                                                          |
 | `input-not-regular`         | one of them is a link, a directory or another non-file                                                                                                            |
 | `input-too-large`           | one of them is over 4 MiB                                                                                                                                         |
 | `input-not-utf8`            | one of them is not valid UTF-8                                                                                                                                    |
@@ -189,12 +223,13 @@ error.
 | `spec-invalid`              | `spec.md` does not parse; the format errors follow                                                                                                                |
 | `testplan-invalid`          | `testplan.yaml` does not parse; the format errors follow                                                                                                          |
 | `repo-not-found`            | no `--repo`, and `<spec-dir>` is not inside a git work tree                                                                                                       |
-| `repo-invalid`              | the repository is not a git work tree (a bare repository or a git directory is refused), or it is not the one the `.git` entry of its work tree names (see below)   |
+| `repo-invalid`              | the repository is not a git work tree (a bare repository or a git directory is refused), or it is not the one the `.git` entry of its work tree names (see below) |
 | `git-failed`                | `git` is missing, timed out, wrote more than 4 MiB, or could not read an object (in a partial clone, an object that is not available locally; nothing is fetched) |
 | `commands-ref-unresolvable` | `commands_ref` is not a full commit ID, or is not a commit object in the repository (the ID of an annotated tag is refused)                                       |
 | `commands-file-missing`     | a row refers to a command and `.spec-gate/commands.yaml` is not a regular file at `commands_ref` (absent, or a link, a submodule or a directory)                  |
 | `commands-file-invalid`     | the commands file at `commands_ref` does not parse or is not UTF-8; the format errors follow                                                                      |
 | `command-ref-unknown`       | a row refers to a command the commands file at `commands_ref` does not define                                                                                     |
+| `probe-outside-work-tree`   | the `--probe-commands` file does not lie inside the work tree of the repository; its other read problems are the `input-*` codes above                            |
 
 The environment of every `git` call has no `GIT_*` variable of the caller, and
 sets `GIT_NO_REPLACE_OBJECTS`, so that a replace ref cannot change what a

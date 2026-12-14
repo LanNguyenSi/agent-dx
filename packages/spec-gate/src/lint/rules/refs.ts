@@ -11,7 +11,7 @@
  * or writes, and the test for each reference is "ancestor of the reference
  * commit", never "the commit exists" and never "reachable from HEAD".
  */
-import { parseCommandSet } from "../../formats/index.js";
+import { parseCommandSet, type TestPlanRow } from "../../formats/index.js";
 import { META_COMMIT_FIELDS } from "../meta.js";
 import {
   LintGitError,
@@ -169,6 +169,12 @@ export const checkStaticCommandUnknown = guarded(
       (row) => row.kind === "static",
     );
     if (rows.length === 0) return [];
+    const file = `repo:${COMMANDS_PATH}`;
+    // Probe mode: the set is the --probe-commands file, and commands_ref is
+    // not read at all, so its standing does not decide what is read.
+    if (ctx.probe !== undefined) {
+      return unknownCommands(rows, ctx.probe.text, file, true);
+    }
     const ref = valueOf(ctx.inputs.spec).frontmatter.commands_ref;
     // The command set at a commit the ancestry check refused is never read:
     // what a fork or a pull request head says is not what the runner runs.
@@ -182,7 +188,6 @@ export const checkStaticCommandUnknown = guarded(
         },
       ];
     }
-    const file = `repo:${COMMANDS_PATH}`;
     let text: string;
     try {
       text = readBlobAtCommit(git.repo, ref, COMMANDS_PATH);
@@ -208,29 +213,45 @@ export const checkStaticCommandUnknown = guarded(
         },
       ];
     }
-    const parsed = parseCommandSet(text);
-    if (!parsed.ok) {
-      const first = parsed.errors[0]!;
-      return [
-        {
-          file,
-          path: "$",
-          code: "commands-file-invalid",
-          message: `${COMMANDS_PATH} at commands_ref does not parse (${parsed.errors.length} error${parsed.errors.length === 1 ? "" : "s"}, the first ${first.code} at ${first.path})`,
-        },
-      ];
-    }
-    const names = new Set(parsed.value.commands.map((c) => c.name));
-    return rows
-      .filter((row) => !names.has(row.check_command_ref ?? ""))
-      .map((row) => ({
-        file: TESTPLAN,
-        path: `${row.id}.check_command_ref`,
-        id: row.id,
-        message: `${row.id}: check_command_ref ${row.check_command_ref ?? ""} is not a command of ${COMMANDS_PATH} at commands_ref`,
-      }));
+    return unknownCommands(rows, text, file, false);
   },
 );
+
+/**
+ * The findings of `static-command-unknown` for the command set `text`: the
+ * set at `commands_ref`, or the `--probe-commands` file when `probe`.
+ */
+function unknownCommands(
+  rows: readonly TestPlanRow[],
+  text: string,
+  file: string,
+  probe: boolean,
+): RuleFinding[] {
+  const source = probe
+    ? "the --probe-commands file"
+    : `${COMMANDS_PATH} at commands_ref`;
+  const parsed = parseCommandSet(text);
+  if (!parsed.ok) {
+    const first = parsed.errors[0]!;
+    return [
+      {
+        file,
+        path: "$",
+        code: "commands-file-invalid",
+        message: `${source} does not parse (${parsed.errors.length} error${parsed.errors.length === 1 ? "" : "s"}, the first ${first.code} at ${first.path})`,
+      },
+    ];
+  }
+  const names = new Set(parsed.value.commands.map((c) => c.name));
+  return rows
+    .filter((row) => !names.has(row.check_command_ref ?? ""))
+    .map((row) => ({
+      file: TESTPLAN,
+      path: `${row.id}.check_command_ref`,
+      id: row.id,
+      message: `${row.id}: check_command_ref ${row.check_command_ref ?? ""} is not a command of ${source}`,
+    }));
+}
 
 export const REF_RULES: readonly RuleDef[] = [
   {

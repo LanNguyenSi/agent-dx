@@ -592,6 +592,7 @@ describe("digestExitCode", () => {
     "git-failed": 2,
     "commands-ref-unresolvable": 2,
     "commands-file-missing": 2,
+    "probe-outside-work-tree": 2,
   };
 
   it("names an exit code for every digest error code", () => {

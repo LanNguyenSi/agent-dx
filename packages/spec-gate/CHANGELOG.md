@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `triage.json`, `bindings.yaml`, `bindings.log`, `acks.yaml`). The two lists
   always have the same length and order; `errors` and the format
   `spec-gate-status/1` are unchanged.
+- `spec-gate digest` and `spec-gate lint` take `--probe-commands <path>`
+  (probe mode): the command set is read from that file in the work tree
+  instead of `.spec-gate/commands.yaml` at `commands_ref`, through the same
+  hardened reader as the spec files (inside the work tree, no symbolic link
+  below its top level, 4 MiB, strict UTF-8; `probe-outside-work-tree` is a new
+  digest error code). `digest` keeps stdout as the bare digest line and writes
+  one stderr line with the file and its `sha256:<hex>`; the lint report gains
+  `probe: true` and `probe_commands_sha256` only in probe mode, and its cold
+  read is `review/coldread.probe.md`. A probe result is never accepted by
+  `propose`, `approve-check`, `export --format ow` or `closure`, which take no
+  such option. Without the option nothing changes.
 
 ### Security
 

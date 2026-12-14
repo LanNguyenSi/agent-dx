@@ -26,6 +26,7 @@ read-only: it never fetches and never writes.
 ```
 spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>]
                           [--repo <dir>] [--default-ref <ref>] [--base <commit>]
+                          [--probe-commands <path>]
 spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>
 spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--file <path>]
@@ -49,6 +50,8 @@ spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--fi
 | `review/coldread.md` | no (the full profile reports its absence through `coldread`, once the status gate is open; a file that is there must parse in every profile and status) | the cold-read format in [formats.md](formats.md): a frontmatter of `digest` and `independent`, then free text that is never read |
 | `evidence/` | no | the runner's evidence directory, one `TP-<n>.jsonl` per test-plan row, JSON Lines (see [formats.md](formats.md)); the layout itself is checked, see the evidence rules |
 | the file given to `--config` | no | repo-wide settings in `.spec-gate/config.yaml` format; it sits outside the spec directory and is only read for `--config`, which cannot be combined with git inputs |
+| `review/coldread.probe.md` | only in probe mode, in place of `review/coldread.md` (see "Probe mode") | the cold-read format, for the probe digest |
+| the file given to `--probe-commands` | no | the command set, in place of `.spec-gate/commands.yaml` at `commands_ref`; see "Probe mode" |
 | `.spec-gate/config.yaml` at the reference commit | no | the same settings, read from git instead of a path when git inputs are given; see "Git inputs" |
 
 The spec directory itself must not be a symlink: `lint` refuses it with exit 2
@@ -86,6 +89,8 @@ One line on stdout, format `spec-gate-lint/1`:
 | `acked` | acknowledged warnings, each a finding plus `reason` |
 | `skipped` | the rules not evaluated in this run, each `{ rule, reason }`, sorted by rule id |
 | `counts` | the length of `errors`, `warnings` and `acked` |
+| `probe` | `true`, only in probe mode (`--probe-commands`); absent otherwise |
+| `probe_commands_sha256` | `sha256:<hex>` of the bytes of the `--probe-commands` file, only in probe mode; absent otherwise |
 | `gate_version` | the version of the spec-gate that wrote the report, read from its `package.json`; always the last field |
 
 A finding is `{ rule, level, file, path, id?, line?, code?, message }`:
@@ -137,7 +142,7 @@ unit. Usage errors go to stderr as text, never into the report.
 |---|---|
 | 0 | no error finding, and with `--strict` no unacknowledged warning |
 | 1 | the report has an error, or with `--strict` an unacknowledged warning |
-| 2 | a usage error (unknown option, missing argument, a bad `--profile` value, a `--config` value with no file name or together with git inputs, a git input without `--repo` or that is refused, see "Git inputs"), a spec directory that is missing or not a directory, or an unexpected exception |
+| 2 | a usage error (unknown option, missing argument, a bad `--profile` value, a `--config` value with no file name or together with git inputs, a git input without `--repo` or that is refused, see "Git inputs", a `--probe-commands` file that cannot be read or a probe run without git inputs, see "Probe mode"), a spec directory that is missing or not a directory, or an unexpected exception |
 
 Help and version exit 0. `lint-ack` exits 0 when it wrote an entry and 2 on any
 refusal. The two state verbs follow the same convention:
@@ -527,6 +532,46 @@ link, over 4 MiB, not UTF-8 or unreadable is a `file` finding, one that does
 not parse is a `format` finding, both naming `repo:.spec-gate/config.yaml`,
 and the rules still run on their defaults. Without git inputs `--config <path>`
 works as before; with git inputs it is a usage error.
+
+## Probe mode
+
+`--probe-commands <path>` lints against a command set that is not committed
+yet. The rules that read `.spec-gate/commands.yaml` at `commands_ref`
+(`static-command-unknown`, `coldread`, `stale-evidence` and
+`selector-command-trap`) read the given file instead, and `commands_ref` is
+not read for them at all, so its standing (`commands-ref-untrusted`) does not
+gate that read; `commands-ref-not-ancestor` still judges `commands_ref`
+itself. The cold read is `review/coldread.probe.md`, in the same format as
+`review/coldread.md`, and `coldread` compares it with the digest of the
+probe set, the value `spec-gate digest --probe-commands` prints (see
+[digest.md](digest.md#probe-mode)). In probe mode `review/coldread.md` is not
+read, and outside probe mode `review/coldread.probe.md` is never read, so
+neither file stands in for the other.
+
+The option needs git inputs (`--repo` with `--default-ref` or `--base`): a
+probe run without them is a usage error, because every rule it changes reads
+the repository. The file (relative to the current directory, or absolute)
+must lie inside the work tree of `--repo`; every component from the top
+level of the work tree down to the file must be a real directory and the
+file a regular file (a symbolic link anywhere below the top level is
+refused), not over 4 MiB, and valid UTF-8. A file that fails any of this is
+a usage error, exit 2, with the code (`input-missing`, `input-not-regular`,
+`input-too-large`, `input-not-utf8`, `input-unreadable` or
+`probe-outside-work-tree`) in the one stderr line. A file that does not parse
+is a `commands-file-invalid` finding, as the set at `commands_ref` would be.
+
+The report gains `probe: true` and `probe_commands_sha256` (the
+`sha256:<hex>` of the file's bytes), and stderr gets one line before the
+report:
+
+```text
+spec-gate lint: probe mode: the command set was read from <file> (sha256:<hex>), not from .spec-gate/commands.yaml at commands_ref; this report is not valid for propose, approve-check, export or closure
+```
+
+Without the option neither key is in the report and nothing changes. A
+probe report is never an input of a gate: `propose`, `approve-check`,
+`export --format ow` and `closure` take no probe option and run their own
+lint against the set at `commands_ref` and `review/coldread.md`.
 
 ## Profiles
 
@@ -971,7 +1016,8 @@ and judges no digest. Findings carry the file `evidence/TP-<n>.jsonl`, the
 line of the envelope and the row ID.
 
 Cold read. `coldread` and `coldread-not-independent` read
-`review/coldread.md` (layout in [formats.md](formats.md)): frontmatter with
+`review/coldread.md` (`review/coldread.probe.md` in probe mode, see "Probe
+mode") (layout in [formats.md](formats.md)): frontmatter with
 the `digest` the cold reader read and `independent`, then free text that no
 code reads. Both run in the full profile only and are gated, so they apply
 to a `proposed` spec and under `--final`; the light profile has no cold read.
