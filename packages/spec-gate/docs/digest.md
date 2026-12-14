@@ -181,7 +181,8 @@ spec-gate digest: probe mode: the command set was read from <file> (sha256:<hex>
 
 None of those verbs takes the option, so a probe digest is never accepted
 by them: they recompute the digest from the file at `commands_ref`, and they
-refuse with `probe-artefact-present` while `review/coldread.probe.md` exists. A cold read written for a probe digest belongs in
+refuse with `probe-artefact-present` while `review/coldread.probe.md`
+exists. A cold read written for a probe digest belongs in
 `review/coldread.probe.md`, which only `lint --probe-commands` reads (see
 [lint.md](lint.md#probe-mode)).
 
