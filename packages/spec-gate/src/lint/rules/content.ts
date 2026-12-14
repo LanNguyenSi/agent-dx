@@ -372,6 +372,34 @@ export function checkDcSelfReported(ctx: RuleContext): RuleFinding[] {
 }
 
 /**
+ * A DC resting on a provisional answer rests on a working answer that a
+ * person has not yet confirmed. The finding names the question and what the
+ * answer waits for; `answer --confirm` or a final re-answer removes it.
+ */
+export function checkDcProvisional(ctx: RuleContext): RuleFinding[] {
+  const spec = valueOf(ctx.inputs.spec);
+  const questions = valueOf(ctx.inputs.questions);
+  const answers = new Map(questions.answers.map((a) => [a.question, a]));
+  const findings: RuleFinding[] = [];
+  for (const dc of spec.decisions) {
+    const answer = answers.get(dc.question);
+    if (answer?.provisional !== true) continue;
+    const waits =
+      answer.until === undefined
+        ? "with no until given"
+        : `until: ${answer.until}`;
+    findings.push({
+      file: SPEC,
+      path: `${dc.id}.question`,
+      id: dc.id,
+      line: dc.line,
+      message: `${dc.id} rests on ${dc.question}, whose answer is provisional (${waits}): confirm it with answer --confirm or replace it`,
+    });
+  }
+  return findings;
+}
+
+/**
  * A retired ID may not be in use again. Spec IDs are already a `format`
  * error; here the live places are the test-plan row IDs and the question
  * IDs.
@@ -662,6 +690,17 @@ export const CONTENT_RULES: readonly RuleDef[] = [
       "A DC whose answer has no comment_url has no checkable source. Acknowledge with the DC ID.",
     needs: ["spec", "questions"],
     check: checkDcSelfReported,
+  },
+  {
+    id: "dc-provisional",
+    level: "warning",
+    profiles: FULL,
+    gated: true,
+    ackable: true,
+    summary:
+      "At proposed a DC whose question's current answer is provisional rests on an answer nobody has confirmed. Acknowledge with the DC ID.",
+    needs: ["spec", "questions"],
+    check: checkDcProvisional,
   },
   {
     id: "retired-id-live",

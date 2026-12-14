@@ -789,7 +789,8 @@ program
   .command("answer")
   .description(
     "append one answer to <spec-dir>/questions.json for a draft spec, with the time taken from the clock " +
-      "and the channel, author and optional comment URL recorded as provenance; exits 0 when written, 2 on any refusal",
+      "and the channel, author and optional comment URL recorded as provenance; a provisional answer can be answered again " +
+      "or made final with --confirm; exits 0 when written, 2 on any refusal",
   )
   .argument(
     "<spec-dir>",
@@ -812,6 +813,18 @@ program
     "--comment-url <url>",
     "the https URL of the comment that recorded the answer; needs --channel comment",
   )
+  .option(
+    "--provisional",
+    "record the answer as provisional: a working answer that a person will confirm or replace; it can be answered again until it is confirmed",
+  )
+  .option(
+    "--until <text>",
+    "what a provisional answer waits for, one line; needs --provisional",
+  )
+  .option(
+    "--confirm",
+    "make the question's provisional answer final, keeping its text; takes no --answer, --accept-recommended, --option, --provisional or --until, still needs --channel and --author",
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
@@ -826,6 +839,9 @@ program
         channel: string;
         author: string;
         commentUrl?: string;
+        provisional?: boolean;
+        until?: string;
+        confirm?: boolean;
       },
     ) => {
       const request: AnswerRequest = {
@@ -838,6 +854,9 @@ program
         ...(opts.commentUrl !== undefined
           ? { commentUrl: opts.commentUrl }
           : {}),
+        ...(opts.provisional === true ? { provisional: true } : {}),
+        ...(opts.until !== undefined ? { until: opts.until } : {}),
+        ...(opts.confirm === true ? { confirm: true } : {}),
       };
       const result = answerSpecDir(specDir, request);
       if (!result.ok) {

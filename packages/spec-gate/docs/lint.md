@@ -645,6 +645,7 @@ that they exist; the rules that need git are covered as described under
 | `residual-open` | error | full | yes | no | At proposed no residual has status open and no blocking divergence, blind-spot or untestable question of questions.json is without an answer. |
 | `dc-unanswered` | error | full | no | no | Every DC's question has an answer in questions.json; an unknown question ID or no questions.json at all is the same error. |
 | `dc-self-reported` | warning | full | no | yes | A DC whose answer has no comment_url has no checkable source. Acknowledge with the DC ID. |
+| `dc-provisional` | warning | full | yes | yes | At proposed a DC whose question's current answer is provisional rests on an answer nobody has confirmed. Acknowledge with the DC ID. |
 | `retired-id-live` | error | full | no | no | No ID of retired_ids is a live test-plan row ID or question ID; live spec IDs are already a format error. |
 | `prose` | warning | full | no | yes | No AC text, test-plan claim or expected contains a whole word of the fixed vague-word list in src/lint/prose.ts. Acknowledge with the AC or row ID. |
 | `question-budget` | warning | full | no | yes | The number of unanswered questions is at most questions.warn_above (default 7, set with --config). Acknowledge with id questions. |
@@ -729,7 +730,15 @@ file does not hold is the same error. With no `questions.json` there is no
 answer anywhere, so every DC is an error; a `questions.json` that failed to
 parse is skipped `input-failed`, its `format` error already failing the run.
 `dc-self-reported`: a DC with an answer that has no `comment_url` is an
-ackable warning about that DC.
+ackable warning about that DC. `dc-provisional` (gated): a DC whose
+question's current answer is provisional (`provisional: true` in
+`questions.json`, written by `answer --provisional`) is an ackable warning
+about that DC, one per DC. The message names the question and the answer's
+`until` (or says none was given). A warning does not fail `propose` or
+`approve-check`; `answer --confirm` or a final re-answer removes it, and an
+`acks.yaml` entry with the rule and the DC ID acknowledges it, as for
+`dc-self-reported`. See [questions.md](questions.md) for how an answer
+becomes provisional and final.
 
 IDs. `retired-id-live`: no ID of `retired_ids` is a TP ID of
 `testplan.yaml` or a QN ID of `questions.json`; a retired ID that is live

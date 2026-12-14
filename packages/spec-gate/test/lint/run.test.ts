@@ -157,6 +157,7 @@ const GATED_IN_BOTH_PROFILES = new Set(["bindings-log"]);
 const REGISTRY_SKIPS = new Set([
   "binding-status",
   "residual-open",
+  "dc-provisional",
   "coldread",
   "coldread-not-independent",
   "coldread-outcome",
@@ -409,6 +410,7 @@ describe("the skipped list", () => {
       { rule: "coldread-not-independent", reason: "gate" },
       { rule: "coldread-outcome", reason: "gate" },
       { rule: "commands-ref-not-ancestor", reason: "no-git" },
+      { rule: "dc-provisional", reason: "gate" },
       { rule: "residual-open", reason: "gate" },
       { rule: "selector-command-trap", reason: "no-git" },
       { rule: "spec-changes-config", reason: "no-git" },

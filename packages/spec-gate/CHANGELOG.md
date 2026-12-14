@@ -21,6 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `null` for a key the file leaves out, absent when there is no cold read.
   `parseColdRead` splits the required keys (`digest`, `independent`) from the
   optional ones; unknown keys are still refused.
+- `spec-gate answer` takes `--provisional [--until <text>]` to record a working
+  answer and `--confirm` to make a provisional answer final. A provisional
+  answer can be answered again; the replaced answer moves into an optional
+  `history` list on the new one (oldest first), and `--confirm` keeps the text,
+  records the confirming channel, author and time, and clears the flag. A final
+  answer is still refused with `already-answered`; `--confirm` on a final or
+  unanswered question is refused as `not-provisional`. `questions.json` gains
+  the optional answer keys `provisional` (only `true`), `until` (only with
+  `provisional`) and `history`; none reaches `spec.md`, so no digest changes.
+  The `counts` of `questions` and `status` gain `provisional`, and the new lint
+  rule `dc-provisional` (warning, gated, full profile, ackable) warns once per
+  DC that rests on a provisional answer.
 
 ## [0.5.0] - 2026-12-14
 

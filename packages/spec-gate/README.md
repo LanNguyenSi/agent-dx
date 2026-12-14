@@ -115,7 +115,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `bind` | changes one binding of a proposed spec, logged | [lint.md](docs/lint.md) |
 | `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |
 | `questions` | lists the unanswered questions (`--comment-draft`: the same list as a comment draft in a new file) | [questions.md](docs/questions.md) |
-| `answer` | records one answer with its channel and author | [questions.md](docs/questions.md) |
+| `answer` | records one answer with its channel and author (`--provisional` for a working answer, `--confirm` to make it final) | [questions.md](docs/questions.md) |
 | `status` | prints status, class, question counts, residuals, bindings and acks, offline | [questions.md](docs/questions.md) |
 | `approve-check` | says whether the proposed spec of a GitHub pull request is approved; `--merged` checks after the merge | [approve.md](docs/approve.md) |
 | `export` | prints the slicer briefing of a merged spec; `--check` verifies a slicer return | [export.md](docs/export.md) |

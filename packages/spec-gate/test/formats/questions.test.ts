@@ -189,6 +189,143 @@ describe("questions.json", () => {
     ).toEqual(["unknown-option @ answers.QN-1.option"]);
   });
 
+  it("accepts provisional only as true, until only with provisional, and keeps them on the answer", () => {
+    const ok = validateQuestions({
+      questions: [question()],
+      answers: [answer({ provisional: true, until: "legal confirms" })],
+    });
+    expect(ok.ok && ok.value.answers[0]).toMatchObject({
+      provisional: true,
+      until: "legal confirms",
+    });
+    const bare = validateQuestions({
+      questions: [question()],
+      answers: [answer({ provisional: true })],
+    });
+    expect(bare.ok && bare.value.answers[0]).not.toHaveProperty("until");
+    const table: [string, Record<string, unknown>, string[]][] = [
+      [
+        "false",
+        { provisional: false },
+        ["invalid-value @ answers.QN-1.provisional"],
+      ],
+      [
+        "string",
+        { provisional: "true" },
+        ["invalid-value @ answers.QN-1.provisional"],
+      ],
+      ["until alone", { until: "x" }, ["invalid-value @ answers.QN-1.until"]],
+      [
+        "until not a string",
+        { provisional: true, until: 3 },
+        ["wrong-type @ answers.QN-1.until"],
+      ],
+      [
+        "until empty",
+        { provisional: true, until: " " },
+        ["empty-value @ answers.QN-1.until"],
+      ],
+      [
+        "until on two lines",
+        { provisional: true, until: "a\nb" },
+        ["forbidden-character @ answers.QN-1.until"],
+      ],
+    ];
+    for (const [name, over, expected] of table) {
+      expect(
+        codes({ questions: [question()], answers: [answer(over)] }),
+        name,
+      ).toEqual(expected);
+    }
+  });
+
+  it("validates a history: a non-empty list of answers of the same question, none with a history of its own", () => {
+    const entry = (over: Record<string, unknown> = {}) =>
+      answer({ answer: "older", time: "1999-01-31T12:00:00Z", ...over });
+    const ok = validateQuestions({
+      questions: [question()],
+      answers: [
+        answer({
+          history: [entry({ provisional: true, until: "x" }), entry()],
+        }),
+      ],
+    });
+    expect(ok.ok && ok.value.answers[0]!.history).toHaveLength(2);
+    expect(ok.ok && ok.value.answers[0]!.history![0]).toMatchObject({
+      provisional: true,
+      until: "x",
+    });
+    const table: [string, Record<string, unknown>, string[]][] = [
+      ["not a list", { history: {} }, ["wrong-type @ answers.QN-1.history"]],
+      ["empty list", { history: [] }, ["invalid-value @ answers.QN-1.history"]],
+      [
+        "entry not an object",
+        { history: ["x"] },
+        ["wrong-type @ answers.QN-1.history[0]"],
+      ],
+      [
+        "entry with its own history",
+        { history: [entry({ history: [entry()] })] },
+        ["unknown-field @ answers.QN-1.history[0].history"],
+      ],
+      [
+        "entry of another question",
+        { history: [entry({ question: "QN-2" })] },
+        ["invalid-value @ answers.QN-1.history[0].question"],
+      ],
+      [
+        "entry missing a field",
+        {
+          history: [
+            Object.fromEntries(
+              Object.entries(entry()).filter(([k]) => k !== "author"),
+            ),
+          ],
+        },
+        ["missing-field @ answers.QN-1.history[0].author"],
+      ],
+      [
+        "entry with an unknown option",
+        { history: [entry({ option: "z" })] },
+        ["unknown-option @ answers.QN-1.history[0].option"],
+      ],
+      [
+        "entry with until and no provisional",
+        { history: [entry({ until: "x" })] },
+        ["invalid-value @ answers.QN-1.history[0].until"],
+      ],
+      [
+        "entry with an unknown key",
+        { history: [entry({ extra: 1 })] },
+        ["unknown-field @ answers.QN-1.history[0].extra"],
+      ],
+    ];
+    for (const [name, over, expected] of table) {
+      expect(
+        codes({
+          questions: [question(), question({ id: "QN-2" })],
+          answers: [answer(over)],
+        }),
+        name,
+      ).toEqual(expected);
+    }
+  });
+
+  it("still rejects an unknown key on an answer and a second answer of one question", () => {
+    expect(
+      codes({
+        questions: [question()],
+        answers: [answer({ confirmed: true })],
+      }),
+    ).toEqual(["unknown-field @ answers.QN-1.confirmed"]);
+    expect(
+      codes({
+        questions: [question()],
+        answers: [answer({ history: [answer()] }), answer()],
+      }),
+    ).toEqual(["duplicate-answer @ answers.QN-1.question"]);
+  });
+
   it("accepts the URL schemes http and https only", () => {
     for (const url of ["http://example.com/a", "https://example.com/a?b=1#c"]) {
       expect(

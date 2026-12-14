@@ -423,6 +423,74 @@ describe("spec-gate questions, answer and status", () => {
       expect(again.code).toBe(2);
     });
 
+    it("--provisional and --until record a working answer, a second answer replaces it, --confirm makes it final", async () => {
+      const dir = specHome([qn("QN-1")], []);
+      const who = ["--channel", "chat", "--author", "alice"];
+      const file = path.join(dir, "questions.json");
+      const answers = () =>
+        (
+          JSON.parse(fs.readFileSync(file, "utf8")) as {
+            answers: Record<string, unknown>[];
+          }
+        ).answers;
+      const first = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "yes",
+        "--provisional",
+        "--until",
+        "legal confirms",
+        ...who,
+      ]);
+      expect(first.code, first.stderr).toBe(0);
+      expect(answers()[0]).toMatchObject({
+        answer: "yes",
+        provisional: true,
+        until: "legal confirms",
+      });
+      const second = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "no",
+        "--provisional",
+        ...who,
+      ]);
+      expect(second.code, second.stderr).toBe(0);
+      expect(answers()).toHaveLength(1);
+      expect(answers()[0]).toMatchObject({ answer: "no", provisional: true });
+      expect(answers()[0]).not.toHaveProperty("until");
+      expect((answers()[0]!["history"] as unknown[]).length).toBe(1);
+      const confirmed = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--confirm",
+        ...who,
+      ]);
+      expect(confirmed.code, confirmed.stderr).toBe(0);
+      expect(answers()[0]).not.toHaveProperty("provisional");
+      expect((answers()[0]!["history"] as unknown[]).length).toBe(2);
+      const again = await runCli(["answer", dir, "QN-1", "--confirm", ...who]);
+      expect(again.code).toBe(2);
+      expect(again.stderr).toContain("already final");
+      const noProvisional = await runCli([
+        "answer",
+        dir,
+        "QN-1",
+        "--answer",
+        "x",
+        "--until",
+        "y",
+        ...who,
+      ]);
+      expect(noProvisional.code).toBe(2);
+      expect(noProvisional.stderr).toContain("--until needs --provisional");
+    });
+
     it("exits 2 when --channel is missing", async () => {
       const dir = specHome([qn("QN-1")], []);
       const run = await runCli([

@@ -33,6 +33,8 @@ export interface QuestionCounts {
   answered: number;
   unanswered: number;
   blocking_unanswered: number;
+  /** Answered questions whose current answer is still provisional. */
+  provisional: number;
 }
 
 export interface QuestionsReport {
@@ -53,7 +55,7 @@ function qnNumber(id: string): number {
 
 /**
  * The unanswered questions of a parsed document, in numeric ID order, and
- * the four counts. Shared by `questions` and `status`.
+ * the counts. Shared by `questions` and `status`.
  */
 export function unansweredQuestions(doc: Questions): {
   unanswered: Question[];
@@ -71,6 +73,7 @@ export function unansweredQuestions(doc: Questions): {
       answered: answeredCount,
       unanswered: unanswered.length,
       blocking_unanswered: unanswered.filter((q) => q.blocking).length,
+      provisional: doc.answers.filter((a) => a.provisional === true).length,
     },
   };
 }

@@ -362,10 +362,15 @@ exit 2 when it does. It never posts anything anywhere.
 
 `spec-gate answer <spec-dir> <question-id> (--answer <text> [--option
 <label>] | --accept-recommended) --channel <file|chat|comment> --author <login>
-[--comment-url <url>]` appends one answer to a draft spec's `questions.json`,
-with the time taken from the clock and the channel, author and optional
-comment URL recorded as provenance; it exits 0 when written and 2 on any
-refusal.
+[--comment-url <url>] [--provisional [--until <text>]]` appends one answer to a
+draft spec's `questions.json`, with the time taken from the clock and the
+channel, author and optional comment URL recorded as provenance; it exits 0
+when written and 2 on any refusal. `--provisional` records a working answer
+(`--until` says what it waits for and needs `--provisional`); a provisional
+answer can be answered again, which keeps the old one in `history`, and
+`spec-gate answer <spec-dir> <question-id> --confirm --channel <file|chat|comment>
+--author <login> [--comment-url <url>]` makes it final, keeping its text. A final
+answer is never replaced. Details in [questions.md](questions.md).
 
 `spec-gate status <spec-dir>` prints one offline JSON line
 (`spec-gate-status/1`) with the spec's status, triage class stored and derived,

@@ -225,7 +225,7 @@ spec-gate questions .
 ```
 
 It printed one JSON line with the question in it (the `questions` array above
-and `"counts":{"total":1,"answered":0,"unanswered":1,"blocking_unanswered":1}`)
+and `"counts":{"total":1,"answered":0,"unanswered":1,"blocking_unanswered":1,"provisional":0}`)
 and exited 1: a question is open. Exit 1 here means "not done yet", not an
 error.
 
@@ -577,7 +577,7 @@ spec-gate status specs/truncate-ellipsis
 ```
 
 ```
-{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"54d88d44264a58cee2e10f25428800f67458111f"},"acks":1,"coldread":{"round":1,"open":{"high":0,"medium":0}},"errors":[],"error_details":[],"gate_version":"<version>"}
+{"format":"spec-gate-status/1","spec":"truncate-ellipsis","status":"proposed","path":"specs/truncate-ellipsis","triage":{"stored":"actionable","derived":"actionable","profile":"full"},"questions":{"total":1,"answered":1,"unanswered":0,"blocking_unanswered":0,"provisional":0},"residuals":{"total":1,"open":0,"open_ids":[]},"bindings":{"by_status":{"new":1,"existing":1}},"rows_without_binding":[],"bindings_log":{"entries":1,"propose_commit":"54d88d44264a58cee2e10f25428800f67458111f"},"acks":1,"coldread":{"round":1,"open":{"high":0,"medium":0}},"errors":[],"error_details":[],"gate_version":"<version>"}
 ```
 
 ```sh

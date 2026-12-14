@@ -47,6 +47,30 @@ describe("questions verb", () => {
       answered: 1,
       unanswered: 3,
       blocking_unanswered: 1,
+      provisional: 0,
+    });
+  });
+
+  it("counts a provisional answer as answered and as provisional, not as unanswered", () => {
+    const dir = draftSpecDir({
+      "questions.json": questionsFile(
+        [question("QN-1"), question("QN-2"), question("QN-3")],
+        [
+          answerObj("QN-1", { provisional: true, until: "legal confirms" }),
+          answerObj("QN-2"),
+        ],
+      ),
+    });
+    const result = questionsSpecDir(dir);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.report.questions.map((q) => q.id)).toEqual(["QN-3"]);
+    expect(result.report.counts).toEqual({
+      total: 3,
+      answered: 2,
+      unanswered: 1,
+      blocking_unanswered: 0,
+      provisional: 1,
     });
   });
 
@@ -60,6 +84,7 @@ describe("questions verb", () => {
       answered: 0,
       unanswered: 0,
       blocking_unanswered: 0,
+      provisional: 0,
     });
   });
 
