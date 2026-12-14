@@ -504,6 +504,22 @@ test("runGitAsync starts every git process with the config pairs before the subc
   });
 });
 
+test("a relative repository path reaches git as an absolute -C (both runners)", async () => {
+  await withFakeGit(async (fake) => {
+    const cwd = tmp("git-batch-fakegit-cwd-");
+    // git starts in the node binary's directory, so a relative -C would resolve there
+    const relative = path.relative(process.cwd(), cwd);
+    assert.ok(!path.isAbsolute(relative));
+    runGit(relative, ["status", "--short"]);
+    await runGitAsync(relative, ["status", "--short"]);
+    const calls = fake.calls();
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.deepEqual(call.dashC, ["-C", path.resolve(cwd)]);
+    }
+  });
+});
+
 test("a caller's env additions pass through but cannot weaken the hardening (both runners)", async () => {
   await withFakeGit(async (fake) => {
     const cwd = tmp("git-batch-fakegit-cwd-");
