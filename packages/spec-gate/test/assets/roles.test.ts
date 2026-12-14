@@ -396,7 +396,7 @@ describe("the skill routes the pipeline", () => {
       "| `evidence/` | the host runner; never a model role or the main agent |",
     );
     expect(rows).toContain(
-      "| `review/coldread.md` | the main agent, from the cold-reader's return |",
+      "| `review/coldread.md` | the main agent, from the cold-reader's return or its own delta step |",
     );
   });
 

@@ -1056,9 +1056,9 @@ Findings, in the reader's own words.
   `coldread-outcome-cap`, see
   [lint.md](lint.md)).
 - The body is free text that no code reads, and it is not part of the digest.
-  The read line at its start (`Read: full`, or `Read: delta, round <n>,
-  previous digest sha256:<...>`) is a convention of the cold-reader role, not
-  part of the format.
+  The read line at its start (`Read: full, round <n>`) and, from round 2,
+  the section `Delta against round <p>, previous digest sha256:<...>` are a
+  convention of the cold-reader role, not part of the format.
   The frontmatter lines follow the character rule below.
 - Any other key, a missing required key, a frontmatter that is missing or
   not closed, a value of the wrong type and the YAML problems of "YAML and

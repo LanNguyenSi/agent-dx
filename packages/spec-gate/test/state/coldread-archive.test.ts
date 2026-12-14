@@ -57,6 +57,9 @@ interface Row {
   absent: string[];
   /** The file the archive is a copy of, and its archive name. */
   moved?: { from: string; to: string };
+  /** Runs after the verb, also on failure; undoes what `prepare` locked. */
+  // eslint-disable-next-line no-unused-vars
+  restore?: (spec: string) => void;
 }
 
 const ROWS: Row[] = [
@@ -204,44 +207,115 @@ const ROWS: Row[] = [
     present: [COLDREAD],
     absent: [],
   },
+  {
+    name: "a history that is a symlink to a directory elsewhere is refused and nothing is written through it",
+    prepare: (spec) => {
+      const outside = path.join(spec, "..", "outside-history");
+      fs.mkdirSync(outside);
+      fs.mkdirSync(abs(spec, "review"), { recursive: true });
+      fs.symlinkSync(outside, abs(spec, HISTORY));
+    },
+    code: 2,
+    refusal: "must be a real directory",
+    present: [COLDREAD],
+    absent: [
+      "../outside-history/coldread.r1.md",
+      "../outside-history/coldread.r2.md",
+    ],
+  },
+  {
+    name: "a source that cannot be removed leaves no archive and no new history directory",
+    prepare: (spec, cold) => {
+      write(spec, COLDREAD, withRound(cold, 2));
+      fs.mkdirSync(abs(spec, HISTORY));
+      fs.chmodSync(abs(spec, "review"), 0o555);
+    },
+    restore: (spec) => fs.chmodSync(abs(spec, "review"), 0o755),
+    code: 2,
+    refusal: "nothing was archived",
+    present: [COLDREAD, HISTORY],
+    absent: [`${HISTORY}/coldread.r2.md`],
+  },
+  {
+    name: "without a round key a probe archive of the other kind does not count toward the cold read number",
+    prepare: (spec, cold) => {
+      write(spec, COLDREAD, withRound(cold, null));
+      write(spec, `${HISTORY}/coldread.probe.r3.md`, "other kind\n");
+    },
+    code: 0,
+    present: [`${HISTORY}/coldread.r1.md`, `${HISTORY}/coldread.probe.r3.md`],
+    absent: [COLDREAD, `${HISTORY}/coldread.r4.md`],
+    moved: { from: COLDREAD, to: `${HISTORY}/coldread.r1.md` },
+  },
+  {
+    name: "a byte order mark at the start of the source is kept in the archive",
+    prepare: (spec, cold) =>
+      write(spec, COLDREAD, `\uFEFF${withRound(cold, 2)}`),
+    code: 0,
+    present: [`${HISTORY}/coldread.r2.md`],
+    absent: [COLDREAD],
+    moved: { from: COLDREAD, to: `${HISTORY}/coldread.r2.md` },
+  },
 ];
 
 describe("coldread archive", SUITE, () => {
   it.each(ROWS)(
     "$name",
-    async ({ prepare, args, at, code, refusal, present, absent, moved }) => {
+    async ({
+      prepare,
+      args,
+      at,
+      code,
+      refusal,
+      present,
+      absent,
+      moved,
+      restore,
+    }) => {
       const { repo } = await draftRepo();
       const cold = read(repo.spec, COLDREAD);
       prepare(repo.spec, cold);
-      const before =
-        moved === undefined ? undefined : read(repo.spec, moved.from);
-      const kept = present
-        .filter((rel) => rel.startsWith(HISTORY) && exists(repo.spec, rel))
-        .map((rel) => [rel, read(repo.spec, rel)] as const);
-
-      const run = await archive(
-        at === undefined ? repo.spec : abs(repo.spec, at),
-        ...(args ?? []),
-      );
-
-      expect(run.code, run.stderr).toBe(code);
-      if (refusal === undefined) {
-        expect(run.stderr).toBe("");
-        expect(run.stdout).toContain(`as ${moved!.to}`);
-      } else {
-        expect(run.stdout).toBe("");
-        expect(run.stderr.trim().split("\n")).toHaveLength(1);
-        expect(run.stderr).toContain(refusal);
+      try {
+        await check();
+      } finally {
+        restore?.(repo.spec);
       }
-      for (const rel of present) expect(exists(repo.spec, rel), rel).toBe(true);
-      for (const rel of absent) expect(exists(repo.spec, rel), rel).toBe(false);
-      if (moved !== undefined) {
-        expect(read(repo.spec, moved.to)).toBe(before);
-      }
-      // A refusal and a file that was already there are left as they were.
-      for (const [rel, text] of kept) {
-        if (moved === undefined || rel !== moved.to) {
-          expect(read(repo.spec, rel), rel).toBe(text);
+
+      async function check() {
+        const before =
+          moved === undefined ? undefined : read(repo.spec, moved.from);
+        const kept = present
+          .filter(
+            (rel) => rel.startsWith(`${HISTORY}/`) && exists(repo.spec, rel),
+          )
+          .map((rel) => [rel, read(repo.spec, rel)] as const);
+
+        const run = await archive(
+          at === undefined ? repo.spec : abs(repo.spec, at),
+          ...(args ?? []),
+        );
+
+        expect(run.code, run.stderr).toBe(code);
+        if (refusal === undefined) {
+          expect(run.stderr).toBe("");
+          expect(run.stdout).toContain(`as ${moved!.to}`);
+        } else {
+          expect(run.stdout).toBe("");
+          expect(run.stderr.trim().split("\n")).toHaveLength(1);
+          expect(run.stderr).toContain(refusal);
+        }
+        for (const rel of present)
+          expect(exists(repo.spec, rel), rel).toBe(true);
+        for (const rel of absent)
+          expect(exists(repo.spec, rel), rel).toBe(false);
+        if (moved !== undefined) {
+          expect(read(repo.spec, moved.to)).toBe(before);
+        }
+        // A refusal and a file that was already there are left as they were.
+        for (const [rel, text] of kept) {
+          if (moved === undefined || rel !== moved.to) {
+            expect(read(repo.spec, rel), rel).toBe(text);
+          }
         }
       }
     },

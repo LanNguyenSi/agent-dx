@@ -19,7 +19,8 @@
  *
  * The archive file is created through `createFile`, which never replaces a
  * name that exists; only then is the source removed. Every refusal is a
- * returned message, and a refusal leaves both files as they were.
+ * returned message, and a refusal leaves both files as they were; a
+ * `review/history` this run created is removed again when it refuses.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -83,6 +84,16 @@ function entryExists(file: string): boolean {
     return true;
   } catch (err) {
     return errnoOf(err) !== "ENOENT";
+  }
+}
+
+/** Removes `dir` when `created` (by this run) and still empty; else no-op. */
+function removeEmptyDir(dir: string, created: boolean): void {
+  if (!created) return;
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    // Not empty or already gone: leave it.
   }
 }
 
@@ -213,7 +224,10 @@ export function archiveColdRead(
     read.bytes[0] === 0xef && read.bytes[1] === 0xbb && read.bytes[2] === 0xbf;
   const wrote = createFile(historyDir, name, (bom ? "\uFEFF" : "") + read.text);
   if (!wrote.ok) {
-    return wrote.message.endsWith("already exists")
+    // This run created `review/history` and wrote nothing into it: take the
+    // empty directory away again.
+    removeEmptyDir(historyDir, !historyExists);
+    return wrote.code === "EEXIST"
       ? refuse(
           "archive-exists",
           `${target} already exists; an archived read is never replaced`,
@@ -225,6 +239,7 @@ export function archiveColdRead(
   } catch (err) {
     // Leave one copy only: the source stays, the archive goes.
     fs.rmSync(path.join(historyDir, name), { force: true });
+    removeEmptyDir(historyDir, !historyExists);
     return refuse(
       "write-failed",
       `cannot remove ${source}: ${errnoOf(err)}; nothing was archived`,

@@ -236,7 +236,7 @@ says per test-plan row whether the evidence proves it.
 | `drafts/commands.yaml` | translator (a proposal that never runs) |
 | `evidence/` | the host runner; never a model role or the main agent |
 | `acks.yaml` | `lint-ack` |
-| `review/coldread.md` | the main agent, from the cold-reader's return |
+| `review/coldread.md` | the main agent, from the cold-reader's return or its own delta step |
 | `review/history/` | `coldread archive` only |
 | `bindings.log` | `propose` and `bind` |
 | `.spec-gate/` | a person, in a pull request of its own |
