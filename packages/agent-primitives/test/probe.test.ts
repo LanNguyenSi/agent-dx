@@ -5451,9 +5451,14 @@ describe("probe(): the single-mutant result is what it was before the plan runne
       cwd: repo2,
       logDir: logDir2,
     });
-    expect(normalize(baselineFailed, repo2, logDir2)).toEqual(
-      RECORDED.inplaceBaselineFailed,
-    );
+    // `refusal` (the refusal's own text, a library-result field the
+    // `--summary` note reads) is the one addition to the recorded
+    // `baseline_failed` result: the baseline gate now names itself there
+    // instead of leaving the note to its first warning.
+    expect(normalize(baselineFailed, repo2, logDir2)).toEqual({
+      ...(RECORDED.inplaceBaselineFailed as Record<string, unknown>),
+      refusal: "the baseline run did not pass",
+    });
   }, 30000);
 });
 

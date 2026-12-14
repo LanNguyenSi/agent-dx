@@ -2702,7 +2702,8 @@ What a run that stops early prints, by case:
   carries a short description of the refusal as its text, without adding
   it to `warnings`: the note names the refusal (for a baseline gate, the
   gate, not whichever of its warnings came first) and the envelope's
-  warnings are unchanged. An unreadable plan file, a manifest-link refusal and a
+  warnings are unchanged. The text is the `refusal` field of the
+  `probe()` library result, which these five refusals now also set. An unreadable plan file, a manifest-link refusal and a
   single-probe `--file` outside the containment root each print their own
   refusal text as the note. A refused `--plan` whose never-run mutants
   are counted on the `totals:` line prints no `note:` line at all: the

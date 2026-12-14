@@ -187,7 +187,10 @@ export interface ProbeResult {
   status: ProbeStatus;
   reason?: string;
   /** The refusal's own message, set alongside the refusal sites that
-   * append a message to `warnings` so the caller can carry it to
+   * append a message to `warnings`, and for the refusals with no message
+   * of their own (`probe_in_progress`, a failed worktree sync, the
+   * baseline gate's refusals) as a short description that is not added
+   * to `warnings`, so the caller can carry it to
    * `--summary` explicitly: a warning pushed before the refusal (the
    * manifest-link warnings, a defaults-file message, the `-n/--line`
    * derivation notice) must not become the note of a refused run.
