@@ -307,6 +307,8 @@ function installFakeGit() {
   const script = [
     "#!/bin/sh",
     "{",
+    "echo CWD",
+    "pwd -P",
     "echo ARGV",
     'for a in "$@"; do printf "%s\\n" "$a"; done',
     "echo ENV",
@@ -348,14 +350,21 @@ function installFakeGit() {
       let current = null;
       let section = null;
       for (const line of fs.readFileSync(logFile, "utf8").split("\n")) {
-        if (line === "ARGV") {
+        if (line === "CWD") {
           current = { argv: [], env: {} };
+          section = "cwd";
+        } else if (line === "ARGV") {
           section = "argv";
         } else if (line === "ENV") {
           section = "env";
         } else if (line === "END") {
+          // -C <repo> leads every call; tests that pin the config pairs see
+          // the argument vector after it.
+          current.dashC = current.argv.splice(0, 2);
           calls.push(current);
           current = null;
+        } else if (current && section === "cwd") {
+          current.cwd = line;
         } else if (current && section === "argv") {
           current.argv.push(line);
         } else if (current && section === "env" && line) {
@@ -461,6 +470,11 @@ test("runGit starts every git process with the config pairs before the subcomman
     assert.equal(calls.length, SUBCOMMAND_CASES.length);
     SUBCOMMAND_CASES.forEach(([label, , started, env], index) => {
       assert.deepEqual(calls[index].argv, [...EXPECTED_CONFIG_ARGS, ...started], label);
+      // git starts in the node binary's directory and reaches the repository
+      // through -C: a git.exe planted in the scanned repository is never found.
+      assert.deepEqual(calls[index].dashC, ["-C", path.resolve(cwd)], `${label}: -C`);
+      assert.equal(calls[index].cwd, fs.realpathSync(path.dirname(process.execPath)), `${label}: cwd`);
+      assert.notEqual(calls[index].cwd, fs.realpathSync(cwd), `${label}: cwd is not the repository`);
       for (const [key, value] of Object.entries(env)) {
         assert.equal(calls[index].env[key], value, `${label}: ${key}`);
       }
@@ -478,6 +492,11 @@ test("runGitAsync starts every git process with the config pairs before the subc
     assert.equal(calls.length, SUBCOMMAND_CASES.length);
     SUBCOMMAND_CASES.forEach(([label, , started, env], index) => {
       assert.deepEqual(calls[index].argv, [...EXPECTED_CONFIG_ARGS, ...started], label);
+      // git starts in the node binary's directory and reaches the repository
+      // through -C: a git.exe planted in the scanned repository is never found.
+      assert.deepEqual(calls[index].dashC, ["-C", path.resolve(cwd)], `${label}: -C`);
+      assert.equal(calls[index].cwd, fs.realpathSync(path.dirname(process.execPath)), `${label}: cwd`);
+      assert.notEqual(calls[index].cwd, fs.realpathSync(cwd), `${label}: cwd is not the repository`);
       for (const [key, value] of Object.entries(env)) {
         assert.equal(calls[index].env[key], value, `${label}: ${key}`);
       }

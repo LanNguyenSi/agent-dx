@@ -1636,7 +1636,14 @@ function hardenedGit(repoPath, args, extraOptions) {
   }
   const rewrite = GIT_HARDENING_REWRITES.get(subcommand);
   return {
+    // Windows looks up git.exe in the child's cwd first: a git.exe planted in
+    // the scanned repository would run instead of git. The child starts in
+    // the node binary's directory and reaches the repository through -C,
+    // which comes before the -c pairs and the subcommand.
+    cwd: path.dirname(process.execPath),
     args: [
+      "-C",
+      path.resolve(repoPath),
       ...configArgs,
       subcommand,
       ...(GIT_HARDENING_OPTIONS.get(subcommand) || []),
@@ -1651,7 +1658,7 @@ function runGit(repoPath, args, extraOptions = {}) {
   const hardened = hardenedGit(repoPath, args, extraOptions);
   try {
     const stdout = execFileSync("git", hardened.args, {
-      cwd: repoPath,
+      cwd: hardened.cwd,
       env: hardened.env,
       // the hook listing is parsed as bytes
       encoding: extraOptions.hookListing ? "buffer" : "utf8",
@@ -1788,7 +1795,7 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     }
     const timeoutMs = extraOptions.timeoutMs > 0 ? extraOptions.timeoutMs : 0;
     const child = spawn("git", hardened.args, {
-      cwd: repoPath,
+      cwd: hardened.cwd,
       env: hardened.env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: timeoutMs > 0 && CAN_KILL_GROUP
