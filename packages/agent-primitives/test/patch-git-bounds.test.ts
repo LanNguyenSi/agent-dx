@@ -152,7 +152,11 @@ function startPatchChild(
 }
 
 /** A directory with a `git` that records its own pid and a background
- * `sleep`'s pid and then runs `body`. */
+ * `sleep`'s pid and then runs `body`. The package starts git as
+ * `git -C <repo> <subcommand> ...` from outside the repository, so the
+ * stand-in enters `<repo>` and drops the `-C` pair first: `body` sees the
+ * subcommand as `$1`, in the repository, as it did when the child itself
+ * started there. */
 function fakeGit(body: string): {
   env: NodeJS.ProcessEnv;
   pids: () => number[];
@@ -162,7 +166,7 @@ function fakeGit(body: string): {
   const pidFile = path.join(bin, "pids");
   fs.writeFileSync(
     path.join(bin, "git"),
-    `#!/bin/sh\nPIDS='${pidFile}'\n${body}\n`,
+    `#!/bin/sh\nPIDS='${pidFile}'\nif [ "$1" = -C ]; then cd "$2"; shift 2; fi\n${body}\n`,
     { mode: 0o755 },
   );
   return {

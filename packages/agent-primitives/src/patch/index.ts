@@ -13,6 +13,7 @@ import {
   isTimeoutError,
 } from "../bounded-spawn.js";
 import { UsageError } from "../envelope.js";
+import { gitChildCwd, gitDirArgs } from "../git-env.js";
 import { findGitRoot, isPathContained } from "../probe/containment.js";
 import {
   applyRegionsToRaw,
@@ -570,17 +571,16 @@ function gitDirIdentities(
   // the output limit `endGroupIfAbnormal` ends the group here. The
   // process-group test pins it.
   const spawnOptions: SpawnSyncOptionsWithStringEncoding = {
-    cwd: root,
+    cwd: gitChildCwd(),
     env,
     encoding: "utf8",
     maxBuffer: GIT_LOOKUP_MAX_OUTPUT,
     ...boundedSpawnOptions(timeoutMs),
   };
-  const run = boundedCommand("git", [
-    "rev-parse",
-    "--absolute-git-dir",
-    "--git-common-dir",
-  ]);
+  const run = boundedCommand(
+    "git",
+    gitDirArgs(root, ["rev-parse", "--absolute-git-dir", "--git-common-dir"]),
+  );
   const res = spawnSync(run.command, run.args, spawnOptions);
   // A run that did not end by itself (the bound, the output limit, a
   // signal, and through the trampoline a status above 128) leaves no

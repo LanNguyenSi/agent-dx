@@ -105,3 +105,25 @@ export function scratchGitEnv(scratchDir: string): NodeJS.ProcessEnv {
       : parent;
   return env;
 }
+
+/**
+ * The directory a git child is started in. On Windows, Node (libuv) looks
+ * for `git.com` and `git.exe` in the child's current directory before PATH,
+ * so a child started inside a target repository would run a `git.exe` the
+ * repository ships. The child starts in the directory of the running node
+ * binary instead, where only someone who can replace node itself can write;
+ * `gitDirArgs` points git at the repository.
+ */
+export function gitChildCwd(): string {
+  return path.dirname(process.execPath);
+}
+
+/**
+ * `args` with `-C <repo>` in front of everything else (also in front of any
+ * `-c`), `repo` resolved against this process's directory here because the
+ * child no longer shares it. A relative pathspec in `args` stays relative to
+ * `repo`, as it was when the child started there.
+ */
+export function gitDirArgs(repo: string, args: readonly string[]): string[] {
+  return ["-C", path.resolve(repo), ...args];
+}

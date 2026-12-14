@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { UsageError } from "../envelope.js";
+import { gitChildCwd, gitDirArgs } from "../git-env.js";
 import type { CheckoutIdentity } from "./schema.js";
 
 export function decode(bytes: Buffer): string {
@@ -23,9 +24,14 @@ export function git(cwd: string, args: string[], allowed = [0]): Buffer {
       throw new UsageError(`snapshot refuses Git environment override: ${key}`);
   const r = spawnSync(
     "git",
-    ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
+    gitDirArgs(cwd, [
+      "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      ...args,
+    ]),
     {
-      cwd,
+      cwd: gitChildCwd(),
       env: {
         ...Object.fromEntries(
           Object.entries(process.env).filter(
