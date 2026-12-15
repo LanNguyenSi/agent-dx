@@ -278,3 +278,7 @@ its fields hold.
 - `runbook_notes`: Report each data-runbook deviation, and each diff to or
   addition of a data runbook, here; emit `runbook_notes: []` when there is
   none.
+
+Shape changes: when the delta changes the shape of an exported type,
+interface or return value, check that the callers' tests ran, or the full
+suite; an uncovered shape change is an entry in `missing_tests`.

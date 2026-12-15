@@ -542,13 +542,13 @@ records the artifact naming them as the probe's result reference in the
 Optional Probe Plan and Result Index of `04-implementation-summary.md` (the
 Mutation Probes table has no cell for it and gains none), and the narrow
 briefing names them beside each earlier probe's definition
-(`review-and-recovery.md:162#"The killing test file of a probe is the file or files of the failing tests the"`).
+(`review-and-recovery.md:173#"The killing test file of a probe is the file or files of the failing tests the"`).
 A probe left out this way is reported as `not_applicable` with `replayed:
 true` and the reason `outside the round's delta`, which is a skipped replay
 and not a regression; the orchestrator compares the skipped probes with the
 returned diff, records them in `03-decisions.md`, and names them as skipped
 in the reviewer briefing
-(`review-and-recovery.md:173#"that is a skipped replay, not a regression."`).
+(`review-and-recovery.md:184#"that is a skipped replay, not a regression."`).
 The output contract gained no field for this: a skipped replay reuses
 `result: not_applicable`, `reason`, and `replayed`. Step 6 and step 7 point
 to that section instead of restating it

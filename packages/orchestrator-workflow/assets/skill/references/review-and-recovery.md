@@ -158,6 +158,17 @@ field; the input contract gains no field for them:
   acceptance: the full test suite where targeted tests cover the delta, and
   checks that need a real environment. No other non-replay check may be left
   out; replays follow the replay scope.
+- `shape change:` The exported types, interfaces and return shapes the round changes, one
+  entry for each. A narrow briefing without this line announces no shape
+  change.
+- `still run:` The test files of every caller of those symbols, found with a search for each
+  symbol, or the full test suite.
+
+With a `shape change:` line, the full test suite may be left out under
+`may leave out:` only when `still run:` names the callers' tests. An implementer
+whose delta turns out to change a shared shape the briefing did not announce
+searches for the symbol's callers, runs their tests anyway, and says so in its
+return.
 
 The killing test file of a probe is the file or files of the failing tests the
 runner's verdict, the return's `tests.executed` entry, or the probe's plan or
