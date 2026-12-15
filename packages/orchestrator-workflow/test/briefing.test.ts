@@ -52,6 +52,8 @@ const NARROW_CONSTRAINTS = [
   "mandatory probes: one per fixed finding",
   "replay scope: replay a probe only when the delta touches its files",
   "may leave out: full test suite (run by: CI)",
+  "shape change: the Diagnostic type in src/briefing.ts",
+  "still run: test/briefing.test.ts, test/cli.test.ts",
 ];
 
 /** A briefing that passes every check for the given role. */
@@ -344,13 +346,15 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("derives its five lines from the exported forms, in the section's order", () => {
+  it("derives its seven lines from the exported forms, in the section's order", () => {
     expect(NARROW_LINE_FORMS.map((form) => form.prefix)).toEqual([
       "round: narrow",
       "time budget:",
       "mandatory probes:",
       "replay scope:",
       "may leave out:",
+      "shape change:",
+      "still run:",
     ]);
   });
 
@@ -369,6 +373,166 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
       },
     ]);
     expect(result.warnings).toEqual([]);
+  });
+
+  const STILL_RUN_FINDING = (path: string, got: string) => ({
+    path,
+    expected:
+      'a line starting with "still run:" that names the test files of every caller of the changed shape, or the full suite, because "shape change:" is present and "may leave out:" names the full suite',
+    got,
+  });
+  const CORE = NARROW_CONSTRAINTS.slice(0, 4);
+  const SHAPE = "shape change: the Diagnostic type in src/briefing.ts";
+  const STILL = "still run: test/briefing.test.ts";
+
+  it.each([
+    [
+      "shape change and a full-suite leave-out, no still run line",
+      [...CORE, "may leave out: the full test suite (run by: CI)", SHAPE],
+      [STILL_RUN_FINDING("constraints", "missing")],
+    ],
+    [
+      "shape change and a full-suite leave-out, an empty still run line",
+      [...CORE, "may leave out: the full test suite", SHAPE, "still run:"],
+      [STILL_RUN_FINDING("constraints[6]", "empty")],
+    ],
+    [
+      "the suite named on a continuation line of the leave-out entry",
+      [...CORE, "may leave out:\n  - the full suite (run by: CI)", SHAPE],
+      [STILL_RUN_FINDING("constraints", "missing")],
+    ],
+    [
+      "shape change and a leave-out that says only suite",
+      [...CORE, "may leave out: the slow suite", SHAPE],
+      [STILL_RUN_FINDING("constraints", "missing")],
+    ],
+    [
+      "shape change, a full-suite leave-out and a still run line",
+      [...CORE, "may leave out: the full test suite", SHAPE, STILL],
+      [],
+    ],
+    [
+      "shape change and a leave-out that names a real-environment check only",
+      [
+        ...CORE,
+        "may leave out: the staging database check (run by: CI)",
+        SHAPE,
+      ],
+      [],
+    ],
+    [
+      "a full-suite leave-out and no shape change line",
+      [...CORE, "may leave out: the full test suite (run by: CI)"],
+      [],
+    ],
+    [
+      "a still run line and no shape change line",
+      [...CORE, "may leave out: the full test suite (run by: CI)", STILL],
+      [],
+    ],
+    [
+      "an empty shape change line is its own finding, not the shape rule",
+      [...CORE, "may leave out: the full test suite", "shape change:"],
+      [
+        {
+          path: "constraints[5]",
+          expected:
+            'a line starting with "shape change:" that states its content',
+          got: "empty",
+        },
+      ],
+    ],
+    [
+      "an empty still run line without a shape change is its own finding",
+      [...CORE, "may leave out: the full test suite", "still run:"],
+      [
+        {
+          path: "constraints[5]",
+          expected: 'a line starting with "still run:" that states its content',
+          got: "empty",
+        },
+      ],
+    ],
+  ])("shape change rule: %s", (_name, lines, diagnostics) => {
+    const result = check(narrowBriefing(lines));
+    expect(result.diagnostics).toEqual(diagnostics);
+    expect(result.valid).toBe(diagnostics.length === 0);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it.each([
+    "Still run the linter before you commit",
+    "Shape change of the API is out of scope",
+    "still run tests locally",
+    "shape changes are announced elsewhere",
+  ])(
+    "reads the sentence %j as a plain constraint, in a narrow and in any other briefing",
+    (sentence) => {
+      const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, sentence]));
+      expect(narrow.diagnostics).toEqual([]);
+      expect(narrow.warnings).toEqual([]);
+      const plain = check(briefing("implementer", { constraints: [sentence] }));
+      expect(plain.diagnostics).toEqual([]);
+      expect(plain.warnings).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["still run\uff1a test/a.test.ts", "still run"],
+    ["shape change = the Diagnostic type", "shape change"],
+  ])("still reports the look-alike %j that has a separator", (entry, label) => {
+    const plain = check(briefing("implementer", { constraints: [entry] }));
+    expect(plain.valid).toBe(false);
+    expect(plain.diagnostics).toMatchObject([
+      {
+        path: "constraints[0]",
+        expected: expect.stringContaining(`"${label}:"`),
+      },
+    ]);
+  });
+
+  it.each([
+    ["the plural test suites", "the package test suites (run by: CI)"],
+    ["npm test", "npm test (run by: CI)"],
+    ["npm run test", "npm run test"],
+  ])("recognises %s as the full suite in a leave-out", (_name, leaveOut) => {
+    const result = check(
+      narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
+    );
+    expect(result.diagnostics).toEqual([
+      STILL_RUN_FINDING("constraints", "missing"),
+    ]);
+  });
+
+  it.each([
+    "unit tests of the parser (run by: CI)",
+    "npm run test:unit (run by: CI)",
+  ])("does not read %j as the full suite", (leaveOut) => {
+    const result = check(
+      narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
+    );
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("does not apply the shape change rule to a briefing that is not a narrow round", () => {
+    const result = check(
+      briefing("implementer", {
+        constraints: [
+          "stay in scope",
+          "may leave out: the full test suite",
+          SHAPE,
+        ],
+      }),
+    );
+    expect(result.narrow).toBe(false);
+    expect(result.diagnostics).toEqual([
+      {
+        path: "constraints[1]",
+        expected:
+          'no "may leave out:" line unless a "round: narrow" line is present',
+        got: "present on a briefing that is not a narrow round",
+      },
+    ]);
   });
 
   it("reports a missing replay scope line as a warning that names its consequence, not as a finding", () => {
@@ -507,7 +671,7 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
       expect(result.valid).toBe(false);
       expect(result.diagnostics).toEqual([
         {
-          path: `constraints[${lines.length - 1}]`,
+          path: `constraints[${lines.findIndex((l) => l.startsWith("may leave out:"))}]`,
           expected: `a leave-out list that does not name ${duty}, which is never droppable`,
           got: "names it",
         },
@@ -1499,6 +1663,11 @@ interface FormSample {
   bare: string;
   /** A near miss of the label: a plural, a singular, or `may skip`. */
   near: string;
+  /**
+   * True when the label is also a plain phrase: only a spelling with a colon
+   * or an equals sign after the label reads as a look-alike.
+   */
+  prose?: boolean;
 }
 
 const FORM_SAMPLES: FormSample[] = [
@@ -1536,6 +1705,22 @@ const FORM_SAMPLES: FormSample[] = [
     body: "full test suite (run by: CI)",
     bare: "",
     near: "may skip",
+  },
+  {
+    id: "shape-change",
+    label: "shape change",
+    body: "the Diagnostic type in src/briefing.ts",
+    bare: "",
+    near: "shape changes",
+    prose: true,
+  },
+  {
+    id: "still-run",
+    label: "still run",
+    body: "test/briefing.test.ts, test/cli.test.ts",
+    bare: "",
+    near: "still runs",
+    prose: true,
   },
 ];
 
@@ -1788,14 +1973,21 @@ const SPELLINGS: Spelling[] = [
   lookalike("a Cyrillic letter in the label", (f) =>
     line(
       f,
-      swapFirst(f.label, (c) => HOMOGLYPH_OF[c]),
+      swapFirst(
+        f.label,
+        (c) =>
+          HOMOGLYPH_OF[c] ??
+          (c === "i" && !/[aeo]/.test(f.label) ? "\u0456" : undefined),
+      ),
     ),
   ),
   lookalike("a label of homoglyphs only where it has them", (f) =>
-    line(
-      f,
-      f.label.replace(/[aeo]/g, (c) => HOMOGLYPH_OF[c]),
-    ),
+    /[aeo]/.test(f.label)
+      ? line(
+          f,
+          f.label.replace(/[aeo]/g, (c) => HOMOGLYPH_OF[c]),
+        )
+      : undefined,
   ),
   lookalike("an accented letter in the label", (f) =>
     line(
@@ -1909,8 +2101,23 @@ interface Row {
   text: string;
 }
 
+/** Look-alike spellings with no colon or equals sign right after the label. */
+const NO_SEPARATOR_SPELLINGS = new Set([
+  "no colon",
+  "a dash for the colon",
+  "a word before the colon",
+  "a parenthesis before the colon",
+  "a letter of another script after the label",
+  "a digit after the label",
+  "a letter enumerator without a space and no colon",
+  "a letter enumerator and no colon",
+  "a roman enumerator and no colon",
+  "a number without a space and no colon",
+]);
+
 const ROWS: Row[] = FORM_SAMPLES.flatMap((form) =>
   SPELLINGS.flatMap((spelling) => {
+    if (form.prose && NO_SEPARATOR_SPELLINGS.has(spelling.name)) return [];
     const text = spelling.write(form);
     return text === undefined ? [] : [{ form, spelling, text }];
   }),
@@ -1992,18 +2199,24 @@ describe("validateBriefing: the table of line-form spellings", () => {
       expect(result.narrow).toBe(true);
       expect(result.warnings).toEqual([]);
       expect(result.diagnostics, row.text).toEqual([
-        row.form.id === "round"
+        row.form.id === "still-run"
           ? {
               path: `constraints[${index}]`,
-              expected:
-                'a line starting with "round: narrow" that names the findings the round is limited to',
-              got: "no findings named",
-            }
-          : {
-              path: `constraints[${index}]`,
-              expected: `a line starting with "${prefixOf(row.form)}" that states its content`,
+              expected: `a line starting with "still run:" that names the test files of every caller of the changed shape, or the full suite, because "shape change:" is present and "may leave out:" names the full suite`,
               got: "empty",
-            },
+            }
+          : row.form.id === "round"
+            ? {
+                path: `constraints[${index}]`,
+                expected:
+                  'a line starting with "round: narrow" that names the findings the round is limited to',
+                got: "no findings named",
+              }
+            : {
+                path: `constraints[${index}]`,
+                expected: `a line starting with "${prefixOf(row.form)}" that states its content`,
+                got: "empty",
+              },
       ]);
     },
   );
@@ -2282,7 +2495,7 @@ describe("validateBriefing: one line form per line", () => {
 
   it("pairs every line form with every label but the round line with itself", () => {
     expect(leaveOut.id).toBe("leave-out");
-    expect(PAIRS).toHaveLength(49);
+    expect(PAIRS).toHaveLength(83);
   });
 
   it.each(PAIRS)(
@@ -2615,7 +2828,11 @@ describe("validateBriefing: a written-out escape before a label", () => {
     const result = check(narrowBriefing([...NARROW_CONSTRAINTS, hidden]));
     expect(result.narrow).toBe(true);
     expect(result.diagnostics).toEqual([
-      hiddenLabelFinding("time budget", "may leave out", 5),
+      hiddenLabelFinding(
+        "time budget",
+        "may leave out",
+        NARROW_CONSTRAINTS.length,
+      ),
     ]);
     expect(result.valid).toBe(false);
 
@@ -2662,7 +2879,9 @@ describe("validateBriefing: a word inside the leave-out label", () => {
     "%s: a look-alike finding in a narrow briefing and in any other",
     (_name, entry) => {
       const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, entry]));
-      expect(narrow.diagnostics).toEqual([lookalikeFinding(leaveOut, 5)]);
+      expect(narrow.diagnostics).toEqual([
+        lookalikeFinding(leaveOut, NARROW_CONSTRAINTS.length),
+      ]);
       expect(narrow.narrow).toBe(true);
       const plain = check(briefing("implementer", { constraints: [entry] }));
       expect(plain.diagnostics).toEqual([lookalikeFinding(leaveOut, 0)]);
@@ -2941,7 +3160,7 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
       ]),
     );
     expect(result.diagnostics).toMatchObject([
-      { path: "constraints[4]", got: "empty" },
+      { path: `constraints[${NARROW_CONSTRAINTS.length - 1}]`, got: "empty" },
     ]);
   });
 
@@ -3079,10 +3298,10 @@ describe("normaliseConstraints: one reading of every constraint entry", () => {
 });
 
 describe("validateBriefing: every leave-out line is scanned", () => {
-  const withLeaveOut = (...lines: string[]) => [
-    ...NARROW_CONSTRAINTS.filter((line) => !line.startsWith("may leave out:")),
-    ...lines,
-  ];
+  const withLeaveOut = (...lines: string[]) =>
+    NARROW_CONSTRAINTS.flatMap((line) =>
+      line.startsWith("may leave out:") ? lines : [line],
+    );
 
   it("reports a duty named in a second leave-out entry", () => {
     const lines = withLeaveOut(

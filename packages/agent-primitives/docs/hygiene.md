@@ -309,7 +309,7 @@ and a final totals line:
 
 ```text
 <kind> | <path> | <detail>
-totals: status=<ok|fail> files=N findings=N backup_files=N extend_only_rewrites=N test_case_drops=N warnings=N intended_deletions=N [fullResult=<path>]
+totals: status=<ok|fail> files=N findings=N backup_files=N extend_only_rewrites=N test_case_drops=N warnings=N uncommitted=N intended_deletions=N [fullResult=<path>]
 ```
 
 `fullResult=` appears when the envelope was reduced to fit `-m` and the

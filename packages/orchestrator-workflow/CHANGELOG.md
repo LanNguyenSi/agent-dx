@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A narrow round announces a changed shared shape with two optional
+  constraint lines: `shape change:` names each exported type, interface or
+  return shape the round changes, and `still run:` names the test files of
+  every caller found with a search for the symbol, or the full suite. With a
+  `shape change:` line, the full suite may be left out under `may leave out:`
+  only when `still run:` names the callers' tests. `validate-briefing` reports
+  a narrow briefing that has a `shape change:` line and a leave-out that names
+  the full suite but no non-empty `still run:` line, and says what to add;
+  both lines are read like the other line forms. The implementer prompt
+  carries the duty to search the callers and run their tests (also for a shape
+  change the briefing did not announce), and the reviewer prompt the check
+  that the delta's shape change was covered.
+
 ## [0.62.0] - 2026-12-15
 
 ### Added
