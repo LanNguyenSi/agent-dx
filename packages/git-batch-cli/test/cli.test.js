@@ -2423,3 +2423,233 @@ test("sync of a failed merge reports the actions that ran and the branch it is o
   assert.ok(lines[0].startsWith("stale-main: outcome=error message="), JSON.stringify(lines));
   assert.equal(lines[1], "  git fetch --all --prune -> git checkout --end-of-options main");
 });
+
+// A symbolic link below the root that names a repository is input git-batch
+// does not act on. Every case below runs the bin, so a row that appears, a git
+// process that starts and an exit code that moves are seen the way an
+// automation caller sees them.
+
+// One scanned folder with every kind of child the discovery has to tell apart.
+// The link targets live outside it, so the links are the only children that
+// point anywhere.
+function linkFixture(prefix) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const root = path.join(base, "ws");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+
+  const realRepo = path.join(root, "zz-repo");
+  fs.mkdirSync(realRepo, { recursive: true });
+  git(base, ["init", realRepo]);
+
+  const targetRepo = path.join(outside, "target-repo");
+  fs.mkdirSync(targetRepo, { recursive: true });
+  git(base, ["init", targetRepo]);
+  fs.mkdirSync(path.join(outside, "plain-dir"), { recursive: true });
+  fs.writeFileSync(path.join(outside, "plain-file"), "plain\n", "utf8");
+
+  fs.symlinkSync(path.join("..", "outside", "target-repo"), path.join(root, "aa-link-repo"), "dir");
+  fs.symlinkSync(path.join("..", "outside", "target-repo"), path.join(root, ".hidden-link-repo"), "dir");
+  fs.symlinkSync(path.join("..", "outside", "plain-dir"), path.join(root, "link-dir"), "dir");
+  fs.symlinkSync(path.join("..", "outside", "plain-file"), path.join(root, "link-file"), "file");
+  fs.symlinkSync(path.join("..", "outside", "nothing-here"), path.join(root, "link-dangling"), "dir");
+
+  return { base, root };
+}
+
+function rowNames(stdout) {
+  return stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split(":")[0]);
+}
+
+test("a symlinked repository gets one skipped row and no git command, links to anything else get nothing", () => {
+  const ws = linkFixture("git-batch-link-");
+  const linkPath = path.join(ws.root, "aa-link-repo");
+
+  // the whole run over all of them: the link that names a repository is one
+  // row, the real child keeps its own, and a link to a plain directory, to a
+  // file or to nothing adds neither a row nor an error
+  const run = runBin(["list", ws.root]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, "");
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), [
+    `aa-link-repo: outcome=skipped_symlink path=${linkPath}`,
+    `zz-repo: ${path.join(ws.root, "zz-repo")}`
+  ]);
+
+  // the filters and --include-hidden apply to it as to a real child
+  for (const [argv, expected] of [
+    [["--only", "aa-link"], ["aa-link-repo"]],
+    [["--exclude", "aa-link"], ["zz-repo"]],
+    [["--include-hidden", "--only", "hidden"], [".hidden-link-repo"]]
+  ]) {
+    const filtered = runBin(["list", ws.root, ...argv]);
+    assert.equal(filtered.status, 0, filtered.stderr);
+    assert.deepEqual(rowNames(filtered.stdout), expected, argv.join(" "));
+  }
+
+  // without --include-hidden the hidden link is not even a candidate
+  const notHidden = runBin(["list", ws.root, "--only", "hidden"]);
+  assert.equal(notHidden.status, 0, notHidden.stderr);
+  assert.equal(notHidden.stdout, "No git repositories found on this level.\n");
+
+  // the JSON row: name, the path of the link itself, and no other field
+  const json = runBin(["list", ws.root, "--json", "--only", "aa-link"]);
+  assert.equal(json.status, 0, json.stderr);
+  const payload = JSON.parse(json.stdout);
+  assert.equal(payload.repoCount, 1);
+  assert.deepEqual(payload.results, [
+    { repo: "aa-link-repo", path: linkPath, outcome: "skipped_symlink" }
+  ]);
+});
+
+test("a skipped symbolic link is listed by every command and never changes the exit code (table)", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-link-silent-")));
+  const root = path.join(base, "ws");
+  const linkPath = path.join(root, "only-link");
+  fs.mkdirSync(root, { recursive: true });
+  // The target carries a `.git` entry that is an empty folder, so discovery
+  // sees a repository there and git does not: any git process started in it
+  // would fail, and that row would end with an error outcome and exit code 1.
+  // An exit code of 0 below is therefore the proof that no git command ran
+  // through the link.
+  fs.mkdirSync(path.join(base, "target", ".git"), { recursive: true });
+  fs.symlinkSync(path.join("..", "target"), linkPath, "dir");
+
+  for (const command of ["list", "status", "branches", "dirty", "fetch", "sync"]) {
+    for (const strict of [[], ["--strict"]]) {
+      const label = `${command} ${strict.join(" ")}`.trim();
+      const json = runBin([command, root, "--json", ...strict]);
+      const payload = JSON.parse(json.stdout);
+      assert.equal(json.status, 0, `${label}: ${json.stdout}${json.stderr}`);
+      assert.equal(payload.exitCode, json.status, label);
+      assert.equal(payload.repoCount, 1, label);
+      assert.deepEqual(
+        payload.results,
+        [{ repo: "only-link", path: linkPath, outcome: "skipped_symlink" }],
+        label
+      );
+
+      const text = runBin([command, root, ...strict]);
+      assert.equal(text.status, 0, `${label}: ${text.stdout}${text.stderr}`);
+      // the skipped row is the whole output: the sentence for a level with
+      // nothing on it is not printed when a repository was skipped
+      assert.deepEqual(
+        text.stdout.split("\n").filter(Boolean),
+        [`only-link: outcome=skipped_symlink path=${linkPath}`],
+        label
+      );
+    }
+  }
+});
+
+test("a skipped symbolic link is never the owner of a shared fetch", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-link-shared-")));
+  const root = path.join(base, "ws");
+  fs.mkdirSync(root, { recursive: true });
+  // The link sorts before the repository it points at, so a followed link
+  // would be the one to run the shared fetch and the repository would report
+  // waiting for it.
+  setupClonedRepo(root, "repo");
+  fs.symlinkSync("repo", path.join(root, "alink"), "dir");
+
+  const run = runBin([
+    "fetch",
+    root,
+    "--json",
+    "--concurrency",
+    "1",
+    "--only",
+    "/^(alink|repo)$/"
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  const payload = JSON.parse(run.stdout);
+  assert.equal(payload.repoCount, 2);
+  assert.deepEqual(
+    payload.results.map((entry) => [entry.repo, entry.outcome]),
+    [
+      ["alink", "skipped_symlink"],
+      ["repo", "ok"]
+    ]
+  );
+  // the link ran nothing, and the repository fetched for itself: no row waits
+  // on a fetch the link supposedly started
+  assert.equal("actions" in payload.results[0], false);
+  assert.deepEqual(payload.results[1].actions, [
+    { command: "git fetch --all --prune", dryRun: false }
+  ]);
+});
+
+// `status --fetch` keeps a failed fetch off the exit code, so the rows above
+// cannot show a fetch that ran through a link. The target here is a clone that
+// was never fetched: git leaves a FETCH_HEAD in the repository it fetches.
+test("no command that fetches runs a fetch through a symbolic link (table)", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-link-fetch-")));
+  const root = path.join(base, "ws");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const target = setupClonedRepo(outside, "target");
+  const real = setupClonedRepo(root, "real");
+  fs.symlinkSync(target.repoPath, path.join(root, "alink"), "dir");
+  const fetchHead = (repoPath) => path.join(repoPath, ".git", "FETCH_HEAD");
+
+  for (const argv of [["status", "--fetch"], ["status", "--fetch", "--strict"], ["fetch"], ["sync"]]) {
+    const label = argv.join(" ");
+    fs.rmSync(fetchHead(real.repoPath), { force: true });
+    const run = runBin([argv[0], root, ...argv.slice(1), "--json"]);
+    assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+    assert.equal(fs.existsSync(fetchHead(real.repoPath)), true, `${label}: the real child is fetched`);
+    assert.equal(fs.existsSync(fetchHead(target.repoPath)), false, `${label}: the link target is not`);
+  }
+});
+
+test("--root and a positional root may only disagree when they name the same folder (table)", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-two-roots-")));
+  const a = path.join(base, "a");
+  const b = path.join(base, "b");
+  for (const dir of [a, b]) {
+    fs.mkdirSync(path.join(dir, "probe-repo"), { recursive: true });
+    git(base, ["init", path.join(dir, "probe-repo")]);
+  }
+
+  // the exit code a usage error has always had
+  assert.equal(runBin(["list", "--no-such-flag"]).status, 1);
+
+  for (const [argv, expect, named] of [
+    [["list", a, "--root", b], "conflict", [a, b]],
+    [["list", "--root", a, b], "conflict", [a, b]],
+    [["list", "--root=" + a, b], "conflict", [a, b]],
+    [["list", `${a}/.`, "--root", b], "conflict", [`${a}/.`, b]],
+    [["list", "--root=", b], "conflict", [b]],
+    [["list", a, "--root", a], "a", null],
+    // one folder in two spellings: the resolved paths decide, not the strings
+    [["list", "--root", a, `${a}/`], "a", null],
+    [["list", "--root", a, `${b}/../a`], "a", null],
+    [["list", "--root", path.relative(process.cwd(), a), a], "a", null],
+    [["list", "--root=" + a, a], "a", null],
+    [["list", a], "a", null],
+    [["list", "--root", a], "a", null]
+  ]) {
+    const label = argv.join(" ");
+    const run = runBin(argv);
+    if (expect === "conflict") {
+      assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+      // the error names both values, and nothing was scanned
+      for (const value of named) {
+        assert.ok(run.stderr.includes(value), `${label}: ${run.stderr}`);
+      }
+      assert.equal(run.stdout, "", label);
+      continue;
+    }
+    assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+    assert.deepEqual(
+      run.stdout.split("\n").filter(Boolean),
+      [`probe-repo: ${path.join(a, "probe-repo")}`],
+      label
+    );
+  }
+});
