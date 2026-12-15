@@ -217,6 +217,9 @@ Rules:
   and `missing_tests`. It never drops a `review_method` duty or the run mode
   `single` replay: while one is open, recommend at most `accept_with_notes`
   or `fix_required`, never `accept`.
+- When the delta changes the shape of an exported type, interface or return
+  value, check that the callers' tests ran, or the full suite; an uncovered
+  shape change is an entry in `missing_tests`.
 
 Return exactly this structure as your final output, nothing else:
 ```yaml

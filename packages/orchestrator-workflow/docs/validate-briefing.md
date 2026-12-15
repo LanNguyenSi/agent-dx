@@ -43,9 +43,10 @@ and a passing check authorizes no spawn.
   `digest`, `repository_identity` and `snapshot` must be non-empty too. On any
   other role either field is reported.
 - **A narrow round's constraint lines.** A briefing whose `constraints` carry
-  a line starting with `round: narrow` is checked for all five line forms of
+  a line starting with `round: narrow` is checked for the line forms of
   the Narrow rounds section of `assets/skill/references/review-and-recovery.md`,
-  each a line that starts with the prefix:
+  each a line that starts with the prefix (the first five are required, the
+  last two optional):
 
   | Prefix | Content after it |
   |---|---|
@@ -54,12 +55,24 @@ and a passing check authorizes no spawn.
   | `mandatory probes:` | the mandatory probes |
   | `replay scope:` | the replay scope |
   | `may leave out:` | the checks the round may leave out |
+  | `shape change:` | the exported types, interfaces and return shapes the round changes (optional) |
+  | `still run:` | the test files of every caller of those symbols, or the full suite (optional) |
 
-  A missing line is a finding, and so is a line that states no content. A
+  A missing required line is a finding, and so is a line that states no content. A
   missing `replay scope:` line is a warning that says so: without it the
   implementer replays every earlier probe, which is the section's own default
   and not an error; an empty `replay scope:` line is a finding. If a line form
   occurs twice, the first one with content counts.
+
+  The two optional lines carry one rule, for narrow briefings only: a
+  `shape change:` line with content, together with a `may leave out:` line that
+  names the full suite (`suite`, `test suites`, `npm test`, `full test`), needs
+  a `still run:` line with content; without one the briefing has a finding that
+  says to add it. Absent lines are fine. A present `shape change:` or
+  `still run:` line with no content is a finding on its own, except an empty
+  `still run:` line that the rule above already reports. The rule checks that
+  the line has content, not that the content is true: `still run: none`
+  passes. Outside a narrow round the rule does not apply.
 - **How a constraint line is read.** Every `constraints` entry is normalised
   once, and every check reads only the normalised lines:
   - An entry of several physical lines is read line by line. A line that
@@ -82,7 +95,7 @@ and a passing check authorizes no spawn.
     lines.
 - **Look-alike labels are findings, in every briefing.** A line that starts
   like one of the labels (`round`, `time budget`, `mandatory probes`,
-  `replay scope`, `may leave out`, and `may skip`, `may omit`, `may drop`,
+  `replay scope`, `may leave out`, `shape change`, `still run`, and `may skip`, `may omit`, `may drop`,
   `may be left out` and `can leave out` as other wordings of the last) but is not in the form above is a finding, whether the briefing is a
   narrow round or not: read as a plain constraint, it would switch a check off
   without a trace. That covers a colon that is not the ASCII colon (a
@@ -110,7 +123,9 @@ and a passing check authorizes no spawn.
   (`round: narrow; findings of review round: 3`); only another label makes it
   a second form.
   Start the line with the form, or word it so that it does not start like a
-  label.
+  label. `shape change` and `still run` are also ordinary words: they count
+  as look-alikes only with a colon or `=` right after them (`still run = ...`),
+  so `Still run the linter before you commit` is a plain constraint.
   The word `round` is also an ordinary word, so it counts as a look-alike
   only when the line says `narrow` somewhere, or when the line starts with it
   and no word or number follows the label (`round = redesign`);
@@ -153,6 +168,8 @@ and a passing check authorizes no spawn.
     - "mandatory probes: one per fixed finding and one per changed branch"
     - "replay scope: replay a probe only when the delta touches its files"
     - "may leave out: the full test suite (run by: CI)"
+    - "shape change: the Diagnostic type in src/briefing.ts"
+    - "still run: test/briefing.test.ts, test/cli.test.ts"
   ```
 
 ## Local rules
