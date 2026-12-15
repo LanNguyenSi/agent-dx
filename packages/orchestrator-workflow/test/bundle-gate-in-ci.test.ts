@@ -347,6 +347,7 @@ describe("bundle gate in CI example: stage decisions", () => {
     stage: string,
     stub: { report?: string; forceExit?: number; stdout?: string },
     path?: string,
+    bundle = "docs/okf",
   ) {
     runCount += 1;
     const dir = join(root, `run-${runCount}`);
@@ -361,7 +362,7 @@ describe("bundle gate in CI example: stage decisions", () => {
       PATH: path ?? `${bin}${delimiter}${process.env.PATH ?? ""}`,
       HOME: dir,
       OKF_KIT_VERSION: "9.9.9-test",
-      BUNDLE: "docs/okf",
+      BUNDLE: bundle,
       REPO_ROOT: ".",
       STAGE: stage,
       RUNNER_TEMP: temp,
@@ -419,12 +420,14 @@ describe("bundle gate in CI example: stage decisions", () => {
       const run = runStep(stage, { report });
       expect(run.status, run.stdout + run.stderr).toBe(expected);
       expect(run.summary).toContain("### Bundle check: docs/okf");
+      // Without findings the heading stands alone, with no empty code block.
+      expect(run.summary.includes("```")).toBe(fixtures[report].length > 0);
       for (const finding of fixtures[report] ?? []) {
         expect(run.stdout).toContain(
           `::${finding.severity} file=docs/okf/${finding.file}::${finding.ruleId}: ${finding.message}`,
         );
         expect(run.summary).toContain(
-          `- ${finding.severity} ${finding.ruleId} ${finding.file}:`,
+          `${finding.severity} ${finding.ruleId} ${finding.file}:`,
         );
       }
     },
@@ -499,9 +502,156 @@ describe("bundle gate in CI example: stage decisions", () => {
     const run = runStep("warn", { report: "special" });
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(run.stdout).toContain(
-      "::warning file=docs/okf/c%2Cd%3Ae.md::citations-resolve: 100%25 cited%0D%0Asecond line\n",
+      "::warning file=docs/okf/c%2Cd%3Ae.md::citations-resolve: 100%25 cited\\x0d\\x0asecond line\n",
     );
   });
+
+  // [file, message, annotation file property, annotation message, summary
+  // file, summary message, rule id, annotation rule id, summary rule id,
+  // bundle path, bundle path as shown]: what a reader sees for one finding
+  // whose text the change under check chose. The property keeps escaping `:`
+  // and `,` on top of the annotation encoding of `%`.
+  const hostile: Array<
+    [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ]
+  > = [
+    [
+      "a\n```\n# pwn.md",
+      "m\r\n```\n## forged heading",
+      "a\\x0a\\x60\\x60\\x60\\x0a# pwn.md",
+      "m\\x0d\\x0a\\x60\\x60\\x60\\x0a## forged heading",
+      "a\\x0a\\x60\\x60\\x60\\x0a# pwn.md",
+      "m\\x0d\\x0a\\x60\\x60\\x60\\x0a## forged heading",
+      "x\r\n```",
+      "x\\x0d\\x0a\\x60\\x60\\x60",
+      "x\\x0d\\x0a\\x60\\x60\\x60",
+      "docs/o\n```\nkf",
+      "docs/o\\x0a\\x60\\x60\\x60\\x0akf",
+    ],
+    [
+      "a\u001b[2Jb\u007fc\u0085d\u2028e\u2029f\u202eg.md",
+      "m\u0000n",
+      "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
+      "m\\x00n",
+      "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
+      "m\\x00n",
+      "r",
+      "r",
+      "r",
+      "docs/okf",
+      "docs/okf",
+    ],
+    [
+      "a%0A::error::injected%0D.md",
+      "100 % sure %0A::error::x",
+      "a%250A%3A%3Aerror%3A%3Ainjected%250D.md",
+      "100 %25 sure %250A::error::x",
+      "a%0A::error::injected%0D.md",
+      "100 % sure %0A::error::x",
+      "q%0A",
+      "q%250A",
+      "q%0A",
+      "docs/okf",
+      "docs/okf",
+    ],
+    [
+      "a\n::error title=forged::boom\n.md",
+      "m\n::warning::w",
+      "a\\x0a%3A%3Aerror title=forged%3A%3Aboom\\x0a.md",
+      "m\\x0a::warning::w",
+      "a\\x0a::error title=forged::boom\\x0a.md",
+      "m\\x0a::warning::w",
+      "r",
+      "r",
+      "r",
+      "docs/okf",
+      "docs/okf",
+    ],
+    [
+      "a``b```c`````d`.md",
+      "x ``` y `` z ````",
+      "a``b\\x60\\x60\\x60c\\x60\\x60\\x60\\x60\\x60d`.md",
+      "x \\x60\\x60\\x60 y `` z \\x60\\x60\\x60\\x60",
+      "a``b\\x60\\x60\\x60c\\x60\\x60\\x60\\x60\\x60d`.md",
+      "x \\x60\\x60\\x60 y `` z \\x60\\x60\\x60\\x60",
+      "r",
+      "r",
+      "r",
+      "docs/okf",
+      "docs/okf",
+    ],
+    [
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "r",
+      "r",
+      "r",
+      "docs/okf",
+      "docs/okf",
+    ],
+  ];
+
+  it.each(hostile)(
+    "shows the finding text of file %j as inert text in the annotation and the summary",
+    (
+      file,
+      message,
+      annFile,
+      annMessage,
+      sumFile,
+      sumMessage,
+      rule,
+      annRule,
+      sumRule,
+      bundle,
+      bundleShown,
+    ) => {
+      const report = join(root, `hostile-${runCount + 1}.json`);
+      writeFileSync(
+        report,
+        JSON.stringify({
+          findings: [
+            { ruleId: rule, severity: "warning", file, message },
+            { ruleId: rule, severity: "error", file, message },
+          ],
+        }),
+      );
+      const run = runStep(
+        "warn",
+        { report: basename(report, ".json") },
+        undefined,
+        bundle,
+      );
+      expect(run.status, run.stdout + run.stderr).toBe(0);
+      expect(run.stdout.split("\n").filter((l) => l !== "")).toEqual([
+        `::warning file=${bundleShown}/${annFile}::${annRule}: ${annMessage}`,
+        `::error file=${bundleShown}/${annFile}::${annRule}: ${annMessage}`,
+      ]);
+      // One heading, then every finding line inside exactly one code fence.
+      expect(run.summary.split("\n").filter((l) => l !== "")).toEqual([
+        `### Bundle check: ${bundleShown}`,
+        "```",
+        `warning ${sumRule} ${sumFile}: ${sumMessage}`,
+        `error ${sumRule} ${sumFile}: ${sumMessage}`,
+        "```",
+      ]);
+    },
+  );
 
   it.each([["warn"], ["block"], ["strict"]])(
     "a runner without jq fails stage %s with its own message",
