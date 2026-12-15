@@ -803,6 +803,36 @@ describe("CLI: orchestrator-workflow run close", { timeout: 120_000 }, () => {
     );
   });
 
+  it("lists each checked directory once, in order, with control characters escaped", () => {
+    const ws = workspace();
+    const alpha = repo(ws, "alpha");
+    const beta = repo(ws, "beta");
+    const odd = join(ws, "odd\u001bdir");
+    mkdirSync(odd);
+    const runPath = join(ws, ".ai", "runs", "none");
+    const result = cli(
+      [
+        "run",
+        "close",
+        runPath,
+        "--repo",
+        alpha,
+        "--repo",
+        beta,
+        "--repo",
+        alpha,
+        "--repo",
+        odd,
+      ],
+      ws,
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `compared with ${runPath}, checked ${alpha}, ${beta}, ${join(ws, "odd\\u001bdir")}, ${ws}\n`,
+    );
+    expect(result.stdout).not.toContain("\u001b");
+  });
+
   it("is a usage error without a run and without a pointer", () => {
     const result = cli(["run", "close"], workspace());
     expect(result.status).toBe(2);

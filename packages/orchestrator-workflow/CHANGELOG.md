@@ -25,11 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `validate-briefing` no longer takes `may leave out: npm run test-unit` (also
-  `test_unit` and `test:unit`, with or without backticks) for the full suite
-  in a narrow briefing with a `shape change:` line. The bare script name is
-  matched on the text as written; `npm test`, `npm run test`, `npm run test --
+  `test_unit` and `test:unit`, with or without backticks, and with a unicode
+  dash) for the full suite in a narrow briefing with a `shape change:` line.
+  A script name in which `test` continues with a separator and then a letter
+  or digit is masked on the text as written before folding; every other
+  spelling is read as before, so `npm test`, `npm run test`, `npm run test --
   --runInBand`, `test suite` and `full tests` still count, and so does a name
-  that only continues after a space (`npm run test unit`).
+  that only continues after a space (`npm run test unit`). A masked name does
+  not hide a bare `npm test` elsewhere in the same line.
 - `run close` that removes nothing now names the run path it compared with
   and the directories whose `.ai/run` pointer it checked, instead of only
   saying that no pointer was found. Exit code and the other lines are

@@ -500,6 +500,18 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     ["a script name continued after a space", "npm run test unit"],
     ["the words full tests", "full tests"],
     ["the words test suite", "test suite"],
+    ["the script wrapped in underscores", "__npm test__"],
+    ["the script wrapped in single underscores", "_npm test_"],
+    ["the script joined by dashes", "npm-run-test"],
+    ["the script joined by underscores", "npm_run_test"],
+    ["the short script joined by a dash", "npm-test"],
+    ["the short script joined by an underscore", "npm_test"],
+    ["an underscore before the script name", "npm run_test"],
+    ["unicode dashes between the words", "npm\u2010run\u2010test"],
+    ["an en dash between the words", "npm\u2013test"],
+    ["a written-out line break inside the command", "npm\\ntest"],
+    ["a test-unit script and the bare script in one line", "npm run test-unit and npm test"],
+    ["the bare script and a test-unit script in one line", "npm test and npm run test:unit"],
   ])("recognises %s as the full suite in a leave-out", (_name, leaveOut) => {
     const result = check(
       narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
@@ -515,6 +527,13 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     "npm run test-unit",
     "`npm run test_unit`",
     "`npm run test:unit`",
+    "npm run test\u2010unit",
+    "npm run test\u2212unit",
+    "npm run test\u2013unit",
+    "npm run test\u2014unit",
+    "npm run test-1",
+    "npm-run-test-unit",
+    "NPM RUN TEST-UNIT",
   ])("does not read %j as the full suite", (leaveOut) => {
     const result = check(
       narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),

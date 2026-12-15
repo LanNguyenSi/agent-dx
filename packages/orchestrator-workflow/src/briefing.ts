@@ -127,29 +127,33 @@ export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
 ];
 
 /**
- * A leave-out line that names the full test suite takes two readings.
- * `FULL_SUITE_LEAVE_OUT` finds the words (`suite`, or a full, whole, entire or
- * complete test run) on folded content, like the duty patterns.
- * `FULL_SUITE_SCRIPT` finds the bare `npm test` or `npm run test` on the text
- * as written (lower case, wrapper characters dropped, whitespace collapsed,
- * `-`, `_` and `:` kept), because folding turns `test-unit`, `test_unit` and
- * `test:unit` into `test unit`, which cannot be told from a script written
- * with a space. The rule: a script name that continues with a word character,
- * `:`, `-` or `_` is another script, not the suite; a name that only
- * continues after a space (`npm run test unit`, `npm test -- --runInBand`)
- * counts as the suite, because that is how it was written.
+ * A leave-out line that names the full test suite: `suite`, or a full, whole,
+ * entire or complete test run, or the bare `npm test` or `npm run test`. Runs
+ * on folded content, like the duty patterns, after
+ * {@link maskScriptNames}. The rule: a script name that continues with a
+ * separator and then a letter or digit (`test-unit`, `test_unit`,
+ * `test:unit`, also with a unicode dash) is another script, not the suite,
+ * and is masked on the text as written, because folding would turn the
+ * separator into a space; a name that only continues after a space
+ * (`npm run test unit`, `npm test -- --runInBand`) is the suite, because that
+ * is how it was written. Every other spelling is read as folded text.
  */
 export const FULL_SUITE_LEAVE_OUT =
-  /\bsuites?\b|\b(?:full|whole|entire|complete) tests?\b/;
-export const FULL_SUITE_SCRIPT = /\bnpm (?:run )?test(?![\w:-])/;
+  /\bsuites?\b|\bnpm (?:run )?test(?![\w:-])|\b(?:full|whole|entire|complete) tests?\b/;
 
-/** The text of a leave-out line as written, for {@link FULL_SUITE_SCRIPT}. */
-function foldWhitespaceOnly(text: string): string {
+/**
+ * The text of a leave-out line with every `test` that a separator and a
+ * letter or digit continues turned into another word, so folding leaves no
+ * bare `test` there. Works on the text as written (lower case, wrapper
+ * characters dropped, separators kept); only that occurrence is masked, so
+ * a bare `npm test` elsewhere in the line stays.
+ */
+function maskScriptNames(text: string): string {
   return text
     .normalize("NFKD")
     .toLowerCase()
     .replace(FOLD_DROPPED, "")
-    .replace(/\s+/g, " ");
+    .replace(/test(?=[_:\u2212\p{Pd}][\p{L}\p{N}])/gu, "tezt");
 }
 
 /**
@@ -1041,9 +1045,9 @@ function shapeChangeFinding(
   const shape = statedLine(lines, "shape-change");
   if (shape === undefined || !statesContent(shape)) return undefined;
   const leavesSuiteOut = linesInForm(lines, "leave-out").some((line) =>
-    [foldText(line.content), foldAsWritten(line.content)].some((content) =>
-      FULL_SUITE_LEAVE_OUT.test(content),
-    ) || FULL_SUITE_SCRIPT.test(foldWhitespaceOnly(line.content)),
+    [foldText, foldAsWritten].some((fold) =>
+      FULL_SUITE_LEAVE_OUT.test(fold(maskScriptNames(line.content))),
+    ),
   );
   if (!leavesSuiteOut) return undefined;
   const still = statedLine(lines, "still-run");
