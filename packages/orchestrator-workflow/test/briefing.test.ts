@@ -500,6 +500,8 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     ["a script name continued after a space", "npm run test unit"],
     ["the words full tests", "full tests"],
     ["the words test suite", "test suite"],
+    ["prose with two spaces before test-run", "full  test-run"],
+    ["prose with a dash between spaces", "full - test-run"],
     ["the script wrapped in underscores", "__npm test__"],
     ["the script wrapped in single underscores", "_npm test_"],
     ["the script joined by dashes", "npm-run-test"],
