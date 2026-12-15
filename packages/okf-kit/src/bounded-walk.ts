@@ -4,7 +4,8 @@ import path from "node:path";
 /**
  * The bounded path walk shared by every rule that looks a repository path up
  * on disk (`links-resolve`, `citations-resolve`, `prose-line-references`,
- * `frontmatter-refs-resolve`, `sources-shape`, `sources-fresh`).
+ * `frontmatter-refs-resolve`, `sources-shape`, `sources-fresh`), and by
+ * `docs-for`, which uses it to decide whether an entry is a directory.
  *
  * A symlink inside the repository (or the bundle) can lead out of it, and a
  * plain `statSync`/`existsSync`/`readFileSync` on the spelled path follows it

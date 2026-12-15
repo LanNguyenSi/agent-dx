@@ -1,12 +1,25 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadBundle } from "../src/bundle.js";
 import { runDocsFor } from "../src/docs-for.js";
 import { sourcesShapeRule } from "../src/rules/sources-shape.js";
 import { isWithinRepoRoot } from "../src/util.js";
 import { writeDoc } from "./git-helpers.js";
+
+// Every `fs` function a lookup could go through.
+const LOOKUPS = [
+  "lstatSync",
+  "readlinkSync",
+  "existsSync",
+  "statSync",
+  "realpathSync",
+  "accessSync",
+  "openSync",
+  "readFileSync",
+  "readdirSync",
+] as const;
 
 describe("repo-root containment of sources and applies_to", () => {
   let base: string;
@@ -99,6 +112,126 @@ describe("repo-root containment of sources and applies_to", () => {
         (m) => m.doc,
       ),
     ).toEqual(["e.md"]);
+  });
+
+  // `docs-for` decides whether an entry is a directory with the bounded walk,
+  // not `statSync`, so a symlink that leaves the repository makes no entry a
+  // directory and nothing behind it is examined. Matching is by exact
+  // equality then; an inside link is followed, also through an alias root.
+  describe("docs-for and symlinks", () => {
+    let alias: string;
+
+    beforeEach(() => {
+      fs.mkdirSync(path.join(base, "elsewhere", "sub"), { recursive: true });
+      fs.symlinkSync(
+        path.join(base, "elsewhere"),
+        path.join(repoRoot, "out-link"),
+      );
+      fs.symlinkSync("src", path.join(repoRoot, "in-link"));
+      fs.symlinkSync(
+        path.join(repoRoot, "src"),
+        path.join(repoRoot, "in-abs-link"),
+      );
+      alias = path.join(base, "alias");
+      fs.symlinkSync(repoRoot, alias);
+      fs.symlinkSync(
+        path.join(alias, "src"),
+        path.join(repoRoot, "in-alias-link"),
+      );
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    const matched = (root: string, entry: string, given: string) => {
+      writeDoc(repoRoot, "bundle/d.md", {
+        type: "note",
+        timestamp: "2025-06-01T00:00:00Z",
+        sources: [entry],
+        applies_to: [entry],
+      });
+      const touched: Array<[string, string]> = [];
+      for (const name of LOOKUPS) {
+        const table = fs as unknown as Record<
+          string,
+          (...args: unknown[]) => unknown
+        >;
+        const original = table[name];
+        vi.spyOn(table, name).mockImplementation((...args: unknown[]) => {
+          if (typeof args[0] === "string") touched.push([name, args[0]]);
+          return original.apply(fs, args);
+        });
+      }
+      const docs = runDocsFor(path.join(root, "bundle"), [given], {
+        repoRoot: root,
+      }).matches.map((m) => m.doc);
+      vi.restoreAllMocks();
+      expectNoOutsideLookup(touched);
+      return docs;
+    };
+
+    // No lookup may see a path that physically lies outside the repository:
+    // a call that follows links (everything but lstat and readlink, which
+    // read a link itself) is judged by its own path, those two by the
+    // directory that holds it.
+    const expectNoOutsideLookup = (touched: Array<[string, string]>) => {
+      expect(touched.length).toBeGreaterThan(0);
+      for (const [name, p] of touched) {
+        const target =
+          name === "lstatSync" || name === "readlinkSync"
+            ? path.dirname(path.resolve(p))
+            : path.resolve(p);
+        let real: string;
+        try {
+          real = fs.realpathSync(target);
+        } catch {
+          continue;
+        }
+        const rel = path.relative(fs.realpathSync(repoRoot), real);
+        expect(rel === ".." || rel.startsWith(".." + path.sep)).toBe(false);
+      }
+    };
+
+    it.each([
+      // [description, entry, given path, matches]
+      ["link out of the repository", "out-link", "out-link/sub/x.ts", false],
+      [
+        "link out, through a parent",
+        "out-link/sub",
+        "out-link/sub/x.ts",
+        false,
+      ],
+      ["link out, exact equality", "out-link/sub", "out-link/sub", true],
+      ["link to a directory inside", "in-link", "in-link/a.ts", true],
+      ["real directory", "src", "src/a.ts", true],
+      ["file entry, given path underneath", "src/a.ts", "src/a.ts/x", false],
+      // Counts as leaving, as for sources-shape: the target is spelled
+      // through an alias of the repository root.
+      [
+        "absolute link spelled through an alias",
+        "in-alias-link",
+        "in-alias-link/a.ts",
+        false,
+      ],
+    ])("%s", (_name, entry, given, expected) => {
+      expect(matched(repoRoot, entry, given)).toEqual(expected ? ["d.md"] : []);
+    });
+
+    it.each([
+      ["link out of the repository", "out-link", "out-link/sub/x.ts", false],
+      ["link to a directory inside", "in-link", "in-link/a.ts", true],
+      [
+        "absolute link to a directory inside",
+        "in-abs-link",
+        "in-abs-link/a.ts",
+        true,
+      ],
+      ["real directory", "src", "src/a.ts", true],
+    ])(
+      "with the repository given through an alias: %s",
+      (_n, entry, given, expected) => {
+        expect(matched(alias, entry, given)).toEqual(expected ? ["d.md"] : []);
+      },
+    );
   });
 
   it("isWithinRepoRoot accepts the root itself", () => {

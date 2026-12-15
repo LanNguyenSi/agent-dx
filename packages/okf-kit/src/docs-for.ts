@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bundleDocsFor, loadBundle } from "./bundle.js";
 import { UsageError } from "./errors.js";
+import { makeBound, reachWithin } from "./bounded-walk.js";
 import { detectRepoRoot } from "./git.js";
 import { visible } from "./terminal.js";
 import {
@@ -74,12 +75,20 @@ export interface DocsForResult {
  *    via a directory pathspec (see that rule's git-log lookup). A `sources`
  *    entry that does not exist on disk (already flagged by `sources-shape`)
  *    can only match by exact string equality, never by containment, since
- *    there is nothing to `fs.statSync` there.
+ *    there is nothing to `fs.statSync` there. The same holds for an entry
+ *    that reaches outside the repository through a symlink, directly or
+ *    through a parent directory: it is looked up with the bounded walk
+ *    `check` uses (`reachWithin`), so nothing behind the link is looked at
+ *    and it can only match by exact equality. A symlink that stays inside
+ *    the repository is followed like the directory it points at, except an
+ *    absolute one whose target is spelled through an alias of the root: the
+ *    walk counts it as leaving (see `resolveWithin`).
  *
  * No glob support: `sources` entries are plain paths here exactly as they
- * are everywhere else in this package (`sources-shape`'s existence check is
- * a bare `fs.existsSync`, never a glob expansion), so `docs-for` matches the
- * same population `check` already validates against and nothing wider.
+ * are everywhere else in this package (`sources-shape`'s existence check
+ * looks one path up with the bounded walk, never a glob expansion), so
+ * `docs-for` matches the same population `check` already validates against
+ * and nothing wider.
  *
  * `sources` entries are resolved EXACTLY as `check`'s `sources-shape` rule
  * resolves them (`resolveRepoPath`, `path.join(repoRoot, source)`): an
@@ -167,16 +176,22 @@ function matchEntries(
   givenAbsPaths: string[],
 ): string[] {
   const matched = new Set<string>();
+  const bound = makeBound(repoRoot);
   for (const entry of entries) {
-    // An entry escaping the repo root (a `..` escape; symlinks are not
-    // resolved) is invalid; `sources-shape` reports it, and it never matches here.
+    // An entry escaping the repo root with a `..` is invalid; `sources-shape`
+    // reports it, and it never matches here.
     if (!isWithinRepoRoot(repoRoot, entry)) continue;
     const entryAbs = stripTrailingSep(resolveRepoPath(repoRoot, entry));
+    // `statSync` follows any symlink, so the bounded walk decides first:
+    // an entry whose path leaves the repository through a link is never
+    // examined on disk and is no directory here.
     let entryIsDir = false;
-    try {
-      entryIsDir = fs.statSync(entryAbs).isDirectory();
-    } catch {
-      entryIsDir = false;
+    if (reachWithin(bound, entryAbs) === "found") {
+      try {
+        entryIsDir = fs.statSync(entryAbs).isDirectory();
+      } catch {
+        entryIsDir = false;
+      }
     }
     for (const given of givenAbsPaths) {
       if (given === entryAbs) {

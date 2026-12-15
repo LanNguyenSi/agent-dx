@@ -300,6 +300,26 @@ describe("links-resolve and symlinks", () => {
       inside: () => [],
     },
     {
+      // The citation names the link through a `sources` entry (the
+      // `sources` lookup runs before the other candidates).
+      name: "citations-resolve (plain citation through a sources entry)",
+      rule: citationsResolveRule,
+      files: (t) => ({
+        "doc.md": frontmatter(
+          `sources:\n  - docs/okf/${t}\n`,
+          `# doc\n\nSee \`${t}:1\`.\n`,
+        ),
+      }),
+      outside: (t) => [
+        finding(
+          "citations-resolve",
+          "warning",
+          `\`${t}:1\`: ${t} leaves the repository, not checked [target-outside-repository]`,
+        ),
+      ],
+      inside: () => [],
+    },
+    {
       name: "citations-resolve (heading-section citation)",
       rule: citationsResolveRule,
       files: (t) => ({ "doc.md": `# doc\n\nSee \`${t}:#a\`.\n` }),
