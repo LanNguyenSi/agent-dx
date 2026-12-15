@@ -453,7 +453,7 @@ reaches an existing install only with its next `init` or `apply`.
 ## The outward marker: a record that fails closed (no grant)
 
 `00-goal.md` carries a fifth key, `outward`, below the run mode marker and
-its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it; `run check` reads it for its shape, and with `--spec-repo` also checks an advisory marker against git and warns when the pinned commit is unknown, not an ancestor of HEAD or followed by a commit that touched the spec directory, or when that lookup itself fails, never a finding):
+its description comment, shipped with its default value (the sixth key, `spec`, sits below it; the skill's spec-handover reference defines it; `run check` reads it for its shape, and with `--spec-repo` also checks an advisory marker against git and warns when the pinned commit is unknown, not an ancestor of HEAD, holds no directory at the spec path or is followed by a commit that touched the spec directory, or when that lookup itself fails, never a finding):
 `<!-- outward: classes = none -->`
 (packages/orchestrator-workflow/assets/templates/00-goal.md:7#"<!-- outward: classes = none -->").
 "Fails closed" here means no reader blocks the run over this marker and a
