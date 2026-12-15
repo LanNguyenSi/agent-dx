@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-15
+
 ### Security
 
 - The text report of `slop-detector check` and the text the `slop_check` MCP tool returns keep the path, rule id, message, rationale and warnings of a finding on one line each. A line feed in a file name or a message is shown as a visible `\n` instead of starting a new line, so a name can no longer forge a line of the report. JSON output is unchanged, and `sanitizeForTerminal` keeps its contract for other callers. The MCP error result and the stderr error lines use the same escape. The repository's CI guard scripts apply the same rule to the names they print, encode `%`, CR and LF in `::error::` annotations as GitHub defines it, break the legacy `##[` command form in plain lines, and report an uncaught error as one escaped `::error::` line instead of Node's raw source-line dump.
