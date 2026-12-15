@@ -70,7 +70,8 @@ export interface DocsForResult {
  *  - exact match: the given path resolves to the exact same path the
  *    `sources` entry resolves to.
  *  - directory containment: when the `sources` entry resolves to a path
- *XX -- the same population `sources-fresh` assesses staleness for
+ *    that is a DIRECTORY on disk, a given path resolving underneath it also
+ *    matches -- the same population `sources-fresh` assesses staleness for
  *    via a directory pathspec (see that rule's git-log lookup). A `sources`
  *    entry that does not exist on disk (already flagged by `sources-shape`)
  *    can only match by exact string equality, never by containment, since
