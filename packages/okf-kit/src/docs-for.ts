@@ -80,12 +80,15 @@ export interface DocsForResult {
  *    through a parent directory: it is looked up with the bounded walk
  *    `check` uses (`reachWithin`), so nothing behind the link is looked at
  *    and it can only match by exact equality. A symlink that stays inside
- *    the repository is followed like the directory it points at.
+ *    the repository is followed like the directory it points at, except an
+ *    absolute one whose target is spelled through an alias of the root: the
+ *    walk counts it as leaving (see `resolveWithin`).
  *
  * No glob support: `sources` entries are plain paths here exactly as they
  * are everywhere else in this package (`sources-shape`'s existence check
- * looks one path up with the bounded walk, never a glob expansion), so `docs-for` matches the
- * same population `check` already validates against and nothing wider.
+ * looks one path up with the bounded walk, never a glob expansion), so
+ * `docs-for` matches the same population `check` already validates against
+ * and nothing wider.
  *
  * `sources` entries are resolved EXACTLY as `check`'s `sources-shape` rule
  * resolves them (`resolveRepoPath`, `path.join(repoRoot, source)`): an
