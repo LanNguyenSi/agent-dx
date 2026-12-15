@@ -420,6 +420,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       const run = runStep(stage, { report });
       expect(run.status, run.stdout + run.stderr).toBe(expected);
       expect(run.summary).toContain("### Bundle check: docs/okf");
+      // Without findings the heading stands alone, with no empty code block.
+      expect(run.summary.includes("```")).toBe(fixtures[report].length > 0);
       for (const finding of fixtures[report] ?? []) {
         expect(run.stdout).toContain(
           `::${finding.severity} file=docs/okf/${finding.file}::${finding.ruleId}: ${finding.message}`,

@@ -203,8 +203,9 @@ The annotation command names match the checker's severities (`error`,
 `warning`, `notice`), so each finding lands on its file in the change view.
 The summary prints the findings inside a code fence, so markup in a finding
 (HTML, a link, an image) stays text. The annotation line and the summary escape
-the text of a finding (rule id, file, message) and the bundle path, which come
-from the change under check: a control character
+the text of a finding (rule id, file, message), which comes from the change
+under check, and the bundle path, which the workflow's matrix sets and whose
+markup still renders in the summary heading: a control character
 (line feed and carriage return included), a bidirectional control, U+2028 and
 U+2029 become a visible `\xNN` or `\uNNNN` escape, and a run of three or more
 backticks becomes `\x60` escapes, so no finding can start a line, end a code
