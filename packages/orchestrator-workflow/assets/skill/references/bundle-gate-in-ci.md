@@ -177,8 +177,12 @@ jobs:
             .findings[]
             | "::\(.severity) file=\("\($b)/\(.file)" | prop)::\("\(.ruleId): \(.message)" | ann)"' \
             "$report"
-          jq -r --arg b "$BUNDLE" "$defs"'"### Bundle check: \($b | san)",
-            (.findings[] | "- \(.severity | san) \(.ruleId | san) \(.file | san): \(.message | san)")' \
+          jq -r --arg b "$BUNDLE" "$defs"'
+            def fence: "\u0060\u0060\u0060";
+            "### Bundle check: \($b | san)",
+            (if (.findings | length) > 0 then fence,
+              (.findings[] | "\(.severity | san) \(.ruleId | san) \(.file | san): \(.message | san)"),
+              fence else empty end)' \
             "$report" >> "$GITHUB_STEP_SUMMARY"
           case "$STAGE" in
             warn) exit 0 ;;
@@ -197,14 +201,18 @@ jobs:
 
 The annotation command names match the checker's severities (`error`,
 `warning`, `notice`), so each finding lands on its file in the change view.
-The annotation line and the summary escape the text of a finding (rule id,
-file, message), which comes from the change under check: a control character
+The summary prints the findings inside a code fence, so markup in a finding
+(HTML, a link, an image) stays text. The annotation line and the summary escape
+the text of a finding (rule id, file, message) and the bundle path, which come
+from the change under check: a control character
 (line feed and carriage return included), a bidirectional control, U+2028 and
 U+2029 become a visible `\xNN` or `\uNNNN` escape, and a run of three or more
 backticks becomes `\x60` escapes, so no finding can start a line, end a code
 fence or start a workflow command of its own. The annotation additionally
 encodes `%` as `%25`, as the workflow command syntax requires, so a file name
-holding `%0A` stays text, and the `file` property also escapes `:` and `,`. A
+holding `%0A` stays text, and the `file` property also escapes `:` and `,`. The
+severity is printed as the checker reports it (`okf-kit` emits a fixed set);
+another checker needs an allowlist for it. A
 runner without `jq` fails the job with its own `jq not found` message instead
 of a misleading report error.
 The report goes to the runner's temporary directory, outside the checked-out

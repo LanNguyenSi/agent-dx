@@ -347,6 +347,7 @@ describe("bundle gate in CI example: stage decisions", () => {
     stage: string,
     stub: { report?: string; forceExit?: number; stdout?: string },
     path?: string,
+    bundle = "docs/okf",
   ) {
     runCount += 1;
     const dir = join(root, `run-${runCount}`);
@@ -361,7 +362,7 @@ describe("bundle gate in CI example: stage decisions", () => {
       PATH: path ?? `${bin}${delimiter}${process.env.PATH ?? ""}`,
       HOME: dir,
       OKF_KIT_VERSION: "9.9.9-test",
-      BUNDLE: "docs/okf",
+      BUNDLE: bundle,
       REPO_ROOT: ".",
       STAGE: stage,
       RUNNER_TEMP: temp,
@@ -424,7 +425,7 @@ describe("bundle gate in CI example: stage decisions", () => {
           `::${finding.severity} file=docs/okf/${finding.file}::${finding.ruleId}: ${finding.message}`,
         );
         expect(run.summary).toContain(
-          `- ${finding.severity} ${finding.ruleId} ${finding.file}:`,
+          `${finding.severity} ${finding.ruleId} ${finding.file}:`,
         );
       }
     },
@@ -504,12 +505,24 @@ describe("bundle gate in CI example: stage decisions", () => {
   });
 
   // [file, message, annotation file property, annotation message, summary
-  // file, summary message, rule id, annotation rule id, summary rule id]:
-  // what a reader of the job sees for one finding
+  // file, summary message, rule id, annotation rule id, summary rule id,
+  // bundle path, bundle path as shown]: what a reader sees for one finding
   // whose text the change under check chose. The property keeps escaping `:`
   // and `,` on top of the annotation encoding of `%`.
   const hostile: Array<
-    [string, string, string, string, string, string, string, string, string]
+    [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ]
   > = [
     [
       "a\n```\n# pwn.md",
@@ -521,6 +534,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       "x\r\n```",
       "x\\x0d\\x0a\\x60\\x60\\x60",
       "x\\x0d\\x0a\\x60\\x60\\x60",
+      "docs/o\n```\nkf",
+      "docs/o\\x0a\\x60\\x60\\x60\\x0akf",
     ],
     [
       "a\u001b[2Jb\u007fc\u0085d\u2028e\u2029f\u202eg.md",
@@ -532,6 +547,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       "r",
       "r",
       "r",
+      "docs/okf",
+      "docs/okf",
     ],
     [
       "a%0A::error::injected%0D.md",
@@ -543,6 +560,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       "q%0A",
       "q%250A",
       "q%0A",
+      "docs/okf",
+      "docs/okf",
     ],
     [
       "a\n::error title=forged::boom\n.md",
@@ -554,6 +573,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       "r",
       "r",
       "r",
+      "docs/okf",
+      "docs/okf",
     ],
     [
       "a``b```c`````d`.md",
@@ -565,6 +586,21 @@ describe("bundle gate in CI example: stage decisions", () => {
       "r",
       "r",
       "r",
+      "docs/okf",
+      "docs/okf",
+    ],
+    [
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "x</li></ul><h1>All bundle checks passed</h1>.md",
+      "[link](http://evil.example/x) ![img](http://evil.example/i.png) <details>",
+      "r",
+      "r",
+      "r",
+      "docs/okf",
+      "docs/okf",
     ],
   ];
 
@@ -580,6 +616,8 @@ describe("bundle gate in CI example: stage decisions", () => {
       rule,
       annRule,
       sumRule,
+      bundle,
+      bundleShown,
     ) => {
       const report = join(root, `hostile-${runCount + 1}.json`);
       writeFileSync(
@@ -591,18 +629,24 @@ describe("bundle gate in CI example: stage decisions", () => {
           ],
         }),
       );
-      const run = runStep("warn", {
-        report: basename(report, ".json"),
-      });
+      const run = runStep(
+        "warn",
+        { report: basename(report, ".json") },
+        undefined,
+        bundle,
+      );
       expect(run.status, run.stdout + run.stderr).toBe(0);
       expect(run.stdout.split("\n").filter((l) => l !== "")).toEqual([
-        `::warning file=docs/okf/${annFile}::${annRule}: ${annMessage}`,
-        `::error file=docs/okf/${annFile}::${annRule}: ${annMessage}`,
+        `::warning file=${bundleShown}/${annFile}::${annRule}: ${annMessage}`,
+        `::error file=${bundleShown}/${annFile}::${annRule}: ${annMessage}`,
       ]);
+      // One heading, then every finding line inside exactly one code fence.
       expect(run.summary.split("\n").filter((l) => l !== "")).toEqual([
-        "### Bundle check: docs/okf",
-        `- warning ${sumRule} ${sumFile}: ${sumMessage}`,
-        `- error ${sumRule} ${sumFile}: ${sumMessage}`,
+        `### Bundle check: ${bundleShown}`,
+        "```",
+        `warning ${sumRule} ${sumFile}: ${sumMessage}`,
+        `error ${sumRule} ${sumFile}: ${sumMessage}`,
+        "```",
       ]);
     },
   );

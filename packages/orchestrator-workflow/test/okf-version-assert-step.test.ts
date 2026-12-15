@@ -304,7 +304,7 @@ const hostileRows: HostileRow[] = [
   {
     name: "ESC, DEL, a C1 control, U+2028, U+2029 and a bidi override",
     rule: "r",
-    file: "a\u001b[2Jb\u007fc\u0085d e f‮g.md",
+    file: "a\u001b[2Jb\u007fc\u0085d\u2028e\u2029f\u202eg.md",
     message: "m\u0000n",
     ruleShown: "r",
     fileShown: "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
