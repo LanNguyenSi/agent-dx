@@ -744,6 +744,17 @@ describe("adopt and apply: repository-controlled text is escaped", () => {
         `Ignoring a malformed pin in ${plain(target)}${ESCAPED}/.ai/workflow/manifest.json`,
       ],
     },
+    {
+      field: "apply: refreshed path of a target already registered",
+      run: () => {
+        initRepo();
+        seedOperatorManifest(defaults(), [evilTarget()]);
+        return runApply("--target", target, "--yes");
+      },
+      want: () => [
+        `Refreshed the registry entry for ${plain(target)}${ESCAPED}`,
+      ],
+    },
   ];
 
   it.each(rows)("$field", ({ run, want }) => {
@@ -769,6 +780,18 @@ describe("human output of every command that reads a manifest escapes what the m
 
   type Manifest = Record<string, any>;
   const RETIRED = ".claude/skills/orchestrator-workflow/references";
+
+  /** A model id may hold no white space, so it carries a C1 control and a
+   * bidirectional override instead of {@link HOSTILE}. */
+  const MODEL_ESCAPED = "x\\u009b\\u202e";
+  /** Leaves one opencode model id that no provider prefix resolves. */
+  function onlyHostileModel(config: Manifest): void {
+    delete config.routing;
+    delete config.opencodeModels;
+    delete config.opencodeClassModels;
+    config.harnesses = ["opencode"];
+    config.models = { explorer: "x\u009b\u202e" };
+  }
 
   const rows: {
     field: string;
@@ -859,6 +882,34 @@ describe("human output of every command that reads a manifest escapes what the m
       },
       args: () => ["uninstall", target, "--yes"],
       want: () => [`/h${E("ul")}.md`, `/h${E("ul")}.md: locally edited`],
+    },
+    {
+      field: "init: model id without a provider (warning)",
+      patch: (m) => onlyHostileModel(m),
+      args: () => ["init", target, "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`],
+    },
+    {
+      field: "apply: model id without a provider (warning)",
+      patch: (m) => onlyHostileModel(m),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`],
+    },
+    {
+      field: "setup: model id of the registry (warning and Models line)",
+      patch: () => {
+        const registry = readOperatorManifest();
+        onlyHostileModel(registry.defaults);
+        writeFileSync(operatorManifestPath(), JSON.stringify(registry));
+      },
+      args: () => ["setup", "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`, `explorer=${MODEL_ESCAPED}`],
+    },
+    {
+      field: "uninstall: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("ou")}`]: "m" }),
+      args: () => ["uninstall", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("ou")}"`],
     },
   ];
 
