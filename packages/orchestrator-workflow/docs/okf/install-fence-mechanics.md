@@ -3,7 +3,7 @@ type: module
 title: Install fence mechanics
 description: How orchestrator-workflow's installer writes, fences, updates, and removes its surface in a target repo.
 tags: [installer, marker-fence, manifest, agents-md, harness-adapters, uninstall]
-timestamp: 2026-12-15T04:44:48Z
+timestamp: 2026-12-15T07:28:55Z
 sources:
   - packages/orchestrator-workflow/src/init.ts
   - packages/orchestrator-workflow/src/codex.ts
@@ -369,7 +369,7 @@ folded into drift rather than aborting the whole target check.
 
 `runUninstall` (uninstall.ts:123-229#"return report;"):
 
-1. For each `manifest.files` entry: re-check `isContainedRelativePath` (init.ts:253-258#"&& !normalized.startsWith("; it also rejects a path holding a control character, C0, DEL or C1) defensively, a second time, right before the unlink (uninstall.ts:156-165#"continue;"); unlink when the on-disk sha256 matches the recorded hash or `--force`, otherwise keep and note "locally edited... re-run with --force" (uninstall.ts:178-187#"${path}: locally edited since install; re-run with --force to remove."). Path traversal is tested directly: an out-of-target or absolute manifest entry is never unlinked, even with a matching hash (test/uninstall.test.ts:147-159#"rmSync(victim, { force: true });") or with `--force` (test/uninstall.test.ts:162-170#"rmSync(victim, { force: true });", test/uninstall.test.ts:173-185#"rmSync(victim, { force: true });", unit table at 189-214).
+1. For each `manifest.files` entry: re-check `isContainedRelativePath` (init.ts:253-258#"&& !normalized.startsWith("; it also rejects a path holding a control character, C0, DEL or C1) defensively, a second time, right before the unlink (uninstall.ts:156-165#"continue;"); unlink when the on-disk sha256 matches the recorded hash or `--force`, otherwise keep and note "locally edited... re-run with --force" (uninstall.ts:178-187#"${path}: locally edited since install; re-run with --force to remove."). Path traversal is tested directly: an out-of-target or absolute manifest entry is never unlinked, even with a matching hash (test/uninstall.test.ts:147-159#"rmSync(victim, { force: true });") or with `--force` (test/uninstall.test.ts:162-170#"rmSync(victim, { force: true });", test/uninstall.test.ts:173-185#"rmSync(victim, { force: true });", unit table at 189-228).
 2. `removeAgentsSection` (uninstall.ts:29-69#"${path} (workflow section)") removes exactly the fenced block via the same begin/end line-scan as install; if what remains is empty or exactly `AGENTS_MD_HEADING`, the file itself is deleted, otherwise the remainder is written back. A broken/duplicated fence is left in place and reported, mirroring install's conflict behavior (uninstall.ts:44-51#"${path}: marker fence is broken or duplicated; section left in place.").
 3. `removeClaudeImport` (uninstall.ts:71-94#"${path} (@AGENTS.md import line)") deletes `CLAUDE.md` only if it is byte-identical to `CLAUDE_MD_BOILERPLATE`, otherwise strips only the `@AGENTS.md` line; an inline mention survives untouched (test/uninstall.test.ts:231-238#"expect(readFileSync(join(target, ").
 4. `manifest.json` is always deleted (uninstall.ts:193-196#"report.removed.push(manifestPath);").

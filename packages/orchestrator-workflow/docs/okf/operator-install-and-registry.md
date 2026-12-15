@@ -3,7 +3,7 @@ type: module
 title: Operator install and target registry
 description: The operator-level home, manifest schema, locked write API, target registry, and the setup/apply/doctor/adopt commands built on top of it.
 tags: [operator, manifest, registry, lock, doctor, adopt, pin, cli]
-timestamp: 2026-12-14T21:34:50Z
+timestamp: 2026-12-15T07:28:55Z
 sources:
   - packages/orchestrator-workflow/src/operator-manifest.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -350,7 +350,7 @@ own multi-target exit code is built from: `0` for
 `clean`/`divergent`/`version-lag`, `1` for `drift`, `2` for
 `missing`/`no-manifest`/`unverifiable`
 (doctor.ts:215-226#"return 0;",
-test/adopt.test.ts:890-891#"maps all seven TargetStatus values to adopt").
+test/adopt.test.ts:941-942#"maps all seven TargetStatus values to adopt").
 This three-way, per-status split is deliberately finer than `doctor`'s own
 two-way `0`/`1` aggregate exit code over all registered targets (above),
 which never derives a `2` from any individual target's status
