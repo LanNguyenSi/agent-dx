@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CLI_PATH } from "./helpers.js";
 import { parse } from "yaml";
 
 const read = (rel: string): string =>
@@ -187,6 +188,213 @@ describe("templates/okf-staleness.yml check step, executed", () => {
 
   it("fails red on a tool/usage error (exit 2)", () => {
     expect(runStep(2, report(0, 0, "")).status).not.toBe(0);
+  });
+});
+
+describe("templates/okf-staleness.yml check step, hostile finding text", () => {
+  // Runs the template's own `run:` script and returns what a reader of the
+  // job sees: the step summary file and the workflow commands on stdout. The
+  // okf-kit on PATH is a stub that prints `report` (a JSON document written
+  // to a file, so no quoting is needed), or the real CLI when `real` is set.
+  const runHostile = (
+    report: string,
+    opts: { exit?: number; real?: (dir: string) => void } = {},
+  ) => {
+    const dir = mkdtempSync(join(tmpdir(), "okf-staleness-hostile-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const stub = join(bin, "okf-kit");
+      if (opts.real) {
+        opts.real(dir);
+        writeFileSync(stub, `#!/bin/sh\nexec node '${CLI_PATH}' "$@"\n`);
+      } else {
+        writeFileSync(join(dir, "stub-report.json"), report);
+        writeFileSync(
+          stub,
+          `#!/bin/sh\ncat '${join(dir, "stub-report.json")}'\nexit ${opts.exit ?? 1}\n`,
+        );
+      }
+      chmodSync(stub, 0o755);
+      const res = spawnSync(
+        "bash",
+        [
+          "--noprofile",
+          "--norc",
+          "-eo",
+          "pipefail",
+          "-c",
+          checkStep?.run ?? "",
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? ""}`,
+            BUNDLE_PATH: "docs/okf",
+            GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
+          },
+        },
+      );
+      return {
+        status: res.status,
+        stdout: res.stdout,
+        summary: readFileSync(join(dir, "summary.md"), "utf8"),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const FENCE = "```";
+  const TAIL = "full list in the job summary";
+
+  // The finding lines between the first and the second fence line. Fails the
+  // caller's expectation when text got a fence line of its own.
+  const fenced = (summary: string): string[] => {
+    const lines = summary.split("\n");
+    const fences = lines.flatMap((l, i) => (l === FENCE ? [i] : []));
+    expect(fences).toHaveLength(2);
+    return lines.slice(fences[0] + 1, fences[1]);
+  };
+
+  // One warning and one error with the same hostile text; `file`, `message`
+  // and `rule` are the raw values, `*Shown` what the job must show instead.
+  const rows: {
+    name: string;
+    rule: string;
+    file: string;
+    message: string;
+    ruleShown: string;
+    fileShown: string;
+    messageShown: string;
+    // The file as a workflow command message shows it (`%` encoded).
+    annFileShown?: string;
+  }[] = [
+    {
+      name: "a file name with a line feed and a code fence",
+      rule: "links-resolve",
+      file: "a\n```\n# pwn.md",
+      message: "m",
+      ruleShown: "links-resolve",
+      fileShown: "a\\x0a\\x60\\x60\\x60\\x0a# pwn.md",
+      messageShown: "m",
+    },
+    {
+      name: "a rule id and a message with a carriage return and a forged line",
+      rule: "x\r\n```",
+      file: "a.md",
+      message: "m\r\n```\n## forged heading",
+      ruleShown: "x\\x0d\\x0a\\x60\\x60\\x60",
+      fileShown: "a.md",
+      messageShown: "m\\x0d\\x0a\\x60\\x60\\x60\\x0a## forged heading",
+    },
+    {
+      name: "ESC, DEL, a C1 control, U+2028, U+2029 and a bidi override",
+      rule: "r",
+      file: "a\u001b[2Jb\u007fc\u0085d e f‮g.md",
+      message: "m\u0000n",
+      ruleShown: "r",
+      fileShown: "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
+      messageShown: "m\\x00n",
+    },
+    {
+      name: "a percent-encoded line break and a second workflow command",
+      rule: "r",
+      file: "a%0A::error::injected%0D.md",
+      message: "m",
+      ruleShown: "r",
+      fileShown: "a%0A::error::injected%0D.md",
+      messageShown: "m",
+      annFileShown: "a%250A::error::injected%250D.md",
+    },
+    {
+      name: "a raw line break before a second workflow command",
+      rule: "r",
+      file: "a\n::error title=forged::boom\n.md",
+      message: "m",
+      ruleShown: "r",
+      fileShown: "a\\x0a::error title=forged::boom\\x0a.md",
+      messageShown: "m",
+    },
+    {
+      name: "runs of backticks of every length",
+      rule: "r",
+      file: "a``b```c`````d`.md",
+      message: "x ``` y `` z ````",
+      ruleShown: "r",
+      fileShown: "a``b\\x60\\x60\\x60c\\x60\\x60\\x60\\x60\\x60d`.md",
+      messageShown: "x \\x60\\x60\\x60 y `` z \\x60\\x60\\x60\\x60",
+    },
+    {
+      name: "plain findings, unchanged (single backticks, colons, no control characters)",
+      rule: "links-resolve",
+      file: "docs/okf/a b.md",
+      message: "Link target does not resolve: `missing.md` (100 % sure)",
+      ruleShown: "links-resolve",
+      fileShown: "docs/okf/a b.md",
+      messageShown: "Link target does not resolve: `missing.md` (100 % sure)",
+      annFileShown: "docs/okf/a b.md",
+    },
+  ];
+
+  it.each(rows)(
+    "shows $name as inert text in the summary and the annotations",
+    (row) => {
+      const finding = (severity: string) => ({
+        severity,
+        ruleId: row.rule,
+        file: row.file,
+        message: row.message,
+      });
+      const json = JSON.stringify({
+        summary: { errors: 1, warnings: 1, notices: 0 },
+        findings: [finding("warning"), finding("error")],
+      });
+      const res = runHostile(json);
+      expect(res.status).toBe(0);
+
+      // Summary: exactly one line per finding inside one fence.
+      expect(fenced(res.summary)).toEqual([
+        `WARNING ${row.ruleShown} ${row.fileShown}: ${row.messageShown}`,
+        `ERROR ${row.ruleShown} ${row.fileShown}: ${row.messageShown}`,
+      ]);
+      // Nothing outside the fence but the template's own text.
+      const outside = res.summary
+        .split("\n")
+        .filter((l) => !/^(WARNING|ERROR) /.test(l));
+      expect(outside.filter((l) => /forged|injected|pwn/.test(l))).toEqual([]);
+
+      // Annotations: one warning and one error command, nothing else.
+      const annFile = row.annFileShown ?? row.fileShown;
+      expect(res.stdout.split("\n").filter((l) => l !== "")).toEqual([
+        `::warning title=OKF bundle drift::${annFile}: 1 warning(s) (stale sources, unresolved citations and/or missing anchors), ${TAIL}`,
+        `::error title=OKF bundle broken::${annFile}: 1 structural error(s), ${TAIL}`,
+      ]);
+    },
+  );
+
+  it("neutralises a real okf-kit report for a markdown file whose name holds a line feed and a fence", () => {
+    // The assumption about the real program: the JSON `file` of a finding is
+    // the raw bundle-relative path, line feed and fence included.
+    const res = runHostile("", {
+      real: (dir) => {
+        mkdirSync(join(dir, "docs", "okf"), { recursive: true });
+        writeFileSync(
+          join(dir, "docs", "okf", "a\n```\n## pwn.md"),
+          "---\ntype: concept\n---\n\n[Broken](missing.md)\n",
+        );
+      },
+    });
+    expect(res.status).toBe(0);
+    const shown = "a\\x0a\\x60\\x60\\x60\\x0a## pwn.md";
+    expect(fenced(res.summary)).toContain(
+      `ERROR links-resolve ${shown}: Link target does not resolve: \`missing.md\``,
+    );
+    expect(res.summary).not.toMatch(/^## pwn\.md/m);
+    expect(res.stdout.split("\n").filter((l) => l !== "")).toEqual([
+      `::error title=OKF bundle broken::${shown}: 1 structural error(s), ${TAIL}`,
+    ]);
   });
 });
 

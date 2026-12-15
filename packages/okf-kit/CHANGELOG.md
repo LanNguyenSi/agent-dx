@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `templates/okf-staleness.yml` no longer echoes finding text raw into the job
+  summary and the workflow-command annotations. It runs on pull requests and
+  decoded `file`, `message` and `ruleId` with `jq -r`, so a markdown file whose
+  name held a line feed and a code fence could end the summary's code fence and
+  place free Markdown in the job summary, and a name holding a line break or a
+  `%0A` could start a second `::error` or `::warning` command. The jq program
+  now replaces control characters (C0 including LF and CR, DEL, U+0080 to U+009F, the bidi
+  controls, U+2028 and U+2029) with a visible `\xNN` or `\uNNNN` escape,
+  replaces every run of three or more backticks with `\x60` escapes, and
+  encodes `%` as `%25` in annotation text. Findings without such characters
+  render as before. Only `bash` and `jq` are used. A repository that copied the
+  template must copy it again (the pin does not change).
+
 ## [0.28.0] - 2026-12-14
 
 ### Security
