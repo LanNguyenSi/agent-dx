@@ -137,8 +137,8 @@ describe("templates/okf-staleness.yml pin", () => {
 // is a stub that prints `stubStdout` (a JSON document written to a file, so
 // no quoting is needed) and exits with `exit`, or the real CLI when `real`
 // is set (it first lays out the bundle in the working directory). The run is
-// bounded by `timeoutMs`; the stub and jq end by themselves, so a hit timeout
-// is reported as `timedOut` and the tests assert it did not happen.
+// bounded by `timeoutMs`, so a hang fails the test instead of the job. The
+// timeout kills bash only: a child that really hangs would outlive the test.
 const runCheck = (
   stubStdout: string,
   opts: {
@@ -346,6 +346,16 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
       fileShown: "docs/okf/a b.md",
       messageShown: "Link target does not resolve: `missing.md` (100 % sure)",
       annFileShown: "docs/okf/a b.md",
+    },
+    {
+      name: "backticks at both ends that form no run of three, unchanged",
+      rule: "links-resolve",
+      file: "``docs/a`",
+      message: "``a`",
+      ruleShown: "links-resolve",
+      fileShown: "``docs/a`",
+      messageShown: "``a`",
+      annFileShown: "``docs/a`",
     },
   ];
 
