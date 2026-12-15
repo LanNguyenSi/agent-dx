@@ -6,7 +6,7 @@ import { Command } from "commander";
 import inquirer from "inquirer";
 
 import { PACKAGE_VERSION } from "./assets.js";
-import { escapeControlChars } from "./briefing.js";
+import { escapeControlChars, escapeJsonOutput } from "./briefing.js";
 import { buildApplyInitInputs } from "./cli-apply.js";
 import { buildInitInitInputs } from "./cli-init.js";
 import {
@@ -1218,7 +1218,7 @@ program
 
       if (opts.json) {
         console.log(
-          JSON.stringify({
+          jsonOut({
             operatorHome: home,
             operatorVersion: PACKAGE_VERSION,
             targets: [],
@@ -1252,7 +1252,7 @@ program
 
     if (opts.json) {
       console.log(
-        JSON.stringify({
+        jsonOut({
           operatorHome: report.operatorHome,
           operatorVersion: report.operatorVersion,
           targets: report.targets.map(targetReportToJson),
@@ -1496,7 +1496,7 @@ program
     function reportUsageError(error: string, message: string): void {
       if (opts.json) {
         console.log(
-          JSON.stringify({
+          jsonOut({
             operatorHome: home,
             operatorVersion: PACKAGE_VERSION,
             targetDir,
@@ -1713,7 +1713,7 @@ program
 
     if (opts.json) {
       console.log(
-        JSON.stringify({
+        jsonOut({
           operatorHome: home,
           operatorVersion: PACKAGE_VERSION,
           target: targetReportToJson(targetReport),
@@ -2266,4 +2266,11 @@ function reportOperatorManifestRewrite(
   console.error(
     `backup: the previous operator manifest was saved to ${esc(rewrite.backupPath)}; copy it over ${esc(join(home, OPERATOR_MANIFEST_FILENAME))} to undo the rewrite`,
   );
+}
+
+/** One-line JSON for `--json` output: a value that comes from a target
+ * repository or the operator manifest (DEL, C1, bidirectional and other
+ * format characters) leaves the terminal as a `\uXXXX` escape. */
+function jsonOut(value: unknown): string {
+  return escapeJsonOutput(JSON.stringify(value));
 }
