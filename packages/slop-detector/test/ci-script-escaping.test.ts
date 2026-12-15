@@ -76,6 +76,17 @@ describe("check-package-licenses.mjs ::error:: data", () => {
       expectOneAnnotation(r.stderr, shown);
     });
   }
+
+  // npm prints the package's own text on its stderr. Inherited, that would
+  // reach the log raw beside the annotation.
+  it("reports a failing npm pack in the annotation only", () => {
+    writeFileSync(path.join(root, "LICENSE"), "MIT\n");
+    const dir = writePackageDir("a", { name: "x" }); // no version: npm fails
+    writeFileSync(path.join(dir, "LICENSE"), "MIT\n");
+    const r = runScript("check-package-licenses.mjs");
+    expect(r.status).toBe(1);
+    expectOneAnnotation(r.stderr, "npm pack --dry-run --json failed");
+  });
 });
 
 describe("check-format-check-matrix.mjs ::error:: data", () => {
