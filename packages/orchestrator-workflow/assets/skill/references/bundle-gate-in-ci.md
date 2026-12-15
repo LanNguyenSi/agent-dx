@@ -145,14 +145,40 @@ jobs:
           if ! jq -e '.findings | type == "array"' "$report" > /dev/null; then
             echo "bundle check could not run (no parseable report)"; exit 2
           fi
-          jq -r --arg b "$BUNDLE" '
-            def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
-            def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
+          # Finding text is chosen by whoever wrote the change. `san` replaces
+          # control characters (line feed and carriage return included), the
+          # bidirectional controls, U+2028 and U+2029 with a visible \xNN or
+          # \uNNNN escape and every run of three or more backticks with \x60
+          # escapes; `ann` also encodes `%` as %25 for a workflow command.
+          defs=$(cat <<'JQ'
+            def hx: "0123456789abcdef"[.:.+1];
+            def esc: if . < 256 then "\\x" + (./16|floor|hx) + (.%16|hx)
+              else "\\u" + (./4096|floor|hx) + ((./256|floor)%16|hx) + ((./16|floor)%16|hx) + (.%16|hx) end;
+            def ctl: . < 32 or (. >= 127 and . <= 159) or . == 1564
+              or . == 8206 or . == 8207 or (. >= 8232 and . <= 8238)
+              or (. >= 8294 and . <= 8297);
+            def bt(a; n; j): j >= 0 and j < n and a[j] == 96;
+            def conv(pct): tostring | explode | . as $a | length as $n
+              | [range(0; $n) as $i | $a[$i] as $c
+                | if $c == 96 then
+                    if (bt($a; $n; $i-2) and bt($a; $n; $i-1))
+                      or (bt($a; $n; $i-1) and bt($a; $n; $i+1))
+                      or (bt($a; $n; $i+1) and bt($a; $n; $i+2))
+                    then [92, 120, 54, 48] else [96] end
+                  elif $c == 37 and pct then [37, 50, 53]
+                  elif ($c | ctl) then ($c | esc | explode) else [$c] end]
+              | add // [] | implode;
+            def san: conv(false);
+            def ann: conv(true);
+            def prop: ann | gsub(":"; "%3A") | gsub(","; "%2C");
+          JQ
+          )
+          jq -r --arg b "$BUNDLE" "$defs"'
             .findings[]
-            | "::\(.severity) file=\("\($b)/\(.file)" | prop)::\("\(.ruleId): \(.message)" | esc)"' \
+            | "::\(.severity) file=\("\($b)/\(.file)" | prop)::\("\(.ruleId): \(.message)" | ann)"' \
             "$report"
-          jq -r --arg b "$BUNDLE" '"### Bundle check: \($b)",
-            (.findings[] | "- \(.severity) \(.ruleId) \(.file): \(.message)")' \
+          jq -r --arg b "$BUNDLE" "$defs"'"### Bundle check: \($b | san)",
+            (.findings[] | "- \(.severity | san) \(.ruleId | san) \(.file | san): \(.message | san)")' \
             "$report" >> "$GITHUB_STEP_SUMMARY"
           case "$STAGE" in
             warn) exit 0 ;;
@@ -171,9 +197,14 @@ jobs:
 
 The annotation command names match the checker's severities (`error`,
 `warning`, `notice`), so each finding lands on its file in the change view.
-The annotation line escapes `%`, carriage return and line feed in the message,
-and additionally `:` and `,` in the `file` property, as the workflow command
-syntax requires, so a message with a line break stays one whole annotation. A
+The annotation line and the summary escape the text of a finding (rule id,
+file, message), which comes from the change under check: a control character
+(line feed and carriage return included), a bidirectional control, U+2028 and
+U+2029 become a visible `\xNN` or `\uNNNN` escape, and a run of three or more
+backticks becomes `\x60` escapes, so no finding can start a line, end a code
+fence or start a workflow command of its own. The annotation additionally
+encodes `%` as `%25`, as the workflow command syntax requires, so a file name
+holding `%0A` stays text, and the `file` property also escapes `:` and `,`. A
 runner without `jq` fails the job with its own `jq not found` message instead
 of a misleading report error.
 The report goes to the runner's temporary directory, outside the checked-out

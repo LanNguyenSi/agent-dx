@@ -228,6 +228,40 @@ jobs:
           # Truncated or non-JSON output is a tool failure, not findings.
           jq -e . okf-report.json > /dev/null
 
+          # Text from a finding (ruleId, file, message) is chosen by whoever
+          # wrote the PR (a file name may hold a line feed and a code fence),
+          # so it never reaches the summary or a workflow command raw. `san`
+          # replaces C0 (LF and CR included), DEL, C1, the bidi controls and
+          # U+2028/U+2029 with a visible \xNN or \uNNNN escape (the notation
+          # okf-kit's own text report uses) and every run of three or more
+          # backticks with \x60 escapes, so no finding can end the fence or start
+          # a new line. One pass over the code points, so the cost grows
+          # linearly with the text. `ann` also encodes `%` as %25, the way a
+          # workflow command expects it, so no %0A reaches the runner as a
+          # line break. Plain jq 1.6 builtins only.
+          san_defs=$(cat <<'JQ'
+            def hx: "0123456789abcdef"[.:.+1];
+            def esc: if . < 256 then "\\x" + (./16|floor|hx) + (.%16|hx)
+              else "\\u" + (./4096|floor|hx) + ((./256|floor)%16|hx) + ((./16|floor)%16|hx) + (.%16|hx) end;
+            def ctl: . < 32 or (. >= 127 and . <= 159) or . == 1564
+              or . == 8206 or . == 8207 or (. >= 8232 and . <= 8238)
+              or (. >= 8294 and . <= 8297);
+            def bt(a; n; j): j >= 0 and j < n and a[j] == 96;
+            def conv(pct): tostring | explode | . as $a | length as $n
+              | [range(0; $n) as $i | $a[$i] as $c
+                | if $c == 96 then
+                    if (bt($a; $n; $i-2) and bt($a; $n; $i-1))
+                      or (bt($a; $n; $i-1) and bt($a; $n; $i+1))
+                      or (bt($a; $n; $i+1) and bt($a; $n; $i+2))
+                    then [92, 120, 54, 48] else [96] end
+                  elif $c == 37 and pct then [37, 50, 53]
+                  elif ($c | ctl) then ($c | esc | explode) else [$c] end]
+              | add // [] | implode;
+            def san: conv(false);
+            def ann: conv(true);
+          JQ
+          )
+
           errors=$(jq '.summary.errors' okf-report.json)
           warnings=$(jq '.summary.warnings' okf-report.json)
           notices=$(jq '.summary.notices' okf-report.json)
@@ -239,7 +273,7 @@ jobs:
             echo ""
             if [ "$(jq '.findings | length' okf-report.json)" -gt 0 ]; then
               echo '```'
-              jq -r '.findings[] | "\(.severity | ascii_upcase) \(.ruleId) \(.file): \(.message)"' okf-report.json
+              jq -r "${san_defs} "'.findings[] | "\(.severity | tostring | ascii_upcase | san) \(.ruleId | san) \(.file | san): \(.message | san)"' okf-report.json
               echo '```'
               echo ""
               echo "A sources-fresh STALE warning means a \`sources:\` path"
@@ -279,18 +313,18 @@ jobs:
           # GitHub caps workflow-command annotations at 10 per type per
           # step, so aggregate per doc (not per finding); the complete list
           # is in the step summary either way.
-          jq -r '
+          jq -r "${san_defs} "'
             [.findings[] | select(.severity == "warning")]
             | group_by(.file)[]
-            | "\(.[0].file): \(length) warning(s) (stale sources, unresolved citations and/or missing anchors), full list in the job summary"
+            | "\(.[0].file | ann): \(length) warning(s) (stale sources, unresolved citations and/or missing anchors), full list in the job summary"
           ' okf-report.json | while IFS= read -r line; do
             echo "::warning title=OKF bundle drift::${line}"
           done
 
-          jq -r '
+          jq -r "${san_defs} "'
             [.findings[] | select(.severity == "error")]
             | group_by(.file)[]
-            | "\(.[0].file): \(length) structural error(s), full list in the job summary"
+            | "\(.[0].file | ann): \(length) structural error(s), full list in the job summary"
           ' okf-report.json | while IFS= read -r line; do
             echo "::error title=OKF bundle broken::${line}"
           done

@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `doctor`, `adopt`, `init`, `apply`, `setup` and `uninstall` escape every value of their human output that comes from a target repository (its manifest, file names, paths) or the operator registry with `escapeControlChars`, so a control character, a format character (zero-width and bidirectional controls), or a line or paragraph separator (U+2028, U+2029) in it can no longer start a line of its own, send a terminal escape or reorder the line on screen. `--json` output of `doctor` and `adopt` passes through `escapeJsonOutput` for the same characters (DEL, C1, bidirectional and other format characters, U+2028, U+2029), so none of them reaches the terminal raw; the parsed JSON value and the manifests written to disk are unchanged. A manifest `files` key holding a control character (C0, DEL, C1) is now dropped on read like an escaping path, so it never reaches a read, write or unlink.
 
+- The example script of the `bundle-gate-in-ci` reference escapes the text of a finding (rule id, file, message) in the annotations and in the job summary: a control character (line feed and carriage return included), a bidirectional control, U+2028, U+2029 and a run of three or more backticks become visible escapes, and the annotation also encodes `%` as `%25`, so a file name chosen by the change under check can no longer start a line, end a fence or start a workflow command of its own. The `file` property keeps escaping `:` and `,`. A control character in a finding now shows as `\xNN` (an annotation message no longer carries `%0D%0A` for a line break).
+
 ## [0.62.0] - 2026-12-15
 
 ### Added

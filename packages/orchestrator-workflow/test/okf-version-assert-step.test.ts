@@ -189,3 +189,281 @@ describe("okf-kit assert step: the repo workflows carry the template's version-e
     });
   });
 });
+
+/*
+ * The same two workflows print finding text (rule id, file, message) that the
+ * change under check chose, into the job summary and into workflow commands.
+ * The check step of okf-staleness.yml is the template's byte for byte, and
+ * the anchor guard and freshness guard steps of ci.yml escape the same way;
+ * each step's real `run:` body is executed here against a stub okf-kit and
+ * a report with hostile text. The escaping rows of the template itself are in
+ * the okf-kit package's staleness-template test.
+ */
+const CHECK_STEP = "Check bundle (warn-only)";
+const ANCHOR_STEP = "Anchor-citation guard";
+// Quoted in the workflow, so the quotes are part of the name the scanner sees.
+const FRESHNESS_STEP =
+  '"Freshness guard (strict): sources-fresh + sources-fresh-future"';
+const TAIL = "full list in the job summary";
+const FENCE = "```";
+
+const freshnessFilter = (() => {
+  const m = readRepoFile(REPO_WORKFLOWS[0]).match(
+    /^ {6}FRESHNESS_FILTER: '(.*)'$/m,
+  );
+  if (!m) throw new Error("FRESHNESS_FILTER not found in ci.yml");
+  return m[1];
+})();
+
+function runFindingStep(
+  body: string,
+  report: unknown,
+  opts: { exit?: number; preReport?: string } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "ow-okf-hostile-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const reportFile = join(dir, "stub-report.json");
+    writeFileSync(reportFile, JSON.stringify(report));
+    const stub = join(bin, "okf-kit");
+    writeFileSync(
+      stub,
+      `#!/bin/sh\ncat '${reportFile}'\nexit ${opts.exit ?? 1}\n`,
+    );
+    chmodSync(stub, 0o755);
+    if (opts.preReport) {
+      writeFileSync(
+        join(dir, "okf-anchor-report.json"),
+        JSON.stringify(report),
+      );
+    }
+    const res = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", body],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          BUNDLE_PATH: "docs/okf",
+          FRESHNESS_FILTER: freshnessFilter,
+          GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
+        },
+      },
+    );
+    let summary = "";
+    try {
+      summary = readFileSync(join(dir, "summary.md"), "utf8");
+    } catch {
+      // The step died before it wrote a summary.
+    }
+    return {
+      status: res.status,
+      lines: res.stdout.split("\n").filter((l) => l !== ""),
+      summary,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The lines between the first and the second fence line of a summary; fails
+// the caller's expectation when finding text got a fence line of its own.
+function fencedLines(summary: string): string[] {
+  const lines = summary.split("\n");
+  const fences = lines.flatMap((l, i) => (l === FENCE ? [i] : []));
+  expect(fences).toHaveLength(2);
+  return lines.slice(fences[0] + 1, fences[1]);
+}
+
+type HostileRow = {
+  name: string;
+  rule: string;
+  file: string;
+  message: string;
+  ruleShown: string;
+  fileShown: string;
+  messageShown: string;
+  // What a workflow command message shows (`%` encoded) where it differs.
+  annFileShown?: string;
+  annMessageShown?: string;
+};
+
+const hostileRows: HostileRow[] = [
+  {
+    name: "a line feed and a code fence in the file, a forged heading in the message",
+    rule: "x\r\n```",
+    file: "a\n```\n# pwn.md",
+    message: "m\r\n```\n## forged heading",
+    ruleShown: "x\\x0d\\x0a\\x60\\x60\\x60",
+    fileShown: "a\\x0a\\x60\\x60\\x60\\x0a# pwn.md",
+    messageShown: "m\\x0d\\x0a\\x60\\x60\\x60\\x0a## forged heading",
+  },
+  {
+    name: "ESC, DEL, a C1 control, U+2028, U+2029 and a bidi override",
+    rule: "r",
+    file: "a\u001b[2Jb\u007fc\u0085d e f‮g.md",
+    message: "m\u0000n",
+    ruleShown: "r",
+    fileShown: "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
+    messageShown: "m\\x00n",
+  },
+  {
+    name: "a percent-encoded line break and a second workflow command",
+    rule: "r",
+    file: "a%0A::error::injected%0D.md",
+    message: "100 % sure %0A::error::x",
+    ruleShown: "r",
+    fileShown: "a%0A::error::injected%0D.md",
+    messageShown: "100 % sure %0A::error::x",
+    annFileShown: "a%250A::error::injected%250D.md",
+    annMessageShown: "100 %25 sure %250A::error::x",
+  },
+  {
+    name: "a raw line break before a second workflow command",
+    rule: "r",
+    file: "a\n::error title=forged::boom\n.md",
+    message: "m\n::warning::w",
+    ruleShown: "r",
+    fileShown: "a\\x0a::error title=forged::boom\\x0a.md",
+    messageShown: "m\\x0a::warning::w",
+  },
+  {
+    name: "runs of backticks of every length",
+    rule: "r",
+    file: "a``b```c`````d`.md",
+    message: "x ``` y `` z ````",
+    ruleShown: "r",
+    fileShown: "a``b\\x60\\x60\\x60c\\x60\\x60\\x60\\x60\\x60d`.md",
+    messageShown: "x \\x60\\x60\\x60 y `` z \\x60\\x60\\x60\\x60",
+  },
+  {
+    name: "a plain finding, unchanged",
+    rule: "r",
+    file: "docs/okf/a b.md",
+    message: "Link target does not resolve: `missing.md` (see: a, b)",
+    ruleShown: "r",
+    fileShown: "docs/okf/a b.md",
+    messageShown: "Link target does not resolve: `missing.md` (see: a, b)",
+  },
+];
+
+describe("repo workflows print finding text only escaped", () => {
+  const stalenessText = readRepoFile(REPO_WORKFLOWS[1]);
+  const ciText = readRepoFile(REPO_WORKFLOWS[0]);
+  const checkBody = extractStepRunBody(stalenessText, CHECK_STEP);
+  const anchorBody = extractStepRunBody(ciText, ANCHOR_STEP);
+  const freshnessBody = extractStepRunBody(ciText, FRESHNESS_STEP);
+
+  // The jq definitions between `<<'JQ'` and the closing `JQ`, one trimmed
+  // line each: the rule the escaping rows of the template pin character by
+  // character, so a copy that drifts from it is found here.
+  const jqDefs = (text: string): string[] => {
+    const lines = text.split("\n").map((l) => l.trim());
+    const start = lines.findIndex((l) => l.endsWith("<<'JQ'"));
+    const end = lines.indexOf("JQ", start);
+    expect(start, "heredoc not found").toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return lines.slice(start + 1, end);
+  };
+
+  it("every copy of the escaping definitions equals the template's", () => {
+    const want = jqDefs(extractStepRunBody(templateText, CHECK_STEP));
+    expect(want.length).toBeGreaterThan(10);
+    expect(jqDefs(anchorBody)).toEqual(want);
+    expect(jqDefs(freshnessBody)).toEqual(want);
+    const example = readRepoFile(
+      "packages/orchestrator-workflow/assets/skill/references/bundle-gate-in-ci.md",
+    );
+    // The example adds one definition of its own, for the file property.
+    expect(jqDefs(example)).toEqual([
+      ...want,
+      'def prop: ann | gsub(":"; "%3A") | gsub(","; "%2C");',
+    ]);
+  });
+
+  it("okf-staleness.yml's check run: body equals the template's byte for byte", () => {
+    expect(countSteps(stalenessText, CHECK_STEP)).toBe(1);
+    expect(checkBody).toBe(extractStepRunBody(templateText, CHECK_STEP));
+  });
+
+  it.each(hostileRows)(
+    "okf-staleness.yml check step shows $name as inert text",
+    (row) => {
+      const finding = (severity: string) => ({
+        severity,
+        ruleId: row.rule,
+        file: row.file,
+        message: row.message,
+      });
+      const res = runFindingStep(checkBody, {
+        summary: { errors: 1, warnings: 1, notices: 0 },
+        findings: [finding("warning"), finding("error")],
+      });
+      expect(res.status).toBe(0);
+      expect(fencedLines(res.summary)).toEqual([
+        `WARNING ${row.ruleShown} ${row.fileShown}: ${row.messageShown}`,
+        `ERROR ${row.ruleShown} ${row.fileShown}: ${row.messageShown}`,
+      ]);
+      const annFile = row.annFileShown ?? row.fileShown;
+      expect(res.lines).toEqual([
+        `::warning title=OKF bundle drift::${annFile}: 1 warning(s) (stale sources, unresolved citations and/or missing anchors), ${TAIL}`,
+        `::error title=OKF bundle broken::${annFile}: 1 structural error(s), ${TAIL}`,
+      ]);
+    },
+  );
+
+  it.each(hostileRows)(
+    "ci.yml anchor guard shows $name as inert text",
+    (row) => {
+      const res = runFindingStep(anchorBody, {
+        summary: { errors: 0, warnings: 1, notices: 0 },
+        findings: [
+          {
+            severity: "warning",
+            ruleId: "citations-resolve",
+            file: row.file,
+            message: `${row.message} [anchor-required]`,
+          },
+        ],
+      });
+      expect(res.status).toBe(1);
+      expect(fencedLines(res.summary)).toEqual([
+        `${row.fileShown}: ${row.messageShown} [anchor-required]`,
+      ]);
+      expect(res.lines).toEqual([
+        `::error title=OKF anchor drift::${row.annFileShown ?? row.fileShown}: ${row.annMessageShown ?? row.messageShown} [anchor-required]`,
+      ]);
+    },
+  );
+
+  it.each(hostileRows)(
+    "ci.yml freshness guard shows $name as inert text",
+    (row) => {
+      const res = runFindingStep(
+        freshnessBody,
+        {
+          summary: { errors: 0, warnings: 1, notices: 0 },
+          findings: [
+            {
+              severity: "warning",
+              ruleId: "sources-fresh",
+              file: row.file,
+              message: row.message,
+            },
+          ],
+        },
+        { preReport: "yes" },
+      );
+      expect(res.status).toBe(1);
+      expect(fencedLines(res.summary)).toEqual([
+        `sources-fresh ${row.fileShown}: ${row.messageShown}`,
+      ]);
+      expect(res.lines).toEqual([
+        `::error title=OKF freshness drift::sources-fresh ${row.annFileShown ?? row.fileShown}: ${row.annMessageShown ?? row.messageShown}`,
+      ]);
+    },
+  );
+});
