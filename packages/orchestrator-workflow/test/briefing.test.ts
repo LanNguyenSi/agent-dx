@@ -510,8 +510,31 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     ["unicode dashes between the words", "npm\u2010run\u2010test"],
     ["an en dash between the words", "npm\u2013test"],
     ["a written-out line break inside the command", "npm\\ntest"],
-    ["a test-unit script and the bare script in one line", "npm run test-unit and npm test"],
-    ["the bare script and a test-unit script in one line", "npm test and npm run test:unit"],
+    [
+      "a test-unit script and the bare script in one line",
+      "npm run test-unit and npm test",
+    ],
+    [
+      "the bare script and a test-unit script in one line",
+      "npm test and npm run test:unit",
+    ],
+    ["the prose full test-run", "full test-run"],
+    ["the prose the full test-run", "the full test-run"],
+    ["the prose complete test-run", "complete test-run"],
+    ["the prose whole test_run", "whole test_run"],
+    ["the prose entire test-pass", "entire test-pass"],
+    ["the prose full-test-run", "full-test-run"],
+    ["the prose complete test:all", "complete test:all"],
+    [
+      "prose next to a masked script name",
+      "full test-run and npm run test-unit",
+    ],
+    [
+      "a masked script name after prose",
+      "npm run test-unit and the whole test_run",
+    ],
+    ["a script name continued by the word suite", "npm run test-suite"],
+    ["a script name with full before test", "npm run full-test-run"],
   ])("recognises %s as the full suite in a leave-out", (_name, leaveOut) => {
     const result = check(
       narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
@@ -528,6 +551,9 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     "`npm run test_unit`",
     "`npm run test:unit`",
     "npm run test\u2010unit",
+    "npm run test-full",
+    "`npm test-unit`",
+    "pnpm run test-unit",
     "npm run test\u2212unit",
     "npm run test\u2013unit",
     "npm run test\u2014unit",
