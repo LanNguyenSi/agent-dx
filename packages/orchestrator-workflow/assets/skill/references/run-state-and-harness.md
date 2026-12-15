@@ -362,7 +362,7 @@ rules do not change:
 | `spec-advisory-dir-unsafe` | the spec directory is absolute or has a `..` segment; no git command runs |
 | `spec-advisory-commit-unknown` | the pinned commit does not resolve to exactly one commit in the repository |
 | `spec-advisory-not-ancestor` | the pinned commit is not an ancestor of HEAD |
-| `spec-advisory-dir-missing` | the pinned commit is a known ancestor, but it holds no directory at the spec path (a file, a submodule or nothing); the warning names the directory, the pinned commit and the work-tree top level it was resolved against |
+| `spec-advisory-dir-missing` | the pinned commit is a known ancestor, but it holds no directory at the spec path (a file, a symlink, a submodule or nothing); the warning names the directory, the pinned commit and the work-tree top level it was resolved against |
 | `spec-advisory-stale` | the spec directory exists at the pinned commit and a commit after it up to HEAD touched or deleted it; the warning names the abbreviated hash of the newest such commit |
 | `spec-advisory-unchecked` | the pinned commit is a known ancestor, but the `git ls-tree` call for the existence check or the `git log` call for the staleness check failed (non-zero exit, spawn error or timeout), so existence or staleness is unknown |
 

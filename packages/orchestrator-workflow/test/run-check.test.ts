@@ -813,30 +813,35 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         code: "spec-advisory-dir-unsafe",
       },
       {
-        name: "a spec dir that is a glob matching an existing dir",
-        dir: "*",
-        code: "spec-advisory-dir-missing",
-      },
-      {
         name: "a spec dir with pathspec magic naming an existing dir",
         dir: ":(top)other",
         code: "spec-advisory-dir-missing",
       },
       {
-        name: "a spec dir shaped like a git option",
-        dir: "--all",
-        code: "spec-advisory-dir-missing",
-      },
-      {
-        name: "an existing spec dir whose name has a colon and a star",
-        dir: "sp:ec*",
+        name: "a spec dir that is a symlink to a directory",
+        dir: "link",
         commit: (f) => {
-          mkdirSync(join(f.repo, "sp:ec*"));
-          commitFile(f.repo, "sp:ec*/s.md", "odd name");
+          symlinkSync(SPEC_DIR, join(f.repo, "link"));
+          commitFile(f.repo, "other/o.md", "link");
           return git(f.repo, "rev-parse", "HEAD");
         },
-        code: null,
+        code: "spec-advisory-dir-missing",
       },
+      // These directories exist under their literal name. Read as a glob, as
+      // pathspec magic or as an option, the name also covers other/, which
+      // changed later, so the run would be reported stale.
+      ...["oth*", ":(top)other", "--all"].map((dir) => ({
+        name: `an existing spec dir literally named ${dir}`,
+        dir,
+        commit: (f: Fixture) => {
+          mkdirSync(join(f.repo, dir));
+          commitFile(f.repo, `${dir}/s.md`, "odd name");
+          const pin = git(f.repo, "rev-parse", "HEAD");
+          commitFile(f.repo, "other/o.md", "later");
+          return pin;
+        },
+        code: null,
+      })),
     ];
 
     it.each(rows)(
