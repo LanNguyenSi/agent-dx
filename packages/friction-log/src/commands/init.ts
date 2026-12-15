@@ -1,7 +1,23 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   Document,
   isMap,
@@ -18,6 +34,9 @@ export type InitDefaultSink = SinkName;
 
 export interface InitDetected {
   claudeCodeSettingsPath: string | null;
+  /** The Claude Code directory that was looked up (CLAUDE_HOME or
+   * ~/.claude); named in the output when the Stop-hook cannot be installed. */
+  claudeHome?: string;
   ghAvailable: boolean;
   linearKeyPresent: boolean;
   agentTasksTokenPresent: boolean;
@@ -121,7 +140,7 @@ export async function runInit(
   let configWritten = false;
   if (newConfig !== existing) {
     mkdirSync(dirname(configPath), { recursive: true });
-    writeFileSync(configPath, newConfig, "utf8");
+    writeFileAtomic(configPath, newConfig);
     configWritten = true;
   }
 
@@ -129,7 +148,7 @@ export async function runInit(
   if (hookPlan) {
     if (hookPlan.after !== hookPlan.before) {
       mkdirSync(dirname(hookPlan.path), { recursive: true });
-      writeFileSync(hookPlan.path, hookPlan.after, "utf8");
+      writeFileAtomic(hookPlan.path, hookPlan.after);
     }
     stopHookWrittenTo = hookPlan.path;
   }
@@ -146,8 +165,69 @@ export async function runInit(
       configPath,
       stopHookWrittenTo,
       input.syncExport,
+      input.installStopHook === true && detected.claudeCodeSettingsPath === null
+        ? (detected.claudeHome ?? claudeHomeDir())
+        : null,
     ),
   };
+}
+
+/** Where a symbolic link ends up, followed link by link so that a dangling
+ * link resolves to the path it would create. */
+function resolveLinkTarget(path: string): string {
+  let current = path;
+  for (let hops = 0; hops < 40; hops++) {
+    let isLink = false;
+    try {
+      isLink = lstatSync(current).isSymbolicLink();
+    } catch {
+      return current;
+    }
+    if (!isLink) return realpathSync(current);
+    current = resolve(dirname(current), readlinkSync(current));
+  }
+  throw new Error(`init: too many levels of symbolic links at ${path}`);
+}
+
+/** Writes through a temporary file in the target's directory and renames it
+ * over the target, so a reader sees the old or the new content, never a
+ * truncated file. The mode of an existing file is kept. A symbolic link stays
+ * a link: its target gets the new content. A failed write leaves the old file
+ * and no temporary file behind. */
+function writeFileAtomic(path: string, content: string): void {
+  const target = resolveLinkTarget(path);
+  mkdirSync(dirname(target), { recursive: true });
+  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : null;
+  const tmp = join(
+    dirname(target),
+    `.${basename(target)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
+  );
+  // The creation mode of a new file is 0o666 under the umask, as for a plain
+  // write; an existing file's mode is set exactly, past the umask.
+  const fd = openSync(tmp, "wx", mode ?? 0o666);
+  try {
+    try {
+      if (mode !== null) fchmodSync(fd, mode);
+      const buf = Buffer.from(content, "utf8");
+      let off = 0;
+      while (off < buf.length) off += writeSync(fd, buf, off);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // The temporary file may never have been created.
+    }
+    throw err;
+  }
+}
+
+function claudeHomeDir(): string {
+  return process.env.CLAUDE_HOME ?? join(homedir(), ".claude");
 }
 
 function suggestSink(d: InitDetected): InitDefaultSink {
@@ -158,7 +238,7 @@ function suggestSink(d: InitDetected): InitDefaultSink {
 }
 
 function defaultDetect(): InitDetected {
-  const claudeHome = process.env.CLAUDE_HOME ?? join(homedir(), ".claude");
+  const claudeHome = claudeHomeDir();
   const settingsPath = join(claudeHome, "settings.json");
   const claudeCodeSettingsPath = existsSync(claudeHome) ? settingsPath : null;
   const which = spawnSync("which", ["gh"], {
@@ -170,6 +250,7 @@ function defaultDetect(): InitDetected {
     which.status === 0 && Boolean((which.stdout ?? "").trim());
   return {
     claudeCodeSettingsPath,
+    claudeHome,
     ghAvailable,
     linearKeyPresent: Boolean(process.env.LINEAR_API_KEY),
     agentTasksTokenPresent: Boolean(process.env.AGENT_TASKS_TOKEN),
@@ -443,6 +524,7 @@ function buildNextSteps(
   configPath: string,
   stopHook: string | null,
   syncExport?: InitSyncExportInput,
+  missingClaudeHome: string | null = null,
 ): string[] {
   const out: string[] = [];
   out.push(`Configuration written to ${configPath}.`);
@@ -450,6 +532,10 @@ function buildNextSteps(
   if (stopHook) {
     out.push(
       `Stop-hook installed at ${stopHook}; new sessions auto-scan on close.`,
+    );
+  } else if (missingClaudeHome !== null) {
+    out.push(
+      `Stop-hook not installed: --install-stop-hook was given but the Claude Code directory ${sanitizeForTerminalLine(missingClaudeHome)} does not exist. It is looked up under CLAUDE_HOME (default ~/.claude): create it or set CLAUDE_HOME, then re-run "init --install-stop-hook", or run "friction-log scan" manually at end of session.`,
     );
   } else {
     out.push(

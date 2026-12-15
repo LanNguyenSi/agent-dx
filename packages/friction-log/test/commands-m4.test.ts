@@ -1,4 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -326,6 +332,132 @@ describe("github-issues sink", () => {
       sink.file(fakeFriction, fakeRendered, { sinkOpts: { repo: "o/r" } }),
     ).rejects.toThrow(/gh issue create failed.*bad credentials/);
   });
+
+  // A stub `gh` first on PATH, started by the sink's own default runner.
+  async function fileWithStubGh(
+    script: string,
+    sinkOpts: Record<string, unknown>,
+  ): Promise<void> {
+    const bin = join(workDir, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath ?? ""}`;
+    try {
+      await new GithubIssuesSink().file(fakeFriction, fakeRendered, {
+        sinkOpts: { repo: "o/r", ...sinkOpts },
+      });
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  }
+
+  it("stops a gh that never returns and says the issue may exist", async () => {
+    const run = fileWithStubGh("exec sleep 20", { timeoutMs: 300 });
+    await expect(run).rejects.toThrow(
+      /gh issue create timed out after 300 ms; the issue may have been created: check github before filing again/,
+    );
+  });
+
+  it.each([
+    ["gh exits non-zero", "echo 'gh: nope' >&2; exit 1", /exit 1.*gh: nope/],
+    ["gh prints no issue URL", "echo hello", /did not contain an issue URL/],
+  ])(
+    "a failure that is not a timeout carries no warning: %s",
+    async (_label, script, message) => {
+      const run = fileWithStubGh(script, { timeoutMs: 5000 });
+      await expect(run).rejects.toThrow(message);
+      await expect(run).rejects.not.toThrow(/may have been created/);
+    },
+  );
+
+  it("a gh that is not installed keeps its own message without the warning", async () => {
+    const oldPath = process.env.PATH;
+    process.env.PATH = join(workDir, "empty");
+    try {
+      const run = new GithubIssuesSink().file(fakeFriction, fakeRendered, {
+        sinkOpts: { repo: "o/r" },
+      });
+      await expect(run).rejects.toThrow(/gh CLI not runnable/);
+      await expect(run).rejects.not.toThrow(/may have been created/);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+
+  async function ghTimeoutReached(opts: {
+    configTimeoutMs?: number;
+    cliTimeoutMs?: number;
+  }): Promise<number> {
+    const cfg = ["sinks:", "  github-issues:", "    repo: o/r"];
+    if (opts.configTimeoutMs !== undefined) {
+      cfg.push(`    timeoutMs: ${opts.configTimeoutMs}`);
+    }
+    writeFileSync(configPath, cfg.join("\n") + "\n");
+    const runner = vi.fn(
+      () =>
+        ({
+          status: 0,
+          stdout: "https://github.com/o/r/issues/1\n",
+          stderr: "",
+        }) as never,
+    );
+    const restore = registerSinkFactory(
+      "github-issues",
+      async () => new GithubIssuesSink(runner as never),
+    );
+    try {
+      const logged = runLog({ title: "to-file", dbPath });
+      await runFile({
+        frictionId: logged.id,
+        sink: "github-issues",
+        sinkOpts:
+          opts.cliTimeoutMs !== undefined
+            ? parseSinkOpts([`timeoutMs=${opts.cliTimeoutMs}`])
+            : {},
+        configPath,
+        dbPath,
+      });
+      expect(runner).toHaveBeenCalledTimes(1);
+      return (runner.mock.calls[0] as unknown as [string[], string, number])[2];
+    } finally {
+      restore();
+    }
+  }
+
+  it.each([
+    ["neither config nor CLI set it: the default", {}, 30000],
+    ["only config sets it", { configTimeoutMs: 7000 }, 7000],
+    ["only --sink-opt sets it", { cliTimeoutMs: 8000 }, 8000],
+    [
+      "both set it: --sink-opt wins over config",
+      { configTimeoutMs: 10000, cliTimeoutMs: 500 },
+      500,
+    ],
+  ])("timeoutMs reaches gh: %s", async (_label, opts, expected) => {
+    expect(await ghTimeoutReached(opts)).toBe(expected);
+  });
+
+  it.each([
+    ["zero", 0],
+    ["negative one", -1],
+    ["non-numeric string", "abc"],
+    ["above the 32-bit timer limit", 2_147_483_648],
+  ] as Array<[string, unknown]>)(
+    "timeoutMs %s throws the option error before gh runs",
+    async (_label, bad) => {
+      const runner = vi.fn();
+      await expect(
+        new GithubIssuesSink(runner as never).file(fakeFriction, fakeRendered, {
+          sinkOpts: { repo: "o/r", timeoutMs: bad },
+        }),
+      ).rejects.toThrow(
+        /github-issues "timeoutMs" must be a positive integer of at most 2147483647/,
+      );
+      expect(runner).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("agent-tasks sink", () => {

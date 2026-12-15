@@ -1,9 +1,15 @@
+import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -718,4 +724,137 @@ describe("runInit keeps config comments and ignores default_sink", () => {
     });
     expect(res.sinkName).toBe("markdown-file");
   });
+});
+
+describe("runInit writes config.yml and settings.json atomically", () => {
+  const files = [
+    {
+      name: "config.yml",
+      old: "# mine\nsome_key: 1\n",
+      now: (r: string) => expect(readFileSync(r, "utf8")).toContain("sinks:"),
+    },
+    {
+      name: "settings.json",
+      old: '{ "model": "opus" }\n',
+      now: (r: string) => expect(readFileSync(r, "utf8")).toContain(HOOK_CMD),
+    },
+  ];
+  const run = (configPath: string, settings: string) =>
+    runInit({
+      configPath,
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: true,
+      detect: detectFor(settings),
+    });
+
+  it.each(files)("keeps the mode of an existing $name", async (f) => {
+    const configPath = join(workDir, "config.yml");
+    const settings = join(workDir, "settings.json");
+    writeFileSync(configPath, files[0].old);
+    writeFileSync(settings, files[1].old);
+    const target = f.name === "config.yml" ? configPath : settings;
+    chmodSync(target, 0o664);
+    await run(configPath, settings);
+    f.now(target);
+    expect(statSync(target).mode & 0o7777).toBe(0o664);
+  });
+
+  it.each(files)(
+    "a symbolic link $name stays a link and its target gets the content",
+    async (f) => {
+      mkdirSync(join(workDir, "dotfiles"));
+      const configPath = join(workDir, "config.yml");
+      const settings = join(workDir, "settings.json");
+      const real = join(workDir, "dotfiles", f.name);
+      writeFileSync(real, f.old);
+      const other = f.name === "config.yml" ? settings : configPath;
+      writeFileSync(other, files[f.name === "config.yml" ? 1 : 0].old);
+      const link = f.name === "config.yml" ? configPath : settings;
+      rmSync(link, { force: true });
+      symlinkSync(real, link);
+      await run(configPath, settings);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      f.now(real);
+      f.now(link);
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a write that fails leaves the old file and no temporary file",
+    async () => {
+      // A directory that cannot take a new entry, holding a file that could
+      // still be written to in place: only a temporary-file write fails here.
+      const dir = join(workDir, "locked");
+      mkdirSync(dir);
+      const configPath = join(dir, "config.yml");
+      writeFileSync(configPath, "# mine\nsome_key: 1\n");
+      chmodSync(dir, 0o500);
+      try {
+        await expect(
+          runInit({
+            configPath,
+            sink: "markdown-file",
+            yes: true,
+            installStopHook: false,
+            detect: detectFor(null),
+          }),
+        ).rejects.toThrow();
+        expect(readFileSync(configPath, "utf8")).toBe("# mine\nsome_key: 1\n");
+        expect(readdirSync(dir)).toEqual(["config.yml"]);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
+});
+
+describe("init --install-stop-hook without a Claude Code directory (real CLI)", () => {
+  const PKG = join(import.meta.dirname, "..");
+  const initCli = (args: string[]) => {
+    const claudeHome = join(workDir, "no-such-claude");
+    const r = spawnSync(
+      process.execPath,
+      ["--import", "tsx", join(PKG, "src", "cli.ts"), "init", "--yes", ...args],
+      {
+        cwd: PKG,
+        env: { ...process.env, CLAUDE_HOME: claudeHome },
+        encoding: "utf8",
+        timeout: 15_000,
+      },
+    );
+    return { r, claudeHome };
+  };
+
+  it("says why nothing was installed, exits 0 and still writes config.yml", () => {
+    const configPath = join(workDir, "config.yml");
+    const { r, claudeHome } = initCli([
+      "--sink",
+      "markdown-file",
+      "--install-stop-hook",
+      "--config",
+      configPath,
+    ]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("Stop-hook not installed");
+    expect(r.stdout).toContain(claudeHome);
+    expect(r.stdout).toContain("does not exist");
+    expect(r.stdout).toContain("CLAUDE_HOME");
+    expect(existsSync(configPath)).toBe(true);
+    expect(existsSync(claudeHome)).toBe(false);
+  }, 40_000);
+
+  it("keeps the old output without the flag", () => {
+    const { r, claudeHome } = initCli([
+      "--sink",
+      "markdown-file",
+      "--config",
+      join(workDir, "config.yml"),
+    ]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(
+      'Stop-hook not installed. Run "friction-log scan" manually',
+    );
+    expect(r.stdout).not.toContain(claudeHome);
+  }, 40_000);
 });
