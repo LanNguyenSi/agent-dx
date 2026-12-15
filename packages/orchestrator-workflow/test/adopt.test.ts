@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -558,6 +559,202 @@ describe("adopt", () => {
     expect(operatorManifest.targets[0].lastAppliedVersion).toBe(
       PACKAGE_VERSION,
     );
+  });
+});
+
+describe("adopt and apply: repository-controlled text is escaped", () => {
+  /** ESC, CR, LF and BEL inside one value: a value that can start a line of
+   * its own and send a terminal escape unless it is escaped. */
+  const EVIL = "\u001b[31m\rA\nB\u0007";
+  const ESCAPED = "\\u001b[31m\\rA\\nB\\u0007";
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+  /** Renames the target so its last path segment carries {@link EVIL}. */
+  function evilTarget(): string {
+    const renamed = `${target}${EVIL}`;
+    renameSync(target, renamed);
+    target = realpathSync(renamed);
+    return target;
+  }
+
+  const plain = (path: string) => path.replace(EVIL, "");
+
+  /** `init` and `uninstall` take the target as a plain argument. */
+  function runCommand(command: string, ...args: string[]) {
+    return spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", command, ...args],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, [OPERATOR_HOME_ENV]: home },
+      },
+    );
+  }
+
+  const rows: {
+    field: string;
+    run: () => ReturnType<typeof runAdopt>;
+    want: (stream: { stdout: string; stderr: string }) => string[];
+  }[] = [
+    {
+      field: "adopt: adopted path and status path",
+      run: () => {
+        initRepo();
+        return runAdopt(evilTarget());
+      },
+      want: () => [
+        `Adopted ${plain(target)}${ESCAPED} (registered: new`,
+        `clean  ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: installed version and pin",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.2${EVIL}`,
+        });
+        return runAdopt(target);
+      },
+      want: () => [`installed 0.0.1${ESCAPED}, pinned at 0.0.2${ESCAPED}`],
+    },
+    {
+      field: "adopt: pin on its own line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.1${EVIL}`,
+        });
+        return runAdopt(target);
+      },
+      want: () => [`pinned at 0.0.1${ESCAPED}`],
+    },
+    {
+      field: "adopt: knowledge warnings",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          knowledge: [{ path: `docs/kb${EVIL}`, repoRoot: `r${EVIL}` }],
+        });
+        return runAdopt(target);
+      },
+      want: () => [
+        `knowledge: missing configured knowledge path: docs/kb${ESCAPED}`,
+        `knowledge: missing configured knowledge repoRoot: r${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: target is not a directory (error message)",
+      run: () => runAdopt(`${target}${EVIL}`),
+      want: () => [`Target is not a directory: ${target}${ESCAPED}`],
+    },
+    {
+      field: "adopt: no install found (error message)",
+      run: () => runAdopt(evilTarget()),
+      want: () => [
+        `No orchestrator-workflow install found in ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: unreadable manifest (error message)",
+      run: () => {
+        initRepo();
+        const dir = evilTarget();
+        writeFileSync(repoManifestPath(dir), "{ not valid json", "utf8");
+        return runAdopt(dir);
+      },
+      want: () => [
+        `Unreadable repository manifest at ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: foreign manifest (error message)",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { kit: "other-tool" });
+        return runAdopt(evilTarget());
+      },
+      want: () => [
+        `${plain(target)}${ESCAPED}/.ai/workflow/manifest.json is not an orchestrator-workflow manifest`,
+      ],
+    },
+    {
+      field: "init: installing-into line and existing-install line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { version: `0.0.1${EVIL}` });
+        return runCommand("init", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Installing into ${plain(target)}${ESCAPED}`,
+        `Found existing install (v0.0.1${ESCAPED}, harnesses:`,
+      ],
+    },
+    {
+      field: "uninstall: header, removed paths, notes and footer",
+      run: () => {
+        initRepo();
+        tamper(target);
+        return runCommand("uninstall", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Uninstalling from ${plain(target)}${ESCAPED}`,
+        `  ${plain(target)}${ESCAPED}/AGENTS.md`,
+        `${plain(target)}${ESCAPED}/${REVIEWER_MD}: locally edited since install`,
+        `uninstalled from ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "uninstall: not-a-directory error",
+      run: () => runCommand("uninstall", `${target}${EVIL}`, "--yes"),
+      want: () => [`Target is not a directory: ${target}${ESCAPED}`],
+    },
+    {
+      field: "apply: existing-install line (version) and pin skip line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.2${EVIL}`,
+        });
+        seedOperatorManifest(defaults());
+        return runApply("--target", target, "--yes");
+      },
+      want: () => [
+        `Found existing install (v0.0.1${ESCAPED}, harnesses:`,
+        `Repository is pinned at 0.0.2${ESCAPED};`,
+      ],
+    },
+    {
+      field:
+        "apply: installing-into, registered path and malformed-pin warning",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { pin: 5 });
+        seedOperatorManifest(defaults());
+        return runApply("--target", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Installing into ${plain(target)}${ESCAPED}`,
+        `Registered ${plain(target)}${ESCAPED} in the operator manifest`,
+        `Ignoring a malformed pin in ${plain(target)}${ESCAPED}/.ai/workflow/manifest.json`,
+      ],
+    },
+  ];
+
+  it.each(rows)("$field", ({ run, want }) => {
+    const result = run();
+    expect(result.status, result.stderr).toBeLessThanOrEqual(2);
+    for (const stream of [result.stdout, result.stderr]) {
+      // Only the line breaks of the output itself may remain raw.
+      expect(stream.replace(/\n/g, "")).not.toMatch(CONTROL);
+    }
+    const output = `${result.stdout}\n${result.stderr}`;
+    for (const fragment of want(result)) expect(output).toContain(fragment);
   });
 });
 

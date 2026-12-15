@@ -9,6 +9,7 @@ import {
   symlinkSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -1057,6 +1058,167 @@ describe("CLI human output", () => {
     expect(result.stdout).toContain(
       "1 raw target entry the parser could not validate was dropped",
     );
+  });
+});
+
+describe("CLI human output: repository-controlled text is escaped", () => {
+  /** ESC, CR, LF and BEL inside one value: a value that can start a line of
+   * its own and send a terminal escape unless it is escaped. */
+  const EVIL = "\u001b[31m\rA\nB\u0007";
+  const ESCAPED = "\\u001b[31m\\rA\\nB\\u0007";
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+  /** Renames `dir` so its last path segment carries {@link EVIL}. */
+  function withEvilName(dir: string): string {
+    const renamed = `${dir}${EVIL}`;
+    renameSync(dir, renamed);
+    repos.push(renamed);
+    return renamed;
+  }
+
+  const rows: {
+    field: string;
+    run: () => { args: string[]; env: Record<string, string>; want: string[] };
+  }[] = [
+    {
+      field: "status path (registry path)",
+      run: () => {
+        const repo = withEvilName(makeRepo());
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: {},
+          want: [`clean  ${repo.replace(EVIL, "")}${ESCAPED}`],
+        };
+      },
+    },
+    {
+      field: "installed version and pin (version-lag)",
+      run: () => {
+        const repo = makeRepo();
+        setManifestField(repo, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.2${EVIL}`,
+        });
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: {},
+          want: [`installed 0.0.1${ESCAPED}, pinned at 0.0.2${ESCAPED}`],
+        };
+      },
+    },
+    {
+      field: "pin on its own line (pin equals installed version)",
+      run: () => {
+        const repo = makeRepo();
+        setManifestField(repo, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.1${EVIL}`,
+        });
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: {},
+          want: [`pinned at 0.0.1${ESCAPED}`],
+        };
+      },
+    },
+    {
+      field: "knowledge path and repoRoot warnings",
+      run: () => {
+        const repo = makeRepo();
+        setManifestField(repo, {
+          knowledge: [{ path: `docs/kb${EVIL}`, repoRoot: `r${EVIL}` }],
+        });
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: {},
+          want: [
+            `knowledge: missing configured knowledge path: docs/kb${ESCAPED}`,
+            `knowledge: missing configured knowledge repoRoot: r${ESCAPED}`,
+          ],
+        };
+      },
+    },
+    {
+      field: "codex warning (config file path from CODEX_HOME)",
+      run: () => {
+        const repo = makeRepo();
+        setManifestField(repo, { harnesses: ["codex"] });
+        writeFileSync(join(repo, "AGENTS.md"), "small\n", "utf8");
+        const codexHome = join(home, `codex${EVIL}`);
+        mkdirSync(codexHome, { recursive: true });
+        writeFileSync(
+          join(codexHome, "config.toml"),
+          "project_doc_max_bytes = 0\n",
+          "utf8",
+        );
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: { CODEX_HOME: codexHome },
+          want: [
+            `codex: codex budget: AGENTS.md is never loaded: the user config file ${join(home, "codex")}${ESCAPED}/config.toml`,
+          ],
+        };
+      },
+    },
+    {
+      field: "pruned target list (registry path)",
+      run: () => {
+        const repo = withEvilName(makeRepo());
+        registerHome(defaults(), [repo]);
+        rmSync(repo, { recursive: true, force: true });
+        return {
+          args: ["--prune"],
+          env: {},
+          want: [`pruned: ${repo.replace(EVIL, "")}${ESCAPED}`],
+        };
+      },
+    },
+    {
+      field: "operator home line",
+      run: () => {
+        const repo = makeRepo();
+        registerHome(defaults(), [repo]);
+        const evilHome = `${home}${EVIL}`;
+        renameSync(home, evilHome);
+        home = evilHome;
+        return {
+          args: [],
+          env: {},
+          want: [
+            `Operator home: ${evilHome.replace(EVIL, "")}${ESCAPED} (kit v`,
+          ],
+        };
+      },
+    },
+    {
+      field: "manifest files key (rejected, so no drift line)",
+      run: () => {
+        const repo = makeRepo();
+        const manifestPath = join(repo, ".ai", "workflow", "manifest.json");
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        manifest.files[`.claude/agents/x${EVIL}.md`] = "0".repeat(64);
+        writeFileSync(manifestPath, JSON.stringify(manifest), "utf8");
+        registerHome(defaults(), [repo]);
+        return { args: [], env: {}, want: ["clean  "] };
+      },
+    },
+  ];
+
+  it.each(rows)("$field", ({ run }) => {
+    const { args, env, want } = run();
+    const result = runCliWithEnv(env, ...args);
+    expect(result.status, result.stderr).toBe(0);
+    for (const stream of [result.stdout, result.stderr]) {
+      // Only the line breaks of the output itself may remain raw.
+      expect(stream.replace(/\n/g, "")).not.toMatch(CONTROL);
+    }
+    for (const fragment of want) expect(result.stdout).toContain(fragment);
+    expect(result.stdout).not.toContain("drift");
   });
 });
 

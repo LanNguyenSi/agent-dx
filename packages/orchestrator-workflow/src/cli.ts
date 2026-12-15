@@ -66,6 +66,18 @@ import {
 } from "./doctor.js";
 import type { DoctorReport, TargetReport } from "./doctor.js";
 
+/**
+ * Text that comes from a target repository, the operator registry or an
+ * option file reaches the terminal only through this escape, so none of it
+ * can start a line of its own or send a terminal escape sequence.
+ */
+const esc = escapeControlChars;
+
+/** The escaped message of a caught value, for a line printed on a terminal. */
+function errorText(error: unknown): string {
+  return esc(error instanceof Error ? error.message : String(error));
+}
+
 function isInteractive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
@@ -73,7 +85,7 @@ function isInteractive(): boolean {
 function showPaths(label: string, paths: string[]): void {
   if (paths.length === 0) return;
   console.log(`${label}:`);
-  for (const path of paths) console.log(`  ${path}`);
+  for (const path of paths) console.log(`  ${esc(path)}`);
 }
 
 /**
@@ -91,7 +103,7 @@ function installedForClause(harnesses: Harness[]): string {
 function requireDirectory(dir: string): string | undefined {
   const targetDir = resolve(dir);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
-    console.error(`Target is not a directory: ${targetDir}`);
+    console.error(`Target is not a directory: ${esc(targetDir)}`);
     process.exitCode = 1;
     return undefined;
   }
@@ -248,14 +260,14 @@ program
           : undefined;
         codexFallback = codexFallbackInputs(opts);
       } catch (error) {
-        console.error(error instanceof Error ? error.message : error);
+        console.error(errorText(error));
         process.exitCode = 2;
         return;
       }
 
       // Say where files will land BEFORE anything is written; an accidental
       // cwd (e.g. $HOME) is the most likely operator mistake.
-      console.log(`Installing into ${targetDir}`);
+      console.log(`Installing into ${esc(targetDir)}`);
       if (!existsSync(join(targetDir, ".git"))) {
         console.log(
           "Note: the target is not a git repository root. Pass a directory argument (init <dir>) if this is not the repo you meant.",
@@ -265,7 +277,7 @@ program
       const detected = detectHarnesses(targetDir);
       console.log(
         detected.length > 0
-          ? `Detected harness configs: ${detected.join(", ")}`
+          ? `Detected harness configs: ${esc(detected.join(", "))}`
           : "No existing harness configs detected",
       );
       // A previous install is the baseline; re-runs refresh it instead of
@@ -278,7 +290,9 @@ program
             ? previous.harnesses.join(", ")
             : "none recorded";
         console.log(
-          `Found existing install (${version.startsWith("unknown") ? version : `v${version}`}, harnesses: ${installedFor}, profile: ${previous.profile}, tiers: ${previous.tiers})`,
+          esc(
+            `Found existing install (${version.startsWith("unknown") ? version : `v${version}`}, harnesses: ${installedFor}, profile: ${previous.profile}, tiers: ${previous.tiers})`,
+          ),
         );
       }
 
@@ -303,7 +317,7 @@ program
         }),
       );
       for (const w of warnings) {
-        process.stderr.write(`${w}\n`);
+        process.stderr.write(`${esc(w)}\n`);
       }
 
       const report = runInit({
@@ -329,7 +343,7 @@ program
         "Conflicts (local edits kept, re-run with --force to overwrite)",
         report.conflicted,
       );
-      for (const note of report.notes) console.log(note);
+      for (const note of report.notes) console.log(esc(note));
       console.log(
         `\norchestrator-workflow v${PACKAGE_VERSION} ${installedForClause(harnesses)} (profile: ${profile}, tiers: ${tiers})`,
       );
@@ -404,11 +418,11 @@ program
           : undefined;
         codexFallback = codexFallbackInputs(opts);
       } catch (error) {
-        console.error(error instanceof Error ? error.message : error);
+        console.error(errorText(error));
         process.exitCode = 2;
         return;
       }
-      console.log(`Operator home: ${home}`);
+      console.log(`Operator home: ${esc(home)}`);
 
       const existing = readOperatorManifest(home);
       if (existing) {
@@ -417,7 +431,9 @@ program
             ? existing.defaults.harnesses.join(", ")
             : "none recorded";
         console.log(
-          `Found existing operator defaults (harnesses: ${installedFor}, profile: ${existing.defaults.profile}, tiers: ${existing.defaults.tiers})`,
+          esc(
+            `Found existing operator defaults (harnesses: ${installedFor}, profile: ${existing.defaults.profile}, tiers: ${existing.defaults.tiers})`,
+          ),
         );
       }
 
@@ -445,7 +461,7 @@ program
         opts: { ...opts, routing: routingPatch },
       });
       for (const w of warnings) {
-        process.stderr.write(`${w}\n`);
+        process.stderr.write(`${esc(w)}\n`);
       }
 
       {
@@ -456,10 +472,10 @@ program
             codexCatalog,
             codexFallback,
           )) {
-            process.stderr.write(`Warning: ${warning}\n`);
+            process.stderr.write(`Warning: ${esc(warning)}\n`);
           }
         } catch (error) {
-          console.error(error instanceof Error ? error.message : error);
+          console.error(errorText(error));
           process.exitCode = 2;
           return;
         }
@@ -517,7 +533,7 @@ program
       } catch (error) {
         if (!(error instanceof OperatorManifestBackupError)) throw error;
         process.stderr.write(
-          `Could not update the operator manifest at ${join(home, OPERATOR_MANIFEST_FILENAME)}: ${error.message}; nothing was changed.\n`,
+          `Could not update the operator manifest at ${esc(join(home, OPERATOR_MANIFEST_FILENAME))}: ${esc(error.message)}; nothing was changed.\n`,
         );
         process.exitCode = 1;
         return;
@@ -526,7 +542,7 @@ program
 
       if (result.state.kind === "unreadable") {
         process.stderr.write(
-          `Operator manifest at ${join(home, "manifest.json")} is unreadable; back it up and repair it (any recorded targets would be lost by overwriting it), or remove it and run setup again.\n`,
+          `Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; back it up and repair it (any recorded targets would be lost by overwriting it), or remove it and run setup again.\n`,
         );
         process.exitCode = 1;
         return;
@@ -538,14 +554,16 @@ program
           ? "updated"
           : "created";
 
-      console.log(`Harnesses: ${harnesses.join(", ")}`);
-      console.log(`Profile: ${profile}`);
+      console.log(`Harnesses: ${esc(harnesses.join(", "))}`);
+      console.log(`Profile: ${esc(profile)}`);
       console.log(
-        `Models: ${Object.entries(models)
-          .map(([role, model]) => `${role}=${model}`)
-          .join(", ")}`,
+        `Models: ${esc(
+          Object.entries(models)
+            .map(([role, model]) => `${role}=${model}`)
+            .join(", "),
+        )}`,
       );
-      console.log(`Tiers: ${tiers}`);
+      console.log(`Tiers: ${esc(String(tiers))}`);
       console.log(
         status === "created"
           ? "Created operator defaults."
@@ -568,7 +586,7 @@ program
   .action(async (dir: string, opts: { yes?: boolean; force?: boolean }) => {
     const targetDir = requireDirectory(dir);
     if (!targetDir) return;
-    console.log(`Uninstalling from ${targetDir}`);
+    console.log(`Uninstalling from ${esc(targetDir)}`);
 
     if (!opts.yes) {
       if (!isInteractive()) {
@@ -582,7 +600,7 @@ program
         {
           type: "confirm",
           name: "confirmed",
-          message: `Remove the orchestrator-workflow kit from ${targetDir}?`,
+          message: `Remove the orchestrator-workflow kit from ${esc(targetDir)}?`,
           default: false,
         },
       ]);
@@ -596,15 +614,15 @@ program
     try {
       report = runUninstall({ targetDir, force: opts.force });
     } catch (error) {
-      console.error(error instanceof Error ? error.message : error);
+      console.error(errorText(error));
       process.exitCode = 1;
       return;
     }
     showPaths("Removed", report.removed);
     showPaths("Kept (local edits or damaged fence)", report.kept);
     showPaths("Already absent", report.missing);
-    for (const note of report.notes) console.log(note);
-    console.log(`\norchestrator-workflow uninstalled from ${targetDir}`);
+    for (const note of report.notes) console.log(esc(note));
+    console.log(`\norchestrator-workflow uninstalled from ${esc(targetDir)}`);
   });
 
 /**
@@ -834,7 +852,7 @@ program
           : undefined;
         codexFallback = codexFallbackInputs(opts);
       } catch (error) {
-        console.error(error instanceof Error ? error.message : error);
+        console.error(errorText(error));
         process.exitCode = 2;
         return;
       }
@@ -852,7 +870,7 @@ program
         const trimmed = opts.pin.trim();
         if (trimmed === "" || /\s/.test(trimmed)) {
           console.error(
-            `Invalid --pin value: ${JSON.stringify(opts.pin)}; must be non-empty with no internal whitespace`,
+            `Invalid --pin value: ${esc(JSON.stringify(opts.pin))}; must be non-empty with no internal whitespace`,
           );
           process.exitCode = 2;
           return;
@@ -870,7 +888,7 @@ program
       const state = operatorManifestState(home);
       if (state.kind === "unreadable") {
         console.error(
-          `Operator manifest at ${join(home, "manifest.json")} is unreadable; back it up and repair it, or remove it and run \`orchestrator-workflow setup\` again.`,
+          `Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; back it up and repair it, or remove it and run \`orchestrator-workflow setup\` again.`,
         );
         process.exitCode = 1;
         return;
@@ -904,7 +922,9 @@ program
               ? "none (recorded templates-only)"
               : "none recorded";
         console.log(
-          `Found existing install (${version.startsWith("unknown") ? version : `v${version}`}, harnesses: ${installedFor}, profile: ${repoManifest.profile}, tiers: ${repoManifest.tiers})`,
+          esc(
+            `Found existing install (${version.startsWith("unknown") ? version : `v${version}`}, harnesses: ${installedFor}, profile: ${repoManifest.profile}, tiers: ${repoManifest.tiers})`,
+          ),
         );
       }
 
@@ -917,7 +937,7 @@ program
       // target is simply unpinned.
       if (repoManifestHasMalformedPin(targetDir)) {
         process.stderr.write(
-          `Ignoring a malformed pin in ${join(targetDir, ".ai", "workflow", "manifest.json")}; the pin gate did not run\n`,
+          `Ignoring a malformed pin in ${esc(join(targetDir, ".ai", "workflow", "manifest.json"))}; the pin gate did not run\n`,
         );
       }
 
@@ -933,7 +953,7 @@ program
       );
       if (repoPin && repoPin !== PACKAGE_VERSION && !pinOverridden) {
         console.log(
-          `Repository is pinned at ${repoPin}; this operator install is v${PACKAGE_VERSION}. Skipping.`,
+          `Repository is pinned at ${esc(repoPin)}; this operator install is v${PACKAGE_VERSION}. Skipping.`,
         );
         return;
       }
@@ -943,7 +963,7 @@ program
       // returned): an accidental cwd read as `--target` is the most likely
       // operator mistake, and a skipped run must not claim an install is
       // starting. Mirrors `init`'s own "Installing into"/git-root note.
-      console.log(`Installing into ${targetDir}`);
+      console.log(`Installing into ${esc(targetDir)}`);
       if (!existsSync(join(targetDir, ".git"))) {
         console.log(
           "Note: the target is not a git repository root. Pass a different --target if this is not the repo you meant.",
@@ -1003,7 +1023,7 @@ program
         ),
       );
       for (const w of warnings) {
-        process.stderr.write(`${w}\n`);
+        process.stderr.write(`${esc(w)}\n`);
       }
 
       // `--unpin` clears; an explicit `--pin <version>` sets or replaces
@@ -1049,7 +1069,7 @@ program
         "Conflicts (local edits kept, re-run with --force to overwrite)",
         report.conflicted,
       );
-      for (const note of report.notes) console.log(note);
+      for (const note of report.notes) console.log(esc(note));
       console.log(
         `\norchestrator-workflow v${PACKAGE_VERSION} ${installedForClause(harnesses)} (profile: ${profile}, tiers: ${tiers})`,
       );
@@ -1097,13 +1117,13 @@ program
       } catch (error) {
         if (error instanceof OperatorManifestBackupError) {
           console.error(
-            `Could not update the operator manifest at ${join(home, "manifest.json")}: ${error.message}; the kit was installed into ${targetDir} but the target was not registered. Fix the backup path and re-run \`apply\` to register it.`,
+            `Could not update the operator manifest at ${esc(join(home, "manifest.json"))}: ${esc(error.message)}; the kit was installed into ${esc(targetDir)} but the target was not registered. Fix the backup path and re-run \`apply\` to register it.`,
           );
           process.exitCode = 1;
           return;
         }
         if (error instanceof OperatorManifestLockTimeoutError) {
-          const manifestPath = join(home, "manifest.json");
+          const manifestPath = esc(join(home, "manifest.json"));
           console.error(
             `Could not lock the operator manifest at ${manifestPath} (another orchestrator-workflow command holds it); the kit was installed but the target was not registered. Re-run \`apply\` to register it.`,
           );
@@ -1118,10 +1138,12 @@ program
       if (result.state.kind !== "ok") {
         const manifestPath = join(home, "manifest.json");
         console.error(
-          applyRegistrationFailureMessage(
-            result.state.kind,
-            manifestPath,
-            targetDir,
+          esc(
+            applyRegistrationFailureMessage(
+              result.state.kind,
+              manifestPath,
+              targetDir,
+            ),
           ),
         );
         process.exitCode = 1;
@@ -1130,8 +1152,8 @@ program
 
       console.log(
         alreadyRegistered
-          ? `Refreshed the registry entry for ${resolvedTargetPath}`
-          : `Registered ${resolvedTargetPath} in the operator manifest`,
+          ? `Refreshed the registry entry for ${esc(resolvedTargetPath)}`
+          : `Registered ${esc(resolvedTargetPath)} in the operator manifest`,
       );
     },
   );
@@ -1164,7 +1186,8 @@ program
         process.env[DOCTOR_TEST_LOCK_TIMEOUT_ENV],
         opts.prune,
       );
-    if (lockTimeoutWarning) console.error(`warning: ${lockTimeoutWarning}`);
+    if (lockTimeoutWarning)
+      console.error(`warning: ${esc(lockTimeoutWarning)}`);
 
     let report: DoctorReport;
     try {
@@ -1202,8 +1225,8 @@ program
       } else {
         console.error(
           isLockTimeout
-            ? `Could not acquire the operator manifest lock at ${home} (another orchestrator-workflow command holds it): ${message}`
-            : `Could not update the operator manifest at ${home}: ${message}`,
+            ? `Could not acquire the operator manifest lock at ${esc(home)} (another orchestrator-workflow command holds it): ${esc(message)}`
+            : `Could not update the operator manifest at ${esc(home)}: ${esc(message)}`,
         );
       }
       process.exitCode = 2;
@@ -1213,11 +1236,11 @@ program
     // Prune side effects go to stderr in both output modes, so `--json`
     // stdout stays one object.
     for (const line of report.pruneWarnings ?? []) {
-      console.error(`warning: ${line}`);
+      console.error(`warning: ${esc(line)}`);
     }
     if (report.backupPath !== undefined) {
       console.error(
-        `backup: the previous operator manifest was saved to ${report.backupPath}; copy it over ${join(report.operatorHome, OPERATOR_MANIFEST_FILENAME)} to undo the prune`,
+        `backup: the previous operator manifest was saved to ${esc(report.backupPath)}; copy it over ${esc(join(report.operatorHome, OPERATOR_MANIFEST_FILENAME))} to undo the prune`,
       );
     }
 
@@ -1246,9 +1269,8 @@ program
     }
 
     if (report.error === "operator-manifest-unreadable") {
-      const manifestPath = join(
-        report.operatorHome,
-        OPERATOR_MANIFEST_FILENAME,
+      const manifestPath = esc(
+        join(report.operatorHome, OPERATOR_MANIFEST_FILENAME),
       );
       console.error(
         `Operator manifest at ${manifestPath} is unreadable; back it up and repair it, or remove it and run \`orchestrator-workflow setup\` again.`,
@@ -1258,7 +1280,7 @@ program
     }
 
     console.log(
-      `Operator home: ${report.operatorHome} (kit v${report.operatorVersion})`,
+      `Operator home: ${esc(report.operatorHome)} (kit v${report.operatorVersion})`,
     );
 
     const counts = new Map<string, number>();
@@ -1276,7 +1298,7 @@ program
     );
     if (opts.prune) {
       console.log(
-        `pruned: ${report.pruned.length > 0 ? `${report.pruned.join(", ")}\nhint: restore a pruned target with \`orchestrator-workflow adopt <dir>\`.` : "(none)"}`,
+        `pruned: ${report.pruned.length > 0 ? `${esc(report.pruned.join(", "))}\nhint: restore a pruned target with \`orchestrator-workflow adopt <dir>\`.` : "(none)"}`,
       );
       // Printed only when the file actually held a raw target entry the
       // parser could not validate (fix-round-2, review finding M3): the
@@ -1306,9 +1328,9 @@ function printTargetDetail(
   target: TargetReport,
   operatorVersion: string,
 ): void {
-  console.log(`${target.status}  ${target.path}`);
+  console.log(`${target.status}  ${esc(target.path)}`);
   if (target.status === "unverifiable" && target.reason) {
-    console.log(`  ${target.reason}`);
+    console.log(`  ${esc(target.reason)}`);
   }
   // Divergence and version-lag detail lines print for both `divergent`
   // and `drift` status lines (fix-round-2, review finding L6): a drift
@@ -1322,38 +1344,42 @@ function printTargetDetail(
   ) {
     if (target.divergence.profile) {
       console.log(
-        `  profile: repo=${target.repoProfile}, operator=${target.operatorProfile}`,
+        esc(
+          `  profile: repo=${target.repoProfile}, operator=${target.operatorProfile}`,
+        ),
       );
     }
     if (target.divergence.tiers) {
       console.log(
-        `  tiers: repo=${target.repoTiers}, operator=${target.operatorTiers}`,
+        esc(
+          `  tiers: repo=${target.repoTiers}, operator=${target.operatorTiers}`,
+        ),
       );
     }
     if (target.divergence.models) {
-      console.log(`  models: ${target.divergentModelRoles.join(", ")}`);
+      console.log(`  models: ${esc(target.divergentModelRoles.join(", "))}`);
     }
     if (target.divergence.routing) {
       console.log("  routing: repo and operator selections differ");
     }
   }
   for (const gap of target.routingComparisonGaps ?? []) {
-    console.log(`  Routing comparison incomplete: ${gap}`);
+    console.log(`  Routing comparison incomplete: ${esc(gap)}`);
   }
   // Knowledge-bundle warnings print for every status: they never change
   // the status line, so without this line a plain `doctor` run would show
   // `clean` and hide them (they are otherwise only in `--json`).
   for (const warning of target.knowledgeWarnings ?? []) {
-    console.log(`  knowledge: ${warning}`);
+    console.log(`  knowledge: ${esc(warning)}`);
   }
   // Codex instruction-budget warnings likewise print for every status,
   // for the same reason.
   for (const warning of target.codexWarnings ?? []) {
-    console.log(`  codex: ${warning}`);
+    console.log(`  codex: ${esc(warning)}`);
   }
   // Run-pointer warnings print for every status, for the same reason.
   for (const warning of target.pointerWarnings ?? []) {
-    console.log(`  pointer: ${escapeControlChars(warning)}`);
+    console.log(`  pointer: ${esc(warning)}`);
   }
   const showsVersionLagDetail =
     (target.status === "version-lag" ||
@@ -1368,17 +1394,19 @@ function printTargetDetail(
     // target.
     console.log(
       target.pin
-        ? `  installed ${target.installedVersion}, pinned at ${target.pin}`
-        : `  installed ${target.installedVersion}, operator ${operatorVersion}`,
+        ? esc(`  installed ${target.installedVersion}, pinned at ${target.pin}`)
+        : esc(
+            `  installed ${target.installedVersion}, operator ${operatorVersion}`,
+          ),
     );
   }
   if (target.status === "drift" && target.driftFiles) {
     for (const file of target.driftFiles) {
-      console.log(`  ${file}`);
+      console.log(`  ${esc(file)}`);
     }
   }
   if (target.pin && !showsVersionLagDetail) {
-    console.log(`  pinned at ${target.pin}`);
+    console.log(`  pinned at ${esc(target.pin)}`);
   }
 }
 
@@ -1475,7 +1503,7 @@ program
           }),
         );
       } else {
-        console.error(message);
+        console.error(esc(message));
       }
       process.exitCode = 2;
     }
@@ -1706,14 +1734,14 @@ program
       // the detail lines and the stderr note below).
       printTargetDetail(targetReport, PACKAGE_VERSION);
       console.error(
-        `Unexpected status ${targetReport.status} for a target whose directory and manifest were just verified; treat this as a bug.`,
+        `Unexpected status ${esc(targetReport.status)} for a target whose directory and manifest were just verified; treat this as a bug.`,
       );
       process.exitCode = exitCode;
       return;
     }
 
     console.log(
-      `Adopted ${resolvedTargetPath} (registered: ${registered}; operator defaults ${
+      `Adopted ${esc(resolvedTargetPath)} (registered: ${registered}; operator defaults ${
         bootstrapped ? "bootstrapped from this repository" : "kept"
       })`,
     );
@@ -2177,7 +2205,7 @@ runCloseCommand.exitOverride((err) => {
 });
 
 program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(errorText(error));
   process.exitCode = 1;
 });
 
@@ -2227,9 +2255,9 @@ function reportOperatorManifestRewrite(
 ): void {
   if (rewrite === undefined) return;
   for (const line of rewrite.warnings) {
-    console.error(`warning: ${line}`);
+    console.error(`warning: ${esc(line)}`);
   }
   console.error(
-    `backup: the previous operator manifest was saved to ${rewrite.backupPath}; copy it over ${join(home, OPERATOR_MANIFEST_FILENAME)} to undo the rewrite`,
+    `backup: the previous operator manifest was saved to ${esc(rewrite.backupPath)}; copy it over ${esc(join(home, OPERATOR_MANIFEST_FILENAME))} to undo the rewrite`,
   );
 }
