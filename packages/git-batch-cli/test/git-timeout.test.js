@@ -410,6 +410,14 @@ test("sync stops the targeted fetch of a repository whose refspec does not map t
   assert.equal(entry.outcome, "error");
   assert.equal(entry.reason, "timeout");
   assert.match(entry.error, /narrow: git fetch did not finish within 1 s and was stopped/);
+  // the error row keeps what the fetch phase collected: the plain fetch that
+  // completed is an action, the targeted fetch that was stopped is not, and
+  // the fields read before it are there
+  assert.deepEqual(entry.actions, [{ command: "git fetch --all --prune", dryRun: false }]);
+  assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.targetBranch, "main");
+  assert.equal(entry.clean, true);
+  assert.deepEqual(entry.counts, { staged: 0, unstaged: 0, untracked: 0 });
   await expectNothingLeft(stand);
 });
 

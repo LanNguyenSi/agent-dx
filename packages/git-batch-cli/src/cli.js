@@ -787,7 +787,7 @@ async function runFetch(repos, options) {
       await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
       return result;
     } catch (error) {
-      return repoError(repo, error, result.actions);
+      return repoError(repo, error, result);
     }
   });
 }
@@ -845,6 +845,8 @@ async function runSync(repos, options) {
       try {
         return await fetchForSync(repo, options, context);
       } catch (error) {
+        // fetchForSync reports its own failures with what it collected; this
+        // is the net for anything thrown around it, which has no row to keep.
         return { result: repoError(repo, error) };
       }
     }
@@ -859,8 +861,18 @@ async function runSync(repos, options) {
 
 // Fetch phase of one repository. Returns its result so far and, when a
 // checkout and merge are still due, the target branch for the merge phase.
+// A failure anywhere below the status read returns an error row that keeps
+// what this phase already collected (its fields and the actions that
+// completed); a status read that fails has collected nothing, so its row is
+// the plain one.
 async function fetchForSync(repo, options, context) {
-  const status = collectRepoStatus(repo.path);
+  let status;
+  try {
+    status = collectRepoStatus(repo.path);
+  } catch (error) {
+    return { result: repoError(repo, error) };
+  }
+
   const result = {
     repo: repo.name,
     path: repo.path,
@@ -873,65 +885,71 @@ async function fetchForSync(repo, options, context) {
     actions: []
   };
 
-  if (!status.clean && !options.includeDirty) {
-    result.outcome = "skipped_dirty";
-    result.reason = "worktree_dirty";
-    return { result };
-  }
-
-  // A detached HEAD whose commit no local branch contains exists only in
-  // this checkout: checking out the target branch would leave it on no ref,
-  // reachable from the reflog alone. Such a repository is skipped, and the
-  // commit it leaves in place is reported, so the operator can name it. A
-  // commit some local branch contains is switched away from as before,
-  // because that branch keeps it. The dirty skip above keeps precedence:
-  // without --include-dirty a dirty repository is skipped before any of
-  // these calls. Both calls are read-only and neither may fail quietly: a
-  // failure throws to runSync, which reports the repository with an error
-  // outcome, and the merge phase then runs nothing for it (fail closed: no
-  // checkout without knowing the answer).
-  if (status.detached) {
-    const headSha = detachedHeadSha(repo.path);
-    if (!localBranchContains(repo.path, headSha)) {
+  try {
+    if (!status.clean && !options.includeDirty) {
       result.outcome = "skipped_dirty";
-      result.reason = "detached_head";
-      result.headSha = headSha;
+      result.reason = "worktree_dirty";
       return { result };
     }
+
+    // A detached HEAD whose commit no local branch contains exists only in
+    // this checkout: checking out the target branch would leave it on no ref,
+    // reachable from the reflog alone. Such a repository is skipped, and the
+    // commit it leaves in place is reported, so the operator can name it. A
+    // commit some local branch contains is switched away from as before,
+    // because that branch keeps it. The dirty skip above keeps precedence:
+    // without --include-dirty a dirty repository is skipped before any of
+    // these calls. Both calls are read-only and neither may fail quietly: a
+    // failure ends this phase with an error outcome that keeps the status
+    // fields read above, and the merge phase then runs nothing for it (fail
+    // closed: no checkout without knowing the answer).
+    if (status.detached) {
+      const headSha = detachedHeadSha(repo.path);
+      if (!localBranchContains(repo.path, headSha)) {
+        result.outcome = "skipped_dirty";
+        result.reason = "detached_head";
+        result.headSha = headSha;
+        return { result };
+      }
+    }
+
+    await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
+
+    const targetBranch = detectProtectedBranch(repo.path, options.protectedBranches, {
+      preferConfigured: options.protectedBranchesExplicit,
+      requireRemote: true
+    });
+    result.targetBranch = targetBranch;
+
+    if (!targetBranch) {
+      result.outcome = "skipped_no_protected_branch";
+      result.reason = "no_remote_protected_branch_detected";
+      return { result };
+    }
+
+    // `fetch --all` only refreshes origin/<target> when origin is not skipped
+    // and its fetch refspec maps the branch. Otherwise fetch just that branch,
+    // as the old `git pull` implicitly did.
+    if (needsTargetFetch(repo.path, targetBranch)) {
+      await executeSharedGitCommand(
+        repo,
+        ["fetch", "origin", `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`],
+        options,
+        result,
+        context
+      );
+    }
+
+    return { result, mergeTarget: targetBranch };
+  } catch (error) {
+    return { result: repoError(repo, error, result) };
   }
-
-  await executeSharedGitCommand(repo, ["fetch", "--all", "--prune"], options, result, context);
-
-  const targetBranch = detectProtectedBranch(repo.path, options.protectedBranches, {
-    preferConfigured: options.protectedBranchesExplicit,
-    requireRemote: true
-  });
-  result.targetBranch = targetBranch;
-
-  if (!targetBranch) {
-    result.outcome = "skipped_no_protected_branch";
-    result.reason = "no_remote_protected_branch_detected";
-    return { result };
-  }
-
-  // `fetch --all` only refreshes origin/<target> when origin is not skipped
-  // and its fetch refspec maps the branch. Otherwise fetch just that branch,
-  // as the old `git pull` implicitly did.
-  if (needsTargetFetch(repo.path, targetBranch)) {
-    await executeSharedGitCommand(
-      repo,
-      ["fetch", "origin", `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`],
-      options,
-      result,
-      context
-    );
-  }
-
-  return { result, mergeTarget: targetBranch };
 }
 
 // Merge phase of one repository: nothing to do for one the fetch phase
-// already settled (skipped or failed).
+// already settled (skipped or failed). A failure here returns the error row
+// of the result collected so far: the fetch phase's actions, the branch the
+// checkout really landed on, and the fields read before the merge.
 async function mergeForSync(repo, pending, options) {
   const { result, mergeTarget } = pending;
   if (!mergeTarget) {
@@ -940,6 +958,13 @@ async function mergeForSync(repo, pending, options) {
 
   try {
     await ensureCheckedOut(repo.path, result.currentBranch, mergeTarget, options, result);
+    // A checkout that ran left the worktree on the target branch, so that is
+    // the branch to report, and the merge failing below does not change it:
+    // currentBranch names where the checkout really is. A dry run switched
+    // nothing, so it keeps reporting the branch it started on.
+    if (!options.dryRun) {
+      result.currentBranch = mergeTarget;
+    }
     // The fetch phase already updated origin/<target>; merging the local
     // remote-tracking ref avoids a second network roundtrip that
     // `git pull` would make. The fully qualified ref cannot be shadowed by a
@@ -951,12 +976,9 @@ async function mergeForSync(repo, pending, options) {
       result
     );
 
-    if (!options.dryRun) {
-      result.currentBranch = mergeTarget;
-    }
     return result;
   } catch (error) {
-    return repoError(repo, error);
+    return repoError(repo, error, result);
   }
 }
 
@@ -1207,10 +1229,11 @@ async function ensureCheckedOut(repoPath, currentBranch, targetBranch, options, 
 }
 
 async function executeGitCommand(repoPath, args, options, result) {
-  result.actions.push({
+  const action = {
     command: ["git", ...args].join(" "),
     dryRun: options.dryRun
-  });
+  };
+  result.actions.push(action);
 
   if (options.dryRun) {
     return;
@@ -1223,14 +1246,25 @@ async function executeGitCommand(repoPath, args, options, result) {
   // Only a fetch gets a time limit: checkout and merge are never stopped
   // half way. The limit is the third argument of the runner.
   const runner = options.gitRunner || runGitAsync;
-  const execution = await runner(
-    repoPath,
-    args,
-    args[0] === "fetch" ? { timeoutMs: gitTimeoutMs(options) } : {}
-  );
-  if (execution.code !== 0) {
-    const stderr = execution.stderr.trim() || execution.stdout.trim();
-    throw new Error(`${path.basename(repoPath)}: ${stderr}`);
+  try {
+    const execution = await runner(
+      repoPath,
+      args,
+      args[0] === "fetch" ? { timeoutMs: gitTimeoutMs(options) } : {}
+    );
+    if (execution.code !== 0) {
+      const stderr = execution.stderr.trim() || execution.stdout.trim();
+      throw new Error(`${path.basename(repoPath)}: ${stderr}`);
+    }
+  } catch (error) {
+    // The command did not complete, so it is not an action that ran: take
+    // it back out, and an error row built from this result lists only the
+    // commands that succeeded before the failure.
+    const index = result.actions.indexOf(action);
+    if (index !== -1) {
+      result.actions.splice(index, 1);
+    }
+    throw error;
   }
 }
 
@@ -1284,13 +1318,24 @@ async function executeSharedGitCommand(repo, args, options, result, context) {
     return;
   }
 
-  result.actions.push({
+  const waited = {
     command: ["git", ...args].join(" "),
     dryRun: options.dryRun,
     skipped: true,
     sharedWith: existing.owner
-  });
-  await existing.promise;
+  };
+  result.actions.push(waited);
+  try {
+    await existing.promise;
+  } catch (error) {
+    // The fetch this repository waited for failed, so no fetch succeeded
+    // for it: an error row lists only commands that completed.
+    const index = result.actions.indexOf(waited);
+    if (index !== -1) {
+      result.actions.splice(index, 1);
+    }
+    throw error;
+  }
 }
 
 // True when `git fetch --all` will not refresh refs/remotes/origin/<branch>.
@@ -1987,6 +2032,11 @@ function printResults(command, results, io) {
   for (const entry of results) {
     if (entry.outcome === "error") {
       io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
+      // an error row that ran something before it failed says so, the same
+      // second line a successful row gets
+      if (entry.actions && entry.actions.length > 0) {
+        io.out(`  ${renderActions(entry.actions)}`);
+      }
       continue;
     }
     const counts = normalizeCounts(entry.counts);
@@ -2004,15 +2054,27 @@ function printResults(command, results, io) {
   }
 }
 
-function repoError(repo, error, actions = []) {
+// The error row of one repository. `known` is the result collected so far, or
+// null when nothing was collected yet (the failure came before the first
+// field). A row built from `known` keeps the fields the successful row would
+// have carried at that point, with `outcome` flipped to "error" and the
+// message in `error`. Its `actions` are the git commands that completed
+// successfully before the failure: a command that failed or was stopped is
+// not in there (executeGitCommand takes it back out), so an error row tells
+// an automation caller how far the repository got.
+function repoError(repo, error, known = null) {
+  // a null reason is the success-row placeholder; an error row carries a
+  // reason only when it is "timeout"
+  const { reason, ...rest } = known || {};
   return {
+    ...rest,
     repo: repo.name,
     path: repo.path,
     outcome: "error",
     error: error && error.message ? error.message : String(error),
     // only a call stopped at its time limit carries a reason
     ...(error && error.reason === "timeout" ? { reason: "timeout" } : {}),
-    actions
+    actions: (known && known.actions) || []
   };
 }
 
@@ -2034,7 +2096,13 @@ function determineExitCode(command, results, strict) {
   }
 
   if (command === "status") {
-    return results.some((entry) => entry.clean === false) ? 1 : 0;
+    // a dirty worktree and a --fetch that failed both make the row stale or
+    // untrustworthy, so both are actionable under --strict; without --strict
+    // a failed fetch stays a note on the row (the other fields still came
+    // from local refs) and the run exits 0
+    return results.some((entry) => entry.clean === false || entry.outcome === "fetch_failed")
+      ? 1
+      : 0;
   }
 
   if (command === "dirty") {

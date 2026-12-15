@@ -43,6 +43,20 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// git-batch the way a user starts it: the bin, a node child of its own. What
+// a caller observes is stdout, stderr and the exit code, so the rows that
+// report partial work or a stale fetch are checked where automation sees them.
+function runBin(argv) {
+  const binPath = path.resolve(__dirname, "..", "bin", "git-batch.js");
+  const child = spawnSync(process.execPath, [binPath, ...argv], {
+    encoding: "utf8",
+    timeout: 30000,
+    killSignal: "SIGKILL"
+  });
+  assert.equal(child.error, undefined, String(child.error && child.error.message));
+  return child;
+}
+
 function setupClonedRepo(workspaceRoot, repoName) {
   const originPath = path.join(workspaceRoot, `${repoName}-origin.git`);
   const seedPath = path.join(workspaceRoot, `${repoName}-seed`);
@@ -517,6 +531,42 @@ test("runStatus surfaces fetch_failed without aborting the batch", async () => {
   // other repos still completed normally.
   assert.equal(byRepo["broken-remote-repo"].upstream, "origin/main");
   assert.equal(typeof byRepo["broken-remote-repo"].behind, "number");
+});
+
+// A failed --fetch says the row may be stale, which is actionable for an
+// automation caller. Each row below is one input combination of --fetch and
+// --strict over a workspace whose second repository has an unreachable
+// origin, so its row is the only fetch_failed one. The JSON exitCode must
+// equal the exit code of the process in every row.
+test("status --fetch --strict exits 1 on a fetch_failed row", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-status-strict-"));
+  setupClonedRepo(root, "healthy");
+  const broken = setupClonedRepo(root, "broken-remote");
+  git(broken.repoPath, ["remote", "set-url", "origin", path.join(root, "does-not-exist.git")]);
+  // the fixture leaves the seed clones of both repositories in the same root
+  const outcomes = (stdout) =>
+    Object.fromEntries(JSON.parse(stdout).results.map((entry) => [entry.repo, entry.outcome]));
+
+  const strict = runBin(["status", root, "--fetch", "--strict", "--json"]);
+  assert.equal(strict.status, 1, strict.stderr);
+  const payload = JSON.parse(strict.stdout);
+  assert.equal(payload.exitCode, strict.status);
+  assert.deepEqual(outcomes(strict.stdout), {
+    "broken-remote": "fetch_failed",
+    "broken-remote-seed": "ok",
+    healthy: "ok",
+    "healthy-seed": "ok"
+  });
+
+  const lenient = runBin(["status", root, "--fetch", "--json"]);
+  assert.equal(lenient.status, 0, "without --strict a failed fetch keeps exit code 0");
+  assert.equal(JSON.parse(lenient.stdout).exitCode, lenient.status);
+  assert.equal(outcomes(lenient.stdout)["broken-remote"], "fetch_failed");
+
+  const cleanRun = runBin(["status", root, "--fetch", "--strict", "--json", "--only", "/^healthy$/"]);
+  assert.equal(cleanRun.status, 0, "a strict run over clean, fetched repositories exits 0");
+  assert.equal(JSON.parse(cleanRun.stdout).exitCode, cleanRun.status);
+  assert.deepEqual(outcomes(cleanRun.stdout), { healthy: "ok" });
 });
 
  test("runStatus honours fetch concurrency cap", async () => {
@@ -1030,6 +1080,25 @@ test("fetch and sync share one fetch across linked worktrees of one repository",
   assert.equal(synced.find((entry) => entry.repo === "main-wt").outcome, "ok");
   assert.ok(synced.every((entry) => !/lock/.test(entry.error || "")));
   assert.equal(syncTracker.commands.filter((command) => command.includes(" fetch ")).length, 1);
+});
+
+// The success shape (skipped entry with sharedWith) is pinned above. When the
+// fetch the siblings wait for fails, none of them completed a fetch, so no row
+// of an error lists one.
+test("fetch and sync of linked worktrees with an unreachable origin list no fetch that failed", () => {
+  const { ws, repo } = setupWorktreeGroup("git-batch-worktrees-down-", 2);
+  git(path.join(ws, "main-wt"), ["remote", "set-url", "origin", path.join(repo.seedPath, "..", "missing.git")]);
+  for (const command of ["fetch", "sync"]) {
+    const run = runBin([command, ws, "--json"]);
+    assert.equal(run.status, 1, run.stderr);
+    const { results } = JSON.parse(run.stdout);
+    assert.equal(results.length, 3);
+    for (const entry of results) {
+      assert.equal(entry.outcome, "error", `${command} ${entry.repo}`);
+      assert.deepEqual(entry.actions, [], `${command} ${entry.repo}`);
+      assert.equal("reason" in entry, false, `${command} ${entry.repo}`);
+    }
+  }
 });
 
 test("fetch and sync of linked worktrees succeed with real git at default concurrency", async () => {
@@ -2283,4 +2352,74 @@ test("sync switches away from a detached HEAD that only a non-target local branc
   assert.ok(!isDetached(repo.repoPath));
   assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
   assert.equal(git(repo.repoPath, ["rev-parse", "refs/heads/feature/x"]).trim(), featureSha);
+});
+
+// No switch ran: the worktree already sits on the target branch, so the row
+// lists the fetch only and names the branch the run started on. (A merge
+// failing right after a switch that creates a tracking branch cannot be
+// produced with real git: the new branch starts at origin/<target>, so the
+// fast-forward is a no-op.)
+test("sync of a failed merge without a switch lists the fetch only and keeps the branch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-noswitch-"));
+  const repo = setupClonedRepo(root, "stale-main");
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
+  git(repo.repoPath, ["add", "local.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "local only"]);
+  advanceRemote(repo, "main");
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 1, run.stderr);
+  const [entry] = JSON.parse(run.stdout).results;
+  assert.equal(entry.outcome, "error");
+  assert.match(entry.error, /fast-forward|diverging/i);
+  assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.targetBranch, "main");
+  assert.deepEqual(entry.actions, [{ command: "git fetch --all --prune", dryRun: false }]);
+});
+
+// A sync that fails after git commands already ran must tell its consumer how
+// far it got: the actions that completed, the fields already read, and the
+// branch the checkout really left the repository on. The row is checked where
+// automation sees it: the bin, its JSON and its text output. The fixture sits
+// on a feature branch with a local-only commit on main, so the switch to the
+// target succeeds and the fast-forward of the diverged main is what fails.
+test("sync of a failed merge reports the actions that ran and the branch it is on", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-"));
+  const repo = setupClonedRepo(root, "stale-main");
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
+  git(repo.repoPath, ["add", "local.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "local only"]);
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature"]);
+  advanceRemote(repo, "main");
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 1, run.stderr);
+  const payload = JSON.parse(run.stdout);
+  assert.equal(payload.exitCode, run.status);
+  const [entry] = payload.results;
+  assert.equal(entry.repo, "stale-main");
+  assert.equal(entry.outcome, "error");
+  assert.match(entry.error, /fast-forward|diverging/i);
+  // the checkout landed on main and the merge never moved anything: the row
+  // says where the worktree really is, not where the run started
+  assert.equal(entry.currentBranch, "main");
+  assert.equal(git(repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+  assert.equal(entry.targetBranch, "main");
+  assert.equal(entry.clean, true);
+  assert.deepEqual(entry.counts, { staged: 0, unstaged: 0, untracked: 0 });
+  // the fetch and the checkout completed; the merge that failed is not there
+  assert.deepEqual(entry.actions, [
+    { command: "git fetch --all --prune", dryRun: false },
+    { command: "git checkout --end-of-options main", dryRun: false }
+  ]);
+
+  // Text output shows those actions on a second line, the way it does for a
+  // successful row. Back on the branch the run above started on, so this run
+  // switches again and runs the same commands.
+  git(repo.repoPath, ["checkout", "-q", "feature"]);
+  const text = runBin(["sync", root]);
+  assert.equal(text.status, 1, text.stderr);
+  const lines = text.stdout.split("\n");
+  assert.ok(lines[0].startsWith("stale-main: outcome=error message="), JSON.stringify(lines));
+  assert.equal(lines[1], "  git fetch --all --prune -> git checkout --end-of-options main");
 });

@@ -1146,14 +1146,36 @@ test("sync: a repository whose fetch fails or whose merge fails does not stop th
     ["diverged", "error"],
     ["fine", "ok"]
   ]);
-  // an error entry has the shape it always had: no fields of the result so far
-  for (const entry of results.slice(0, 2)) {
-    assert.deepEqual(Object.keys(entry), ["repo", "path", "outcome", "error", "actions"]);
-    assert.deepEqual(entry.actions, []);
-  }
   assert.match(results[0].error, /does not appear to be a git repository/);
   assert.match(results[1].error, /fast-forward|diverging/i);
   assert.equal(git(fine.repoPath, ["rev-parse", "HEAD"]).trim(), fineHead);
+  // an error entry keeps what the run collected before it failed: the fields
+  // of the result so far, and only the actions that completed. The fetch of
+  // "broken" failed, so no action of it is listed; the fetch of "diverged"
+  // succeeded and its merge failed, so the fetch is listed and the merge is
+  // not. Both read the status before the fetch, so both carry its fields.
+  for (const entry of results.slice(0, 2)) {
+    assert.deepEqual(Object.keys(entry), [
+      "repo",
+      "path",
+      "currentBranch",
+      "clean",
+      "counts",
+      "targetBranch",
+      "outcome",
+      "actions",
+      "error"
+    ]);
+    assert.equal(entry.currentBranch, "main", entry.repo);
+    assert.equal(entry.clean, true, entry.repo);
+    assert.deepEqual(entry.counts, { staged: 0, unstaged: 0, untracked: 0 }, entry.repo);
+    // the null placeholder of the success row is not an error row's reason
+    assert.equal("reason" in entry, false, entry.repo);
+  }
+  assert.deepEqual(results[0].actions, [], "broken: the failed fetch is not an action that ran");
+  assert.equal(results[0].targetBranch, null);
+  assert.deepEqual(results[1].actions, [{ command: "git fetch --all --prune", dryRun: undefined }]);
+  assert.equal(results[1].targetBranch, "main");
 });
 
 // ---------------------------------------------------------------------------
