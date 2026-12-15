@@ -22,7 +22,7 @@ import { AgentTasksSink } from "../src/sinks/agent-tasks.js";
 import { GithubIssuesSink } from "../src/sinks/github-issues.js";
 import { LinearSink } from "../src/sinks/linear.js";
 import { StdoutJsonSink } from "../src/sinks/stdout-json.js";
-import type { Friction, RenderedTemplate } from "../src/types.js";
+import type { FileResult, Friction, RenderedTemplate } from "../src/types.js";
 
 let workDir: string;
 let dbPath: string;
@@ -338,7 +338,8 @@ describe("github-issues sink", () => {
   async function fileWithStubGh(
     script: string,
     sinkOpts: Record<string, unknown>,
-  ): Promise<void> {
+    rendered = fakeRendered,
+  ): Promise<FileResult> {
     const bin = join(workDir, "bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${script}\n`);
@@ -346,7 +347,7 @@ describe("github-issues sink", () => {
     const oldPath = process.env.PATH;
     process.env.PATH = `${bin}:${oldPath ?? ""}`;
     try {
-      await new GithubIssuesSink().file(fakeFriction, fakeRendered, {
+      return await new GithubIssuesSink().file(fakeFriction, rendered, {
         sinkOpts: { repo: "o/r", ...sinkOpts },
       });
     } finally {
@@ -388,6 +389,33 @@ describe("github-issues sink", () => {
       await expect(run).rejects.not.toThrow(/may have been created/);
     },
   );
+
+  // The stubs exit without reading stdin. The body is larger than any pipe
+  // buffer, so the write to the closed pipe fails with EPIPE on every run.
+  describe("a gh that exits before it reads the body", () => {
+    const long = { ...fakeRendered, body: "x".repeat(1 << 20) };
+
+    it("reports the created issue", async () => {
+      const result = await fileWithStubGh(
+        "echo https://github.com/o/r/issues/7",
+        {},
+        long,
+      );
+      expect(result.externalRef).toBe("https://github.com/o/r/issues/7");
+    });
+
+    it.each([
+      [
+        "its stderr and exit code",
+        "echo 'not logged in' >&2; exit 4",
+        /issue create failed \(exit 4\): not logged in/,
+      ],
+      ["the missing issue URL", "echo hello", /did not contain an issue URL/],
+      ["a signal as not runnable", "kill -9 $$", /gh CLI not runnable/],
+    ])("reports %s", async (_label, script, message) => {
+      await expect(fileWithStubGh(script, {}, long)).rejects.toThrow(message);
+    });
+  });
 
   it("a gh that is not installed keeps its own message without the warning", async () => {
     const oldPath = process.env.PATH;
