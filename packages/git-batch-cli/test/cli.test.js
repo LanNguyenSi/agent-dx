@@ -2583,6 +2583,30 @@ test("a skipped symbolic link is never the owner of a shared fetch", () => {
   ]);
 });
 
+// `status --fetch` keeps a failed fetch off the exit code, so the rows above
+// cannot show a fetch that ran through a link. The target here is a clone that
+// was never fetched: git leaves a FETCH_HEAD in the repository it fetches.
+test("no command that fetches runs a fetch through a symbolic link (table)", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-link-fetch-")));
+  const root = path.join(base, "ws");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const target = setupClonedRepo(outside, "target");
+  const real = setupClonedRepo(root, "real");
+  fs.symlinkSync(target.repoPath, path.join(root, "alink"), "dir");
+  const fetchHead = (repoPath) => path.join(repoPath, ".git", "FETCH_HEAD");
+
+  for (const argv of [["status", "--fetch"], ["status", "--fetch", "--strict"], ["fetch"], ["sync"]]) {
+    const label = argv.join(" ");
+    fs.rmSync(fetchHead(real.repoPath), { force: true });
+    const run = runBin([argv[0], root, ...argv.slice(1), "--json"]);
+    assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+    assert.equal(fs.existsSync(fetchHead(real.repoPath)), true, `${label}: the real child is fetched`);
+    assert.equal(fs.existsSync(fetchHead(target.repoPath)), false, `${label}: the link target is not`);
+  }
+});
+
 test("--root and a positional root may only disagree when they name the same folder (table)", () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-two-roots-")));
   const a = path.join(base, "a");
@@ -2599,10 +2623,13 @@ test("--root and a positional root may only disagree when they name the same fol
     [["list", a, "--root", b], "conflict", [a, b]],
     [["list", "--root", a, b], "conflict", [a, b]],
     [["list", "--root=" + a, b], "conflict", [a, b]],
-    [["list", path.join(a, "."), "--root", b], "conflict", [path.join(a, "."), b]],
+    [["list", `${a}/.`, "--root", b], "conflict", [`${a}/.`, b]],
     [["list", "--root=", b], "conflict", [b]],
     [["list", a, "--root", a], "a", null],
-    [["list", "--root", a, path.join(a, ".")], "a", null],
+    // one folder in two spellings: the resolved paths decide, not the strings
+    [["list", "--root", a, `${a}/`], "a", null],
+    [["list", "--root", a, `${b}/../a`], "a", null],
+    [["list", "--root", path.relative(process.cwd(), a), a], "a", null],
     [["list", "--root=" + a, a], "a", null],
     [["list", a], "a", null],
     [["list", "--root", a], "a", null]

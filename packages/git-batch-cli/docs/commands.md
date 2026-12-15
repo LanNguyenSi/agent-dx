@@ -131,7 +131,7 @@ git-batch list ~/git
 
 The value options `--root`, `--protected`, `--only`, `--exclude`, `--concurrency` and `--git-timeout` also accept the `--option=<value>` form; boolean flags do not.
 
-- `--root <path>`: explicitly set the root folder to scan (defaults to cwd). A positional root and `--root` may both be given only when they name the same folder: both are resolved first (`~`, a path relative to the cwd, a trailing separator), and two different folders are a usage error that names both values and exits 1, in either argument order and in the `--root=<value>` form. Nothing is scanned in that case. An empty `--root=` counts as given and names the cwd
+- `--root <path>`: explicitly set the root folder to scan (defaults to cwd). A positional root and `--root` may both be given only when they resolve to the same path: both are resolved first (`~`, a path relative to the cwd, a trailing separator; a symbolic link is not resolved and counts as another path), and two different paths are a usage error that names both values and exits 1, in either argument order and in the `--root=<value>` form. Nothing is scanned in that case. An empty `--root=` counts as given and names the cwd
 - `--protected <a,b,c>`: try only these branches, in order, as the target branch (replaces `origin/HEAD` and the default list, see [Branch detection](#branch-detection))
 - `--only <a,b,c>`: include only matching repository names
 - `--exclude <a,b,c>`: exclude matching repository names
@@ -183,7 +183,7 @@ Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, th
 What happens to each kind of link:
 
 - a link that reaches a folder with a `.git` names a repository the caller handed over, so every command that lists repositories adds one row for it with outcome `skipped_symlink`, the name of the link and its path (see [Outcomes and exit codes](#outcomes-and-exit-codes)). `--only`, `--exclude` and `--include-hidden` apply to it as to a real child, and it sorts by name among the other rows
-- a link that reaches a folder without a `.git`, a link that reaches a file, and a link that points at nothing are no repository on this level: they add neither a row nor an error
+- a link that reaches a folder without a `.git`, a link that reaches a file, and a link that points at nothing are no repository on this level: they add neither a row nor an error. The same holds for a link whose target cannot be read (no permission), because `git-batch` cannot tell whether there is a repository
 
 Why it is never followed: a link can leave the scanned folder, so its target can be a repository nobody listed on this level and nobody chose for this workspace, and it can name a repository that is already there under its own name, which the run would then act on twice. The row is what stops the other half of the problem: an input that was not acted on stays named instead of looking like an empty level.
 

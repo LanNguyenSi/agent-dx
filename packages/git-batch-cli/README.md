@@ -17,7 +17,7 @@ Part of [`agent-dx`](https://github.com/LanNguyenSi/agent-dx). Source: `packages
 - text output escapes terminal control characters in names, paths, branch and error text, so a value cannot move the cursor, start a new line or reorder the line; escaping does not quote names, so a crafted name can still make its row read like another outcome; only `--json` carries raw values
 - `--only` / `--exclude` repository filters (substring or regex)
 - a symbolic link below the scanned folder is never followed: a link that names a repository is listed as its own `skipped_symlink` row (name and path of the link, no change to the exit code, with or without `--strict`), and a link to a plain folder, to a file or to nothing adds neither a row nor an error
-- `--root <path>` and a positional root may both be given only when they resolve to the same folder; two different folders are a usage error that names both and changes nothing
+- `--root <path>` and a positional root may both be given only when they resolve to the same path; two different paths are a usage error that names both and changes nothing
 
 ## Install / quick start
 
@@ -38,7 +38,7 @@ git-batch sync ~/git
 git-batch status ~/git --fetch --json
 ```
 
-Without a command, `git-batch` runs `sync`. The root can be given as a positional argument or as `--root <path>`, but not as two different folders: when both are present they are resolved (`~`, a path relative to the current folder) and must name the same folder, otherwise `git-batch` exits with a usage error naming both values and scans nothing.
+Without a command, `git-batch` runs `sync`. The root can be given as a positional argument or as `--root <path>`, but not as two different paths: when both are present they are resolved (`~`, a path relative to the current folder; a symbolic link is not resolved, so it counts as another path) and must be the same, otherwise `git-batch` exits with a usage error naming both values and scans nothing.
 
 ## Repositories git-batch scans
 
