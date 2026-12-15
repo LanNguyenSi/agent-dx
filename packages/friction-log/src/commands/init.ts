@@ -197,6 +197,20 @@ function resolveLinkTarget(path: string): string {
 function writeFileAtomic(path: string, content: string): void {
   const target = resolveLinkTarget(path);
   mkdirSync(dirname(target), { recursive: true });
+  try {
+    replaceFile(target, content);
+  } catch (err) {
+    // The raw error names the hidden temporary file; the user knows the
+    // target. The directory must be writable: the temporary file lives there.
+    const code = (err as NodeJS.ErrnoException).code ?? "error";
+    throw new Error(
+      `init: could not write ${sanitizeForTerminalLine(target)} (${code}); its directory must be writable. The file was left as it was.`,
+      { cause: err },
+    );
+  }
+}
+
+function replaceFile(target: string, content: string): void {
   const mode = existsSync(target) ? statSync(target).mode & 0o7777 : null;
   const tmp = join(
     dirname(target),

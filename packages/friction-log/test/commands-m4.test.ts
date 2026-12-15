@@ -2,6 +2,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -353,11 +354,27 @@ describe("github-issues sink", () => {
     }
   }
 
-  it("stops a gh that never returns and says the issue may exist", async () => {
-    const run = fileWithStubGh("exec sleep 20", { timeoutMs: 300 });
+  // The second stub ignores SIGTERM: only a SIGKILL ends it at the deadline.
+  // Without it spawnSync waits for the stub, which lives 8 s here, so the
+  // elapsed-time bound and the dead pid fail on that mutant after 8 s at most.
+  it.each([
+    ["a gh that never returns", "exec sleep 20"],
+    [
+      "a gh that ignores SIGTERM",
+      "trap '' TERM; i=0; while [ $i -lt 40 ]; do sleep 0.2 </dev/null >/dev/null 2>&1; i=$((i+1)); done",
+    ],
+  ])("stops %s and says the issue may exist", async (_label, script) => {
+    const pidFile = join(workDir, "gh.pid");
+    const started = Date.now();
+    const run = fileWithStubGh(`echo $$ > '${pidFile}'; ${script}`, {
+      timeoutMs: 300,
+    });
     await expect(run).rejects.toThrow(
       /gh issue create timed out after 300 ms; the issue may have been created: check github before filing again/,
     );
+    expect(Date.now() - started).toBeLessThan(4000);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
   });
 
   it.each([

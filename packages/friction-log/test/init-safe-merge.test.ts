@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -780,6 +781,24 @@ describe("runInit writes config.yml and settings.json atomically", () => {
     },
   );
 
+  it.each([
+    ["config.yml", "dotfiles/config.yml"],
+    ["settings.json", "dotfiles/not-yet/settings.json"],
+  ])(
+    "a dangling symbolic link %s stays a link and its target is created",
+    async (name, rel) => {
+      mkdirSync(join(workDir, "dotfiles"));
+      const configPath = join(workDir, "config.yml");
+      const settings = join(workDir, "settings.json");
+      const link = name === "config.yml" ? configPath : settings;
+      const real = join(workDir, rel);
+      symlinkSync(real, link);
+      await run(configPath, settings);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      (name === "config.yml" ? files[0] : files[1]).now(real);
+    },
+  );
+
   it.skipIf(process.getuid?.() === 0)(
     "a write that fails leaves the old file and no temporary file",
     async () => {
@@ -791,15 +810,22 @@ describe("runInit writes config.yml and settings.json atomically", () => {
       writeFileSync(configPath, "# mine\nsome_key: 1\n");
       chmodSync(dir, 0o500);
       try {
-        await expect(
-          runInit({
-            configPath,
-            sink: "markdown-file",
-            yes: true,
-            installStopHook: false,
-            detect: detectFor(null),
-          }),
-        ).rejects.toThrow();
+        const failed = runInit({
+          configPath,
+          sink: "markdown-file",
+          yes: true,
+          installStopHook: false,
+          detect: detectFor(null),
+        });
+        // Names the file the user knows, not the hidden temporary file, and
+        // keeps the system error as the cause.
+        await expect(failed).rejects.toThrow(
+          `init: could not write ${realpathSync(configPath)} (EACCES)`,
+        );
+        await expect(failed).rejects.not.toThrow(/\.tmp/);
+        await expect(failed).rejects.toMatchObject({
+          cause: expect.objectContaining({ code: "EACCES" }),
+        });
         expect(readFileSync(configPath, "utf8")).toBe("# mine\nsome_key: 1\n");
         expect(readdirSync(dir)).toEqual(["config.yml"]);
       } finally {
