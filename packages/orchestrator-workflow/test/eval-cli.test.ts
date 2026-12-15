@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -32,6 +32,7 @@ import {
   guardBin,
   makeEntry,
   makeFixtureRepo,
+  quietLsofDir,
   reviewerReturn,
   stubBin,
   writeDataset,
@@ -45,6 +46,7 @@ let out: string;
 let scratch: string;
 let recordDir: string;
 let home: string;
+let quietLsof: string;
 
 function io(
   extraEnv: Record<string, string> = {},
@@ -58,6 +60,7 @@ function io(
     err: (l) => errors.push(l),
     env: {
       ...process.env,
+      PATH: `${quietLsof}${delimiter}${process.env.PATH ?? ""}`,
       ANTHROPIC_API_KEY: "sk-test-cli-key-value",
       AGENT_TASKS_TOKEN: "agent-tasks-secret-value",
       ...extraEnv,
@@ -108,6 +111,7 @@ beforeAll(() => {
   scratch = join(work, "scratch");
   recordDir = join(work, "rec");
   home = join(work, "home");
+  quietLsof = quietLsofDir(work);
   mkdirSync(recordDir, { recursive: true });
   mkdirSync(join(home, ".ssh"), { recursive: true });
   mkdirSync(join(home, ".claude"), { recursive: true });

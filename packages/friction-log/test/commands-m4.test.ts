@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -358,6 +359,9 @@ describe("github-issues sink", () => {
   // The second stub ignores SIGTERM: only a SIGKILL ends it at the deadline.
   // Without it spawnSync waits for the stub, which lives 8 s here, so the
   // elapsed-time bound and the dead pid fail on that mutant after 8 s at most.
+  // The pid file proves the kill only when the stub got to write it before
+  // the deadline. A loaded machine can delay the stub's first line past a
+  // short deadline, so a run that left no pid is repeated with a longer one.
   it.each([
     ["a gh that never returns", "exec sleep 20"],
     [
@@ -366,15 +370,31 @@ describe("github-issues sink", () => {
     ],
   ])("stops %s and says the issue may exist", async (_label, script) => {
     const pidFile = join(workDir, "gh.pid");
-    const started = Date.now();
-    const run = fileWithStubGh(`echo $$ > '${pidFile}'; ${script}`, {
-      timeoutMs: 300,
-    });
-    await expect(run).rejects.toThrow(
-      /gh issue create timed out after 300 ms; the issue may have been created: check github before filing again/,
-    );
-    expect(Date.now() - started).toBeLessThan(4000);
-    const pid = Number(readFileSync(pidFile, "utf8"));
+    let pid = 0;
+    for (const timeoutMs of [300, 1500, 6000]) {
+      rmSync(pidFile, { force: true });
+      const started = Date.now();
+      const run = fileWithStubGh(`echo $$ > '${pidFile}'; ${script}`, {
+        timeoutMs,
+      });
+      await expect(run).rejects.toThrow(
+        new RegExp(
+          `gh issue create timed out after ${timeoutMs} ms; the issue may have been created: check github before filing again`,
+        ),
+      );
+      expect(Date.now() - started).toBeLessThan(timeoutMs + 3700);
+      const written = existsSync(pidFile)
+        ? Number(readFileSync(pidFile, "utf8"))
+        : 0;
+      if (Number.isInteger(written) && written > 0) {
+        pid = written;
+        break;
+      }
+    }
+    expect(
+      pid,
+      "the stub never wrote its pid before a deadline",
+    ).toBeGreaterThan(0);
     expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
   });
 

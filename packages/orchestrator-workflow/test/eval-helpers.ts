@@ -59,6 +59,19 @@ export function guardBin(
   return file;
 }
 
+/**
+ * A directory to put first on PATH with an `lsof` that finds nothing. Off
+ * Linux the runner's sweep after every guarded command runs lsof over the
+ * whole process table, which took seconds per call on a loaded macOS host and
+ * made a full session test outlast its timeout. The sweep itself is covered
+ * by the process tests; the CLI tests only need the runner not to wait for it.
+ */
+export function quietLsofDir(dir: string): string {
+  const bin = mkdtempSync(join(dir, "lsof-"));
+  writeFileSync(join(bin, "lsof"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return bin;
+}
+
 export interface FakeFinding {
   severity: string;
   description?: string;
