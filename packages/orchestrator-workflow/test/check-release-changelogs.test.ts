@@ -369,6 +369,82 @@ describe("check-release-changelogs.mjs", () => {
     expect(result.stderr).toMatch(/--expect requires/);
   });
 
+  // Repository-controlled text (a directory name, a version) must not be
+  // able to start a new line of the guard's output, because a line that
+  // begins with `::error::` is a GitHub workflow command.
+  describe("line breaks and % in names stay inside one output line", () => {
+    const annotationRows: Array<{
+      label: string;
+      name: string;
+      version: string;
+      encoded: string;
+    }> = [
+      {
+        label: "LF in a package directory name",
+        name: "wid\n::error::forged",
+        version: "1.0.1",
+        encoded: "wid%0A::error::forged",
+      },
+      {
+        label: "CR in a package directory name",
+        name: "wid\r::error::forged",
+        version: "1.0.1",
+        encoded: "wid%0D::error::forged",
+      },
+      {
+        label: "% in a package directory name",
+        name: "pct%41",
+        version: "1.0.1",
+        encoded: "pct%2541",
+      },
+      {
+        label: "LF in a package version",
+        name: "widget",
+        version: "1.0.1\n::error::forged",
+        encoded: "1.0.1%0A::error::forged",
+      },
+      {
+        label: "ESC in a package directory name",
+        name: "wid\x1b[2J",
+        version: "1.0.1",
+        encoded: "wid\\x1b[2J",
+      },
+    ];
+
+    for (const row of annotationRows) {
+      it(`::error:: data part encodes it (${row.label})`, () => {
+        writePackage(row.name, row.version, CLEAN_CHANGELOG("1.0.0"));
+        const result = run([]);
+        expect(result.status).toBe(1);
+        const lines = result.stderr.split("\n").filter((l) => l !== "");
+        // One finding line plus the summary line; nothing forged.
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^::error::/);
+        expect(lines[0]).toContain(row.encoded);
+        expect(lines[1]).toBe("check-release-changelogs: 1 finding(s)");
+      });
+    }
+
+    const plainRows: Array<[string, string, string]> = [
+      ["LF", "wid\n::error::forged", "wid\\n::error::forged"],
+      ["CR", "wid\r::error::forged", "wid\\r::error::forged"],
+      ["ESC", "wid\x1b[2J", "wid\\x1b[2J"],
+    ];
+
+    for (const [label, name, shown] of plainRows) {
+      it(`plain skip line shows ${label} in a directory name as an escape`, () => {
+        writePackage(name, "1.0.0", undefined);
+        const result = run([]);
+        expect(result.status).toBe(0);
+        const lines = result.stdout.split("\n").filter((l) => l !== "");
+        expect(lines).toContain(
+          `check-release-changelogs: skipping (no CHANGELOG.md): ${shown}`,
+        );
+        expect(result.stdout).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      });
+    }
+  });
+
   describe("rule 5 (checked-package-scope)", () => {
     // These tests pass `expect: null` (omit --expect entirely) so
     // the script falls back to its own default expectation list

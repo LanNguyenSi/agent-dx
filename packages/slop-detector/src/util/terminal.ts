@@ -23,3 +23,13 @@ export function sanitizeForTerminal(s: string): string {
       : `\\u${code.toString(16).padStart(4, "0")}`;
   });
 }
+
+/**
+ * `sanitizeForTerminal` plus a visible `\n` for each newline, so the result
+ * is guaranteed to stay on one output line. Used for report fields (path,
+ * rule id, message, rationale, warning) that must not start a line of their
+ * own.
+ */
+export function sanitizeForLine(s: string): string {
+  return sanitizeForTerminal(s).replace(/\n/g, "\\n");
+}

@@ -8,7 +8,7 @@ import path from "node:path";
 import { checkPath, checkText, summarize } from "./engine.js";
 import { defaultConfig, loadConfig } from "./config.js";
 import { packsByFilter } from "./packs/registry.js";
-import { sanitizeForTerminal } from "./util/terminal.js";
+import { sanitizeForLine } from "./util/terminal.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
 import { isInside, realPath, resolvesInside } from "./util/path-containment.js";
 import type { CheckSummary, Severity, Violation } from "./types.js";
@@ -146,7 +146,7 @@ const SEVERITY_LABEL: Record<Severity, string> = {
  */
 export function renderSummary(summary: CheckSummary): string {
   const lead: string[] = (summary.warnings ?? []).map(
-    (w) => `slop-detector: warning: ${sanitizeForTerminal(w)}`,
+    (w) => `slop-detector: warning: ${sanitizeForLine(w)}`,
   );
   if (summary.violations.length === 0) {
     lead.push(
@@ -164,10 +164,10 @@ export function renderSummary(summary: CheckSummary): string {
   }
   const lines: string[] = [...lead];
   for (const [filePath, vs] of byFile) {
-    lines.push(sanitizeForTerminal(filePath));
+    lines.push(sanitizeForLine(filePath));
     for (const v of vs) {
       lines.push(
-        `  ${SEVERITY_LABEL[v.severity]} ${v.line}:${v.column}  ${sanitizeForTerminal(v.ruleId)}  ${sanitizeForTerminal(v.message)}`,
+        `  ${SEVERITY_LABEL[v.severity]} ${v.line}:${v.column}  ${sanitizeForLine(v.ruleId)}  ${sanitizeForLine(v.message)}`,
       );
     }
   }
