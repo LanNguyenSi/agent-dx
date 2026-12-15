@@ -55,6 +55,8 @@ const NAMES: Array<[string, string, string]> = [
   ["CR", "a\r::error::forged", "a%0D::error::forged"],
   ["%", "a%41", "a%2541"],
   ["ESC", "a\x1b[2J", "a\\x1b[2J"],
+  ["NEL (U+0085)", "a\u0085b", "a\\u0085b"],
+  ["U+2028", "a\u2028b", "a\\u2028b"],
 ];
 
 function expectOneAnnotation(stderr: string, shown: string) {
@@ -98,6 +100,9 @@ describe("check-cli-flag-order.mjs plain lines", () => {
     ["LF", "a\nb.ts", "a\\nb.ts"],
     ["CR", "a\rb.ts", "a\\rb.ts"],
     ["ESC", "a\x1b[2Jb.ts", "a\\x1b[2Jb.ts"],
+    ["NEL (U+0085)", "a\u0085b.ts", "a\\u0085b.ts"],
+    ["U+2028", "a\u2028b.ts", "a\\u2028b.ts"],
+    ["legacy ##[ command", "a##[error]b.ts", "a#\\x23[error]b.ts"],
   ];
   for (const [label, file, shown] of FILES) {
     it(`shows ${label} in a file name as an escape`, () => {
@@ -122,5 +127,21 @@ describe("check-cli-flag-order.mjs plain lines", () => {
     const r = runScript("check-cli-flag-order.mjs");
     expect(r.status).toBe(1);
     expect(r.stderr.split("\n")).toContain("    .option(\\n'--yes, -y");
+  });
+});
+
+describe("uncaught errors print one ::error:: line", () => {
+  it("check-cli-flag-order.mjs: a file where a src directory is expected, name with a line feed", () => {
+    const pkg = path.join(root, "packages", "a\n::error::forged");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(path.join(pkg, "src"), "not a directory");
+    const r = runScript("check-cli-flag-order.mjs");
+    expect(r.status).toBe(1);
+    const lines = r.stderr.split("\n").filter((l) => l !== "");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^::error::check-cli-flag-order\.mjs: uncaught error: /,
+    );
+    expect(lines[0]).toContain("a%0A::error::forged");
   });
 });

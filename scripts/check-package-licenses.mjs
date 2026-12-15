@@ -104,6 +104,7 @@ for (const name of candidates) {
     packOutput = execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
       cwd: pkgDir,
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
     problems.push(`${name}: npm pack --dry-run --json failed: ${err.message}`);

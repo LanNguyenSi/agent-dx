@@ -404,6 +404,18 @@ describe("check-release-changelogs.mjs", () => {
         encoded: "1.0.1%0A::error::forged",
       },
       {
+        label: "NEL (U+0085) in a package directory name",
+        name: "wid\u0085x",
+        version: "1.0.1",
+        encoded: "wid\\u0085x",
+      },
+      {
+        label: "U+2028 in a package directory name",
+        name: "wid\u2028x",
+        version: "1.0.1",
+        encoded: "wid\\u2028x",
+      },
+      {
         label: "ESC in a package directory name",
         name: "wid\x1b[2J",
         version: "1.0.1",
@@ -429,6 +441,9 @@ describe("check-release-changelogs.mjs", () => {
       ["LF", "wid\n::error::forged", "wid\\n::error::forged"],
       ["CR", "wid\r::error::forged", "wid\\r::error::forged"],
       ["ESC", "wid\x1b[2J", "wid\\x1b[2J"],
+      ["NEL (U+0085)", "wid\u0085x", "wid\\u0085x"],
+      ["U+2028", "wid\u2028x", "wid\\u2028x"],
+      ["legacy ##[ command", "wid##[error]x", "wid#\\x23[error]x"],
     ];
 
     for (const [label, name, shown] of plainRows) {
@@ -443,6 +458,68 @@ describe("check-release-changelogs.mjs", () => {
         expect(result.stdout).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
       });
     }
+
+    it("private skip line shows a line feed in the directory name as an escape", () => {
+      writePackage("wid\n::error::forged", "1.0.0", undefined, {
+        private: true,
+      });
+      const result = run([]);
+      expect(result.status).toBe(0);
+      const lines = result.stdout.split("\n");
+      expect(lines).toContain(
+        "check-release-changelogs: skipping (private): wid\\n::error::forged",
+      );
+    });
+
+    // Version strings that do not parse as semver reach the plain fallback
+    // line with the package name, the base version and the head version.
+    const fallbackRows: Array<[string, string, string, string, string]> = [
+      ["package name", "wid\n::error::n", "v1", "v2", "wid\\n::error::n"],
+      ["base version", "widget", "b\n::error::b", "1.0.1", "b\\n::error::b"],
+      ["head version", "widget", "1.0.0", "h\n::error::h", "h\\n::error::h"],
+    ];
+    for (const [label, name, baseV, headV, shown] of fallbackRows) {
+      it(`semver fallback line shows a line feed in the ${label} as an escape`, () => {
+        writePackage(name, baseV, CLEAN_CHANGELOG("1.0.0"));
+        const base = commitAll("base");
+        writePackage(name, headV, CLEAN_CHANGELOG("1.0.0"));
+        const result = run(["--base", base]);
+        const lines = result.stdout.split("\n");
+        expect(lines.filter((l) => l.startsWith("::"))).toEqual([]);
+        expect(
+          lines.some(
+            (l) => l.includes("as strict semver") && l.includes(shown),
+          ),
+        ).toBe(true);
+      });
+    }
+
+    it("a line feed in --base: exit 2 with one message line", () => {
+      writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
+      const result = run(["--base", "x\n::error::forged"]);
+      expect(result.status).toBe(2);
+      const first = result.stderr.split("\n")[0];
+      expect(first).toContain("x\\n::error::forged");
+      expect(
+        result.stderr.split("\n").filter((l) => l.startsWith("::")),
+      ).toEqual([]);
+    });
+
+    it("an uncaught error prints one ::error:: line and exits 1", () => {
+      writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
+      writeFileSync(
+        join(root, "packages", "widget", "package.json"),
+        "{\n::error::forged\n",
+      );
+      const result = run([]);
+      expect(result.status).toBe(1);
+      const lines = result.stderr.split("\n").filter((l) => l !== "");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+        /^::error::check-release-changelogs\.mjs: uncaught error: /,
+      );
+      expect(lines[0]).toContain("%0A");
+    });
   });
 
   describe("rule 5 (checked-package-scope)", () => {
