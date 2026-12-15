@@ -402,12 +402,25 @@ export function formatCodexFallbackRow(row: CodexFallbackRow): string {
 
 /**
  * The error of an install that stops over unavailable models: the models,
- * then the substitution table `degrade` would apply, one line per leaf.
+ * then the substitution table `degrade` would apply, one line per leaf. The
+ * lines are kept apart in {@link CodexFallbackError.lines} so a terminal
+ * printer can escape each one on its own: a line feed inside a model name
+ * stays inside its line, only the table's own breaks separate lines.
  */
+export class CodexFallbackError extends Error {
+  readonly lines: string[];
+
+  constructor(lines: string[]) {
+    super(lines.join("\n"));
+    this.name = "CodexFallbackError";
+    this.lines = lines;
+  }
+}
+
 export function codexFallbackError(
   rows: CodexFallbackRow[],
   mode: CodexFallbackMode,
-): Error {
+): CodexFallbackError {
   const missing = [...new Set(rows.map((row) => row.intended.model))];
   const blocked = rows.filter((row) => row.used === undefined);
   const heading =
@@ -416,11 +429,9 @@ export function codexFallbackError(
       : blocked.length > 0
         ? `--codex-fallback degrade would not proceed either: ${blocked.length} of ${rows.length} affected leaves have no substitute.`
         : "--codex-fallback degrade would apply these substitutions:";
-  return new Error(
-    [
-      `Codex ${missing.length === 1 ? "model" : "models"} ${missing.map((model) => `"${model}"`).join(", ")} selected for ${rows.length === 1 ? "an installed leaf" : `${rows.length} installed leaves`} ${missing.length === 1 ? "is" : "are"} unavailable in the supplied catalog. Nothing was written.`,
-      heading,
-      ...rows.map((row) => `  ${formatCodexFallbackRow(row)}`),
-    ].join("\n"),
-  );
+  return new CodexFallbackError([
+    `Codex ${missing.length === 1 ? "model" : "models"} ${missing.map((model) => `"${model}"`).join(", ")} selected for ${rows.length === 1 ? "an installed leaf" : `${rows.length} installed leaves`} ${missing.length === 1 ? "is" : "are"} unavailable in the supplied catalog. Nothing was written.`,
+    heading,
+    ...rows.map((row) => `  ${formatCodexFallbackRow(row)}`),
+  ]);
 }

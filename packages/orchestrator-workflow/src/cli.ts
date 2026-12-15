@@ -11,6 +11,7 @@ import { buildApplyInitInputs } from "./cli-apply.js";
 import { buildInitInitInputs } from "./cli-init.js";
 import {
   CODEX_FALLBACK_MODES,
+  CodexFallbackError,
   parseCodexFallbackMode,
 } from "./codex-fallback.js";
 import type { CodexFallbackMode } from "./codex-fallback.js";
@@ -75,6 +76,11 @@ const esc = escapeControlChars;
 
 /** The escaped message of a caught value, for a line printed on a terminal. */
 function errorText(error: unknown): string {
+  // The substitution table keeps its own line breaks; every line is escaped
+  // alone, so a line feed that came from a model name stays escaped.
+  if (error instanceof CodexFallbackError) {
+    return error.lines.map(esc).join("\n");
+  }
   return esc(error instanceof Error ? error.message : String(error));
 }
 

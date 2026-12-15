@@ -758,6 +758,135 @@ describe("adopt and apply: repository-controlled text is escaped", () => {
   });
 });
 
+describe("human output of every command that reads a manifest escapes what the manifest holds", () => {
+  /** Characters that survive the path rule but must never reach a terminal
+   * raw: a bidirectional override and a line separator. */
+  const HOSTILE = "\u202e\u2028";
+  const ESCAPED = "\\u202e\\u2028";
+  const RAW = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+  const M = (tag: string) => `${tag}${HOSTILE}`;
+  const E = (tag: string) => `${tag}${ESCAPED}`;
+
+  type Manifest = Record<string, any>;
+  const RETIRED = ".claude/skills/orchestrator-workflow/references";
+
+  const rows: {
+    field: string;
+    /** Edits the target's own manifest; may also create files. */
+    patch: (manifest: Manifest) => void;
+    args: () => string[];
+    /** Fragments that must appear (escaped); a run that never prints the
+     * field fails here. */
+    want: () => string[];
+  }[] = [
+    {
+      field: "init: installed version, no pin (Found existing install)",
+      patch: (m) => (m.version = `0.0.1${M("vi")}`),
+      args: () => ["init", target, "--yes"],
+      want: () => [`Found existing install (v0.0.1${E("vi")}, harnesses:`],
+    },
+    {
+      field: "apply: installed version, no pin (Found existing install)",
+      patch: (m) => (m.version = `0.0.1${M("va")}`),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`Found existing install (v0.0.1${E("va")}, harnesses:`],
+    },
+    {
+      field: "doctor: installed version without a pin (operator branch)",
+      patch: (m) => (m.version = `0.0.1${M("vd")}`),
+      args: () => ["doctor"],
+      want: () => [`installed 0.0.1${E("vd")}, operator `],
+    },
+    {
+      field: "adopt: installed version without a pin (operator branch)",
+      patch: (m) => (m.version = `0.0.1${M("vo")}`),
+      args: () => ["adopt", target],
+      want: () => [`installed 0.0.1${E("vo")}, operator `],
+    },
+    {
+      field: "init: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("oi")}`]: "m" }),
+      args: () => ["init", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("oi")}"`],
+    },
+    {
+      field: "apply: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("oa")}`]: "m" }),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("oa")}"`],
+    },
+    {
+      field: "init: retired skill reference key (note)",
+      patch: (m) => (m.files[`${RETIRED}/old${M("rr")}.md`] = "0".repeat(64)),
+      args: () => ["init", target, "--yes"],
+      want: () => [`${RETIRED}/old${E("rr")}.md: now untracked because`],
+    },
+    {
+      field: "init: key under a dropped harness directory (note)",
+      patch: (m) => (m.files[`.codex/agents/h${M("hd")}.md`] = "0".repeat(64)),
+      args: () => ["init", target, "--yes", "--harness", "claude"],
+      want: () => [`.codex/agents/h${E("hd")}.md: now untracked after`],
+    },
+    {
+      field: "apply: retired skill reference key (note)",
+      patch: (m) => (m.files[`${RETIRED}/old${M("ra")}.md`] = "0".repeat(64)),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`${RETIRED}/old${E("ra")}.md: now untracked because`],
+    },
+    {
+      field: "doctor: drifted file key",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("dd")}.md`), "x");
+        m.files[`h${M("dd")}.md`] = "0".repeat(64);
+      },
+      args: () => ["doctor"],
+      want: () => [`  h${E("dd")}.md`],
+    },
+    {
+      field: "adopt: drifted file key",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("da")}.md`), "x");
+        m.files[`h${M("da")}.md`] = "0".repeat(64);
+      },
+      args: () => ["adopt", target],
+      want: () => [`  h${E("da")}.md`],
+    },
+    {
+      field: "uninstall: locally edited file key (kept list and note)",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("ul")}.md`), "x");
+        m.files[`h${M("ul")}.md`] = "0".repeat(64);
+      },
+      args: () => ["uninstall", target, "--yes"],
+      want: () => [`/h${E("ul")}.md`, `/h${E("ul")}.md: locally edited`],
+    },
+  ];
+
+  it.each(rows)("$field", ({ patch, args, want }) => {
+    initRepo();
+    seedOperatorManifest(defaults(), [target]);
+    const manifest = readRepoManifest(target);
+    patch(manifest);
+    writeFileSync(repoManifestPath(target), JSON.stringify(manifest));
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", ...args()],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, [OPERATOR_HOME_ENV]: home },
+      },
+    );
+    for (const stream of [result.stdout, result.stderr]) {
+      // Only the line breaks of the output itself may remain raw.
+      expect(stream.replace(/\n/g, "")).not.toMatch(RAW);
+    }
+    const output = `${result.stdout}\n${result.stderr}`;
+    for (const fragment of want()) expect(output).toContain(fragment);
+  });
+});
+
 describe("adoptExitCodeForStatus (M3/L5)", () => {
   it("maps all seven TargetStatus values to adopt's exit-code contract", () => {
     expect(adoptExitCodeForStatus("clean")).toBe(0);
