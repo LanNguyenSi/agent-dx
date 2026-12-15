@@ -107,6 +107,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { escapeAnnotationData, visible } from "./ci-text.mjs";
 
 const DEFAULT_REPO_ROOT = resolve(
   fileURLToPath(new URL(".", import.meta.url)),
@@ -184,7 +185,7 @@ let LOG_MD;
 
 function usageErrorExit(message) {
   process.stderr.write(
-    `check-release-changelogs: ${message}\n` +
+    `check-release-changelogs: ${visible(message)}\n` +
       "Usage: node scripts/check-release-changelogs.mjs [--base <ref>] [--root <dir>] [--expect <csv>]\n",
   );
   process.exit(2);
@@ -285,12 +286,12 @@ function listChangelogPackages(expectedPackages, findings) {
 
   if (skippedNoChangelog.length > 0) {
     console.log(
-      `check-release-changelogs: skipping (no CHANGELOG.md): ${skippedNoChangelog.join(", ")}`,
+      `check-release-changelogs: skipping (no CHANGELOG.md): ${visible(skippedNoChangelog.join(", "))}`,
     );
   }
   if (skippedPrivate.length > 0) {
     console.log(
-      `check-release-changelogs: skipping (private): ${skippedPrivate.join(", ")}`,
+      `check-release-changelogs: skipping (private): ${visible(skippedPrivate.join(", "))}`,
     );
   }
 
@@ -415,7 +416,7 @@ function isVersionIncrease(base, head, packageName) {
   const h = parseSemver(head);
   if (!b || !h) {
     console.log(
-      `check-release-changelogs: ${packageName}: could not parse "${base}" / "${head}" as strict semver for rule 2's direction check; falling back to a plain inequality`,
+      `check-release-changelogs: ${visible(packageName)}: could not parse "${visible(base)}" / "${visible(head)}" as strict semver for rule 2's direction check; falling back to a plain inequality`,
     );
     return base !== head;
   }
@@ -599,7 +600,9 @@ function main() {
 
   if (findings.length > 0) {
     for (const f of findings) {
-      console.error(`::error::${f.file}:${f.line} [${f.rule}] ${f.message}`);
+      console.error(
+        `::error::${escapeAnnotationData(`${f.file}:${f.line} [${f.rule}] ${f.message}`)}`,
+      );
     }
     console.error(`check-release-changelogs: ${findings.length} finding(s)`);
     process.exit(1);
@@ -607,7 +610,7 @@ function main() {
 
   console.log(
     `check-release-changelogs: OK (${packages.length} package(s) checked${
-      base === undefined ? ", rule 2 skipped" : ` against --base ${base}`
+      base === undefined ? ", rule 2 skipped" : ` against --base ${visible(base)}`
     })`,
   );
 }

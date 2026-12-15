@@ -20,6 +20,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { visible } from "./ci-text.mjs";
 
 const REPO_ROOT = resolve(new URL(".", import.meta.url).pathname, "..");
 const PACKAGES_DIR = join(REPO_ROOT, "packages");
@@ -76,8 +77,8 @@ if (violations.length === 0) {
 
 console.error("commander-flag-order: violations found\n");
 for (const v of violations) {
-  console.error(`  ${v.file}:${v.line}`);
-  console.error(`    ${v.snippet}`);
+  console.error(`  ${visible(v.file)}:${v.line}`);
+  console.error(`    ${visible(v.snippet)}`);
   console.error(`    fix: reorder to '-short, --long'\n`);
 }
 console.error(

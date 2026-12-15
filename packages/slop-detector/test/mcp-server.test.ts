@@ -165,6 +165,18 @@ describe("slop-detector MCP wiring — tool handler", () => {
     );
   });
 
+  it("shows a line feed and an ESC in the error message as visible escapes", async () => {
+    vi.mocked(runSlopCheck).mockImplementation(() => {
+      throw new Error("a\nb\x1b[2J");
+    });
+
+    const result = (await box.handler!({ path: "/nonexistent" })) as {
+      content: Array<{ type: string; text: string }>;
+    };
+
+    expect(result.content[0]?.text).toBe("slop_check error: a\\nb\\x1b[2J");
+  });
+
   it("prefixes error content with 'slop_check error:'", async () => {
     vi.mocked(runSlopCheck).mockImplementation(() => {
       throw new Error("bad path");

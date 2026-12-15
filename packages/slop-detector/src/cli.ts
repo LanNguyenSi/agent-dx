@@ -9,7 +9,7 @@ import { allPacks, packsByFilter } from "./packs/registry.js";
 import { renderText } from "./cli-render.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
 import { isInside, resolvesInside } from "./util/path-containment.js";
-import { sanitizeForTerminal } from "./util/terminal.js";
+import { sanitizeForLine, sanitizeForTerminal } from "./util/terminal.js";
 import { classifyStdoutError } from "./stdout-error.js";
 import {
   noStdinContentError,
@@ -36,7 +36,7 @@ process.stdout.on("error", (err: NodeJS.ErrnoException) => {
 // by contract (see the module comment above) and a path or rule message
 // must not be able to forge a second line or drive the terminal.
 function writeStderrError(prefix: string, message: string): void {
-  const oneLine = sanitizeForTerminal(message).replace(/\n/g, "\\n");
+  const oneLine = sanitizeForLine(message);
   process.stderr.write(`${prefix}: ${oneLine}\n`);
 }
 

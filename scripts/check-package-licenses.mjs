@@ -28,13 +28,14 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { escapeAnnotationData } from "./ci-text.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const PACKAGES_DIR = join(REPO_ROOT, "packages");
 const ROOT_LICENSE_PATH = join(REPO_ROOT, "LICENSE");
 
 function fail(message) {
-  console.error(`::error::${message}`);
+  console.error(`::error::${escapeAnnotationData(message)}`);
   process.exit(1);
 }
 
@@ -103,6 +104,7 @@ for (const name of candidates) {
     packOutput = execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
       cwd: pkgDir,
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
     problems.push(`${name}: npm pack --dry-run --json failed: ${err.message}`);

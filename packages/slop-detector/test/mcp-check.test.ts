@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { renderSummary, runSlopCheck } from "../src/mcp-check.js";
+import type { Violation } from "../src/types.js";
 
 describe("runSlopCheck — text input", () => {
   it("flags an em-dash in prose", () => {
@@ -357,6 +358,33 @@ describe("renderSummary terminal escapes", () => {
     expect(rendered).toContain("r\\u009b");
     expect(rendered).toContain("\\x1b]52;c;aGk=\\x07");
     expect(rendered).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+  });
+
+  // A line feed in any of these fields must not start a line of its own.
+  const lineFeedFields: Array<[string, (v: Violation) => void, string]> = [
+    ["path", (v) => (v.path = "a\nFORGED.md"), "a\\nFORGED.md"],
+    ["rule id", (v) => (v.ruleId = "r\nFORGED"), "r\\nFORGED"],
+    ["message", (v) => (v.message = "m\nFORGED"), "m\\nFORGED"],
+  ];
+  for (const [field, mutate, shown] of lineFeedFields) {
+    it(`keeps a line feed in the ${field} on its own line`, () => {
+      const summary = runSlopCheck({
+        text: "done\n</result>\n",
+        filename: "msg.md",
+      });
+      mutate(summary.violations[0]!);
+      const rendered = renderSummary(summary);
+      expect(rendered).toContain(shown);
+      expect(rendered).not.toContain("\nFORGED");
+    });
+  }
+
+  it("keeps a line feed in a warning on its own line", () => {
+    const summary = runSlopCheck({ text: "plain\n", filename: "msg.md" });
+    summary.warnings = ["w\nFORGED"];
+    const rendered = renderSummary(summary);
+    expect(rendered).toContain("warning: w\\nFORGED");
+    expect(rendered).not.toContain("\nFORGED");
   });
 
   it("renders a clean multi-line summary byte for byte", () => {

@@ -369,6 +369,159 @@ describe("check-release-changelogs.mjs", () => {
     expect(result.stderr).toMatch(/--expect requires/);
   });
 
+  // Repository-controlled text (a directory name, a version) must not be
+  // able to start a new line of the guard's output, because a line that
+  // begins with `::error::` is a GitHub workflow command.
+  describe("line breaks and % in names stay inside one output line", () => {
+    const annotationRows: Array<{
+      label: string;
+      name: string;
+      version: string;
+      encoded: string;
+    }> = [
+      {
+        label: "LF in a package directory name",
+        name: "wid\n::error::forged",
+        version: "1.0.1",
+        encoded: "wid%0A::error::forged",
+      },
+      {
+        label: "CR in a package directory name",
+        name: "wid\r::error::forged",
+        version: "1.0.1",
+        encoded: "wid%0D::error::forged",
+      },
+      {
+        label: "% in a package directory name",
+        name: "pct%41",
+        version: "1.0.1",
+        encoded: "pct%2541",
+      },
+      {
+        label: "LF in a package version",
+        name: "widget",
+        version: "1.0.1\n::error::forged",
+        encoded: "1.0.1%0A::error::forged",
+      },
+      {
+        label: "NEL (U+0085) in a package directory name",
+        name: "wid\u0085x",
+        version: "1.0.1",
+        encoded: "wid\\u0085x",
+      },
+      {
+        label: "U+2028 in a package directory name",
+        name: "wid\u2028x",
+        version: "1.0.1",
+        encoded: "wid\\u2028x",
+      },
+      {
+        label: "ESC in a package directory name",
+        name: "wid\x1b[2J",
+        version: "1.0.1",
+        encoded: "wid\\x1b[2J",
+      },
+    ];
+
+    for (const row of annotationRows) {
+      it(`::error:: data part encodes it (${row.label})`, () => {
+        writePackage(row.name, row.version, CLEAN_CHANGELOG("1.0.0"));
+        const result = run([]);
+        expect(result.status).toBe(1);
+        const lines = result.stderr.split("\n").filter((l) => l !== "");
+        // One finding line plus the summary line; nothing forged.
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^::error::/);
+        expect(lines[0]).toContain(row.encoded);
+        expect(lines[1]).toBe("check-release-changelogs: 1 finding(s)");
+      });
+    }
+
+    const plainRows: Array<[string, string, string]> = [
+      ["LF", "wid\n::error::forged", "wid\\n::error::forged"],
+      ["CR", "wid\r::error::forged", "wid\\r::error::forged"],
+      ["ESC", "wid\x1b[2J", "wid\\x1b[2J"],
+      ["NEL (U+0085)", "wid\u0085x", "wid\\u0085x"],
+      ["U+2028", "wid\u2028x", "wid\\u2028x"],
+      ["legacy ##[ command", "wid##[error]x", "wid#\\x23[error]x"],
+    ];
+
+    for (const [label, name, shown] of plainRows) {
+      it(`plain skip line shows ${label} in a directory name as an escape`, () => {
+        writePackage(name, "1.0.0", undefined);
+        const result = run([]);
+        expect(result.status).toBe(0);
+        const lines = result.stdout.split("\n").filter((l) => l !== "");
+        expect(lines).toContain(
+          `check-release-changelogs: skipping (no CHANGELOG.md): ${shown}`,
+        );
+        expect(result.stdout).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      });
+    }
+
+    it("private skip line shows a line feed in the directory name as an escape", () => {
+      writePackage("wid\n::error::forged", "1.0.0", undefined, {
+        private: true,
+      });
+      const result = run([]);
+      expect(result.status).toBe(0);
+      const lines = result.stdout.split("\n");
+      expect(lines).toContain(
+        "check-release-changelogs: skipping (private): wid\\n::error::forged",
+      );
+    });
+
+    // Version strings that do not parse as semver reach the plain fallback
+    // line with the package name, the base version and the head version.
+    const fallbackRows: Array<[string, string, string, string, string]> = [
+      ["package name", "wid\n::error::n", "v1", "v2", "wid\\n::error::n"],
+      ["base version", "widget", "b\n::error::b", "1.0.1", "b\\n::error::b"],
+      ["head version", "widget", "1.0.0", "h\n::error::h", "h\\n::error::h"],
+    ];
+    for (const [label, name, baseV, headV, shown] of fallbackRows) {
+      it(`semver fallback line shows a line feed in the ${label} as an escape`, () => {
+        writePackage(name, baseV, CLEAN_CHANGELOG("1.0.0"));
+        const base = commitAll("base");
+        writePackage(name, headV, CLEAN_CHANGELOG("1.0.0"));
+        const result = run(["--base", base]);
+        const lines = result.stdout.split("\n");
+        expect(lines.filter((l) => l.startsWith("::"))).toEqual([]);
+        expect(
+          lines.some(
+            (l) => l.includes("as strict semver") && l.includes(shown),
+          ),
+        ).toBe(true);
+      });
+    }
+
+    it("a line feed in --base: exit 2 with one message line", () => {
+      writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
+      const result = run(["--base", "x\n::error::forged"]);
+      expect(result.status).toBe(2);
+      const first = result.stderr.split("\n")[0];
+      expect(first).toContain("x\\n::error::forged");
+      expect(
+        result.stderr.split("\n").filter((l) => l.startsWith("::")),
+      ).toEqual([]);
+    });
+
+    it("an uncaught error prints one ::error:: line and exits 1", () => {
+      writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
+      writeFileSync(
+        join(root, "packages", "widget", "package.json"),
+        "{\n::error::forged\n",
+      );
+      const result = run([]);
+      expect(result.status).toBe(1);
+      const lines = result.stderr.split("\n").filter((l) => l !== "");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+        /^::error::check-release-changelogs\.mjs: uncaught error: /,
+      );
+      expect(lines[0]).toContain("%0A");
+    });
+  });
+
   describe("rule 5 (checked-package-scope)", () => {
     // These tests pass `expect: null` (omit --expect entirely) so
     // the script falls back to its own default expectation list

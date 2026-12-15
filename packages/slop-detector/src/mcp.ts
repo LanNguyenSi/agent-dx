@@ -15,7 +15,7 @@ import {
 } from "./mcp-descriptions.js";
 import { runSlopCheck, summaryToToolResult } from "./mcp-check.js";
 import { classifyStdoutError } from "./stdout-error.js";
-import { sanitizeForTerminal } from "./util/terminal.js";
+import { sanitizeForLine } from "./util/terminal.js";
 
 // Single source of truth for the version string emitted by both the MCP
 // `name+version` handshake and the `--version` CLI short-circuit. Read
@@ -83,7 +83,12 @@ server.registerTool(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {
-        content: [{ type: "text" as const, text: `slop_check error: ${msg}` }],
+        content: [
+          {
+            type: "text" as const,
+            text: `slop_check error: ${sanitizeForLine(msg)}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -115,7 +120,7 @@ async function main(): Promise<void> {
 // control characters visible and a literal newline escaped, so a startup
 // error can neither forge a second stderr line nor drive the terminal.
 function writeStderrError(prefix: string, message: string): void {
-  const oneLine = sanitizeForTerminal(message).replace(/\n/g, "\\n");
+  const oneLine = sanitizeForLine(message);
   process.stderr.write(`${prefix}: ${oneLine}\n`);
 }
 

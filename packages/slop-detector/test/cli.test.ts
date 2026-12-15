@@ -666,6 +666,23 @@ describe("cli check escapes terminal control characters in text output", () => {
     expect(r.stdout).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   });
 
+  it("a line feed in the file name stays inside the path line; json keeps the raw path", () => {
+    const named = path.join(dir, "evil\nBLOCK 1:1 forged.md");
+    fs.writeFileSync(named, `${raw}\n`);
+    const r = runCli(["check", named, "--pack", "agent-tics"]);
+    expect(r.status).toBe(1);
+    const lines = r.stdout.split("\n");
+    expect(lines.filter((l) => l.startsWith("BLOCK 1:1"))).toEqual([]);
+    expect(
+      lines.filter((l) => l.endsWith("evil\\nBLOCK 1:1 forged.md")),
+    ).toHaveLength(1);
+    const j = runCli(["check", named, "--pack", "agent-tics", "-f", "json"]);
+    const parsed = JSON.parse(j.stdout) as {
+      violations: Array<{ path: string }>;
+    };
+    expect(parsed.violations[0]!.path).toContain("evil\nBLOCK");
+  });
+
   it("json output keeps the raw match", () => {
     const r = runCli(["check", file, "--pack", "agent-tics", "-f", "json"]);
     expect(r.status).toBe(1);

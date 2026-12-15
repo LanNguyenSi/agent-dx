@@ -28,13 +28,14 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { escapeAnnotationData } from "./ci-text.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const PACKAGES_DIR = join(REPO_ROOT, "packages");
 const CI_YML = join(REPO_ROOT, ".github", "workflows", "ci.yml");
 
 function fail(message) {
-  console.error(`::error::${message}`);
+  console.error(`::error::${escapeAnnotationData(message)}`);
   process.exit(1);
 }
 

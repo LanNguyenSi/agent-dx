@@ -157,6 +157,31 @@ describe("cli-render/renderText terminal escapes", () => {
     expect(text).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   });
 
+  // A line feed in any of these fields must not start a line of its own:
+  // each field is shown as a visible `\n` inside its one line.
+  const lineFeedFields: Array<[string, Partial<Violation>, string, string]> = [
+    ["path", { path: "a\nFORGED.md" }, "\na\\nFORGED.md\n", "\nFORGED.md"],
+    ["rule id", { ruleId: "r\nFORGED" }, "  r\\nFORGED  ", "\nFORGED"],
+    ["message", { message: "m\nFORGED" }, "  m\\nFORGED\n", "\nFORGED"],
+    ["rationale", { rationale: "why\nFORGED" }, "↪ why\\nFORGED\n", "\nFORGED"],
+  ];
+  for (const [field, override, shown, forged] of lineFeedFields) {
+    it(`keeps a line feed in the ${field} on its own line`, () => {
+      const text = renderText(
+        summary({ violations: [violation(override)], blockCount: 1 }),
+        true,
+      );
+      expect(text).toContain(shown);
+      expect(text).not.toContain(forged);
+    });
+  }
+
+  it("keeps a line feed in a warning on its own line", () => {
+    const text = renderText(summary({ warnings: ["w\nFORGED"] }), false);
+    expect(text).toContain("warning: w\\nFORGED\n");
+    expect(text).not.toContain("\nFORGED");
+  });
+
   it("renders a clean multi-line summary byte for byte", () => {
     const text = renderText(
       summary({
@@ -175,7 +200,7 @@ describe("cli-render/renderText terminal escapes", () => {
     expect(text).toBe(
       "slop-detector: warning: glob matched nothing\n" +
         "\na.md\n" +
-        "  BLOCK 1:2  agent-tics/stray-invoke-tag  First\nsecond line\ttabbed\n" +
+        "  BLOCK 1:2  agent-tics/stray-invoke-tag  First\\nsecond line\ttabbed\n" +
         "    ↪ Because.\n" +
         "  BLOCK 3:2  agent-tics/stray-invoke-tag  Second\n" +
         "    ↪ Because.\n" +

@@ -6,7 +6,7 @@
 // transport wiring.
 
 import type { CheckSummary, Severity } from "./types.js";
-import { sanitizeForTerminal as san } from "./util/terminal.js";
+import { sanitizeForLine as san } from "./util/terminal.js";
 
 /**
  * Render a CheckSummary as the CLI's plain-text output: any engine-level
