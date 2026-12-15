@@ -198,7 +198,7 @@ describe("runBilanz", () => {
     const out = await runBilanz({ sessionId: "s3", dbPath });
     expect(out.session.id).toBe("s3");
     expect(out.formatted).toContain("Dogfood bilanz");
-    expect(out.formatted).toContain("Tools exercised");
+    expect(out.formatted).toContain("Tools in friction candidates");
     expect(out.formatted).toContain("bash");
     expect(out.formatted).toContain("Frictions noticed");
     expect(out.formatted).toContain("Bash exited");
@@ -303,7 +303,7 @@ describe("formatBilanz", () => {
       frictions: [],
     });
     expect(txt).toContain("Dogfood bilanz");
-    expect(txt).toContain("_none captured");
+    expect(txt).toContain("_none: no tool appeared in a friction candidate");
     expect(txt).toContain("_none recorded");
     expect(txt).toContain("_none yet_");
   });

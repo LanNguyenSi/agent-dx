@@ -246,3 +246,49 @@ describe("export --limit cap note (real process)", () => {
     REAL_PROCESS_TEST_MS,
   );
 });
+
+// A --limit below 1 used to be clamped up to one row and shown silently. It is
+// now refused: the flag and the value are named on stderr, stdout stays empty,
+// and the command exits 2. One row per command and per below-1 shape (zero,
+// negative, fraction); a separate row pins that exactly 1 is still accepted, so
+// the guard is `< 1` and not `<= 1`. The non-numeric rows above already pin that
+// `abc` keeps its exit-0 behaviour. dbPath is read inside each case so the table
+// is built before beforeAll has assigned it.
+const BELOW_ONE: Array<[string, string, string[], string]> = [
+  ["list 0", "list", [], "0"],
+  ["list -5", "list", [], "-5"],
+  ["list 0.5", "list", [], "0.5"],
+  ["search 0", "search", ["note"], "0"],
+  ["search -5", "search", ["note"], "-5"],
+  ["search 0.5", "search", ["note"], "0.5"],
+  ["export 0", "export", [], "0"],
+  ["export -5", "export", [], "-5"],
+  ["export 0.5", "export", [], "0.5"],
+];
+
+describe("--limit below 1 is refused (real process)", () => {
+  it.each(BELOW_ONE)(
+    "%s exits 2, names --limit and the value on stderr, empty stdout",
+    (_label, cmd, positional, value) => {
+      const r = cli([cmd, ...positional, "--db", dbPath, "--limit", value]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(`--limit must be at least 1, got ${value}`);
+      expect(r.stdout).toBe("");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it.each([
+    ["list", "list", []],
+    ["search", "search", ["note"]],
+    ["export", "export", []],
+  ] as Array<[string, string, string[]]>)(
+    "%s --limit 1 is accepted: exit 0, not refused",
+    (_label, cmd, positional) => {
+      const r = cli([cmd, ...positional, "--db", dbPath, "--limit", "1"]);
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain("must be at least 1");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});

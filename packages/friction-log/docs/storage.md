@@ -6,7 +6,7 @@ A database file that `friction-log` creates is `0600`, and every directory it ha
 
 Schema (M1): `sessions`, `frictions` (plus FTS5 virtual table), `tasks` (records what was filed to which sink), `tags`, `schema_version`.
 
-Schema v2 (M3): adds `CHECK(severity IN ('low','medium','high','critical') OR severity IS NULL)` to `frictions`. On upgrade the migration normalizes any rogue severity values to `NULL` before swapping the table in, so existing rows survive. The FTS5 virtual table and triggers are recreated against the new physical table.
+Schema v2 (M3): adds `CHECK(severity IN ('low','medium','high','critical') OR severity IS NULL)` to `frictions`. On upgrade the migration normalizes any rogue severity values to `NULL` before swapping the table in, so existing rows survive. The FTS5 virtual table is kept (it lives in its own `sqlite_master` row, so it survives the table swap) and its rows are rebuilt with a `rebuild` command against the new physical table; only the FTS triggers and the plain indexes are dropped with the old table and recreated.
 
 ## Friction status lifecycle
 

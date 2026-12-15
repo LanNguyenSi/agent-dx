@@ -209,7 +209,7 @@ describe("formatBilanz terminal escaping", () => {
         "Session: `s` (2026-05-17T10:00:00Z)",
         "Project paths: `/tmp/ok`",
         "",
-        "**Tools exercised** (1):",
+        "**Tools in friction candidates** (1):",
         "  - Bash",
         "",
         "**Frictions noticed** (1):",
