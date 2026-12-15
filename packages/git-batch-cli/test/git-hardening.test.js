@@ -1162,7 +1162,6 @@ test("sync: a repository whose fetch fails or whose merge fails does not stop th
       "clean",
       "counts",
       "targetBranch",
-      "reason",
       "outcome",
       "actions",
       "error"
@@ -1170,7 +1169,8 @@ test("sync: a repository whose fetch fails or whose merge fails does not stop th
     assert.equal(entry.currentBranch, "main", entry.repo);
     assert.equal(entry.clean, true, entry.repo);
     assert.deepEqual(entry.counts, { staged: 0, unstaged: 0, untracked: 0 }, entry.repo);
-    assert.equal(entry.reason, null, entry.repo);
+    // the null placeholder of the success row is not an error row's reason
+    assert.equal("reason" in entry, false, entry.repo);
   }
   assert.deepEqual(results[0].actions, [], "broken: the failed fetch is not an action that ran");
   assert.equal(results[0].targetBranch, null);

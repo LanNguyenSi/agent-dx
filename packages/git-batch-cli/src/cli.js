@@ -1318,13 +1318,24 @@ async function executeSharedGitCommand(repo, args, options, result, context) {
     return;
   }
 
-  result.actions.push({
+  const waited = {
     command: ["git", ...args].join(" "),
     dryRun: options.dryRun,
     skipped: true,
     sharedWith: existing.owner
-  });
-  await existing.promise;
+  };
+  result.actions.push(waited);
+  try {
+    await existing.promise;
+  } catch (error) {
+    // The fetch this repository waited for failed, so no fetch succeeded
+    // for it: an error row lists only commands that completed.
+    const index = result.actions.indexOf(waited);
+    if (index !== -1) {
+      result.actions.splice(index, 1);
+    }
+    throw error;
+  }
 }
 
 // True when `git fetch --all` will not refresh refs/remotes/origin/<branch>.
@@ -2052,8 +2063,11 @@ function printResults(command, results, io) {
 // not in there (executeGitCommand takes it back out), so an error row tells
 // an automation caller how far the repository got.
 function repoError(repo, error, known = null) {
+  // a null reason is the success-row placeholder; an error row carries a
+  // reason only when it is "timeout"
+  const { reason, ...rest } = known || {};
   return {
-    ...(known || {}),
+    ...rest,
     repo: repo.name,
     path: repo.path,
     outcome: "error",

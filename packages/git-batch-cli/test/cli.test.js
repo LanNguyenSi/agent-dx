@@ -1082,6 +1082,25 @@ test("fetch and sync share one fetch across linked worktrees of one repository",
   assert.equal(syncTracker.commands.filter((command) => command.includes(" fetch ")).length, 1);
 });
 
+// The success shape (skipped entry with sharedWith) is pinned above. When the
+// fetch the siblings wait for fails, none of them completed a fetch, so no row
+// of an error lists one.
+test("fetch and sync of linked worktrees with an unreachable origin list no fetch that failed", () => {
+  const { ws, repo } = setupWorktreeGroup("git-batch-worktrees-down-", 2);
+  git(path.join(ws, "main-wt"), ["remote", "set-url", "origin", path.join(repo.seedPath, "..", "missing.git")]);
+  for (const command of ["fetch", "sync"]) {
+    const run = runBin([command, ws, "--json"]);
+    assert.equal(run.status, 1, run.stderr);
+    const { results } = JSON.parse(run.stdout);
+    assert.equal(results.length, 3);
+    for (const entry of results) {
+      assert.equal(entry.outcome, "error", `${command} ${entry.repo}`);
+      assert.deepEqual(entry.actions, [], `${command} ${entry.repo}`);
+      assert.equal("reason" in entry, false, `${command} ${entry.repo}`);
+    }
+  }
+});
+
 test("fetch and sync of linked worktrees succeed with real git at default concurrency", async () => {
   const { repos } = setupWorktreeGroup("git-batch-worktrees-real-", 7, 30);
   const fetched = await runFetch(repos, {});
@@ -2341,6 +2360,29 @@ test("sync switches away from a detached HEAD that only a non-target local branc
 // automation sees it: the bin, its JSON and its text output. The fixture sits
 // on a feature branch with a local-only commit on main, so the switch to the
 // target succeeds and the fast-forward of the diverged main is what fails.
+// No switch ran: the worktree already sits on the target branch, so the row
+// lists the fetch only and names the branch the run started on. (A merge
+// failing right after a switch that creates a tracking branch cannot be
+// produced with real git: the new branch starts at origin/<target>, so the
+// fast-forward is a no-op.)
+test("sync of a failed merge without a switch lists the fetch only and keeps the branch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-noswitch-"));
+  const repo = setupClonedRepo(root, "stale-main");
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
+  git(repo.repoPath, ["add", "local.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "local only"]);
+  advanceRemote(repo, "main");
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 1, run.stderr);
+  const [entry] = JSON.parse(run.stdout).results;
+  assert.equal(entry.outcome, "error");
+  assert.match(entry.error, /fast-forward|diverging/i);
+  assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.targetBranch, "main");
+  assert.deepEqual(entry.actions, [{ command: "git fetch --all --prune", dryRun: false }]);
+});
+
 test("sync of a failed merge reports the actions that ran and the branch it is on", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-"));
   const repo = setupClonedRepo(root, "stale-main");
