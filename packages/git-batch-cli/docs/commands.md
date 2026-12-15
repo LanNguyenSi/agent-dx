@@ -43,7 +43,7 @@ flowchart TD
   P -.->|"git fails"| E
 ```
 
-With `--dry-run`, fetch, checkout and merge are recorded in `actions` but not run, so detection uses the refs from the last real fetch. The reported current branch (text `current=`, JSON `currentBranch`) is the branch the repository is actually on before the planned actions, not the target branch the planned checkout would switch to.
+With `--dry-run`, fetch, checkout and merge are recorded in `actions` but not run, so detection uses the refs from the last real fetch. The reported current branch (text `current=`, JSON `currentBranch`) is the branch the repository is actually on before the planned actions, not the target branch the planned checkout would switch to. Without `--dry-run` a failed repository reports where the run really left it: an `error` row keeps the `actions` that completed and the fields read so far, its `currentBranch` is the branch the checkout is really on (the target branch when the switch succeeded and the merge failed), and the command that failed is not listed.
 
 ## `status`
 
@@ -77,7 +77,7 @@ Fleet-snapshot fields, one call to see where each repository stands relative to 
 
 ### `--fetch` error handling
 
-`--fetch` runs `git fetch --quiet` per repository, then makes sure `refs/remotes/origin/<target branch>` is refreshed so `targetSha`, `aheadOfTarget` and `behindTarget` are not stale. In order: (1) the plain fetch of the branch's own remote; (2) `git fetch --quiet origin` when the current branch tracks any remote other than origin (a fork setup, or `.` for a branch that tracks a local branch), because the plain fetch never touches origin then; (3) the target branch is detected only now, from the refreshed refs, and when origin's configured `remote.origin.fetch` refspec does not map it, `git fetch --quiet origin +refs/heads/<target>:refs/remotes/origin/<target>` runs. A target that does not exist on the remote is not a fetch failure. Linked worktrees of one repository share this whole sequence once per git common directory. If a single repo's fetch fails (network error, unreachable remote, bad credentials), its entry is tagged `outcome: "fetch_failed"` but the batch continues. The remaining status fields still come from whatever refs happen to exist locally, so you get partial information instead of a hard stop.
+`--fetch` runs `git fetch --quiet` per repository, then makes sure `refs/remotes/origin/<target branch>` is refreshed so `targetSha`, `aheadOfTarget` and `behindTarget` are not stale. In order: (1) the plain fetch of the branch's own remote; (2) `git fetch --quiet origin` when the current branch tracks any remote other than origin (a fork setup, or `.` for a branch that tracks a local branch), because the plain fetch never touches origin then; (3) the target branch is detected only now, from the refreshed refs, and when origin's configured `remote.origin.fetch` refspec does not map it, `git fetch --quiet origin +refs/heads/<target>:refs/remotes/origin/<target>` runs. A target that does not exist on the remote is not a fetch failure. Linked worktrees of one repository share this whole sequence once per git common directory. If a single repo's fetch fails (network error, unreachable remote, bad credentials), its entry is tagged `outcome: "fetch_failed"` but the batch continues. The remaining status fields still come from whatever refs happen to exist locally, so you get partial information instead of a hard stop. That data may be stale, so `--strict` treats a `fetch_failed` row as an actionable state and exits 1; without `--strict` the run still exits 0.
 
 A repo with no remote configured at all is not a fetch failure: `git fetch --quiet` exits 0 silently, and `outcome` stays `ok`.
 
@@ -138,7 +138,7 @@ The value options `--root`, `--protected`, `--only`, `--exclude`, `--concurrency
 - `--include-current`: include the current folder if it is a Git repository itself
 - `--include-hidden`: scan hidden child directories as well
 - `--include-dirty`: allow `sync` to continue even when a repository has local changes
-- `--strict`: return a non-zero exit code for actionable problem states
+- `--strict`: return a non-zero exit code for actionable problem states: a skipped repository (`sync`), a dirty repository or a failed `--fetch` (`status`), any listed repository (`dirty`), a missing target branch (`branches`)
 - `--dry-run`: for `sync` and `fetch`, list the Git commands that would change repositories without running them (read-only checks still run). `status --fetch` still fetches.
 - `--json`: emit JSON instead of plain text
 - `--fetch`: for `status`, run `git fetch --quiet` per repo before computing ahead/behind
@@ -282,10 +282,12 @@ Why this works well:
 
 Recommended interpretation:
 
-- `status --json --strict`: fail if any repository is dirty
+- `status --json --strict`: fail if any repository is dirty or its `--fetch` failed
 - `dirty --json --strict`: fail if any repository has local changes
 - `sync --json --strict`: fail if any repository is skipped or errors
 - `branches --json --strict`: fail if any repository has no detected target branch
+
+An `error` row from `sync` or `fetch` lists in `actions` the git commands that completed before the failure (the failed command itself is not among them), so a consumer can tell a repository that broke on its first command from one that broke on its merge after a successful fetch and checkout. The JSON `exitCode` always equals the exit code of the process.
 
 With `--strict`, an empty result set stays exit code `0`. This keeps filtered runs such as `--only` stable for automation.
 
@@ -296,12 +298,12 @@ Each entry in `results` has an `outcome`:
 | `outcome` | Commands | Meaning |
 | --- | --- | --- |
 | `ok` | all | succeeded |
-| `error` | `sync`, `status`, `fetch`, `branches`, `dirty` | a Git command failed or the repository could not be read; the message is in `error`. `reason` is `timeout` when a fetch was stopped at `--git-timeout`. A git call that printed more than 64 MiB (1 MiB for the config listing, see above) fails with a message that says so |
-| `fetch_failed` | `status --fetch` | the fetch failed; the other fields come from local refs. `reason` is `timeout` when the fetch was stopped at `--git-timeout`, and absent for any other failure |
+| `error` | `sync`, `status`, `fetch`, `branches`, `dirty` | a Git command failed or the repository could not be read; the message is in `error`. `reason` is `timeout` when a fetch was stopped at `--git-timeout`. A git call that printed more than 64 MiB (1 MiB for the config listing, see above) fails with a message that says so. The `sync` and `fetch` rows also keep what they had collected: the `actions` that completed and, for `sync`, the fields read so far. On an error row `actions` are the commands that succeeded before the failure, never the one that failed or was stopped, and `currentBranch` is the branch the checkout is really on, so a repository whose switch to the target succeeded and whose merge failed reports the target branch |
+| `fetch_failed` | `status --fetch` | the fetch failed; the other fields come from local refs. `reason` is `timeout` when the fetch was stopped at `--git-timeout`, and absent for any other failure. Under `--strict` such a row exits 1, without `--strict` it does not change the exit code |
 | `skipped_dirty` | `sync` | not safely switchable, nothing run: `reason` is `worktree_dirty` for local changes, or `detached_head` for a detached HEAD whose commit no local branch contains (then `headSha` names that commit and text output adds `head_sha=`) |
 | `skipped_no_protected_branch` | `sync` | no target branch on `origin`; `reason` is `no_remote_protected_branch_detected` |
 
-Any `error` outcome exits 1, with or without `--strict`. With `--strict`, `sync` also exits 1 on any skipped repository, `status` on any dirty repository, `dirty` on any listed repository, and `branches` on any repository without a detected target branch. `fetch_failed` does not change the exit code.
+Any `error` outcome exits 1, with or without `--strict`. With `--strict`, `sync` also exits 1 on any skipped repository, `status` on any dirty repository or any failed `--fetch` (`fetch_failed`), `dirty` on any listed repository, and `branches` on any repository without a detected target branch. Without `--strict`, `fetch_failed` does not change the exit code.
 
 A `detached_head` skip names the commit it left in place. That commit exists only in that checkout until a ref points at it, so to keep it, create a branch there before the next sync: `git -C <repo> switch -c keep/<name> <head_sha>`.
 
