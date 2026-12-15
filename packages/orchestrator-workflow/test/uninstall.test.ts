@@ -193,9 +193,23 @@ describe("isContainedRelativePath", () => {
       ".claude/agents/reviewer.md",
       "a/../00-goal.md",
       "./CLAUDE.md",
+      "with space.md",
+      "caf\u00e9/\u00a0nbsp.md",
     ]) {
       expect(isContainedRelativePath(path), path).toBe(true);
     }
+  });
+
+  it.each([
+    ["a C0 character", "agents/a\u0001b.md"],
+    ["the last C0 character", "agents/a\u001fb.md"],
+    ["DEL", "agents/a\u007fb.md"],
+    ["the first C1 character", "agents/a\u0080b.md"],
+    ["a C1 character (CSI)", "agents/a\u009bb.md"],
+    ["the last C1 character", "agents/a\u009fb.md"],
+    ["a line feed", "agents/a\nb.md"],
+  ])("rejects a path with %s", (_class, path) => {
+    expect(isContainedRelativePath(path), path).toBe(false);
   });
 
   it("rejects absolute and escaping paths", () => {

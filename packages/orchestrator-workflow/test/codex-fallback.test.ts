@@ -1857,6 +1857,59 @@ describe("--codex-fallback on the command line", () => {
 
   const codexInit = ["--yes", "--harness", "codex", "--tiers"];
 
+  /** The stop table for a catalog that lacks only the strong model, exactly
+   * as printed: one line for the models, one heading, one line per leaf. */
+  const STOP_TABLE = [
+    `Codex model "${STRONG}" selected for 5 installed leaves is unavailable in the supplied catalog. Nothing was written.`,
+    "--codex-fallback degrade would apply these substitutions:",
+    `  implementer/xhigh: ${STRONG} (high) -> ${BALANCED} (high) [lower-class]`,
+    `  reviewer/high: ${STRONG} (high) -> ${BALANCED} (high) [lower-class]`,
+    `  reviewer/xhigh: ${STRONG} (xhigh) -> ${BALANCED} (xhigh) [lower-class]`,
+    `  advisor/high: ${STRONG} (high) -> ${BALANCED} (high) [lower-class]`,
+    `  advisor/xhigh: ${STRONG} (xhigh) -> ${BALANCED} (xhigh) [lower-class]`,
+  ];
+  const stderrLines = (stderr: string) => stderr.trimEnd().split("\n");
+
+  it("setup stops by default and prints the table as separate lines", () => {
+    const result = run(
+      "setup",
+      "--yes",
+      "--harness",
+      "codex",
+      "--tiers",
+      "--codex-catalog",
+      jsonFile("lacking", lacksStrong),
+    );
+    expect(result.status).toBe(2);
+    expect(stderrLines(result.stderr)).toEqual(STOP_TABLE);
+  });
+
+  it.each(["init", "setup", "apply"])(
+    "%s prints an option error whose path holds a line feed as one escaped line",
+    (command) => {
+      const missing = join(directory, "evil\u001b[31m\nname.json");
+      const result = run(
+        command,
+        ...(command === "init"
+          ? [target]
+          : command === "apply"
+            ? ["--target", target]
+            : []),
+        "--yes",
+        "--harness",
+        "codex",
+        "--codex-models",
+        missing,
+      );
+      expect(result.status).toBe(2);
+      const lines = stderrLines(result.stderr);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(
+        `Could not read --codex-models JSON file ${directory}/evil\\u001b[31m\\nname.json: `,
+      );
+    },
+  );
+
   it.each(["init", "setup", "apply"])(
     "%s --help lists the option",
     (command) => {
@@ -1877,9 +1930,7 @@ describe("--codex-fallback on the command line", () => {
       lacking,
     );
     expect(stopped.status).toBe(1);
-    expect(stopped.stderr).toContain(
-      `  reviewer/high: ${STRONG} (high) -> ${BALANCED} (high) [lower-class]`,
-    );
+    expect(stderrLines(stopped.stderr)).toEqual(STOP_TABLE);
     expect(readdirSync(target)).toEqual([]);
 
     const degraded = run(
@@ -2200,7 +2251,7 @@ describe("--codex-fallback on the command line", () => {
       lacking,
     );
     expect(stopped.status).toBe(1);
-    expect(stopped.stderr).toContain("--codex-fallback degrade would apply");
+    expect(stderrLines(stopped.stderr)).toEqual(STOP_TABLE);
     expect(readdirSync(target)).toEqual([]);
 
     const applied = run(

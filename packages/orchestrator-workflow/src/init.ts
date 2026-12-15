@@ -246,13 +246,13 @@ function sha256(content: string): string {
 }
 
 /**
- * A manifest can be hand-written or tampered with, and uninstall deletes by
- * these paths. Only relative paths that stay inside the target are accepted;
- * an absolute path or one that normalizes to a `..` escape is rejected so it
- * can never reach an unlink.
+ * A manifest can be tampered with, and uninstall deletes by these paths. Only
+ * relative paths inside the target are accepted: an absolute path, a `..`
+ * escape or a control character (C0, DEL, C1) never reaches a read or unlink.
  */
 export function isContainedRelativePath(relativePath: string): boolean {
   if (relativePath === "" || isAbsolute(relativePath)) return false;
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(relativePath)) return false;
   const normalized = normalize(relativePath);
   return normalized !== ".." && !normalized.startsWith(`..${sep}`);
 }

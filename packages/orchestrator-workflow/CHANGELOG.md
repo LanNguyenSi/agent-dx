@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change the briefing did not announce), and the reviewer prompt the check
   that the delta's shape change was covered.
 
+### Security
+
+- `doctor`, `adopt`, `init`, `apply`, `setup` and `uninstall` escape every value of their human output that comes from a target repository (its manifest, file names, paths) or the operator registry with `escapeControlChars`, so a control character, a format character (zero-width and bidirectional controls), or a line or paragraph separator (U+2028, U+2029) in it can no longer start a line of its own, send a terminal escape or reorder the line on screen. `--json` output is unchanged. A manifest `files` key holding a control character (C0, DEL, C1) is now dropped on read like an escaping path, so it never reaches a read, write or unlink.
+
 ## [0.62.0] - 2026-12-15
 
 ### Added

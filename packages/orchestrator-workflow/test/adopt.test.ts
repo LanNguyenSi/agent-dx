@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -558,6 +559,382 @@ describe("adopt", () => {
     expect(operatorManifest.targets[0].lastAppliedVersion).toBe(
       PACKAGE_VERSION,
     );
+  });
+});
+
+describe("adopt and apply: repository-controlled text is escaped", () => {
+  /** ESC, CR, LF and BEL inside one value: a value that can start a line of
+   * its own and send a terminal escape unless it is escaped. */
+  const EVIL = "\u001b[31m\rA\nB\u0007";
+  const ESCAPED = "\\u001b[31m\\rA\\nB\\u0007";
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+  /** Renames the target so its last path segment carries {@link EVIL}. */
+  function evilTarget(): string {
+    const renamed = `${target}${EVIL}`;
+    renameSync(target, renamed);
+    target = realpathSync(renamed);
+    return target;
+  }
+
+  const plain = (path: string) => path.replace(EVIL, "");
+
+  /** `init` and `uninstall` take the target as a plain argument. */
+  function runCommand(command: string, ...args: string[]) {
+    return spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", command, ...args],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, [OPERATOR_HOME_ENV]: home },
+      },
+    );
+  }
+
+  const rows: {
+    field: string;
+    run: () => ReturnType<typeof runAdopt>;
+    want: (stream: { stdout: string; stderr: string }) => string[];
+  }[] = [
+    {
+      field: "adopt: adopted path and status path",
+      run: () => {
+        initRepo();
+        return runAdopt(evilTarget());
+      },
+      want: () => [
+        `Adopted ${plain(target)}${ESCAPED} (registered: new`,
+        `clean  ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: installed version and pin",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.2${EVIL}`,
+        });
+        return runAdopt(target);
+      },
+      want: () => [`installed 0.0.1${ESCAPED}, pinned at 0.0.2${ESCAPED}`],
+    },
+    {
+      field: "adopt: pin on its own line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.1${EVIL}`,
+        });
+        return runAdopt(target);
+      },
+      want: () => [`pinned at 0.0.1${ESCAPED}`],
+    },
+    {
+      field: "adopt: knowledge warnings",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          knowledge: [{ path: `docs/kb${EVIL}`, repoRoot: `r${EVIL}` }],
+        });
+        return runAdopt(target);
+      },
+      want: () => [
+        `knowledge: missing configured knowledge path: docs/kb${ESCAPED}`,
+        `knowledge: missing configured knowledge repoRoot: r${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: target is not a directory (error message)",
+      run: () => runAdopt(`${target}${EVIL}`),
+      want: () => [`Target is not a directory: ${target}${ESCAPED}`],
+    },
+    {
+      field: "adopt: no install found (error message)",
+      run: () => runAdopt(evilTarget()),
+      want: () => [
+        `No orchestrator-workflow install found in ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: unreadable manifest (error message)",
+      run: () => {
+        initRepo();
+        const dir = evilTarget();
+        writeFileSync(repoManifestPath(dir), "{ not valid json", "utf8");
+        return runAdopt(dir);
+      },
+      want: () => [
+        `Unreadable repository manifest at ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "adopt: foreign manifest (error message)",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { kit: "other-tool" });
+        return runAdopt(evilTarget());
+      },
+      want: () => [
+        `${plain(target)}${ESCAPED}/.ai/workflow/manifest.json is not an orchestrator-workflow manifest`,
+      ],
+    },
+    {
+      field: "init: installing-into line and existing-install line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { version: `0.0.1${EVIL}` });
+        return runCommand("init", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Installing into ${plain(target)}${ESCAPED}`,
+        `Found existing install (v0.0.1${ESCAPED}, harnesses:`,
+      ],
+    },
+    {
+      field: "uninstall: header, removed paths, notes and footer",
+      run: () => {
+        initRepo();
+        tamper(target);
+        return runCommand("uninstall", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Uninstalling from ${plain(target)}${ESCAPED}`,
+        `  ${plain(target)}${ESCAPED}/AGENTS.md`,
+        `${plain(target)}${ESCAPED}/${REVIEWER_MD}: locally edited since install`,
+        `uninstalled from ${plain(target)}${ESCAPED}`,
+      ],
+    },
+    {
+      field: "uninstall: not-a-directory error",
+      run: () => runCommand("uninstall", `${target}${EVIL}`, "--yes"),
+      want: () => [`Target is not a directory: ${target}${ESCAPED}`],
+    },
+    {
+      field: "apply: existing-install line (version) and pin skip line",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, {
+          version: `0.0.1${EVIL}`,
+          pin: `0.0.2${EVIL}`,
+        });
+        seedOperatorManifest(defaults());
+        return runApply("--target", target, "--yes");
+      },
+      want: () => [
+        `Found existing install (v0.0.1${ESCAPED}, harnesses:`,
+        `Repository is pinned at 0.0.2${ESCAPED};`,
+      ],
+    },
+    {
+      field:
+        "apply: installing-into, registered path and malformed-pin warning",
+      run: () => {
+        initRepo();
+        setRepoManifestField(target, { pin: 5 });
+        seedOperatorManifest(defaults());
+        return runApply("--target", evilTarget(), "--yes");
+      },
+      want: () => [
+        `Installing into ${plain(target)}${ESCAPED}`,
+        `Registered ${plain(target)}${ESCAPED} in the operator manifest`,
+        `Ignoring a malformed pin in ${plain(target)}${ESCAPED}/.ai/workflow/manifest.json`,
+      ],
+    },
+    {
+      field: "apply: refreshed path of a target already registered",
+      run: () => {
+        initRepo();
+        seedOperatorManifest(defaults(), [evilTarget()]);
+        return runApply("--target", target, "--yes");
+      },
+      want: () => [
+        `Refreshed the registry entry for ${plain(target)}${ESCAPED}`,
+      ],
+    },
+  ];
+
+  it.each(rows)("$field", ({ run, want }) => {
+    const result = run();
+    expect(result.status, result.stderr).toBeLessThanOrEqual(2);
+    for (const stream of [result.stdout, result.stderr]) {
+      // Only the line breaks of the output itself may remain raw.
+      expect(stream.replace(/\n/g, "")).not.toMatch(CONTROL);
+    }
+    const output = `${result.stdout}\n${result.stderr}`;
+    for (const fragment of want(result)) expect(output).toContain(fragment);
+  });
+});
+
+describe("human output of every command that reads a manifest escapes what the manifest holds", () => {
+  /** Characters that survive the path rule but must never reach a terminal
+   * raw: a bidirectional override and a line separator. */
+  const HOSTILE = "\u202e\u2028";
+  const ESCAPED = "\\u202e\\u2028";
+  const RAW = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+  const M = (tag: string) => `${tag}${HOSTILE}`;
+  const E = (tag: string) => `${tag}${ESCAPED}`;
+
+  type Manifest = Record<string, any>;
+  const RETIRED = ".claude/skills/orchestrator-workflow/references";
+
+  /** A model id may hold no white space, so it carries a C1 control and a
+   * bidirectional override instead of {@link HOSTILE}. */
+  const MODEL_ESCAPED = "x\\u009b\\u202e";
+  /** Leaves one opencode model id that no provider prefix resolves. */
+  function onlyHostileModel(config: Manifest): void {
+    delete config.routing;
+    delete config.opencodeModels;
+    delete config.opencodeClassModels;
+    config.harnesses = ["opencode"];
+    config.models = { explorer: "x\u009b\u202e" };
+  }
+
+  const rows: {
+    field: string;
+    /** Edits the target's own manifest; may also create files. */
+    patch: (manifest: Manifest) => void;
+    args: () => string[];
+    /** Fragments that must appear (escaped); a run that never prints the
+     * field fails here. */
+    want: () => string[];
+  }[] = [
+    {
+      field: "init: installed version, no pin (Found existing install)",
+      patch: (m) => (m.version = `0.0.1${M("vi")}`),
+      args: () => ["init", target, "--yes"],
+      want: () => [`Found existing install (v0.0.1${E("vi")}, harnesses:`],
+    },
+    {
+      field: "apply: installed version, no pin (Found existing install)",
+      patch: (m) => (m.version = `0.0.1${M("va")}`),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`Found existing install (v0.0.1${E("va")}, harnesses:`],
+    },
+    {
+      field: "doctor: installed version without a pin (operator branch)",
+      patch: (m) => (m.version = `0.0.1${M("vd")}`),
+      args: () => ["doctor"],
+      want: () => [`installed 0.0.1${E("vd")}, operator `],
+    },
+    {
+      field: "adopt: installed version without a pin (operator branch)",
+      patch: (m) => (m.version = `0.0.1${M("vo")}`),
+      args: () => ["adopt", target],
+      want: () => [`installed 0.0.1${E("vo")}, operator `],
+    },
+    {
+      field: "init: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("oi")}`]: "m" }),
+      args: () => ["init", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("oi")}"`],
+    },
+    {
+      field: "apply: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("oa")}`]: "m" }),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("oa")}"`],
+    },
+    {
+      field: "init: retired skill reference key (note)",
+      patch: (m) => (m.files[`${RETIRED}/old${M("rr")}.md`] = "0".repeat(64)),
+      args: () => ["init", target, "--yes"],
+      want: () => [`${RETIRED}/old${E("rr")}.md: now untracked because`],
+    },
+    {
+      field: "init: key under a dropped harness directory (note)",
+      patch: (m) => (m.files[`.codex/agents/h${M("hd")}.md`] = "0".repeat(64)),
+      args: () => ["init", target, "--yes", "--harness", "claude"],
+      want: () => [`.codex/agents/h${E("hd")}.md: now untracked after`],
+    },
+    {
+      field: "apply: retired skill reference key (note)",
+      patch: (m) => (m.files[`${RETIRED}/old${M("ra")}.md`] = "0".repeat(64)),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`${RETIRED}/old${E("ra")}.md: now untracked because`],
+    },
+    {
+      field: "doctor: drifted file key",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("dd")}.md`), "x");
+        m.files[`h${M("dd")}.md`] = "0".repeat(64);
+      },
+      args: () => ["doctor"],
+      want: () => [`  h${E("dd")}.md`],
+    },
+    {
+      field: "adopt: drifted file key",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("da")}.md`), "x");
+        m.files[`h${M("da")}.md`] = "0".repeat(64);
+      },
+      args: () => ["adopt", target],
+      want: () => [`  h${E("da")}.md`],
+    },
+    {
+      field: "uninstall: locally edited file key (kept list and note)",
+      patch: (m) => {
+        writeFileSync(join(target, `h${M("ul")}.md`), "x");
+        m.files[`h${M("ul")}.md`] = "0".repeat(64);
+      },
+      args: () => ["uninstall", target, "--yes"],
+      want: () => [`/h${E("ul")}.md`, `/h${E("ul")}.md: locally edited`],
+    },
+    {
+      field: "init: model id without a provider (warning)",
+      patch: (m) => onlyHostileModel(m),
+      args: () => ["init", target, "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`],
+    },
+    {
+      field: "apply: model id without a provider (warning)",
+      patch: (m) => onlyHostileModel(m),
+      args: () => ["apply", "--target", target, "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`],
+    },
+    {
+      field: "setup: model id of the registry (warning and Models line)",
+      patch: () => {
+        const registry = readOperatorManifest();
+        onlyHostileModel(registry.defaults);
+        writeFileSync(operatorManifestPath(), JSON.stringify(registry));
+      },
+      args: () => ["setup", "--yes"],
+      want: () => [`"${MODEL_ESCAPED}"`, `explorer=${MODEL_ESCAPED}`],
+    },
+    {
+      field: "uninstall: unknown opencodeModels key (error line)",
+      patch: (m) => (m.opencodeModels = { [`zz${M("ou")}`]: "m" }),
+      args: () => ["uninstall", target, "--yes"],
+      want: () => [`Unknown opencodeModels key "zz${E("ou")}"`],
+    },
+  ];
+
+  it.each(rows)("$field", ({ patch, args, want }) => {
+    initRepo();
+    seedOperatorManifest(defaults(), [target]);
+    const manifest = readRepoManifest(target);
+    patch(manifest);
+    writeFileSync(repoManifestPath(target), JSON.stringify(manifest));
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", ...args()],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, [OPERATOR_HOME_ENV]: home },
+      },
+    );
+    for (const stream of [result.stdout, result.stderr]) {
+      // Only the line breaks of the output itself may remain raw.
+      expect(stream.replace(/\n/g, "")).not.toMatch(RAW);
+    }
+    const output = `${result.stdout}\n${result.stderr}`;
+    for (const fragment of want()) expect(output).toContain(fragment);
   });
 });
 
