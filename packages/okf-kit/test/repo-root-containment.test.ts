@@ -101,6 +101,74 @@ describe("repo-root containment of sources and applies_to", () => {
     ).toEqual(["e.md"]);
   });
 
+  // `docs-for` decides whether an entry is a directory with the bounded walk,
+  // not `statSync`, so a symlink that leaves the repository makes no entry a
+  // directory and nothing behind it is examined. Matching is by exact
+  // equality then; an inside link is followed, also through an alias root.
+  describe("docs-for and symlinks", () => {
+    let alias: string;
+
+    beforeEach(() => {
+      fs.mkdirSync(path.join(base, "elsewhere", "sub"), { recursive: true });
+      fs.symlinkSync(
+        path.join(base, "elsewhere"),
+        path.join(repoRoot, "out-link"),
+      );
+      fs.symlinkSync("src", path.join(repoRoot, "in-link"));
+      fs.symlinkSync(
+        path.join(repoRoot, "src"),
+        path.join(repoRoot, "in-abs-link"),
+      );
+      alias = path.join(base, "alias");
+      fs.symlinkSync(repoRoot, alias);
+    });
+
+    const matched = (root: string, entry: string, given: string) => {
+      writeDoc(repoRoot, "bundle/d.md", {
+        type: "note",
+        timestamp: "2025-06-01T00:00:00Z",
+        sources: [entry],
+        applies_to: [entry],
+      });
+      return runDocsFor(path.join(root, "bundle"), [given], {
+        repoRoot: root,
+      }).matches.map((m) => m.doc);
+    };
+
+    it.each([
+      // [description, entry, given path, matches]
+      ["link out of the repository", "out-link", "out-link/sub/x.ts", false],
+      [
+        "link out, through a parent",
+        "out-link/sub",
+        "out-link/sub/x.ts",
+        false,
+      ],
+      ["link out, exact equality", "out-link/sub", "out-link/sub", true],
+      ["link to a directory inside", "in-link", "in-link/a.ts", true],
+      ["real directory", "src", "src/a.ts", true],
+    ])("%s", (_name, entry, given, expected) => {
+      expect(matched(repoRoot, entry, given)).toEqual(expected ? ["d.md"] : []);
+    });
+
+    it.each([
+      ["link out of the repository", "out-link", "out-link/sub/x.ts", false],
+      ["link to a directory inside", "in-link", "in-link/a.ts", true],
+      [
+        "absolute link to a directory inside",
+        "in-abs-link",
+        "in-abs-link/a.ts",
+        true,
+      ],
+      ["real directory", "src", "src/a.ts", true],
+    ])(
+      "with the repository given through an alias: %s",
+      (_n, entry, given, expected) => {
+        expect(matched(alias, entry, given)).toEqual(expected ? ["d.md"] : []);
+      },
+    );
+  });
+
   it("isWithinRepoRoot accepts the root itself", () => {
     expect(isWithinRepoRoot(repoRoot, ".")).toBe(true);
     expect(isWithinRepoRoot(repoRoot, "..")).toBe(false);

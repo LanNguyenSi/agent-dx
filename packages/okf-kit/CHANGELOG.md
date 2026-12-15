@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `docs-for` no longer follows a symlink out of the repository. It decided
+  whether a `sources` or `applies_to` entry is a directory with `statSync`,
+  which follows any link, so an entry reaching outside through a link (or
+  through a linked parent directory) was examined on disk and could match
+  given paths as a directory. The entry is now looked up with the bounded walk
+  `check` uses, so nothing behind a link that leaves the repository is looked
+  at; such an entry matches only by exact equality. Links that stay inside the
+  repository, and repositories given through an alias, match as before.
 - `templates/okf-staleness.yml` no longer echoes finding text raw into the job
   summary and the workflow-command annotations. It runs on pull requests and
   decoded `file`, `message` and `ruleId` with `jq -r`, so a markdown file whose
