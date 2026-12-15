@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-15
+
 ### Security
 
 - `docs-for` no longer follows a symlink out of the repository. It decided

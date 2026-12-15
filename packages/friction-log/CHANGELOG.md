@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Fixed
 
 - `file --sink github-issues` reports what `gh` said when `gh` exits before it has read the issue body, for example because it is not logged in. Such a run was reported as "gh CLI not runnable: spawnSync gh EPIPE", which hid the message and exit code of `gh`, and even an issue that had been created was reported as a failure. A missing `gh`, a timeout and a `gh` ended by a signal keep their messages.
