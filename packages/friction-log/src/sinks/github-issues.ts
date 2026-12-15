@@ -13,14 +13,20 @@ export interface GithubIssuesOpts {
   labels?: string[];
   assignee?: string;
   milestone?: string;
+  /** Time `gh` may run, in milliseconds, positive integer. */
+  timeoutMs: number;
 }
+
+/** Default time `gh` may run, overridable via the timeoutMs option. */
+const DEFAULT_TIMEOUT_MS = 30000;
 
 export type GhRunner = (
   args: string[],
   input: string,
+  timeoutMs: number,
 ) => SpawnSyncReturns<string>;
 
-const defaultRunner: GhRunner = (args, input) =>
+const defaultRunner: GhRunner = (args, input, timeoutMs) =>
   // The call names `--repo`, so gh needs no repository from its working
   // directory; it runs from the runtime's own directory, where a `gh` planted
   // in the caller's checkout is never found by a lookup in the cwd.
@@ -28,6 +34,8 @@ const defaultRunner: GhRunner = (args, input) =>
     cwd: dirname(process.execPath),
     input,
     encoding: "utf8",
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
   });
 
 /**
@@ -66,8 +74,18 @@ export class GithubIssuesSink implements Sink {
     if (parsed.milestone) args.push("--milestone", parsed.milestone);
 
     const body = renderBody(friction, rendered);
-    const result = this.runGh(args, body);
+    const result = this.runGh(args, body, parsed.timeoutMs);
 
+    // spawnSync reports its own deadline as an ETIMEDOUT error. Only that gets
+    // the "may have been created" warning: gh may have sent the request before
+    // it was killed, while every other failure below is a clear no.
+    if (
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+    ) {
+      throw new Error(
+        `friction-log: gh issue create timed out after ${parsed.timeoutMs} ms; the issue may have been created: check github before filing again`,
+      );
+    }
     if (result.error) {
       throw new Error(
         `friction-log: gh CLI not runnable: ${result.error.message}`,
@@ -105,7 +123,24 @@ function parseOpts(opts: FileOptions): GithubIssuesOpts {
   const labels = normalizeStringList(raw.labels, "labels");
   const assignee = optionalString(raw.assignee, "assignee");
   const milestone = optionalString(raw.milestone, "milestone");
-  return { repo, labels, assignee, milestone };
+  const timeoutMs = parseTimeout(raw.timeoutMs);
+  return { repo, labels, assignee, milestone, timeoutMs };
+}
+
+function parseTimeout(value: unknown): number {
+  if (value == null) return DEFAULT_TIMEOUT_MS;
+  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value <= 2_147_483_647
+  ) {
+    return value;
+  }
+  throw new Error(
+    `friction-log: github-issues "timeoutMs" must be a positive integer of at most 2147483647`,
+  );
 }
 
 function normalizeStringList(

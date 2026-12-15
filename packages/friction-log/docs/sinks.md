@@ -36,7 +36,9 @@ The schema is stable: any future field is additive.
 
 ## `github-issues`
 
-Spawns `gh issue create` under the hood, so authentication, retries, and proxy config stay with the `gh` CLI. Required: `repo` (`owner/name`). Optional: `labels`, `assignee`, `milestone`.
+Spawns `gh issue create` under the hood, so authentication, retries, and proxy config stay with the `gh` CLI. Required: `repo` (`owner/name`). Optional: `labels`, `assignee`, `milestone`, `timeoutMs`.
+
+`gh` is stopped after `timeoutMs` milliseconds, default `30000` (a positive integer of at most 2147483647, the limit of a Node timer; set it in config or with `--sink-opt timeoutMs=60000`, where the flag wins). When it runs past that the command exits with an error naming the timeout and warning that the issue may already exist: check github before filing again. Any other failure of `gh` (not installed, non-zero exit, no issue URL) keeps its own message without that warning.
 
 ```yaml
 # config.yml
@@ -45,6 +47,7 @@ sinks:
     repo: your-org/your-repo
     labels: [bug, friction]
     assignee: octocat
+    # timeoutMs: 30000 # how long gh may run, in milliseconds
 ```
 
 ```bash
