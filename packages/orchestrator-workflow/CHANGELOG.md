@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change the briefing did not announce), and the reviewer prompt the check
   that the delta's shape change was covered.
 
+### Fixed
+
+- `validate-briefing` no longer takes `may leave out: npm run test-unit` (also
+  `test_unit` and `test:unit`, with or without backticks) for the full suite
+  in a narrow briefing with a `shape change:` line. The bare script name is
+  matched on the text as written; `npm test`, `npm run test`, `npm run test --
+  --runInBand`, `test suite` and `full tests` still count, and so does a name
+  that only continues after a space (`npm run test unit`).
+- `run close` that removes nothing now names the run path it compared with
+  and the directories whose `.ai/run` pointer it checked, instead of only
+  saying that no pointer was found. Exit code and the other lines are
+  unchanged.
+
 ### Security
 
 - `doctor`, `adopt`, `init`, `apply`, `setup` and `uninstall` escape every value of their human output that comes from a target repository (its manifest, file names, paths) or the operator registry with `escapeControlChars`, so a control character, a format character (zero-width and bidirectional controls), or a line or paragraph separator (U+2028, U+2029) in it can no longer start a line of its own, send a terminal escape or reorder the line on screen. `--json` output of `doctor` and `adopt` passes through `escapeJsonOutput` for the same characters (DEL, C1, bidirectional and other format characters, U+2028, U+2029), so none of them reaches the terminal raw; the parsed JSON value and the manifests written to disk are unchanged. A manifest `files` key holding a control character (C0, DEL, C1) is now dropped on read like an escaping path, so it never reaches a read, write or unlink.

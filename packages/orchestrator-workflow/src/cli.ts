@@ -2186,7 +2186,13 @@ const runCloseCommand = runCommand
         ...result.removed.map((file) => `removed: ${file}`),
         ...result.kept.map((k) => `kept: ${k.file} (${k.reason})`),
         ...(result.removed.length === 0
-          ? ["no pointer naming this run was found"]
+          ? [
+              `no pointer naming this run was found: compared with ${result.runDir}, checked ${
+                result.checked.length === 0
+                  ? "no directory"
+                  : result.checked.join(", ")
+              }`,
+            ]
           : []),
       ];
     });

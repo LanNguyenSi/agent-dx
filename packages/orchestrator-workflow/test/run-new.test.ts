@@ -797,7 +797,10 @@ describe("CLI: orchestrator-workflow run close", { timeout: 120_000 }, () => {
     const ws = workspace();
     const result = cli(["run", "close", join(ws, ".ai", "runs", "none")], ws);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("no pointer naming this run was found");
+    const runPath = join(ws, ".ai", "runs", "none");
+    expect(result.stdout).toContain(
+      `no pointer naming this run was found: compared with ${runPath}, checked ${ws}\n`,
+    );
   });
 
   it("is a usage error without a run and without a pointer", () => {

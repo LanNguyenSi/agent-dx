@@ -564,6 +564,8 @@ export interface RunCloseOptions {
 export interface RunCloseResult {
   runDir: string;
   removed: string[];
+  /** The directories whose `.ai/run` pointer `close` looked at, each once. */
+  checked: string[];
   kept: Array<{ file: string; reason: string }>;
 }
 
@@ -642,6 +644,7 @@ export function runClose(options: RunCloseOptions): RunCloseResult {
   ];
   const seen = new Set<string>();
   const removed: string[] = [];
+  const checked: string[] = [];
   const kept: Array<{ file: string; reason: string }> = [];
   for (const dir of dirs) {
     let key: string;
@@ -652,10 +655,11 @@ export function runClose(options: RunCloseOptions): RunCloseResult {
     }
     if (seen.has(key)) continue;
     seen.add(key);
+    checked.push(dir);
     const outcome = removePointerIfMatches(dir, targets);
     if (outcome === null) continue;
     if ("removed" in outcome) removed.push(outcome.removed);
     else kept.push({ file: outcome.kept, reason: outcome.reason });
   }
-  return { runDir, removed, kept };
+  return { runDir, removed, checked, kept };
 }

@@ -495,6 +495,11 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     ["the plural test suites", "the package test suites (run by: CI)"],
     ["npm test", "npm test (run by: CI)"],
     ["npm run test", "npm run test"],
+    ["npm run test with arguments", "`npm run test -- --runInBand`"],
+    ["npm test with a flag after a space", "npm test --silent"],
+    ["a script name continued after a space", "npm run test unit"],
+    ["the words full tests", "full tests"],
+    ["the words test suite", "test suite"],
   ])("recognises %s as the full suite in a leave-out", (_name, leaveOut) => {
     const result = check(
       narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
@@ -507,6 +512,9 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
   it.each([
     "unit tests of the parser (run by: CI)",
     "npm run test:unit (run by: CI)",
+    "npm run test-unit",
+    "`npm run test_unit`",
+    "`npm run test:unit`",
   ])("does not read %j as the full suite", (leaveOut) => {
     const result = check(
       narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),

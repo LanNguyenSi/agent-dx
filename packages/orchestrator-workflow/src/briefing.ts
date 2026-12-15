@@ -127,12 +127,30 @@ export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
 ];
 
 /**
- * A leave-out line that names the full test suite: `suite`, or a full, whole,
- * entire or complete test run. Runs on folded content, like the duty
- * patterns.
+ * A leave-out line that names the full test suite takes two readings.
+ * `FULL_SUITE_LEAVE_OUT` finds the words (`suite`, or a full, whole, entire or
+ * complete test run) on folded content, like the duty patterns.
+ * `FULL_SUITE_SCRIPT` finds the bare `npm test` or `npm run test` on the text
+ * as written (lower case, wrapper characters dropped, whitespace collapsed,
+ * `-`, `_` and `:` kept), because folding turns `test-unit`, `test_unit` and
+ * `test:unit` into `test unit`, which cannot be told from a script written
+ * with a space. The rule: a script name that continues with a word character,
+ * `:`, `-` or `_` is another script, not the suite; a name that only
+ * continues after a space (`npm run test unit`, `npm test -- --runInBand`)
+ * counts as the suite, because that is how it was written.
  */
 export const FULL_SUITE_LEAVE_OUT =
-  /\bsuites?\b|\bnpm (?:run )?test(?![\w:-])|\b(?:full|whole|entire|complete) tests?\b/;
+  /\bsuites?\b|\b(?:full|whole|entire|complete) tests?\b/;
+export const FULL_SUITE_SCRIPT = /\bnpm (?:run )?test(?![\w:-])/;
+
+/** The text of a leave-out line as written, for {@link FULL_SUITE_SCRIPT}. */
+function foldWhitespaceOnly(text: string): string {
+  return text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(FOLD_DROPPED, "")
+    .replace(/\s+/g, " ");
+}
 
 /**
  * The duties the Narrow rounds section names as never droppable under a time
@@ -1025,7 +1043,7 @@ function shapeChangeFinding(
   const leavesSuiteOut = linesInForm(lines, "leave-out").some((line) =>
     [foldText(line.content), foldAsWritten(line.content)].some((content) =>
       FULL_SUITE_LEAVE_OUT.test(content),
-    ),
+    ) || FULL_SUITE_SCRIPT.test(foldWhitespaceOnly(line.content)),
   );
   if (!leavesSuiteOut) return undefined;
   const still = statedLine(lines, "still-run");
