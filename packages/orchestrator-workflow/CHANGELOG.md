@@ -41,6 +41,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The example script of the `bundle-gate-in-ci` reference escapes the text of a finding (rule id, file, message) in the annotations and in the job summary, and prints the summary findings inside a code fence so markup stays text: a control character (line feed and carriage return included), a bidirectional control, U+2028, U+2029 and a run of three or more backticks become visible escapes, and the annotation also encodes `%` as `%25`, so a file name chosen by the change under check can no longer start a line, end a fence or start a workflow command of its own. The `file` property keeps escaping `:` and `,`. A control character in a finding now shows as `\xNN` (an annotation message no longer carries `%0D%0A` for a line break).
 
+### Fixed
+
+- `orchestrator-workflow run check --spec-repo` no longer reports a clean run for
+  an advisory spec directory that the pinned commit does not hold (never
+  existed, or a file there): it warns `spec-advisory-dir-missing` with the
+  directory, the pinned commit and the work-tree top level it was resolved
+  against. The directory is relative to that top level, not to the workspace
+  that holds the run. A directory deleted after the pin stays
+  `spec-advisory-stale`; a failing `git ls-tree` is `spec-advisory-unchecked`.
+
 ## [0.62.0] - 2026-12-15
 
 ### Added

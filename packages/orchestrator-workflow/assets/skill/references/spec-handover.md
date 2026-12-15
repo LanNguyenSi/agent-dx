@@ -41,8 +41,11 @@ suffix, upper-case hex, a commit of fewer than 7 digits, or `advisory = none`
 is malformed, and an advisory line next to any other `spec` line is a
 duplicate; both block the run. `orchestrator-workflow run check --spec-repo
 <dir>` warns, never blocks, when the pinned commit is unknown, not an ancestor
-of HEAD, or older than a later commit that touched the spec directory, so a
-spec that moved after the pin shows up before the briefings quote it.
+of HEAD, holds no such spec directory at the pin, or is older than a later
+commit that touched the spec directory, so a spec that moved after the pin
+shows up before the briefings quote it. The spec directory is relative to the
+top level of the spec repository's work tree, not to the workspace that holds
+the run.
 
 An advisory run has no spec interrupt, no digest duty, no `spec_ref` in
 briefings and no `forbidden_changes` entry for the spec's files, and the
