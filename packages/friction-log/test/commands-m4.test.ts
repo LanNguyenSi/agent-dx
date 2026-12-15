@@ -498,7 +498,7 @@ describe("github-issues sink", () => {
           sinkOpts: { repo: "o/r", timeoutMs: bad },
         }),
       ).rejects.toThrow(
-        /github-issues "timeoutMs" must be a positive integer of at most 2147483647/,
+        'friction-log: github-issues "timeoutMs" must be a positive integer of at most 2147483647',
       );
       expect(runner).not.toHaveBeenCalled();
     },
@@ -1178,7 +1178,9 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
         sink.file(fakeFriction, fakeRendered, {
           sinkOpts: { teamId: "t", apiKey: "k", timeoutMs: bad },
         }),
-      ).rejects.toThrow(/linear "timeoutMs" must be a positive integer/);
+      ).rejects.toThrow(
+        'friction-log: linear "timeoutMs" must be a positive integer of at most 2147483647',
+      );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
@@ -1202,7 +1204,9 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
             timeoutMs: bad,
           },
         }),
-      ).rejects.toThrow(/agent-tasks "timeoutMs" must be a positive integer/);
+      ).rejects.toThrow(
+        'friction-log: agent-tasks "timeoutMs" must be a positive integer of at most 2147483647',
+      );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });

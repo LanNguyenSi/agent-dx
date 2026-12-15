@@ -5,6 +5,7 @@ import type {
   RenderedTemplate,
   Sink,
 } from "../types.js";
+import { parseTimeout } from "./timeout.js";
 
 export interface LinearOpts {
   teamId: string;
@@ -19,9 +20,6 @@ export interface LinearOpts {
 }
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
-
-/** Default per-request HTTP timeout, overridable via the timeoutMs option. */
-const DEFAULT_TIMEOUT_MS = 30000;
 
 const ISSUE_CREATE_MUTATION = `
 mutation IssueCreate($input: IssueCreateInput!) {
@@ -235,7 +233,7 @@ function parseOpts(opts: FileOptions): LinearOpts {
   const assignee = optionalString(raw.assignee, "assignee");
   const apiKey = optionalString(raw.apiKey, "apiKey");
   const endpoint = optionalString(raw.endpoint, "endpoint");
-  const timeoutMs = parseTimeout(raw.timeoutMs);
+  const timeoutMs = parseTimeout("linear", raw.timeoutMs);
   return { teamId, state, assignee, apiKey, endpoint, timeoutMs };
 }
 
@@ -249,22 +247,6 @@ function optionalString(value: unknown, name: string): string | undefined {
   if (value == null) return undefined;
   if (typeof value === "string") return value;
   throw new Error(`friction-log: linear "${name}" must be a string`);
-}
-
-function parseTimeout(value: unknown): number {
-  if (value == null) return DEFAULT_TIMEOUT_MS;
-  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value > 0 &&
-    value <= 2_147_483_647
-  ) {
-    return value;
-  }
-  throw new Error(
-    `friction-log: linear "timeoutMs" must be a positive integer of at most 2147483647`,
-  );
 }
 
 function renderDescription(

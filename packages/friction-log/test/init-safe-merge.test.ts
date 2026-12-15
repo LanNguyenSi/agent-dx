@@ -26,7 +26,7 @@ import {
   mergeStopHook,
   runInit,
 } from "../src/commands/init.js";
-import { sanitizeForTerminal } from "../src/term.js";
+import { sanitizeForTerminal, sanitizeForTerminalLine } from "../src/term.js";
 
 let workDir: string;
 
@@ -832,6 +832,207 @@ describe("runInit writes config.yml and settings.json atomically", () => {
         chmodSync(dir, 0o700);
       }
     },
+  );
+});
+
+describe("runInit names what it already wrote when the Stop-hook write fails", () => {
+  const failedInit = async (
+    configPath: string,
+    settings: string | null,
+  ): Promise<Error | null> => {
+    try {
+      await runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: true,
+        detect: detectFor(settings),
+      });
+      return null;
+    } catch (err) {
+      return err as Error;
+    }
+  };
+
+  const asRoot = process.getuid?.() === 0;
+
+  it.skipIf(asRoot)(
+    "config.yml was written: the cause stays, config.yml is named as written, settings.json as not, a second run completes it",
+    async () => {
+      const claudeDir = join(workDir, "claude");
+      mkdirSync(claudeDir);
+      const settings = join(claudeDir, "settings.json");
+      const configPath = join(workDir, "config.yml");
+      chmodSync(claudeDir, 0o500);
+      try {
+        const err = await failedInit(configPath, settings);
+        expect(err).not.toBeNull();
+        const message = err!.message;
+        // The cause is still in front: the file the user knows, its error
+        // code, and no hidden temporary file.
+        expect(message).toMatch(
+          /init: could not write \S+settings\.json \(EACCES\)/,
+        );
+        expect(message).not.toContain(".tmp");
+        expect((err!.cause as NodeJS.ErrnoException).code).toBe("EACCES");
+        expect(message).toContain(`${configPath} was already written`);
+        expect(message).toContain(`${settings} was not written`);
+        expect(message).toContain(
+          `Run "init --install-stop-hook" again to complete it.`,
+        );
+        // What the message claims: config.yml is there, settings.json is not,
+        // and the locked directory holds no leftover temporary file.
+        expect(readFileSync(configPath, "utf8")).toContain("sinks:");
+        expect(existsSync(settings)).toBe(false);
+      } finally {
+        chmodSync(claudeDir, 0o700);
+      }
+      expect(readdirSync(claudeDir)).toEqual([]);
+    },
+  );
+
+  it.skipIf(asRoot)(
+    "config.yml already had its final content: it is not claimed as written",
+    async () => {
+      const claudeDir = join(workDir, "claude");
+      mkdirSync(claudeDir);
+      const settings = join(claudeDir, "settings.json");
+      const configPath = join(workDir, "config.yml");
+      // First run writes both files; config.yml now has its final content.
+      await runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: true,
+        detect: detectFor(settings),
+      });
+      const configContent = readFileSync(configPath);
+      // settings.json asks for a write again (the hook is gone), and its
+      // directory cannot take the temporary file.
+      writeFileSync(settings, '{ "model": "opus" }\n');
+      chmodSync(claudeDir, 0o500);
+      try {
+        const err = await failedInit(configPath, settings);
+        expect(err).not.toBeNull();
+        const message = err!.message;
+        expect(message).toContain("(EACCES)");
+        expect(message).toContain(
+          `${configPath} already had its final content`,
+        );
+        expect(message).not.toContain(`${configPath} was already written`);
+        expect(message).toContain(`${settings} was not written`);
+        expect(message).toContain(
+          `Run "init --install-stop-hook" again to complete it.`,
+        );
+        expect(readFileSync(configPath).equals(configContent)).toBe(true);
+      } finally {
+        chmodSync(claudeDir, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(asRoot)(
+    "a first-write failure keeps its own message and claims nothing was written",
+    async () => {
+      const dir = join(workDir, "locked");
+      mkdirSync(dir);
+      const configPath = join(dir, "config.yml");
+      writeFileSync(configPath, "# mine\nsome_key: 1\n");
+      const settings = join(workDir, "settings.json");
+      writeFileSync(settings, '{ "model": "opus" }\n');
+      chmodSync(dir, 0o500);
+      try {
+        const err = await failedInit(configPath, settings);
+        expect(err).not.toBeNull();
+        // Byte-identical to the message a run without --install-stop-hook
+        // gives for the same failure (see the atomic-write test above).
+        expect(err!.message).toBe(
+          `init: could not write ${realpathSync(configPath)} (EACCES); its directory must be writable. The file was left as it was.`,
+        );
+        expect(err!.message).not.toContain("settings.json");
+        expect(err!.message).not.toContain("already written");
+        expect(err!.message).not.toContain("was not written");
+        expect(err!.message).not.toContain("again to complete it");
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(asRoot)(
+    "both paths of the new message go through the terminal sanitiser",
+    async () => {
+      const claudeDir = join(workDir, "claude\u001b[31m");
+      mkdirSync(claudeDir);
+      const settings = join(claudeDir, "settings.json");
+      const configPath = join(workDir, "con\u001b[31mfig.yml");
+      chmodSync(claudeDir, 0o500);
+      try {
+        const err = await failedInit(configPath, settings);
+        expect(err).not.toBeNull();
+        const message = err!.message;
+        expect(message).toContain("con\\x1b[31mfig.yml was already written");
+        expect(message).toContain(
+          "claude\\x1b[31m/settings.json was not written",
+        );
+        expect(sanitizeForTerminalLine(message)).toBe(message);
+      } finally {
+        chmodSync(claudeDir, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(asRoot)(
+    "the CLI exits 1 and its stderr carries the cause and the three facts",
+    () => {
+      const PKG = join(import.meta.dirname, "..");
+      const claudeHome = join(workDir, "claude");
+      mkdirSync(claudeHome);
+      const configPath = join(workDir, "config.yml");
+      chmodSync(claudeHome, 0o500);
+      let r;
+      try {
+        r = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            join(PKG, "src", "cli.ts"),
+            "init",
+            "--yes",
+            "--sink",
+            "markdown-file",
+            "--install-stop-hook",
+            "--config",
+            configPath,
+          ],
+          {
+            cwd: PKG,
+            env: { ...process.env, CLAUDE_HOME: claudeHome },
+            encoding: "utf8",
+            timeout: 30_000,
+          },
+        );
+      } finally {
+        chmodSync(claudeHome, 0o700);
+      }
+      expect(r.status).toBe(1);
+      // settings.json does not exist yet, so the error names the path init
+      // was asked to write (resolveLinkTarget keeps a missing path as it is).
+      expect(r.stderr).toContain(
+        `init: could not write ${join(claudeHome, "settings.json")} (EACCES)`,
+      );
+      expect(r.stderr).toContain(`${configPath} was already written`);
+      expect(r.stderr).toContain(
+        `${join(claudeHome, "settings.json")} was not written`,
+      );
+      expect(r.stderr).toContain(
+        `Run "init --install-stop-hook" again to complete it.`,
+      );
+      expect(readFileSync(configPath, "utf8")).toContain("sinks:");
+      expect(existsSync(join(claudeHome, "settings.json"))).toBe(false);
+    },
+    60_000,
   );
 });
 
