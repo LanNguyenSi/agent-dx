@@ -797,7 +797,40 @@ describe("CLI: orchestrator-workflow run close", { timeout: 120_000 }, () => {
     const ws = workspace();
     const result = cli(["run", "close", join(ws, ".ai", "runs", "none")], ws);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("no pointer naming this run was found");
+    const runPath = join(ws, ".ai", "runs", "none");
+    expect(result.stdout).toContain(
+      `no pointer naming this run was found: compared with ${runPath}, checked ${ws}\n`,
+    );
+  });
+
+  it("lists each checked directory once, in order, with control characters escaped", () => {
+    const ws = workspace();
+    const alpha = repo(ws, "alpha");
+    const beta = repo(ws, "beta");
+    const odd = join(ws, "odd\u001bdir");
+    mkdirSync(odd);
+    const runPath = join(ws, ".ai", "runs", "none");
+    const result = cli(
+      [
+        "run",
+        "close",
+        runPath,
+        "--repo",
+        alpha,
+        "--repo",
+        beta,
+        "--repo",
+        alpha,
+        "--repo",
+        odd,
+      ],
+      ws,
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `compared with ${runPath}, checked ${alpha}, ${beta}, ${join(ws, "odd\\u001bdir")}, ${ws}\n`,
+    );
+    expect(result.stdout).not.toContain("\u001b");
   });
 
   it("is a usage error without a run and without a pointer", () => {

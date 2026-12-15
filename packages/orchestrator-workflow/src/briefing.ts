@@ -128,11 +128,40 @@ export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
 
 /**
  * A leave-out line that names the full test suite: `suite`, or a full, whole,
- * entire or complete test run. Runs on folded content, like the duty
- * patterns.
+ * entire or complete test run, or the bare `npm test` or `npm run test`. Runs
+ * on folded content, like the duty patterns, after
+ * {@link maskScriptNames}. The rule: a script name that continues with a
+ * separator and then a letter or digit (`test-unit`, `test_unit`,
+ * `test:unit`, also with a unicode dash) is another script, not the suite.
+ * Only an npm script name gets this exception: it is masked on the text as
+ * written, because folding would turn the separator into a space, while prose
+ * such as `full test-run` stays the suite. A name that only continues after a space
+ * (`npm run test unit`, `npm test -- --runInBand`) is the suite, because that
+ * is how it was written. Every other spelling is read as folded text.
  */
 export const FULL_SUITE_LEAVE_OUT =
   /\bsuites?\b|\bnpm (?:run )?test(?![\w:-])|\b(?:full|whole|entire|complete) tests?\b/;
+
+/** An npm script name whose `test` a separator and a letter or digit continue. */
+const NPM_SCRIPT_WITH_SUFFIX =
+  /(?<![\p{L}\p{N}])npm(?:[\s_:\u2212\p{Pd}]+run)?[\s_:\u2212\p{Pd}]+test(?=[_:\u2212\p{Pd}][\p{L}\p{N}])/gu;
+
+/**
+ * The text of a leave-out line with the `test` of every npm script name that
+ * a separator and a letter or digit continues turned into another word, so
+ * folding leaves no bare `test` there. A script name is `npm`, optionally
+ * followed by `run`, joined by whitespace or a separator, where `npm` does
+ * not end a longer word (`pnpm`). Works on the text as written (lower case,
+ * wrapper characters dropped, separators kept). Prose such as `full
+ * test-run` and a bare `npm test` elsewhere in the line stay as they are.
+ */
+function maskScriptNames(text: string): string {
+  return text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(FOLD_DROPPED, "")
+    .replace(NPM_SCRIPT_WITH_SUFFIX, (name) => `${name.slice(0, -4)}tezt`);
+}
 
 /**
  * The duties the Narrow rounds section names as never droppable under a time
@@ -1023,8 +1052,8 @@ function shapeChangeFinding(
   const shape = statedLine(lines, "shape-change");
   if (shape === undefined || !statesContent(shape)) return undefined;
   const leavesSuiteOut = linesInForm(lines, "leave-out").some((line) =>
-    [foldText(line.content), foldAsWritten(line.content)].some((content) =>
-      FULL_SUITE_LEAVE_OUT.test(content),
+    [foldText, foldAsWritten].some((fold) =>
+      FULL_SUITE_LEAVE_OUT.test(fold(maskScriptNames(line.content))),
     ),
   );
   if (!leavesSuiteOut) return undefined;
