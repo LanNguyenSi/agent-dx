@@ -353,7 +353,7 @@ the strictest the readers share:
 With `--spec-repo <dir>` the check also reads git, read only, for an advisory
 `spec` marker. The directory must lie inside a git work tree (resolved like
 `run new --repo`, otherwise exit 2) and the marker's spec directory is taken
-relative to that work tree's top level and as a literal path, never a
+relative to that work tree's top level (not to the workspace that holds the run) and as a literal path, never a
 pathspec. Each of these is a warning, never a finding, and the exit code
 rules do not change:
 
@@ -362,8 +362,9 @@ rules do not change:
 | `spec-advisory-dir-unsafe` | the spec directory is absolute or has a `..` segment; no git command runs |
 | `spec-advisory-commit-unknown` | the pinned commit does not resolve to exactly one commit in the repository |
 | `spec-advisory-not-ancestor` | the pinned commit is not an ancestor of HEAD |
-| `spec-advisory-stale` | a commit after the pinned one up to HEAD touched the spec directory; the warning names the abbreviated hash of the newest such commit |
-| `spec-advisory-unchecked` | the pinned commit is a known ancestor, but the `git log` call for the staleness check failed (non-zero exit, spawn error or timeout), so staleness is unknown |
+| `spec-advisory-dir-missing` | the pinned commit is a known ancestor, but it holds no directory at the spec path (a file, a symlink, a submodule or nothing); the warning names the directory, the pinned commit and the work-tree top level it was resolved against |
+| `spec-advisory-stale` | the spec directory exists at the pinned commit and a commit after it up to HEAD touched or deleted it; the warning names the abbreviated hash of the newest such commit |
+| `spec-advisory-unchecked` | the pinned commit is a known ancestor, but the `git ls-tree` call for the existence check or the `git log` call for the staleness check failed (non-zero exit, spawn error or timeout), so existence or staleness is unknown |
 
 Without `--spec-repo` no git command runs: an advisory marker adds a `note:`
 line (a `notes` array in the JSON report) that it was not checked, and

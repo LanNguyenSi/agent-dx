@@ -105,8 +105,8 @@ function resolveSpecRepo(path: string): string {
 }
 
 /**
- * The warnings about an advisory spec directory that moved on after its
- * pinned commit. Git runs only through `runGit` with argv, the first argument
+ * The warnings about an advisory spec directory that is missing at its pinned
+ * commit or moved on after it. Git runs only through `runGit` with argv, the first argument
  * `--literal-pathspecs` and the spec directory after `--`.
  */
 function checkAdvisorySpec(
@@ -148,6 +148,28 @@ function checkAdvisorySpec(
     return warn(
       "spec-advisory-not-ancestor",
       `advisory spec commit ${commit} is not an ancestor of HEAD in the spec repository`,
+    );
+  }
+  const listed = runGit(repo, [
+    "--literal-pathspecs",
+    "ls-tree",
+    "-z",
+    sha,
+    "--",
+    dir.replace(/\/+$/, ""),
+  ]);
+  if (listed.error !== undefined || listed.status !== 0) {
+    return warn(
+      "spec-advisory-unchecked",
+      `advisory spec dir ${dir} could not be checked: git ls-tree failed (${
+        listed.error ?? `exit ${listed.status ?? "none"}`
+      })`,
+    );
+  }
+  if (!listed.stdout.split("\0").some((e) => e.startsWith("040000 tree "))) {
+    return warn(
+      "spec-advisory-dir-missing",
+      `advisory spec dir ${dir} is not a directory at the pinned commit ${commit} in the work tree ${repo}; the directory is relative to that work tree's top level`,
     );
   }
   const newest = runGit(repo, [

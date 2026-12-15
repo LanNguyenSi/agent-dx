@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the directories whose `.ai/run` pointer it checked, instead of only
   saying that no pointer was found. Exit code and the other lines are
   unchanged.
+- `orchestrator-workflow run check --spec-repo` no longer reports a clean run for
+  an advisory spec directory that the pinned commit does not hold (never
+  existed, or a file there): it warns `spec-advisory-dir-missing` with the
+  directory, the pinned commit and the work-tree top level it was resolved
+  against. The directory is relative to that top level, not to the workspace
+  that holds the run. A directory deleted after the pin stays
+  `spec-advisory-stale`; a failing `git ls-tree` is `spec-advisory-unchecked`.
 
 ### Security
 

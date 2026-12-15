@@ -725,7 +725,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       commit?: (f: Fixture) => string;
       after?: (f: Fixture) => void;
       code: string | null;
-      mentions?: (f: Fixture) => string;
+      mentions?: (f: Fixture) => string | string[];
     }> = [
       { name: "a spec dir unchanged since the pinned commit", code: null },
       {
@@ -737,6 +737,39 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       {
         name: "a commit touching only another dir after the pinned commit",
         after: (f) => commitFile(f.repo, "other/o.md", "other change"),
+        code: null,
+      },
+      {
+        name: "a spec dir that never existed at the pinned commit",
+        dir: "specs/nothere",
+        code: "spec-advisory-dir-missing",
+        mentions: (f) => [`specs/nothere`, f.pin, realpathSync(f.repo)],
+      },
+      {
+        name: "a spec dir that is a file at the pinned commit",
+        dir: "other/o.md",
+        code: "spec-advisory-dir-missing",
+      },
+      {
+        name: "a spec dir added after the pinned commit",
+        dir: "specs/later",
+        after: (f) => {
+          mkdirSync(join(f.repo, "specs/later"));
+          commitFile(f.repo, "specs/later/s.md", "later");
+        },
+        code: "spec-advisory-dir-missing",
+      },
+      {
+        name: "a spec dir deleted after the pinned commit",
+        after: (f) => {
+          git(f.repo, "rm", "-q", "-r", SPEC_DIR);
+          git(f.repo, "commit", "-q", "-m", "drop");
+        },
+        code: "spec-advisory-stale",
+      },
+      {
+        name: "a spec dir written with a trailing slash",
+        dir: "specs/export/",
         code: null,
       },
       {
@@ -780,23 +813,35 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         code: "spec-advisory-dir-unsafe",
       },
       {
-        name: "a spec dir that is a glob",
-        dir: "*",
-        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
-        code: null,
-      },
-      {
-        name: "a spec dir with pathspec magic",
+        name: "a spec dir with pathspec magic naming an existing dir",
         dir: ":(top)other",
-        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
-        code: null,
+        code: "spec-advisory-dir-missing",
       },
       {
-        name: "a spec dir shaped like a git option",
-        dir: "--all",
-        after: (f) => commitFile(f.repo, "other/o.md", "other change"),
-        code: null,
+        name: "a spec dir that is a symlink to a directory",
+        dir: "link",
+        commit: (f) => {
+          symlinkSync(SPEC_DIR, join(f.repo, "link"));
+          commitFile(f.repo, "other/o.md", "link");
+          return git(f.repo, "rev-parse", "HEAD");
+        },
+        code: "spec-advisory-dir-missing",
       },
+      // These directories exist under their literal name. Read as a glob, as
+      // pathspec magic or as an option, the name also covers other/, which
+      // changed later, so the run would be reported stale.
+      ...["oth*", ":(top)other", "--all"].map((dir) => ({
+        name: `an existing spec dir literally named ${dir}`,
+        dir,
+        commit: (f: Fixture) => {
+          mkdirSync(join(f.repo, dir));
+          commitFile(f.repo, `${dir}/s.md`, "odd name");
+          const pin = git(f.repo, "rev-parse", "HEAD");
+          commitFile(f.repo, "other/o.md", "later");
+          return pin;
+        },
+        code: null,
+      })),
     ];
 
     it.each(rows)(
@@ -815,7 +860,9 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         );
         expect(codes(advisory)).toEqual(code === null ? [] : [code]);
         if (mentions !== undefined) {
-          expect(advisory[0].message).toContain(mentions(fixture));
+          for (const part of [mentions(fixture)].flat()) {
+            expect(advisory[0].message).toContain(part);
+          }
         }
         expect(report.notes).toBeUndefined();
       },
@@ -853,6 +900,24 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           message: expect.stringContaining("no advisory spec marker"),
         },
       ]);
+    });
+
+    it("warns that the check did not run when git ls-tree fails on the pinned tree, not that the dir is missing", () => {
+      const fixture = specRepo();
+      commitFile(fixture.repo, "other/o.md", "other change");
+      const tree = git(fixture.repo, "rev-parse", `${fixture.pin}^{tree}`);
+      rmSync(
+        join(fixture.repo, ".git", "objects", tree.slice(0, 2), tree.slice(2)),
+      );
+      const { status, report } = check(advisoryRun(SPEC_DIR, fixture.pin), [
+        "--spec-repo",
+        fixture.repo,
+      ]);
+      expect(status).toBe(0);
+      const advisory = report.warnings.filter((w) =>
+        w.code.startsWith("spec-advisory"),
+      );
+      expect(codes(advisory)).toEqual(["spec-advisory-unchecked"]);
     });
 
     it("warns that the check did not run when git log fails on a damaged object", () => {
