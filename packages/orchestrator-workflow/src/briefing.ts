@@ -92,11 +92,19 @@ const ROLES_NEEDING_ACCEPTANCE_CRITERIA: readonly BriefingRole[] = [
  */
 export interface NarrowLineForm {
   id:
-    "round" | "time-budget" | "mandatory-probes" | "replay-scope" | "leave-out";
+    | "round"
+    | "time-budget"
+    | "mandatory-probes"
+    | "replay-scope"
+    | "leave-out"
+    | "shape-change"
+    | "still-run";
   label: string;
   /** Fixed value that follows the colon, when the form has one. */
   value?: string;
   prefix: string;
+  /** True when a narrow briefing may leave the line out. */
+  optional?: boolean;
 }
 
 export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
@@ -109,7 +117,22 @@ export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
   },
   { id: "replay-scope", label: "replay scope", prefix: "replay scope:" },
   { id: "leave-out", label: "may leave out", prefix: "may leave out:" },
+  {
+    id: "shape-change",
+    label: "shape change",
+    prefix: "shape change:",
+    optional: true,
+  },
+  { id: "still-run", label: "still run", prefix: "still run:", optional: true },
 ];
+
+/**
+ * A leave-out line that names the full test suite: `suite`, or a full, whole,
+ * entire or complete test run. Runs on folded content, like the duty
+ * patterns.
+ */
+export const FULL_SUITE_LEAVE_OUT =
+  /\bsuites?\b|\bnpm (?:run )?test(?![\w:-])|\b(?:full|whole|entire|complete) tests?\b/;
 
 /**
  * The duties the Narrow rounds section names as never droppable under a time
@@ -664,14 +687,18 @@ const INSERTED_WORD = `(?: (?!${NEGATION})[a-z${WILDCARD}]{1,40})?`;
 function labelShape(
   id: NarrowLineForm["id"],
   words: readonly string[],
-  { tail = "", insertedWord = false } = {},
+  { tail = "", insertedWord = false, needsSeparator = false } = {},
 ): LabelShape {
   const [first, ...others] = words.map(lenientWord);
   const head = `${first}${insertedWord ? INSERTED_WORD : ""}`;
   const label = `${[head, ...others].join(" ?")}s?${tail}`;
   return {
     form: formById(id),
-    start: new RegExp(`^${label}${WORD_END}`),
+    // A label that is also a plain phrase ("Still run the linter") reads as
+    // a look-alike only with a colon or an equals sign after it.
+    start: needsSeparator
+      ? new RegExp(`^${label}(?= ?[:=])`)
+      : new RegExp(`^${label}${WORD_END}`),
     later: new RegExp(`${WORD_START}(${label}) ?[:=]`, "g"),
   };
 }
@@ -694,6 +721,8 @@ const LABEL_SHAPES: readonly LabelShape[] = [
   labelShape("leave-out", ["may", "drop"], { insertedWord: true }),
   labelShape("leave-out", ["may", "be", "left", "out"], { insertedWord: true }),
   labelShape("leave-out", ["can", "leave", "out"], { insertedWord: true }),
+  labelShape("shape-change", ["shape", "change"], { needsSeparator: true }),
+  labelShape("still-run", ["still", "run"], { needsSeparator: true }),
 ];
 
 /**
@@ -983,6 +1012,32 @@ function checkLeaveOutLines(
   }
 }
 
+/**
+ * The shape-change rule: a narrow briefing that announces a shape change and
+ * leaves the full suite out must name the callers' tests in `still run:`.
+ * Returns the finding, or undefined when the rule does not apply or holds.
+ */
+function shapeChangeFinding(
+  lines: readonly ConstraintLine[],
+): Diagnostic | undefined {
+  const shape = statedLine(lines, "shape-change");
+  if (shape === undefined || !statesContent(shape)) return undefined;
+  const leavesSuiteOut = linesInForm(lines, "leave-out").some((line) =>
+    [foldText(line.content), foldAsWritten(line.content)].some((content) =>
+      FULL_SUITE_LEAVE_OUT.test(content),
+    ),
+  );
+  if (!leavesSuiteOut) return undefined;
+  const still = statedLine(lines, "still-run");
+  if (still !== undefined && statesContent(still)) return undefined;
+  const prefix = formById("still-run").prefix;
+  return {
+    path: still === undefined ? "constraints" : `constraints[${still.index}]`,
+    expected: `a line starting with "${prefix}" that names the test files of every caller of the changed shape, or the full suite, because "${formById("shape-change").prefix}" is present and "${formById("leave-out").prefix}" names the full suite`,
+    got: still === undefined ? "missing" : "empty",
+  };
+}
+
 function checkNarrowLines(
   lines: readonly ConstraintLine[],
   diagnostics: Diagnostic[],
@@ -996,10 +1051,15 @@ function checkNarrowLines(
       got: "no findings named",
     });
   }
+  const shapeFinding = shapeChangeFinding(lines);
+  if (shapeFinding !== undefined) diagnostics.push(shapeFinding);
   for (const form of NARROW_LINE_FORMS) {
     if (form.id === "round") continue;
     const line = statedLine(lines, form.id);
     if (line !== undefined && statesContent(line)) continue;
+    if (form.optional && line === undefined) continue;
+    // An empty `still run:` is already the shape-change finding.
+    if (form.id === "still-run" && shapeFinding !== undefined) continue;
     if (form.id === "replay-scope" && line === undefined) {
       warnings.push(
         `narrow briefing has no "${form.prefix}" line: the implementer replays every earlier probe`,

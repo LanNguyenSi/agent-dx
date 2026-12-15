@@ -86,7 +86,13 @@ export class GithubIssuesSink implements Sink {
         `friction-log: gh issue create timed out after ${parsed.timeoutMs} ms; the issue may have been created: check github before filing again`,
       );
     }
-    if (result.error) {
+    // gh may exit without reading the body from stdin; spawnSync then reports
+    // an EPIPE next to a known exit status. gh ran, so its status and output
+    // decide below, and a created issue is not reported as a failure.
+    const ranWithoutReading =
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "EPIPE" &&
+      result.status !== null;
+    if (result.error && !ranWithoutReading) {
       throw new Error(
         `friction-log: gh CLI not runnable: ${result.error.message}`,
       );
