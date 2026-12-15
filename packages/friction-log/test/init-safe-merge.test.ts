@@ -878,7 +878,7 @@ describe("runInit names what it already wrote when the Stop-hook write fails", (
         expect(message).toContain(`${configPath} was already written`);
         expect(message).toContain(`${settings} was not written`);
         expect(message).toContain(
-          `Run "init --install-stop-hook" again to complete it.`,
+          `Fix the cause, then run "init --install-stop-hook" again to complete it.`,
         );
         // What the message claims: config.yml is there, settings.json is not,
         // and the locked directory holds no leftover temporary file.
@@ -922,7 +922,7 @@ describe("runInit names what it already wrote when the Stop-hook write fails", (
         expect(message).not.toContain(`${configPath} was already written`);
         expect(message).toContain(`${settings} was not written`);
         expect(message).toContain(
-          `Run "init --install-stop-hook" again to complete it.`,
+          `Fix the cause, then run "init --install-stop-hook" again to complete it.`,
         );
         expect(readFileSync(configPath).equals(configContent)).toBe(true);
       } finally {
@@ -983,6 +983,31 @@ describe("runInit names what it already wrote when the Stop-hook write fails", (
   );
 
   it.skipIf(asRoot)(
+    "a directory that cannot be created: the system error is sanitised and ends its sentence",
+    async () => {
+      const locked = join(workDir, "locked");
+      mkdirSync(locked);
+      const claudeDir = join(workDir, "claude");
+      mkdirSync(claudeDir);
+      const settings = join(claudeDir, "settings.json");
+      symlinkSync(join(locked, "x\u001b[31m", "settings.json"), settings);
+      const configPath = join(workDir, "config.yml");
+      chmodSync(locked, 0o500);
+      try {
+        const err = await failedInit(configPath, settings);
+        expect(err).not.toBeNull();
+        const message = err!.message;
+        expect(message).toContain("EACCES");
+        expect(message).toContain("x\\x1b[31m");
+        expect(sanitizeForTerminalLine(message)).toBe(message);
+        expect(message).toContain(`. ${configPath} was already written; `);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(asRoot)(
     "the CLI exits 1 and its stderr carries the cause and the three facts",
     () => {
       const PKG = join(import.meta.dirname, "..");
@@ -1027,7 +1052,7 @@ describe("runInit names what it already wrote when the Stop-hook write fails", (
         `${join(claudeHome, "settings.json")} was not written`,
       );
       expect(r.stderr).toContain(
-        `Run "init --install-stop-hook" again to complete it.`,
+        `Fix the cause, then run "init --install-stop-hook" again to complete it.`,
       );
       expect(readFileSync(configPath, "utf8")).toContain("sinks:");
       expect(existsSync(join(claudeHome, "settings.json"))).toBe(false);

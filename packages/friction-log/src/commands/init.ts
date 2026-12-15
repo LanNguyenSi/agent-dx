@@ -257,9 +257,10 @@ function claudeHomeDir(): string {
  * Code `settings.json`. The cause's own message (which names the file and the
  * system error code, and keeps the system error as its cause) comes first, so
  * stderr still carries the cause; the rest names what the user has and has
- * not got, and says a second run finishes the job. A `config.yml` that already
- * had its final content is not called written. Both paths go through the
- * terminal sanitiser; the cause's message is sanitised by `writeFileAtomic`. */
+ * not got, and says a second run finishes the job once the cause is fixed. A
+ * `config.yml` that already had its final content is not called written. Both
+ * paths and the cause's message go through the terminal sanitiser: a failed
+ * mkdir carries the raw path in Node's own message. */
 function partialStopHookWriteError(
   cause: Error,
   configPath: string,
@@ -269,10 +270,11 @@ function partialStopHookWriteError(
   const config = configWritten
     ? `${sanitizeForTerminalLine(configPath)} was already written`
     : `${sanitizeForTerminalLine(configPath)} already had its final content`;
+  const reason = sanitizeForTerminalLine(cause.message).replace(/\.?$/, ".");
   return new Error(
-    `${cause.message} ${config}; ` +
+    `${reason} ${config}; ` +
       `${sanitizeForTerminalLine(settingsPath)} was not written. ` +
-      `Run "init --install-stop-hook" again to complete it.`,
+      `Fix the cause, then run "init --install-stop-hook" again to complete it.`,
     { cause: (cause as { cause?: unknown }).cause ?? cause },
   );
 }
