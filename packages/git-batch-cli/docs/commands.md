@@ -4,7 +4,7 @@
 
 `sync` is the default command: `git-batch` runs `sync` in the current directory, and `git-batch <root>` runs it in `<root>`. Run `git-batch status <root>` or add `--dry-run` to preview first.
 
-Checks all repositories on one level, skips dirty repositories by default, switches to the protected branch, and fast-forwards it with `git merge --ff-only`. The fetches run in parallel (default 8 repositories at a time, see `--concurrency`); the checkouts and merges follow, one repository at a time.
+Checks all repositories on one level, skips dirty repositories by default, switches to the protected branch, and fast-forwards it with `git merge --ff-only`. The fetches run in parallel (default 8 repositories at a time, see `--concurrency`); the checkouts and merges follow, one repository at a time. A symbolic link that names a repository is listed with `outcome=skipped_symlink` and is never fetched, checked out or merged (see [Symbolic links below the root](#symbolic-links-below-the-root)).
 
 ```bash
 git-batch sync ~/git
@@ -97,7 +97,7 @@ The plain-text `status` row keeps the existing columns in place and appends the 
 
 ## `dirty`
 
-Shows only repositories that currently have local changes. A repository whose status cannot be read is listed as well, with `outcome=error` and the git message in `error`; any `error` outcome exits 1, with or without `--strict`.
+Shows only repositories that currently have local changes. A repository whose status cannot be read is listed as well, with `outcome=error` and the git message in `error`; any `error` outcome exits 1, with or without `--strict`. A symbolic link that names a repository is listed too, with `outcome=skipped_symlink`: its clean state was never read, so it is reported rather than left out (see [Symbolic links below the root](#symbolic-links-below-the-root)). Under `--strict` only the repositories with local changes and the unreadable ones make the run fail.
 
 ```bash
 git-batch dirty ~/git
@@ -105,7 +105,7 @@ git-batch dirty ~/git
 
 ## `fetch`
 
-Runs `git fetch --all --prune` for each repository, in a bounded parallel pool (default 8, see `--concurrency`). Results keep the sorted repository order. Linked worktrees of one repository share their refs, so the fetch runs once per git common directory; the other worktrees show the command in `actions` with `skipped: true` and `sharedWith: <repo>`. `status --fetch` shares fetches the same way.
+Runs `git fetch --all --prune` for each repository, in a bounded parallel pool (default 8, see `--concurrency`). Results keep the sorted repository order. Linked worktrees of one repository share their refs, so the fetch runs once per git common directory; the other worktrees show the command in `actions` with `skipped: true` and `sharedWith: <repo>`. `status --fetch` shares fetches the same way. A symbolic link that names a repository gets its `skipped_symlink` row and runs no fetch, so it is never the repository a sibling waits for.
 
 ```bash
 git-batch fetch ~/git
@@ -121,7 +121,7 @@ git-batch branches ~/git
 
 ## `list`
 
-Lists all discovered repositories on the current level.
+Lists all discovered repositories on the current level. A symbolic link that reaches a repository is listed too, as `outcome=skipped_symlink`: it is never followed, so the folder it points at is not part of the run (see [Symbolic links below the root](#symbolic-links-below-the-root)).
 
 ```bash
 git-batch list ~/git
@@ -131,14 +131,14 @@ git-batch list ~/git
 
 The value options `--root`, `--protected`, `--only`, `--exclude`, `--concurrency` and `--git-timeout` also accept the `--option=<value>` form; boolean flags do not.
 
-- `--root <path>`: explicitly set the root folder to scan (defaults to cwd)
+- `--root <path>`: explicitly set the root folder to scan (defaults to cwd). A positional root and `--root` may both be given only when they name the same folder: both are resolved first (`~`, a path relative to the cwd, a trailing separator), and two different folders are a usage error that names both values and exits 1, in either argument order and in the `--root=<value>` form. Nothing is scanned in that case. An empty `--root=` counts as given and names the cwd
 - `--protected <a,b,c>`: try only these branches, in order, as the target branch (replaces `origin/HEAD` and the default list, see [Branch detection](#branch-detection))
 - `--only <a,b,c>`: include only matching repository names
 - `--exclude <a,b,c>`: exclude matching repository names
 - `--include-current`: include the current folder if it is a Git repository itself
-- `--include-hidden`: scan hidden child directories as well
+- `--include-hidden`: scan hidden child directories as well; this includes a hidden symbolic link
 - `--include-dirty`: allow `sync` to continue even when a repository has local changes
-- `--strict`: return a non-zero exit code for actionable problem states: a skipped repository (`sync`), a dirty repository or a failed `--fetch` (`status`), any listed repository (`dirty`), a missing target branch (`branches`)
+- `--strict`: return a non-zero exit code for actionable problem states: a skipped repository (`sync`), a dirty repository or a failed `--fetch` (`status`), any listed repository (`dirty`), a missing target branch (`branches`). A `skipped_symlink` row is never one of them (see [Symbolic links below the root](#symbolic-links-below-the-root))
 - `--dry-run`: for `sync` and `fetch`, list the Git commands that would change repositories without running them (read-only checks still run). `status --fetch` still fetches.
 - `--json`: emit JSON instead of plain text
 - `--fetch`: for `status`, run `git fetch --quiet` per repo before computing ahead/behind
@@ -175,6 +175,19 @@ Text output escapes terminal control characters (C0 incl. TAB/LF/CR, DEL, C1, th
 ## Repositories git-batch scans
 
 `git-batch` runs git inside every direct child folder that has a `.git`, including repositories you did not create. A repository's own config can name a program that git then starts. Every git process `git-batch` starts (all commands, one shared place in the code) is therefore prepared by the procedure below. git itself is started from the directory of the node binary with `-C <repository>` in front of everything else, so on Windows, which looks for `git.exe` in the child's working directory first, a `git.exe` planted in a scanned repository is not found. It was measured with git 2.54: every row and rule that says a program is stopped was checked against a repository that starts that program under plain git.
+
+### Symbolic links below the root
+
+`git-batch` never runs git through a symbolic link. A direct child of the scanned folder that is a symbolic link is never followed, under any flag or combination of flags: no `status`, no fetch, no checkout, no merge and no config listing happens on the other side of one.
+
+What happens to each kind of link:
+
+- a link that reaches a folder with a `.git` names a repository the caller handed over, so every command that lists repositories adds one row for it with outcome `skipped_symlink`, the name of the link and its path (see [Outcomes and exit codes](#outcomes-and-exit-codes)). `--only`, `--exclude` and `--include-hidden` apply to it as to a real child, and it sorts by name among the other rows
+- a link that reaches a folder without a `.git`, a link that reaches a file, and a link that points at nothing are no repository on this level: they add neither a row nor an error
+
+Why it is never followed: a link can leave the scanned folder, so its target can be a repository nobody listed on this level and nobody chose for this workspace, and it can name a repository that is already there under its own name, which the run would then act on twice. The row is what stops the other half of the problem: an input that was not acted on stays named instead of looking like an empty level.
+
+What such a row takes no part in: it is not a repository the run read, so it is never the owner of a shared fetch and is never named by another row's `sharedWith`, it is never an actionable state under `--strict`, and a level whose only repository is such a link prints that row instead of `No git repositories found on this level.`.
 
 ### Fixed overrides
 
@@ -243,6 +256,7 @@ Git still starts a process inside a submodule to tell whether the submodule is m
 - `git-batch` starts one extra `git config` process before every `fetch`, `checkout` and `merge`, and one before the first read-only call of a run and the first one after each of those three.
 - Replace refs are ignored (`GIT_NO_REPLACE_OBJECTS=1`), so `headSha`, `targetSha` and the ahead/behind counts follow the real objects, which can differ from `git log` in a repository that uses `git replace` or grafts.
 - A repository that needs `core.fsmonitor` for speed is scanned without it.
+- A symbolic link below the scanned folder is never followed (see [Symbolic links below the root](#symbolic-links-below-the-root)).
 - There is no switch to turn the hardening off.
 - The command set and the output formats are unchanged.
 
@@ -277,6 +291,7 @@ Why this works well:
 
 - `--json` returns structured output with `command`, `root`, `strict`, `repoCount`, `exitCode`, and `results`
 - `--strict` turns actionable states into a non-zero exit code
+- a symbolic link that names a repository appears as its own `skipped_symlink` row and never moves the exit code, so a non-zero code always says something was read and found wrong
 - no interactive prompts are required
 - output order is stable because repositories are sorted by name
 
@@ -302,8 +317,9 @@ Each entry in `results` has an `outcome`:
 | `fetch_failed` | `status --fetch` | the fetch failed; the other fields come from local refs. `reason` is `timeout` when the fetch was stopped at `--git-timeout`, and absent for any other failure. Under `--strict` such a row exits 1, without `--strict` it does not change the exit code |
 | `skipped_dirty` | `sync` | not safely switchable, nothing run: `reason` is `worktree_dirty` for local changes, or `detached_head` for a detached HEAD whose commit no local branch contains (then `headSha` names that commit and text output adds `head_sha=`) |
 | `skipped_no_protected_branch` | `sync` | no target branch on `origin`; `reason` is `no_remote_protected_branch_detected` |
+| `skipped_symlink` | `list`, `status`, `branches`, `dirty`, `fetch`, `sync` | a direct child of the root is a symbolic link that reaches a repository (see [Symbolic links below the root](#symbolic-links-below-the-root)). The row is `{repo, path, outcome}` only: `path` is the link itself, the target is never read, and no other field exists. Text output prints it as `<name>: outcome=skipped_symlink path=<path>` for every command. It never changes the exit code, with or without `--strict` |
 
-Any `error` outcome exits 1, with or without `--strict`. With `--strict`, `sync` also exits 1 on any skipped repository, `status` on any dirty repository or any failed `--fetch` (`fetch_failed`), `dirty` on any listed repository, and `branches` on any repository without a detected target branch. Without `--strict`, `fetch_failed` does not change the exit code.
+Any `error` outcome exits 1, with or without `--strict`. With `--strict`, `sync` also exits 1 on any skipped repository, `status` on any dirty repository or any failed `--fetch` (`fetch_failed`), `dirty` on any listed repository, and `branches` on any repository without a detected target branch. Without `--strict`, `fetch_failed` does not change the exit code. Neither rule counts a `skipped_symlink` row: `sync` does not treat it as a skipped repository, `dirty` does not treat it as a listed repository, and `branches` does not read a target branch from it. `repoCount` in `--json` counts every repository discovery returned, a `skipped_symlink` row included, so for `list`, `status`, `branches`, `fetch` and `sync` it equals the number of rows in `results`; `dirty` leaves clean repositories out of `results` and `repoCount` still counts them.
 
 A `detached_head` skip names the commit it left in place. That commit exists only in that checkout until a ref points at it, so to keep it, create a branch there before the next sync: `git -C <repo> switch -c keep/<name> <head_sha>`.
 

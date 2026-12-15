@@ -24,6 +24,10 @@ const MIB = 1024 * 1024;
 const GIT_MAX_BUFFER = 64 * MIB;
 const HOOK_LISTING_MAX_BUFFER = 1 * MIB;
 const gitLimits = { maxBuffer: GIT_MAX_BUFFER };
+// The outcome of a discovery entry that names a repository git-batch does not
+// act on: a symbolic link below the root that points at a repository. It is
+// listed, never followed, and never changes the exit code.
+const SKIPPED_SYMLINK_OUTCOME = "skipped_symlink";
 
 async function main(argv = process.argv.slice(2), io = defaultIo()) {
   hookListingCache.clear();
@@ -117,6 +121,11 @@ function parseArgs(argv) {
   };
 
   const positionals = [];
+  // --root and the positional root both name the folder to scan, and either
+  // may come first, so both are kept as written and compared once every token
+  // is read (see the root resolution below).
+  let rootOption = null;
+  let rootPositional = null;
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -187,12 +196,12 @@ function parseArgs(argv) {
 
     if (token === "--root") {
       index += 1;
-      parsed.root = resolveRequiredValue(argv, index, "--root");
+      rootOption = resolveRequiredValue(argv, index, "--root");
       continue;
     }
 
     if (token.startsWith("--root=")) {
-      parsed.root = token.slice("--root=".length);
+      rootOption = token.slice("--root=".length);
       continue;
     }
 
@@ -257,7 +266,7 @@ function parseArgs(argv) {
     if (knownCommands.has(positionals[0])) {
       parsed.command = positionals[0];
       if (positionals.length > 1) {
-        parsed.root = positionals[1];
+        rootPositional = positionals[1];
       }
       if (positionals.length > 2) {
         throw new Error(
@@ -265,13 +274,33 @@ function parseArgs(argv) {
         );
       }
     } else {
-      parsed.root = positionals[0];
+      rootPositional = positionals[0];
       if (positionals.length > 1) {
         throw new Error(
           `Unexpected positional arguments: ${positionals.slice(1).join(" ")}`
         );
       }
     }
+  }
+
+  // One folder is scanned, so --root and a positional root may only disagree
+  // when they name the same one. Both are resolved first (`~`, a path
+  // relative to the cwd, a trailing separator), so the same folder written
+  // twice is accepted and a real disagreement is a usage error that names
+  // both values instead of one of them winning silently.
+  if (rootOption !== null && rootPositional !== null) {
+    const optionRoot = resolveCliPath(rootOption);
+    const positionalRoot = resolveCliPath(rootPositional);
+    if (optionRoot !== positionalRoot) {
+      throw new Error(
+        `Conflicting root folders: --root ${rootOption} and the positional root ${rootPositional} resolve to different paths`
+      );
+    }
+    parsed.root = rootOption;
+  } else if (rootOption !== null) {
+    parsed.root = rootOption;
+  } else if (rootPositional !== null) {
+    parsed.root = rootPositional;
   }
 
   parsed.root = resolveCliPath(parsed.root);
@@ -346,6 +375,9 @@ function helpText() {
     "git-batch",
     "",
     "Batch commands for all git repositories directly below a folder.",
+    "A symbolic link below that folder is never followed: one that names a",
+    "repository is listed with outcome skipped_symlink, any other link is no",
+    "repository and is left out.",
     "",
     "Usage:",
     "  git-batch [command] [root] [options]",
@@ -401,15 +433,33 @@ function discoverRepositories(root, options) {
   }
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-
     if (!options.includeHidden && entry.name.startsWith(".")) {
       continue;
     }
 
     const repoPath = path.join(root, entry.name);
+
+    // A symbolic link is never followed: git-batch starts no git process
+    // through it, whatever it points at. One that points at a repository is
+    // still input the caller handed over, so it is named as its own row; one
+    // that points at a plain directory, a file or nothing is no repository at
+    // this level and adds neither a row nor an error. The filters and
+    // --include-hidden above apply to it as to a real child.
+    if (entry.isSymbolicLink()) {
+      if (symlinkReachesGitRepo(repoPath)) {
+        repos.push({
+          name: entry.name,
+          path: repoPath,
+          outcome: SKIPPED_SYMLINK_OUTCOME
+        });
+      }
+      continue;
+    }
+
+    if (!entry.isDirectory()) {
+      continue;
+    }
+
     if (!looksLikeGitRepo(repoPath)) {
       continue;
     }
@@ -429,6 +479,37 @@ function discoverRepositories(root, options) {
 
 function looksLikeGitRepo(repoPath) {
   return fs.existsSync(path.join(repoPath, ".git"));
+}
+
+// True when a symbolic link below the root reaches a directory that has a
+// `.git` entry. statSync follows the link, so a link to a file or a dangling
+// link answers no, and a link that cannot be stated at all (a dangling target
+// on some platforms, a cycle) answers no through the catch: discovery stays
+// silent about both.
+function symlinkReachesGitRepo(linkPath) {
+  let target;
+  try {
+    target = fs.statSync(linkPath);
+  } catch {
+    return false;
+  }
+  return target.isDirectory() && looksLikeGitRepo(linkPath);
+}
+
+// True for a discovery entry that names a repository git-batch does not run
+// git in. Such an entry gets a row from every command that lists
+// repositories, and takes part in nothing else: no git process, no shared
+// fetch, no exit code.
+function isSkippedRepo(repo) {
+  return repo.outcome === SKIPPED_SYMLINK_OUTCOME;
+}
+
+function skippedRepoRow(repo) {
+  return {
+    repo: repo.name,
+    path: repo.path,
+    outcome: SKIPPED_SYMLINK_OUTCOME
+  };
 }
 
 function buildRepoDescriptor(repoPath) {
@@ -489,11 +570,16 @@ function validateFilterPatterns(values, optionName) {
 
 async function runStatus(repos, options) {
   const context = createRunContext();
+  // A skipped entry has no git common dir and runs no fetch, so it is kept out
+  // of the shared fetch entirely: it cannot own one for a sibling.
   const fetchFailures = options.fetch
-    ? await fetchReposQuiet(repos, options, context)
+    ? await fetchReposQuiet(repos.filter((repo) => !isSkippedRepo(repo)), options, context)
     : new Map();
 
   return repos.map((repo) => {
+    if (isSkippedRepo(repo)) {
+      return skippedRepoRow(repo);
+    }
     try {
       const status = collectRepoStatus(repo.path);
       const upstream = collectUpstreamState(repo.path);
@@ -757,6 +843,9 @@ async function fetchRepoQuiet(repoPath, options = {}) {
 
 function runBranches(repos, options) {
   return repos.map((repo) => {
+    if (isSkippedRepo(repo)) {
+      return skippedRepoRow(repo);
+    }
     try {
       return {
         repo: repo.name,
@@ -776,6 +865,12 @@ function runBranches(repos, options) {
 async function runFetch(repos, options) {
   const context = createRunContext();
   return runParallelLimit(repos, normalizeFetchConcurrency(options.fetchConcurrency), async (repo) => {
+    // Checked before the shared-fetch context is touched, so a skipped entry
+    // is never the owner of a sibling's fetch.
+    if (isSkippedRepo(repo)) {
+      return skippedRepoRow(repo);
+    }
+
     const result = {
       repo: repo.name,
       path: repo.path,
@@ -793,16 +888,19 @@ async function runFetch(repos, options) {
 }
 
 function runList(repos) {
-  return repos.map((repo) => ({
-    repo: repo.name,
-    path: repo.path,
-    outcome: "ok"
-  }));
+  return repos.map((repo) =>
+    isSkippedRepo(repo)
+      ? skippedRepoRow(repo)
+      : { repo: repo.name, path: repo.path, outcome: "ok" }
+  );
 }
 
 function runDirty(repos, options) {
   return repos
     .map((repo) => {
+      if (isSkippedRepo(repo)) {
+        return skippedRepoRow(repo);
+      }
       try {
         const status = collectRepoStatus(repo.path);
         return {
@@ -817,7 +915,14 @@ function runDirty(repos, options) {
         return repoError(repo, error);
       }
     })
-    .filter((entry) => entry.outcome === "error" || !entry.clean);
+    // A skipped entry has no clean answer at all, so `dirty` lists it beside
+    // what it found dirty: input that was not looked at stays named.
+    .filter(
+      (entry) =>
+        entry.outcome === "error" ||
+        entry.outcome === SKIPPED_SYMLINK_OUTCOME ||
+        !entry.clean
+    );
 }
 
 // sync runs in two phases, and their order is part of the hardening
@@ -866,6 +971,12 @@ async function runSync(repos, options) {
 // completed); a status read that fails has collected nothing, so its row is
 // the plain one.
 async function fetchForSync(repo, options, context) {
+  // Both phases of a sync run git, so a skipped entry ends here with its row
+  // and without a merge target: no status read, no fetch, no checkout.
+  if (isSkippedRepo(repo)) {
+    return { result: skippedRepoRow(repo) };
+  }
+
   let status;
   try {
     status = collectRepoStatus(repo.path);
@@ -1952,6 +2063,14 @@ function normalizeCounts(counts) {
   };
 }
 
+// The text row of a symbolic link that names a repository. Every command
+// prints it the same way: name, outcome, and the path of the link itself (the
+// target is not read and not shown). The path is quoted when it holds
+// whitespace, like any other value of a key=value row.
+function skippedRepoText(entry) {
+  return `${terminalSafe(entry.repo)}: outcome=${SKIPPED_SYMLINK_OUTCOME} path=${formatTextValue(entry.path)}`;
+}
+
 function printResults(command, results, io) {
   if (results.length === 0) {
     io.out("No git repositories found on this level.");
@@ -1960,6 +2079,10 @@ function printResults(command, results, io) {
 
   if (command === "status") {
     for (const entry of results) {
+      if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+        io.out(skippedRepoText(entry));
+        continue;
+      }
       if (entry.outcome === "error") {
         io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
@@ -1977,6 +2100,10 @@ function printResults(command, results, io) {
 
   if (command === "branches") {
     for (const entry of results) {
+      if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+        io.out(skippedRepoText(entry));
+        continue;
+      }
       if (entry.outcome === "error") {
         io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
@@ -1990,6 +2117,10 @@ function printResults(command, results, io) {
 
   if (command === "fetch") {
     for (const entry of results) {
+      if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+        io.out(skippedRepoText(entry));
+        continue;
+      }
       if (entry.outcome === "error") {
         io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
@@ -2001,6 +2132,10 @@ function printResults(command, results, io) {
 
   if (command === "list") {
     for (const entry of results) {
+      if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+        io.out(skippedRepoText(entry));
+        continue;
+      }
       if (entry.outcome === "error") {
         io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
@@ -2017,6 +2152,10 @@ function printResults(command, results, io) {
     }
 
     for (const entry of results) {
+      if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+        io.out(skippedRepoText(entry));
+        continue;
+      }
       if (entry.outcome === "error") {
         io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
         continue;
@@ -2030,6 +2169,10 @@ function printResults(command, results, io) {
   }
 
   for (const entry of results) {
+    if (entry.outcome === SKIPPED_SYMLINK_OUTCOME) {
+      io.out(skippedRepoText(entry));
+      continue;
+    }
     if (entry.outcome === "error") {
       io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
       // an error row that ran something before it failed says so, the same
@@ -2079,7 +2222,12 @@ function repoError(repo, error, known = null) {
 }
 
 function determineExitCode(command, results, strict) {
-  if (results.some((entry) => entry.outcome === "error")) {
+  // A skipped symbolic link is input git-batch did not act on, not a state of
+  // a repository: it is never an error and never an actionable outcome, so
+  // every decision below is made by the rows of the repositories it read.
+  const acted = results.filter((entry) => entry.outcome !== SKIPPED_SYMLINK_OUTCOME);
+
+  if (acted.some((entry) => entry.outcome === "error")) {
     return 1;
   }
 
@@ -2087,12 +2235,12 @@ function determineExitCode(command, results, strict) {
     return 0;
   }
 
-  if (results.length === 0) {
+  if (acted.length === 0) {
     return 0;
   }
 
   if (command === "sync") {
-    return results.some((entry) => entry.outcome !== "ok") ? 1 : 0;
+    return acted.some((entry) => entry.outcome !== "ok") ? 1 : 0;
   }
 
   if (command === "status") {
@@ -2100,17 +2248,17 @@ function determineExitCode(command, results, strict) {
     // untrustworthy, so both are actionable under --strict; without --strict
     // a failed fetch stays a note on the row (the other fields still came
     // from local refs) and the run exits 0
-    return results.some((entry) => entry.clean === false || entry.outcome === "fetch_failed")
+    return acted.some((entry) => entry.clean === false || entry.outcome === "fetch_failed")
       ? 1
       : 0;
   }
 
   if (command === "dirty") {
-    return results.length > 0 ? 1 : 0;
+    return acted.length > 0 ? 1 : 0;
   }
 
   if (command === "branches") {
-    return results.some((entry) => !entry.targetBranch) ? 1 : 0;
+    return acted.some((entry) => !entry.targetBranch) ? 1 : 0;
   }
 
   return 0;
