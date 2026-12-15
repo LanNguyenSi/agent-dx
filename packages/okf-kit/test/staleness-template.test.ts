@@ -131,45 +131,72 @@ describe("templates/okf-staleness.yml pin", () => {
   });
 });
 
-describe("templates/okf-staleness.yml check step, executed", () => {
-  // Runs the real step body under the Actions bash invocation with a stub
-  // okf-kit on PATH. Needs jq, which the step itself needs.
-  const runStep = (stubExit: number, stubStdout: string) => {
-    const dir = mkdtempSync(join(tmpdir(), "okf-staleness-"));
-    try {
-      const bin = join(dir, "bin");
-      mkdirSync(bin);
-      const stub = join(bin, "okf-kit");
+// Runs the template's own check `run:` script under the Actions bash
+// invocation and returns what a reader of the job sees: the exit status, the
+// workflow commands on stdout and the step summary file. The okf-kit on PATH
+// is a stub that prints `stubStdout` (a JSON document written to a file, so
+// no quoting is needed) and exits with `exit`, or the real CLI when `real`
+// is set (it first lays out the bundle in the working directory). The run is
+// bounded by `timeoutMs`; the stub and jq end by themselves, so a hit timeout
+// is reported as `timedOut` and the tests assert it did not happen.
+const runCheck = (
+  stubStdout: string,
+  opts: {
+    exit?: number;
+    real?: (dir: string) => void;
+    timeoutMs?: number;
+  } = {},
+) => {
+  const dir = mkdtempSync(join(tmpdir(), "okf-staleness-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const stub = join(bin, "okf-kit");
+    if (opts.real) {
+      opts.real(dir);
+      writeFileSync(stub, `#!/bin/sh\nexec node '${CLI_PATH}' "$@"\n`);
+    } else {
+      const reportFile = join(dir, "stub-report.json");
+      writeFileSync(reportFile, stubStdout);
       writeFileSync(
         stub,
-        `#!/bin/sh\nprintf '%s' '${stubStdout}'\nexit ${stubExit}\n`,
+        `#!/bin/sh\ncat '${reportFile}'\nexit ${opts.exit ?? 0}\n`,
       );
-      chmodSync(stub, 0o755);
-      return spawnSync(
-        "bash",
-        [
-          "--noprofile",
-          "--norc",
-          "-eo",
-          "pipefail",
-          "-c",
-          checkStep?.run ?? "",
-        ],
-        {
-          cwd: dir,
-          encoding: "utf8",
-          env: {
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            BUNDLE_PATH: "docs/okf",
-            GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
-          },
-        },
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
-  };
+    chmodSync(stub, 0o755);
+    const res = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", checkStep?.run ?? ""],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: opts.timeoutMs ?? 120_000,
+        maxBuffer: 64 * 1024 * 1024,
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          BUNDLE_PATH: "docs/okf",
+          GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
+        },
+      },
+    );
+    let summary = "";
+    try {
+      summary = readFileSync(join(dir, "summary.md"), "utf8");
+    } catch {
+      // The step died before it wrote a summary.
+    }
+    return {
+      status: res.status,
+      stdout: res.stdout,
+      summary,
+      timedOut: res.signal !== null || res.error !== undefined,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 
+describe("templates/okf-staleness.yml check step, executed", () => {
   const report = (errors: number, warnings: number, findings: string) =>
     `{"summary":{"errors":${errors},"warnings":${warnings},"notices":0},"findings":[${findings}]}`;
 
@@ -178,74 +205,20 @@ describe("templates/okf-staleness.yml check step, executed", () => {
   });
 
   it("stays green on a clean bundle (exit 0)", () => {
-    expect(runStep(0, report(0, 0, "")).status).toBe(0);
+    expect(runCheck(report(0, 0, ""), { exit: 0 }).status).toBe(0);
   });
 
   it("stays green when the check exits 1 with findings (warn-only)", () => {
     const f = '{"severity":"error","ruleId":"x","file":"a.md","message":"m"}';
-    expect(runStep(1, report(1, 0, f)).status).toBe(0);
+    expect(runCheck(report(1, 0, f), { exit: 1 }).status).toBe(0);
   });
 
   it("fails red on a tool/usage error (exit 2)", () => {
-    expect(runStep(2, report(0, 0, "")).status).not.toBe(0);
+    expect(runCheck(report(0, 0, ""), { exit: 2 }).status).not.toBe(0);
   });
 });
 
 describe("templates/okf-staleness.yml check step, hostile finding text", () => {
-  // Runs the template's own `run:` script and returns what a reader of the
-  // job sees: the step summary file and the workflow commands on stdout. The
-  // okf-kit on PATH is a stub that prints `report` (a JSON document written
-  // to a file, so no quoting is needed), or the real CLI when `real` is set.
-  const runHostile = (
-    report: string,
-    opts: { exit?: number; real?: (dir: string) => void } = {},
-  ) => {
-    const dir = mkdtempSync(join(tmpdir(), "okf-staleness-hostile-"));
-    try {
-      const bin = join(dir, "bin");
-      mkdirSync(bin);
-      const stub = join(bin, "okf-kit");
-      if (opts.real) {
-        opts.real(dir);
-        writeFileSync(stub, `#!/bin/sh\nexec node '${CLI_PATH}' "$@"\n`);
-      } else {
-        writeFileSync(join(dir, "stub-report.json"), report);
-        writeFileSync(
-          stub,
-          `#!/bin/sh\ncat '${join(dir, "stub-report.json")}'\nexit ${opts.exit ?? 1}\n`,
-        );
-      }
-      chmodSync(stub, 0o755);
-      const res = spawnSync(
-        "bash",
-        [
-          "--noprofile",
-          "--norc",
-          "-eo",
-          "pipefail",
-          "-c",
-          checkStep?.run ?? "",
-        ],
-        {
-          cwd: dir,
-          encoding: "utf8",
-          env: {
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            BUNDLE_PATH: "docs/okf",
-            GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
-          },
-        },
-      );
-      return {
-        status: res.status,
-        stdout: res.stdout,
-        summary: readFileSync(join(dir, "summary.md"), "utf8"),
-      };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
   const FENCE = "```";
   const TAIL = "full list in the job summary";
 
@@ -257,6 +230,35 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
     expect(fences).toHaveLength(2);
     return lines.slice(fences[0] + 1, fences[1]);
   };
+
+  // Every code point the template must replace, and the direct neighbours of
+  // each range that must stay raw. Narrowing any range of the set shows up as
+  // a raw control character (or a changed neighbour) in the exact output.
+  const replaced: number[] = [
+    ...Array.from({ length: 0x20 }, (_, i) => i),
+    0x7f,
+    ...Array.from({ length: 0x20 }, (_, i) => 0x80 + i),
+    0x061c,
+    0x200e,
+    0x200f,
+    ...Array.from({ length: 7 }, (_, i) => 0x2028 + i),
+    ...Array.from({ length: 4 }, (_, i) => 0x2066 + i),
+  ];
+  const neighbours = [
+    0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200d, 0x2010, 0x2027, 0x202f, 0x2065,
+    0x206a,
+  ];
+  const hex = (cp: number) =>
+    cp < 0x100
+      ? `\\x${cp.toString(16).padStart(2, "0")}`
+      : `\\u${cp.toString(16).padStart(4, "0")}`;
+  // Raw neighbours first, then each replaced code point between two letters.
+  const allRaw =
+    neighbours.map((c) => String.fromCodePoint(c)).join("") +
+    replaced.map((c) => `<${String.fromCodePoint(c)}>`).join("");
+  const allShown =
+    neighbours.map((c) => String.fromCodePoint(c)).join("") +
+    replaced.map((c) => `<${hex(c)}>`).join("");
 
   // One warning and one error with the same hostile text; `file`, `message`
   // and `rule` are the raw values, `*Shown` what the job must show instead.
@@ -292,7 +294,7 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
     {
       name: "ESC, DEL, a C1 control, U+2028, U+2029 and a bidi override",
       rule: "r",
-      file: "a\u001b[2Jb\u007fc\u0085d e f‮g.md",
+      file: "a\u001b[2Jb\u007fc\u0085d\u2028e\u2029f\u202eg.md",
       message: "m\u0000n",
       ruleShown: "r",
       fileShown: "a\\x1b[2Jb\\x7fc\\x85d\\u2028e\\u2029f\\u202eg.md",
@@ -327,6 +329,15 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
       messageShown: "x \\x60\\x60\\x60 y `` z \\x60\\x60\\x60\\x60",
     },
     {
+      name: "every replaced code point, with the neighbours that stay raw",
+      rule: "r",
+      file: `f${allRaw}.md`,
+      message: allRaw,
+      ruleShown: "r",
+      fileShown: `f${allShown}.md`,
+      messageShown: allShown,
+    },
+    {
       name: "plain findings, unchanged (single backticks, colons, no control characters)",
       rule: "links-resolve",
       file: "docs/okf/a b.md",
@@ -351,7 +362,8 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
         summary: { errors: 1, warnings: 1, notices: 0 },
         findings: [finding("warning"), finding("error")],
       });
-      const res = runHostile(json);
+      const res = runCheck(json, { exit: 1 });
+      expect(res.timedOut).toBe(false);
       expect(res.status).toBe(0);
 
       // Summary: exactly one line per finding inside one fence.
@@ -374,10 +386,43 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
     },
   );
 
+  it("handles a long hostile text in linear time, byte for byte as the short rows", () => {
+    // 200000 backticks and a 60000-character file name of percent signs and
+    // line feeds: the escaping must not slow the job down quadratically.
+    const backticks = 200_000;
+    const pairs = 30_000;
+    const finding = (severity: string) => ({
+      severity,
+      ruleId: "r",
+      file: "%\n".repeat(pairs),
+      message: "`".repeat(backticks),
+    });
+    const res = runCheck(
+      JSON.stringify({
+        summary: { errors: 1, warnings: 1, notices: 0 },
+        findings: [finding("warning"), finding("error")],
+      }),
+      { exit: 1, timeoutMs: 90_000 },
+    );
+    expect(res.timedOut).toBe(false);
+    expect(res.status).toBe(0);
+    const file = "%\\x0a".repeat(pairs);
+    const annFile = "%25\\x0a".repeat(pairs);
+    const message = "\\x60".repeat(backticks);
+    expect(fenced(res.summary)).toEqual([
+      `WARNING r ${file}: ${message}`,
+      `ERROR r ${file}: ${message}`,
+    ]);
+    expect(res.stdout.split("\n").filter((l) => l !== "")).toEqual([
+      `::warning title=OKF bundle drift::${annFile}: 1 warning(s) (stale sources, unresolved citations and/or missing anchors), ${TAIL}`,
+      `::error title=OKF bundle broken::${annFile}: 1 structural error(s), ${TAIL}`,
+    ]);
+  }, 120_000);
+
   it("neutralises a real okf-kit report for a markdown file whose name holds a line feed and a fence", () => {
     // The assumption about the real program: the JSON `file` of a finding is
     // the raw bundle-relative path, line feed and fence included.
-    const res = runHostile("", {
+    const res = runCheck("", {
       real: (dir) => {
         mkdirSync(join(dir, "docs", "okf"), { recursive: true });
         writeFileSync(
@@ -386,6 +431,7 @@ describe("templates/okf-staleness.yml check step, hostile finding text", () => {
         );
       },
     });
+    expect(res.timedOut).toBe(false);
     expect(res.status).toBe(0);
     const shown = "a\\x0a\\x60\\x60\\x60\\x0a## pwn.md";
     expect(fenced(res.summary)).toContain(
