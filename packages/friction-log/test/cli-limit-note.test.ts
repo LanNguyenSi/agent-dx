@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -268,12 +268,27 @@ const BELOW_ONE: Array<[string, string, string[], string]> = [
 
 describe("--limit below 1 is refused (real process)", () => {
   it.each(BELOW_ONE)(
-    "%s exits 2, names --limit and the value on stderr, empty stdout",
+    "%s exits 2, names --limit and the value on stderr, empty stdout, no file",
     (_label, cmd, positional, value) => {
-      const r = cli([cmd, ...positional, "--db", dbPath, "--limit", value]);
+      // fresh paths: a refused run must not have opened the database or
+      // written the export file before it looked at the limit
+      const db = `${dbPath}.refused`;
+      const out = `${dbPath}.refused.out`;
+      const outArgs = cmd === "export" ? ["--out", out] : [];
+      const r = cli([
+        cmd,
+        ...positional,
+        "--db",
+        db,
+        "--limit",
+        value,
+        ...outArgs,
+      ]);
       expect(r.status).toBe(2);
       expect(r.stderr).toContain(`--limit must be at least 1, got ${value}`);
       expect(r.stdout).toBe("");
+      expect(existsSync(db)).toBe(false);
+      expect(existsSync(out)).toBe(false);
     },
     REAL_PROCESS_TEST_MS,
   );
