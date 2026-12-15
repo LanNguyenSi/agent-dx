@@ -122,7 +122,7 @@ that is not mounted at that moment (the path is gone, or the empty mount point
 has no manifest). Do not schedule `--prune` while targets live on such a
 mount. After a non-empty prune the human output prints a restore hint after the pruned list;
 `orchestrator-workflow adopt <dir>` restores a pruned entry once the target is
-available again. The `--json` output is unchanged.
+available again. `--json` prints no such hint; unsafe characters are `\uXXXX` escapes.
 Before a prune rewrites the file, the previous bytes are copied to
 `manifest.json.bak` in the operator home (one generation: the next prune or
 dropping rewrite replaces it; a prune that removes nothing writes none). If that copy cannot

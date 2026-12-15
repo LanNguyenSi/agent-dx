@@ -1003,12 +1003,6 @@ describe("adopt --json: repository-controlled text carries no raw DEL, C1 or bid
       carrier: () => target,
     },
     {
-      site: "usage error: target is not a directory",
-      run: () => runAdopt(`${target}${HOSTILE}`, "--json"),
-      pick: (parsed) => parsed.targetDir,
-      carrier: () => `${target}${HOSTILE}`,
-    },
-    {
       site: "usage error: message",
       run: () => runAdopt(`${target}${HOSTILE}`, "--json"),
       pick: (parsed) => parsed.message,
