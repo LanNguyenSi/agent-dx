@@ -2354,12 +2354,6 @@ test("sync switches away from a detached HEAD that only a non-target local branc
   assert.equal(git(repo.repoPath, ["rev-parse", "refs/heads/feature/x"]).trim(), featureSha);
 });
 
-// A sync that fails after git commands already ran must tell its consumer how
-// far it got: the actions that completed, the fields already read, and the
-// branch the checkout really left the repository on. The row is checked where
-// automation sees it: the bin, its JSON and its text output. The fixture sits
-// on a feature branch with a local-only commit on main, so the switch to the
-// target succeeds and the fast-forward of the diverged main is what fails.
 // No switch ran: the worktree already sits on the target branch, so the row
 // lists the fetch only and names the branch the run started on. (A merge
 // failing right after a switch that creates a tracking branch cannot be
@@ -2383,6 +2377,12 @@ test("sync of a failed merge without a switch lists the fetch only and keeps the
   assert.deepEqual(entry.actions, [{ command: "git fetch --all --prune", dryRun: false }]);
 });
 
+// A sync that fails after git commands already ran must tell its consumer how
+// far it got: the actions that completed, the fields already read, and the
+// branch the checkout really left the repository on. The row is checked where
+// automation sees it: the bin, its JSON and its text output. The fixture sits
+// on a feature branch with a local-only commit on main, so the switch to the
+// target succeeds and the fast-forward of the diverged main is what fails.
 test("sync of a failed merge reports the actions that ran and the branch it is on", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-"));
   const repo = setupClonedRepo(root, "stale-main");
