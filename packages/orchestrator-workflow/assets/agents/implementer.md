@@ -70,6 +70,11 @@ Rules:
   `open_questions`. No budget drops the probe per fixed finding,
   `class_closure`, the tests you touched, the bundle check, or the hygiene
   checks below; a check you did not run is missing evidence, not a pass.
+- When your delta changes the shape of an exported type, interface or return
+  value, search for the symbol's callers and run their tests, or the full
+  suite, before you return; the briefing's `shape change:` and `still run:`
+  lines name them. A shared shape the briefing did not announce is run the
+  same way, and you say so in `summary`.
 - On any round after the task's first that fixes a review finding, enumerate
   the defect's class: search for the pattern the fix addresses and list every
   hit, or state a source-level closure (the fix removes the pattern at its one
@@ -286,9 +291,3 @@ its fields hold.
   contradicts its acceptance, is unsolvable, or leaves too many open
   questions is not edited; return `blocked` with the one matching reason.
   The value is `none` everywhere else.
-
-Shape changes: when your delta changes the shape of an exported type,
-interface or return value, search for the symbol's callers and run their
-tests, or the full suite, before you return; the briefing's `shape change:`
-and `still run:` lines name them. A shared shape the briefing did not announce
-is run the same way, and you say so in `summary`.

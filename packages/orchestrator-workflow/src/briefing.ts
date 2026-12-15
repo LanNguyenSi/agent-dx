@@ -132,7 +132,7 @@ export const NARROW_LINE_FORMS: readonly NarrowLineForm[] = [
  * patterns.
  */
 export const FULL_SUITE_LEAVE_OUT =
-  /\bsuite\b|\b(?:full|whole|entire|complete) tests?\b/;
+  /\bsuites?\b|\bnpm (?:run )?test(?![\w:-])|\b(?:full|whole|entire|complete) tests?\b/;
 
 /**
  * The duties the Narrow rounds section names as never droppable under a time
@@ -687,14 +687,18 @@ const INSERTED_WORD = `(?: (?!${NEGATION})[a-z${WILDCARD}]{1,40})?`;
 function labelShape(
   id: NarrowLineForm["id"],
   words: readonly string[],
-  { tail = "", insertedWord = false } = {},
+  { tail = "", insertedWord = false, needsSeparator = false } = {},
 ): LabelShape {
   const [first, ...others] = words.map(lenientWord);
   const head = `${first}${insertedWord ? INSERTED_WORD : ""}`;
   const label = `${[head, ...others].join(" ?")}s?${tail}`;
   return {
     form: formById(id),
-    start: new RegExp(`^${label}${WORD_END}`),
+    // A label that is also a plain phrase ("Still run the linter") reads as
+    // a look-alike only with a colon or an equals sign after it.
+    start: needsSeparator
+      ? new RegExp(`^${label}(?= ?[:=])`)
+      : new RegExp(`^${label}${WORD_END}`),
     later: new RegExp(`${WORD_START}(${label}) ?[:=]`, "g"),
   };
 }
@@ -717,8 +721,8 @@ const LABEL_SHAPES: readonly LabelShape[] = [
   labelShape("leave-out", ["may", "drop"], { insertedWord: true }),
   labelShape("leave-out", ["may", "be", "left", "out"], { insertedWord: true }),
   labelShape("leave-out", ["can", "leave", "out"], { insertedWord: true }),
-  labelShape("shape-change", ["shape", "change"]),
-  labelShape("still-run", ["still", "run"]),
+  labelShape("shape-change", ["shape", "change"], { needsSeparator: true }),
+  labelShape("still-run", ["still", "run"], { needsSeparator: true }),
 ];
 
 /**

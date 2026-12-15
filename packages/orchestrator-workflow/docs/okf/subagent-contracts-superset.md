@@ -92,7 +92,7 @@ required bundle check for each configured knowledge bundle (`knowledge` in `.ai/
 is a misfire, not a pass; skipped, waived, or inconclusive results remain
 non-passing evidence. The worked `.ai/workflow/verify.json` example in `docs/verification-sets.md`
 defines ordered extras around a truthful preflight JSON acquisition: that JSON
-reports results, never discovered shell commands. Beyond the verification set, the implementer runs the bundle check over the whole configured bundle at the head of its delta and the identifier drift check over base..head when each is available (`packages/orchestrator-workflow/assets/agents/implementer.md:141#"Before handback, run the bundle check over each whole configured bundle"`), and every check result it claims carries a recorded verify envelope under the run directory's `evidence/` directory or the exact command plus its exit code (`packages/orchestrator-workflow/assets/agents/implementer.md:236#"every check result you claim here or in"`); the reviewer verifies those claims against the cited envelope or command plus exit code rather than the prose (`packages/orchestrator-workflow/assets/agents/reviewer.md:100#"Claimed checks: verify every check the implementer claims"`).
+reports results, never discovered shell commands. Beyond the verification set, the implementer runs the bundle check over the whole configured bundle at the head of its delta and the identifier drift check over base..head when each is available (`packages/orchestrator-workflow/assets/agents/implementer.md:146#"Before handback, run the bundle check over each whole configured bundle"`), and every check result it claims carries a recorded verify envelope under the run directory's `evidence/` directory or the exact command plus its exit code (`packages/orchestrator-workflow/assets/agents/implementer.md:241#"every check result you claim here or in"`); the reviewer verifies those claims against the cited envelope or command plus exit code rather than the prose (`packages/orchestrator-workflow/assets/agents/reviewer.md:100#"Claimed checks: verify every check the implementer claims"`).
 
 Naming a set by reference plus its frozen digest and repository identity, as
 delegated in the briefing, is the orchestrator's approval of every argv
@@ -143,13 +143,13 @@ trivial change.
   (`## Explorer output contract`) vs.
   `packages/orchestrator-workflow/assets/agents/explorer.md:54-76#"recommendation:"`.
 - Implementer: `packages/orchestrator-workflow/assets/skill/references/contracts.md:133#"## Implementer output contract"`
-  vs. `packages/orchestrator-workflow/assets/agents/implementer.md:185#"role: implementer"`.
+  vs. `packages/orchestrator-workflow/assets/agents/implementer.md:190#"role: implementer"`.
   Both copies gained a `mutation_probes` field in 0.16.0; see
   [Mutation probes requirement](#mutation-probes-requirement-0160) below.
   Both copies also gained a `commits` field; see
   [Commits field](#commits-field) below.
 - Reviewer: `packages/orchestrator-workflow/assets/skill/references/contracts.md:235#"## Reviewer output contract"`
-  vs. `packages/orchestrator-workflow/assets/agents/reviewer.md:224#"role: reviewer"`. Both
+  vs. `packages/orchestrator-workflow/assets/agents/reviewer.md:227#"role: reviewer"`. Both
   copies gained a `reproduction` field in 0.14.0; see
   [Reproduction requirement](#reproduction-requirement-0140) below. Both
   also gained a per-finding `recurrence` field; see
@@ -385,12 +385,12 @@ Actions run-step shell replay, whose rules reach a briefing only for a diff that
 same field: `sample_size: not_applicable` is allowed when the replay itself has
 no meaningful sample size
 (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:275#"second, explicitly non-probabilistic trigger for the same field, with"`;
-`packages/orchestrator-workflow/assets/agents/reviewer.md:271#"non-probabilistic trigger for the same field: report it here too"`). The
+`packages/orchestrator-workflow/assets/agents/reviewer.md:274#"non-probabilistic trigger for the same field: report it here too"`). The
 installed `packages/orchestrator-workflow/assets/agents/reviewer.md:171#"lint) do not trigger this."`
 prompt keeps the trigger in its `reproduction` field note and the replay rules in the `github-actions-replay.md` skill reference. Both output
 contracts gained a matching `reproduction` field
 (`method, sample_size, result, matches_implementer_claim`,
-`packages/orchestrator-workflow/assets/skill/references/contracts.md:264#"matches_implementer_claim: matched | mismatched |"` and `reviewer.md:238#"residual_risks:"`); `matches_implementer_claim`
+`packages/orchestrator-workflow/assets/skill/references/contracts.md:264#"matches_implementer_claim: matched | mismatched |"` and `reviewer.md:241#"residual_risks:"`); `matches_implementer_claim`
 accepts `not_applicable` for reviews where the narrow trigger never fires, so
 a reviewer is not forced to fabricate a reproduction record for a
 deterministic-only change.
@@ -424,11 +424,11 @@ rule's prose, mirroring the gap the 0.14.0 reproduction trigger closed for
 step 7 in the log entry above, but left open here until this pass.
 
 Both output-contract copies carry the field (`mutant, verified_applied_via,
-result, restored_verified`, `packages/orchestrator-workflow/assets/skill/references/contracts.md:160#"restored_verified:"` and `implementer.md:208#"restored_verified:"`)
+result, restored_verified`, `packages/orchestrator-workflow/assets/skill/references/contracts.md:160#"restored_verified:"` and `implementer.md:213#"restored_verified:"`)
 at 0.16.0 (later grown to eleven sub-fields; see Mutation probe definition
 fields and expectation split below).
 The installed prompt's matching `mutation_probes` field note
-(`implementer.md:260#"When the assignment names no mutation probes, return"`) states the not-applicable signal added in the
+(`implementer.md:265#"When the assignment names no mutation probes, return"`) states the not-applicable signal added in the
 R2 pass: when the assignment named no probes, the implementer returns
 `mutation_probes: []` rather than omitting the field, so "none asked for" is
 distinguishable from "asked for and not reported": before this pass an
@@ -492,7 +492,7 @@ Both output-contract copies gained a fifth `mutation_probes` sub-field,
 replayed this round: `true`), added identically
 (`packages/orchestrator-workflow/assets/skill/references/contracts.md:161#"replayed: false | true"`
 and
-`packages/orchestrator-workflow/assets/agents/implementer.md:209#"replayed: false | true"`),
+`packages/orchestrator-workflow/assets/agents/implementer.md:214#"replayed: false | true"`),
 the same byte-for-byte-block rigor already applied to the `mutation_probes`
 and `commits` fields above. Step 7 no longer grants the reviewer a
 skip permission directly (the reviewer never reads SKILL.md, so that
@@ -578,13 +578,13 @@ round on it; see `packages/orchestrator-workflow/CHANGELOG.md`'s
 The reviewer output contract gained a per-finding `recurrence: new |
 repeated` field, added to both copies identically
 (`packages/orchestrator-workflow/assets/skill/references/contracts.md:253#"recurrence: new | repeated"` and
-`packages/orchestrator-workflow/assets/agents/reviewer.md:233#"recurrence: new | repeated"`, same field, same
+`packages/orchestrator-workflow/assets/agents/reviewer.md:236#"recurrence: new | repeated"`, same field, same
 line-relative position inside the findings item in both). It classifies
 each finding against earlier review rounds on the same task: `new` for a
 defect class not previously found there, `repeated` for one that already
 appeared; on a task's first round every finding is `new` by definition
 (`packages/orchestrator-workflow/assets/skill/references/contracts.md:317#"Review-round escalation budget's trigger."`). The
-installed `reviewer.md:259#"whenever the defect class matches an earlier round's finding"`
+installed `reviewer.md:262#"whenever the defect class matches an earlier round's finding"`
 prompt instructs the classification directly (`new` on a first round,
 `repeated` on a later one when the defect class matches); the round number
 reaches it from the orchestrator's briefing (a step 7 addition,
@@ -608,14 +608,14 @@ replayed`, see above) to ten, then, in this same task's review round 3,
 to eleven. `file` and `anchor` (a line number or a unique surrounding
 string) locate the mutant; `before` and `after` are the exact text
 swapped there
-(`packages/orchestrator-workflow/assets/agents/implementer.md:246#"are the exact text swapped there"`), so a later
+(`packages/orchestrator-workflow/assets/agents/implementer.md:251#"are the exact text swapped there"`), so a later
 round can mechanically reapply the same edit instead of only reading a
 prose description.
 `expectation: met | violated | not_applicable` records whether a measured
 `result` (`killed` or `survived`) matched what the probe was expected to
 do; it is `not_applicable` otherwise, for example when the mutant could
 not be applied and no `result` was measured at all
-(`implementer.md:253#"needs a measured"`).
+(`implementer.md:258#"needs a measured"`).
 A routine negative-control probe reports `result: survived, expectation:
 met`, which is not a regression.
 
@@ -623,7 +623,7 @@ Review round 3 added the eleventh sub-field, `reason`: free text,
 required when `result` is `not_applicable`; on a `killed` item it carries the
 probe runner's build-detection reason pasted unchanged when the runner printed
 one, and in every other case it is empty
-(`implementer.md:255#"text, required when"`).
+(`implementer.md:260#"text, required when"`).
 Before this round the two `not_applicable` verdicts were distinguished
 only by prose parenthetical, with no field a misfire check could look
 for. `reason` carries one of two canonical strings, both named in the
@@ -669,11 +669,11 @@ for the batch counts). On any round after a task's first, the installed
 implementer prompt requires enumerating the defect's class before
 returning: search for the pattern the finding's fix addresses and list
 every hit, or state a source-level closure and say why in `summary`
-(`packages/orchestrator-workflow/assets/agents/implementer.md:73#"On any round after the task's first that fixes a review finding"`).
+(`packages/orchestrator-workflow/assets/agents/implementer.md:78#"On any round after the task's first that fixes a review finding"`).
 The result is reported in the implementer output contract's
 `class_closure` field, added to both copies identically
 (`packages/orchestrator-workflow/assets/skill/references/contracts.md:162#"class_closure:"`
-and `packages/orchestrator-workflow/assets/agents/implementer.md:210#"class_closure:"`,
+and `packages/orchestrator-workflow/assets/agents/implementer.md:215#"class_closure:"`,
 byte-identical block, sitting after `mutation_probes` and before `risks`
 in both, the same rigor already applied to `mutation_probes` and
 `commits` above): `kind: enumerated | source | not_applicable`
@@ -683,10 +683,10 @@ finding yet to fix), the search `command` that produced the hit list
 found (empty when `kind` is not `enumerated`), and `closed: true | false`,
 `true` when every found site is fixed this round, `false` when one is
 not, with the unclosed site named in `risks`
-(`packages/orchestrator-workflow/assets/agents/implementer.md:272#"when every site found is fixed this round"`).
+(`packages/orchestrator-workflow/assets/agents/implementer.md:277#"when every site found is fixed this round"`).
 The round also runs one mutation probe per review finding it fixed, in
 addition to any probe the assignment names
-(`implementer.md:76#"Run one mutation probe per"`).
+(`implementer.md:81#"Run one mutation probe per"`).
 
 An output missing the field on any round after the task's first is a
 misfire (see
@@ -709,7 +709,7 @@ reviewer compares its search against the Class Closure row of
 Class match, not site match, decides `recurrence: repeated`: the reviewer
 sets it whenever a finding's defect class matches an earlier round's
 finding, even at a site the earlier round never touched
-(`reviewer.md:259-260#"new site."`).
+(`reviewer.md:262-263#"new site."`).
 
 Step 8 of the detailed workflow halts at the first `recurrence: repeated`
 finding whose class a previous round's fix already addressed and whose
@@ -753,22 +753,22 @@ round; the counts live in the CHANGELOG entry for this rule, not here
 
 The implementer output contract gained a `commits` field, added to both
 copies identically (`packages/orchestrator-workflow/assets/skill/references/contracts.md:180#"commits:"`
-and `packages/orchestrator-workflow/assets/agents/implementer.md:185#"role: implementer"`,
+and `packages/orchestrator-workflow/assets/agents/implementer.md:190#"role: implementer"`,
 byte-identical block, the same rigor already applied to `mutation_probes`
 above). It lists the full sha of every commit the implementer produced on
 the task branch, in order, pasted from `git log --reverse --format=%H <base>..HEAD`
 rather than typed (the installed prompt's `commits` field note,
-`implementer.md:279#"every commit's full sha in order, pasted from"`).
+`implementer.md:284#"every commit's full sha in order, pasted from"`).
 When the task produced no commit, the implementer returns `commits: []`
 rather than omitting the field, so "did not commit" is distinguishable from
-"forgot to report" (`implementer.md:282#"produced no commit, return"`);
+"forgot to report" (`implementer.md:287#"produced no commit, return"`);
 the field is otherwise mandatory on every return, matching `mutation_probes`
 and every other contract field. An output missing the field when the task
 assignment asked for a commit is a misfire (see
 [Subagent misfire rule](#subagent-misfire-rule-0110-evidence-relocated-0240)
 above), worded identically in both copies as "treated as a misfire, not
 evidence" (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:10#"task assignment asked for a commit, or that omits"`
-and `implementer.md:281#"the task assignment asked for a commit is treated as a misfire, not"`).
+and `implementer.md:286#"the task assignment asked for a commit is treated as a misfire, not"`).
 
 The contract is pinned in `docs-consistency.test.ts`: the rule that an
 output missing the field when the task assignment asked for a commit is a
@@ -796,7 +796,7 @@ commit-reporting rules at the time; those now sit as the `commits` field note
 under the output structure): before committing, run `slop-detector`'s `review-slop` pack
 over every changed file and the commit message and fix every block-level
 finding first
-(`packages/orchestrator-workflow/assets/agents/implementer.md:117#"Before committing, when slop-detector is available"`);
+(`packages/orchestrator-workflow/assets/agents/implementer.md:122#"Before committing, when slop-detector is available"`);
 a return that skipped the check on a diff with block-level findings is a
 misfire, not evidence, worded the same way as the `commits` field note.
 Reworded to name a `check` invocation that takes one-or-more paths
@@ -812,7 +812,7 @@ pins them in the prompt, and the prose around them is not pinned.
 
 The prompt also carries a commit hygiene rule bullet directly after the
 slop-detector one
-(`packages/orchestrator-workflow/assets/agents/implementer.md:135-136#"commit and over the committed range before returning"`):
+(`packages/orchestrator-workflow/assets/agents/implementer.md:140-141#"commit and over the committed range before returning"`):
 the implementer runs `agent-primitives hygiene --base <base>`, with `--staged`
 before every commit and over the committed range before returning, naming each
 extend-only file with `--extend-only`, and without the tool reads `git status
@@ -833,7 +833,7 @@ the effort tier, and two matching reviewer output-contract fields,
 `method_applied` and `withdrawn`, added to both copies identically
 (`packages/orchestrator-workflow/assets/skill/references/contracts.md:265#"method_applied: normal | rigorous | adversarial"`
 and
-`packages/orchestrator-workflow/assets/agents/reviewer.md:245#"method_applied: normal | rigorous | adversarial"`,
+`packages/orchestrator-workflow/assets/agents/reviewer.md:248#"method_applied: normal | rigorous | adversarial"`,
 same field, same line-relative position right after
 `matches_implementer_claim`, the same byte-for-byte-block rigor already
 applied to `reproduction` and the findings block above). The three
@@ -871,7 +871,7 @@ in the same round, not carried into the next one, and reported under
 Emit `withdrawn: []` when nothing was withdrawn, the same
 not-omitted-vs-empty distinction already applied to `mutation_probes`
 and `commits` above
-(`packages/orchestrator-workflow/assets/agents/reviewer.md:277#"withdrawn. Report the method you actually applied"`
+(`packages/orchestrator-workflow/assets/agents/reviewer.md:280#"withdrawn. Report the method you actually applied"`
 and
 `packages/orchestrator-workflow/assets/skill/references/contracts.md:327#"when nothing was withdrawn."`).
 
@@ -911,7 +911,7 @@ not here.
 
 The implementer prompt is the normative site for what `result` and
 `expectation` mean and where their values come from
-(`packages/orchestrator-workflow/assets/agents/implementer.md:247#"probe's test command reacted to the mutant"`):
+(`packages/orchestrator-workflow/assets/agents/implementer.md:252#"probe's test command reacted to the mutant"`):
 "`result: killed` means the probe's test command reacted to the mutant
 under the runner's pass predicate, or the one the assignment declares;
 `survived` means it did not. `expectation: met` means the measured result
@@ -926,12 +926,12 @@ printed item into `mutation_probes` unchanged, never replacing the runner's
 Without a machine verdict the field note asks it to say so in
 `tests.executed`, quote the baseline and mutant outcomes, and label `result`
 and `expectation` as manual
-(`packages/orchestrator-workflow/assets/agents/implementer.md:266#"and mutant outcomes, and label"`).
+(`packages/orchestrator-workflow/assets/agents/implementer.md:271#"and mutant outcomes, and label"`).
 The note before it asks for the evidence the orchestrator's step 6 compares
 against: each probe's runner result file path or verdict line in
 `tests.executed` and, for a manual derivation, the declared pass predicate and
 expected result
-(`packages/orchestrator-workflow/assets/agents/implementer.md:262#"give each probe's runner result file path (or its"`).
+(`packages/orchestrator-workflow/assets/agents/implementer.md:267#"give each probe's runner result file path (or its"`).
 The longer derivation conditions (baseline passed, application verified, same
 command and predicate) are no longer restated in the prompt.
 `contracts.md` carries the full verdict-copy and derivation claims for the orchestrator
@@ -954,7 +954,7 @@ yourself before recording their rows in `04-implementation-summary.md`."
 "A quoted probe verdict is not a named result of the verification set, so
 the set's missing-or-extra rule does not apply to it."
 The reviewer prompt applies the same rules to its own measurements
-(`packages/orchestrator-workflow/assets/agents/reviewer.md:275#"how you derived the result) and carry the same values"`):
+(`packages/orchestrator-workflow/assets/agents/reviewer.md:278#"how you derived the result) and carry the same values"`):
 "For probes you run, quote the runner's verdict (or say there is none and
 how you derived the result) and carry the same values into any finding."
 The single-mode replay rule carries the corresponding measured fields

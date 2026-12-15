@@ -460,6 +460,60 @@ describe("validateBriefing: a narrow round's constraint lines", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it.each([
+    "Still run the linter before you commit",
+    "Shape change of the API is out of scope",
+    "still run tests locally",
+    "shape changes are announced elsewhere",
+  ])(
+    "reads the sentence %j as a plain constraint, in a narrow and in any other briefing",
+    (sentence) => {
+      const narrow = check(narrowBriefing([...NARROW_CONSTRAINTS, sentence]));
+      expect(narrow.diagnostics).toEqual([]);
+      expect(narrow.warnings).toEqual([]);
+      const plain = check(briefing("implementer", { constraints: [sentence] }));
+      expect(plain.diagnostics).toEqual([]);
+      expect(plain.warnings).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["still run\uff1a test/a.test.ts", "still run"],
+    ["shape change = the Diagnostic type", "shape change"],
+  ])("still reports the look-alike %j that has a separator", (entry, label) => {
+    const plain = check(briefing("implementer", { constraints: [entry] }));
+    expect(plain.valid).toBe(false);
+    expect(plain.diagnostics).toMatchObject([
+      {
+        path: "constraints[0]",
+        expected: expect.stringContaining(`"${label}:"`),
+      },
+    ]);
+  });
+
+  it.each([
+    ["the plural test suites", "the package test suites (run by: CI)"],
+    ["npm test", "npm test (run by: CI)"],
+    ["npm run test", "npm run test"],
+  ])("recognises %s as the full suite in a leave-out", (_name, leaveOut) => {
+    const result = check(
+      narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
+    );
+    expect(result.diagnostics).toEqual([
+      STILL_RUN_FINDING("constraints", "missing"),
+    ]);
+  });
+
+  it.each([
+    "unit tests of the parser (run by: CI)",
+    "npm run test:unit (run by: CI)",
+  ])("does not read %j as the full suite", (leaveOut) => {
+    const result = check(
+      narrowBriefing([...CORE, `may leave out: ${leaveOut}`, SHAPE]),
+    );
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("does not apply the shape change rule to a briefing that is not a narrow round", () => {
     const result = check(
       briefing("implementer", {
@@ -1609,6 +1663,11 @@ interface FormSample {
   bare: string;
   /** A near miss of the label: a plural, a singular, or `may skip`. */
   near: string;
+  /**
+   * True when the label is also a plain phrase: only a spelling with a colon
+   * or an equals sign after the label reads as a look-alike.
+   */
+  prose?: boolean;
 }
 
 const FORM_SAMPLES: FormSample[] = [
@@ -1653,6 +1712,7 @@ const FORM_SAMPLES: FormSample[] = [
     body: "the Diagnostic type in src/briefing.ts",
     bare: "",
     near: "shape changes",
+    prose: true,
   },
   {
     id: "still-run",
@@ -1660,6 +1720,7 @@ const FORM_SAMPLES: FormSample[] = [
     body: "test/briefing.test.ts, test/cli.test.ts",
     bare: "",
     near: "still runs",
+    prose: true,
   },
 ];
 
@@ -2040,8 +2101,23 @@ interface Row {
   text: string;
 }
 
+/** Look-alike spellings with no colon or equals sign right after the label. */
+const NO_SEPARATOR_SPELLINGS = new Set([
+  "no colon",
+  "a dash for the colon",
+  "a word before the colon",
+  "a parenthesis before the colon",
+  "a letter of another script after the label",
+  "a digit after the label",
+  "a letter enumerator without a space and no colon",
+  "a letter enumerator and no colon",
+  "a roman enumerator and no colon",
+  "a number without a space and no colon",
+]);
+
 const ROWS: Row[] = FORM_SAMPLES.flatMap((form) =>
   SPELLINGS.flatMap((spelling) => {
+    if (form.prose && NO_SEPARATOR_SPELLINGS.has(spelling.name)) return [];
     const text = spelling.write(form);
     return text === undefined ? [] : [{ form, spelling, text }];
   }),
