@@ -6,6 +6,7 @@ import type {
   RenderedTemplate,
   Sink,
 } from "../types.js";
+import { parseTimeout } from "./timeout.js";
 
 export interface AgentTasksOpts {
   /** Defaults to "rest". "mcp-emit" prints the equivalent
@@ -25,9 +26,6 @@ export interface AgentTasksOpts {
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 export type StdoutWriter = (line: string) => void;
-
-/** Default per-request HTTP timeout, overridable via the timeoutMs option. */
-const DEFAULT_TIMEOUT_MS = 30000;
 
 /**
  * agent-tasks sink. Two paths, both supported per spec:
@@ -178,7 +176,7 @@ function parseOpts(opts: FileOptions): AgentTasksOpts {
   const token = optionalString(raw.token, "token");
   const priority = parsePriority(raw.priority);
   const labels = parseStringList(raw.labels, "labels");
-  const timeoutMs = parseTimeout(raw.timeoutMs);
+  const timeoutMs = parseTimeout("agent-tasks", raw.timeoutMs);
   return { mode, projectId, apiBase, token, priority, labels, timeoutMs };
 }
 
@@ -194,22 +192,6 @@ function optionalString(value: unknown, name: string): string | undefined {
   if (value == null) return undefined;
   if (typeof value === "string") return value;
   throw new Error(`friction-log: agent-tasks "${name}" must be a string`);
-}
-
-function parseTimeout(value: unknown): number {
-  if (value == null) return DEFAULT_TIMEOUT_MS;
-  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value > 0 &&
-    value <= 2_147_483_647
-  ) {
-    return value;
-  }
-  throw new Error(
-    `friction-log: agent-tasks "timeoutMs" must be a positive integer of at most 2147483647`,
-  );
 }
 
 function parsePriority(value: unknown): Priority | undefined {

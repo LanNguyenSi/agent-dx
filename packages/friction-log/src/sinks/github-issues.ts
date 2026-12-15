@@ -7,6 +7,7 @@ import type {
   RenderedTemplate,
   Sink,
 } from "../types.js";
+import { parseTimeout } from "./timeout.js";
 
 export interface GithubIssuesOpts {
   repo: string;
@@ -16,9 +17,6 @@ export interface GithubIssuesOpts {
   /** Time `gh` may run, in milliseconds, positive integer. */
   timeoutMs: number;
 }
-
-/** Default time `gh` may run, overridable via the timeoutMs option. */
-const DEFAULT_TIMEOUT_MS = 30000;
 
 export type GhRunner = (
   args: string[],
@@ -129,24 +127,8 @@ function parseOpts(opts: FileOptions): GithubIssuesOpts {
   const labels = normalizeStringList(raw.labels, "labels");
   const assignee = optionalString(raw.assignee, "assignee");
   const milestone = optionalString(raw.milestone, "milestone");
-  const timeoutMs = parseTimeout(raw.timeoutMs);
+  const timeoutMs = parseTimeout("github-issues", raw.timeoutMs);
   return { repo, labels, assignee, milestone, timeoutMs };
-}
-
-function parseTimeout(value: unknown): number {
-  if (value == null) return DEFAULT_TIMEOUT_MS;
-  // Node timers hold at most 2^31-1 ms; a larger value fires after 1 ms.
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value > 0 &&
-    value <= 2_147_483_647
-  ) {
-    return value;
-  }
-  throw new Error(
-    `friction-log: github-issues "timeoutMs" must be a positive integer of at most 2147483647`,
-  );
 }
 
 function normalizeStringList(
