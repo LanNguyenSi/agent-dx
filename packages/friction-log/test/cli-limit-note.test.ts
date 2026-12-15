@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -242,6 +242,67 @@ describe("export --limit cap note (real process)", () => {
       const r = cli(["export", "--db", dbPath, "--limit", "abc"]);
       expect(r.status).toBe(0);
       expect(r.stderr).not.toMatch(NOTE);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+// A --limit below 1 used to be clamped up to one row and shown silently. It is
+// now refused: the flag and the value are named on stderr, stdout stays empty,
+// and the command exits 2. One row per command and per below-1 shape (zero,
+// negative, fraction); a separate row pins that exactly 1 is still accepted, so
+// the guard is `< 1` and not `<= 1`. The non-numeric rows above already pin that
+// `abc` keeps its exit-0 behaviour. dbPath is read inside each case so the table
+// is built before beforeAll has assigned it.
+const BELOW_ONE: Array<[string, string, string[], string]> = [
+  ["list 0", "list", [], "0"],
+  ["list -5", "list", [], "-5"],
+  ["list 0.5", "list", [], "0.5"],
+  ["search 0", "search", ["note"], "0"],
+  ["search -5", "search", ["note"], "-5"],
+  ["search 0.5", "search", ["note"], "0.5"],
+  ["export 0", "export", [], "0"],
+  ["export -5", "export", [], "-5"],
+  ["export 0.5", "export", [], "0.5"],
+];
+
+describe("--limit below 1 is refused (real process)", () => {
+  it.each(BELOW_ONE)(
+    "%s exits 2, names --limit and the value on stderr, empty stdout, no file",
+    (_label, cmd, positional, value) => {
+      // fresh paths: a refused run must not have opened the database or
+      // written the export file before it looked at the limit
+      const db = `${dbPath}.refused`;
+      const out = `${dbPath}.refused.out`;
+      const outArgs = cmd === "export" ? ["--out", out] : [];
+      const r = cli([
+        cmd,
+        ...positional,
+        "--db",
+        db,
+        "--limit",
+        value,
+        ...outArgs,
+      ]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(`--limit must be at least 1, got ${value}`);
+      expect(r.stdout).toBe("");
+      expect(existsSync(db)).toBe(false);
+      expect(existsSync(out)).toBe(false);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it.each([
+    ["list", "list", []],
+    ["search", "search", ["note"]],
+    ["export", "export", []],
+  ] as Array<[string, string, string[]]>)(
+    "%s --limit 1 is accepted: exit 0, not refused",
+    (_label, cmd, positional) => {
+      const r = cli([cmd, ...positional, "--db", dbPath, "--limit", "1"]);
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain("must be at least 1");
     },
     REAL_PROCESS_TEST_MS,
   );

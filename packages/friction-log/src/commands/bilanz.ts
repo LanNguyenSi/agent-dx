@@ -93,9 +93,11 @@ export function formatBilanz(b: BilanzInput): string {
   }
   lines.push("");
 
-  lines.push(`**Tools exercised** (${b.toolsExercised.length}):`);
+  lines.push(`**Tools in friction candidates** (${b.toolsExercised.length}):`);
   if (b.toolsExercised.length === 0) {
-    lines.push("  _none captured by the scan adapter_");
+    lines.push(
+      "  _none: no tool appeared in a friction candidate, or the transcript could not be read_",
+    );
   } else {
     for (const t of b.toolsExercised) {
       lines.push(`  - ${one(t)}`);

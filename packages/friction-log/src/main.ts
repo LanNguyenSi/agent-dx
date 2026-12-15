@@ -65,6 +65,20 @@ function noteLimitAboveCap(limit: unknown): void {
   }
 }
 
+// A --limit below 1 (zero, negative, or a fraction) would be clamped up to one
+// row by the query layer and shown silently, so refuse it instead: name the
+// flag and the value on stderr, print nothing on stdout, exit 2. A non-numeric
+// --limit coerces to NaN, and NaN < 1 is false, so it keeps its current
+// behaviour (no note, the default row count).
+function refuseLimitBelowOne(limit: unknown): void {
+  if (typeof limit === "number" && limit < 1) {
+    process.stderr.write(
+      `friction-log: --limit must be at least 1, got ${limit}\n`,
+    );
+    process.exit(2);
+  }
+}
+
 installEpipeGuard(process.stdout);
 installEpipeSilencer(process.stderr);
 
@@ -146,12 +160,13 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+  .option("--limit <n>", "Max rows (default 100, from 1 to 10000)", (v) =>
     Number(v),
   )
   .option("--json", "Emit JSON instead of a table")
   .option("--db <path>", "Override database path")
   .action((opts: Record<string, unknown>) => {
+    refuseLimitBelowOne(opts.limit);
     noteLimitAboveCap(opts.limit);
     const out = runList({
       status: opts.status as FrictionStatus | undefined,
@@ -398,12 +413,13 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+  .option("--limit <n>", "Max rows (default 100, from 1 to 10000)", (v) =>
     Number(v),
   )
   .option("--json", "Emit JSON instead of a table")
   .option("--db <path>", "Override database path")
   .action((query: string, opts: Record<string, unknown>) => {
+    refuseLimitBelowOne(opts.limit);
     try {
       noteLimitAboveCap(opts.limit);
       const out = runSearch({
@@ -507,11 +523,12 @@ program
     ]),
   )
   .option("--age <span>", "Only frictions newer than e.g. 14d, 4w, 12h")
-  .option("--limit <n>", "Max rows (default 100, at most 10000)", (v) =>
+  .option("--limit <n>", "Max rows (default 100, from 1 to 10000)", (v) =>
     Number(v),
   )
   .option("--db <path>", "Override database path")
   .action((opts: Record<string, unknown>) => {
+    refuseLimitBelowOne(opts.limit);
     try {
       noteLimitAboveCap(opts.limit);
       const out = runExport({
