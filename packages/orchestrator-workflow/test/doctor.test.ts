@@ -2875,3 +2875,61 @@ describe("runDoctor: run-pointer warnings", () => {
     );
   });
 });
+
+describe("CLI --json: repository-controlled text carries no raw DEL, C1 or bidi character", () => {
+  /** DEL, a C1 control and a bidirectional override: valid in a directory
+   * name, and none of them is escaped by `JSON.stringify` itself. */
+  const HOSTILE = "\u007f\u0085\u202e";
+  const RAW = /[\u007f-\u009f\u202e]/;
+
+  /** Renames the directory so its last path segment carries HOSTILE. */
+  function hostile(dir: string): string {
+    const renamed = `${dir}${HOSTILE}`;
+    renameSync(dir, renamed);
+    repos.push(renamed);
+    return realpathSync(renamed);
+  }
+
+  const rows: {
+    site: string;
+    run: () => { result: ReturnType<typeof runCli>; carrier: string };
+    pick: (parsed: any) => string;
+  }[] = [
+    {
+      site: "doctor result: target path",
+      run: () => {
+        const repo = hostile(makeRepo());
+        registerHome(defaults(), [repo]);
+        return { result: runCli("--json"), carrier: repo };
+      },
+      pick: (parsed) => parsed.targets[0].path,
+    },
+    {
+      site: "doctor error object: lock timeout message",
+      run: () => {
+        const evilHome = `${home}${HOSTILE}`;
+        renameSync(home, evilHome);
+        home = evilHome;
+        registerHome(defaults(), [makeRepo()]);
+        const lockPath = join(home, ".manifest.lock");
+        mkdirSync(lockPath);
+        writeFileSync(join(lockPath, "owner"), "other-process", "utf8");
+        const result = runCliWithEnv(
+          { OW_DOCTOR_TEST_LOCK_TIMEOUT_MS: "200" },
+          "--prune",
+          "--json",
+        );
+        return { result, carrier: home };
+      },
+      pick: (parsed) => parsed.message,
+    },
+  ];
+
+  it.each(rows)("$site", ({ run, pick }) => {
+    const { result, carrier } = run();
+    expect(result.stdout).not.toMatch(RAW);
+    const value = pick(JSON.parse(result.stdout));
+    expect(value).toContain(HOSTILE);
+    expect(value).toContain(carrier);
+  });
+});

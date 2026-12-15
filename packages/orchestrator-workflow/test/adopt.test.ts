@@ -977,3 +977,50 @@ describe("suppressSuccessLine (fix-round-2)", () => {
     expect(suppressSuccessLine("unverifiable")).toBe(true);
   });
 });
+
+describe("adopt --json: repository-controlled text carries no raw DEL, C1 or bidi character", () => {
+  /** DEL, a C1 control and a bidirectional override: valid in a directory
+   * name, and none of them is escaped by `JSON.stringify` itself. */
+  const HOSTILE = "\u007f\u0085\u202e";
+  const RAW = /[\u007f-\u009f\u202e]/;
+
+  const rows: {
+    site: string;
+    run: () => ReturnType<typeof runAdopt>;
+    pick: (parsed: any) => string;
+    carrier: () => string;
+  }[] = [
+    {
+      site: "result: target path",
+      run: () => {
+        initRepo();
+        const renamed = `${target}${HOSTILE}`;
+        renameSync(target, renamed);
+        target = realpathSync(renamed);
+        return runAdopt(target, "--json");
+      },
+      pick: (parsed) => parsed.target.path,
+      carrier: () => target,
+    },
+    {
+      site: "usage error: target is not a directory",
+      run: () => runAdopt(`${target}${HOSTILE}`, "--json"),
+      pick: (parsed) => parsed.targetDir,
+      carrier: () => `${target}${HOSTILE}`,
+    },
+    {
+      site: "usage error: message",
+      run: () => runAdopt(`${target}${HOSTILE}`, "--json"),
+      pick: (parsed) => parsed.message,
+      carrier: () => `${target}${HOSTILE}`,
+    },
+  ];
+
+  it.each(rows)("$site", ({ run, pick, carrier }) => {
+    const result = run();
+    expect(result.stdout).not.toMatch(RAW);
+    const value = pick(JSON.parse(result.stdout));
+    expect(value).toContain(HOSTILE);
+    expect(value).toContain(carrier());
+  });
+});
