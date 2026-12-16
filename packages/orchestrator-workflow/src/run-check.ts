@@ -9,7 +9,7 @@ import {
   type RunMode,
 } from "./run-state.js";
 import { readRunPointer, runGit } from "./run-pointer.js";
-import { checkRunClosure, closeNotes } from "./run-close.js";
+import { CLOSE_NOTE, checkRunClosure } from "./run-close.js";
 
 /** The input could not be read: no run directory, no pointer, unreadable file. Exit 2. */
 export class RunCheckInputError extends Error {}
@@ -309,7 +309,7 @@ export function checkRun(
     }
   }
 
-  if (options.close === true) notes.push(...closeNotes(runDir));
+  if (options.close === true) notes.push(CLOSE_NOTE);
 
   return {
     runDir,

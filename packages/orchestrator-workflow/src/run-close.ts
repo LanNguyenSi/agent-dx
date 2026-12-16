@@ -32,10 +32,9 @@
  *    `## Acceptance Recommendation` value lines when a file has no marker;
  *    here a missing marker is a finding, whatever the prose says.
  *  - No review-method axis. The reader also compares the `review-method` and
- *    `method-applied` records of each review round; this check does not
- *    compare them. It adds a note (never a finding) when the review file has
- *    such a record with a key other than the template placeholder `<round>`,
- *    so an ok is not read as covering that axis.
+ *    `method-applied` records of each review round; this check does not read
+ *    them. `--close` always prints a note saying so (never a finding, whatever
+ *    the review file contains), so an ok is not read as covering that axis.
  *  - No run-base binding and no active-run resolution. `run check` already
  *    checks the markers of `00-goal.md`, and the run directory is the one
  *    named to the command, not found by pointer or scan.
@@ -319,27 +318,13 @@ export function checkRunClosure(runDir: string): RunCheckIssue[] {
   ];
 }
 
-const ROUND_RECORD = /(?:review-method|method-applied)\[([^\]]*)\]/g;
-
 /**
- * The notes `run check --close` adds: one when the review file carries a
- * `review-method[<key>]` or `method-applied[<key>]` record whose key is not
- * the template placeholder `<round>`, because this check does not compare
- * those records and the external completeness reader does.
+ * The note `run check --close` always prints: this check does not read the
+ * `review-method` and `method-applied` records of the review rounds, so an ok
+ * does not cover them. It stays a note, whatever the review file contains.
  */
-export function closeNotes(runDir: string): RunCheckNote[] {
-  const review = readOrNull(join(runDir, REVIEW_FILE));
-  if (review === null) return [];
-  for (const match of review.matchAll(ROUND_RECORD)) {
-    if (match[1] !== "<round>") {
-      return [
-        {
-          code: "review-method-not-compared",
-          message:
-            "the closing check does not compare the review-method and method-applied records of the review rounds; the external completeness reader does, so an ok here does not cover them",
-        },
-      ];
-    }
-  }
-  return [];
-}
+export const CLOSE_NOTE: RunCheckNote = {
+  code: "review-method-not-read",
+  message:
+    "this check does not read the review-method and method-applied records of the review rounds; the external completeness reader does, so an ok here does not cover them",
+};

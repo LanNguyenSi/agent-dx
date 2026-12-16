@@ -1195,63 +1195,33 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       );
     });
 
-    // The note says the closing check does not compare the review-method
-    // records; it never changes the findings or the exit code.
-    const NOTE = "review-method-not-compared";
-    const noteRows: Array<{
-      name: string;
-      close: boolean;
-      review: (t: string) => string;
-      note: boolean;
-    }> = [
-      {
-        name: "untouched placeholder keys give no note",
-        close: true,
-        review: (t) => t,
-        note: false,
-      },
-      {
-        name: "a concrete round key gives the note",
-        close: true,
-        review: (t) => t.replace("review-method[<round>]", "review-method[1]"),
-        note: true,
-      },
-      {
-        name: "a method-applied key gives the note",
-        close: true,
-        review: (t) =>
-          t.replace("method-applied[<round>]", "method-applied[r2]"),
-        note: true,
-      },
-      {
-        name: "a malformed value under a concrete key gives the note",
-        close: true,
-        review: (t) => `${t}\n<!-- review-method[R1] = foo -->\n`,
-        note: true,
-      },
-      {
-        name: "a concrete key gives no note without --close",
-        close: false,
-        review: (t) => t.replace("review-method[<round>]", "review-method[1]"),
-        note: false,
-      },
-    ];
+    // The note about the review-method records is always printed with
+    // --close, whatever the review file holds, and never changes the verdict.
+    const NOTE = "review-method-not-read";
 
-    it.each(noteRows)("$name", ({ close, review, note }) => {
-      const dir = closing({ review });
-      const { status, report } = check(dir, close ? ["--close"] : []);
+    it("prints the note with --close on a closed run, in text and in JSON, with exit 0", () => {
+      const dir = closing();
+      const { status, report } = check(dir, ["--close"]);
       expect(status).toBe(0);
       expect(report.findings).toEqual([]);
-      expect((report.notes ?? []).map((n) => n.code)).toEqual(
-        note ? [NOTE] : [],
+      expect((report.notes ?? []).map((n) => n.code)).toEqual([NOTE]);
+      const text = cli(["run", "check", "--close", dir]);
+      expect(text.status).toBe(0);
+      expect(text.stdout).toContain(
+        "note: this check does not read the review-method and method-applied records",
       );
-      if (note) {
-        const text = cli(["run", "check", "--close", dir]);
-        expect(text.stdout).toContain(
-          "note: the closing check does not compare",
-        );
-        expect(text.status).toBe(0);
-      }
+    });
+
+    it("prints the note on a run with findings too, and keeps exit 1", () => {
+      const { status, report } = check(makeRun(), ["--close"]);
+      expect(status).toBe(1);
+      expect(report.findings.length).toBeGreaterThan(0);
+      expect((report.notes ?? []).map((n) => n.code)).toEqual([NOTE]);
+    });
+
+    it("prints no note without --close", () => {
+      const { report } = check(closing());
+      expect(report.notes).toBeUndefined();
     });
 
     it("reports the unset marker of a missing handoff next to the missing file", () => {

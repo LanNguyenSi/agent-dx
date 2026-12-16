@@ -16,9 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TODO`, malformed or not accepting, each high or critical findings-table row
   whose Decision is not `accepted` or `defer`, a findings section without a
   table, and the untouched placeholder row. The deviations from that reader
-  are listed in `docs/run-contracts.md`; a `note:` line says when the review
-  file has review-method records that the check does not compare. Without
-  `--close` nothing changes.
+  are listed in `docs/run-contracts.md`; `--close` always prints a `note:` line
+  that it does not read the review-method records. Without `--close` nothing
+  changes.
 
 ### Changed
 

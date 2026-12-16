@@ -379,6 +379,8 @@ accepting, a high or critical findings-table row whose Decision is not
 `accepted` or `defer`, a findings section without a table, and the untouched
 placeholder row; the rules are those of the grounding-mcp completeness reader,
 with the deviations listed in [Run contracts](docs/run-contracts.md#closing-check).
+`--close` always prints a `note:` line that it does not read the review-method
+and method-applied records.
 Without `--close` the output and exit codes are unchanged. The grammar is in the skill's
 `references/run-state-and-harness.md`, section "Checking a run". The check
 never grants an outward class.
