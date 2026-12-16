@@ -11,6 +11,7 @@ import {
   readFileBounded,
 } from "../src/bounded-read.js";
 import { MAX_GIT_OUTPUT_BYTES } from "../src/git.js";
+import { recordOversizedTarget } from "../src/oversized-targets.js";
 import { createTmpGitRepo, type TmpGitRepo } from "./git-helpers.js";
 import { runCli } from "./helpers.js";
 
@@ -427,6 +428,14 @@ describe("oversized files through the commands", () => {
  * base build exits 1 for the moved and out-of-range shapes and 0 for the rest;
  * the point of this table is that no cell is 0.)
  */
+// No command can reach this: it pins that a future reader outside a collecting
+// call fails loudly instead of losing the record.
+it("recording an oversized target outside a collecting call throws", () => {
+  expect(() =>
+    recordOversizedTarget({ doc: "a.md", target: "big.ts", size: 2, limit: 1 }),
+  ).toThrow(/outside collectingOversizedTargets: big\.ts/);
+});
+
 describe("an oversized cited file fails check whatever the citation, filter or option", () => {
   type Kind = "line" | "anchor" | "moved" | "prose";
   const docFor: Record<Kind, string> = {

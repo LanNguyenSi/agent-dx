@@ -12,8 +12,8 @@ import type { OversizedTarget } from "./types.js";
  *
  * The sink is a module variable only for the duration of one `collecting`
  * call (a rule's `run`), because the readers sit many calls below it and carry
- * no context; a record made outside such a call is dropped, and no reader runs
- * outside one.
+ * no context. A record made outside such a call throws: dropping it would let a
+ * caller that forgot to collect call an unread target clean.
  */
 let sink: OversizedTarget[] | undefined;
 
@@ -33,5 +33,10 @@ export function collectingOversizedTargets<T>(
 
 /** Records that `target` (repo-relative), cited by `doc`, was not read. */
 export function recordOversizedTarget(record: OversizedTarget): void {
-  sink?.push(record);
+  if (sink === undefined) {
+    throw new Error(
+      `oversized target recorded outside collectingOversizedTargets: ${record.target}`,
+    );
+  }
+  sink.push(record);
 }
