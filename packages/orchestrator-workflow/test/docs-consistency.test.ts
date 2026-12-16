@@ -10366,30 +10366,32 @@ const NARROW_ROUNDS_SECTION = [
     "When in doubt, the round is not narrow.",
     "A round that is not narrow keeps every duty of the detailed workflow, the replay of every earlier probe included.",
   ].join(" "),
-  "The briefing of a narrow round carries these lines in its `constraints` field; the input contract gains no field for them:",
-  "- `round: narrow` The round kind, `narrow`, and the findings the round is limited to.",
+  "The briefing of a narrow round declares it with the `narrow_round` field of the input contract, whose shape [contracts](contracts.md) states; a briefing without the field is not a narrow round, whatever its `constraints` say. The keys:",
+  "- `findings` The findings the round is limited to.",
   [
-    "- `time budget:` A time budget.",
+    "- `time_budget` A time budget.",
     "It is a soft checkpoint, and the orchestrator chooses its value for the round.",
+    "A round that is not narrow states its budget as a `time budget:` line in `constraints`, on any role.",
   ].join(" "),
-  "- `mandatory probes:` The mandatory probes: one mutation probe per fixed finding and one per behaviour branch the round adds or changes.",
+  "- `mandatory_probes` The mandatory probes: one mutation probe per fixed finding and one per behaviour branch the round adds or changes.",
   [
-    "- `replay scope:` The replay scope: the implementer replays an earlier round's probe only when the round's delta touches the probe's mutant file, the test file that killed it, a file that imports or is imported by either, a file either one reads at run time, or a fixture, configuration, or build step they share.",
+    "- `replay_scope` The replay scope: the implementer replays an earlier round's probe only when the round's delta touches the probe's mutant file, the test file that killed it, a file that imports or is imported by either, a file either one reads at run time, or a fixture, configuration, or build step they share.",
     "When in doubt, the probe is replayed.",
     "A probe whose killing test file is not recorded is replayed.",
-    "A narrow briefing without this line means: the implementer replays every earlier probe.",
+    "A narrow briefing without this key means: the implementer replays every earlier probe.",
   ].join(" "),
   [
-    "- `may leave out:` The checks the round may leave out, and for each one who runs it before acceptance: the full test suite where targeted tests cover the delta, and checks that need a real environment.",
+    "- `skip` The checks the round may leave out, each an entry with a `check` and a `run_by` that names who runs it before acceptance.",
+    "`check` is `full-suite`, the full test suite where targeted tests cover the delta, or `real-environment`, the checks that need a real environment.",
     "No other non-replay check may be left out; replays follow the replay scope.",
   ].join(" "),
   [
-    "- `shape change:` The exported types, interfaces and return shapes the round changes, one entry for each.",
-    "A narrow briefing without this line announces no shape change.",
+    "- `shape_change` The exported types, interfaces and return shapes the round changes, one entry for each.",
+    "A narrow briefing without this key announces no shape change.",
   ].join(" "),
-  "- `still run:` The test files of every caller of those symbols, found with a search for each symbol, or the full test suite.",
+  "- `still_run` The test files of every caller of those symbols, found with a search for each symbol, or the full test suite.",
   [
-    "With a `shape change:` line, the full test suite may be left out under `may leave out:` only when `still run:` names the callers' tests.",
+    "With a non-empty `shape_change`, `full-suite` may be left out under `skip` only when `still_run` names the callers' tests.",
     "An implementer whose delta turns out to change a shared shape the briefing did not announce searches for the symbol's callers, runs their tests anyway, and says so in its return.",
   ].join(" "),
   [
@@ -10529,9 +10531,9 @@ describe("the detailed workflow's single-mode sentence names the reviewer's skip
 
 /**
  * `src/briefing.ts` is the one hand-maintained copy in code of the Subagent
- * input contract's field list and of the narrow-round constraint line forms,
- * backing the `validate-briefing` CLI subcommand. This block parses the
- * contract's own yaml block in `contracts.md` and the Narrow rounds section of
+ * input contract's field list and of the `narrow_round` keys, backing the
+ * `validate-briefing` CLI subcommand. This block parses the contract's own
+ * yaml blocks in `contracts.md` and the Narrow rounds section of
  * `review-and-recovery.md` and asserts both match the constants, so an edit to
  * a doc without the matching edit in code (or the reverse) fails this suite.
  * Imports sit inside the block so that this addition shifts no line above it.
@@ -10543,8 +10545,9 @@ describe("briefing validator constants match the input contract and the Narrow r
     EXPECTED_OUTPUT_FIELDS: BRIEFING_EXPECTED_OUTPUT_FIELDS,
     EXPECTED_OUTPUT_FORMAT: BRIEFING_EXPECTED_OUTPUT_FORMAT,
     INPUT_CONTRACT_FIELDS: BRIEFING_INPUT_FIELDS,
-    NARROW_LINE_FORMS: BRIEFING_NARROW_FORMS,
-    NEVER_DROPPABLE_DUTIES: BRIEFING_NEVER_DROPPABLE,
+    NARROW_ROUND_KEYS: BRIEFING_NARROW_ROUND_KEYS,
+    SKIP_CHECKS: BRIEFING_SKIP_CHECKS,
+    SKIP_KEYS: BRIEFING_SKIP_KEYS,
   } = await import("../src/briefing.js");
   const { parse: parseBriefingContractYaml } = await import("yaml");
 
@@ -10590,26 +10593,31 @@ describe("briefing validator constants match the input contract and the Narrow r
     );
   });
 
-  it("pins the seven line forms to the prefixes of the Narrow rounds list items, in order", () => {
+  it("pins the narrow_round keys, the skip keys and the allowed checks to the contract's narrow round block", () => {
+    const heading = contracts.indexOf("## Narrow round field");
+    expect(heading, "narrow round field heading not found").toBeGreaterThan(-1);
+    const section = contracts.slice(heading + 1);
+    const fence = section
+      .slice(0, section.search(/^## /m))
+      .match(/```yaml\n([\s\S]*?)```/);
+    expect(fence, "no yaml fence after the narrow round heading").toBeTruthy();
+    const narrow = parseBriefingContractYaml((fence as RegExpMatchArray)[1])
+      .narrow_round as { skip: Record<string, unknown>[] };
+    expect(keysOf(narrow)).toEqual([...BRIEFING_NARROW_ROUND_KEYS]);
+    expect(keysOf(narrow.skip[0])).toEqual([...BRIEFING_SKIP_KEYS]);
+    expect(
+      (narrow.skip[0].check as string).split("|").map((entry) => entry.trim()),
+    ).toEqual([...BRIEFING_SKIP_CHECKS]);
+  });
+
+  it("pins the narrow_round keys to the list items of the Narrow rounds section, in order", () => {
     const items = narrowRoundsSectionEntries(recovery).filter((entry) =>
       entry.startsWith("- "),
     );
-    const prefixes = items.map(
-      (item) => item.match(/^- `([^`]+)`/)?.[1] ?? "<no prefix>",
+    const keys = items.map(
+      (item) => item.match(/^- `([^`]+)`/)?.[1] ?? "<no key>",
     );
-    expect(prefixes).toEqual(BRIEFING_NARROW_FORMS.map((form) => form.prefix));
-  });
-
-  it("pins the never-droppable duty list to the sentence that names it", () => {
-    const sentence = narrowRoundsSectionEntries(recovery)
-      .join(" ")
-      .match(
-        /Never droppable under a time budget, in a narrow round or any other: (.+?)\. A time budget neither/,
-      );
-    expect(sentence, "never-droppable sentence not found").toBeTruthy();
-    const duties = BRIEFING_NEVER_DROPPABLE.map((entry) => entry.duty);
-    const expected = `${duties.slice(0, -1).join(", ")}, and ${duties[duties.length - 1]}`;
-    expect((sentence as RegExpMatchArray)[1]).toBe(expected);
+    expect(keys).toEqual([...BRIEFING_NARROW_ROUND_KEYS]);
   });
 });
 

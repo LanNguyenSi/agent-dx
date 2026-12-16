@@ -321,10 +321,10 @@ every flag, exit code, and fence-detection edge case.
 orchestrator-workflow validate-briefing path/to/briefing.yaml
 ```
 
-Checks a subagent briefing's YAML against the Subagent input contract, the
-line forms of a narrow round's `constraints`, and the org-local rules of an
-optional rules file, structurally only (it never judges whether the briefing
-is adequate for its task or authorizes a spawn). See
+Checks a subagent briefing's YAML against the Subagent input contract (its
+`narrow_round` field included) and the org-local rules of an optional rules
+file, structurally only (it never judges whether the briefing is adequate for
+its task or authorizes a spawn). See
 [`validate-briefing` CLI reference](docs/validate-briefing.md) for the checks,
 the rules file, and the exit codes.
 

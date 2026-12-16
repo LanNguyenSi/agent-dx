@@ -210,7 +210,8 @@ Rules:
   sets `matches_implementer_claim: mismatched`. A probe the runner cannot
   run, one given only by id, and a briefing in that mode that names no probe
   are `not_applicable`: missing evidence, not a pass.
-- When the briefing's `constraints` set a time budget, it is a checkpoint
+- A time budget the briefing sets (`narrow_round.time_budget`, or a
+  `time budget:` line in `constraints`) is a checkpoint
   that changes only what you report: once it has passed, start no new check,
   let a running check finish, and list what is open under `residual_risks`
   and `missing_tests`. It never drops a `review_method` duty or the run mode

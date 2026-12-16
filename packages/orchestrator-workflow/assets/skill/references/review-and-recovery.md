@@ -139,33 +139,37 @@ re-entry after a misfire are not narrow. When in doubt, the round is not
 narrow. A round that is not narrow keeps every duty of the detailed
 workflow, the replay of every earlier probe included.
 
-The briefing of a narrow round carries these lines in its `constraints`
-field; the input contract gains no field for them:
+The briefing of a narrow round declares it with the `narrow_round` field of
+the input contract, whose shape [contracts](contracts.md) states; a briefing
+without the field is not a narrow round, whatever its `constraints` say. The
+keys:
 
-- `round: narrow` The round kind, `narrow`, and the findings the round is limited to.
-- `time budget:` A time budget. It is a soft checkpoint, and the orchestrator chooses its
-  value for the round.
-- `mandatory probes:` The mandatory probes: one mutation probe per fixed finding and one per
+- `findings` The findings the round is limited to.
+- `time_budget` A time budget. It is a soft checkpoint, and the orchestrator chooses its
+  value for the round. A round that is not narrow states its budget as a
+  `time budget:` line in `constraints`, on any role.
+- `mandatory_probes` The mandatory probes: one mutation probe per fixed finding and one per
   behaviour branch the round adds or changes.
-- `replay scope:` The replay scope: the implementer replays an earlier round's probe only
+- `replay_scope` The replay scope: the implementer replays an earlier round's probe only
   when the round's delta touches the probe's mutant file, the test file that
   killed it, a file that imports or is imported by either, a file either one
   reads at run time, or a fixture, configuration, or build step they share.
   When in doubt, the probe is replayed. A probe whose killing test file
-  is not recorded is replayed. A narrow briefing without this line means:
+  is not recorded is replayed. A narrow briefing without this key means:
   the implementer replays every earlier probe.
-- `may leave out:` The checks the round may leave out, and for each one who runs it before
-  acceptance: the full test suite where targeted tests cover the delta, and
-  checks that need a real environment. No other non-replay check may be left
-  out; replays follow the replay scope.
-- `shape change:` The exported types, interfaces and return shapes the round changes, one
-  entry for each. A narrow briefing without this line announces no shape
+- `skip` The checks the round may leave out, each an entry with a `check` and a `run_by`
+  that names who runs it before acceptance. `check` is `full-suite`, the full test
+  suite where targeted tests cover the delta, or `real-environment`, the checks
+  that need a real environment. No other non-replay check may be left out; replays
+  follow the replay scope.
+- `shape_change` The exported types, interfaces and return shapes the round changes, one
+  entry for each. A narrow briefing without this key announces no shape
   change.
-- `still run:` The test files of every caller of those symbols, found with a search for each
+- `still_run` The test files of every caller of those symbols, found with a search for each
   symbol, or the full test suite.
 
-With a `shape change:` line, the full test suite may be left out under
-`may leave out:` only when `still run:` names the callers' tests. An implementer
+With a non-empty `shape_change`, `full-suite` may be left out under
+`skip` only when `still_run` names the callers' tests. An implementer
 whose delta turns out to change a shared shape the briefing did not announce
 searches for the symbol's callers, runs their tests anyway, and says so in its
 return.
