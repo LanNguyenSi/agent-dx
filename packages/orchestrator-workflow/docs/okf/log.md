@@ -13445,6 +13445,10 @@ checked in three review rounds (stop writes nothing, no substitution without
 degrade, a manifest without the key reads as before); the citation tests pass.
 Re-stamped install-fence-mechanics.md, model-preselection.md, operator-install-and-registry.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md at 2026-11-10T13:46:53Z after that.
 
+## 2026-12-16
+
+- 2026-12-16T08:08:50Z, publish without prepublishOnly: `package.json` lost the script and CHANGELOG.md gained an [Unreleased] Changed entry (later lines moved by 7; the log.md CHANGELOG line citations were re-pointed with okf-kit repoint --include-log). No doc names the script. Re-stamped review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
+
 ## 2026-12-13
 
 Run check, marker reader, re-stamp (written 2026-12-13T12:03:02Z). The package gained `orchestrator-workflow run check [<run-dir>] [--format text|json]`,
