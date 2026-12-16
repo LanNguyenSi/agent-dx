@@ -1,16 +1,22 @@
 import { randomBytes } from "node:crypto";
 import {
+  chmodSync,
+  closeSync,
+  constants,
   existsSync,
+  fchmodSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { Harness } from "./detect.js";
 import { HARNESSES } from "./detect.js";
@@ -32,6 +38,52 @@ import type { HarnessRouting } from "./routing.js";
 export const OPERATOR_HOME_DIRNAME = ".orchestrator-workflow";
 export const OPERATOR_HOME_ENV = "ORCHESTRATOR_WORKFLOW_HOME";
 export const OPERATOR_MANIFEST_FILENAME = "manifest.json";
+
+/** Mode for every file the kit writes into the operator home (the manifest,
+ * its backup, their temporary files, the lock owner file): the manifest
+ * lists every repository path the operator manages, so it and its siblings
+ * are readable only by their owner. It is the mode given to `open`, so the
+ * file is private from the moment it exists; the `fchmod` after creation
+ * restores owner bits a restrictive umask cleared (a umask can only clear
+ * bits, never widen the mode). Ignored on Windows, where these bits are not
+ * enforced. */
+const OPERATOR_FILE_MODE = 0o600;
+/** Mode for an operator home directory the kit creates itself. A home that
+ * already exists keeps its mode: the operator may have pointed
+ * `ORCHESTRATOR_WORKFLOW_HOME` at a shared place on purpose. */
+const OPERATOR_HOME_MODE = 0o700;
+
+/** Errors a mode call (`fchmod`, `chmod`) may return on a mount that does
+ * not let the caller change modes (a foreign owner, a filesystem without
+ * modes). They are tolerated because the mode given to `open` and `mkdir`
+ * already excludes others where the mount honours modes at all; where it does
+ * not, no call here could make the files private. Every other error is
+ * thrown. */
+const MODE_REFUSED_CODES: ReadonlySet<string | undefined> = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "ENOSYS",
+]);
+
+function tolerateRefusedMode(setMode: () => void): void {
+  try {
+    setMode();
+  } catch (error) {
+    if (!MODE_REFUSED_CODES.has((error as NodeJS.ErrnoException).code)) {
+      throw error;
+    }
+  }
+}
+
+/** True when `home`, which `mkdir` reported as existing, is a directory
+ * (following links); a regular file or a dangling link is not a home. */
+function isExistingDirectory(home: string): boolean {
+  try {
+    return statSync(home).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Operator-level defaults applied when a target is (re-)applied without its
@@ -217,6 +269,76 @@ export function readOperatorManifest(
 }
 
 /**
+ * Ensures the operator home exists, creating it with {@link
+ * OPERATOR_HOME_MODE} only when this call creates it: the leaf `mkdir`
+ * distinguishes "I made it" from "it was already there" (`EEXIST`), and an
+ * existing home's mode is left alone, because the operator may have pointed
+ * `ORCHESTRATOR_WORKFLOW_HOME` at a shared place on purpose. `mkdir` applies
+ * the umask to the mode it is given (which can only clear bits), so a home
+ * this call created gets a follow-up `chmod` that restores owner bits the
+ * umask cleared; a refused `chmod` is tolerated. `EEXIST` from a path that
+ * is not a directory rethrows the original error, which names the home.
+ * Intermediate parents are
+ * created with the default recursive-mkdir mode; only the home itself gets
+ * `0700`. Modes are not enforced on Windows.
+ */
+function ensureOperatorHomeDir(home: string): void {
+  try {
+    mkdirSync(home, { mode: OPERATOR_HOME_MODE });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") {
+      if (isExistingDirectory(home)) return;
+      throw error;
+    }
+    if (code !== "ENOENT") throw error;
+    mkdirSync(dirname(home), { recursive: true });
+    try {
+      mkdirSync(home, { mode: OPERATOR_HOME_MODE });
+    } catch (retry) {
+      // A concurrent creator won the leaf between the two attempts: the
+      // home is not this call's to re-mode.
+      if ((retry as NodeJS.ErrnoException).code !== "EEXIST") throw retry;
+      if (isExistingDirectory(home)) return;
+      throw retry;
+    }
+  }
+  tolerateRefusedMode(() => chmodSync(home, OPERATOR_HOME_MODE));
+}
+
+/**
+ * Writes `content` to `path`, creating it exclusively (`O_EXCL`, so a file
+ * or symlink planted at the path is refused rather than followed or
+ * truncated) with mode {@link OPERATOR_FILE_MODE}, so it is private from
+ * creation. `fchmod` on the fresh descriptor restores owner bits a
+ * restrictive umask cleared; a refused `fchmod` is tolerated.
+ * The manifest and its backup land here in their temporary sibling, which
+ * is then renamed over the real path; a rename carries the file's own mode,
+ * so the swapped-in file is `0600` even when the file it replaced was
+ * world-readable, and the replacement simply goes with it. Modes are not
+ * enforced on Windows.
+ */
+function writePrivateFileExclusive(
+  path: string,
+  content: string | Buffer,
+): void {
+  const fd = openSync(
+    path,
+    constants.O_WRONLY |
+      constants.O_CREAT |
+      constants.O_EXCL |
+      (constants.O_NOFOLLOW ?? 0),
+    OPERATOR_FILE_MODE,
+  );
+  try {
+    tolerateRefusedMode(() => fchmodSync(fd, OPERATOR_FILE_MODE));
+    writeFileSync(fd, content);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Writes the operator-level manifest, creating `home` if it does not yet
  * exist. Same two-space-indented-plus-trailing-newline JSON shape
  * `readInstalledManifest`'s writer (init.ts) uses for the per-repo manifest.
@@ -245,14 +367,14 @@ function writeOperatorManifestUnlocked(
   home: string,
   manifest: OperatorManifest,
 ): void {
-  mkdirSync(home, { recursive: true });
+  ensureOperatorHomeDir(home);
   const path = join(home, OPERATOR_MANIFEST_FILENAME);
   const tmpPath = join(
     home,
     `${OPERATOR_MANIFEST_FILENAME}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
   );
   parseOpencodeModelMaps(manifest.defaults);
-  writeFileSync(tmpPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  writePrivateFileExclusive(tmpPath, `${JSON.stringify(manifest, null, 2)}\n`);
   renameSync(tmpPath, path);
 }
 
@@ -297,6 +419,30 @@ function isEexist(error: unknown): boolean {
   return (
     error instanceof Error && (error as NodeJS.ErrnoException).code === "EEXIST"
   );
+}
+
+/**
+ * Removes the lock directory a call made but could not finish, because its
+ * owner write failed and the directory would block every later run until it
+ * goes stale. By then the path may belong to another holder (the directory
+ * was reclaimed, or its owner file planted first), so an owner file that does
+ * not start with this call's token is left alone with its directory. Never
+ * throws: the caller reports the failed write.
+ */
+function discardOwnLock(
+  lockPath: string,
+  ownerPath: string,
+  ownToken: string,
+): void {
+  try {
+    if (existsSync(ownerPath)) {
+      if (!ownToken.startsWith(readFileSync(ownerPath, "utf8"))) return;
+      rmSync(ownerPath);
+    }
+    rmdirSync(lockPath);
+  } catch {
+    // The directory stays until it goes stale.
+  }
 }
 
 /** Synchronous sleep via `Atomics.wait` on a throwaway `SharedArrayBuffer`,
@@ -416,7 +562,8 @@ export function shouldDestroyReclaimedLock(
  * shared across hosts is not a safe mutex primitive here); it protects
  * cooperating `orchestrator-workflow` processes on one machine against
  * each other, not against an uncooperative writer or a multi-host setup.
- * `home` is created first (`mkdirSync(home, { recursive: true })`) since
+ * `home` is created first ({@link ensureOperatorHomeDir}: `0700` when this
+ * call creates it, an existing home's mode untouched) since
  * the lock directory lives inside it and a first-ever `apply`/`setup`
  * against a brand-new operator home would otherwise have nowhere to put
  * it. The lock is released in `finally`, including when `fn` throws, but
@@ -439,7 +586,7 @@ export function withOperatorManifestLock<T>(
   const staleMs = options.staleMs ?? DEFAULT_LOCK_STALE_MS;
   const pollMs = options.pollMs ?? DEFAULT_LOCK_POLL_MS;
 
-  mkdirSync(home, { recursive: true });
+  ensureOperatorHomeDir(home);
   const lockPath = join(home, OPERATOR_MANIFEST_LOCK_DIRNAME);
   const ownerPath = join(lockPath, OPERATOR_MANIFEST_LOCK_OWNER_FILENAME);
   const deadline = Date.now() + timeoutMs;
@@ -449,7 +596,17 @@ export function withOperatorManifestLock<T>(
     try {
       mkdirSync(lockPath);
       ownToken = randomLockToken();
-      writeFileSync(ownerPath, ownToken, "utf8");
+      try {
+        writePrivateFileExclusive(ownerPath, ownToken);
+      } catch (writeError) {
+        // `EEXIST`: the owner file is another holder's. `ENOENT`: this call's
+        // directory is gone. Either way nothing at the path is this call's.
+        const code = (writeError as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST" && code !== "ENOENT") {
+          discardOwnLock(lockPath, ownerPath, ownToken);
+        }
+        throw writeError;
+      }
       break;
     } catch (error) {
       if (!isEexist(error)) throw error;
@@ -758,7 +915,7 @@ export function backupOperatorManifestUnlocked(home: string): {
     `${OPERATOR_MANIFEST_BACKUP_FILENAME}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
   );
   try {
-    writeFileSync(tmpPath, bytes);
+    writePrivateFileExclusive(tmpPath, bytes);
     renameSync(tmpPath, backupPath);
   } catch (error) {
     rmSync(tmpPath, { force: true });

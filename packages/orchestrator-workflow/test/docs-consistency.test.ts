@@ -5170,10 +5170,10 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 1627,
     end: 1638,
     anchorKey: "3378a4b9",
-    paragraphLine: 337,
-    secondCitationLine: 345,
+    paragraphLine: 339,
+    secondCitationLine: 347,
     claim:
-      "the `adopt` paragraph makes two different claims about the same single write call -- first that the action writes nothing but the operator manifest, then at line 345 that the same call bootstraps a missing operator manifest from the target's own recorded settings; `adopt` has no second write call the repeat could have walked on to.",
+      "the `adopt` paragraph makes two different claims about the same single write call -- first that the action writes nothing but the operator manifest, then at line 347 that the same call bootstraps a missing operator manifest from the target's own recorded settings; `adopt` has no second write call the repeat could have walked on to.",
   },
   {
     doc: "run-state-lifecycle-and-markers.md",
@@ -5278,7 +5278,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 159,
     end: 176,
     anchorKey: "9ff75269",
-    paragraphLine: 276,
+    paragraphLine: 278,
     uncitedLines: [155],
     claim:
       "the sentence names the `--json` subset interface by name; line 176 closes that interface, whose own field declaration sits just above it, while uncited line 155 is the identical field on the superset interface the very same sentence contrasts it against.",
@@ -5758,7 +5758,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 1113,
     end: 1113,
     anchorKey: "39280272",
-    paragraphLine: 179,
+    paragraphLine: 181,
     uncitedLines: [1639],
     claim:
       "the sentence describes the `apply` command registering its target; line 1113 is `apply`'s own `upsertOperatorTarget` call, while uncited 1639 is the byte-identical call inside the `adopt` command, a different command the sentence does not name.",
@@ -5770,7 +5770,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 1054,
     end: 1054,
     anchorKey: "6e2a7d4e",
-    paragraphLine: 233,
+    paragraphLine: 235,
     uncitedLines: [329],
     claim:
       "the sentence describes the pin gate sitting above `apply`'s own `runInit` call; line 1054 is `apply`'s own call, while uncited 329 is the byte-identical call inside the plain `init` command, a different command with no pin gate that the sentence does not name.",
@@ -5782,7 +5782,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 897,
     end: 897,
     anchorKey: "ff006a49",
-    paragraphLine: 239,
+    paragraphLine: 241,
     uncitedLines: [1282, 1671],
     claim:
       'line 897 cites ``Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; b…`; uncited 1282 and 1671 is instead line 1282 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`; and line 1671 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`, a different site the citing sentence never names.',
@@ -5794,7 +5794,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 904,
     end: 904,
     anchorKey: "16d2e79a",
-    paragraphLine: 240,
+    paragraphLine: 242,
     uncitedLines: [1271],
     claim:
       "the sentence describes `apply`'s own absent-operator-manifest error path; line 904 is that command's console.error call, while uncited 1271 is the byte-identical message inside `doctor`'s own no-operator-manifest error path, a different command the sentence does not name.",
@@ -5806,7 +5806,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 109,
     end: 112,
     anchorKey: "b74f7510",
-    paragraphLine: 241,
+    paragraphLine: 243,
     uncitedLines: [1521],
     claim:
       "line 112 cites `console.error(`Target is not a directory: ${esc(targetDir)}`);`; uncited 1521 is instead line 1521 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
