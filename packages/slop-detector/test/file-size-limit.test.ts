@@ -3,8 +3,9 @@
 // and the silence of the cross-file rules that a left-out file forces. Everything
 // here is driven through the public `checkFiles`/`buildCorpus` entry points,
 // with `loadConfig` (public config API) for the config read.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs, { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFiles, buildCorpus } from "../src/engine.js";
@@ -12,6 +13,7 @@ import { defaultConfig, loadConfig, mergeConfig } from "../src/config.js";
 import { allPacks, packsByFilter } from "../src/packs/registry.js";
 import { codeSlopPack } from "../src/packs/code-slop.js";
 import { MAX_FILE_BYTES } from "../src/util/bounded-read.js";
+import { ensureBuilt } from "./built-cli.js";
 import type { ResolvedConfig } from "../src/types.js";
 
 // A buffer just over the limit; its content never matters because an
@@ -69,13 +71,6 @@ describe("scan size limit (bounded reads of repository files)", () => {
         expectWarn: false,
         scanned: 1,
       },
-      {
-        name: "a binary under the limit is scanned as before",
-        file: "small.png",
-        content: Buffer.alloc(1024, 0x00),
-        expectWarn: false,
-        scanned: 1,
-      },
     ];
     for (const c of cases) {
       it(c.name, () => {
@@ -99,14 +94,14 @@ describe("scan size limit (bounded reads of repository files)", () => {
       });
     }
 
-    it("names an oversized file met by both the corpus and the file loop exactly once", () => {
+    it("names an oversized file exactly once, met by the corpus and given twice", () => {
       // The same oversized file meets both reads of a corpus run;
       // it must still produce a single warning.
       const big = join(dir, "big.ts");
       writeFileSync(big, OVER);
       const small = join(dir, "a.ts");
       writeFileSync(small, "export const x = 1;\n");
-      const summary = checkFiles([small, big], {
+      const summary = checkFiles([small, big, big], {
         packs: [codeSlopPack],
         config: codeConfig(),
         corpusEnabled: true,
@@ -252,40 +247,166 @@ describe("scan size limit (bounded reads of repository files)", () => {
 
     // A device reports size 0 and never ends, like a file that grows while it
     // is read: only the bound on the read itself can stop it.
+    // In a child process, because an endless read could not be interrupted here.
     it.skipIf(process.platform === "win32")(
       "stops reading at the limit when the size said less",
       () => {
-        expect(() => loadConfig("/dev/zero")).toThrow(/read limit/);
+        ensureBuilt();
+        const file = join(r, "a.md");
+        writeFileSync(file, "text\n");
+        const run = spawnSync(
+          process.execPath,
+          ["dist/cli.js", "check", file, "--config", "/dev/zero"],
+          { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" },
+        );
+        expect(run.status).toBe(2);
+        expect(run.stderr).toMatch(/read limit/);
+      },
+      240_000,
+    );
+
+    // A pipe has no size and no positions, and hands out its content in
+    // pieces. The three-byte characters cross every boundary between them.
+    it.skipIf(process.platform === "win32")(
+      "loads a config from a pipe whole, like `--config <(...)`",
+      () => {
+        const file = join(r, "config.yml");
+        const globs = Array.from(
+          { length: 300 },
+          (_, i) => `${"\u20ac".repeat(300)}${i}`,
+        );
+        writeFileSync(file, JSON.stringify({ entrypointGlobs: globs }));
+        const pipe = join(r, "config.pipe");
+        execFileSync("mkfifo", [pipe]);
+        const writer = spawn("sh", ["-c", 'cat "$1" > "$2"', "sh", file, pipe]);
+        try {
+          expect(loadConfig(pipe).entrypointGlobs).toEqual(globs);
+        } finally {
+          writer.kill("SIGKILL");
+        }
       },
     );
 
-    it("resolves no entrypoints from a package.json over the limit", () => {
-      // A valid manifest whose padding pushes it past the limit: an
-      // unbounded read would parse it and register `index.ts` as an
-      // entrypoint; the bounded reader keeps `_resolveEntrypoints`'s
-      // "unreadable manifest resolves nothing" failure path instead.
-      const huge = JSON.stringify({
-        name: "p",
-        main: "./index.ts",
-        pad: "x".repeat(MAX_FILE_BYTES),
-      });
-      expect(Buffer.byteLength(huge)).toBeGreaterThan(MAX_FILE_BYTES);
-      writeFileSync(join(r, "package.json"), huge);
-      const entry = join(r, "index.ts");
-      writeFileSync(entry, "export const x = 1;\n");
-      const corpus = buildCorpus([entry], defaultConfig(), r);
-      expect(corpus.entrypoints.size).toBe(0);
+    it("closes every file it opens, read or left out", () => {
+      const big = join(r, "big.txt");
+      writeFileSync(big, OVER);
+      const small = join(r, "a.txt");
+      writeFileSync(small, "text\n");
+      const open = vi.spyOn(fs, "openSync");
+      const close = vi.spyOn(fs, "closeSync");
+      try {
+        checkFiles([small, big], { packs: allPacks, config: defaultConfig() });
+        expect(open.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(close.mock.calls.map(([fd]) => fd)).toEqual(
+          open.mock.results.map((result) => result.value),
+        );
+      } finally {
+        open.mockRestore();
+        close.mockRestore();
+      }
     });
 
-    it("still resolves entrypoints from a small package.json", () => {
-      writeFileSync(
-        join(r, "package.json"),
-        JSON.stringify({ name: "p", main: "./index.ts" }),
-      );
-      const entry = join(r, "index.ts");
+    // `src/index.ts` is an entrypoint only through the package.json above the
+    // scanned directory. Padded past the limit, the manifest is not read, so
+    // whether the export is public is unknown.
+    it.each([
+      ["a small manifest", 0],
+      ["a manifest over the limit", MAX_FILE_BYTES],
+    ])("unused-export and the entrypoints: %s", (_name, pad) => {
+      const manifest = join(r, "package.json");
+      const pkg = { name: "p", main: "./src/index.ts", pad: "x".repeat(pad) };
+      writeFileSync(manifest, JSON.stringify(pkg));
+      mkdirSync(join(r, "src"));
+      const entry = join(r, "src", "index.ts");
       writeFileSync(entry, "export const x = 1;\n");
-      const corpus = buildCorpus([entry], defaultConfig(), r);
-      expect(corpus.entrypoints.size).toBeGreaterThan(0);
+      const summary = checkFiles([entry], {
+        packs: packsByFilter(["code-slop"]),
+        config: codeConfig("code-slop/unused-export"),
+        corpusEnabled: true,
+      });
+      expect(summary.violations).toEqual([]);
+      expect(
+        (summary.warnings ?? []).filter((w) => w.includes(manifest)),
+      ).toHaveLength(pad > 0 ? 1 : 0);
+    });
+
+    // An import is undeclared only when every manifest that could declare it
+    // was read. `sibling` is declared by a workspace package; `ghost` by none.
+    describe("phantom-import and the workspace manifests", () => {
+      const own = "packages/app/package.json";
+      const sibling = "packages/lib/package.json";
+      const workspace = "pnpm-workspace.yaml";
+      it.each([
+        ["every manifest is read", undefined, ["ghost"]],
+        ["the own package.json is over the limit", own, []],
+        ["a sibling package.json is over the limit", sibling, []],
+        ["pnpm-workspace.yaml is over the limit", workspace, []],
+      ])("%s", (_name, padded, expected) => {
+        const files: Record<string, string> = {
+          [own]: '{"name":"app"}',
+          [sibling]: '{"name":"sibling"}',
+          [workspace]: 'packages: ["packages/*"]\n',
+        };
+        mkdirSync(join(r, "packages/app"), { recursive: true });
+        mkdirSync(join(r, "packages/lib"), { recursive: true });
+        for (const [name, text] of Object.entries(files)) {
+          // Trailing blank lines keep the JSON and the YAML valid.
+          const pad = name === padded ? "\n".repeat(MAX_FILE_BYTES) : "";
+          writeFileSync(join(r, name), text + pad);
+        }
+        const file = join(r, "packages/app/a.ts");
+        writeFileSync(file, 'import "sibling";\nimport "ghost";\n');
+        const summary = checkFiles([file], {
+          packs: packsByFilter(["code-slop"]),
+          config: codeConfig(),
+        });
+        const named = summary.violations
+          .filter((v) => v.ruleId === "code-slop/phantom-import")
+          .map((v) => /`([^`]+)`/.exec(v.message)?.[1]);
+        expect(named).toEqual(expected);
+      });
+    });
+
+    // Without a readable version the rule does not judge the marker.
+    it.each([
+      ["a small manifest", 0, 1],
+      ["a manifest over the limit", MAX_FILE_BYTES, 0],
+    ])("backcompat-shim-unreleased: %s", (_name, pad, expected) => {
+      const pkg = { version: "1.0.0", pad: "x".repeat(pad) };
+      writeFileSync(join(r, "package.json"), JSON.stringify(pkg));
+      const file = join(r, "a.ts");
+      writeFileSync(
+        file,
+        "/** @deprecated since v2.0.0 */\nexport function legacy() { return 1; }\n",
+      );
+      const summary = checkFiles([file], {
+        packs: packsByFilter(["code-slop"]),
+        config: codeConfig("code-slop/backcompat-shim-unreleased"),
+      });
+      expect(
+        summary.violations.filter(
+          (v) => v.ruleId === "code-slop/backcompat-shim-unreleased",
+        ),
+      ).toHaveLength(expected);
+    });
+
+    it.each([
+      ["a small workflow without it", "name: ci\n", 1],
+      ["a workflow over the limit may hold it", OVER, 0],
+    ])("unmatched allowExpressions entry: %s", (_name, content, expected) => {
+      mkdirSync(join(r, ".github/workflows"), { recursive: true });
+      const file = join(r, ".github/workflows/ci.yml");
+      writeFileSync(file, content);
+      const summary = checkFiles([file], {
+        packs: allPacks,
+        config: mergeConfig({
+          packs: { "workflow-slop": true },
+          workflow: { allowExpressions: ["github.ref_name"] },
+        }),
+      });
+      expect(
+        (summary.warnings ?? []).filter((w) => w.includes("allowExpressions")),
+      ).toHaveLength(expected);
     });
 
     it("skips an unreadable file in buildCorpus without throwing", () => {

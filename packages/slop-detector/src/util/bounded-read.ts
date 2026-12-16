@@ -9,7 +9,7 @@ import fs from "node:fs";
  * one file decide whether the scan survives, so every read of a repository-
  * controlled file goes through `readCapped` and this one limit. Five mebibytes
  * is far above any real source, instruction, config or manifest file, and low
- * enough that a scan's peak memory stays bounded whatever the tree contains.
+ * enough that no single file decides how much memory a scan needs.
  *
  * There is deliberately no configuration for it: the bound is a safety limit,
  * not a preference, so a hostile or accidental config cannot raise it.

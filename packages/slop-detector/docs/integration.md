@@ -223,7 +223,7 @@ Text output (and the `slop_check` MCP tool result) escapes control characters in
 }
 ```
 
-`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file) and skipped targets (see Input rules) is present only when it is non-empty. An `overBound` array, present only when non-empty, lists the warnings for config patterns that went over the match time bound; such a run exits `2` (see Exit codes), and the `slop_check` tool returns an error result with the same text.
+`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file), skipped targets (see Input rules) and files over the [size limit](configuration.md#file-size-limit) is present only when it is non-empty. An `overBound` array, present only when non-empty, lists the warnings for config patterns that went over the match time bound; such a run exits `2` (see Exit codes), and the `slop_check` tool returns an error result with the same text.
 
 ## Exit codes
 

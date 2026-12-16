@@ -69,15 +69,16 @@ export interface Corpus {
    */
   unmatchedEntrypointGlobs: string[];
   /**
-   * Files `buildCorpus` left out because they were larger than the scan's
-   * size limit (`util/bounded-read.ts`), as their paths were passed in. A
-   * reference or call in one of these files was never seen, so the cross-file
-   * rules report nothing when the list is not empty (see
-   * docs/configuration.md, "File size limit"). Optional so a
+   * Files `buildCorpus` did not read because they were larger than the scan's
+   * size limit (`util/bounded-read.ts`), with their size in bytes: scanned
+   * files under the path passed in, and the package.json that names the
+   * entrypoints. A reference, call or entrypoint in one of these files was
+   * never seen, so the cross-file rules report nothing when the map is not
+   * empty (see docs/configuration.md, "File size limit"). Optional so a
    * hand-built `Corpus` that leaves it out still type-checks and is read as
    * a complete corpus.
    */
-  filesSkippedForSize?: string[];
+  filesSkippedForSize?: ReadonlyMap<string, number>;
 }
 
 export interface RuleContext {
