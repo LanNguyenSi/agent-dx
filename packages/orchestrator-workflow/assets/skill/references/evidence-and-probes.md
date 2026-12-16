@@ -85,7 +85,8 @@ directory and the subagents.
    task's first round there are none), drawn from the run's
    `04-implementation-summary.md`, naming each by its mutant definition
    (file, anchor, before, after), read from the return or result file the
-   row's Definition column names, not merely by its id; a probe whose
+   row's Definition column names (an older row that holds its definition
+   inline counts as recorded), not merely by its id; a probe whose
    definition is not reachable through that path cannot be replayed and is
    `not_applicable` (reason: `no definition recorded`), not a regression.
    The implementer replays each one, not only the round's new probes,
@@ -101,7 +102,9 @@ directory and the subagents.
    reports as a row in `04-implementation-summary.md`'s Mutation Probes
    subsection: the round it was named in, the mutant and its file, the result,
    the killing test file, and the path of the return or result file that
-   holds the full definition, which the row never copies. Before transferring a probe
+   holds the full definition, which the row never copies. Before filling a
+   row, save the return or the runner's result file under the run's
+   `evidence/`, unless the run already keeps it as a file. Before transferring a probe
    row, compare each copied field with the quoted verdict and each derived
    field with its stated declaration and evidence. An explicit absence of
    a machine-readable verdict requires the manual comparison, not resupply
@@ -295,11 +298,11 @@ directory and the subagents.
    The reviewer output contract itself is unchanged. In run mode `single`
    the reviewer's permission to skip re-running does not apply: nobody but the orchestrator has
    seen its probe evidence. A probe counts as named when the briefing
-   gives its full definition or a resolved immutable plan-and-result
-   reference; an id alone does not name a probe. The orchestrator records
-   every probe it ran in one of those two forms (the row's Definition
-   column names the runner's result file, or a fenced block under the table
-   holds the definition) in
+   gives its full definition (the runner's result file named in the row's
+   Definition column, or a fenced block under the table, is a full
+   definition) or a resolved immutable plan-and-result reference; an id
+   alone does not name a probe. The orchestrator records
+   every probe it ran in one of those two forms in
    `04-implementation-summary.md` before requesting review, the reviewer
    briefing states the run mode and names each of those probes, and the
    reviewer must replay every named orchestrator probe, through the probe

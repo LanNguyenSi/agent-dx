@@ -391,7 +391,7 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
       .slice(mutationProbesIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
-      "The full definition (file, anchor, before, after, how the mutant was verified applied, expectation, restoration) stays in the implementer return or the runner's result file, and Definition names its path; a definition not reachable through that path counts as not recorded.",
+      "The full definition (file, anchor, before, after, how the mutant was verified applied, expectation, restoration) stays out of the row: Definition names the path of the saved implementer return or the runner's result file, or a fenced block under the table (any run mode). Before filling the row, save the return or result file under the run's `evidence/`, unless the run already keeps it as a file. A definition not reachable through that path counts as not recorded; an older row that holds its definition inline still counts as recorded.",
     );
     expect(implementationTemplate).not.toContain("Probe Plan and Result Index");
   });
@@ -420,14 +420,14 @@ describe("04-implementation-summary.md Class Closure subsection", () => {
     );
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
+    const runbooksIndex = implementationTemplate.indexOf(
       "## Runbooks Consulted",
     );
     const risksIndex = implementationTemplate.indexOf("## Risks / Notes");
     expect(mutationProbesIndex).toBeGreaterThanOrEqual(0);
     expect(classClosureIndex).toBeGreaterThan(mutationProbesIndex);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
-    expect(risksIndex).toBeGreaterThan(probePlanIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
+    expect(risksIndex).toBeGreaterThan(runbooksIndex);
   });
 
   it("carries a header row with Round, Class, Enumeration Command, Sites, and Closure Kind columns", () => {
@@ -455,13 +455,13 @@ describe("04-implementation-summary.md Class Closure subsection", () => {
   it("states the closure-kind enum (no not_applicable, since a row exists only for a fix round) and the blank-when-not-enumerated rule", () => {
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
+    const runbooksIndex = implementationTemplate.indexOf(
       "## Runbooks Consulted",
     );
     expect(classClosureIndex).toBeGreaterThanOrEqual(0);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
     const sectionText = implementationTemplate
-      .slice(classClosureIndex, probePlanIndex)
+      .slice(classClosureIndex, runbooksIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
       "(`enumerated | source`) the implementer reported in `class_closure`",
@@ -609,13 +609,13 @@ describe("04-implementation-summary.md table marker rows", () => {
   it("the Class Closure subsection routes an unclosed site of the row's class to Risks / Notes", () => {
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
+    const runbooksIndex = implementationTemplate.indexOf(
       "## Runbooks Consulted",
     );
     expect(classClosureIndex).toBeGreaterThanOrEqual(0);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
     const sectionText = implementationTemplate
-      .slice(classClosureIndex, probePlanIndex)
+      .slice(classClosureIndex, runbooksIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
       "An unclosed site of the row's class is named in Risks / Notes with the reason.",

@@ -284,18 +284,18 @@ the entry for this rule in the orchestrator-workflow CHANGELOG.
 
 ## Docs-only closure
 
-After independent review, the orchestrator may close a docs-only delta without
-another reviewer round only when its entire unreviewed delta is explanatory
-documentation, comments, or citations; has no source- or test-file edits or semantic
-changes to executable commands, configuration, policy, instructions, or behavior;
-and closes only low/medium documentation or maintainability findings. It never
+After independent review, the orchestrator may close a docs-only delta without another
+reviewer round only when its entire unreviewed delta is explanatory documentation,
+comments in documentation files, or citations; has no source- or test-file edits or
+semantic changes to executable commands, configuration, policy, instructions, or
+behavior; and closes only low/medium documentation or maintainability findings. It never
 closes a high/critical or other ineligible finding, and records the concrete
 verification in a `05-review-findings.md` row with its Severity and Decision headers
 unchanged and Decision `accepted`. Such a closure is not a review round and is
-unavailable on a task of the `adversarial` class ([delegation and
-tiers](delegation-and-tiers.md)). Comment directives, `sources:` frontmatter,
-markers, and pinned sentences are configuration, not explanatory text; a fix
-touching a test or source file takes a reviewer round.
+unavailable on a task whose delta, or any round of it, was of the `adversarial` class
+([delegation and tiers](delegation-and-tiers.md)). Text that a tool or test reads as
+data is configuration, not explanatory text, such as comment directives, frontmatter
+like `sources:`, markers, and pinned sentences; citations stay explanatory text.
 
 ## Final acceptance rule
 

@@ -3215,7 +3215,7 @@ describe("safety core: the docs-only closing delta stays narrowly bounded at the
   it("states the two sentences of the rule whole", () => {
     for (const rule of rules) {
       expect(rule).toContain(
-        "After independent review, the orchestrator may close a docs-only delta without another reviewer round only when its entire unreviewed delta is explanatory documentation, comments, or citations; has no source- or test-file edits or semantic changes to executable commands, configuration, policy, instructions, or behavior; and closes only low/medium documentation or maintainability findings.",
+        "After independent review, the orchestrator may close a docs-only delta without another reviewer round only when its entire unreviewed delta is explanatory documentation, comments in documentation files, or citations; has no source- or test-file edits or semantic changes to executable commands, configuration, policy, instructions, or behavior; and closes only low/medium documentation or maintainability findings.",
       );
       expect(rule).toContain(
         "It never closes a high/critical or other ineligible finding, and records the concrete verification in a `05-review-findings.md` row with its Severity and Decision headers unchanged and Decision `accepted`.",
@@ -3229,7 +3229,7 @@ describe("safety core: the docs-only closing delta stays narrowly bounded at the
       expect(rule).toContain("without another reviewer round");
       expect(rule).toContain("entire unreviewed delta");
       expect(rule).toContain(
-        "explanatory documentation, comments, or citations",
+        "explanatory documentation, comments in documentation files, or citations",
       );
     }
   });
@@ -10083,15 +10083,27 @@ describe("safety core: the docs-only closure is the only closing option at the r
     expect(section).toContain("After independent review");
   });
 
-  it("is no review round and is withheld from an adversarial-class task", () => {
+  it("is no review round and is withheld from a task whose delta, or any round of it, was of the adversarial class", () => {
     expect(section).toContain(
-      "Such a closure is not a review round and is unavailable on a task of the `adversarial` class ([delegation and tiers](delegation-and-tiers.md)).",
+      "Such a closure is not a review round and is unavailable on a task whose delta, or any round of it, was of the `adversarial` class ([delegation and tiers](delegation-and-tiers.md)).",
     );
   });
 
-  it("counts directives, frontmatter, markers and pinned sentences as configuration and sends a test or source fix to a reviewer round", () => {
+  it("states the general configuration rule, with directives, frontmatter, markers and pinned sentences as examples, and keeps citations explanatory", () => {
     expect(section).toContain(
-      "Comment directives, `sources:` frontmatter, markers, and pinned sentences are configuration, not explanatory text; a fix touching a test or source file takes a reviewer round.",
+      "Text that a tool or test reads as data is configuration, not explanatory text, such as comment directives, frontmatter like `sources:`, markers, and pinned sentences; citations stay explanatory text.",
+    );
+  });
+
+  it("names an earlier probe by its definition read through the Definition column, and saves the return before a row is filled", () => {
+    const evidence = unwrap(
+      readAsset("skill/references/evidence-and-probes.md"),
+    );
+    expect(evidence).toContain(
+      "naming each by its mutant definition (file, anchor, before, after), read from the return or result file the row's Definition column names (an older row that holds its definition inline counts as recorded), not merely by its id; a probe whose definition is not reachable through that path cannot be replayed and is `not_applicable` (reason: `no definition recorded`), not a regression.",
+    );
+    expect(evidence).toContain(
+      "Before filling a row, save the return or the runner's result file under the run's `evidence/`, unless the run already keeps it as a file.",
     );
   });
 
