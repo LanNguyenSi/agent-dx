@@ -81,7 +81,8 @@ const RULE_ID = "citations-resolve";
  * bundle-level `notice` tagged `unreadable-target` with the OS error code in
  * `detail`, rather than throwing and aborting the whole check: a citation
  * pointing at a file the checker itself cannot read is not evidence the
- * citation is wrong.
+ * citation is wrong. A target over the file size limit is the exception: it
+ * is a `warning` (code `FILE_TOO_LARGE`), so `--strict` fails on it.
  *
  * Porting decision (scope cut from the original): the original script also
  * scanned any `docs/testing/*.md` file that an okf doc's frontmatter
@@ -1771,7 +1772,10 @@ function checkRangeBound(
  * Returned as a `Problem` with `rule: "unreadable-target"` and `code` set to
  * the OS error code, so callers can route it to a `notice`-severity finding
  * (see pushUnreadable) instead of the usual `warning`-severity drift finding
- * -- an unreadable file is not evidence the citation itself is wrong.
+ * -- an unreadable file is not evidence the citation itself is wrong. The one
+ * exception is a target over the file size limit (`code` `FILE_TOO_LARGE`),
+ * which is a `warning`: it was not judged, and a size limit must not make a
+ * bundle pass `--strict` that failed before it existed.
  */
 function readTarget(resolvedPath: string): { content: string } | Problem {
   try {
@@ -3058,7 +3062,10 @@ function pushUnreadable(
 ): void {
   findings.push({
     ruleId: RULE_ID,
-    severity: "notice",
+    // A target over the file size limit is not judged at all, so it is a
+    // warning (`--strict` fails on it); any other unreadable target stays a
+    // notice.
+    severity: code === FILE_TOO_LARGE_CODE ? "warning" : "notice",
     file,
     message:
       code === FILE_TOO_LARGE_CODE

@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
-import { FileTooLargeError, readFileBounded } from "./bounded-read.js";
+import {
+  describeLimit,
+  FileTooLargeError,
+  readFileBounded,
+} from "./bounded-read.js";
 import { isV03OrLater } from "./spec-version.js";
 import { isRecord } from "./util.js";
 import type {
@@ -62,6 +66,7 @@ export function loadBundle(
     repoRoot,
     docs,
     oversizedDocs,
+    specUnknownBy: oversizedDocs.find((doc) => doc.relPath === "index.md"),
     runGit,
     specVersion: detectSpecVersion(docs),
   };
@@ -197,6 +202,19 @@ export function bundleDocsFor(
   return isV03OrLater(specVersion)
     ? docs.filter((doc) => !hasDotPathSegment(doc.relPath))
     : docs;
+}
+
+/**
+ * Why the spec version of the bundle is unknown, or undefined when it is not:
+ * the bundle-root `index.md` is over the file size limit, so the `okf_version`
+ * it declares was not read, and `v0.1` would be a guess that turns errors into
+ * warnings or the other way round. One text for `check`, `docs-for`, `repoint`
+ * and `restamp`.
+ */
+export function unknownSpecReason(ctx: BundleContext): string | undefined {
+  const doc = ctx.specUnknownBy;
+  if (doc === undefined) return undefined;
+  return `the OKF version of the bundle is unknown: its index.md is ${doc.size} bytes, over the ${describeLimit(doc.limit)} limit, so its okf_version was not read; pass --spec <version> to name it`;
 }
 
 /**

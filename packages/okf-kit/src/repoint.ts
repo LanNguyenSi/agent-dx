@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadBundle, scopeBundleDocs } from "./bundle.js";
+import { loadBundle, scopeBundleDocs, unknownSpecReason } from "./bundle.js";
 import {
   analyzeCitationDrift,
   applyEdits,
@@ -65,6 +65,8 @@ export interface RepointResult {
   unchanged: number;
   /** Docs over the file size limit: not read, so none of their citations was checked or rewritten, whatever `--write` says. */
   oversized: OversizedDoc[];
+  /** Why nothing was judged or written: the spec version of the bundle is unknown (see `unknownSpecReason`). */
+  specUnknown?: string;
   exitCode: number;
 }
 
@@ -101,6 +103,28 @@ export function runRepoint(
   const ctx = loadBundle(resolvedBundleDir, repoRoot);
   // Under v0.3 dot paths are not part of the bundle (as in `check`).
   scopeBundleDocs(ctx);
+  const specUnknown = unknownSpecReason(ctx);
+  if (specUnknown !== undefined) {
+    // Which docs belong to the bundle depends on the version: judge and
+    // write nothing, with or without `--write`.
+    return {
+      bundleDir: resolvedBundleDir,
+      base: options.base,
+      written: false,
+      rewrites: [],
+      refused: [],
+      skipped: [],
+      unchanged: 0,
+      oversized: ctx.oversizedDocs,
+      specUnknown,
+      exitCode: 1,
+    };
+  }
+  // A reserved `log.md` is only processed under `--include-log`, so only then
+  // does an oversized one count.
+  const oversized = ctx.oversizedDocs.filter(
+    (doc) => options.includeLog || doc.relPath !== "log.md",
+  );
   const verdicts = analyzeCitationDrift(
     { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
     base,
@@ -159,13 +183,24 @@ export function runRepoint(
     refused,
     skipped: [...skipped].map(([reason, count]) => ({ reason, count })),
     unchanged,
-    oversized: ctx.oversizedDocs,
-    exitCode: refused.length > 0 || ctx.oversizedDocs.length > 0 ? 1 : 0,
+    oversized,
+    exitCode: refused.length > 0 || oversized.length > 0 ? 1 : 0,
   };
 }
 
 export function renderRepointText(result: RepointResult): string {
   const lines: string[] = [];
+  if (result.specUnknown !== undefined) {
+    for (const d of result.oversized) {
+      lines.push(
+        `OVERSIZED ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read`,
+      );
+    }
+    lines.push(
+      `nothing changed (with or without --write): ${visible(result.specUnknown)}`,
+    );
+    return lines.join("\n") + "\n";
+  }
   const verb = result.written ? "re-pointed" : "would re-point";
   for (const r of result.rewrites) {
     lines.push(
@@ -179,12 +214,12 @@ export function renderRepointText(result: RepointResult): string {
   }
   for (const d of result.oversized) {
     lines.push(
-      `MANUAL ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, its citations were neither checked nor rewritten`,
+      `OVERSIZED ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, its citations were neither checked nor rewritten`,
     );
   }
   const skippedCount = result.skipped.reduce((n, s) => n + s.count, 0);
   lines.push(
-    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${visible(result.base)})`,
+    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling${result.oversized.length > 0 ? `, ${result.oversized.length} oversized` : ""}, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${visible(result.base)})`,
   );
   return lines.join("\n") + "\n";
 }
@@ -201,6 +236,9 @@ export function renderRepointJson(result: RepointResult): string {
         skipped: result.skipped,
         unchanged: result.unchanged,
         oversized: result.oversized,
+        ...(result.specUnknown !== undefined
+          ? { specUnknown: result.specUnknown }
+          : {}),
       },
       null,
       2,

@@ -171,6 +171,23 @@ describe("renderDocsForText", () => {
     expectNoRawEscapedCharacter(text);
   });
 
+  it("escapes the oversized doc names, with and without matches, and the unknown-version reason", () => {
+    const oversized = [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }];
+    for (const matches of [result.matches, []]) {
+      const text = renderDocsForText({
+        ...result,
+        matches,
+        oversized,
+        specUnknown: `why ${HOSTILE}`,
+      });
+      expect(text).toContain(
+        `not read, so not matched: o${SHOWN}.md is 1 bytes`,
+      );
+      expect(text).toContain(`why ${SHOWN};`);
+      expectNoRawEscapedCharacter(text);
+    }
+  });
+
   it("leaves the --json output exactly as JSON.stringify writes it", () => {
     expect(renderDocsForJson(result)).toBe(
       JSON.stringify(result, null, 2) + "\n",
@@ -205,9 +222,10 @@ describe("renderRepointText", () => {
       ],
       skipped: [],
       unchanged: 0,
-      oversized: [],
+      oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
       exitCode: 1,
     });
+    expect(text).toContain(`OVERSIZED o${SHOWN}.md: 1 bytes`);
     expect(text).toContain(
       `would re-point d${SHOWN}.md: \`src/x${SHOWN}.ts:1\``,
     );
@@ -215,8 +233,27 @@ describe("renderRepointText", () => {
       `MANUAL r${SHOWN}.md: \`src/y${SHOWN}.ts:1\`: why ${SHOWN}`,
     );
     expect(text).toContain(`(base main${SHOWN})`);
-    expect(text.split("\n")).toHaveLength(2 + 1 + 1);
+    expect(text.split("\n")).toHaveLength(2 + 1 + 1 + 1);
     expectNoRawEscapedCharacter(text);
+    // The unknown-version branch prints only the oversized docs and the reason.
+    const unknown = renderRepointText({
+      bundleDir: "/b",
+      base: "main",
+      written: false,
+      rewrites: [],
+      refused: [],
+      skipped: [],
+      unchanged: 0,
+      oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
+      specUnknown: `why ${HOSTILE}`,
+      exitCode: 1,
+    });
+    expect(unknown).toContain(`OVERSIZED o${SHOWN}.md: 1 bytes`);
+    expect(unknown).toContain(
+      `nothing changed (with or without --write): why ${SHOWN}`,
+    );
+    expect(unknown.split("\n")).toHaveLength(2 + 1);
+    expectNoRawEscapedCharacter(unknown);
   });
 });
 
@@ -236,7 +273,7 @@ describe("renderRestampText", () => {
       ],
       refused: [{ doc: `f${HOSTILE}.md`, source: "src/a.ts", reason: HOSTILE }],
       manual: [{ doc: `m${HOSTILE}.md`, reason: HOSTILE }],
-      oversized: [],
+      oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
       logEntry: {
         file: `log${HOSTILE}.md`,
         // Only the first line of an entry is shown; its LF is real text.
@@ -253,8 +290,30 @@ describe("renderRestampText", () => {
     );
     expect(text).toContain(`REFUSED f${SHOWN}.md: ${SHOWN}`);
     expect(text).toContain(`MANUAL m${SHOWN}.md: ${SHOWN}`);
+    expect(text).toContain(`OVERSIZED o${SHOWN}.md: 1 bytes`);
     // stamped, log entry, refused, manual, "nothing written", two-part summary.
-    expect(text.split("\n")).toHaveLength(6 + 1);
+    expect(text.split("\n")).toHaveLength(7 + 1);
+    expectNoRawEscapedCharacter(text);
+  });
+});
+
+describe("renderRestampText, spec version unknown", () => {
+  it("escapes the reason and prints nothing else after it", () => {
+    const text = renderRestampText({
+      bundleDir: "/b",
+      written: false,
+      stale: [],
+      stamped: [],
+      refused: [],
+      manual: [],
+      oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
+      specUnknown: `why ${HOSTILE}`,
+      exitCode: 1,
+    });
+    expect(text).toContain(
+      `nothing changed (with or without --write): why ${SHOWN}`,
+    );
+    expect(text.split("\n")).toHaveLength(2 + 1);
     expectNoRawEscapedCharacter(text);
   });
 });

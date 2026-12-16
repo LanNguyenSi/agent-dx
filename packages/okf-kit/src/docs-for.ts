@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadBundle, scopeBundleDocs } from "./bundle.js";
+import {
+  hasDotPathSegment,
+  loadBundle,
+  scopeBundleDocs,
+  unknownSpecReason,
+} from "./bundle.js";
 import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { makeBound, reachWithin } from "./bounded-walk.js";
@@ -53,6 +58,8 @@ export interface DocsForResult {
   matches: DocsForMatch[];
   /** Docs over the file size limit: not read, so not matched. A doc listed here may still claim a given path. */
   oversized: OversizedDoc[];
+  /** Set when the spec version of the bundle is unknown (see `unknownSpecReason`); docs under a dot path are then left out, as a v0.3 bundle would. */
+  specUnknown?: string;
 }
 
 /**
@@ -141,7 +148,11 @@ export function runDocsFor(
   const givenAbsPaths = paths.map((p) => resolveGivenPath(repoRoot, p));
 
   const matches: DocsForMatch[] = [];
+  const specUnknown = unknownSpecReason(ctx);
   for (const doc of ctx.docs) {
+    // Under v0.3 a dot path is no bundle doc; with the version unknown it is
+    // not presented as one either.
+    if (specUnknown !== undefined && hasDotPathSegment(doc.relPath)) continue;
     const parsed = doc.frontmatter.parsed;
     const matchedSources = matchEntries(
       repoRoot,
@@ -169,6 +180,7 @@ export function runDocsFor(
     bundleDir: resolvedBundleDir,
     matches,
     oversized: ctx.oversizedDocs,
+    ...(specUnknown !== undefined ? { specUnknown } : {}),
   };
 }
 
@@ -266,6 +278,11 @@ export function renderDocsForText(result: DocsForResult): string {
     (d) =>
       `okf-kit: not read, so not matched: ${visible(d.relPath)} is ${d.size} bytes, over the ${describeLimit(d.limit)} limit`,
   );
+  if (result.specUnknown !== undefined) {
+    skipped.push(
+      `okf-kit: ${visible(result.specUnknown)}; docs under a dot path are left out, as a v0.3 bundle would`,
+    );
+  }
   if (result.matches.length === 0) {
     return (
       [

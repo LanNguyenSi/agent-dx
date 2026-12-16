@@ -12,13 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every read of a repository-controlled file (bundle documents, citation
   targets, prose-reference targets, the files `citation-drift` compares) goes
   through one bounded reader with a 16 MiB limit, the cap on a blob read through
-  `git show`. A multi-GiB file no longer fills the heap. A citation target over
-  the limit takes the path of an unreadable one (`unreadable-target` notice,
-  `unresolvable`, skipped citation). A bundle document over the limit is one
-  `doc-too-large` error finding that names the file, its size and the limit
-  instead of ending `check` with exit 2, and no rule judges its content;
-  `docs-for`, `repoint` and `restamp` list it and never write it (`repoint` and
-  `restamp` exit 1).
+  `git show`. A multi-GiB file no longer fills the heap, and the limit never
+  makes a verdict better than it was. A citation target over the limit is a
+  `citations-resolve` `unreadable-target` warning (`--strict` fails; other
+  unreadable targets stay notices), `unresolvable` in `prose-line-references`
+  and a skipped citation in the drift check. A bundle document over the limit is
+  one `doc-too-large` error finding that names the file, its size and the limit,
+  instead of ending `check` with exit 2; no rule judges its content, and `--rule`
+  and `--min-severity` never filter the finding out. When the oversized document
+  is the bundle-root `index.md` and `--spec` is not given, the spec version is
+  unknown: `check` runs only `doc-too-large` and exits 1, `repoint` and `restamp`
+  change nothing and exit 1, and `docs-for` says so and leaves dot-path docs out.
+  `docs-for`, `repoint` and `restamp` list an oversized doc and never write it;
+  `repoint` and `restamp` exit 1 on one (an oversized `log.md` counts for
+  `repoint` only under `--include-log`).
 
 ### Fixed
 

@@ -122,6 +122,14 @@ export interface BundleContext {
   /** Documents over the file size limit, not in `docs` (see `OversizedDoc`). Reported by `doc-too-large`. */
   oversizedDocs: OversizedDoc[];
   /**
+   * Set when the bundle-root `index.md` is over the file size limit and no
+   * `--spec` replaced the detection: its `okf_version` was not read, so the
+   * spec version is unknown (`specVersion` then holds `v0.1` only as a
+   * placeholder). Commands that would judge or write by version stop on it
+   * (see `unknownSpecReason`).
+   */
+  specUnknownBy?: OversizedDoc;
+  /**
    * The OKF spec version every rule judges this bundle against: detected
    * by `loadBundle` from the bundle-root `index.md` frontmatter
    * `okf_version` key (absent key, absent frontmatter, or an unrecognized

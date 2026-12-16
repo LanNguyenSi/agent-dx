@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
-import { loadBundle, scopeBundleDocs } from "./bundle.js";
+import { loadBundle, scopeBundleDocs, unknownSpecReason } from "./bundle.js";
 import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
@@ -78,6 +78,8 @@ export interface RestampResult {
   manual: ManualRestamp[];
   /** Docs over the file size limit: not read, so neither judged stale nor stamped. */
   oversized: OversizedDoc[];
+  /** Why nothing was judged or written: the spec version of the bundle is unknown (see `unknownSpecReason`). */
+  specUnknown?: string;
   /** The `log.md` entry added (or to add): its text and the date heading it sits under. */
   logEntry?: { file: string; entry: string; date: string };
   exitCode: number;
@@ -141,6 +143,22 @@ export function runRestamp(
   // Under v0.3 dot paths are not part of the bundle (as in `check`).
   scopeBundleDocs(ctx);
   const logDoc = ctx.docs.find((doc) => doc.relPath === "log.md");
+  const specUnknown = unknownSpecReason(ctx);
+  if (specUnknown !== undefined) {
+    // Which docs belong to the bundle, and which are stale, depends on the
+    // version: judge and write nothing, with or without `--write`.
+    return {
+      bundleDir: resolvedBundleDir,
+      written: false,
+      stale: [],
+      stamped: [],
+      refused: [],
+      manual: [],
+      oversized: ctx.oversizedDocs,
+      specUnknown,
+      exitCode: 1,
+    };
+  }
   const oversizedLog = ctx.oversizedDocs.find((d) => d.relPath === "log.md");
   if (logText !== undefined && oversizedLog !== undefined) {
     throw new UsageError(
@@ -169,7 +187,7 @@ export function runRestamp(
     refused: [],
     manual: [],
     oversized: ctx.oversizedDocs,
-    exitCode: ctx.oversizedDocs.length > 0 ? 1 : 0,
+    exitCode: 0,
   };
   const docsByPath = new Map(ctx.docs.map((doc) => [doc.relPath, doc]));
 
@@ -180,7 +198,7 @@ export function runRestamp(
   // found stale. The bundle's own docs (and its log) do not count as dirty
   // content of a directory source that contains the bundle: they are what
   // this command writes.
-  const bundleFiles = ctx.docs.map((d) =>
+  const bundleFiles = [...ctx.docs, ...ctx.oversizedDocs].map((d) =>
     path
       .relative(repoRoot, path.join(resolvedBundleDir, d.relPath))
       .split(path.sep)
@@ -410,6 +428,12 @@ export function renderRestampText(result: RestampResult): string {
       `OVERSIZED ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, not judged stale, not stamped`,
     );
   }
+  if (result.specUnknown !== undefined) {
+    lines.push(
+      `nothing changed (with or without --write): ${visible(result.specUnknown)}`,
+    );
+    return lines.join("\n") + "\n";
+  }
   if (result.refused.length > 0) {
     lines.push(
       "nothing written: a stamp must follow the commit of the sources it vouches for, so commit the source changes and run restamp again",
@@ -440,6 +464,9 @@ export function renderRestampJson(result: RestampResult): string {
         refused: result.refused,
         manual: result.manual,
         oversized: result.oversized,
+        ...(result.specUnknown !== undefined
+          ? { specUnknown: result.specUnknown }
+          : {}),
         logEntry: result.logEntry ?? null,
       },
       null,

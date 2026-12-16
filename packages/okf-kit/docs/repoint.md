@@ -55,11 +55,11 @@ Residual: only the files are checked. A bundle directory, or a directory below i
 | `-w, --write` | Rewrite the docs. Without it nothing is written. |
 | `--include-log` | Also re-point the live citations of `log.md` (see above). Off by default. |
 | `-r, --repo-root <path>` | Repo root the citations resolve against (auto-detected from the bundle dir when omitted). |
-| `-j, --json` | Output `{ bundleDir, base, written, rewrites, refused, skipped, unchanged }`. |
+| `-j, --json` | Output `{ bundleDir, base, written, rewrites, refused, skipped, unchanged, oversized }` (`oversized` is `[{ relPath, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see below). |
 
 ## Oversized files
 
-A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not read, so none of its citations is checked or rewritten, with or without `--write`. It is listed as `MANUAL` (and under `oversized` in `--json`) and makes the exit code 1. A cited file over the limit is skipped, with that as the reason.
+A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not read, so none of its citations is checked or rewritten, with or without `--write`. It is listed as `OVERSIZED` (and under `oversized` in `--json`, counted as `N oversized` in the summary line) and makes the exit code 1. A cited file over the limit is skipped, with that as the reason (`check` reports the same target as a warning). An oversized `log.md` counts only under `--include-log`, the only case in which `repoint` reads it. When the bundle-root `index.md` is the oversized one, the spec version is unknown (see [File size limit](check-catalog.md#file-size-limit)): `repoint` judges and writes nothing, with or without `--write`, says so, and exits 1.
 
 ## Exit codes
 
