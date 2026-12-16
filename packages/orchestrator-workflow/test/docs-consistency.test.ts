@@ -8675,7 +8675,8 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
           NPM_STUB_PIN: WORKFLOW_PIN,
           NPM_STUB_VIEW_PIN_EXIT: "1",
           NPM_STUB_VIEW_PIN_STDOUT: "",
-          NPM_STUB_VIEW_PIN_STDERR: "boom\r::error::pwn 100%\n::error::two\n##[error]three\n",
+          NPM_STUB_VIEW_PIN_STDERR:
+            "boom\r::error::pwn 100%\n::error::two\n##[error]three\n",
           NPM_STUB_VIEW_VERSIONS_EXIT: "1",
           NPM_STUB_VIEW_VERSIONS_STDOUT: "",
           NPM_STUB_VIEW_VERSIONS_STDERR: "  ::error::v1\n##[error]v2\n",
@@ -8723,9 +8724,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
           });
           expect(status).toBe(3);
           expect(stderr).toContain("refusing to guess: (text not printable)");
-          expect(stdout).toContain(
-            `version stderr: (text not printable)`,
-          );
+          expect(stdout).toContain(`version stderr: (text not printable)`);
         } finally {
           writeFileSync(
             `${repoDir}/scripts/ci-text.mjs`,
@@ -10819,9 +10818,7 @@ describe("publish-npm.yml version check step: hostile package.json version", () 
     ).split("\n");
     const start = lines.findIndex((l) => l.trim() === `- name: ${STEP}`);
     expect(start).toBeGreaterThan(-1);
-    const run = lines.findIndex(
-      (l, i) => i > start && l.trim() === "run: |",
-    );
+    const run = lines.findIndex((l, i) => i > start && l.trim() === "run: |");
     const body: string[] = [];
     for (const l of lines.slice(run + 1)) {
       if (l.trim() !== "" && !l.startsWith("          ")) break;
@@ -10836,9 +10833,8 @@ describe("publish-npm.yml version check step: hostile package.json version", () 
     withHelper = true,
   ) => {
     const { spawnSync } = await import("node:child_process");
-    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import(
-      "node:fs"
-    );
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } =
+      await import("node:fs");
     const { tmpdir } = await import("node:os");
     const dir = mkdtempSync(`${tmpdir()}/ow-publish-ver-`);
     try {
