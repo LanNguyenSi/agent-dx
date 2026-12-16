@@ -655,20 +655,46 @@ describe.skipIf(process.platform === "win32")(
         fsHooks.insteadOfOpen = undefined;
       });
 
-      it("refuses a lock owner file another holder planted before this call wrote it", () => {
-        const foreignOwner = join(home, ".manifest.lock", "owner");
-        fsHooks.afterMkdir = (path) => {
-          if (path.endsWith(".manifest.lock")) {
-            writeFileSync(foreignOwner, "foreign-token", "utf8");
-          }
+      it.each(["foreign-token", ""])(
+        "refuses a lock owner file (%j) another holder planted before this call wrote it",
+        (content) => {
+          const foreignOwner = join(home, ".manifest.lock", "owner");
+          fsHooks.afterMkdir = (path) => {
+            if (path.endsWith(".manifest.lock")) {
+              writeFileSync(foreignOwner, content, "utf8");
+            }
+          };
+          const fn = vi.fn(() => "ran");
+          expect(() =>
+            withOperatorManifestLock(home, fn, { timeoutMs: 200, pollMs: 10 }),
+          ).toThrow(OperatorManifestLockTimeoutError);
+          expect(fn).not.toHaveBeenCalled();
+          // The directory and its owner file belong to the other holder.
+          expect(readFileSync(foreignOwner, "utf8")).toBe(content);
+        },
+      );
+
+      it("leaves a directory another holder made but has not signed yet when its own is gone", () => {
+        const lockDir = join(home, ".manifest.lock");
+        fsHooks.insteadOfOpen = (path) => {
+          rmSync(lockDir, { recursive: true });
+          mkdirSync(lockDir);
+          throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
         };
-        const fn = vi.fn(() => "ran");
-        expect(() =>
-          withOperatorManifestLock(home, fn, { timeoutMs: 200, pollMs: 10 }),
-        ).toThrow(OperatorManifestLockTimeoutError);
-        expect(fn).not.toHaveBeenCalled();
-        // The directory and its owner file belong to the other holder.
-        expect(readFileSync(foreignOwner, "utf8")).toBe("foreign-token");
+        expect(() => withOperatorManifestLock(home, () => undefined)).toThrow(
+          "ENOENT",
+        );
+        expect(existsSync(lockDir)).toBe(true);
+      });
+
+      it("removes its lock directory when the owner file cannot be opened", () => {
+        fsHooks.insteadOfOpen = (path) => {
+          throw Object.assign(new Error(`EMFILE: ${path}`), { code: "EMFILE" });
+        };
+        expect(() => withOperatorManifestLock(home, () => undefined)).toThrow(
+          "EMFILE",
+        );
+        expect(readdirSync(home)).toEqual([]);
       });
 
       it.each(["ENOENT", "EMFILE"])(

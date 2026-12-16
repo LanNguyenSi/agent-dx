@@ -599,7 +599,12 @@ export function withOperatorManifestLock<T>(
       try {
         writePrivateFileExclusive(ownerPath, ownToken);
       } catch (writeError) {
-        discardOwnLock(lockPath, ownerPath, ownToken);
+        // `EEXIST`: the owner file is another holder's. `ENOENT`: this call's
+        // directory is gone. Either way nothing at the path is this call's.
+        const code = (writeError as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST" && code !== "ENOENT") {
+          discardOwnLock(lockPath, ownerPath, ownToken);
+        }
         throw writeError;
       }
       break;
