@@ -41,14 +41,47 @@ export const OPERATOR_MANIFEST_FILENAME = "manifest.json";
 /** Mode for every file the kit writes into the operator home (the manifest,
  * its backup, their temporary files, the lock owner file): the manifest
  * lists every repository path the operator manages, so it and its siblings
- * are readable only by their owner. Applied with `fchmod` after creation so
- * the caller's umask cannot widen it. Ignored on Windows, where these bits
- * are not enforced. */
+ * are readable only by their owner. It is the mode given to `open`, so the
+ * file is private from the moment it exists; the `fchmod` after creation
+ * restores owner bits a restrictive umask cleared (a umask can only clear
+ * bits, never widen the mode). Ignored on Windows, where these bits are not
+ * enforced. */
 const OPERATOR_FILE_MODE = 0o600;
 /** Mode for an operator home directory the kit creates itself. A home that
  * already exists keeps its mode: the operator may have pointed
  * `ORCHESTRATOR_WORKFLOW_HOME` at a shared place on purpose. */
 const OPERATOR_HOME_MODE = 0o700;
+
+/** Errors a mode call (`fchmod`, `chmod`) may return on a mount that does
+ * not let the caller change modes (a foreign owner, a filesystem without
+ * modes). They are tolerated because the mode given to `open` and `mkdir`
+ * already excludes others, and a umask can only clear bits. Every other
+ * error is thrown. */
+const MODE_REFUSED_CODES: ReadonlySet<string | undefined> = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "ENOSYS",
+]);
+
+function tolerateRefusedMode(setMode: () => void): void {
+  try {
+    setMode();
+  } catch (error) {
+    if (!MODE_REFUSED_CODES.has((error as NodeJS.ErrnoException).code)) {
+      throw error;
+    }
+  }
+}
+
+/** True when `home`, which `mkdir` reported as existing, is a directory
+ * (following links); a regular file or a dangling link is not a home. */
+function isExistingDirectory(home: string): boolean {
+  try {
+    return statSync(home).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Operator-level defaults applied when a target is (re-)applied without its
@@ -239,8 +272,11 @@ export function readOperatorManifest(
  * distinguishes "I made it" from "it was already there" (`EEXIST`), and an
  * existing home's mode is left alone, because the operator may have pointed
  * `ORCHESTRATOR_WORKFLOW_HOME` at a shared place on purpose. `mkdir` applies
- * the umask to the mode it is given, so a home this call created gets a
- * follow-up `chmod` to set the mode outright. Intermediate parents are
+ * the umask to the mode it is given (which can only clear bits), so a home
+ * this call created gets a follow-up `chmod` that restores owner bits the
+ * umask cleared; a refused `chmod` is tolerated. `EEXIST` from a path that
+ * is not a directory rethrows the original error, which names the home.
+ * Intermediate parents are
  * created with the default recursive-mkdir mode; only the home itself gets
  * `0700`. Modes are not enforced on Windows.
  */
@@ -249,7 +285,10 @@ function ensureOperatorHomeDir(home: string): void {
     mkdirSync(home, { mode: OPERATOR_HOME_MODE });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") return;
+    if (code === "EEXIST") {
+      if (isExistingDirectory(home)) return;
+      throw error;
+    }
     if (code !== "ENOENT") throw error;
     mkdirSync(dirname(home), { recursive: true });
     try {
@@ -258,17 +297,19 @@ function ensureOperatorHomeDir(home: string): void {
       // A concurrent creator won the leaf between the two attempts: the
       // home is not this call's to re-mode.
       if ((retry as NodeJS.ErrnoException).code !== "EEXIST") throw retry;
-      return;
+      if (isExistingDirectory(home)) return;
+      throw retry;
     }
   }
-  chmodSync(home, OPERATOR_HOME_MODE);
+  tolerateRefusedMode(() => chmodSync(home, OPERATOR_HOME_MODE));
 }
 
 /**
  * Writes `content` to `path`, creating it exclusively (`O_EXCL`, so a file
  * or symlink planted at the path is refused rather than followed or
- * truncated) with mode {@link OPERATOR_FILE_MODE}. The mode is set with
- * `fchmod` on the fresh descriptor so the caller's umask cannot widen it.
+ * truncated) with mode {@link OPERATOR_FILE_MODE}, so it is private from
+ * creation. `fchmod` on the fresh descriptor restores owner bits a
+ * restrictive umask cleared; a refused `fchmod` is tolerated.
  * The manifest and its backup land here in their temporary sibling, which
  * is then renamed over the real path; a rename carries the file's own mode,
  * so the swapped-in file is `0600` even when the file it replaced was
@@ -288,7 +329,7 @@ function writePrivateFileExclusive(
     OPERATOR_FILE_MODE,
   );
   try {
-    fchmodSync(fd, OPERATOR_FILE_MODE);
+    tolerateRefusedMode(() => fchmodSync(fd, OPERATOR_FILE_MODE));
     writeFileSync(fd, content);
   } finally {
     closeSync(fd);
@@ -529,7 +570,18 @@ export function withOperatorManifestLock<T>(
     try {
       mkdirSync(lockPath);
       ownToken = randomLockToken();
-      writePrivateFileExclusive(ownerPath, ownToken);
+      try {
+        writePrivateFileExclusive(ownerPath, ownToken);
+      } catch (writeError) {
+        // `EEXIST` on the owner file means another holder planted it in the
+        // directory this call just made: that directory is theirs. Any
+        // other failure leaves a directory only this call created, which
+        // would block every later run until it goes stale.
+        if (!isEexist(writeError)) {
+          rmSync(lockPath, { recursive: true, force: true });
+        }
+        throw writeError;
+      }
       break;
     } catch (error) {
       if (!isEexist(error)) throw error;

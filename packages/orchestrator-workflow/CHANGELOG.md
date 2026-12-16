@@ -22,8 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator manages is readable only by its owner whatever the caller's umask.
   A write replaces a pre-existing wider mode with `0600`; a manifest that is
   only read keeps its mode, and an operator home that already exists keeps
-  its mode. On Windows these modes are not enforced and behaviour is
-  unchanged.
+  its mode. A backup an older version left with a wider mode keeps it until
+  the next backup replaces it. The files are readable only by the account
+  that last wrote them, so a home cannot be shared between accounts. A mode
+  call a mount refuses (`EPERM`, `ENOTSUP`, `ENOSYS`) is tolerated, because
+  the modes given at creation already exclude others. On Windows these
+  modes are not enforced and behaviour is unchanged.
 
 ## [0.63.0] - 2026-12-15
 

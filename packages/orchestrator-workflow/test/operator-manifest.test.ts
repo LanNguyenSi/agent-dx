@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_LOCK_POLL_MS,
@@ -55,6 +55,56 @@ function writeOperatorManifest(home: string, manifest: OperatorManifest): void {
     throw new Error("writeOperatorManifest test helper: unexpectedly a no-op");
   }
 }
+
+/** Seams of the `node:fs` wrapper below; every field is inert by default, so
+ * the other tests of this file see the real calls. */
+const fsHooks = vi.hoisted(() => ({
+  /** Runs once after the next real `mkdirSync` that succeeds for a path. */
+  afterMkdir: undefined as ((path: string) => void) | undefined,
+  /** Error code `fchmodSync` / `chmodSync` throws instead of changing a mode. */
+  fchmodCode: undefined as string | undefined,
+  chmodCode: undefined as string | undefined,
+  /** When set, the mode each file or directory has when `fchmodSync` /
+   * `chmodSync` is called is pushed here. */
+  modesAtCall: undefined as
+    { call: "fchmod" | "chmod"; mode: number }[] | undefined,
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const refuse = (code: string) =>
+    Object.assign(new Error(`${code}: mode refused`), { code });
+  return {
+    ...actual,
+    mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
+      const result = actual.mkdirSync(...args);
+      const hook = fsHooks.afterMkdir;
+      if (hook) {
+        fsHooks.afterMkdir = undefined;
+        hook(String(args[0]));
+      }
+      return result;
+    },
+    fchmodSync: (...args: Parameters<typeof actual.fchmodSync>) => {
+      fsHooks.modesAtCall?.push({
+        call: "fchmod",
+        mode: actual.fstatSync(args[0]).mode & 0o777,
+      });
+      if (fsHooks.fchmodCode) throw refuse(fsHooks.fchmodCode);
+      return actual.fchmodSync(...args);
+    },
+    chmodSync: (...args: Parameters<typeof actual.chmodSync>) => {
+      if (fsHooks.modesAtCall && fsHooks.chmodCode !== undefined) {
+        fsHooks.modesAtCall.push({
+          call: "chmod",
+          mode: actual.statSync(String(args[0])).mode & 0o777,
+        });
+      }
+      if (fsHooks.chmodCode) throw refuse(fsHooks.chmodCode);
+      return actual.chmodSync(...args);
+    },
+  };
+});
 
 let home: string;
 let targetDir: string;
@@ -488,14 +538,6 @@ describe.skipIf(process.platform === "win32")(
   () => {
     const modeOf = (path: string) => statSync(path).mode & 0o777;
 
-    it("writes manifest.json with mode 0600", () => {
-      writeOperatorManifest(
-        home,
-        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
-      );
-      expect(modeOf(join(home, "manifest.json"))).toBe(0o600);
-    });
-
     it("tightens a pre-existing manifest of mode 0644 to 0600 on the next write", () => {
       writeOperatorManifest(
         home,
@@ -518,24 +560,8 @@ describe.skipIf(process.platform === "win32")(
       expect(modeOf(join(home, "manifest.json"))).toBe(0o644);
     });
 
-    it("writes manifest.json.bak with mode 0600", () => {
-      writeOperatorManifest(
-        home,
-        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
-      );
-      const { backupPath } = backupOperatorManifestUnlocked(home);
-      expect(modeOf(backupPath)).toBe(0o600);
-      expect(readdirSync(home)).toEqual(["manifest.json", "manifest.json.bak"]);
-    });
-
-    it("writes the lock owner file with mode 0600", () => {
-      withOperatorManifestLock(home, () => {
-        expect(modeOf(join(home, ".manifest.lock", "owner"))).toBe(0o600);
-      });
-    });
-
-    it("creates a missing operator home with mode 0700", () => {
-      const nestedHome = join(home, "nested", "deeper");
+    it("creates a missing operator home with mode 0700, with its missing parents", () => {
+      const nestedHome = join(home, "nested", "deeper", "deepest");
       writeOperatorManifest(
         nestedHome,
         createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
@@ -573,6 +599,10 @@ describe.skipIf(process.platform === "win32")(
         expect(modeOf(join(newHome, "manifest.json"))).toBe(0o600);
         const { backupPath } = backupOperatorManifestUnlocked(newHome);
         expect(modeOf(backupPath)).toBe(0o600);
+        expect(readdirSync(newHome)).toEqual([
+          "manifest.json",
+          "manifest.json.bak",
+        ]);
         withOperatorManifestLock(newHome, () => {
           expect(modeOf(join(newHome, ".manifest.lock", "owner"))).toBe(0o600);
         });
@@ -606,6 +636,134 @@ describe.skipIf(process.platform === "win32")(
         }
         rmSync(lockDir, { recursive: true, force: true });
       }
+    });
+
+    describe("with a node:fs wrapper", () => {
+      afterEach(() => {
+        fsHooks.afterMkdir = undefined;
+        fsHooks.fchmodCode = undefined;
+        fsHooks.chmodCode = undefined;
+        fsHooks.modesAtCall = undefined;
+      });
+
+      it("refuses a lock owner file another holder planted before this call wrote it", () => {
+        const foreignOwner = join(home, ".manifest.lock", "owner");
+        fsHooks.afterMkdir = (path) => {
+          if (path.endsWith(".manifest.lock")) {
+            writeFileSync(foreignOwner, "foreign-token", "utf8");
+          }
+        };
+        const fn = vi.fn(() => "ran");
+        expect(() =>
+          withOperatorManifestLock(home, fn, { timeoutMs: 200, pollMs: 10 }),
+        ).toThrow(OperatorManifestLockTimeoutError);
+        expect(fn).not.toHaveBeenCalled();
+        // The directory and its owner file belong to the other holder.
+        expect(readFileSync(foreignOwner, "utf8")).toBe("foreign-token");
+      });
+
+      it("gives every file and directory its private mode at creation, before any chmod", () => {
+        const previous = process.umask(0o022);
+        try {
+          fsHooks.modesAtCall = [];
+          fsHooks.chmodCode = ""; // observe chmod without refusing it
+          const newHome = join(home, "at-creation");
+          writeOperatorManifest(
+            newHome,
+            createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+          );
+          backupOperatorManifestUnlocked(newHome);
+          const seen = fsHooks.modesAtCall;
+          expect(seen.filter((entry) => entry.call === "chmod")).toEqual([
+            { call: "chmod", mode: 0o700 },
+          ]);
+          const fchmods = seen.filter((entry) => entry.call === "fchmod");
+          expect(fchmods.length).toBeGreaterThanOrEqual(3);
+          expect(fchmods.every((entry) => entry.mode === 0o600)).toBe(true);
+        } finally {
+          process.umask(previous);
+        }
+      });
+
+      it.each(["EPERM", "ENOTSUP", "ENOSYS"])(
+        "tolerates %s from fchmod and chmod, because open and mkdir already gave the private modes",
+        (code) => {
+          fsHooks.fchmodCode = code;
+          fsHooks.chmodCode = code;
+          const newHome = join(home, "refused");
+          writeOperatorManifest(
+            newHome,
+            createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+          );
+          expect(operatorManifestState(newHome).kind).toBe("ok");
+          expect(modeOf(newHome)).toBe(0o700);
+          expect(modeOf(join(newHome, "manifest.json"))).toBe(0o600);
+          expect(readdirSync(newHome)).toEqual(["manifest.json"]);
+        },
+      );
+
+      it("throws any other fchmod error and removes the lock directory it created", () => {
+        fsHooks.fchmodCode = "EIO";
+        const newHome = join(home, "fails");
+        expect(() =>
+          updateOperatorManifest(newHome, () =>
+            createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+          ),
+        ).toThrow(/EIO/);
+        expect(readdirSync(newHome)).toEqual([]);
+        // The next run is not blocked by a stranded lock.
+        fsHooks.fchmodCode = undefined;
+        expect(
+          updateOperatorManifest(newHome, () =>
+            createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+          ).written,
+        ).toBe(true);
+      });
+
+      it("throws any other chmod error on a home it created", () => {
+        fsHooks.chmodCode = "EIO";
+        expect(() =>
+          updateOperatorManifest(join(home, "chmod-fails"), () =>
+            createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+          ),
+        ).toThrow(/EIO/);
+      });
+
+      it("keeps the mode of a home another process created while this call made its parents", () => {
+        const racedHome = join(home, "parent", "raced");
+        fsHooks.afterMkdir = (path) => {
+          if (path === join(home, "parent")) {
+            mkdirSync(racedHome, { mode: 0o755 });
+            chmodSync(racedHome, 0o755);
+          }
+        };
+        writeOperatorManifest(
+          racedHome,
+          createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+        );
+        expect(modeOf(racedHome)).toBe(0o755);
+      });
+    });
+
+    it.each([
+      ["a regular file", (path: string) => writeFileSync(path, "x")],
+      [
+        "a dangling symlink",
+        (path: string) => symlinkSync(join(home, "nowhere"), path),
+      ],
+    ])("names the operator home in the error when it is %s", (_name, plant) => {
+      const notAHome = join(home, "not-a-home");
+      plant(notAHome);
+      let thrown: NodeJS.ErrnoException | undefined;
+      try {
+        updateOperatorManifest(notAHome, () =>
+          createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+        );
+      } catch (error) {
+        thrown = error as NodeJS.ErrnoException;
+      }
+      expect(thrown?.code).toBe("EEXIST");
+      expect(thrown?.message).toContain(notAHome);
     });
   },
 );
