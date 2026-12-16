@@ -17,7 +17,11 @@ import { detectRepoRoot } from "./git.js";
 import { formatInitSummary, runInit } from "./init.js";
 import { renderRepointJson, renderRepointText, runRepoint } from "./repoint.js";
 import { renderRestampJson, renderRestampText, runRestamp } from "./restamp.js";
-import { allRules, docTooLargeRule } from "./rules/index.js";
+import {
+  allRules,
+  docTooLargeRule,
+  targetTooLargeRule,
+} from "./rules/index.js";
 import { renderJson, renderText, summarize } from "./report.js";
 import { visible } from "./terminal.js";
 import type {
@@ -173,6 +177,16 @@ function validateRuleIds(ids: string[]): void {
   }
 }
 
+/**
+ * The rules whose findings no `--rule` or `--min-severity` filter removes: a
+ * filtered run must not call a bundle clean that the unfiltered run fails
+ * because a file was too large to read.
+ */
+const ALWAYS_REPORTED: ReadonlySet<string> = new Set([
+  docTooLargeRule.id,
+  targetTooLargeRule.id,
+]);
+
 export function runCheck(
   bundleDir: string,
   options: CheckOptions = {},
@@ -267,7 +281,7 @@ export function runCheck(
     .flatMap((rule) => rule.run(ctx))
     .filter(
       (finding) =>
-        finding.ruleId === docTooLargeRule.id ||
+        ALWAYS_REPORTED.has(finding.ruleId) ||
         ((selectedRules === undefined || selectedRules.has(finding.ruleId)) &&
           SEVERITY_RANK[finding.severity] >= minRank),
     );
@@ -372,7 +386,7 @@ program
   .option(
     "--rule <ids>",
     "Report only findings of these rule ids (comma-separated, repeatable); the exit status counts only the " +
-      "reported findings, except `doc-too-large` (a document over the file size limit), which is always reported; " +
+      "reported findings, except `doc-too-large` and `target-too-large` (a document or cited file over the file size limit), which are always reported; " +
       "an unknown id is a usage error that lists the valid ids",
     (value: string, previous: string[] = []) => [
       ...previous,

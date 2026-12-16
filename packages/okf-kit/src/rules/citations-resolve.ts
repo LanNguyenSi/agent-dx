@@ -7,10 +7,14 @@ import {
   makeBound,
 } from "../bounded-walk.js";
 import {
-  describeLimit,
   FILE_TOO_LARGE_CODE,
+  FileTooLargeError,
   readFileBounded,
 } from "../bounded-read.js";
+import {
+  collectingOversizedTargets,
+  recordOversizedTarget,
+} from "../oversized-targets.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -82,7 +86,8 @@ const RULE_ID = "citations-resolve";
  * `detail`, rather than throwing and aborting the whole check: a citation
  * pointing at a file the checker itself cannot read is not evidence the
  * citation is wrong. A target over the file size limit is the exception: it
- * is a `warning` (code `FILE_TOO_LARGE`), so `--strict` fails on it.
+ * is recorded for `target-too-large` (an `error`, see
+ * `src/oversized-targets.ts`) and this rule reports nothing for it.
  *
  * Porting decision (scope cut from the original): the original script also
  * scanned any `docs/testing/*.md` file that an okf doc's frontmatter
@@ -1247,6 +1252,9 @@ type Problem = {
   rule: string;
   message: string;
   code?: string;
+  /** With `code` `FILE_TOO_LARGE`: the size seen and the limit. */
+  size?: number;
+  limit?: number;
   severity?: "notice";
 };
 
@@ -1773,9 +1781,8 @@ function checkRangeBound(
  * the OS error code, so callers can route it to a `notice`-severity finding
  * (see pushUnreadable) instead of the usual `warning`-severity drift finding
  * -- an unreadable file is not evidence the citation itself is wrong. The one
- * exception is a target over the file size limit (`code` `FILE_TOO_LARGE`),
- * which is a `warning`: it was not judged, and a size limit must not make a
- * bundle pass `--strict` that failed before it existed.
+ * exception is a target over the file size limit (`code` `FILE_TOO_LARGE`):
+ * pushUnreadable records it for `target-too-large` and emits no finding.
  */
 function readTarget(resolvedPath: string): { content: string } | Problem {
   try {
@@ -1786,6 +1793,9 @@ function readTarget(resolvedPath: string): { content: string } | Problem {
       rule: "unreadable-target",
       message: "target file exists but could not be read",
       code,
+      ...(err instanceof FileTooLargeError
+        ? { size: err.size, limit: err.limit }
+        : {}),
     };
   }
 }
@@ -3058,19 +3068,26 @@ function pushUnreadable(
   file: string,
   citation: string,
   resolvedTo: string,
-  code: string,
+  problem: Problem,
 ): void {
+  const code = problem.code ?? "UNKNOWN";
+  if (code === FILE_TOO_LARGE_CODE) {
+    // A target over the file size limit is not this rule's to judge: it goes
+    // to the one place that reports every unread target (see
+    // `src/oversized-targets.ts`), as an error.
+    recordOversizedTarget({
+      doc: file,
+      target: resolvedTo.split(path.sep).join("/"),
+      size: problem.size ?? 0,
+      limit: problem.limit ?? 0,
+    });
+    return;
+  }
   findings.push({
     ruleId: RULE_ID,
-    // A target over the file size limit is not judged at all, so it is a
-    // warning (`--strict` fails on it); any other unreadable target stays a
-    // notice.
-    severity: code === FILE_TOO_LARGE_CODE ? "warning" : "notice",
+    severity: "notice",
     file,
-    message:
-      code === FILE_TOO_LARGE_CODE
-        ? `\`${citation}\`: target file is over the ${describeLimit()} limit and was not read [unreadable-target]`
-        : `\`${citation}\`: target file exists but could not be read [unreadable-target]`,
+    message: `\`${citation}\`: target file exists but could not be read [unreadable-target]`,
     detail: `resolvedTo: ${resolvedTo}, errorCode: ${code}`,
   });
 }
@@ -3402,7 +3419,7 @@ function scanDoc(
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3453,7 +3470,7 @@ function scanDoc(
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3605,7 +3622,7 @@ function scanDoc(
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else {
         pushDrift(
@@ -3695,7 +3712,7 @@ function scanDoc(
         doc.relPath,
         citation,
         path.relative(root, resolution.path),
-        problem.code ?? "UNKNOWN",
+        problem,
       );
     } else if (problem) {
       pushDrift(
@@ -3905,7 +3922,7 @@ function scanDoc(
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3986,7 +4003,7 @@ function scanFootnoteLineCitations(
           doc.relPath,
           citation,
           path.relative(root, resolved),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -4041,14 +4058,16 @@ export const citationsResolveRule: Rule = {
     // Fresh per invocation: see findByBasename's doc comment for why this
     // is not held at module scope.
     const cache: BasenameCache = new Map();
-    return ctx.docs.flatMap((doc) =>
-      scanDoc(
-        cache,
-        root,
-        ctx.bundleDir,
-        doc,
-        ctx.requireAnchors,
-        ctx.specVersion,
+    return collectingOversizedTargets(ctx.oversizedTargets, () =>
+      ctx.docs.flatMap((doc) =>
+        scanDoc(
+          cache,
+          root,
+          ctx.bundleDir,
+          doc,
+          ctx.requireAnchors,
+          ctx.specVersion,
+        ),
       ),
     );
   },

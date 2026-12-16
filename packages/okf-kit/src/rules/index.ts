@@ -12,6 +12,7 @@ import { citationsResolveRule } from "./citations-resolve.js";
 import { citationDriftRule } from "./citation-drift.js";
 import { proseLineReferencesRule } from "./prose-line-references.js";
 import { docTooLargeRule } from "./doc-too-large.js";
+import { targetTooLargeRule } from "./target-too-large.js";
 import { frontmatterRefsResolveRule } from "./frontmatter-refs-resolve.js";
 
 // proseLineReferencesRule is always registered here, same as
@@ -43,10 +44,13 @@ export const allRules: Rule[] = [
   citationDriftRule,
   proseLineReferencesRule,
   frontmatterRefsResolveRule,
+  // Last: reads what the reading rules above recorded.
+  targetTooLargeRule,
 ];
 
 export {
   docTooLargeRule,
+  targetTooLargeRule,
   frontmatterRequiredRule,
   reservedFilesBareRule,
   reservedFilesStructureRule,

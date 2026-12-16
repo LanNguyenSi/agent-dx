@@ -1,9 +1,9 @@
 import path from "node:path";
+import { FileTooLargeError, readFileBounded } from "../bounded-read.js";
 import {
-  describeLimit,
-  FileTooLargeError,
-  readFileBounded,
-} from "../bounded-read.js";
+  collectingOversizedTargets,
+  recordOversizedTarget,
+} from "../oversized-targets.js";
 import { getValidSources } from "../util.js";
 import {
   CITATION_RE,
@@ -415,12 +415,12 @@ function checkTarget(
   resolvedPath: string,
   startLine: number,
   endLine: number | null,
-): Problem | null | "unreadable" | "oversized" {
+): Problem | null | "unreadable" | FileTooLargeError {
   let content: string;
   try {
     content = readFileBounded(resolvedPath);
   } catch (err) {
-    return err instanceof FileTooLargeError ? "oversized" : "unreadable";
+    return err instanceof FileTooLargeError ? err : "unreadable";
   }
   const lines = splitLines(content);
   const last = endLine ?? startLine;
@@ -635,17 +635,14 @@ function scanDoc(
       } else {
         boundFile = path.relative(root, resolution.path);
         const problem = checkTarget(resolution.path, startLine, endLine);
-        if (problem === "oversized") {
-          pushFinding(
-            findings,
-            doc.relPath,
-            matchedText,
-            normalizedRef,
-            docLine,
-            "unresolvable",
-            `bound target \`${boundFile}\` is over the ${describeLimit()} limit and was not read`,
-            "notice",
-          );
+        if (problem instanceof FileTooLargeError) {
+          // Not this rule's to judge: recorded for `target-too-large`.
+          recordOversizedTarget({
+            doc: doc.relPath,
+            target: boundFile.split(path.sep).join("/"),
+            size: problem.size,
+            limit: problem.limit,
+          });
         } else if (problem === "unreadable") {
           pushFinding(
             findings,
@@ -710,8 +707,10 @@ export const proseLineReferencesRule: Rule = {
     }
     const root = ctx.repoRoot;
     const cache: BasenameCache = new Map();
-    return ctx.docs.flatMap((doc) =>
-      scanDoc(cache, root, ctx.bundleDir, doc, ctx.proseLineReferences!),
+    return collectingOversizedTargets(ctx.oversizedTargets, () =>
+      ctx.docs.flatMap((doc) =>
+        scanDoc(cache, root, ctx.bundleDir, doc, ctx.proseLineReferences!),
+      ),
     );
   },
 };

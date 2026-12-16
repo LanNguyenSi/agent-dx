@@ -15,7 +15,8 @@ import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
 import { assertLogNotSymlink, writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
-import type { OversizedDoc } from "./types.js";
+import { collectingOversizedTargets } from "./oversized-targets.js";
+import type { OversizedDoc, OversizedTarget } from "./types.js";
 
 export interface RepointOptions {
   /** Git ref the docs' line numbers were written against. */
@@ -65,6 +66,8 @@ export interface RepointResult {
   unchanged: number;
   /** Docs over the file size limit: not read, so none of their citations was checked or rewritten, whatever `--write` says. */
   oversized: OversizedDoc[];
+  /** Cited files over the file size limit, one per target and citing doc: their citations were neither checked nor rewritten. */
+  oversizedTargets: OversizedTarget[];
   /** Why nothing was judged or written: the spec version of the bundle is unknown (see `unknownSpecReason`). */
   specUnknown?: string;
   exitCode: number;
@@ -116,20 +119,31 @@ export function runRepoint(
       skipped: [],
       unchanged: 0,
       oversized: ctx.oversizedDocs,
+      oversizedTargets: [],
       specUnknown,
       exitCode: 1,
     };
   }
-  // A reserved `log.md` is only processed under `--include-log`, so only then
-  // does an oversized one count.
-  const oversized = ctx.oversizedDocs.filter(
-    (doc) => options.includeLog || doc.relPath !== "log.md",
+  // `repoint` never processes an `index.md`, and a `log.md` only under
+  // `--include-log`, at any depth, so an oversized one counts only where it
+  // would have been processed.
+  const oversized = ctx.oversizedDocs.filter((doc) => {
+    const name = path.posix.basename(doc.relPath);
+    return name !== "index.md" && (options.includeLog || name !== "log.md");
+  });
+  const targetRecords: OversizedTarget[] = [];
+  const verdicts = collectingOversizedTargets(targetRecords, () =>
+    analyzeCitationDrift(
+      { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
+      base,
+      { includeLog: options.includeLog },
+    ),
   );
-  const verdicts = analyzeCitationDrift(
-    { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
-    base,
-    { includeLog: options.includeLog },
-  );
+  const oversizedTargets = [
+    ...new Map(
+      targetRecords.map((t) => [`${t.doc}\0${t.target}`, t] as const),
+    ).values(),
+  ];
 
   const rewrites: PlannedRewrite[] = [];
   const refused: RefusedCitation[] = [];
@@ -184,7 +198,11 @@ export function runRepoint(
     skipped: [...skipped].map(([reason, count]) => ({ reason, count })),
     unchanged,
     oversized,
-    exitCode: refused.length > 0 || oversized.length > 0 ? 1 : 0,
+    oversizedTargets,
+    exitCode:
+      refused.length > 0 || oversized.length > 0 || oversizedTargets.length > 0
+        ? 1
+        : 0,
   };
 }
 
@@ -217,9 +235,14 @@ export function renderRepointText(result: RepointResult): string {
       `OVERSIZED ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, its citations were neither checked nor rewritten`,
     );
   }
+  for (const t of result.oversizedTargets) {
+    lines.push(
+      `OVERSIZED ${visible(t.target)} (cited in ${visible(t.doc)}): ${t.size} bytes, over the ${describeLimit(t.limit)} limit; not read, its citations were neither checked nor rewritten`,
+    );
+  }
   const skippedCount = result.skipped.reduce((n, s) => n + s.count, 0);
   lines.push(
-    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling${result.oversized.length > 0 ? `, ${result.oversized.length} oversized` : ""}, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${visible(result.base)})`,
+    `${result.rewrites.length} ${result.written ? "re-pointed" : "to re-point (dry run, pass --write to rewrite)"}, ${result.refused.length} need manual handling${result.oversized.length + result.oversizedTargets.length > 0 ? `, ${result.oversized.length + result.oversizedTargets.length} oversized` : ""}, ${result.unchanged} unchanged, ${skippedCount} skipped (base ${visible(result.base)})`,
   );
   return lines.join("\n") + "\n";
 }
@@ -236,6 +259,7 @@ export function renderRepointJson(result: RepointResult): string {
         skipped: result.skipped,
         unchanged: result.unchanged,
         oversized: result.oversized,
+        oversizedTargets: result.oversizedTargets,
         ...(result.specUnknown !== undefined
           ? { specUnknown: result.specUnknown }
           : {}),

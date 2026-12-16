@@ -1,4 +1,5 @@
 import { analyzeCitationDrift, describeLines } from "../citation-drift.js";
+import { collectingOversizedTargets } from "../oversized-targets.js";
 import type { Finding, Rule } from "../types.js";
 
 const RULE_ID = "citation-drift";
@@ -21,10 +22,13 @@ export const citationDriftRule: Rule = {
     if (!ctx.citationDrift || !ctx.repoRoot) return [];
     const { ref } = ctx.citationDrift;
     const findings: Finding[] = [];
-    for (const verdict of analyzeCitationDrift(
-      { root: ctx.repoRoot, bundleDir: ctx.bundleDir, docs: ctx.docs },
-      ctx.citationDrift,
-    )) {
+    const verdicts = collectingOversizedTargets(ctx.oversizedTargets, () =>
+      analyzeCitationDrift(
+        { root: ctx.repoRoot!, bundleDir: ctx.bundleDir, docs: ctx.docs },
+        ctx.citationDrift!,
+      ),
+    );
+    for (const verdict of verdicts) {
       const { citation } = verdict;
       if (verdict.status === "moved") {
         findings.push({

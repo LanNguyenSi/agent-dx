@@ -9,7 +9,7 @@ export const docTooLargeRule: Rule = {
   description:
     "A bundle document over the file size limit is not read: it is one error naming the file, its size and the limit, and no other rule judges its content.",
   run(ctx) {
-    const unknown = unknownSpecReason(ctx);
+    const unknown = unknownSpecReason(ctx, true);
     return ctx.oversizedDocs.map((doc): Finding => ({
       ruleId: RULE_ID,
       severity: "error",

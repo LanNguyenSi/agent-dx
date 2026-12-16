@@ -223,8 +223,14 @@ describe("renderRepointText", () => {
       skipped: [],
       unchanged: 0,
       oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
+      oversizedTargets: [
+        { doc: `c${HOSTILE}.md`, target: `t${HOSTILE}.ts`, size: 1, limit: 1 },
+      ],
       exitCode: 1,
     });
+    expect(text).toContain(
+      `OVERSIZED t${SHOWN}.ts (cited in c${SHOWN}.md): 1 bytes`,
+    );
     expect(text).toContain(`OVERSIZED o${SHOWN}.md: 1 bytes`);
     expect(text).toContain(
       `would re-point d${SHOWN}.md: \`src/x${SHOWN}.ts:1\``,
@@ -233,7 +239,7 @@ describe("renderRepointText", () => {
       `MANUAL r${SHOWN}.md: \`src/y${SHOWN}.ts:1\`: why ${SHOWN}`,
     );
     expect(text).toContain(`(base main${SHOWN})`);
-    expect(text.split("\n")).toHaveLength(2 + 1 + 1 + 1);
+    expect(text.split("\n")).toHaveLength(2 + 1 + 1 + 1 + 1);
     expectNoRawEscapedCharacter(text);
     // The unknown-version branch prints only the oversized docs and the reason.
     const unknown = renderRepointText({
@@ -245,6 +251,7 @@ describe("renderRepointText", () => {
       skipped: [],
       unchanged: 0,
       oversized: [{ relPath: `o${HOSTILE}.md`, size: 1, limit: 1 }],
+      oversizedTargets: [],
       specUnknown: `why ${HOSTILE}`,
       exitCode: 1,
     });

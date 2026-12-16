@@ -66,6 +66,7 @@ export function loadBundle(
     repoRoot,
     docs,
     oversizedDocs,
+    oversizedTargets: [],
     specUnknownBy: oversizedDocs.find((doc) => doc.relPath === "index.md"),
     runGit,
     specVersion: detectSpecVersion(docs),
@@ -211,10 +212,13 @@ export function bundleDocsFor(
  * warnings or the other way round. One text for `check`, `docs-for`, `repoint`
  * and `restamp`.
  */
-export function unknownSpecReason(ctx: BundleContext): string | undefined {
+export function unknownSpecReason(
+  ctx: BundleContext,
+  hasSpecOption = false,
+): string | undefined {
   const doc = ctx.specUnknownBy;
   if (doc === undefined) return undefined;
-  return `the OKF version of the bundle is unknown: its index.md is ${doc.size} bytes, over the ${describeLimit(doc.limit)} limit, so its okf_version was not read; pass --spec <version> to name it`;
+  return `the OKF version of the bundle is unknown: its index.md is ${doc.size} bytes, over the ${describeLimit(doc.limit)} limit, so its okf_version was not read; ${hasSpecOption ? "pass --spec <version> to name it" : "bring index.md under the limit"}`;
 }
 
 /**

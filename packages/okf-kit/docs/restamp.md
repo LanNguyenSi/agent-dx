@@ -83,7 +83,7 @@ A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not
 | `--log-entry <text>` | Add one entry to the bundle-root `log.md` when a doc is re-stamped. |
 | `-r, --repo-root <path>` | Repo root the `sources` resolve against (auto-detected from the bundle dir when omitted). |
 | `--future-skew-minutes <n>` | How far ahead of the clock the new stamp may be, in minutes (default 10), as for `check`. A non-negative number; anything else is a usage error. |
-| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see below). |
+| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
 
 ## Exit codes
 

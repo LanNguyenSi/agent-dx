@@ -4,7 +4,7 @@
 // case writes 16 MiB of text.
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FileTooLargeError,
   MAX_FILE_BYTES,
@@ -84,22 +84,37 @@ describe("readFileBounded", () => {
     }
   });
 
-  it("closes the descriptor after a read, a refusal and a failure", () => {
+  it("closes every descriptor it opens, after a read, a refusal and a failure", () => {
     repo = createTmpGitRepo();
     const file = path.join(repo.dir, "f.txt");
     fs.writeFileSync(file, "x".repeat(20));
-    const nextDescriptor = () => {
-      const fd = fs.openSync(file, "r");
-      fs.closeSync(fd);
+    const realOpen = fs.openSync.bind(fs);
+    const realClose = fs.closeSync.bind(fs);
+    const opened: number[] = [];
+    const closed: number[] = [];
+    const openSpy = vi.spyOn(fs, "openSync").mockImplementation(((
+      ...args: Parameters<typeof fs.openSync>
+    ) => {
+      const fd = realOpen(...args);
+      opened.push(fd);
       return fd;
-    };
-    const before = nextDescriptor();
-    for (let i = 0; i < 50; i++) {
+    }) as typeof fs.openSync);
+    const closeSpy = vi.spyOn(fs, "closeSync").mockImplementation(((
+      fd: number,
+    ) => {
+      closed.push(fd);
+      realClose(fd);
+    }) as typeof fs.closeSync);
+    try {
       readFileBounded(file, 100);
       expect(() => readFileBounded(file, 8)).toThrow(FileTooLargeError);
       expect(() => readFileBounded(path.dirname(file))).toThrow();
+    } finally {
+      openSpy.mockRestore();
+      closeSpy.mockRestore();
     }
-    expect(nextDescriptor()).toBe(before);
+    expect(opened).toHaveLength(3);
+    expect([...closed].sort()).toEqual([...opened].sort());
   });
 
   it("keeps the OS error of any other failure", () => {
@@ -161,39 +176,40 @@ describe("oversized files through the commands", () => {
     expect(files("v0.3")).toEqual([]);
   });
 
-  it("check: the oversized citation target takes the unreadable-target notice with the limit in its message, and the prose binder says unresolvable", () => {
-    const { bundle } = setup();
+  it("check: an oversized cited file is one error per file and citing doc, reported by target-too-large only", () => {
+    const { bundle } = setup(false);
     const result = runCli([
       "check",
       bundle,
       "--json",
       "--prose-line-references",
+      "--base",
+      "HEAD",
     ]);
+    expect(result.status).toBe(1);
     const parsed = JSON.parse(result.stdout) as {
-      findings: Array<{ ruleId: string; severity: string; message: string }>;
+      findings: Array<{
+        ruleId: string;
+        severity: string;
+        file: string;
+        message: string;
+      }>;
     };
-    const cited = parsed.findings.find((f) => f.ruleId === "citations-resolve");
-    expect(cited?.severity).toBe("warning");
-    expect(cited?.message).toContain("[unreadable-target]");
-    expect(cited?.message).toContain("over the 16 MiB limit");
-    const prose = parsed.findings.find(
-      (f) => f.ruleId === "prose-line-references",
-    );
-    expect(prose?.severity).toBe("notice");
-    expect(prose?.message).toContain("over the 16 MiB limit");
+    expect(
+      parsed.findings
+        .map((f) => f.ruleId)
+        .filter((id) => id !== "sources-fresh"),
+    ).toEqual(["target-too-large"]);
+    const target = parsed.findings.find((f) => f.ruleId === "target-too-large");
+    expect(target).toMatchObject({
+      ruleId: "target-too-large",
+      severity: "error",
+      file: "doc.md",
+    });
+    expect(target?.message).toContain("`src/big.ts`");
+    expect(target?.message).toContain(`${OVER} bytes`);
+    expect(target?.message).toContain("16 MiB");
   });
-
-  it.each([
-    ["without --strict an oversized target alone passes", [], 0],
-    ["--strict fails on it", ["--strict"], 1],
-    ["--base with --strict fails on it too", ["--base", "HEAD", "--strict"], 1],
-  ] as Array<[string, string[], number]>)(
-    "check: %s",
-    (_name, extra, status) => {
-      const { bundle } = setup(false);
-      expect(runCli(["check", bundle, ...extra]).status).toBe(status);
-    },
-  );
 
   it("check --rule: an oversized doc is reported and fails the run whatever ids are named, in text and --json", () => {
     const { bundle } = setup();
@@ -213,7 +229,10 @@ describe("oversized files through the commands", () => {
     const parsed = JSON.parse(json.stdout) as {
       findings: Array<{ ruleId: string }>;
     };
-    expect(parsed.findings.map((f) => f.ruleId)).toEqual(["doc-too-large"]);
+    expect(parsed.findings.map((f) => f.ruleId).sort()).toEqual([
+      "doc-too-large",
+      "target-too-large",
+    ]);
   });
 
   it("restamp --json lists the oversized docs", () => {
@@ -237,21 +256,52 @@ describe("oversized files through the commands", () => {
     expect(result.stdout).toContain("not read, so not matched: huge.md");
   });
 
-  it("repoint: an oversized log.md counts only under --include-log", () => {
+  it.each([
+    ["root log.md", "log.md", [], false],
+    ["root log.md with --include-log", "log.md", ["--include-log"], true],
+    ["nested log.md", "sub/log.md", [], false],
+    ["nested log.md with --include-log", "sub/log.md", ["--include-log"], true],
+    [
+      "root index.md is the unknown-version case, not this one",
+      "sub/index.md",
+      ["--include-log"],
+      false,
+    ],
+  ] as Array<[string, string, string[], boolean]>)(
+    "repoint: an oversized %s",
+    (_name, rel, extra, listed) => {
+      const { bundle } = setup(false);
+      fs.mkdirSync(path.dirname(path.join(bundle, rel)), { recursive: true });
+      fs.writeFileSync(path.join(bundle, rel), "# X\n");
+      fs.truncateSync(path.join(bundle, rel), OVER);
+      const parsed = JSON.parse(
+        runCli(["repoint", bundle, "--base", "HEAD", "--json", ...extra])
+          .stdout,
+      ) as { oversized: Array<{ relPath: string }> };
+      expect(parsed.oversized.map((d) => d.relPath)).toEqual(
+        listed ? [rel] : [],
+      );
+    },
+  );
+
+  it("repoint: an oversized doc alone is listed, never written, and the exit is 1", () => {
+    const { r, bundle } = setup();
+    fs.writeFileSync(path.join(bundle, "doc.md"), frontmatter + "# Doc\n");
+    const result = runCli(["repoint", bundle, "--base", "HEAD", "--write"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("OVERSIZED huge.md");
+    expect(result.stdout).not.toContain("cited in");
+    expect(fs.statSync(path.join(r.dir, "docs/okf/huge.md")).size).toBe(OVER);
+  });
+
+  it("repoint: an oversized cited file alone is listed, nothing is changed, and the exit is 1", () => {
     const { bundle } = setup(false);
-    fs.writeFileSync(path.join(bundle, "log.md"), "# Log\n");
-    fs.truncateSync(path.join(bundle, "log.md"), OVER);
-    expect(runCli(["repoint", bundle, "--base", "HEAD"]).status).toBe(0);
-    const withLog = runCli([
-      "repoint",
-      bundle,
-      "--base",
-      "HEAD",
-      "--include-log",
-    ]);
-    expect(withLog.status).toBe(1);
-    expect(withLog.stdout).toContain("OVERSIZED log.md");
-    expect(withLog.stdout).toContain("1 oversized");
+    const before = fs.readFileSync(path.join(bundle, "doc.md"), "utf8");
+    const result = runCli(["repoint", bundle, "--base", "HEAD", "--write"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("OVERSIZED src/big.ts (cited in doc.md)");
+    expect(result.stdout).toContain("1 oversized");
+    expect(fs.readFileSync(path.join(bundle, "doc.md"), "utf8")).toBe(before);
   });
 
   it("restamp: an uncommitted oversized doc inside a directory source does not make the source dirty", () => {
@@ -281,7 +331,7 @@ describe("oversized files through the commands", () => {
     expect(result.stdout).toContain("would re-stamp doc.md");
   });
 
-  it("repoint: an oversized target is skipped with the limit as reason, an oversized doc is listed, never written, and the exit is 1", () => {
+  it("repoint: an oversized target and an oversized doc are listed, never written, and the exit is 1", () => {
     const { r, bundle } = setup();
     const result = runCli([
       "repoint",
@@ -293,12 +343,17 @@ describe("oversized files through the commands", () => {
     ]);
     expect(result.status).toBe(1);
     const parsed = JSON.parse(result.stdout) as {
-      skipped: Array<{ reason: string }>;
       oversized: Array<{ relPath: string; size: number; limit: number }>;
+      oversizedTargets: Array<{ doc: string; target: string; size: number }>;
     };
-    expect(parsed.skipped.map((s) => s.reason).join("\n")).toContain(
-      "over the 16 MiB limit",
-    );
+    expect(parsed.oversizedTargets).toEqual([
+      {
+        doc: "doc.md",
+        target: "src/big.ts",
+        size: OVER,
+        limit: MAX_FILE_BYTES,
+      },
+    ]);
     expect(parsed.oversized).toEqual([
       { relPath: "huge.md", size: OVER, limit: MAX_FILE_BYTES },
     ]);
@@ -366,6 +421,99 @@ describe("oversized files through the commands", () => {
   );
 });
 
+/**
+ * The same oversized target in every way a bundle can reach it, run with every
+ * filter and option that narrows a run: none may turn it into a pass. (The
+ * base build exits 1 for the moved and out-of-range shapes and 0 for the rest;
+ * the point of this table is that no cell is 0.)
+ */
+describe("an oversized cited file fails check whatever the citation, filter or option", () => {
+  type Kind = "line" | "anchor" | "moved" | "prose";
+  const docFor: Record<Kind, string> = {
+    line: "Cited: `src/big.ts:1`.\n",
+    anchor: 'Cited: `src/big.ts:1#"export const a = 1;"`.\n',
+    moved: "Cited: `src/big.ts:2`.\n",
+    prose: "In `src/big.ts` lines 1-2 it is.\n",
+  };
+  function scenario(kind: Kind): string {
+    const r = createTmpGitRepo();
+    repo = r;
+    r.commitFiles(
+      [
+        {
+          relPath: "docs/okf/doc.md",
+          content: frontmatter + "# Doc\n\n" + docFor[kind],
+        },
+        {
+          relPath: "src/big.ts",
+          content: "export const a = 1;\nexport const b = 2;\n",
+        },
+      ],
+      T0,
+    );
+    const big = path.join(r.dir, "src/big.ts");
+    if (kind === "moved") {
+      fs.writeFileSync(
+        big,
+        "export const z = 0;\nexport const a = 1;\nexport const b = 2;\n",
+      );
+    }
+    fs.truncateSync(big, OVER);
+    return path.join(r.dir, "docs/okf");
+  }
+  const kinds: Kind[] = ["line", "anchor", "moved", "prose"];
+  /** The rule that reads the target of each shape: the filter that would hide its own finding. */
+  const reader: Record<Kind, string> = {
+    line: "citations-resolve",
+    anchor: "citations-resolve",
+    moved: "citation-drift",
+    prose: "prose-line-references",
+  };
+  const filtersFor = (kind: Kind): string[][] => [
+    [],
+    ["--rule", reader[kind]],
+    ["--rule", "links-resolve", "--min-severity", "error"],
+  ];
+  const options: string[][] = [[], ["--strict"]];
+  it.each(kinds)(
+    "%s",
+    (kind) => {
+      const bundle = scenario(kind);
+      for (const filter of filtersFor(kind)) {
+        for (const option of options) {
+          const args = [
+            "check",
+            bundle,
+            "--prose-line-references",
+            "--base",
+            "HEAD",
+            ...filter,
+            ...option,
+          ];
+          const label = args.slice(2).join(" ");
+          const json = runCli([...args, "--json"]);
+          expect(json.status, label).toBe(1);
+          const targets = (
+            JSON.parse(json.stdout) as {
+              findings: Array<{
+                ruleId: string;
+                file: string;
+                message: string;
+              }>;
+            }
+          ).findings.filter((f) => f.ruleId === "target-too-large");
+          // One finding for the file and its citing doc, whichever rules read it.
+          expect(targets.length, label).toBe(1);
+          expect(targets[0].file, label).toBe("doc.md");
+          expect(targets[0].message, label).toContain("`src/big.ts`");
+          if (filter.length === 0) expect(runCli(args).status, label).toBe(1);
+        }
+      }
+    },
+    60_000,
+  );
+});
+
 describe("an oversized bundle-root index.md leaves the spec version unknown", () => {
   const T1 = "2026-01-02T00:00:00Z";
   const stale = (stamp: string) =>
@@ -399,14 +547,21 @@ describe("an oversized bundle-root index.md leaves the spec version unknown", ()
 
   it("check: only doc-too-large speaks and says why; with --spec the run is normal", () => {
     const { bundle } = v03(true);
+    fs.writeFileSync(path.join(bundle, "huge.md"), "x");
+    fs.truncateSync(path.join(bundle, "huge.md"), OVER);
     const unknown = runCli(["check", bundle, "--json"]);
     expect(unknown.status).toBe(1);
     const parsed = JSON.parse(unknown.stdout) as {
-      findings: Array<{ ruleId: string; detail?: string }>;
+      findings: Array<{ ruleId: string; file: string; detail?: string }>;
     };
-    expect(parsed.findings.map((f) => f.ruleId)).toEqual(["doc-too-large"]);
-    expect(parsed.findings[0].detail).toContain("no other rule ran");
-    expect(parsed.findings[0].detail).toContain("--spec");
+    expect(parsed.findings.map((f) => f.ruleId)).toEqual([
+      "doc-too-large",
+      "doc-too-large",
+    ]);
+    const byFile = new Map(parsed.findings.map((f) => [f.file, f.detail]));
+    expect(byFile.get("index.md")).toContain("no other rule ran");
+    expect(byFile.get("index.md")).toContain("--spec");
+    expect(byFile.get("huge.md")).toBeUndefined();
     const named = JSON.parse(
       runCli(["check", bundle, "--json", "--spec", "v0.3"]).stdout,
     ) as {
@@ -424,6 +579,12 @@ describe("an oversized bundle-root index.md leaves the spec version unknown", ()
     expect(unknown.status).toBe(1);
     expect(unknown.stdout).toContain("nothing changed");
     expect(unknown.stdout).toContain("unknown");
+    expect(unknown.stdout).toContain("bring index.md under the limit");
+    expect(unknown.stdout).not.toContain("--spec");
+    const asJson = JSON.parse(runCli(["restamp", bundle, "--json"]).stdout) as {
+      specUnknown?: string;
+    };
+    expect(asJson.specUnknown).toContain("unknown");
     expect(read(r, "docs/okf/doc.md")).toBe(stale(T0));
     expect(read(r, "docs/okf/.dot.md")).toBe(stale(T0));
     fs.rmSync(r.dir, { recursive: true, force: true });
@@ -435,15 +596,49 @@ describe("an oversized bundle-root index.md leaves the spec version unknown", ()
     expect(read(control.r, "docs/okf/.dot.md")).toBe(stale(T0));
   });
 
-  it("repoint --write: changes nothing and says why; a normal-size index judges the bundle", () => {
-    const { bundle } = v03(true);
+  it("repoint --write: changes nothing, even a drifted citation, and says why; a normal-size index re-points it", () => {
+    const citing = "---\ntype: concept\n---\n\nSee `src/c.ts:2`.\n";
+    const drifted = (oversizeIndex: boolean) => {
+      const x = v03(oversizeIndex);
+      x.r.commitFiles(
+        [
+          { relPath: "docs/okf/cite.md", content: citing },
+          {
+            relPath: "src/c.ts",
+            content: "export const a = 1;\nexport const b = 2;\n",
+          },
+        ],
+        T1,
+      );
+      fs.writeFileSync(
+        path.join(x.r.dir, "src/c.ts"),
+        "export const z = 0;\nexport const a = 1;\nexport const b = 2;\n",
+      );
+      return x;
+    };
+    const { r, bundle } = drifted(true);
     const unknown = runCli(["repoint", bundle, "--base", "HEAD", "--write"]);
     expect(unknown.status).toBe(1);
     expect(unknown.stdout).toContain("nothing changed");
-    const control = v03(false);
-    expect(
-      runCli(["repoint", control.bundle, "--base", "HEAD"]).stdout,
-    ).not.toContain("nothing changed");
+    expect(unknown.stdout).toContain("bring index.md under the limit");
+    expect(unknown.stdout).not.toContain("--spec");
+    const asJson = JSON.parse(
+      runCli(["repoint", bundle, "--base", "HEAD", "--json"]).stdout,
+    ) as { specUnknown?: string };
+    expect(asJson.specUnknown).toContain("unknown");
+    expect(read(r, "docs/okf/cite.md")).toBe(citing);
+    fs.rmSync(r.dir, { recursive: true, force: true });
+    repo = undefined;
+    const control = drifted(false);
+    const normal = runCli([
+      "repoint",
+      control.bundle,
+      "--base",
+      "HEAD",
+      "--write",
+    ]);
+    expect(normal.stdout).not.toContain("nothing changed");
+    expect(read(control.r, "docs/okf/cite.md")).toContain("`src/c.ts:3`");
   });
 
   it("docs-for: names the unknown version and leaves dot docs out; a normal-size index lists them by v0.3 rules", () => {
@@ -462,5 +657,35 @@ describe("an oversized bundle-root index.md leaves the spec version unknown", ()
     expect(unknown.stdout).toContain("unknown");
     expect(unknown.stdout).toContain("doc.md: src/a.ts");
     expect(unknown.stdout).not.toContain(".dot.md: src/a.ts");
+    const asJson = JSON.parse(runCli([...args, "--json"]).stdout) as {
+      specUnknown?: string;
+    };
+    expect(asJson.specUnknown).toContain("unknown");
+    // Control: a normal-size index.md gives the same matches and no such line.
+    fs.truncateSync(path.join(bundle, "index.md"), 0);
+    fs.writeFileSync(
+      path.join(bundle, "index.md"),
+      '---\nokf_version: "0.3"\n---\n',
+    );
+    const control = runCli(args);
+    expect(control.stdout).toContain("doc.md: src/a.ts");
+    expect(control.stdout).not.toContain(".dot.md: src/a.ts");
+    expect(control.stdout).not.toContain("unknown");
+  });
+
+  it("an oversized nested index.md does not make the version unknown: other rules run and restamp still stamps", () => {
+    const { r, bundle } = v03(false);
+    fs.mkdirSync(path.join(bundle, "sub"));
+    fs.writeFileSync(path.join(bundle, "sub/index.md"), "x");
+    fs.truncateSync(path.join(bundle, "sub/index.md"), OVER);
+    const parsed = JSON.parse(runCli(["check", bundle, "--json"]).stdout) as {
+      findings: Array<{ ruleId: string; file: string }>;
+    };
+    const ids = parsed.findings.map((f) => f.ruleId);
+    expect(ids).toContain("doc-too-large");
+    expect(ids).toContain("frontmatter-required");
+    const restamp = runCli(["restamp", bundle, "--write"]);
+    expect(restamp.stdout).not.toContain("nothing changed");
+    expect(read(r, "docs/okf/doc.md")).not.toBe(stale(T0));
   });
 });

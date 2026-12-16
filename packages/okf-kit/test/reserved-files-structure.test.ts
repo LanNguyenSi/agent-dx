@@ -36,7 +36,13 @@ function inlineBundle(
       body,
     };
   });
-  return { bundleDir: "inline", docs, oversizedDocs: [], specVersion };
+  return {
+    bundleDir: "inline",
+    docs,
+    oversizedDocs: [],
+    oversizedTargets: [],
+    specVersion,
+  };
 }
 
 describe("reserved-files-structure", () => {

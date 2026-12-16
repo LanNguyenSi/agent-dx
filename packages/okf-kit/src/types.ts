@@ -59,6 +59,19 @@ export interface OversizedDoc {
 }
 
 /**
+ * A file a rule had to read (a citation target) and did not, because it is
+ * over the file size limit; see `src/oversized-targets.ts`.
+ */
+export interface OversizedTarget {
+  /** The bundle-relative path of the citing document. */
+  doc: string;
+  /** The repository-relative path of the target, forward-slash separated. */
+  target: string;
+  size: number;
+  limit: number;
+}
+
+/**
  * Runs `git <args>` in `cwd`. Returns trimmed stdout on success (git exit
  * code 0), or null on any failure (non-zero exit, not a git work tree, git
  * binary missing). Never throws. Injectable so rules that shell out to git
@@ -121,6 +134,8 @@ export interface BundleContext {
   docs: BundleDoc[];
   /** Documents over the file size limit, not in `docs` (see `OversizedDoc`). Reported by `doc-too-large`. */
   oversizedDocs: OversizedDoc[];
+  /** Citation targets over the file size limit, filled by the rules that read targets while they run; reported by `target-too-large`. */
+  oversizedTargets: OversizedTarget[];
   /**
    * Set when the bundle-root `index.md` is over the file size limit and no
    * `--spec` replaced the detection: its `okf_version` was not read, so the

@@ -1,11 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./bundle.js";
-import {
-  describeLimit,
-  FileTooLargeError,
-  readFileBounded,
-} from "./bounded-read.js";
+import { FileTooLargeError, readFileBounded } from "./bounded-read.js";
+import { recordOversizedTarget } from "./oversized-targets.js";
 import { UsageError } from "./errors.js";
 import { runGitRaw } from "./git.js";
 import {
@@ -169,6 +166,8 @@ export function lineShiftAbove(hunks: Hunk[], from: number): number {
 export interface FileInfo {
   /** Set when the file cannot be judged; the reason. */
   skip?: string;
+  /** Set with `skip` when the file is over the file size limit (see `src/oversized-targets.ts`). */
+  oversized?: { size: number; limit: number };
   oldLines: string[];
   newLines: string[];
   hunks: Hunk[];
@@ -231,7 +230,8 @@ function loadFileInfo(
     if (err instanceof FileTooLargeError) {
       return {
         ...empty,
-        skip: `${rel} is over the ${describeLimit()} limit and was not read`,
+        skip: `${rel} is over the file size limit`,
+        oversized: { size: err.size, limit: err.limit },
       };
     }
     return { ...empty, skip: `${rel} could not be read` };
@@ -542,6 +542,13 @@ export function analyzeCitationDrift(
         files.set(file, info);
       }
       if (info.skip !== undefined) {
+        if (info.oversized !== undefined) {
+          recordOversizedTarget({
+            doc: doc.relPath,
+            target: file,
+            ...info.oversized,
+          });
+        }
         verdicts.push(skipped(info.skip));
         continue;
       }
