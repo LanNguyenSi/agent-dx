@@ -35,9 +35,9 @@ mutant was verified applied, expectation, restoration) stays out of the row:
 Definition names the path of the saved implementer return or the runner's
 result file, or a fenced block under the table (any run mode). Before filling
 the row, save the return or result file under the run's `evidence/`, unless the
-run already keeps it as a file. A definition not reachable through that path
-counts as not recorded; an older row that holds its definition inline still
-counts as recorded.
+run already keeps it as a file. A definition not reachable there counts as not
+recorded; an older row that holds its definition inline still counts as
+recorded.
 
 | Round | Mutant and File | Result | Killing Test File | Definition |
 |---|---|---|---|---|

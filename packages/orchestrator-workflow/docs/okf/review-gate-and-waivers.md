@@ -52,7 +52,7 @@ rules; this prevents a reproduced pre-existing issue from consuming the
 delta's bounded-review budget. Attribution is the second of the halt's two
 clauses, and both sites carrying the halt state both: step 8 halts "at the
 first `recurrence: repeated` finding whose class a previous round's fix already addressed and whose `introduced_by_delta` is `yes` or `unknown`"
-(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:346#"Halt at the first"`),
+(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:343#"Halt at the first"`),
 and the Round-2 halt rule's own cross-reference to step 8 states the
 identical scope, both clauses
 (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:84#"Step 8 of the detailed workflow states the operational"`),
@@ -116,7 +116,7 @@ below.
   critical finding on its own" (`agents-md-section.md:36#"never waives a critical finding on its own."`); the
   detailed workflow's step 8 no longer restates it, and adds only that "A
   reviewer recommendation is not orchestrator acceptance and cannot authorize a
-  critical waiver" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:334#"A reviewer recommendation is not orchestrator acceptance and cannot"`).
+  critical waiver" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:331#"A reviewer recommendation is not orchestrator acceptance and cannot"`).
 - High: "waived by the orchestrator with a recorded rationale"
   (`agents-md-section.md:38#"rationale."`).
 - Deferring counts as waiving, for both severities: "Deferring such a
@@ -171,21 +171,22 @@ is now its one site; the charter only points to it
 (`agents-md-section.md:44#"The docs-only closure rule and the escalation budget are in the skill's"`), and step 8 of
 the detailed workflow does the same. It is
 pinned as sentences at that site only, in
-`test/docs-consistency.test.ts:3202#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
+`test/docs-consistency.test.ts:3214#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
 
 The docs-only closure is the only closing option. Text that a tool or test
 reads as data (comment directives, a bundle's `sources:` frontmatter, markers,
 pinned sentences) is configuration, not explanatory text, while citations stay
 explanatory text, and a source or test file edit, comment-only ones included,
 takes a reviewer round
-(`review-and-recovery.md:296#"Text that a tool or test reads as"`).
+(`review-and-recovery.md:289#"has no source- or test-file edits"`,
+`review-and-recovery.md:296#"Text that a tool or test reads as"`).
 Such a closure is not a review round, so it counts toward neither the
 test-adequacy cap, the Round-2 halt rule, the Review-round escalation budget
 nor the Fix-regression decision point, and it is unavailable on a task whose
 delta, or any round of it, was of the `adversarial` class
 (`review-and-recovery.md:294#"Such a closure is not a review round and is"`).
 The clauses are pinned as whole sentences in
-`test/docs-consistency.test.ts:10074#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
+`test/docs-consistency.test.ts:10086#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
 and their single site in
 `test/charter.test.ts:187#"the docs-only closure's bounds are normative once"`.
 
@@ -194,15 +195,15 @@ and their single site in
 detailed workflow reference is the transfer instruction: "transfer each finding from the
 reviewer output contract into the table's columns as-is, keeping the
 Severity and Decision headers unchanged, since those two are what the
-orchestrator-workflow completeness reader verifies" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:263#"those two are what the orchestrator-workflow completeness reader verifies; for every"`).
+orchestrator-workflow completeness reader verifies" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:261#"those two are what the orchestrator-workflow completeness reader verifies; for every"`).
 Immediately after that quote, detailed workflow reference also carries a 0.13.0 addition
-on the same table's placeholder/legend row (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:267#"rows as the template never having been filled in. When"`): replace it
+on the same table's placeholder/legend row (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:265#"rows as the template never having been filled in. When"`): replace it
 when transferring findings, delete it outright for a genuine zero-findings
 review; full treatment (the mixed-state bypass it closes, the mirrored
 template comment, the reader's literal match) is out of scope here, see
 [run-state-lifecycle-and-markers.md](run-state-lifecycle-and-markers.md).
 Immediately after the placeholder-row rule, step 7 also carries the 0.14.0
-reproduction requirement (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:274#"lint): only claims that could vary run to run trigger"`); full treatment is out of scope
+reproduction requirement (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:272#"lint): only claims that could vary run to run trigger"`); full treatment is out of scope
 here, see [Reproduction requirement](#reproduction-requirement-0140) below.
 The table header is `Severity | Category | Description | Suggested Fix |
 Decision` (`05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`). Its Decision legend comment
@@ -232,7 +233,7 @@ Two machine-readable markers sit next to the prose gate: `<!--
 solution-acceptance: acceptance-recommendation = TODO -->`
 (`05-review-findings.md:34#"<!-- solution-acceptance: acceptance-recommendation = TODO -->"`) and `<!-- solution-acceptance: final-status =
 TODO -->` (`06-handoff.md:63#"<!-- solution-acceptance: final-status = TODO -->"`). SKILL.md instructs replacing `TODO` with the
-chosen enum value when finalizing each file (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:380#"non-accepting (fail-closed)."`). Left as
+chosen enum value when finalizing each file (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:377#"non-accepting (fail-closed)."`). Left as
 `TODO`, the harness solution-acceptance gate reads the run as non-accepting.
 `packages/orchestrator-workflow/test/template-markers.test.ts:57#"<!-- solution-acceptance: run-base = TODO -->"` pins
 exactly one marker per template, each defaulting to `TODO`. This is a
@@ -286,7 +287,7 @@ rules above do not cover: nothing previously required the reviewer to
 independently verify an implementer's *empirical* claim (a flake rate, a
 benchmark, "n runs green", a timing number) rather than transcribe it into
 the findings table as reported. detailed workflow reference now states it right after
-the placeholder-row rule (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:274#"lint): only claims that could vary run to run trigger"`): when acceptance rests on such
+the placeholder-row rule (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:272#"lint): only claims that could vary run to run trigger"`): when acceptance rests on such
 evidence, the reviewer must reproduce it independently (its own runs or
 measurements) and record method, sample size, and result against the
 implementer's claim; a single deterministic check (one test run, `tsc`,
@@ -335,7 +336,7 @@ Motivated by the same 16-round dogfood as the mutation-probes hardening in
 (`CHANGELOG.md:#[0.16.0]#"as a hard-mandatory"`, agent-tasks task 16637a96): one reviewer round in
 that dogfood omitted `acceptance_recommendation` entirely.
 The mandatory rule is pinned in the installed reviewer prompt only
-(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1005#"is mandatory: always set it in your output"`);
+(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1017#"is mandatory: always set it in your output"`);
 `SKILL.md`'s ask-back sentence carries no sentence pin.
 
 ## Review-round escalation budget
@@ -421,7 +422,7 @@ continuing is a valid outcome, it is no round-2 halt signal, it adds
 nothing to the budget's count, and it never replaces a review round; when
 the same review also fires the Round-2 halt signal, the halt rule governs.
 Step 8 of the workflow points to it without restating the trigger
-(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:352#"record the Fix-regression decision point"`).
+(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:349#"record the Fix-regression decision point"`).
 The rule lives only in the skill references; `agents-md-section.md` does
 not carry it, so it needs no AGENTS.md re-install and reaches an existing
 install with the next kit re-install. No test pins the section's clauses;

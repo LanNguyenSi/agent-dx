@@ -847,6 +847,18 @@ describe("the mutation_probes contract fixes its sub-field names, enums, and rea
     expect(implementerMd).toContain(noLongerPresent);
   });
 
+  it("step 6 names an earlier probe by its definition, and leaves what the Definition column may name to the template", () => {
+    const evidence = unwrap(
+      readAsset("skill/references/evidence-and-probes.md"),
+    );
+    expect(evidence).toContain(
+      "naming each by its mutant definition (file, anchor, before, after), read where the row's Definition column says, not merely by its id; a probe whose definition the template counts as not recorded cannot be replayed and is `not_applicable` (reason: `no definition recorded`), not a regression.",
+    );
+    expect(evidence).toContain(
+      "The text above that table says what the Definition column may name and what to save before filling a row.",
+    );
+  });
+
   /**
    * Review round 3 finding (MEDIUM): the two not_applicable verdicts
    * (no-definition vs no-longer-applied) were distinguished only by
@@ -5815,7 +5827,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 57,
     end: 57,
     anchorKey: "42832de5",
-    paragraphLine: 237,
+    paragraphLine: 238,
     uncitedLines: [91],
     claim:
       'line 57 cites the `00-goal.md carries the run-base marker line byte-exactly, w…` test (`"<!-- solution-acceptance: run-base = TODO -->",`); uncited 91 is instead line 91 in the `the keyed run-base placeholder line sits directly below the…` test (`line.includes("<!-- solution-acceptance: run-base = TODO -->"),`), a different site the citing sentence never names.',
@@ -10092,18 +10104,6 @@ describe("safety core: the docs-only closure is the only closing option at the r
   it("states the general configuration rule, with directives, frontmatter, markers and pinned sentences as examples, and keeps citations explanatory", () => {
     expect(section).toContain(
       "Text that a tool or test reads as data is configuration, not explanatory text, such as comment directives, frontmatter like `sources:`, markers, and pinned sentences; citations stay explanatory text.",
-    );
-  });
-
-  it("names an earlier probe by its definition read through the Definition column, and saves the return before a row is filled", () => {
-    const evidence = unwrap(
-      readAsset("skill/references/evidence-and-probes.md"),
-    );
-    expect(evidence).toContain(
-      "naming each by its mutant definition (file, anchor, before, after), read from the return or result file the row's Definition column names (an older row that holds its definition inline counts as recorded), not merely by its id; a probe whose definition is not reachable through that path cannot be replayed and is `not_applicable` (reason: `no definition recorded`), not a regression.",
-    );
-    expect(evidence).toContain(
-      "Before filling a row, save the return or the runner's result file under the run's `evidence/`, unless the run already keeps it as a file.",
     );
   });
 

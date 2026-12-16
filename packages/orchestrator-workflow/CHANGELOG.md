@@ -23,10 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `04-implementation-summary.md` records each mutation probe in one compact
-  row (round, mutant and file, result, killing test file, path of the return
-  or result file that holds the full definition) and no longer carries the
-  12-column probe table or the Optional Probe Plan and Result Index; a
-  definition not reachable through that path counts as not recorded.
+  row (round, mutant and file, result, killing test file, where the full
+  definition is) and no longer carries the 12-column probe table or the
+  Optional Probe Plan and Result Index. The definition is the saved return or
+  the runner's result file, or a fenced block under the table; save the file
+  under the run's `evidence/` before filling the row unless the run already
+  keeps it. A definition not reachable there counts as not recorded; an older
+  row that holds its definition inline still counts as recorded.
 - The docs-only closure is the only closing option. The second option, for a
   medium `docs` or `tests` finding, is removed, so every fix that touches a
   test or source file goes through a reviewer round. The closure text keeps
