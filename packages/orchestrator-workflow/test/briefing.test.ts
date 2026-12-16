@@ -525,9 +525,9 @@ describe("validateBriefing: the narrow_round field", () => {
     ],
     [
       "a blank still_run entry",
-      { still_run: [""] },
+      { still_run: ["  "] },
       [
-        ["narrow_round.still_run[0]", '""'],
+        ["narrow_round.still_run[0]", '"  "'],
         ["narrow_round.still_run", "array(length=1)"],
       ],
     ],
@@ -547,8 +547,8 @@ describe("validateBriefing: the narrow_round field", () => {
     ],
     [
       "a blank shape_change entry names no shape, so still_run is not asked for",
-      { shape_change: [""], still_run: undefined },
-      [["narrow_round.shape_change[0]", '""']],
+      { shape_change: ["  "], still_run: undefined },
+      [["narrow_round.shape_change[0]", '"  "']],
     ],
     [
       "still_run as null, which the shape rule counts as missing too",
