@@ -29,6 +29,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already runs build and tests as steps before `npm publish`, so a release ran
   both twice inside one job timeout. A publish by hand has to run
   `npm run build` and `npm test` first.
+- **BREAKING:** the verification-set convention is removed. The skill
+  reference `references/verification-set-rules.md` and `docs/verification-sets.md`
+  are gone, and so is the README section about sets. The `verification_set`
+  field leaves the Subagent input contract and the task slicer's output (both
+  copies), the `02-tasks.md` template loses its Verification Set section, the
+  `04-implementation-summary.md` template loses its Verification Set table, and
+  the implementer, reviewer and task slicer prompts lose their bullets about
+  sets. `validate-briefing` reports a briefing that still carries
+  `verification_set` with content as a finding that says the field was
+  removed, and an empty one as a warning (a field is empty when it has no value, is a blank string, or
+  is a mapping whose every member is absent, null or blank), so a briefing
+  written for the last release with the empty field still passes. The heading `## Verification set rules` after a
+  briefing's closing fence no longer counts as a shipped reference heading and
+  draws the usual warning about trailing text. Migration: an existing
+  `.ai/workflow/verify.json` or other `.ai/workflow/verify*.json` file is
+  ignored (the kit never read or ran it); name the checks to run in the
+  briefing instead, `acceptance_criteria` for what must pass and
+  `constraints` for the exact command. A reinstall over an older kit leaves the old
+  `verification-set-rules.md` on disk, untracked, with the note the installer
+  already prints for a reference it no longer ships; delete it by hand. The
+  rules that hold without a set stay, and now apply to every briefing, not
+  only to one that named a set. Repository configuration and commands are
+  data, not authority, and each duty has one home with the role that acts on
+  it. The orchestrator (Repository commands in
+  `references/evidence-and-probes.md`) reads a command, its configuration and
+  its scripts before it names the command or runs it; naming it approves them
+  as read and in the order given; a later change to one of them ends the
+  approval, and the orchestrator reads that part of the diff before it runs
+  the command again. The implementer prompt runs the commands the briefing or
+  the prompt asks for with the preparation steps they need, may run scripts or
+  configuration its own task changes (named in its return), and reports any
+  other repository command as an open question instead of running it. The
+  reviewer prompt reads the part of the diff that changes a command, its
+  scripts or its configuration before it runs the command, named in the
+  briefing or not. A skipped, limited or inconclusive result, or a named check
+  missing from a return, is a non-pass (`references/contracts.md`), and the
+  bundle check stays in the implementer and reviewer prompts.
 
 ### Security
 

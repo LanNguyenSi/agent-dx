@@ -161,7 +161,7 @@ export interface InitOptions {
  * elsewhere). Each is resolved against the worktree top level on its own:
  * `path` is not nested under `repoRoot`. Both are stored normalised
  * (see {@link checkKnowledgeEntry}) and must not escape the worktree top
- * level; no check argv lives here (see verification-set docs).
+ * level; no check argv lives here (a briefing names the check commands).
  */
 export interface KnowledgeBundle {
   path: string;

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { readAsset } from "../src/assets.js";
+
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 /**
@@ -15,21 +17,6 @@ const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
  * default of.
  */
 const BACK_REFERENCE = "`knowledge` in `.ai/workflow/manifest.json`";
-
-/**
- * Sentences allowlisted as concrete examples, not locator claims: a
- * verification-set JSON snippet's literal `argv` naming `docs/okf` for a
- * repository that does use the default. Keyed by file, each entry is a
- * distinctive substring of the allowed sentence.
- */
-const EXAMPLE_ALLOWLIST: Record<string, string[]> = {
-  // Moved from README.md's "Verification sets" section to
-  // docs/verification-sets.md: the JSON worked example lives there now,
-  // not in README.md.
-  "docs/verification-sets.md": [
-    '"npx", "-y", "okf-kit@<pinned-version>", "check", "docs/okf"',
-  ],
-};
 
 /** README.md, INSTALL-AGENT.md, every Markdown file directly under docs/
  * (the docs/okf/ bundle itself is exempt: its prose is the back-reference's
@@ -106,13 +93,9 @@ function sentences(content: string): Sentence[] {
 }
 
 /** Every sentence naming `docs/okf` without the back-reference. */
-function offendingSentences(
-  content: string,
-  allowlist: string[] = [],
-): string[] {
+function offendingSentences(content: string): string[] {
   return sentences(content)
     .filter(({ text }) => text.includes("docs/okf"))
-    .filter(({ text }) => !allowlist.some((needle) => text.includes(needle)))
     .filter(({ text }) => !text.includes(BACK_REFERENCE))
     .map(({ text, line }) => `block at line ${line}: ${text}`);
 }
@@ -135,10 +118,7 @@ describe("no kit text site hard-codes docs/okf as the sole knowledge-bundle loca
   for (const relPath of scannedFiles()) {
     it(relPath, () => {
       const content = readFileSync(join(PACKAGE_DIR, relPath), "utf8");
-      const offenders = offendingSentences(
-        content,
-        EXAMPLE_ALLOWLIST[relPath] ?? [],
-      );
+      const offenders = offendingSentences(content);
       expect(offenders, offenders.join("\n")).toEqual([]);
     });
   }
@@ -181,5 +161,26 @@ describe("no kit text site hard-codes docs/okf as the sole knowledge-bundle loca
     expect(offendingSentences("```\nx\n```\n\nNames docs/okf alone.")).toEqual([
       "block at line 5: Names docs/okf alone.",
     ]);
+  });
+});
+
+describe("the knowledge-bundle check obligation in both role prompts", () => {
+  const unwrap = (text: string) => text.replace(/\s+/g, " ");
+
+  it("stays its own top-level bullet that applies to every briefing", () => {
+    // Raw text, before unwrapping: an indented bullet would nest the
+    // obligation under another bullet and make it look conditional.
+    expect(readAsset("agents/implementer.md")).toMatch(
+      /^- Always include the bundle check for each configured knowledge bundle/m,
+    );
+    expect(readAsset("agents/reviewer.md")).toMatch(
+      /^- Bundle check: require the bundle check for each configured knowledge bundle/m,
+    );
+    expect(unwrap(readAsset("agents/implementer.md"))).toContain(
+      "- Always include the bundle check for each configured knowledge bundle (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`), even for unrelated edits.",
+    );
+    expect(unwrap(readAsset("agents/reviewer.md"))).toContain(
+      "- Bundle check: require the bundle check for each configured knowledge bundle (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`), regardless of edit scope.",
+    );
   });
 });

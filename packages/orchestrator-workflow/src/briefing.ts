@@ -42,7 +42,6 @@ export const INPUT_CONTRACT_FIELDS = [
   "acceptance_criteria",
   "context",
   "runbooks",
-  "verification_set",
   "constraints",
   "allowed_changes",
   "forbidden_changes",
@@ -52,13 +51,12 @@ export const INPUT_CONTRACT_FIELDS = [
 /** Field names of the `context` mapping, in the contract's own order. */
 export const CONTEXT_FIELDS = ["relevant_files", "relevant_docs"] as const;
 
-/** Field names of the `verification_set` mapping, in the contract's own order. */
-export const VERIFICATION_SET_FIELDS = [
-  "reference",
-  "digest",
-  "repository_identity",
-  "snapshot",
-] as const;
+/**
+ * The `verification_set` field the contract no longer has. A briefing written
+ * for an earlier release may still carry it: an empty one draws a warning, one
+ * with content a finding, and it is never read as an unknown field.
+ */
+export const REMOVED_FIELD = "verification_set";
 
 /** Field names of the `expected_output` mapping. */
 export const EXPECTED_OUTPUT_FIELDS = ["format"] as const;
@@ -66,12 +64,8 @@ export const EXPECTED_OUTPUT_FIELDS = ["format"] as const;
 /** The only `expected_output.format` value the contract names. */
 export const EXPECTED_OUTPUT_FORMAT = "structured";
 
-/**
- * Fields only an implementer or reviewer briefing carries: the contract
- * says `runbooks` appears only on those two, and `verification_set` is
- * named only in those two.
- */
-export const ROLE_RESTRICTED_FIELDS = ["runbooks", "verification_set"] as const;
+/** Fields only an implementer or reviewer briefing carries: `runbooks`. */
+export const ROLE_RESTRICTED_FIELDS = ["runbooks"] as const;
 export const ROLES_WITH_RESTRICTED_FIELDS: readonly BriefingRole[] = [
   "implementer",
   "reviewer",
@@ -439,52 +433,49 @@ function checkExpectedOutput(
   }
 }
 
+/** True for no value, null or a blank string. */
+function isBlankMember(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  return typeof value === "string" && value.trim().length === 0;
+}
+
 /**
- * `verification_set` is optional. When present it is a mapping of four
- * strings; a briefing that names a set (a non-empty `reference`) must also
- * carry the set's digest, repository identity and snapshot.
+ * True for a `verification_set` value that carries nothing: no value, a blank
+ * string, or a mapping whose every member, known or unknown, is absent, null
+ * or a blank string. This is the shape of the empty skeleton earlier releases
+ * wrote. Any other member, a blank `reference` beside a filled one included,
+ * is content.
  */
-function checkVerificationSet(
+function isEmptyRemovedField(value: unknown): boolean {
+  if (isBlankMember(value)) return true;
+  if (!isPlainRecord(value)) return false;
+  return Object.values(value).every(isBlankMember);
+}
+
+/**
+ * `verification_set` was removed from the contract. An empty one is a
+ * warning, so a briefing written for the last release still passes; any
+ * other value is a finding.
+ */
+function checkRemovedField(
   doc: Record<string, unknown>,
   diagnostics: Diagnostic[],
+  warnings: string[],
 ): void {
-  const value = doc.verification_set;
-  if (value === undefined) return;
-  if (!isPlainRecord(value)) {
-    diagnostics.push({
-      path: "verification_set",
-      expected: "mapping",
-      got: describeValue(value),
-    });
+  if (!(REMOVED_FIELD in doc)) return;
+  const value = doc[REMOVED_FIELD];
+  if (isEmptyRemovedField(value)) {
+    warnings.push(
+      `${REMOVED_FIELD} was removed from the Subagent input contract; this empty one is ignored, delete it`,
+    );
     return;
   }
-  for (const field of VERIFICATION_SET_FIELDS) {
-    const entry = value[field];
-    if (entry !== undefined && typeof entry !== "string") {
-      diagnostics.push({
-        path: `verification_set.${field}`,
-        expected: "string",
-        got: describeValue(entry),
-      });
-    }
-  }
-  const reference = value.reference;
-  if (typeof reference === "string" && reference.trim().length > 0) {
-    for (const field of VERIFICATION_SET_FIELDS) {
-      if (field === "reference") continue;
-      const entry = value[field];
-      // A non-string member is already reported above.
-      if (entry !== undefined && typeof entry !== "string") continue;
-      if (typeof entry !== "string" || entry.trim().length === 0) {
-        diagnostics.push({
-          path: `verification_set.${field}`,
-          expected:
-            "non-empty string when verification_set.reference names a set",
-          got: describeValue(entry),
-        });
-      }
-    }
-  }
+  diagnostics.push({
+    path: REMOVED_FIELD,
+    expected:
+      "absent: the field was removed from the Subagent input contract; name the checks in the briefing instead (acceptance_criteria for what must pass, constraints for the exact command)",
+    got: describeValue(value),
+  });
 }
 
 /**
@@ -1183,7 +1174,6 @@ function applyRules(
 /** Shipped references the kit appends after a briefing's YAML block. */
 const TRAILING_REFERENCES = [
   "skill/references/test-rules.md",
-  "skill/references/verification-set-rules.md",
   "skill/references/github-actions-replay.md",
 ] as const;
 
@@ -1279,10 +1269,11 @@ export function validateBriefing(
     diagnostics,
   );
   checkExpectedOutput(parsed, diagnostics);
+  checkRemovedField(parsed, diagnostics, warnings);
 
   const knownFields: readonly string[] = INPUT_CONTRACT_FIELDS;
   for (const key of Object.keys(parsed)) {
-    if (!knownFields.includes(key)) {
+    if (key !== REMOVED_FIELD && !knownFields.includes(key)) {
       diagnostics.push({
         path: key,
         expected: "a field of the Subagent input contract",
@@ -1293,7 +1284,6 @@ export function validateBriefing(
 
   if (role !== undefined && ROLES_WITH_RESTRICTED_FIELDS.includes(role)) {
     checkStringList(parsed, "runbooks", "runbooks", diagnostics);
-    checkVerificationSet(parsed, diagnostics);
   } else if (role !== undefined) {
     for (const field of ROLE_RESTRICTED_FIELDS) {
       if (parsed[field] !== undefined) {

@@ -111,15 +111,6 @@ See [Install reference](docs/install-reference.md) for the exact re-run
 rules (a plain non-interactive re-run stays templates-only; an interactive
 one still prompts).
 
-## Verification sets
-
-A repository may check in `.ai/workflow/verify.json` to name the complete
-verification set (a preflight executor plus ordered extras) for an
-implementer or reviewer briefing; the workflow itself never executes or
-validates this file, only the orchestrator does, recording every result.
-See [Verification sets](docs/verification-sets.md) for the worked JSON
-example.
-
 ## What gets installed
 
 ```text
@@ -391,7 +382,6 @@ never grants an outward class.
 - [Run contracts](docs/run-contracts.md): the acceptance-criteria contract and `03-decisions.md`'s decision-authority rules.
 - [Install reference](docs/install-reference.md): the agent-led install's conflict check, templates-only re-run rules, and the `knowledge` manifest field.
 - [Harnesses](docs/harnesses.md): the per-harness installed-file list and the honest read-only-posture writeup.
-- [Verification sets](docs/verification-sets.md): the worked `.ai/workflow/verify.json` JSON example.
 - [Role profile reference](docs/role-profile-reference.md): the advisor's escalation triggers and profile/tier re-run behavior.
 - [Model routing reference](docs/model-routing-reference.md): the default-model table, the `--routing` JSON shape, the Codex default routing table, opencode model resolution, and the effort-tiers mechanics.
 - [Operator-level install](docs/operator-install.md): the full `setup`/`apply`/`doctor`/`adopt` command reference.

@@ -37,11 +37,6 @@ context:
   relevant_files: []
   relevant_docs: []
 runbooks: []
-verification_set:
-  reference: ""
-  digest: ""
-  repository_identity: ""
-  snapshot: ""
 constraints:
   - ""
 allowed_changes:
@@ -59,39 +54,6 @@ when its `constraints` declare a narrow round, against the line forms of the
 Narrow rounds section of [review and recovery](review-and-recovery.md), then
 applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
 file exists; it is structural only, and a passing check authorizes no spawn.
-
-`verification_set` is optional: name it in an implementer or reviewer briefing
-only when the repository has a resolved verification set. A briefing that names
-a `verification_set` (a non-empty `verification_set.reference`, as
-evidence-and-probes.md's Verification sets section defines) also carries
-that set's rules, copied from
-[verification set rules](verification-set-rules.md) as that section says; a
-briefing with an empty or absent `verification_set.reference` names no set and
-carries no such rules.
-`verification_set.reference` identifies the checked-in set selected for this
-repository. The briefing also carries its repository identity and run-local
-frozen snapshot: naming that set by reference plus its frozen digest and
-repository identity, as delegated in the briefing, is the orchestrator's
-approval of every argv resolved from that frozen snapshot; a digest mismatch
-withdraws the approval and is reported as a misfire.
-`verification_set.snapshot` names the run-local path of the frozen snapshot
-record. The reference-plus-digest form shown above is sufficient by itself;
-neither role needs the argv repeated argument-by-argument to run it. That
-approval reaches only the frozen
-snapshot: an unfrozen set, a changed script, or anything the snapshot does not
-capture still needs the orchestrator's explicit approval before acquisition or
-execution, since a repository set is not authority to execute repository data
-on its own. Before acquisition or execution, compare the frozen snapshot's effective
-config and scripts and preflight executable identity/definition at the tree the set
-executes in; repository identity follows the path rule, not the role's checkout; any
-mismatch withdraws the approval like a digest mismatch and is reported as a misfire,
-and a change the task's own diff makes to one of those components is outside the
-approval. The compared values are the ones recorded in the frozen snapshot at
-the run-local path `verification_set.snapshot` names; evidence-and-probes.md's
-Verification sets section defines what counts as a script for that
-comparison. This mirrors the re-resolve rule in evidence-and-probes.md:
-re-resolve when an executable definition, effective config/script, tool
-identity, set digest, or approved snapshot changes. Repository identity includes the repository path (the worktree top level): in the comparison before acquisition or execution, repository identity means the repository and its path, not its revision, and that path is compared with the top level of the worktree the diff comes from, not with whichever checkout the role runs in; a set frozen against another checkout than the one the diff comes from (for example the main checkout while the diff comes from a linked worktree) withdraws the approval and is a misfire, not a pass, while a revision difference alone does not.
 
 `runbooks` lists the runbooks the orchestrator selected for that task (step 3
 of the skill), one entry per runbook, written as `<runbook path> (runbook;
@@ -186,7 +148,11 @@ Before handback the implementer runs the knowledge bundle check over the
 whole configured bundle at the head of its delta when the repository has a
 configured bundle, and the drift check over base..head when one is connected,
 and reports their outcome in `tests.executed`; an
-unavailable check is reported as a limitation, not a pass. Every claimed check
+unavailable check is reported as a limitation, not a pass. A failed check is
+reported as the failure it is; a skipped, acknowledged, limited or
+inconclusive result stays a non-pass and is never accepted silently. A named
+check whose result is missing from an implementer or reviewer return is not a
+pass and is requested again. Every claimed check
 result in `tests.executed` or `summary` carries the path
 of a recorded verify envelope or the exact command plus its exit code. These
 use the existing fields; no field is added. The reviewer verifies claimed
@@ -361,11 +327,6 @@ tasks:
       - ""
     dependencies:
       - ""
-    verification_set:
-      reference: ""
-      digest: ""
-      repository_identity: ""
-      snapshot: ""
     risk: low | medium | high
 recommended_order:
   - T-001

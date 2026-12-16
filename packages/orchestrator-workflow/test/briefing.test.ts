@@ -242,22 +242,12 @@ describe("validateBriefing: the input contract, per role", () => {
   });
 });
 
-describe("validateBriefing: runbooks and verification_set", () => {
-  const withVerificationSet = (set: unknown) =>
-    briefing("implementer", { verification_set: set });
-  const fullSet = {
-    reference: "set-1",
-    digest: "abc",
-    repository_identity: "repo",
-    snapshot: ".ai/runs/x/snapshot.json",
-  };
-
+describe("validateBriefing: runbooks", () => {
   describe.each(["advisor", "explorer", "task_slicer"] as const)(
     "on a %s briefing",
     (role) => {
       it.each(ROLE_RESTRICTED_FIELDS)("reports %s", (field) => {
-        const value = field === "runbooks" ? [] : fullSet;
-        const result = check(briefing(role, { [field]: value }));
+        const result = check(briefing(role, { [field]: [] }));
         expect(result.valid).toBe(false);
         expect(result.diagnostics).toHaveLength(1);
         expect(result.diagnostics[0].path).toBe(field);
@@ -269,13 +259,12 @@ describe("validateBriefing: runbooks and verification_set", () => {
   );
 
   it.each(["implementer", "reviewer"] as const)(
-    "accepts runbooks entries and an optional verification_set on a %s briefing",
+    "accepts runbooks entries on a %s briefing",
     (role) => {
       const doc = briefing(role, {
         runbooks: [
           "docs/rb.md (runbook; trigger: pinned; authority: operator)",
         ],
-        verification_set: fullSet,
       });
       expect(check(doc).diagnostics).toEqual([]);
     },
@@ -285,39 +274,105 @@ describe("validateBriefing: runbooks and verification_set", () => {
     const result = check(briefing("implementer", { runbooks: [{ a: 1 }] }));
     expect(paths(result)).toEqual(["runbooks[0]"]);
   });
+});
 
-  it("accepts an empty verification_set mapping and one with an empty reference", () => {
-    expect(check(withVerificationSet({})).valid).toBe(true);
-    expect(
-      check(
-        withVerificationSet({
-          reference: "",
-          digest: "",
-          repository_identity: "",
-          snapshot: "",
-        }),
-      ).valid,
-    ).toBe(true);
-  });
+describe("validateBriefing: the removed verification_set field", () => {
+  const REMOVED_WARNING =
+    "verification_set was removed from the Subagent input contract; this empty one is ignored, delete it";
+  const fullSet = {
+    reference: "set-1",
+    digest: "abc",
+    repository_identity: "repo",
+    snapshot: ".ai/runs/x/snapshot.json",
+  };
+  const emptySkeleton = {
+    reference: "",
+    digest: "",
+    repository_identity: "",
+    snapshot: "",
+  };
 
-  it("reports a verification_set that is not a mapping or has a non-string member", () => {
-    expect(paths(check(withVerificationSet("set-1")))).toEqual([
-      "verification_set",
-    ]);
-    expect(
-      paths(check(withVerificationSet({ ...fullSet, digest: 5 }))),
-    ).toEqual(["verification_set.digest"]);
-  });
-
-  it("requires digest, repository identity and snapshot once the reference names a set", () => {
-    const result = check(withVerificationSet({ reference: "set-1" }));
-    expect(paths(result)).toEqual([
-      "verification_set.digest",
-      "verification_set.repository_identity",
-      "verification_set.snapshot",
-    ]);
-    const blank = check(withVerificationSet({ ...fullSet, snapshot: " " }));
-    expect(paths(blank)).toEqual(["verification_set.snapshot"]);
+  it.each([
+    ["absent", "implementer", undefined, "absent"],
+    ["null", "implementer", null, "empty"],
+    ["an empty mapping", "reviewer", {}, "empty"],
+    [
+      "the empty skeleton of the last release",
+      "implementer",
+      emptySkeleton,
+      "empty",
+    ],
+    [
+      "a whitespace-only reference",
+      "implementer",
+      { reference: "   " },
+      "empty",
+    ],
+    ["a null reference", "implementer", { reference: null }, "empty"],
+    ["an empty string", "implementer", "", "empty"],
+    [
+      "blank members, one of them unknown",
+      "reviewer",
+      { reference: " ", digest: null, extra: "  " },
+      "empty",
+    ],
+    ["null on a role without runbooks", "advisor", null, "empty"],
+    [
+      "no reference but another member",
+      "reviewer",
+      { digest: "abc" },
+      "removed",
+    ],
+    [
+      "a blank reference beside a filled member",
+      "implementer",
+      { reference: "", digest: "abc" },
+      "removed",
+    ],
+    [
+      "an unknown member with content",
+      "implementer",
+      { checks: ["npm test"] },
+      "removed",
+    ],
+    ["a number as the reference", "implementer", { reference: 5 }, "removed"],
+    ["a list as the reference", "reviewer", { reference: ["x"] }, "removed"],
+    [
+      "a boolean as the reference",
+      "implementer",
+      { reference: true },
+      "removed",
+    ],
+    ["the full set", "implementer", fullSet, "removed"],
+    ["a reference alone", "reviewer", { reference: "set-1" }, "removed"],
+    ["a string", "implementer", "set-1", "removed"],
+    ["a list", "implementer", ["set-1"], "removed"],
+    [
+      "the full set on a role without runbooks",
+      "task_slicer",
+      fullSet,
+      "removed",
+    ],
+  ] as const)("%s on a %s briefing: %s", (_name, role, value, outcome) => {
+    const doc = briefing(role);
+    if (value !== undefined) doc.verification_set = value;
+    const result = check(doc);
+    if (outcome === "removed") {
+      expect(result.valid).toBe(false);
+      // One finding, so the field is not also read as an unknown field.
+      expect(result.diagnostics).toHaveLength(1);
+      expect(result.diagnostics[0].path).toBe("verification_set");
+      expect(result.diagnostics[0].expected).toContain("was removed");
+      expect(result.diagnostics[0].expected).toContain("acceptance_criteria");
+      expect(result.diagnostics[0].expected).toContain("constraints");
+      expect(result.warnings).toEqual([]);
+      return;
+    }
+    expect(result.diagnostics).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(result.warnings).toEqual(
+      outcome === "empty" ? [REMOVED_WARNING] : [],
+    );
   });
 });
 
@@ -802,10 +857,6 @@ describe("validateBriefing: the input text", () => {
       join(PACKAGE_DIR, "assets/skill/references/test-rules.md"),
       "utf8",
     ),
-    verification: readFileSync(
-      join(PACKAGE_DIR, "assets/skill/references/verification-set-rules.md"),
-      "utf8",
-    ),
     replay: readFileSync(
       join(PACKAGE_DIR, "assets/skill/references/github-actions-replay.md"),
       "utf8",
@@ -816,16 +867,9 @@ describe("validateBriefing: the input text", () => {
 
   it.each([
     ["test rules alone", [REFERENCES.test]],
-    ["verification set rules alone", [REFERENCES.verification]],
     ["github actions replay rules alone", [REFERENCES.replay]],
-    [
-      "all three, one order",
-      [REFERENCES.test, REFERENCES.verification, REFERENCES.replay],
-    ],
-    [
-      "all three, another order",
-      [REFERENCES.replay, REFERENCES.test, REFERENCES.verification],
-    ],
+    ["both, one order", [REFERENCES.test, REFERENCES.replay]],
+    ["both, another order", [REFERENCES.replay, REFERENCES.test]],
     [
       "test rules heading with trailing spaces",
       [REFERENCES.test.replace(/^(.*)\n/, "$1   \n")],
@@ -856,6 +900,11 @@ describe("validateBriefing: the input text", () => {
       [AFTER_WARNING],
     ],
     ["an unrecognised heading", "## Something\n\ntext\n", [AFTER_WARNING]],
+    [
+      "the heading of the removed verification set rules",
+      "## Verification set rules\n\ntext\n",
+      [AFTER_WARNING],
+    ],
   ])("still warns for trailing text: %s", (_name, trailing, warnings) => {
     const yaml = stringifyYaml(briefing("explorer"));
     const result = validateBriefing(`\`\`\`yaml\n${yaml}\`\`\`\n${trailing}`);
@@ -3650,7 +3699,7 @@ describe("validateBriefing: the never-droppable duty names", () => {
   });
 });
 
-describe("validateBriefing: lists, runbooks and the verification set at the edges", () => {
+describe("validateBriefing: lists and runbooks at the edges", () => {
   it("reports a whitespace-only list element", () => {
     for (const key of [
       "constraints",
@@ -3662,13 +3711,6 @@ describe("validateBriefing: lists, runbooks and the verification set at the edge
         { path: `${key}[1]`, expected: "non-empty string", got: '"   "' },
       ]);
     }
-  });
-
-  it("does not require the rest of a verification_set when its reference is whitespace only", () => {
-    const result = check(
-      briefing("implementer", { verification_set: { reference: "   " } }),
-    );
-    expect(result.diagnostics).toEqual([]);
   });
 
   it("reports runbooks: null on a role that must not carry it, and on one that must", () => {
@@ -3685,11 +3727,6 @@ describe("validateBriefing: lists, runbooks and the verification set at the edge
     expect(implementer.diagnostics).toMatchObject([
       { path: "runbooks", got: "null" },
     ]);
-  });
-
-  it("reports verification_set: null on a role that must not carry it", () => {
-    const result = check(briefing("advisor", { verification_set: null }));
-    expect(paths(result)).toEqual(["verification_set"]);
   });
 });
 

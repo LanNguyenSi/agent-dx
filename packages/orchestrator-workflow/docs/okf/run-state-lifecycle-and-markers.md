@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-12-16T13:12:53Z
+timestamp: 2026-12-16T13:23:25Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -30,7 +30,7 @@ sources:
 One unit of work lives in `.ai/runs/YYYY-MM-DD-<slug>/`, seven files
 `00-goal.md` through `06-handoff.md` (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:78#"  05-review-findings.md").
 The orchestrator creates it by copying `.ai/workflow/templates/`
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:83-84#"the files as the run progresses. The newest run"; packages/orchestrator-workflow/README.md:130#"one directory per unit of work, newest = active";
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:83-84#"the files as the run progresses. The newest run"; packages/orchestrator-workflow/README.md:121#"one directory per unit of work, newest = active";
 packages/orchestrator-workflow/INSTALL-AGENT.md:68-69#"(new files)."; packages/orchestrator-workflow/INSTALL-AGENT.md:192-197#"instead: it sources its defaults from the operator"). The newest run
 directory is the active one unless a `.ai/run` pointer names one
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:84-85#"pointer names one (see below);", see the pointer section below); older
@@ -164,7 +164,7 @@ read as-is and the verdict layer blocks it, since `<sha>` is not a commit
 sha. Unlike the pointer, this marker line is written into a
 tracked run file, not gitignored: the README and the manual-install doc both
 note the pointer is machine-local and add it to `.gitignore`
-(packages/orchestrator-workflow/README.md:136#"it to the repository's";
+(packages/orchestrator-workflow/README.md:127#"it to the repository's";
 packages/orchestrator-workflow/INSTALL-AGENT.md:69-72#"repository's";
 packages/orchestrator-workflow/INSTALL-AGENT.md:226-228#"repository's").
 
@@ -422,10 +422,10 @@ section
 `SKILL.md` and the reference's Intent only point there. `single` makes
 `01-plan.md` and `02-tasks.md` optional (it records its runbook selection in `03-decisions.md` instead of `01-plan.md`'s `## Runbooks` section) and keeps `04-implementation-summary.md`
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:265#"Run files per mode:"),
-because the verification set, the mutation probes, and the run's own runbook consultation record
-(packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:87#"## Runbooks Consulted")
+because the verification checks, the mutation probes, and the run's own runbook consultation record
+(packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:73#"## Runbooks Consulted")
 live there; `batch` adds an Integration section to the same template
-(packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:102#"## Integration").
+(packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:88#"## Integration").
 The marker line and its explanatory comment deliberately avoid naming both
 tokens of a run-base marker, which the consuming reader would flag as a
 malformed run-base attempt; the pin for that is
@@ -445,7 +445,7 @@ each, and ends by pointing to the run-state and harness reference, which
 defines the modes. The charter no longer lists run state or the keyed
 run-base marker.
 The README has a short "Run modes" section
-(packages/orchestrator-workflow/README.md:222#"## Run modes")
+(packages/orchestrator-workflow/README.md:213#"## Run modes")
 that links the reference. Both sites only name the modes and point to the
 section; no test pins that they stay free of a definition. A policy-section change
 reaches an existing install only with its next `init` or `apply`.

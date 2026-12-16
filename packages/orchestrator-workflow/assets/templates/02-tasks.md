@@ -8,17 +8,6 @@
 
 <!-- What this task should achieve. -->
 
-**Verification Set**
-
-<!-- Leave this section empty when the repository has no resolved verification set.
-Otherwise: checked-in path, repository identity, and run-local frozen snapshot. The
-digest recorded in the briefing is what carries the orchestrator's approval
-of the resolved argv to the implementer and reviewer. The
-orchestrator approves effective config/scripts before any acquisition or
-execution; include an ordered bundle check for each configured knowledge
-bundle (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`)
-whenever one exists. -->
-
 **Relevant Files / Areas**
 
 - <!-- path or area -->

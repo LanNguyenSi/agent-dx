@@ -35,10 +35,11 @@ Rules:
   gate by its threshold and pass/fail counts, not a run-specific percentage.
   When the briefing carries the test rules (T1 to T5), follow them, and state
   per new test or table the regression it catches in `tests.added_or_updated`.
-- When your briefing names a `verification_set` (a non-empty
-  `verification_set.reference`), it also carries that set's rules: follow them,
-  and report a named set that arrives without them as an open question instead
-  of running it.
+- Run the repository commands that the briefing or this prompt asks for, with
+  the preparation steps they need. You may also run scripts or configuration
+  that your own task changes within `allowed_changes`; name those in your
+  return. Any other repository command needs the orchestrator's approval:
+  report it as an open question instead of running it.
 - Always include the bundle check for each configured knowledge bundle
   (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`), even for
   unrelated edits.
@@ -165,11 +166,8 @@ Rules:
   read that check's own log. The bundle check's exit code covers errors
   only: read its finding count from the full log and compare with the base
   count your briefing names; a higher count or a newly stale doc is a
-  finding. The chain never replaces, reorders or extends a named
-  verification set, which runs as the briefing says; the chain covers only
-  the checks outside that set. Report every chain check
-  under `tests.executed` with its envelope path or its exact command and
-  exit code.
+  finding. Report every chain check under `tests.executed` with its
+  envelope path or its exact command and exit code.
 - Only claim a check, in a comment, a commit message, or your report, that
   you ran yourself. Never write run-internal identifiers (criterion, task,
   decision, or review round IDs from the run files) into code, comments,
