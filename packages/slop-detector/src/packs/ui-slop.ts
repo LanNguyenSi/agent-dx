@@ -309,7 +309,7 @@ function classifyColor(token: string): ColorClass {
   }
   // hsl()/hsla()
   const hslMatch =
-    /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*(?:deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/.exec(
+    /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:\s*deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/.exec(
       t,
     );
   if (hslMatch) {
@@ -690,7 +690,7 @@ const monospaceEverywhere: Rule = {
 // ─────────────────────────── Rule 6: flat-type-hierarchy ───
 
 function fontSizeToPx(value: string): number | null {
-  const m = /^(-?\d*\.?\d+)\s*(px|rem|em|pt|%)?$/i.exec(value.trim());
+  const m = /^(-?(?:\d+|\d*\.\d+))\s*(px|rem|em|pt|%)?$/i.exec(value.trim());
   if (!m) return null;
   const n = Number(m[1]);
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -793,7 +793,7 @@ function isFocusReplacement(d: { prop: string; value: string }): boolean {
     BORDER_PAINT_PROP.test(prop);
   if (!paints) return false;
   const value = d.value
-    .replace(/\s*!important\s*$/i, "")
+    .replace(/!important\s*$/i, "")
     .trim()
     .toLowerCase();
   return value.length > 0 && !NON_PAINTING_VALUE.test(value);
@@ -813,11 +813,20 @@ const OUTLINE_INVISIBLE_TOKEN =
   /(?:^|\s)(?:none|hidden|transparent|0|0px|initial|unset|inherit|revert|revert-layer)(?=\s|$)/i;
 
 function outlinePaints(value: string): boolean {
-  const v = value.replace(/\s*!important\s*$/i, "").trim();
+  const v = value.replace(/!important\s*$/i, "").trim();
   if (v.length === 0 || OUTLINE_REMOVED_VALUE.test(v)) return false;
   // Colour functions such as `rgb(0 0 0)` carry bare `0` arguments; test the
   // tokens outside parentheses only.
-  return !OUTLINE_INVISIBLE_TOKEN.test(v.replace(/\([^)]*\)/g, "()"));
+  // A call is cut up to its `)`, so only the text up to the last `)` is
+  // scanned: every `(` that is never closed would otherwise look for a `)`
+  // through the rest of the value, which costs time quadratic in its length.
+  const lastClose = v.lastIndexOf(")");
+  const outside =
+    lastClose === -1
+      ? v
+      : v.slice(0, lastClose + 1).replace(/\([^)]*\)/g, "()") +
+        v.slice(lastClose + 1);
+  return !OUTLINE_INVISIBLE_TOKEN.test(outside);
 }
 
 // True when the declarations set a visible outline (the last outline
@@ -841,7 +850,7 @@ function resetsProperty(decls: Decl[], prop: string): boolean {
       (d.prop.startsWith(`${prop}-`) &&
         NON_PAINTING_VALUE.test(
           d.value
-            .replace(/\s*!important\s*$/i, "")
+            .replace(/!important\s*$/i, "")
             .trim()
             .toLowerCase(),
         )),

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Crafted input no longer stalls these rules.** A comment line of a few thousand `*` followed by another character took seconds in one regex test of `comment-slop/ascii-banner` (about 1.5 s for 2000, growing with the cube of the length), and a block comment of `todo old`, a long run of spaces and a second line did the same in `comment-slop/orphan-markers`. Both rules now decide a line in linear time with the same verdicts. The same repair covers `prose-slop/hedging-opener` (a text of blank lines), `agent-tics/stray-invoke-tag` (repeated `<invoke ` that is never closed), `placement-slop` (repeated `](` that is never closed, which the home-path, dated-evidence, opaque-id and tally-phrase rules read through), `workflow-slop` (repeated `${{` that is never closed, and a long run of `#` after a pinned `uses:`) and in `ui-slop` the `font-size` number read and the hsl() colour read of `ai-color-palette`. Some `ui-slop` rules (the pack is off by default), `comment-slop/comment-restates-next-line` on many comment lines in a row, and `prose-slop/redundant-note` and `prose-slop/tldr-at-end` (off by default) still take time quadratic in the length of a crafted file.
 - **semver 7.8.6 in the lockfile.** Lockfile-only update of 1 vulnerable record for GHSA-rfgr-cjwv-66j6 (moderate; quadratic CPU use when parsing a crafted version range). No source or dependency-range changes.
 
 ## [0.10.2] - 2026-12-15

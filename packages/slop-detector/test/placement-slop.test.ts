@@ -1170,3 +1170,42 @@ describe("placement-slop: the actual repo-root slop.config.yml stays in sync wit
     expect(tildeEntries).toEqual(["~/"]);
   });
 });
+
+describe("placement-slop: markdown link targets as excluded spans", () => {
+  const homePathHits = (text: string) =>
+    checkText(text, "x/SKILL.md", baseOpts()).filter(
+      (x) => x.ruleId === "placement-slop/home-path",
+    );
+
+  // The link target is excluded when its `(` is closed by a `)` with no space
+  // in between; everything else around it is still scanned.
+  it.each([
+    ["a path inside a link target", "see [x](/home/bob/y) here", 0],
+    ["two links, the second with a path", "[a](b) and [c](/home/carl/d)", 0],
+    ["a link target that is never closed", "see [x](/home/bob/y here", 1],
+    ["a space inside the link target", "see [x](/home/bob/y z) here", 1],
+    ["a path after a closed link", "[x](y) then /home/bob/z", 1],
+    ["a path before an open link", "/home/bob/z then [x](y", 1],
+  ])("%s", (_name, text, expected) => {
+    expect(homePathHits(text)).toHaveLength(expected);
+  });
+
+  // Every `](` that was never closed took the rest of the text to look for its
+  // `)`, so a text of them cost the square of its length (about 14 s for 100000
+  // characters with the former pattern). The CPU bound is far above the linear
+  // cost.
+  it("checks 100000 characters of unclosed link openers in linear time", () => {
+    // No `)`, one before the openers, and one after them that closes none.
+    for (const text of [
+      `${"](".repeat(50000)} ~/x`,
+      `) ${"](".repeat(50000)} ~/x`,
+      `${"](".repeat(50000)} ) ~/x`,
+    ]) {
+      const started = process.cpuUsage();
+      const v = homePathHits(text);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(1);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    }
+  }, 60000);
+});

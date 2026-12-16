@@ -6141,3 +6141,112 @@ describe("workflow-slop/node20-action-major in composite action metadata files",
     expect(node20Violations(text, "docs/example.yml")).toHaveLength(0);
   });
 });
+
+describe("workflow-slop: expression and version-comment scans in linear time", () => {
+  const cpuMs = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1000;
+
+  // `${{ ... }}` is read up to the first `}}`; an expression that is never
+  // closed is not read.
+  it.each([
+    ["one closed expression", "echo ${{ steps.a.outputs.b }}", 1],
+    [
+      "two closed expressions",
+      "echo ${{ steps.a.outputs.b }} ${{ inputs.c }}",
+      2,
+    ],
+    ["an unclosed expression and no closer", "echo ${{ steps.a.outputs.b", 0],
+    ["a closer and no opener", "echo steps.a.outputs.b }}", 0],
+    [
+      "a closed expression after an unclosed opener",
+      "echo ${{ ${{ steps.a.outputs.b }}",
+      1,
+    ],
+    [
+      "a closed expression, then an unclosed opener",
+      "echo ${{ inputs.c }} ${{ x",
+      1,
+    ],
+  ])("run-expression: %s", (_name, run, expected) => {
+    const text = [
+      "on: push",
+      "jobs:",
+      "  j:",
+      "    steps:",
+      `      - run: ${run}`,
+    ].join("\n");
+    const v = runViolations(text).filter(
+      (x) => x.ruleId === "workflow-slop/run-expression",
+    );
+    expect(v).toHaveLength(expected);
+  });
+
+  // Every `${{` that was never closed took the rest of the text to look for
+  // its `}}` (about 36 s for 1 MiB with the former pattern). The CPU bound is
+  // far above the linear cost.
+  it("run-expression: checks 1000000 characters of unclosed openers in linear time", () => {
+    // With a `}}` early in the text only the text up to it is read; with none
+    // there is nothing to read. Both shapes must stay linear.
+    for (const value of [
+      "echo ${{ ".repeat(250000),
+      `echo }} ${"${{ ".repeat(250000)}`,
+    ]) {
+      const text = [
+        "on: push",
+        "jobs:",
+        "  j:",
+        "    steps:",
+        `      - run: ${value}`,
+      ].join("\n");
+      const started = process.cpuUsage();
+      const v = runViolations(text);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(0);
+      expect(cpuMs(usage)).toBeLessThan(5000);
+    }
+  }, 60000);
+
+  // The version comment is the first `# vN` after a `#` on the line of the
+  // `uses:` value.
+  it.each([
+    ["a version comment", "# v4", 1],
+    ["no space after the hash", "#v4", 1],
+    ["a note and a version after a second hash", "# note # v4", 1],
+    ["a version after text", "# pinned, v4", 1],
+    ["a comment without a version", "# pinned", 0],
+    ["a version that is part of a word", "# vv4", 0],
+    ["a version with a suffix", "# v4x", 0],
+    ["a version of an unlisted major", "# v99", 0],
+    ["a version after a carriage return", "# a\r v4", 0],
+  ])("node20-action-major comment: %s", (_name, comment, expected) => {
+    const text = [
+      "on: push",
+      "jobs:",
+      "  j:",
+      "    steps:",
+      `      - uses: actions/checkout@8f4b7f8864 ${comment}`,
+    ].join("\n");
+    const v = runViolations(text).filter(
+      (x) => x.ruleId === "workflow-slop/node20-action-major",
+    );
+    expect(v).toHaveLength(expected);
+  });
+
+  // Each `#` took the rest of the line to look for a version (about 3 s for
+  // 100000 with the former pattern). The CPU bound is far above the linear cost.
+  it("node20-action-major comment: checks 100000 hashes in linear time", () => {
+    const text = [
+      "on: push",
+      "jobs:",
+      "  j:",
+      "    steps:",
+      `      - uses: actions/checkout@8f4b7f8864 ${"#".repeat(100000)}`,
+    ].join("\n");
+    const started = process.cpuUsage();
+    const v = runViolations(text);
+    const usage = process.cpuUsage(started);
+    expect(
+      v.filter((x) => x.ruleId === "workflow-slop/node20-action-major"),
+    ).toHaveLength(0);
+    expect(cpuMs(usage)).toBeLessThan(2000);
+  }, 60000);
+});

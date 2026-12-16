@@ -394,6 +394,38 @@ describe("ui-slop/flat-type-hierarchy", () => {
     expect(v).toHaveLength(0);
   });
 
+  // The three sizes are within a ratio of 1.125 only when every value is read
+  // as a number, so the verdict shows how the value was parsed.
+  it.each([
+    ["decimal with a unit", ["16px", "17px", "18.0px"], 1],
+    ["unitless integer", ["16px", "17px", "18"], 1],
+    ["leading dot", [".5px", ".55px", ".6px"], 1],
+    ["negative size is skipped", ["16px", "17px", "-18px"], 0],
+    ["trailing dot is no number", ["16px", "17px", "18."], 0],
+    ["dot without digits is no number", ["16px", "17px", "."], 0],
+    ["letters after the digits", ["16px", "17px", "18x"], 0],
+  ])("reads the font-size value: %s", (_name, sizes, expected) => {
+    const body = sizes
+      .map((size, i) => `.s${i} { font-size: ${size}; }`)
+      .join("\n");
+    const v = run("ui-slop/flat-type-hierarchy", css(body));
+    expect(v).toHaveLength(expected);
+  });
+
+  // A long run of digits that ends in a letter is the input that made the
+  // former number pattern retry the digits at every split (quadratic). With
+  // 100000 digits it would take seconds; the bound only guards against a hang.
+  it("parses a font-size of 100000 digits in linear time", () => {
+    const file = css(
+      `.a { font-size: ${"1".repeat(100000)}x; }\n.b { font-size: 16px; }\n`,
+    );
+    const started = process.cpuUsage();
+    const v = run("ui-slop/flat-type-hierarchy", file);
+    const usage = process.cpuUsage(started);
+    expect(v).toHaveLength(0);
+    expect((usage.user + usage.system) / 1000).toBeLessThan(5000);
+  });
+
   it("does not flag when only ONE consecutive ratio is below 1.125 (mixed scale)", () => {
     // 8 → 16 is a 2× jump (healthy); 16 → 17 → 18 are close. The scale as
     // a whole is not flat, so the rule should stay quiet.
@@ -1147,4 +1179,124 @@ describe("CSS comment stripping skips unquoted url( bodies", () => {
       ),
     ).toEqual([]);
   });
+});
+
+describe("ui-slop: hsl() colour and `!important` in value reads", () => {
+  const cpuMs = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1000;
+
+  // The purple stop only counts when its hsl() value is read, so the verdict
+  // shows which spellings are: unit and separators.
+  it.each([
+    ["commas", "hsl(270, 70%, 50%)", 1],
+    ["spaces", "hsl(270 70% 50%)", 1],
+    ["deg unit", "hsl(270deg 70% 50%)", 1],
+    ["deg unit after a space", "hsl(270 deg 70% 50%)", 1],
+    ["hsla", "hsla(270, 70%, 50%, 0.5)", 1],
+    ["no separator after deg", "hsl(270deg70% 50%)", 0],
+    ["comma before deg", "hsl(270 ,deg 70% 50%)", 0],
+    ["no percent sign", "hsl(270 70 50%)", 0],
+  ])("ai-color-palette reads hsl(): %s", (_name, purple, expected) => {
+    const v = run(
+      "ui-slop/ai-color-palette",
+      css(
+        `.bg { background: linear-gradient(90deg, ${purple}, hsl(185, 80%, 50%)); }`,
+      ),
+    );
+    expect(v).toHaveLength(expected);
+  });
+
+  // A run of spaces after the hue was retried at every split between two
+  // quantifiers (about 10 s for 100000 with the former pattern). The CPU bound
+  // is far above the linear cost.
+  it("ai-color-palette: checks an hsl() of 100000 spaces in linear time", () => {
+    const file = css(
+      `.bg { background: linear-gradient(90deg, hsl(270 ${" ".repeat(100000)}x), hsl(185, 80%, 50%)); }`,
+    );
+    const started = process.cpuUsage();
+    const v = run("ui-slop/ai-color-palette", file);
+    const usage = process.cpuUsage(started);
+    expect(v).toHaveLength(0);
+    expect(cpuMs(usage)).toBeLessThan(2000);
+  }, 60000);
+
+  // The value of an outline is read without a trailing `!important` and the
+  // whitespace around it.
+  it.each([
+    ["none", "outline: none !important", 1],
+    ["none, no space", "outline: none!important", 1],
+    ["none, upper case and trailing space", "outline: none  !IMPORTANT  ", 1],
+    ["a visible outline", "outline: 2px solid red !important", 0],
+    [
+      "a painting box-shadow replacement",
+      "outline: none; box-shadow: 0 0 2px blue !important",
+      0,
+    ],
+    [
+      "a non-painting box-shadow replacement",
+      "outline: none; box-shadow: none !important",
+      1,
+    ],
+  ])("focus-outline-removed with !important: %s", (_name, decls, expected) => {
+    const v = run(
+      "ui-slop/focus-outline-removed",
+      css(`button:focus { ${decls}; }`),
+    );
+    expect(v).toHaveLength(expected);
+  });
+
+  // An earlier :focus-visible block keeps a border as the indicator unless the
+  // :focus block resets it, and `border-width: 0 !important` is such a reset.
+  it("focus-outline-removed: a border-width reset with !important resets an earlier border", () => {
+    const v = run(
+      "ui-slop/focus-outline-removed",
+      css(
+        `button:focus-visible { border: 2px solid red; }\nbutton:focus { outline: none; border-width: 0 !important; }`,
+      ),
+    );
+    expect(v).toHaveLength(1);
+  });
+
+  // A later :focus-visible block excuses the removal only when its outline
+  // paints; a bare `0` or `none` token counts outside a call, not inside one.
+  it.each([
+    ["a colour function with bare 0 arguments", "1px solid rgb(0 0 0)", 0],
+    ["a 0 inside a closed call", "solid red (0)", 0],
+    ["transparent with no space before !important", "transparent!important", 1],
+    ["a bare 0 after a closed call", "rgb(1 1 1) 0", 1],
+    ["a bare 0 before a closed call", "0 solid rgb(1 1 1)", 1],
+    ["a bare 0 after an open call", "solid (x 0", 1],
+    ["a 0 inside a call that follows an open call", "solid (x (0)", 0],
+  ])(
+    "focus-outline-removed, later :focus-visible: %s",
+    (_name, outline, expected) => {
+      const v = run(
+        "ui-slop/focus-outline-removed",
+        css(
+          `button:focus { outline: none; }\nbutton:focus-visible { outline: ${outline}; }`,
+        ),
+      );
+      expect(v).toHaveLength(expected);
+    },
+  );
+
+  // Every `(` that was never closed took the rest of the value to look for its
+  // `)` (about 0.7 s for 20000 with the former pattern, and the square of the
+  // length beyond). The CPU bound is far above the linear cost.
+  it("focus-outline-removed: checks 100000 unclosed parentheses in linear time", () => {
+    // With a `)` early in the value only the text up to the last one is cut
+    // up; with none there is nothing to cut. Both shapes must stay linear.
+    for (const outline of [
+      `${"(1".repeat(50000)}`,
+      `(1) ${"(1".repeat(50000)}`,
+    ]) {
+      const file = css(
+        `button:focus { outline: none; }\nbutton:focus-visible { outline: ${outline}; }`,
+      );
+      const started = process.cpuUsage();
+      const v = run("ui-slop/focus-outline-removed", file);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(0);
+      expect(cpuMs(usage)).toBeLessThan(2000);
+    }
+  }, 60000);
 });

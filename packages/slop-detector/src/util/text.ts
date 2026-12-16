@@ -99,6 +99,28 @@ export function findAllRegex(
   return results;
 }
 
+/**
+ * `findAllRegex` for a pattern whose every match ends with `closer`: only the
+ * text up to the last `closer` is scanned, and there is nothing to find when
+ * the text has none. A pattern of the shape `open ... close` otherwise retries
+ * every unclosed opener against the whole rest of the text, so a file that
+ * repeats the opener and never closes it costs time quadratic in its length.
+ * The matches and their offsets are those of `findAllRegex` over the whole
+ * text, because a match cannot end after the last `closer`. The cost is linear
+ * only for a pattern whose opener can fail nowhere but at the end of the text
+ * (`[^>]*>`, `[\s\S]*?}}`); one that also stops elsewhere, such as at
+ * whitespace, still retries every opener before a late `closer`.
+ */
+export function findAllRegexClosedBy(
+  text: string,
+  re: RegExp,
+  closer: string,
+): Array<{ index: number; match: string; groups: RegExpExecArray }> {
+  const last = text.lastIndexOf(closer);
+  if (last === -1) return [];
+  return findAllRegex(text.slice(0, last + closer.length), re);
+}
+
 // Backtick and tilde fences are the two fence styles Markdown (CommonMark
 // / GFM) recognizes; an indented (four-space) code block is deliberately
 // NOT stripped here -- see docs/review-slop.md for why.

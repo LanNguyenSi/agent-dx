@@ -203,3 +203,47 @@ describe("agent-tics", () => {
     ).toBeUndefined();
   });
 });
+
+describe("agent-tics/stray-invoke-tag", () => {
+  const hits = (text: string) =>
+    checkText(text, "x.md", baseOpts()).filter(
+      (x) => x.ruleId === "agent-tics/stray-invoke-tag",
+    );
+
+  // One row per shape of tag: closed or not, the tag names, a line break
+  // inside, several tags with the last one open.
+  it.each([
+    ["opening tag with an attribute", '<invoke name="x">', 1],
+    ["closing tag", "</invoke>", 1],
+    ["function_calls tag with attributes", "<function_calls a=1>", 1],
+    ["tag name and a line break before the end", "<invoke\nname=x>", 1],
+    ["tag that is never closed", '<invoke name="x"', 0],
+    ["longer tag name", "<invokes>", 0],
+    [
+      "two tags and a third that is never closed",
+      "<invoke a><invoke b> <invoke c",
+      2,
+    ],
+    ["an open tag before a closed one", "<invoke a <invoke b>", 1],
+  ])("%s", (_name, text, expected) => {
+    expect(hits(text)).toHaveLength(expected);
+  });
+
+  // Every opener that was never closed took the rest of the text to look for
+  // its `>`, so a text of openers cost the square of its length (about 50 s for
+  // 1 MiB with the former pattern). The CPU bound is far above the linear cost.
+  it("checks 1000000 characters of unclosed openers in linear time", () => {
+    // With a `>` early in the text only the text up to it is read; with none
+    // there is nothing to read. Both shapes must stay linear.
+    for (const text of [
+      "<invoke ".repeat(125000),
+      `> ${"<invoke ".repeat(125000)}`,
+    ]) {
+      const started = process.cpuUsage();
+      const v = hits(text);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(0);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    }
+  }, 60000);
+});

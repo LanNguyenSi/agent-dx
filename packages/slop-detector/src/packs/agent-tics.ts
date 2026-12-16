@@ -1,6 +1,7 @@
 import type { FileTarget, PackDefinition, Rule, Violation } from "../types.js";
 import {
   findAllRegex,
+  findAllRegexClosedBy,
   offsetToLineCol,
   stripFencedCode,
   stripInlineCode,
@@ -65,13 +66,14 @@ const strayInvokeTag: Rule = {
     "Tool-call XML wrappers (`<invoke>`, `<function_calls>`, `<parameter>`) leaking into committed text or prose is a copy-paste artefact from agent serialisation, not real content.",
   appliesTo: appliesEverywhere,
   check({ file }) {
-    return findAllRegex(scanText(file), STRAY_INVOKE_TAG).map((m) =>
-      makeViolation(
-        strayInvokeTag,
-        file,
-        m,
-        `Stray tool-call tag \`${m.match}\` — looks like leaked agent XML wrapping`,
-      ),
+    return findAllRegexClosedBy(scanText(file), STRAY_INVOKE_TAG, ">").map(
+      (m) =>
+        makeViolation(
+          strayInvokeTag,
+          file,
+          m,
+          `Stray tool-call tag \`${m.match}\` — looks like leaked agent XML wrapping`,
+        ),
     );
   },
 };

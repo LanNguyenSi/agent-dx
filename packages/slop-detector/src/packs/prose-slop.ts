@@ -8,7 +8,7 @@ import {
 
 const EM_DASH = /—/g;
 const HEDGING_OPENER =
-  /(^|[\n.!?]\s+)(It is important to note(?: that)?|It('|')s worth noting(?: that)?|Furthermore|Moreover|In conclusion|In summary|Notably|Additionally|That being said|It should be noted)\b/gim;
+  /(^|[.!?]\s+|\n[^\S\n]+)(It is important to note(?: that)?|It('|')s worth noting(?: that)?|Furthermore|Moreover|In conclusion|In summary|Notably|Additionally|That being said|It should be noted)\b/gim;
 const MARKETING_ADJECTIVES =
   /\b(seamless(?:ly)?|robust|powerful|cutting-?edge|state-of-the-art|world-?class|enterprise-?grade|blazing\s?fast|next-?gen(?:eration)?|game-?changing|revolutionary|industry-?leading|best-in-class)\b/gi;
 const DELVE_TAPESTRY =
