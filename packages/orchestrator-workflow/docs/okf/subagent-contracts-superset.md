@@ -3,7 +3,7 @@ type: invariant
 title: Subagent Contracts and the Slicer-Superset Invariant
 description: The five subagent I/O contracts, where they are duplicated, the task-slicer-superset invariant, and the misfire rule that keeps subagent output honest.
 tags: [subagent-contracts, slicer-superset, misfire-rule, io-contract-duplication, read-only-roles]
-timestamp: 2026-12-16T13:23:25Z
+timestamp: 2026-12-16T14:03:13Z
 sources:
   - packages/orchestrator-workflow/assets/agents/explorer.md
   - packages/orchestrator-workflow/assets/agents/task-slicer.md
@@ -710,7 +710,7 @@ sites (both blank when `Closure Kind` is not `enumerated`), and the
 closure kind, `enumerated | source` -- `not_applicable` never appears in
 this table, since a row exists only for a round that fixed a finding,
 never for the task's first round
-(`packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:53#"never appears"`).
+(`packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:55#"never appears"`).
 
 The pins that hold them: an exact sub-field-name pin at the implementer
 prompt, independent of the byte-for-byte cross-copy equality check, and the
