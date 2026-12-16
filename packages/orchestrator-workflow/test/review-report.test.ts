@@ -370,6 +370,7 @@ describe("validateReviewReport: fence handling", () => {
   // Fence detection is shared with `validate-briefing`. The time of a long
   // input is compared with the time of an input a tenth its size, so a slow
   // machine does not fail a linear scan and a quadratic one cannot pass.
+  // The return itself is unfenced: a fenced one would close the open fences.
   it.each([
     ["a run of backticks at the start", (n: number) => `${"`".repeat(n)}\n`],
     [
@@ -386,7 +387,7 @@ describe("validateReviewReport: fence handling", () => {
     ],
   ])("finds the fences in time linear in the input: %s", (_name, build) => {
     const timeOf = (n: number): number => {
-      const raw = `${build(n)}${fixture("valid.yaml")}`;
+      const raw = `${build(n)}${stringifyYaml(validDoc())}`;
       const started = performance.now();
       validateReviewReport(raw);
       return performance.now() - started;

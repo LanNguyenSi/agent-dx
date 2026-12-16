@@ -96,13 +96,13 @@ export const SKIP_CHECKS: readonly string[] = [
  * `withFieldOnly` marks the form that stays valid text in a briefing without
  * `narrow_round`: a round that is not narrow states its time budget there.
  */
-export interface OldLineForm {
+interface OldLineForm {
   prefix: string;
   key: (typeof NARROW_ROUND_KEYS)[number];
   withFieldOnly?: true;
 }
 
-export const OLD_LINE_FORMS: readonly OldLineForm[] = [
+const OLD_LINE_FORMS: readonly OldLineForm[] = [
   { prefix: "round: narrow", key: "findings" },
   { prefix: "time budget:", key: "time_budget", withFieldOnly: true },
   { prefix: "mandatory probes:", key: "mandatory_probes" },
@@ -250,19 +250,37 @@ function checkNonBlankString(
   }
 }
 
+/** What a finding about one list element says; the caller adds the path. */
+type ElementFinding = Pick<Diagnostic, "expected" | "got">;
+
 /**
- * A list of non-blank strings. A blank string is the unfilled `- ""` of the
- * contract's template, so it is reported like any other wrong element.
- * `except` names the elements a check of their own reports instead.
+ * The finding for a list element that is not a non-blank string. A blank
+ * string is the unfilled `- ""` of the contract's template, so it is reported
+ * like any other wrong element.
+ */
+function wrongElement(element: unknown): ElementFinding | undefined {
+  if (typeof element === "string" && element.trim().length > 0) {
+    return undefined;
+  }
+  return { expected: "non-empty string", got: describeValue(element) };
+}
+
+/**
+ * A list of non-blank strings. `checkElement` replaces the check of one
+ * element, which yields at most one finding.
  */
 function checkStringList(
   record: Record<string, unknown>,
   key: string,
   path: string,
   diagnostics: Diagnostic[],
-  options: { nonEmpty?: boolean; except?: (element: unknown) => boolean } = {},
+  options: {
+    nonEmpty?: boolean;
+    checkElement?: (element: unknown) => ElementFinding | undefined;
+  } = {},
 ): void {
   const value = record[key];
+  const checkElement = options.checkElement ?? wrongElement;
   const expected = options.nonEmpty
     ? "array of non-empty strings (at least one)"
     : "array of non-empty strings (may be empty)";
@@ -278,13 +296,9 @@ function checkStringList(
     diagnostics.push({ path, expected, got: "array(length=0)" });
   }
   value.forEach((element, index) => {
-    if (options.except?.(element)) return;
-    if (typeof element !== "string" || element.trim().length === 0) {
-      diagnostics.push({
-        path: `${path}[${index}]`,
-        expected: "non-empty string",
-        got: describeValue(element),
-      });
+    const finding = checkElement(element);
+    if (finding !== undefined) {
+      diagnostics.push({ path: `${path}[${index}]`, ...finding });
     }
   });
 }
@@ -389,73 +403,70 @@ function excerpt(text: string): string {
 }
 
 /**
- * The key of `narrow_round` that an old `constraints` line is written in
- * now, found by the line's start. A line is read the way the old forms were
- * written: after trimming and an optional list marker, case-insensitively.
- * Only the start of a line is read: a label later in a line, a wrapped
- * label (`` `time budget:` ``), another spelling of it and a line in prose
- * pass as ordinary constraints. The briefing is written by the orchestrator
- * itself; this check catches the old habit, not a determined evasion.
+ * The form an old `constraints` line is written in, found by the line's
+ * start. A line is read the way the old forms were written: after trimming
+ * and an optional list marker, case-insensitively. Only the start of a line
+ * is read: a label later in a line, a wrapped label (`` `time budget:` ``),
+ * another spelling of it and a line in prose pass as ordinary constraints.
+ * The briefing is written by the orchestrator itself; this check catches the
+ * old habit, not a determined evasion.
  */
-function oldLineForm(line: string, narrow: boolean): OldLineForm | undefined {
+function oldLineForm(line: string): OldLineForm | undefined {
   const text = line.replace(LIST_MARKER, "").trim().toLowerCase();
-  return OLD_LINE_FORMS.find(({ prefix, withFieldOnly }) => {
-    if (withFieldOnly && !narrow) return false;
-    if (!text.startsWith(prefix)) return false;
-    // `round: narrow` must not match `round: narrowing`.
-    return !/[a-z]$/.test(prefix) || !/[a-z]/.test(text.charAt(prefix.length));
-  });
+  return OLD_LINE_FORMS.find(({ prefix }) => text.startsWith(prefix));
 }
 
 /**
- * The old line a `constraints` element states, as text: a string's first
- * line that reads as an old form, or the `label: text` line that YAML makes
- * a one-key mapping of an unquoted `- label: text` item.
+ * The old lines a `constraints` element states, in their order: the lines of
+ * a string, or the `label: text` line that YAML makes a one-key mapping of
+ * an unquoted `- label: text` item.
  */
-function oldLineOf(
-  element: unknown,
-  narrow: boolean,
-): { form: OldLineForm; line: string } | undefined {
-  const lines: string[] = [];
+function oldLinesOf(element: unknown): { form: OldLineForm; line: string }[] {
+  let lines: string[] = [];
   if (typeof element === "string") {
-    lines.push(...element.split(/[\r\n]+/));
+    lines = element.split(/[\r\n]+/);
   } else if (isPlainRecord(element)) {
     const keys = Object.keys(element);
     if (keys.length === 1) {
       const value = element[keys[0]];
-      lines.push(`${keys[0]}: ${typeof value === "string" ? value : ""}`);
+      lines = [`${keys[0]}: ${typeof value === "string" ? value : ""}`];
     }
   }
-  for (const line of lines) {
-    const form = oldLineForm(line, narrow);
-    if (form !== undefined) return { form, line: line.trim() };
-  }
-  return undefined;
+  return lines.flatMap((line) => {
+    const form = oldLineForm(line);
+    return form === undefined ? [] : [{ form, line: line.trim() }];
+  });
 }
 
 /**
- * A `constraints` line in the text form of an earlier release (`round:
- * narrow`, `mandatory probes:`, ...) is a finding whether or not the briefing
- * has a `narrow_round`: the line would declare nothing, so the round would
- * run as a full one without a trace. The finding names the key to use. The
- * `time budget:` line is a finding only beside a `narrow_round`, which holds
- * the budget itself; a round that is not narrow states its budget there.
+ * The finding for one `constraints` element. A line in the text form of an
+ * earlier release (`round: narrow`, `mandatory probes:`, ...) is a finding
+ * whether or not the briefing has a `narrow_round`: the line would declare
+ * nothing, so the round would run as a full one without a trace. The finding
+ * names the key to use. The `time budget:` line is a finding only beside a
+ * `narrow_round`, which holds the budget itself; a round that is not narrow
+ * states its budget there. Any other mapping is a wrong element whose author
+ * most likely left the quotes out, so its finding says so.
  */
-function checkOldLineForms(
-  doc: Record<string, unknown>,
+function constraintFinding(
+  element: unknown,
   narrow: boolean,
-  diagnostics: Diagnostic[],
-): void {
-  if (!Array.isArray(doc.constraints)) return;
-  doc.constraints.forEach((element, index) => {
-    const found = oldLineOf(element, narrow);
-    if (found === undefined) return;
-    diagnostics.push({
-      path: `constraints[${index}]`,
-      expected: `no line starting with "${found.form.prefix}": a narrow round is declared by the \`${NARROW_ROUND_FIELD}\` field, write this line as \`${NARROW_ROUND_FIELD}.${found.form.key}\``,
-      got: excerpt(found.line),
-    });
-  });
+): ElementFinding | undefined {
+  const old = oldLinesOf(element).find(
+    ({ form }) => narrow || !form.withFieldOnly,
+  );
+  if (old !== undefined) {
+    return {
+      expected: `no line starting with "${old.form.prefix}": a narrow round is declared by the \`${NARROW_ROUND_FIELD}\` field, write this line as \`${NARROW_ROUND_FIELD}.${old.form.key}\``,
+      got: excerpt(old.line),
+    };
+  }
+  if (!isPlainRecord(element)) return wrongElement(element);
+  return {
+    expected:
+      "non-empty string (quote the whole line: YAML reads an unquoted `label: text` item as a mapping)",
+    got: describeValue(element),
+  };
 }
 
 function hasEntries(value: unknown): boolean {
@@ -753,9 +764,8 @@ export function validateBriefing(
   );
   checkContext(parsed, diagnostics);
   checkStringList(parsed, "constraints", "constraints", diagnostics, {
-    except: (element) => oldLineOf(element, narrow) !== undefined,
+    checkElement: (element) => constraintFinding(element, narrow),
   });
-  checkOldLineForms(parsed, narrow, diagnostics);
   checkStringList(parsed, "allowed_changes", "allowed_changes", diagnostics);
   checkStringList(
     parsed,

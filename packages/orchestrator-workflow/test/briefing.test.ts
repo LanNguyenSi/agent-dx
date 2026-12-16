@@ -21,7 +21,6 @@ import {
   DEFAULT_RULES_PATH,
   EXPECTED_OUTPUT_FORMAT,
   NARROW_ROUND_KEYS,
-  OLD_LINE_FORMS,
   ROLE_RESTRICTED_FIELDS,
   SKIP_CHECKS,
   STRUCTURAL_ONLY_NOTE,
@@ -210,7 +209,11 @@ describe("validateBriefing: the input contract, per role", () => {
     (role) => {
       const result = check(briefing(role, { acceptance_criteria: [] }));
       expect(result.diagnostics).toMatchObject([
-        { path: "acceptance_criteria", got: "array(length=0)" },
+        {
+          path: "acceptance_criteria",
+          expected: "array of non-empty strings (at least one)",
+          got: "array(length=0)",
+        },
       ]);
     },
   );
@@ -263,6 +266,17 @@ describe("validateBriefing: runbooks", () => {
       expect(check(doc).diagnostics).toEqual([]);
     },
   );
+
+  it("reports runbooks as null, which is not an empty list", () => {
+    const result = check(briefing("implementer", { runbooks: null }));
+    expect(result.diagnostics).toEqual([
+      {
+        path: "runbooks",
+        expected: "array of non-empty strings (may be empty)",
+        got: "null",
+      },
+    ]);
+  });
 
   it("reports a non-string runbooks entry", () => {
     const result = check(briefing("implementer", { runbooks: [{ a: 1 }] }));
@@ -679,182 +693,381 @@ describe("validateBriefing: the narrow_round field", () => {
 });
 
 describe("validateBriefing: a constraints line in a text form of an earlier release", () => {
-  // [line, the narrow_round key the finding names]
-  const OLD_LINES: [string | Doc, string][] = [
-    ["round: narrow; findings: F1, F2", "findings"],
-    ["time budget: 25 minutes", "time_budget"],
-    ["mandatory probes: one per fixed finding", "mandatory_probes"],
-    [
-      "replay scope: replay a probe only when the delta touches its files",
-      "replay_scope",
-    ],
-    ["may leave out: full test suite (run by: CI)", "skip"],
-    ["shape change: the Diagnostic type in src/briefing.ts", "shape_change"],
-    ["still run: test/briefing.test.ts", "still_run"],
-    // The start of a line is read after trimming and an optional list marker,
-    // in any case.
-    ["- Time Budget: 25 minutes", "time_budget"],
-    ["  1) ROUND: NARROW F1", "findings"],
-    ["note\nmay leave out: the full suite", "skip"],
-    // Every list marker the check strips, and whitespace without a marker.
-    ["* mandatory probes: one per fixed finding", "mandatory_probes"],
-    ["+ replay scope: all", "replay_scope"],
-    ["1. still run: test/briefing.test.ts", "still_run"],
-    ["12) shape change: the Diagnostic type", "shape_change"],
-    ["   may leave out: the full suite", "skip"],
-    // A line break of either kind starts a new line, a bare carriage return too.
-    ["note\rmay leave out: the full suite", "skip"],
-    // A letter right after the colon still reads as the label.
-    ["mandatory probes:one per fixed finding", "mandatory_probes"],
-    // An unquoted `- label: text` item is a one-key mapping to YAML.
-    [{ "time budget": "20 minutes" }, "time_budget"],
-    [{ round: "narrow F1" }, "findings"],
-    [{ "may leave out": "the full suite" }, "skip"],
-    [{ "still run": null }, "still_run"],
+  // What a constraints element gives: the old-line finding, the wrong-element
+  // finding with its hint, or nothing.
+  type Verdict = "old line" | "wrong element" | "nothing";
+  // How an element states the old line: `line` and `label` are a string with
+  // and without text after the label, `mapping` and `empty mapping` the
+  // one-key mapping YAML makes of the same two when they are not quoted.
+  type Shape = "line" | "label" | "mapping" | "empty mapping";
+
+  const ALWAYS: Record<Shape, Verdict> = {
+    line: "old line",
+    label: "old line",
+    mapping: "old line",
+    "empty mapping": "old line",
+  };
+  // `round:` alone names no narrow round.
+  const ROUND: Record<Shape, Verdict> = {
+    line: "old line",
+    label: "nothing",
+    mapping: "old line",
+    "empty mapping": "wrong element",
+  };
+  // A round that is not narrow states its time budget in constraints.
+  const BUDGET_WITHOUT_FIELD: Record<Shape, Verdict> = {
+    line: "nothing",
+    label: "nothing",
+    mapping: "wrong element",
+    "empty mapping": "wrong element",
+  };
+
+  interface OldLine {
+    prefix: string;
+    key: string;
+    line: string;
+    mapping: [label: string, text: string];
+    withoutField: Record<Shape, Verdict>;
+    withField: Record<Shape, Verdict>;
+  }
+  const OLD_LINES: OldLine[] = [
+    {
+      prefix: "round: narrow",
+      key: "findings",
+      line: "round: narrow; findings: F1, F2",
+      mapping: ["round", "narrow; findings: F1, F2"],
+      withoutField: ROUND,
+      withField: ROUND,
+    },
+    {
+      prefix: "time budget:",
+      key: "time_budget",
+      line: "time budget: 25 minutes",
+      mapping: ["time budget", "25 minutes"],
+      withoutField: BUDGET_WITHOUT_FIELD,
+      withField: ALWAYS,
+    },
+    {
+      prefix: "mandatory probes:",
+      key: "mandatory_probes",
+      line: "mandatory probes: one per fixed finding",
+      mapping: ["mandatory probes", "one per fixed finding"],
+      withoutField: ALWAYS,
+      withField: ALWAYS,
+    },
+    {
+      prefix: "replay scope:",
+      key: "replay_scope",
+      line: "replay scope: all",
+      mapping: ["replay scope", "all"],
+      withoutField: ALWAYS,
+      withField: ALWAYS,
+    },
+    {
+      prefix: "may leave out:",
+      key: "skip",
+      line: "may leave out: full test suite (run by: CI)",
+      mapping: ["may leave out", "full test suite (run by: CI)"],
+      withoutField: ALWAYS,
+      withField: ALWAYS,
+    },
+    {
+      prefix: "shape change:",
+      key: "shape_change",
+      line: "shape change: the Diagnostic type in src/briefing.ts",
+      mapping: ["shape change", "the Diagnostic type in src/briefing.ts"],
+      withoutField: ALWAYS,
+      withField: ALWAYS,
+    },
+    {
+      prefix: "still run:",
+      key: "still_run",
+      line: "still run: test/briefing.test.ts",
+      mapping: ["still run", "test/briefing.test.ts"],
+      withoutField: ALWAYS,
+      withField: ALWAYS,
+    },
   ];
 
-  // The time budget line is valid text in a round that is not narrow: that
-  // round states its budget there, and only a narrow_round holds it as a key.
+  // Each carrier only builds the element from a row above.
+  const CARRIERS: [string, Shape, (row: OldLine) => unknown][] = [
+    ["plain", "line", ({ line }) => line],
+    ["after spaces", "line", ({ line }) => `   ${line}`],
+    ["after a tab", "line", ({ line }) => `\t${line}`],
+    ["after an indented marker", "line", ({ line }) => `  - ${line}`],
+    ["after the marker -", "line", ({ line }) => `- ${line}`],
+    ["after the marker *", "line", ({ line }) => `* ${line}`],
+    ["after the marker +", "line", ({ line }) => `+ ${line}`],
+    ["after the marker 1.", "line", ({ line }) => `1. ${line}`],
+    ["after the marker 1)", "line", ({ line }) => `1) ${line}`],
+    ["after the marker 12)", "line", ({ line }) => `12) ${line}`],
+    ["in upper case", "line", ({ line }) => line.toUpperCase()],
+    ["on the first line", "line", ({ line }) => `${line}\nnote\nnote`],
+    ["on a middle line", "line", ({ line }) => `note\n${line}\nnote`],
+    ["on the last line", "line", ({ line }) => `note\nnote\n${line}`],
+    ["on a marked later line", "line", ({ line }) => `note\n  - ${line}\n`],
+    ["after a bare CR", "line", ({ line }) => `note\r${line}`],
+    ["after CRLF", "line", ({ line }) => `note\r\n${line}`],
+    ["without text", "label", ({ mapping: [label] }) => `${label}:`],
+    [
+      "as a mapping to a string",
+      "mapping",
+      ({ mapping: [label, text] }) => ({ [label]: text }),
+    ],
+    [
+      "as a mapping with an upper-case key",
+      "mapping",
+      ({ mapping: [label, text] }) => ({ [label.toUpperCase()]: text }),
+    ],
+    [
+      "as a mapping with a marker in its key",
+      "mapping",
+      ({ mapping: [label, text] }) => ({ [`1. ${label}`]: text }),
+    ],
+    [
+      "as a mapping to null",
+      "empty mapping",
+      ({ mapping: [label] }) => ({ [label]: null }),
+    ],
+    [
+      "as a mapping to a list",
+      "empty mapping",
+      ({ mapping: [label, text] }) => ({ [label]: [text] }),
+    ],
+    [
+      "as a mapping to a number",
+      "empty mapping",
+      ({ mapping: [label] }) => ({ [label]: 20 }),
+    ],
+  ];
+
+  const WITHOUT_FIELD: [string, Doc] = ["no narrow_round", {}];
+  const FILLED: [string, Doc] = [
+    "a filled narrow_round",
+    { narrow_round: NARROW_ROUND },
+  ];
+  const NULL_FIELD: [string, Doc] = [
+    "a null narrow_round",
+    { narrow_round: null },
+  ];
+
+  const QUOTE_HINT =
+    "non-empty string (quote the whole line: YAML reads an unquoted `label: text` item as a mapping)";
+
+  /** The findings on constraints, with `element` at index 1. */
+  const constraintFindings = (element: unknown, role: BriefingRole, doc: Doc) =>
+    check(
+      briefing(role, { constraints: ["stay in scope", element, "x"], ...doc }),
+    ).diagnostics.filter((d) => d.path.startsWith("constraints"));
+
   describe.each([
-    ["without narrow_round", {}, (key: string) => key !== "time_budget"],
-    ["with narrow_round", { narrow_round: NARROW_ROUND }, () => true],
-  ])("%s", (_name, extra, applies) => {
-    it.each(OLD_LINES.filter(([, key]) => applies(key)))(
-      "reports %j and names the key",
-      (line, key) => {
-        const result = check(
-          briefing("implementer", {
-            constraints: ["stay in scope", line],
-            ...extra,
-          }),
-        );
-        expect(result.valid).toBe(false);
-        expect(result.diagnostics).toHaveLength(1);
-        expect(result.diagnostics[0].path).toBe("constraints[1]");
-        const form = OLD_LINE_FORMS.find((entry) => entry.key === key);
-        expect(result.diagnostics[0].expected).toContain(
-          `line starting with "${form?.prefix}"`,
-        );
-        expect(result.diagnostics[0].expected).toContain(`narrow_round.${key}`);
-        expect(result.narrow).toBe("narrow_round" in extra);
-      },
-    );
+    [...WITHOUT_FIELD, "withoutField"],
+    [...FILLED, "withField"],
+    [...NULL_FIELD, "withField"],
+  ] as const)("beside %s", (_state, doc, column) => {
+    describe.each(OLD_LINES)("$prefix", (row) => {
+      it.each(CARRIERS)("%s", (_carrier, shape, build) => {
+        const verdict = row[column][shape];
+        const expected = {
+          "old line": [
+            {
+              path: "constraints[1]",
+              expected: `no line starting with "${row.prefix}": a narrow round is declared by the \`narrow_round\` field, write this line as \`narrow_round.${row.key}\``,
+              got: expect.any(String),
+            },
+          ],
+          "wrong element": [
+            { path: "constraints[1]", expected: QUOTE_HINT, got: "mapping" },
+          ],
+          nothing: [],
+        }[verdict];
+        // Every role reads constraints alike.
+        for (const role of BRIEFING_ROLES) {
+          expect(constraintFindings(build(row), role, doc), role).toEqual(
+            expected,
+          );
+        }
+      });
+    });
   });
 
-  it.each([
-    ["time budget: 20 minutes"],
-    ["- Time Budget: 20 minutes"],
-    ["note\ntime budget: 20 minutes"],
-  ])("leaves %j as the time budget of a round that is not narrow", (line) => {
-    for (const role of ["implementer", "reviewer", "explorer"] as const) {
-      const result = check(briefing(role, { constraints: [line] }));
-      expect(result.diagnostics).toEqual([]);
-      expect(result.narrow).toBe(false);
-    }
+  // Limits of the plain start-of-line check: no old-line finding.
+  const NEGATIVES: [string, (row: OldLine) => unknown, "nothing" | "hint"][] = [
+    ["a word before the label", ({ line }) => `note ${line}`, "nothing"],
+    [
+      "the label in backticks",
+      ({ mapping: [label, text] }) => `\`${label}:\` ${text}`,
+      "nothing",
+    ],
+    ["a glued marker", ({ line }) => `-${line}`, "nothing"],
+    ["no colon", ({ mapping: [label, text] }) => `${label} ${text}`, "nothing"],
+    [
+      "a two-key mapping",
+      ({ mapping: [label, text] }) => ({ [label]: text, note: "x" }),
+      "hint",
+    ],
+  ];
+
+  describe.each([WITHOUT_FIELD, FILLED])("beside %s", (_state, doc) => {
+    describe.each(OLD_LINES)("$prefix is not read with", (row) => {
+      it.each(NEGATIVES)("%s", (_name, build, outcome) => {
+        expect(constraintFindings(build(row), "implementer", doc)).toEqual(
+          outcome === "nothing"
+            ? []
+            : [
+                {
+                  path: "constraints[1]",
+                  expected: QUOTE_HINT,
+                  got: "mapping",
+                },
+              ],
+        );
+      });
+    });
+
+    it.each([
+      ["null", null, "non-empty string", "null"],
+      ["a number", 7, "non-empty string", "7"],
+      ["a boolean", true, "non-empty string", "true"],
+      ["a list", ["round: narrow"], "non-empty string", "array(length=1)"],
+      ["an empty mapping", {}, QUOTE_HINT, "mapping"],
+      ["a mapping with two keys", { a: "x", b: "y" }, QUOTE_HINT, "mapping"],
+      ["a mapping with another key", { note: "x" }, QUOTE_HINT, "mapping"],
+      ["another round kind", { round: "redesign" }, QUOTE_HINT, "mapping"],
+    ])("reports %s as a wrong element", (_name, element, expected, got) => {
+      expect(constraintFindings(element, "implementer", doc)).toEqual([
+        { path: "constraints[1]", expected, got },
+      ]);
+    });
+
+    it.each([
+      "round: redesign",
+      "round: 3",
+      "round trips stay green",
+      "this is a narrow fix round",
+      "mandatory extra probes stay as they are",
+      "replay the scope: nothing new",
+      "may also run the slow suite",
+      "may not skip the pre-push hook",
+    ])("leaves %j as an ordinary constraint", (line) => {
+      expect(constraintFindings(line, "implementer", doc)).toEqual([]);
+    });
   });
 
+  // [element, the quoted line], beside a narrow_round.
   it.each([
     [{ "time budget": "20 minutes" }, '"time budget: 20 minutes"'],
     [{ "still run": null }, '"still run:"'],
     [{ "still run": ["a.test.ts"] }, '"still run:"'],
-  ])("quotes the mapping %j as the line YAML read it from", (element, got) => {
-    const result = check(
-      briefing("implementer", {
-        constraints: [element],
+    [
+      "  - mandatory probes: one per fixed finding",
+      '"- mandatory probes: one per fixed finding"',
+    ],
+    [
+      "note\nmay leave out: the full suite\nnote",
+      '"may leave out: the full suite"',
+    ],
+    // The prefix is matched literally, with no word boundary after it.
+    [
+      "round: narrowing the scope of the audit",
+      '"round: narrowing the scope of the audit"',
+    ],
+    // The quote is cut after sixty characters.
+    [`replay scope: ${"x".repeat(47)}`, `"replay scope: ${"x".repeat(46)}..."`],
+  ])("quotes %j as the line it states", (element, got) => {
+    expect(
+      constraintFindings(element, "implementer", {
         narrow_round: NARROW_ROUND,
       }),
-    );
-    expect(result.diagnostics).toMatchObject([{ path: "constraints[0]", got }]);
+    ).toMatchObject([{ path: "constraints[1]", got }]);
   });
 
-  it("names the indented line and its list marker in the finding", () => {
-    const result = check(
-      briefing("implementer", {
-        constraints: ["  - mandatory probes: one per fixed finding"],
-      }),
-    );
-    expect(result.diagnostics[0].got).toBe(
-      '"- mandatory probes: one per fixed finding"',
-    );
-  });
+  // One finding per element: the first line that is one in this round. A time
+  // budget line that is valid there does not hide an old line after it.
+  it.each([
+    [...WITHOUT_FIELD, "narrow_round.skip"],
+    [...FILLED, "narrow_round.time_budget"],
+  ] as const)(
+    "reports one of two old lines in an entry beside %s",
+    (_state, doc, key) => {
+      const entry = "time budget: 20 minutes\nmay leave out: the full suite";
+      const findings = constraintFindings(entry, "implementer", doc);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].expected).toContain(`\`${key}\``);
+    },
+  );
 
-  it("names every old prefix and its key once", () => {
-    expect(OLD_LINE_FORMS.map((form) => form.key)).toEqual([
-      "findings",
-      "time_budget",
-      "mandatory_probes",
-      "replay_scope",
-      "skip",
-      "shape_change",
-      "still_run",
+  it("reports the findings on constraints in the order of the elements", () => {
+    const constraints = ["still run: x", 7, "replay scope: all", null];
+    expect(paths(check(briefing("implementer", { constraints })))).toEqual([
+      "constraints[0]",
+      "constraints[1]",
+      "constraints[2]",
+      "constraints[3]",
     ]);
-    expect(new Set(OLD_LINES.map(([, key]) => key))).toEqual(
-      new Set(OLD_LINE_FORMS.map((form) => form.key)),
-    );
   });
 
-  // The line is read by a start-of-line check, so a very long line, or a long
-  // run of spaces, list markers or line breaks, costs time in its length only.
+  // The time of a long entry is compared with the time of one a tenth its
+  // size, so a slow machine does not fail a linear read and a quadratic one
+  // cannot pass. A list marker looked for anywhere in the line, instead of at
+  // its start, rescans the run of spaces from each of its positions.
+  it("reads a long run of spaces before the label in time linear in the input", () => {
+    const timeOf = (n: number): number => {
+      const raw = stringifyYaml(
+        briefing("implementer", {
+          constraints: [`${" ".repeat(n)}still run: x`],
+        }),
+      );
+      const started = performance.now();
+      const result = validateBriefing(raw);
+      const elapsed = performance.now() - started;
+      expect(paths(result)).toEqual(["constraints[0]"]);
+      return elapsed;
+    };
+    const best = (n: number): number =>
+      Math.min(timeOf(n), timeOf(n), timeOf(n));
+    timeOf(2_000);
+    const small = Math.max(best(10_000), 20);
+    expect(best(100_000)).toBeLessThan(small * 40);
+  });
+
+  it("reads an entry of more lines than a call takes arguments", () => {
+    const entry = `${"x\n".repeat(300_000)}still run: x`;
+    expect(constraintFindings(entry, "implementer", {})).toHaveLength(1);
+  });
+});
+
+describe("validateBriefing: a null element in the other lists", () => {
+  // constraints, narrow_round.skip and narrow_round.shape_change have theirs
+  // in the tables above.
   it.each([
-    ["spaces before the label", `${" ".repeat(300_000)}still run: x`],
-    ["spaces after a marker", `-${" ".repeat(300_000)}still run: x`],
-    ["list markers", "- ".repeat(150_000)],
-    ["line breaks", `${"\r\n".repeat(150_000)}still run: x`],
-    ["plain words", "x ".repeat(150_000)],
-  ])("reads a 300 KB line of %s in under a second", (_name, line) => {
-    const started = performance.now();
-    const result = check(briefing("implementer", { constraints: [line] }));
-    expect(performance.now() - started).toBeLessThan(1000);
-    expect(result.diagnostics).toHaveLength(
-      line.includes("still run: x") ? 1 : 0,
-    );
-  });
-
-  it("quotes the start of the line, cut after sixty characters", () => {
-    const long = `mandatory probes: ${"x".repeat(80)}`;
-    const result = check(briefing("implementer", { constraints: [long] }));
-    expect(result.diagnostics[0].got).toBe(`"${long.slice(0, 60)}..."`);
-  });
-
-  // Ordinary text, or a limit of the plain start-of-line check.
-  it.each([
-    "round: redesign",
-    "round: 3",
-    "round: narrowing the scope of the audit",
-    "round trips stay green",
-    "Still run the linter before you commit",
-    "Shape change of the API is out of scope",
-    "this is a narrow fix round",
-    "the round: narrow",
-    "mandatory extra probes stay as they are",
-    "replay the scope: nothing new",
-    "may also run the slow suite",
-    "may not skip the pre-push hook",
-    "-mandatory probes: one per fixed finding",
-    "mandatory probes - one per fixed finding",
-    "note: may leave out: the full suite",
-    "`time budget:` 20 minutes",
-  ])("leaves %j as an ordinary constraint", (line) => {
-    const result = check(briefing("implementer", { constraints: [line] }));
-    expect(result.diagnostics).toEqual([]);
-    expect(result.warnings).toEqual([]);
-    expect(result.narrow).toBe(false);
-  });
-
-  it.each([
-    ["a mapping of another round kind", { round: "redesign" }],
-    ["a mapping with another key", { note: "x" }],
-    ["a mapping with two keys", { round: "narrow", "time budget": "1" }],
-    ["a mapping of round with a number", { round: 3 }],
+    ["acceptance_criteria", { acceptance_criteria: ["x", null] }],
     [
-      "a time budget mapping in a round that is not narrow",
-      { "time budget": "20 min" },
+      "context.relevant_files",
+      { context: { relevant_files: ["x", null], relevant_docs: [] } },
     ],
-    ["a list", ["round"]],
-  ])("reports %s as a wrong element, without a hint", (_name, element) => {
-    const result = check(briefing("implementer", { constraints: [element] }));
-    expect(result.diagnostics).toMatchObject([
-      { path: "constraints[0]", expected: "non-empty string" },
+    [
+      "context.relevant_docs",
+      { context: { relevant_files: [], relevant_docs: ["x", null] } },
+    ],
+    ["runbooks", { runbooks: ["x", null] }],
+    ["allowed_changes", { allowed_changes: ["x", null] }],
+    ["forbidden_changes", { forbidden_changes: ["x", null] }],
+    [
+      "narrow_round.findings",
+      { narrow_round: { ...NARROW_ROUND, findings: ["x", null] } },
+    ],
+    [
+      "narrow_round.mandatory_probes",
+      { narrow_round: { ...NARROW_ROUND, mandatory_probes: ["x", null] } },
+    ],
+    [
+      "narrow_round.still_run",
+      { narrow_round: { ...NARROW_ROUND, still_run: ["x", null] } },
+    ],
+  ])("is a wrong element of %s", (path, overrides) => {
+    expect(check(briefing("implementer", overrides)).diagnostics).toEqual([
+      { path: `${path}[1]`, expected: "non-empty string", got: "null" },
     ]);
   });
 });
