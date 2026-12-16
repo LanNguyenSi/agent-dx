@@ -106,7 +106,10 @@ export function findAllRegex(
  * every unclosed opener against the whole rest of the text, so a file that
  * repeats the opener and never closes it costs time quadratic in its length.
  * The matches and their offsets are those of `findAllRegex` over the whole
- * text, because a match cannot end after the last `closer`.
+ * text, because a match cannot end after the last `closer`. The cost is linear
+ * only for a pattern whose opener can fail nowhere but at the end of the text
+ * (`[^>]*>`, `[\s\S]*?}}`); one that also stops elsewhere, such as at
+ * whitespace, still retries every opener before a late `closer`.
  */
 export function findAllRegexClosedBy(
   text: string,

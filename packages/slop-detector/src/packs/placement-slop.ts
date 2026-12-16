@@ -9,11 +9,7 @@ import type {
 } from "../types.js";
 import { execAllBounded, regexPattern } from "../util/bounded-match.js";
 import { globToRegex, globsMatchBounded } from "../util/file-kind.js";
-import {
-  findAllRegex,
-  findAllRegexClosedBy,
-  offsetToLineCol,
-} from "../util/text.js";
+import { findAllRegex, offsetToLineCol } from "../util/text.js";
 
 // ─────────────────────────── shared helpers ───────────────────────────
 
@@ -172,7 +168,10 @@ function computeAllowedSpans(
  * link doing its job.
  */
 const URL_OR_WWW_SPAN = /(?:https?:\/\/|www\.)\S+/g;
-const MD_LINK_TARGET_SPAN = /\]\([^)\s]*\)/g;
+// The closing `)` is optional so that an unclosed opener is consumed once: every
+// further `](` inside it would stop at the same place. Requiring the `)` here
+// retries each of them, which is quadratic on a run of `](`.
+const MD_LINK_TARGET = /\]\([^)\s]*\)?/g;
 
 function computeExcludedSpans(
   text: string,
@@ -181,7 +180,8 @@ function computeExcludedSpans(
   for (const m of findAllRegex(text, URL_OR_WWW_SPAN)) {
     spans.push({ start: m.index, end: m.index + m.match.length });
   }
-  for (const m of findAllRegexClosedBy(text, MD_LINK_TARGET_SPAN, ")")) {
+  for (const m of findAllRegex(text, MD_LINK_TARGET)) {
+    if (!m.match.endsWith(")")) continue;
     spans.push({ start: m.index, end: m.index + m.match.length });
   }
   return spans;

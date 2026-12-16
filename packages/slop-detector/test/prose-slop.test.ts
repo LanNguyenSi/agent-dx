@@ -164,6 +164,7 @@ describe("prose-slop/hedging-opener", () => {
     ["after a sentence end", "A. Furthermore, b.", 1],
     ["after a sentence end and two spaces", "A!  Moreover, b.", 1],
     ["after a question mark and a line break", "A?\nNotably, b.", 1],
+    ["after a question mark and a space", "A? Notably, b.", 1],
     ["at the start of a line", "A\nFurthermore, b.", 1],
     ["after a line break and an indent", "A\n   Furthermore, b.", 1],
     ["after a blank line and a tab indent", "A\n\n\tMoreover, b.", 1],

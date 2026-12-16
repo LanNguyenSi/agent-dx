@@ -1195,11 +1195,11 @@ describe("placement-slop: markdown link targets as excluded spans", () => {
   // characters with the former pattern). The CPU bound is far above the linear
   // cost.
   it("checks 100000 characters of unclosed link openers in linear time", () => {
-    // With a `)` early in the text only the text up to it is read; with none
-    // there is nothing to read. Both shapes must stay linear.
+    // No `)`, one before the openers, and one after them that closes none.
     for (const text of [
       `${"](".repeat(50000)} ~/x`,
       `) ${"](".repeat(50000)} ~/x`,
+      `${"](".repeat(50000)} ) ~/x`,
     ]) {
       const started = process.cpuUsage();
       const v = homePathHits(text);

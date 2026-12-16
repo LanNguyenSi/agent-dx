@@ -6216,6 +6216,7 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
     ["a version that is part of a word", "# vv4", 0],
     ["a version with a suffix", "# v4x", 0],
     ["a version of an unlisted major", "# v99", 0],
+    ["a version after a carriage return", "# a\r v4", 0],
   ])("node20-action-major comment: %s", (_name, comment, expected) => {
     const text = [
       "on: push",

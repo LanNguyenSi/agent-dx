@@ -330,10 +330,10 @@ describe("comment-slop/ascii-banner", () => {
 
   // The cost of one comment line must not grow faster than its length. A run
   // of `*` ending in a character the bar cannot take made the former pattern
-  // backtrack at the cube of the run (about 1.5 s for 2000 characters), so
-  // with it a line of 100000 does not finish in any useful time and the run
-  // ends at the test timeout instead of an assertion. The CPU bound sits far
-  // above the linear cost (milliseconds) and only guards against a hang.
+  // backtrack at the cube of the run (about 1.5 s for 2000 characters). The
+  // shorter line comes first, so such a pattern fails its assertion there: a
+  // line of 100000 would hang the run, because no test timeout interrupts a
+  // regex. The CPU bound sits far above the linear cost (milliseconds).
   it.each([
     ["a run of stars and a letter", (n: number) => `// ${"*".repeat(n)}!`, 0],
     [
@@ -342,14 +342,16 @@ describe("comment-slop/ascii-banner", () => {
       0,
     ],
   ])(
-    "checks %s of 100000 characters in linear time",
+    "checks %s of 4000 and 100000 characters in linear time",
     (_name, build, expected) => {
-      const file = code(`${build(100000)}\nfunction f() { return 1; }\n`);
-      const started = process.cpuUsage();
-      const v = run("comment-slop/ascii-banner", file);
-      const usage = process.cpuUsage(started);
-      expect(v).toHaveLength(expected);
-      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+      for (const length of [4000, 100000]) {
+        const file = code(`${build(length)}\nfunction f() { return 1; }\n`);
+        const started = process.cpuUsage();
+        const v = run("comment-slop/ascii-banner", file);
+        const usage = process.cpuUsage(started);
+        expect(v).toHaveLength(expected);
+        expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+      }
     },
     60000,
   );
