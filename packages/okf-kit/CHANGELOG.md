@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the new last rule `target-too-large` reports one error per file and
   document that cites it in the working tree, under the path as cited. `--rule`
   and `--min-severity` never filter out either finding, and both exit 1 with and
-  without `--strict`. `repoint` lists an oversized cited file, changes none of
+  without `--strict`. A bundle that cites a file over 16 MiB could pass before
+  and now fails. `repoint` lists an oversized cited file, changes none of
   its citations and exits 1. When the oversized document
   is the bundle-root `index.md` and `--spec` is not given, the spec version is
   unknown: `check` runs only `doc-too-large` and exits 1, `repoint` and `restamp`

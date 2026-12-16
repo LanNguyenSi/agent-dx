@@ -127,7 +127,7 @@ Pass `--repo-root` explicitly to pin a specific root (useful in CI when the bund
 
 `--min-severity <level>` reports only findings at that severity or above, in the order `error` > `warning` > `notice`; any other value is a usage error (exit `2`).
 
-Both filters apply to the text and the JSON output alike, including the JSON `summary` counts, and the exit status is computed from the reported findings only: `okf-kit check <bundle> --rule no-absolute-links` exits `0` on a bundle whose only errors come from other rules, and `--strict --min-severity error` ignores warnings.
+Both filters apply to the text and the JSON output alike, including the JSON `summary` counts, and the exit status is computed from the reported findings only: `okf-kit check <bundle> --rule no-absolute-links` exits `0` on a bundle whose only errors come from other rules (except `doc-too-large` and `target-too-large`), and `--strict --min-severity error` ignores warnings.
 
 An empty `--rule` value (`--rule ""`, `--rule ,`) is a usage error (exit `2`) rather than "every rule"; omit `--rule` to report every rule. A filtered run reports only what passes the filters, so the text output can say `clean, no findings` while filtered-out errors or skip notices exist (for example a `sources-fresh` notice that staleness was not checked); run without the filters to see everything.
 

@@ -432,22 +432,23 @@ describe("oversized files through the commands", () => {
 
 /**
  * The same oversized target in every way a bundle can reach it, run with every
- * filter and option that narrows a run: none may turn it into a pass. (The
- * base build exits 1 for the moved and out-of-range shapes and 0 for the rest;
- * the point of this table is that no cell is 0.)
+ * filter and option that narrows a run: none may turn it into a pass.
  */
 describe("an oversized cited file fails check whatever the citation, filter or option", () => {
-  type Kind = "line" | "anchor" | "moved" | "prose" | "footnote";
+  type Kind = "line" | "anchor" | "heading" | "moved" | "prose" | "footnote";
   const body = (text: string) => frontmatter + "# Doc\n\n" + text;
   const docFor: Record<Kind, string> = {
     line: body("Cited: `src/big.ts:1`.\n"),
     anchor: body('Cited: `src/big.ts:1#"export const a = 1;"`.\n'),
+    heading: body("Cited: `src/big.md:#Title`.\n"),
     moved: body("Cited: `src/big.ts:2`.\n"),
     prose: body("In `src/big.ts` lines 1-2 it is.\n"),
     // Line numbers in a footnote definition, on the file its `sources` entry names (spec v0.2).
     footnote:
       "---\ntype: concept\nsources:\n  - id: n\n    resource: src/big.ts\n---\n\n# Doc\n\nClaim.[^n]\n\n[^n]: Lines `L1-2`.\n",
   };
+  const targetOf = (kind: Kind) =>
+    kind === "heading" ? "src/big.md" : "src/big.ts";
   function scenario(kind: Kind): string {
     const r = createTmpGitRepo();
     repo = r;
@@ -463,13 +464,16 @@ describe("an oversized cited file fails check whatever the citation, filter or o
             ]
           : []),
         {
-          relPath: "src/big.ts",
-          content: "export const a = 1;\nexport const b = 2;\n",
+          relPath: targetOf(kind),
+          content:
+            kind === "heading"
+              ? "# Title\n\nText.\n"
+              : "export const a = 1;\nexport const b = 2;\n",
         },
       ],
       T0,
     );
-    const big = path.join(r.dir, "src/big.ts");
+    const big = path.join(r.dir, targetOf(kind));
     if (kind === "moved") {
       fs.writeFileSync(
         big,
@@ -479,11 +483,19 @@ describe("an oversized cited file fails check whatever the citation, filter or o
     fs.truncateSync(big, OVER);
     return path.join(r.dir, "docs/okf");
   }
-  const kinds: Kind[] = ["line", "anchor", "moved", "prose", "footnote"];
+  const kinds: Kind[] = [
+    "line",
+    "anchor",
+    "heading",
+    "moved",
+    "prose",
+    "footnote",
+  ];
   /** The rule that reads the target of each shape: the filter that would hide its own finding. */
   const reader: Record<Kind, string> = {
     line: "citations-resolve",
     anchor: "citations-resolve",
+    heading: "citations-resolve",
     moved: "citation-drift",
     prose: "prose-line-references",
     footnote: "citations-resolve",
@@ -524,7 +536,7 @@ describe("an oversized cited file fails check whatever the citation, filter or o
           // One finding for the file and its citing doc, whichever rules read it.
           expect(targets.length, label).toBe(1);
           expect(targets[0].file, label).toBe("doc.md");
-          expect(targets[0].message, label).toContain("`src/big.ts`");
+          expect(targets[0].message, label).toContain(`\`${targetOf(kind)}\``);
           if (filter.length === 0) expect(runCli(args).status, label).toBe(1);
         }
       }
@@ -571,6 +583,15 @@ describe("an oversized cited file is reported once for each doc that cites it no
       [
         ["doc.md", "src/big.ts"],
         ["other.md", "src/big.ts"],
+      ],
+    ],
+    [
+      "a doc that cites two files, one of them twice, names each once",
+      { "doc.md": cite("src/big.ts", "src/link.ts", "src/big.ts") },
+      {},
+      [
+        ["doc.md", "src/big.ts"],
+        ["doc.md", "src/link.ts"],
       ],
     ],
     [
