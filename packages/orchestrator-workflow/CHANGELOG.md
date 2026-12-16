@@ -90,12 +90,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `still_run`; it is valid only on implementer and reviewer briefings, and its
   shape is stated in `references/contracts.md`. A briefing without the field
   is not a narrow round, and `rules` of `briefing-rules.json` with `round:
-  narrow` or `not-narrow` select by the field's presence. `validate-briefing`
+narrow` or `not-narrow` select by the field's presence. `validate-briefing`
   reports a `constraints` line that starts with `round: narrow`,
   `time budget:`, `mandatory probes:`, `replay scope:`, `may leave out:`,
   `shape change:` or `still run:` (also as an unquoted one-key mapping) as a
   finding that names the key to use, whether or not the briefing has the
-  field. The label folding, look-alike detection and duty denylist for those
+  field; the `time budget:` line is such a finding only beside the field,
+  because a round that is not narrow still states its budget as that line. The label folding, look-alike detection and duty denylist for those
   lines are gone, and so are the `narrow` warnings they gave. The JSON output
   keeps its keys; `narrow` now says the field is present. The rules of the
   Narrow rounds section, the never-droppable duties and the replay rules are
@@ -160,7 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the full suite in a narrow briefing with a `shape change:` line. Only an
   npm script name whose `test` continues with a separator and a letter or
   digit is exempt; `npm test`, `npm run test -- --runInBand`, `npm run test
-  unit` and prose such as `full test-run` still count as the suite.
+unit` and prose such as `full test-run` still count as the suite.
 - `run close` that removes nothing now names the run path it compared with
   and the directories whose `.ai/run` pointer it checked, instead of only
   saying that no pointer was found. Exit code and the other lines are
@@ -197,7 +198,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A third `spec` marker form, `<!-- spec: advisory = <spec-dir>@<7 to 40
-  lower-case hex> -->`, uses a spec as an advisory extra verification layer:
+lower-case hex> -->`, uses a spec as an advisory extra verification layer:
   `run check` accepts it, a digest suffix, `advisory = none`, upper-case hex or
   a commit of fewer than 7 digits is `spec-malformed`, and an advisory line
   next to another `spec` line is `spec-duplicate`. The spec-handover reference
@@ -260,8 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `validate-briefing` flags more leave-out wordings: `the bundle validator`, `the test files the round
-  touched` and `class.closure` name never-droppable duties, and `etc`, `the
-  remaining checks`, `the other checks` and `all slow tests` are blanket
+touched` and `class.closure` name never-droppable duties, and `etc`, `the
+remaining checks`, `the other checks` and `all slow tests` are blanket
   wording; `may omit`, `may drop`, `may be left out` and `can leave out` are
   look-alikes of the `may leave out:` label.
 - The fence search shared by `validate-briefing` and `validate-review-report`
@@ -330,9 +331,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a rewrite of the operator manifest drops an invalid stored
   `defaults.profile` or `defaults.tiers`, its warning line now names the
   value the rewrite writes instead of the reader default: `setup --yes
-  --profile minimal` over a manifest whose stored profile is not a profile
+--profile minimal` over a manifest whose stored profile is not a profile
   prints `warning: defaults.profile: not a valid profile, replaced by
-  "minimal"` and writes `profile: "minimal"`, and `setup --yes --tiers` over
+"minimal"` and writes `profile: "minimal"`, and `setup --yes --tiers` over
   a non-boolean stored `tiers` prints `replaced by true`. `apply` and
   `adopt` write the reader-normalised defaults, so their lines still read
   `replaced by "full"` / `replaced by false`, as does `doctor --prune`,
@@ -393,7 +394,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   measurement figures. Tests: `test/implementer-wait-rule.test.ts`.
 - The implementer prompt gained a closure-chain rule: when a verify runner
   takes custom checks (`agent-primitives verify -c <checks> -x
-  <name>=<command> --evidence <file> --phase closure`), the checks of each of
+<name>=<command> --evidence <file> --phase closure`), the checks of each of
   two points run as one chain call instead of one call each. The first point,
   before each commit, chains the hygiene check with `--staged`, the slop
   check of the changed files and the verify checks the acceptance criteria
@@ -595,7 +596,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   imported by, or read at run time by either, shared fixtures, configuration,
   or build steps; always in doubt or when the briefing names no killing test
   file) and reports the others as `not_applicable` with the reason `outside the
-  round's delta`; the orchestrator records them in `03-decisions.md`. Rounds
+round's delta`; the orchestrator records them in `03-decisions.md`. Rounds
   that are not narrow keep the full replay, and the reviewer's replay in run
   mode `single` is unchanged. At the checkpoint a role starts no new check and
   lets a running one finish: the implementer returns `status: partial`, the
@@ -1118,7 +1119,7 @@ without an override sent effort low on the small model.
 
 - Help text and one prompt line (tracker task 4134b1e6): `init --harness` help now
   reads "default: detected plus previously installed, else claude" and `apply
-  --harness` ends with ", else claude"; `apply --sync` help and its doc comment
+--harness` ends with ", else claude"; `apply --sync` help and its doc comment
   name routing among what the operator defaults override; the `setup`
   description lists routing. The implementer prompt's commit-hygiene sentence
   lists the full backup set the check refuses (`*-E`, `*-e`, `*-n`, `*-r`,
@@ -1162,7 +1163,7 @@ without an override sent effort low on the small model.
   or not Discover runs, because a runbook for a kind of work was otherwise
   only reached by an optional step or by a path match. The orchestrator
   selects the runbooks that apply (knowledge bundle docs with `type:
-  runbook`) by task fit (the runbooks whose own `## When to use this` section
+runbook`) by task fit (the runbooks whose own `## When to use this` section
   matches the goal), by touched paths (the `sources` or `applies_to` match
   `okf-kit docs-for` returns), or from an operator-pinned list kept in
   AGENTS.md outside the kit-managed markers (a pinned runbook is selected
@@ -1346,7 +1347,7 @@ without an override sent effort low on the small model.
 - Hand off (evidence-and-probes.md step 9, SKILL.md step 6): documentation
   impact (none with a reason, updated paths, or a follow-up) is now named
   among what the orchestrator records and reports, so the `Documentation
-  Impact` line of `06-handoff.md` is filled by rule rather than only by the
+Impact` line of `06-handoff.md` is filled by rule rather than only by the
   template slot; `test/docs-impact.test.ts` pins both clauses (task
   b4d8f0e9).
 
@@ -1383,7 +1384,7 @@ without an override sent effort low on the small model.
   correctness, so review stays mandatory. GitHub Actions is the example host;
   the kit ships and generates no CI files (issue #354).
 - The handoff template gains a `Documentation Impact` section (`none
-  (<reason>)`, `updated: <paths>`, or `follow-up: <task>`); the reviewer
+(<reason>)`, `updated: <paths>`, or `follow-up: <task>`); the reviewer
   reports a user-visible or architectural change that updates no human-facing
   docs and gives no reason or follow-up as a medium finding (issue #355).
 - New `Outward-facing actions` rule (AGENTS.md block and SKILL.md): an
@@ -1626,7 +1627,7 @@ without an override sent effort low on the small model.
   absence with manual derivation evidence, and whether the measured
   `result` and `expectation` match the recorded fields; a mismatch is a
   finding of at least `high` and sets `matches_implementer_claim:
-  mismatched`. The implementer legend renders into every implementer tier
+mismatched`. The implementer legend renders into every implementer tier
   and Codex developer instructions; the revised test suite exercises all
   three cases and the corresponding transfer decisions. Evidence for task
   cb4ff78f-b0cb-402e-8387-f996f676f964 is recorded in the astra-old-eight
@@ -1640,7 +1641,7 @@ without an override sent effort low on the small model.
   one-mutation-probe-per-fixed-finding obligation. The implementer output
   contract (`assets/skill/references/contracts.md`, mirrored in
   `assets/agents/implementer.md`) gains a `class_closure` field (`kind:
-  enumerated | source | not_applicable` plus `command`, `sites` and
+enumerated | source | not_applicable` plus `command`, `sites` and
   `closed: true | false`, with an unclosed site named in `risks` with the
   reason); the subagent misfire rule now names the omission of
   `class_closure` on any round after the task's first as a misfire, the
@@ -1879,7 +1880,7 @@ without an override sent effort low on the small model.
   reviewer return's YAML against the reviewer output contract's required
   fields and enums, printing one diagnostic per missing or invalid field and
   exiting `0`/`1`/`2` for valid/structurally-invalid/usage-error; `--format
-  json` prints the same diagnostics as one JSON object. The check is
+json` prints the same diagnostics as one JSON object. The check is
   structural only, never semantic, and never constitutes orchestrator
   acceptance. Its schema lives in `src/review-report.ts` and is pinned in
   `test/docs-consistency.test.ts` against the contract block in
@@ -1908,9 +1909,9 @@ without an override sent effort low on the small model.
 - `assets/agents/implementer.md` gains a pre-return rule bullet next to
   the commit-reporting ones: before committing, when slop-detector is
   available run `slop-detector check <changed file> [<changed file> ...]
-  --pack review-slop` over every changed file and `git log -1
-  --format=%B | slop-detector check --stdin-path COMMIT_MSG --pack
-  review-slop` over the commit message, with the repository-vendored
+--pack review-slop` over every changed file and `git log -1
+--format=%B | slop-detector check --stdin-path COMMIT_MSG --pack
+review-slop` over the commit message, with the repository-vendored
   `node packages/slop-detector/dist/cli.js check ...` path named as the
   alternative where the CLI is not installed on PATH; fix every
   block-level finding before returning, or add a legitimate match to
@@ -1986,6 +1987,7 @@ without an override sent effort low on the small model.
   repeated findings without changing waiver authority or requiring a CLI
   schema.
 - The review template now records each reviewer's returned method in the machine-readable `method-applied[<round>]` marker directly below its `review-method` declaration. The marker is read by grounding-mcp's completeness reader; the accompanying `Method:` line remains its constrained prose fallback. The detailed workflow reference requires the orchestrator to write every returned value and resupply an omission or mismatch before acceptance. See agent-grounding #235.
+
 ## [0.34.0] - 2026-09-13
 
 - Reviewer findings now carry `introduced_by_delta: yes | no | unknown`.
@@ -2001,7 +2003,7 @@ without an override sent effort low on the small model.
 ### Changed
 
 - Implementer reports now paste non-empty commit lists from `git log --reverse
-  --format=%H <base>..HEAD`, and foreground verification/probe plans and
+--format=%H <base>..HEAD`, and foreground verification/probe plans and
   repeat tallies return in the same turn as the last check; a background
   monitor does not substitute. Anchored by pandora batch48 evidence.
 
@@ -2019,14 +2021,14 @@ without an override sent effort low on the small model.
   the same commit. Anchored by pandora run
   `.ai/runs/2026-09-11-memory-sync-wipe`.
 - The implementer `mutation_probes` output field (`assets/agents/
-  implementer.md`, mirrored in SKILL.md, and the `04-implementation-
-  summary.md` template's Mutation Probes table) now carries the mutant's
+implementer.md`, mirrored in SKILL.md, and the `04-implementation-
+summary.md` template's Mutation Probes table) now carries the mutant's
   definition, not only its label: `file`, `anchor` (a line number or a
   unique string), `before`, and `after` alongside the existing
   `verified_applied_via`, `result`, `restored_verified`, and `replayed`
   fields, so a later round can mechanically reapply the same edit instead
   of only reading a prose description. Added `expectation: met | violated
-  | not_applicable` beside `result`, reporting whether the probe's
+| not_applicable` beside `result`, reporting whether the probe's
   `result` matched its `--expect`, scoped to a measured `killed` or
   `survived` `result` (a routine negative-control probe now reports
   `result: survived, expectation: met`, which is not a regression) and
@@ -2131,7 +2133,7 @@ without an override sent effort low on the small model.
   6 lines short of the `model: opus` assertion it named
   (`model-preselection.md`); a `SKILL.md` duplicate whose first claim's
   real text sat just above the cited line (`run-state-lifecycle-and-
-  markers.md`); an `init.ts` comment cited in place of the real
+markers.md`); an `init.ts` comment cited in place of the real
   `installKitFile` call it restates (`install-fence-mechanics.md`); an
   `init.ts` range crossing from one branch of `installKitFile` into
   another branch's own record line (`install-fence-mechanics.md`); an
@@ -2425,7 +2427,7 @@ without an override sent effort low on the small model.
   `log.md` resolver's on-disk fallback is checked against an existing,
   outside-the-repository absolute path so its own containment conjunct is
   no longer redundant with the `..`-segment rejection; `extractSiblingGuard
-  Citations` gets its own wrapped-citation fixture (full citation and
+Citations` gets its own wrapped-citation fixture (full citation and
   continuation each straddling a hard line break), independent of the
   `log.md` guard's; and the previously duplicated `PATH_SHAPED_BEFORE_RE`
   path-shaped regex is now one module-scope const both call sites read,
@@ -2529,7 +2531,7 @@ without an override sent effort low on the small model.
 - The installed implementer and reviewer prompts now carry a checklist item
   for any diff that adds or changes a GitHub Actions `run:` step: replay it
   locally under the shell the step actually runs (`bash --noprofile --norc
-  -eo pipefail` when `shell: bash` is set on the step or via
+-eo pipefail` when `shell: bash` is set on the step or via
   `defaults.run.shell`, `bash -e` otherwise on Linux and macOS runners;
   Windows runners default to pwsh) before treating it as tested, with the
   expected-success and the expected-failure inputs, replaying a job's steps
@@ -2539,7 +2541,7 @@ without an override sent effort low on the small model.
   compatible with its read-only Bash rule. The reviewer's `reproduction`
   field now names this replay as a second, explicitly non-probabilistic
   trigger alongside empirical/probabilistic evidence, with `sample_size:
-  not_applicable` allowed. SKILL.md points to the installed implementer
+not_applicable` allowed. SKILL.md points to the installed implementer
   prompt for the rule. Anchored by the analysis in
   `lava-ice-logs/2026-09-05/ow-kit-effort-analysis.md` section 7(vi).
 
@@ -2577,7 +2579,6 @@ without an override sent effort low on the small model.
   explicit inline fallback for environments without native subagents. Normal
   reinstallation preserves recorded routing; model changes use explicit
   overrides or documented operator synchronization.
-
 
 ## [0.28.0] - 2026-09-04
 
@@ -2666,7 +2667,7 @@ without an override sent effort low on the small model.
   spanning more than one repository, `00-goal.md` now also carries one keyed
   `run-base[<repo-basename>]` marker per repository alongside the existing
   unkeyed one, exact form `<!-- solution-acceptance: run-base[<repo-basename>]
-  = <sha> -->`; the shipped template line uses the placeholder key
+= <sha> -->`; the shipped template line uses the placeholder key
   `<repo-basename>` and value `<sha>` as a documentation example. Both are
   written for a new consumer: the `.ai/run` pointer and the keyed marker are
   read by grounding-mcp's `ow-run-completeness` reader, released as
@@ -2714,7 +2715,7 @@ without an override sent effort low on the small model.
   not in the skill text. `test/docs-consistency.test.ts`'s pointer-doc
   describe block now routes six of its eight checks through one shared
   `expectPointerMention` helper that asserts the exact phrase `` `.ai/run`
-  pointer `` (a bare `.ai/runs/` mention alone cannot satisfy it); the
+pointer `` (a bare `.ai/runs/` mention alone cannot satisfy it); the
   SKILL.md Run state contract check and the exact-keyed-example check keep
   their own specific phrases instead, and a further check pins the
   grammar rule's wording ("on its own line", both deviation outcomes).
@@ -2733,13 +2734,13 @@ without an override sent effort low on the small model.
   an operator home directory (default `~/.orchestrator-workflow/`,
   overridable via the `ORCHESTRATOR_WORKFLOW_HOME` environment variable)
   hold one manifest per operator (`{ kit, schemaVersion: 1, defaults: {
-  harnesses, profile, tiers, models }, targets: [{ path,
-  lastAppliedVersion, lastAppliedAt }], createdAt, updatedAt }`), separate
+harnesses, profile, tiers, models }, targets: [{ path,
+lastAppliedVersion, lastAppliedAt }], createdAt, updatedAt }`), separate
   from each repository's own `.ai/workflow/manifest.json`. Four new
   subcommands sit alongside the existing per-repository `init`/`uninstall`,
   which stay fully supported and unchanged: `setup` writes or updates the
   operator defaults without touching any repository; `apply --target
-  <repo>` projects those defaults, and the target's own previously
+<repo>` projects those defaults, and the target's own previously
   recorded settings, onto one repository through the same
   option-resolution logic `init` uses (`resolveInitInputs`, extracted for
   reuse), and registers the target, by its resolved real path, in the
@@ -2799,7 +2800,7 @@ without an override sent effort low on the small model.
   `templates only` instead of `installed for: ` followed by nothing.
   Motivated by friction filed 2026-08-28 while refreshing an agent-tasks
   install that had ended up in the templates-only manifest shape (`harnesses:
-  []`, produced by a 0.14.0-era install with no harness configured) with no
+[]`, produced by a 0.14.0-era install with no harness configured) with no
   supported way to reproduce or re-render that state: `--harness none`
   rejected the literal value, and `--harness ""` fell back to detection,
   which under `--yes` installed `claude` unasked. Documented in `README.md`
@@ -2827,7 +2828,7 @@ without an override sent effort low on the small model.
   running another round unaided, and records the choice in
   `03-decisions.md`'s new Review-round escalation section (the
   `review-round-escalation` marker: `n/a | tier_escalation | advisor |
-  merge_hold`, `n/a` a deliberately fail-open default since most runs
+merge_hold`, `n/a` a deliberately fail-open default since most runs
   never trigger the budget at all, unlike the `TODO` fail-closed sentinel
   the `solution-acceptance:` marker family uses). Which of the three is
   picked stays a judgment call; only that one is picked and recorded is
@@ -2866,6 +2867,7 @@ without an override sent effort low on the small model.
   `implementer-low` against the default tier on a different task shape,
   not model strength, so whether a stronger model generally shortens
   these rounds remains open.
+
 - A new `okf-anchor-guard` job in `.github/workflows/ci.yml` (this repo)
   runs okf-kit's anchor check against `docs/okf` and fails the build (no
   branch-protection change; master has no required checks today) when an
@@ -2993,9 +2995,9 @@ without an override sent effort low on the small model.
   the changelog instead, with a one-line pointer left in prose.
   - `SKILL.md` step 6 ("Delegate implementation"): the parenthetical
     `(2026-08-24 A/B measurement, n=8: implementer-low reached accept a
-    median 320 seconds slower, p=0.016, with 9 high-plus-critical review
-    findings against 1 and 8 fix rounds against 1)` is now `(anchored by an
-    A/B measurement; see CHANGELOG 0.23.0)`. The full numbers already live
+median 320 seconds slower, p=0.016, with 9 high-plus-critical review
+findings against 1 and 8 fix rounds against 1)` is now `(anchored by an
+A/B measurement; see CHANGELOG 0.23.0)`. The full numbers already live
     in the 0.23.0 entry below.
   - `agents-md-section.md`'s Scaling delegation bullet: the paragraph
     naming the A/B's `n=8`, the median slowdown, `p=0.016`, the
@@ -3005,7 +3007,7 @@ without an override sent effort low on the small model.
     recorded in the orchestrator-workflow CHANGELOG (0.23.0)." Same data,
     same 0.23.0 entry.
   - `SKILL.md`'s "Subagent misfire rule": the incident tally `(four so
-    far)` and the whole reviewer/model-correlation passage ("So far this
+far)` and the whole reviewer/model-correlation passage ("So far this
     signal has only been observed for the reviewer role ...", including the
     0.21.0 advisor remark and the pointer to the per-role model
     preferences) are removed. The rule itself (the signal definition, the
@@ -3414,7 +3416,7 @@ without an override sent effort low on the small model.
   mandatory `acceptance_recommendation` field. Three changes, each docs/
   prompt-only:
   - Implementer output contract gains a `mutation_probes` field (`mutant,
-    verified_applied_via, result, restored_verified`), mirrored
+verified_applied_via, result, restored_verified`), mirrored
     byte-identically in `SKILL.md`'s reference copy and the installed
     `assets/agents/implementer.md` prompt. The Subagent misfire rule now
     states explicitly that an implementer return omitting this field, when
@@ -3503,11 +3505,11 @@ without an override sent effort low on the small model.
   measurement itself, not re-read the implementer's log, and record method,
   sample size, and result against the implementer's claim in a new
   `reproduction` field (`method, sample_size, result,
-  matches_implementer_claim`) added to the Reviewer output contract in
+matches_implementer_claim`) added to the Reviewer output contract in
   `SKILL.md` step 7 and to the installed `assets/agents/reviewer.md` prompt
   body (shared, byte-identical, by the Claude Code and opencode reviewer
   subagents). `matches_implementer_claim` uses `matched | mismatched |
-  not_applicable` rather than `yes | no | not_applicable`: bare `yes`/`no`
+not_applicable` rather than `yes | no | not_applicable`: bare `yes`/`no`
   are YAML 1.1 boolean synonyms, and picking unambiguous tokens up front
   costs nothing even though this field is prose a human reads, not a
   machine-parsed value. The trigger is deliberately narrow: a single deterministic
@@ -3566,7 +3568,7 @@ without an override sent effort low on the small model.
   paths any bundle doc claims as sources, and if so either updates the
   affected docs (re-verify and re-stamp) or records a follow-up task, and
   runs the bundle validator when one is available (for example `okf-kit
-  check`). The hook is optional guidance, never a gate: repos without a
+check`). The hook is optional guidance, never a gate: repos without a
   bundle are unaffected. `06-handoff.md` gained a matching optional
   "Knowledge Bundle" section so the outcome (updated / not affected /
   follow-up filed) is recorded alongside the rest of the handoff. Motivated

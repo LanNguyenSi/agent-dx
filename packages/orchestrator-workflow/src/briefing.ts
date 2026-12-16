@@ -93,15 +93,18 @@ export const SKIP_CHECKS: readonly string[] = [
 /**
  * A text form an earlier release read from `constraints`. A line that starts
  * with `prefix` is now a finding that names the `narrow_round` key to use.
+ * `withFieldOnly` marks the form that stays valid text in a briefing without
+ * `narrow_round`: a round that is not narrow states its time budget there.
  */
 export interface OldLineForm {
   prefix: string;
   key: (typeof NARROW_ROUND_KEYS)[number];
+  withFieldOnly?: true;
 }
 
 export const OLD_LINE_FORMS: readonly OldLineForm[] = [
   { prefix: "round: narrow", key: "findings" },
-  { prefix: "time budget:", key: "time_budget" },
+  { prefix: "time budget:", key: "time_budget", withFieldOnly: true },
   { prefix: "mandatory probes:", key: "mandatory_probes" },
   { prefix: "replay scope:", key: "replay_scope" },
   { prefix: "may leave out:", key: "skip" },
@@ -394,9 +397,10 @@ function excerpt(text: string): string {
  * pass as ordinary constraints. The briefing is written by the orchestrator
  * itself; this check catches the old habit, not a determined evasion.
  */
-function oldLineForm(line: string): OldLineForm | undefined {
+function oldLineForm(line: string, narrow: boolean): OldLineForm | undefined {
   const text = line.replace(LIST_MARKER, "").trim().toLowerCase();
-  return OLD_LINE_FORMS.find(({ prefix }) => {
+  return OLD_LINE_FORMS.find(({ prefix, withFieldOnly }) => {
+    if (withFieldOnly && !narrow) return false;
     if (!text.startsWith(prefix)) return false;
     // `round: narrow` must not match `round: narrowing`.
     return !/[a-z]$/.test(prefix) || !/[a-z]/.test(text.charAt(prefix.length));
@@ -410,6 +414,7 @@ function oldLineForm(line: string): OldLineForm | undefined {
  */
 function oldLineOf(
   element: unknown,
+  narrow: boolean,
 ): { form: OldLineForm; line: string } | undefined {
   const lines: string[] = [];
   if (typeof element === "string") {
@@ -422,7 +427,7 @@ function oldLineOf(
     }
   }
   for (const line of lines) {
-    const form = oldLineForm(line);
+    const form = oldLineForm(line, narrow);
     if (form !== undefined) return { form, line: line.trim() };
   }
   return undefined;
@@ -430,17 +435,20 @@ function oldLineOf(
 
 /**
  * A `constraints` line in the text form of an earlier release (`round:
- * narrow`, `time budget:`, ...) is a finding whether or not the briefing has
- * a `narrow_round`: the line would declare nothing, so the round would run
- * as a full one without a trace. The finding names the key to use.
+ * narrow`, `mandatory probes:`, ...) is a finding whether or not the briefing
+ * has a `narrow_round`: the line would declare nothing, so the round would
+ * run as a full one without a trace. The finding names the key to use. The
+ * `time budget:` line is a finding only beside a `narrow_round`, which holds
+ * the budget itself; a round that is not narrow states its budget there.
  */
 function checkOldLineForms(
   doc: Record<string, unknown>,
+  narrow: boolean,
   diagnostics: Diagnostic[],
 ): void {
   if (!Array.isArray(doc.constraints)) return;
   doc.constraints.forEach((element, index) => {
-    const found = oldLineOf(element);
+    const found = oldLineOf(element, narrow);
     if (found === undefined) return;
     diagnostics.push({
       path: `constraints[${index}]`,
@@ -728,6 +736,9 @@ export function validateBriefing(
       got: describeValue(roleValue),
     });
   }
+  // A round is narrow exactly when the field is present, even when it is
+  // empty or null: that is a finding, not an absent field.
+  const narrow = Object.hasOwn(parsed, NARROW_ROUND_FIELD);
   checkNonBlankString(parsed, "task_id", "task_id", diagnostics);
   checkNonBlankString(parsed, "goal", "goal", diagnostics);
   checkStringList(
@@ -742,9 +753,9 @@ export function validateBriefing(
   );
   checkContext(parsed, diagnostics);
   checkStringList(parsed, "constraints", "constraints", diagnostics, {
-    except: (element) => oldLineOf(element) !== undefined,
+    except: (element) => oldLineOf(element, narrow) !== undefined,
   });
-  checkOldLineForms(parsed, diagnostics);
+  checkOldLineForms(parsed, narrow, diagnostics);
   checkStringList(parsed, "allowed_changes", "allowed_changes", diagnostics);
   checkStringList(
     parsed,
@@ -783,9 +794,6 @@ export function validateBriefing(
     }
   }
 
-  // A round is narrow exactly when the field is present, even when it is
-  // empty or null: that is a finding, not an absent field.
-  const narrow = Object.hasOwn(parsed, NARROW_ROUND_FIELD);
   if (
     narrow &&
     role !== undefined &&

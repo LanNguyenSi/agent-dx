@@ -64,7 +64,8 @@ Rules:
   `replayed: true` (reason: `outside the round's delta`), not a regression.
   A `narrow_round` without a `replay_scope` means: replay every
   earlier probe.
-- When the assignment's `narrow_round` sets a `time_budget`, it is a checkpoint
+- A time budget the assignment sets (`narrow_round.time_budget`, or a
+  `time budget:` line in `constraints`) is a checkpoint
   for your report, not a licence to skip work: once it has passed, start no
   new check, let a running check finish (never abort a mutation probe before
   its restore), and return `status: partial` with what is open in

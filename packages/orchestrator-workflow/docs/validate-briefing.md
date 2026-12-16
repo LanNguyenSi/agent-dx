@@ -51,7 +51,7 @@ and a passing check authorizes no spawn.
 - **`narrow_round` only on an implementer or reviewer briefing, and only
   as the contract states it.** A briefing is a narrow round exactly when it
   carries the field (`narrow` in the JSON output). Its shape is in the
-  "Subagent input contract" section of `assets/skill/references/contracts.md`
+  "Narrow round field" section of `assets/skill/references/contracts.md`
   and what its keys mean is in the Narrow rounds section of
   `assets/skill/references/review-and-recovery.md`. The check reports a field
   that is not a mapping (`null` and an empty mapping included, which are not
@@ -71,9 +71,12 @@ and a passing check authorizes no spawn.
   trimming and an optional list marker (`-`, `*`, `+`, `1.`, `1)`), with
   `round: narrow`, `time budget:`, `mandatory probes:`, `replay scope:`,
   `may leave out:`, `shape change:` or `still run:`, in any case, is a finding
-  that names the `narrow_round` key to use, with or without the field. An
-  unquoted `- time budget: 20 minutes` is a one-key mapping to YAML and gets
-  the same finding. The check reads only the start of a line: a wrapped label
+  that names the `narrow_round` key to use, with or without the field. The
+  exception is `time budget:`: a round that is not narrow states its budget as
+  that line, so it is a finding only beside a `narrow_round`, which holds the
+  budget as `time_budget`. An unquoted `- time budget: 20 minutes` is a
+  one-key mapping to YAML and gets the same finding beside the field; without
+  it, like any other unquoted mapping in `constraints`, it is a wrong element. The check reads only the start of a line: a wrapped label
   (`` `time budget:` ``), another spelling, a label later in a line or the bare
   word `round:` pass as ordinary text, because the orchestrator writes the
   briefing itself and the check catches the old habit, not an evasion.

@@ -105,7 +105,7 @@ rows. Since 0.16.0 the field is hard-mandatory, not just conventionally
 expected: "`acceptance_recommendation` is mandatory: every reviewer return
 must set it. When it is missing, the orchestrator asks the reviewer to
 resupply it instead of inferring one from the findings list"
-(`packages/orchestrator-workflow/assets/skill/references/contracts.md:268-270#"instead of inferring one from the findings list."`; the installed `reviewer.md:267#"leave it blank or omit it."` prompt carries the mirrored
+(`packages/orchestrator-workflow/assets/skill/references/contracts.md:268-270#"instead of inferring one from the findings list."`; the installed `reviewer.md:268#"leave it blank or omit it."` prompt carries the mirrored
 second-person rule). Full treatment is out of scope here; see
 [Acceptance-recommendation mandatory rule](#acceptance-recommendation-mandatory-rule-0160)
 below.
@@ -156,14 +156,14 @@ explanatory documentation, comments, or citations. It excludes source- and
 test-file edits and semantic changes to executable commands, configuration,
 policy, instructions, or behavior; it applies only to low/medium
 documentation or maintainability findings and never to high/critical or any
-other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:295#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
+other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:296#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
 option after review, not an exception to the review requirement or the waiver
 rules above.
 
 For an eligible closure, record the concrete verification in a
 `05-review-findings.md` row without changing its Severity or Decision headers,
 and set the row's Decision to `accepted`
-(`review-and-recovery.md:297#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
+(`review-and-recovery.md:298#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
 No reader or template schema changes: the existing Decision legend and all
 high/critical waiver and escalation rules continue to apply. The rule moved
 out of the always-loaded charter into the review and recovery reference, which
@@ -178,13 +178,13 @@ reads as data (comment directives, a bundle's `sources:` frontmatter, markers,
 pinned sentences) is configuration, not explanatory text, while citations stay
 explanatory text, and a source or test file edit, comment-only ones included,
 takes a reviewer round
-(`review-and-recovery.md:292#"has no source- or test-file edits"`,
-`review-and-recovery.md:299#"Text that a tool or test reads as"`).
+(`review-and-recovery.md:293#"has no source- or test-file edits"`,
+`review-and-recovery.md:300#"Text that a tool or test reads as"`).
 Such a closure is not a review round, so it counts toward neither the
 test-adequacy cap, the Round-2 halt rule, the Review-round escalation budget
 nor the Fix-regression decision point, and it is unavailable on a task whose
 delta, or any round of it, was of the `adversarial` class
-(`review-and-recovery.md:297#"Such a closure is not a review round and is"`).
+(`review-and-recovery.md:298#"Such a closure is not a review round and is"`).
 The clauses are pinned as whole sentences in
 `test/docs-consistency.test.ts:10086#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
 and their single site in
@@ -294,7 +294,7 @@ implementer's claim; a single deterministic check (one test run, `tsc`,
 lint) does not trigger it. The installed `reviewer.md` prompt carries the
 same rule (`reviewer.md:170#"lint) do not trigger this."`), and both output contracts gained a matching
 `reproduction: {method, sample_size, result, matches_implementer_claim}`
-field (`packages/orchestrator-workflow/assets/skill/references/contracts.md:260#"matches_implementer_claim: matched | mismatched |"`, `reviewer.md:240#"residual_risks:"`); `matches_implementer_claim`
+field (`packages/orchestrator-workflow/assets/skill/references/contracts.md:260#"matches_implementer_claim: matched | mismatched |"`, `reviewer.md:241#"residual_risks:"`); `matches_implementer_claim`
 accepts `not_applicable` so a review that never hits the narrow trigger is
 not forced to fabricate a reproduction record.
 
@@ -318,7 +318,7 @@ all, so the orchestrator could be left inferring a verdict from the findings
 list alone. The field is now hard-mandatory in both output-contract copies:
 `packages/orchestrator-workflow/assets/skill/references/contracts.md:268-270#"instead of inferring one from the findings list."` states it and adds the orchestrator's response when it is
 missing: ask the reviewer to resupply it, rather than infer one from the
-findings, and the installed `reviewer.md:267#"leave it blank or omit it."` prompt carries the mirrored
+findings, and the installed `reviewer.md:268#"leave it blank or omit it."` prompt carries the mirrored
 second-person rule ("always set it in your output; never leave it blank or
 omit it"). This is distinct from the per-finding `Decision` column and the
 severity ladder above: a reviewer could previously satisfy every other part
@@ -401,11 +401,11 @@ here, see
 The halt rule and the budget both need something to repeat (a defect
 class, or negative rounds). A third, earlier rule covers a fix round whose
 review shows that the fix itself broke something, without any repetition
-yet (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:225#"## Fix-regression decision point"`):
+yet (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:226#"## Fix-regression decision point"`):
 the trigger, in the review of a fix round, is at least one `high` or
 `critical` finding that the previous round's review did not report, with
 `introduced_by_delta: yes`
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:228#"reports at least one"`);
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:229#"reports at least one"`);
 the qualifier is read off the findings of the two reviews, not off
 `recurrence`, so a `recurrence: repeated` finding the previous round did
 not report still triggers it. `unknown` and `no` do not trigger it;
@@ -415,9 +415,9 @@ orchestrator names in one sentence why the fix could introduce the defect
 (the structural cause, or the statement that there is none) and records one of
 four outcomes in `03-decisions.md`: continue with the stated reason,
 redesign, split, or hold
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:242#"record one of four outcomes as a decision in"`);
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:243#"record one of four outcomes as a decision in"`);
 an advisor spawn is optional. It is a decision point and not a halt
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:246#"This is a decision point, not a halt"`):
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:247#"This is a decision point, not a halt"`):
 continuing is a valid outcome, it is no round-2 halt signal, it adds
 nothing to the budget's count, and it never replaces a review round; when
 the same review also fires the Round-2 halt signal, the halt rule governs.
@@ -443,13 +443,14 @@ point) whose decision is not yet recorded, and the re-entry after a misfire
 are not narrow, and a doubt counts as not narrow
 (`review-and-recovery.md:138#"When in doubt, the round is not"`).
 The briefing declares the round with the optional `narrow_round` field of the
-input contract: the findings, a time budget, the mandatory probes, the replay
-scope, the checks the round may leave out (`skip`, a closed list of two), and
-optionally the shared shapes it changes (`shape_change`) with the callers'
-tests to still run (`still_run`)
+input contract: the findings, a time budget and the mandatory probes, and
+optionally the replay scope, the checks the round may leave out (`skip`, a
+closed list of two) and the shared shapes it changes (`shape_change`) with the
+callers' tests to still run (`still_run`)
 (`review-and-recovery.md:142#"The briefing of a narrow round declares it with the"`).
 A briefing without the field is not a narrow round, and a `constraints` line in
-the old text form is a finding of `validate-briefing`.
+the old text form is a finding of `validate-briefing`; the `time budget:` line
+is the exception, because a round that is not narrow states its budget there.
 The replay scope itself is described in
 [subagent-contracts-superset.md](subagent-contracts-superset.md#fix-round-mutation-probe-replay).
 
@@ -462,43 +463,43 @@ run mode `single` is open, recommends at most `accept_with_notes` or
 nor a negative round for the escalation budget, the orchestrator spawns a
 follow-up round with the open items, and findings the review reports count
 as they would without the checkpoint
-(`review-and-recovery.md:209#"The stop by itself is neither a misfire"`).
+(`review-and-recovery.md:210#"The stop by itself is neither a misfire"`).
 Under any budget the round keeps the probe per fixed finding,
 `class_closure`, the touched tests, the bundle check, the hygiene checks,
 the reviewer's `review_method` duties, and its probe replay in run mode
 `single`; a check that was not run is missing evidence, and the full suite
 runs before acceptance against the accepted head
-(`review-and-recovery.md:214#"Never droppable under a time budget, in a narrow round or any other: the"`).
+(`review-and-recovery.md:215#"Never droppable under a time budget, in a narrow round or any other: the"`).
 
 The section is pinned as a whole. `test/docs-consistency.test.ts` records
 its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
 paragraph, or list item, and one test compares the section with that
 record, from its heading to the next second-level heading, with line wraps
 and runs of whitespace collapsed
-(`test/docs-consistency.test.ts:10483#"pins the Narrow rounds section as a whole"`).
+(`test/docs-consistency.test.ts:10484#"pins the Narrow rounds section as a whole"`).
 A sentence that is changed, added, removed, or moved inside the section
 fails that test, a rewrap does not, and the failure message tells the
 editor to update the recorded text deliberately and to have that change
 reviewed. The section is the one normative site of these rules under the
 Pinned-prose rule below and part of the safety core's review-gate rule
-(`test/docs-consistency.test.ts:10468#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
+(`test/docs-consistency.test.ts:10469#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
 Every statement of the rules outside the section, in the prompts, the
 detailed workflow, this bundle, or the CHANGELOG, is a copy and carries no
 pin. The constant `NARROW_ROUNDS_CLAIMS` stays as a readable list of ten
 sentences of the section that bound the gate and test adequacy, and its
 test adds that each stands once in the whole file
-(`test/docs-consistency.test.ts:10490#"it.each(NARROW_ROUNDS_CLAIMS)("`);
+(`test/docs-consistency.test.ts:10491#"it.each(NARROW_ROUNDS_CLAIMS)("`);
 the list is not the boundary of the pin. A further test keeps the sentence
 "A time budget neither replaces a review round nor lifts a duty this
 section names as never droppable." out of every other packaged skill and
 agent file
-(`test/docs-consistency.test.ts:10505#"states the sentence at no other site"`).
+(`test/docs-consistency.test.ts:10506#"states the sentence at no other site"`).
 The reviewer prompt states the checkpoint as its own bullet
-(`packages/orchestrator-workflow/assets/agents/reviewer.md:213#"it is a checkpoint"`),
+(`packages/orchestrator-workflow/assets/agents/reviewer.md:214#"is a checkpoint"`),
 and the verdict-cap sentence of that bullet is the one sentence with a
 second pinned site, the prompt, because the reviewer acts on the prompt's
 own wording
-(`test/docs-consistency.test.ts:10512#"states the reviewer prompt's verdict cap whole, once"`).
+(`test/docs-consistency.test.ts:10513#"states the reviewer prompt's verdict cap whole, once"`).
 The rule lives in the skill reference and the implementer and reviewer
 prompts; `agents-md-section.md` does not carry it, so it needs no AGENTS.md
 re-install.
@@ -529,7 +530,7 @@ trust boundary, outward-action, review-gate, and reviewer read-only rules includ
 The charter states none of this; it sits in `delegation-and-tiers.md`, and step 7
 of the detailed workflow points there.
 
-Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:254#"## Pinned-prose changes"`)
+Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:255#"## Pinned-prose changes"`)
 cover a change to documentation wording that a test pins or could pin. The
 section is installed into every consumer repository, so it states the pin
 model generically: tests pin the machine contract (return field names, enums
@@ -541,14 +542,14 @@ are listed in the header comment above the safety-core tests of
 `test/docs-consistency.test.ts` and in the CHANGELOG. The reason given for the
 bound is that
 "A prose mutant survives exactly when its bytes sit in no assertion"
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:258#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:259#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
 so rounds that hunt for the next unpinned sentence do not converge. The
 briefing's claim list is the contract plus the declared safety core, and it
 bounds the reviewer's prose mutant space; a survivor outside the list is a
 scope note in `residual_risks`, not a finding, unless the reviewer shows the
 sentence is load-bearing. The cap stays: "Cap test-adequacy review rounds on
 the change at two."
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:273#"Cap test-adequacy review rounds on the change at two."`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:274#"Cap test-adequacy review rounds on the change at two."`),
 where a test-adequacy round returns only `tests` findings of severity `low`
 or `medium` about pin gaps, and a round returning any other finding is an
 ordinary round outside the cap. Semantic findings are exempt from the bound

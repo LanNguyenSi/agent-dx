@@ -146,7 +146,8 @@ keys:
 
 - `findings` The findings the round is limited to.
 - `time_budget` A time budget. It is a soft checkpoint, and the orchestrator chooses its
-  value for the round.
+  value for the round. A round that is not narrow states its budget as a
+  `time budget:` line in `constraints`, on any role.
 - `mandatory_probes` The mandatory probes: one mutation probe per fixed finding and one per
   behaviour branch the round adds or changes.
 - `replay_scope` The replay scope: the implementer replays an earlier round's probe only

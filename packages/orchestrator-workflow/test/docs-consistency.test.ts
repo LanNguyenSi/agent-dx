@@ -10371,6 +10371,7 @@ const NARROW_ROUNDS_SECTION = [
   [
     "- `time_budget` A time budget.",
     "It is a soft checkpoint, and the orchestrator chooses its value for the round.",
+    "A round that is not narrow states its budget as a `time budget:` line in `constraints`, on any role.",
   ].join(" "),
   "- `mandatory_probes` The mandatory probes: one mutation probe per fixed finding and one per behaviour branch the round adds or changes.",
   [

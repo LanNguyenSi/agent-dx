@@ -517,6 +517,52 @@ describe("validateBriefing: the narrow_round field", () => {
         ["narrow_round.still_run", "array(length=1)"],
       ],
     ],
+    // An unfilled key is a finding, never an absent key; a null entry is a
+    // wrong element and does not crash the full-suite rule.
+    ["skip as null", { skip: null }, [["narrow_round.skip", "null"]]],
+    ["a null skip entry", { skip: [null] }, [["narrow_round.skip[0]", "null"]]],
+    [
+      "shape_change as null",
+      { shape_change: null },
+      [["narrow_round.shape_change", "null"]],
+    ],
+    [
+      "a null shape_change entry",
+      { shape_change: [null] },
+      [["narrow_round.shape_change[0]", "null"]],
+    ],
+    [
+      "a blank shape_change entry names no shape, so still_run is not asked for",
+      { shape_change: [""], still_run: undefined },
+      [["narrow_round.shape_change[0]", '""']],
+    ],
+    [
+      "still_run as null, which the shape rule counts as missing too",
+      { still_run: null },
+      [
+        ["narrow_round.still_run", "null"],
+        ["narrow_round.still_run", "null"],
+      ],
+    ],
+    [
+      "a blank among the shape_change entries does not hide the missing still_run",
+      { shape_change: ["Diagnostic", ""], still_run: undefined },
+      [
+        ["narrow_round.shape_change[1]", '""'],
+        ["narrow_round.still_run", "missing"],
+      ],
+    ],
+    [
+      "full-suite among two skip entries, shape_change, no still_run",
+      {
+        skip: [
+          { check: "real-environment", run_by: "the orchestrator" },
+          { check: "full-suite", run_by: "CI" },
+        ],
+        still_run: undefined,
+      },
+      [["narrow_round.still_run", "missing"]],
+    ],
     // shape_change with full-suite in skip needs a non-empty still_run.
     [
       "shape_change and full-suite in skip, no still_run",
@@ -650,6 +696,16 @@ describe("validateBriefing: a constraints line in a text form of an earlier rele
     ["- Time Budget: 25 minutes", "time_budget"],
     ["  1) ROUND: NARROW F1", "findings"],
     ["note\nmay leave out: the full suite", "skip"],
+    // Every list marker the check strips, and whitespace without a marker.
+    ["* mandatory probes: one per fixed finding", "mandatory_probes"],
+    ["+ replay scope: all", "replay_scope"],
+    ["1. still run: test/briefing.test.ts", "still_run"],
+    ["12) shape change: the Diagnostic type", "shape_change"],
+    ["   may leave out: the full suite", "skip"],
+    // A line break of either kind starts a new line, a bare carriage return too.
+    ["note\rmay leave out: the full suite", "skip"],
+    // A letter right after the colon still reads as the label.
+    ["mandatory probes:one per fixed finding", "mandatory_probes"],
     // An unquoted `- label: text` item is a one-key mapping to YAML.
     [{ "time budget": "20 minutes" }, "time_budget"],
     [{ round: "narrow F1" }, "findings"],
@@ -657,23 +713,69 @@ describe("validateBriefing: a constraints line in a text form of an earlier rele
     [{ "still run": null }, "still_run"],
   ];
 
+  // The time budget line is valid text in a round that is not narrow: that
+  // round states its budget there, and only a narrow_round holds it as a key.
   describe.each([
-    ["without narrow_round", {}],
-    ["with narrow_round", { narrow_round: NARROW_ROUND }],
-  ])("%s", (_name, extra) => {
-    it.each(OLD_LINES)("reports %j and names the key", (line, key) => {
-      const result = check(
-        briefing("implementer", {
-          constraints: ["stay in scope", line],
-          ...extra,
-        }),
-      );
-      expect(result.valid).toBe(false);
-      expect(result.diagnostics).toHaveLength(1);
-      expect(result.diagnostics[0].path).toBe("constraints[1]");
-      expect(result.diagnostics[0].expected).toContain(`narrow_round.${key}`);
-      expect(result.narrow).toBe("narrow_round" in extra);
-    });
+    ["without narrow_round", {}, (key: string) => key !== "time_budget"],
+    ["with narrow_round", { narrow_round: NARROW_ROUND }, () => true],
+  ])("%s", (_name, extra, applies) => {
+    it.each(OLD_LINES.filter(([, key]) => applies(key)))(
+      "reports %j and names the key",
+      (line, key) => {
+        const result = check(
+          briefing("implementer", {
+            constraints: ["stay in scope", line],
+            ...extra,
+          }),
+        );
+        expect(result.valid).toBe(false);
+        expect(result.diagnostics).toHaveLength(1);
+        expect(result.diagnostics[0].path).toBe("constraints[1]");
+        const form = OLD_LINE_FORMS.find((entry) => entry.key === key);
+        expect(result.diagnostics[0].expected).toContain(
+          `line starting with "${form?.prefix}"`,
+        );
+        expect(result.diagnostics[0].expected).toContain(`narrow_round.${key}`);
+        expect(result.narrow).toBe("narrow_round" in extra);
+      },
+    );
+  });
+
+  it.each([
+    ["time budget: 20 minutes"],
+    ["- Time Budget: 20 minutes"],
+    ["note\ntime budget: 20 minutes"],
+  ])("leaves %j as the time budget of a round that is not narrow", (line) => {
+    for (const role of ["implementer", "reviewer", "explorer"] as const) {
+      const result = check(briefing(role, { constraints: [line] }));
+      expect(result.diagnostics).toEqual([]);
+      expect(result.narrow).toBe(false);
+    }
+  });
+
+  it.each([
+    [{ "time budget": "20 minutes" }, '"time budget: 20 minutes"'],
+    [{ "still run": null }, '"still run:"'],
+    [{ "still run": ["a.test.ts"] }, '"still run:"'],
+  ])("quotes the mapping %j as the line YAML read it from", (element, got) => {
+    const result = check(
+      briefing("implementer", {
+        constraints: [element],
+        narrow_round: NARROW_ROUND,
+      }),
+    );
+    expect(result.diagnostics).toMatchObject([{ path: "constraints[0]", got }]);
+  });
+
+  it("names the indented line and its list marker in the finding", () => {
+    const result = check(
+      briefing("implementer", {
+        constraints: ["  - mandatory probes: one per fixed finding"],
+      }),
+    );
+    expect(result.diagnostics[0].got).toBe(
+      '"- mandatory probes: one per fixed finding"',
+    );
   });
 
   it("names every old prefix and its key once", () => {
@@ -691,8 +793,25 @@ describe("validateBriefing: a constraints line in a text form of an earlier rele
     );
   });
 
+  // The line is read by a start-of-line check, so a very long line, or a long
+  // run of spaces, list markers or line breaks, costs time in its length only.
+  it.each([
+    ["spaces before the label", `${" ".repeat(300_000)}still run: x`],
+    ["spaces after a marker", `-${" ".repeat(300_000)}still run: x`],
+    ["list markers", "- ".repeat(150_000)],
+    ["line breaks", `${"\r\n".repeat(150_000)}still run: x`],
+    ["plain words", "x ".repeat(150_000)],
+  ])("reads a 300 KB line of %s in under a second", (_name, line) => {
+    const started = performance.now();
+    const result = check(briefing("implementer", { constraints: [line] }));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result.diagnostics).toHaveLength(
+      line.includes("still run: x") ? 1 : 0,
+    );
+  });
+
   it("quotes the start of the line, cut after sixty characters", () => {
-    const long = `time budget: ${"x".repeat(80)}`;
+    const long = `mandatory probes: ${"x".repeat(80)}`;
     const result = check(briefing("implementer", { constraints: [long] }));
     expect(result.diagnostics[0].got).toBe(`"${long.slice(0, 60)}..."`);
   });
@@ -707,6 +826,12 @@ describe("validateBriefing: a constraints line in a text form of an earlier rele
     "Shape change of the API is out of scope",
     "this is a narrow fix round",
     "the round: narrow",
+    "mandatory extra probes stay as they are",
+    "replay the scope: nothing new",
+    "may also run the slow suite",
+    "may not skip the pre-push hook",
+    "-mandatory probes: one per fixed finding",
+    "mandatory probes - one per fixed finding",
     "note: may leave out: the full suite",
     "`time budget:` 20 minutes",
   ])("leaves %j as an ordinary constraint", (line) => {
@@ -720,6 +845,11 @@ describe("validateBriefing: a constraints line in a text form of an earlier rele
     ["a mapping of another round kind", { round: "redesign" }],
     ["a mapping with another key", { note: "x" }],
     ["a mapping with two keys", { round: "narrow", "time budget": "1" }],
+    ["a mapping of round with a number", { round: 3 }],
+    [
+      "a time budget mapping in a round that is not narrow",
+      { "time budget": "20 min" },
+    ],
     ["a list", ["round"]],
   ])("reports %s as a wrong element, without a hint", (_name, element) => {
     const result = check(briefing("implementer", { constraints: [element] }));
@@ -1472,14 +1602,14 @@ describe(
     });
 
     it("escapes invisible and reordering characters of a constraint line in the finding", () => {
-      const entry = "time budget:\u202e 20\u200b min\u2066";
+      const entry = "still run:\u202e 20\u200b min\u2066";
       const result = run(["-"], {
         input: stringifyYaml(briefing("implementer", { constraints: [entry] })),
       });
       expect(result.status).toBe(1);
       expect(result.stdout).not.toMatch(UNSAFE_IN_OUTPUT);
       expect(result.stdout).toContain(
-        'got "time budget:\\u202e 20\\u200b min\\u2066"',
+        'got "still run:\\u202e 20\\u200b min\\u2066"',
       );
     });
 

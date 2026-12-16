@@ -366,6 +366,37 @@ describe("validateReviewReport: fence handling", () => {
     expect(warnings).toEqual([]);
     expect(elapsedMs).toBeLessThan(2000);
   });
+
+  // Fence detection is shared with `validate-briefing`. The time of a long
+  // input is compared with the time of an input a tenth its size, so a slow
+  // machine does not fail a linear scan and a quadratic one cannot pass.
+  it.each([
+    ["a run of backticks at the start", (n: number) => `${"`".repeat(n)}\n`],
+    [
+      "an opening fence that never closes, then a run",
+      (n: number) => `\`\`\`yaml\n${"`".repeat(n)}x\n`,
+    ],
+    [
+      "many opening fences and no closing line",
+      (n: number) => "```x\n".repeat(Math.ceil(n / 5)),
+    ],
+    [
+      "many fences opened and closed",
+      (n: number) => "```\nx\n```\n".repeat(Math.ceil(n / 12)),
+    ],
+  ])("finds the fences in time linear in the input: %s", (_name, build) => {
+    const timeOf = (n: number): number => {
+      const raw = `${build(n)}${fixture("valid.yaml")}`;
+      const started = performance.now();
+      validateReviewReport(raw);
+      return performance.now() - started;
+    };
+    const best = (n: number): number =>
+      Math.min(timeOf(n), timeOf(n), timeOf(n));
+    timeOf(2_000);
+    const small = Math.max(best(20_000), 20);
+    expect(best(200_000)).toBeLessThan(small * 40);
+  });
 });
 
 describe("validateReviewReport: edge-case inputs behave sanely", () => {
