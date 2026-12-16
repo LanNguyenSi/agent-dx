@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs, { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { checkFiles, buildCorpus } from "../src/engine.js";
 import { defaultConfig, loadConfig, mergeConfig } from "../src/config.js";
 import { allPacks, packsByFilter } from "../src/packs/registry.js";
@@ -94,20 +94,27 @@ describe("scan size limit (bounded reads of repository files)", () => {
       });
     }
 
-    it("names an oversized file exactly once, met by the corpus and given twice", () => {
-      // The same oversized file meets both reads of a corpus run;
-      // it must still produce a single warning.
+    // The corpus and the file loop both meet the file, and a caller can give
+    // it twice. The two spellings name one file.
+    it.each([
+      ["absolute", (p: string) => [p]],
+      ["relative", (p: string) => [relative(process.cwd(), p)]],
+      ["both", (p: string) => [relative(process.cwd(), p), p]],
+      ["absolute, twice", (p: string) => [p, p]],
+    ])("names an oversized file once: %s path", (_name, spell) => {
       const big = join(dir, "big.ts");
       writeFileSync(big, OVER);
       const small = join(dir, "a.ts");
       writeFileSync(small, "export const x = 1;\n");
-      const summary = checkFiles([small, big, big], {
+      const summary = checkFiles([small, ...spell(big)], {
         packs: [codeSlopPack],
         config: codeConfig(),
         corpusEnabled: true,
       });
-      const mentions = (summary.warnings ?? []).filter((w) => w.includes(big));
-      expect(mentions.length).toBe(1);
+      const sizeWarnings = (summary.warnings ?? []).filter((w) =>
+        w.includes("big.ts"),
+      );
+      expect(sizeWarnings).toHaveLength(1);
       expect(summary.filesScanned).toBe(1); // only a.ts counted
     });
 
@@ -267,6 +274,7 @@ describe("scan size limit (bounded reads of repository files)", () => {
 
     // A pipe has no size and no positions, and hands out its content in
     // pieces. The three-byte characters cross every boundary between them.
+    // In a child process, because a blocked read could not be interrupted here.
     it.skipIf(process.platform === "win32")(
       "loads a config from a pipe whole, like `--config <(...)`",
       () => {
@@ -278,13 +286,25 @@ describe("scan size limit (bounded reads of repository files)", () => {
         writeFileSync(file, JSON.stringify({ entrypointGlobs: globs }));
         const pipe = join(r, "config.pipe");
         execFileSync("mkfifo", [pipe]);
+        ensureBuilt();
         const writer = spawn("sh", ["-c", 'cat "$1" > "$2"', "sh", file, pipe]);
         try {
-          expect(loadConfig(pipe).entrypointGlobs).toEqual(globs);
+          const script =
+            'import { loadConfig } from "./dist/config.js";' +
+            "const config = loadConfig(process.argv[1]);" +
+            "process.stdout.write(JSON.stringify(config.entrypointGlobs));";
+          const run = spawnSync(
+            process.execPath,
+            ["--input-type=module", "-e", script, pipe],
+            { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" },
+          );
+          expect(run.stderr).toBe("");
+          expect(JSON.parse(run.stdout)).toEqual(globs);
         } finally {
           writer.kill("SIGKILL");
         }
       },
+      240_000,
     );
 
     it("closes every file it opens, read or left out", () => {
@@ -391,23 +411,30 @@ describe("scan size limit (bounded reads of repository files)", () => {
     });
 
     it.each([
-      ["a small workflow without it", "name: ci\n", 1],
-      ["a workflow over the limit may hold it", OVER, 0],
-    ])("unmatched allowExpressions entry: %s", (_name, content, expected) => {
-      mkdirSync(join(r, ".github/workflows"), { recursive: true });
-      const file = join(r, ".github/workflows/ci.yml");
-      writeFileSync(file, content);
-      const summary = checkFiles([file], {
-        packs: allPacks,
-        config: mergeConfig({
-          packs: { "workflow-slop": true },
-          workflow: { allowExpressions: ["github.ref_name"] },
-        }),
-      });
-      expect(
-        (summary.warnings ?? []).filter((w) => w.includes("allowExpressions")),
-      ).toHaveLength(expected);
-    });
+      ["a small workflow without it", "name: ci\n", "text\n", 1],
+      ["a workflow over the limit may hold it", OVER, "text\n", 0],
+      ["another file over the limit cannot hold it", "name: ci\n", OVER, 1],
+    ])(
+      "unmatched allowExpressions entry: %s",
+      (_name, content, other, expected) => {
+        mkdirSync(join(r, ".github/workflows"), { recursive: true });
+        const file = join(r, ".github/workflows/ci.yml");
+        writeFileSync(file, content);
+        writeFileSync(join(r, "notes.md"), other);
+        const summary = checkFiles([file, join(r, "notes.md")], {
+          packs: allPacks,
+          config: mergeConfig({
+            packs: { "workflow-slop": true },
+            workflow: { allowExpressions: ["github.ref_name"] },
+          }),
+        });
+        expect(
+          (summary.warnings ?? []).filter((w) =>
+            w.includes("allowExpressions"),
+          ),
+        ).toHaveLength(expected);
+      },
+    );
 
     it("skips an unreadable file in buildCorpus without throwing", () => {
       // The corpus pass keeps its "skip a file that cannot be read"

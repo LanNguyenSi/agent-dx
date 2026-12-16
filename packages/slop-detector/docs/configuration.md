@@ -140,7 +140,7 @@ slop-detector: warning: skipped /repo/dist/bundle.js: 8388608 bytes is over the 
 
 The warning appears in the text report, the JSON output, the `slop_check` MCP answer and the action's `::warning` annotations. It does not change the exit code, so a run that left a file out can still exit 0: read the warnings when a complete scan matters. A `binary` file is never opened, so it draws no size warning, and it counts as scanned.
 
-A config file over the limit is an error, like one that cannot be parsed. When a `package.json` or `pnpm-workspace.yaml` that `code-slop/phantom-import` needs is over the limit, the rule reports nothing for the files below it, because the names declared there are unknown.
+A config file over the limit is an error, like one that cannot be parsed. When a `package.json` or `pnpm-workspace.yaml` that `code-slop/phantom-import` needs is over the limit, the rule reports nothing for every file whose check needs that manifest, because the names declared there are unknown. An oversized workspace manifest therefore silences the rule for all packages of the workspace. No warning names the manifest when it is not among the scanned files.
 
 When the corpus pre-pass of the cross-file rules below leaves out a file, or the `package.json` that names the entrypoints is over the limit, `code-slop/unused-export` and `code-slop/single-callsite-helper` report nothing in that run: the missing reference, call or entrypoint may sit in the file that was not read. The warning then names that `package.json` too.
 
