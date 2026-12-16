@@ -99,7 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because a round that is not narrow still states its budget as that line.
   The label folding, look-alike detection and duty denylist for those
   lines are gone, and so are the `narrow` warnings they gave. The JSON output
-  keeps its keys; `narrow` now says the field is present. The rules of the
+  keeps its keys; `narrow` now says the field is present. Findings on
+  `constraints` come in the order of its entries, and a mapping there gets a
+  hint to quote the whole line. The rules of the
   Narrow rounds section, the never-droppable duties and the replay rules are
   unchanged. Migration: replace the lines by the field. Before:
 
