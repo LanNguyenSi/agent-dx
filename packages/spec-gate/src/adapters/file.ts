@@ -43,7 +43,9 @@ import {
   MAX_SPEC_ID_LENGTH,
   splitSourceLines,
 } from "../formats/index.js";
+import { readHardenedFile } from "../hardened-file.js";
 import { withGitTimeoutMs } from "../git/timeout.js";
+import { MAX_FILE_BYTES } from "../lint/files.js";
 import { specsRootAt } from "../lint/git/config.js";
 import { specsRootInWorkTree } from "../lint/work-tree-root.js";
 import {
@@ -190,20 +192,38 @@ async function resolveRepoDir(
   return path.resolve(repo);
 }
 
+/**
+ * The recorded `meta.json` of `--check`, read by the shared hardened
+ * reader: a link at the name is refused at the open and a file over the
+ * size limit is refused, so a checked-out `meta.json` is never read through
+ * a link or without a bound. A file that is no file to read at all stays
+ * `meta-missing`; one that is there but unusable as recorded meta is
+ * `meta-unusable`.
+ */
 function readRecordedMetaFile(
   metaPath: string,
   shown: string,
 ): ReturnType<typeof parseRecordedMeta> {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(metaPath, "utf8");
-  } catch {
+  const read = readHardenedFile(metaPath, MAX_FILE_BYTES);
+  if (!read.ok) {
+    if (read.reason === "not-regular") {
+      throw new IntakeError(
+        "meta-unusable",
+        `${shown} must be a regular file, not a link or a directory`,
+      );
+    }
+    if (read.reason === "too-large") {
+      throw new IntakeError(
+        "meta-unusable",
+        `${shown} is ${read.size} bytes, the limit is ${MAX_FILE_BYTES}`,
+      );
+    }
     throw new IntakeError(
       "meta-missing",
       `${shown} cannot be read; run intake file first`,
     );
   }
-  return parseRecordedMeta(raw, shown);
+  return parseRecordedMeta(read.bytes.toString("utf8"), shown);
 }
 
 export interface FileIntakeOptions {

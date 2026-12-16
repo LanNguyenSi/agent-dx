@@ -5,12 +5,15 @@
  * A read refuses a link and anything that is not a regular file, caps the
  * size, and decodes UTF-8 fatally. It never throws and never puts an
  * absolute path into a message, because the report is machine-independent.
+ * The open itself is the shared hardened read (`../hardened-file.ts`), the
+ * one every other reader of these files uses too.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { MAX_SPEC_FILE_BYTES, readHardenedFile } from "../hardened-file.js";
 
-/** More than the format layer accepts (1 MiB of characters, up to 3 bytes each); the digest reader uses the same cap. */
-export const MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** More than the format layer accepts (1 MiB of characters, up to 3 bytes each); every reader of these files uses the same cap. */
+export const MAX_FILE_BYTES = MAX_SPEC_FILE_BYTES;
 
 export const FILE_ERROR_CODES = [
   "input-missing",
@@ -93,52 +96,29 @@ export function readSpecFileBytes(dir: string, rel: string): FileBytesRead {
     }
   }
   const file = path.join(current, parts[parts.length - 1]!);
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(file);
-  } catch (err) {
-    if (errno(err) === "ENOENT") {
-      return fail("input-missing", `${rel} does not exist`);
-    }
-    return fail("input-unreadable", `${rel} cannot be read: ${errno(err)}`);
-  }
-  if (!stat.isFile()) {
-    return fail(
-      "input-not-regular",
-      `${rel} must be a regular file, not a link or a directory`,
-    );
-  }
-  if (stat.size > MAX_FILE_BYTES) {
-    return fail(
-      "input-too-large",
-      `${rel} is ${stat.size} bytes, the limit is ${MAX_FILE_BYTES}`,
-    );
-  }
-  let bytes: Buffer;
-  try {
-    // No link is followed at the open either: a path swapped for a link
-    // after the checks above fails here instead of being read.
-    const fd = fs.openSync(
-      file,
-      fs.constants.O_RDONLY |
-        (fs.constants.O_NOFOLLOW ?? 0) |
-        (fs.constants.O_NONBLOCK ?? 0),
-    );
-    try {
-      const opened = fs.fstatSync(fd);
-      if (!opened.isFile() || opened.size > MAX_FILE_BYTES) {
+  const read = readHardenedFile(file, MAX_FILE_BYTES);
+  if (!read.ok) {
+    switch (read.reason) {
+      case "missing":
+        return fail("input-missing", `${rel} does not exist`);
+      case "not-regular":
+        return fail(
+          "input-not-regular",
+          `${rel} must be a regular file, not a link or a directory`,
+        );
+      case "too-large":
+        return fail(
+          "input-too-large",
+          `${rel} is ${read.size} bytes, the limit is ${MAX_FILE_BYTES}`,
+        );
+      case "unreadable":
         return fail(
           "input-unreadable",
-          `${rel} changed while it was being read`,
+          `${rel} cannot be read: ${errno(read.error)}`,
         );
-      }
-      bytes = fs.readFileSync(fd);
-    } finally {
-      fs.closeSync(fd);
     }
-  } catch (err) {
-    return fail("input-unreadable", `${rel} cannot be read: ${errno(err)}`);
   }
+  const bytes = read.bytes;
   try {
     // Fatal decoding: invalid bytes must not collapse to U+FFFD.
     return {

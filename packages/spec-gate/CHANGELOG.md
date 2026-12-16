@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Every reader of the files of a spec directory and of the other files
+  these commands take from a repository now shares one hardened read: the
+  file is opened with `O_RDONLY`, `O_NOFOLLOW` and `O_NONBLOCK`, so a link
+  at the name is refused by the open itself and never followed, and being a
+  regular file and being at most 4 MiB are checked on the descriptor before
+  any byte is read through it (a platform without `O_NOFOLLOW`, such as
+  Windows, looks at the name before the open instead). This covers the digest (`digest`, and with
+  it `propose`, `approve-check`, `export` and `closure`), `propose`'s work
+  tree reads, the export work tree comparison and `intake file --check`'s
+  `meta.json` read; a `--check` meta file that is a link, another
+  non-regular file or over the limit is refused as `meta-unusable`. The
+  `.git` gitdir file and the init ledger are read the same way.
+
+### Fixed
+
+- `propose` now refuses when `HEAD` holds `bindings.log` for the spec and
+  the work tree has deleted it, with a message that names the file and
+  nothing written; a second propose could otherwise create a fresh log and
+  drop the committed propose entry from the spec's history. `propose` also
+  refuses a work tree file over the size limit, naming the file and the
+  limit.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
@@ -239,7 +263,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the gap `approval-disabled` and exits 1; `export --format ow` starts
   its briefing with the comment line `# not approved (approval: none): ...`,
   and `closure` adds `approval: "none"` to its report and prints `spec-gate:
-  closure: not approved (approval: none)` on stderr, without changing a row,
+closure: not approved (approval: none)` on stderr, without changing a row,
   `ok` or its exit code. Neither verb is gated on an approval. Both keys are
   read at the tip of the default branch only (`export` and `closure`: at the
   `--default-ref` commit); a value outside the list makes the file invalid
@@ -248,7 +272,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two new gap codes, the `spec-gate-closure/1` report an optional `approval`
   field, and a reader of the `ow` briefing must accept a leading YAML comment
   line. `spec-gate init --github-repo <owner/name> --branch <name> [--api-url
-  <url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
+<url>]` asks the host, with the token from `GITHUB_TOKEN`, whether a review
   is enforced on that branch (a branch-level read of the two sources condition
   6 reads, without a pull request) and adds a `proposal` to its
   `spec-gate-init/1` report: `require` when the host enforces the review or
@@ -267,7 +291,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per section), and `base_commit` and `commands_ref` are set as `intake file`
   sets them, `--branch <name>` included. `<issue>`
   is `<owner>/<name>#<number>`, or the number alone with `--github-repo
-  <owner/name>`; a number that is a pull request is refused. It writes under the
+<owner/name>`; a number that is a pull request is refused. It writes under the
   `specs_root` of the fetched commit, as `intake file` does (see Fixed below).
   Every request it makes is a `GET` and one that is not is refused before it
   leaves; it follows no

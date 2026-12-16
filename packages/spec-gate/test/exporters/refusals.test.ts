@@ -151,6 +151,22 @@ const REFUSALS: Refusal[] = [
     },
   },
   {
+    code: "not-regular",
+    from: "a symbolic link put over the work tree copy of bindings.yaml",
+    says: [
+      `the work tree copy of ${SPEC_REL}/bindings.yaml`,
+      "must be a regular file, not a link or a directory",
+    ],
+    after: (repo) => {
+      fs.copyFileSync(
+        bindingsFile(repo.dir),
+        path.join(repo.dir, "kept-bindings.yaml"),
+      );
+      fs.rmSync(bindingsFile(repo.dir));
+      fs.symlinkSync("../../kept-bindings.yaml", bindingsFile(repo.dir));
+    },
+  },
+  {
     code: "path-invalid",
     from: "a spec directory whose name the commit read does not accept",
     says: ["specs/s 1 is not a path this command can read from a commit"],

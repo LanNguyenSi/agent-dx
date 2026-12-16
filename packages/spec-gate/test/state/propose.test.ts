@@ -4,11 +4,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeSpecDigest } from "../../src/canonical/index.js";
 import { parseBindingsLog, sha256Tag } from "../../src/formats/index.js";
+import { MAX_FILE_BYTES } from "../../src/lint/files.js";
 import { RULES, type RuleDef } from "../../src/lint/index.js";
 import { proposeSpecDir, withStatusProposed } from "../../src/state/index.js";
 import {
   COLDREAD_REL,
   REMOTE_MAIN,
+  SPEC_REL,
   coldreadText,
   refreshColdread,
 } from "../lint/git-helpers.js";
@@ -409,6 +411,57 @@ describe("spec-gate propose", { timeout: 60_000 }, () => {
     if (result.kind === "refused")
       expect(result.message).toMatch(/HEAD moved while the lint ran/);
     expect(snapshot(repo.spec)).toEqual(before);
+  });
+
+  it("refuses when HEAD holds bindings.log and the work tree deleted it, naming the file", async () => {
+    const { repo } = await draftRepo();
+    await repo.commit(
+      { [`${SPEC_REL}/bindings.log`]: "not an entry, but HEAD holds it\n" },
+      "the log",
+    );
+    fs.rmSync(path.join(repo.spec, "bindings.log"));
+    const before = snapshot(repo.spec);
+    const run = await runCli([
+      "propose",
+      repo.spec,
+      "--repo",
+      repo.dir,
+      "--default-ref",
+      REMOTE_MAIN,
+    ]);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(
+      "propose: bindings.log is committed at HEAD but not in the work tree",
+    );
+    expect(snapshot(repo.spec)).toEqual(before);
+    expect(specExists(repo, "bindings.log")).toBe(false);
+    expect(readSpec(repo, "spec.md")).toContain("status: draft");
+  });
+
+  it("refuses a work tree file over the size limit, naming the file and the limit", async () => {
+    const { repo } = await draftRepo();
+    fs.appendFileSync(
+      path.join(repo.spec, "testplan.yaml"),
+      `${"#".repeat(MAX_FILE_BYTES)}\n`,
+    );
+    const before = snapshot(repo.spec);
+    const run = await runCli([
+      "propose",
+      repo.spec,
+      "--repo",
+      repo.dir,
+      "--default-ref",
+      REMOTE_MAIN,
+    ]);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toMatch(
+      /propose: testplan\.yaml is \d+ bytes, the limit is 4194304/,
+    );
+    expect(snapshot(repo.spec)).toEqual(before);
+    expect(specExists(repo, "bindings.log")).toBe(false);
+    expect(readSpec(repo, "spec.md")).toContain("status: draft");
   });
 
   it("after propose and a commit, the lint with git inputs passes", async () => {

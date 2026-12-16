@@ -269,8 +269,11 @@ also exit 2, as does a refused git timeout (`bad-git-timeout`). `--help` and
 `--version` exit 0. With `--check`: 0 when the file
 is unchanged, 1 on drift, 2 on an error (no recorded `meta.json`, a
 `meta.json` that is not strict JSON, not an object, or without a `sha256`
-string and a `lines` array of `{ id, kind }`). `intake file --check` reads the
-existing `meta.json` and the file again, fetches nothing and writes nothing:
+string and a `lines` array of `{ id, kind }`, or a `meta.json` that is a
+symlink, another non-regular file or larger than the 4 MiB the readers of
+the files of a spec directory cap at, which is refused as `meta-unusable`).
+`intake file --check` reads the existing `meta.json` and the file again,
+fetches nothing and writes nothing:
 same hash exits 0 with `{ "status": "ok" }`, a different hash exits 1 with
 `{ "status": "source-drift", "changed_lines": [...], "added": [...],
 "removed": [...] }` (both lines end with `gate_version`, the version of the

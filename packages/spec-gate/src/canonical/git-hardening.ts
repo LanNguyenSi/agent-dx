@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readHardenedFile } from "../hardened-file.js";
 
 /**
  * The `-c key=value` pairs that go before the subcommand.
@@ -120,13 +121,12 @@ function dotGitTarget(top: string): { target: string } | { problem: string } {
   const notGitfile = {
     problem: "the .git file of its work tree is not a gitdir file",
   };
-  if (stat.size > MAX_GITFILE_BYTES) return notGitfile;
-  let text: string;
-  try {
-    text = fs.readFileSync(entry, "utf8");
-  } catch {
-    return notGitfile;
-  }
+  // The shared hardened read: no link is followed at the open, and the
+  // size bound is checked on the descriptor before any byte is read. Every
+  // failure of the read is the same answer: the entry leads nowhere usable.
+  const read = readHardenedFile(entry, MAX_GITFILE_BYTES);
+  if (!read.ok) return notGitfile;
+  const text = read.bytes.toString("utf8");
   // The form git reads: the prefix, then the path up to the line ends that
   // close the file.
   const prefix = "gitdir: ";

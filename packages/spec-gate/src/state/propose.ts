@@ -6,7 +6,8 @@
  * the lint), the spec directory is `<root>/<name>`, one level below the spec
  * root of the repository (`specs`, or the `specs_root` of the config at the
  * reference commit), the frontmatter status is `draft`, no
- * `bindings.log` exists, the spec directory carries no probe artefact
+ * `bindings.log` exists, in the work tree or committed at `HEAD`, the spec
+ * directory carries no probe artefact
  * (`review/coldread.probe.md`, an entry of any type: `probe-artefact-present`),
  * and every file the final lint reads from the work
  * tree is, at its exact path, byte for byte the file at `HEAD` (the propose
@@ -43,6 +44,8 @@ import {
   sha256Tag,
   type Spec,
 } from "../formats/index.js";
+import { readHardenedFile } from "../hardened-file.js";
+import { MAX_FILE_BYTES } from "../lint/files.js";
 import { LintGitError, checkIgnore, describeIgnore } from "../lint/git/exec.js";
 import {
   PROBE_ARTEFACT_CODE,
@@ -91,28 +94,28 @@ type Work =
   | { kind: "bytes"; bytes: Buffer }
   | { kind: "absent" }
   | { kind: "not-regular" }
-  | { kind: "unreadable" };
+  | { kind: "unreadable" }
+  | { kind: "too-large"; size: number };
 
 /**
  * The bytes of a regular file of the spec directory, as the work tree holds
- * them. Only a missing entry is `absent`; any other failure is not, so a
- * file that cannot be looked at is never taken for one that is not there.
+ * them, read by the shared hardened reader (a link at the name is refused
+ * at the open, the size is checked on the descriptor). Only a missing entry
+ * is `absent`; any other failure is not, so a file that cannot be looked at
+ * is never taken for one that is not there.
  */
 function workFile(dir: string, name: string): Work {
-  const file = path.join(dir, name);
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(file);
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT"
-      ? { kind: "absent" }
-      : { kind: "unreadable" };
-  }
-  if (!stat.isFile()) return { kind: "not-regular" };
-  try {
-    return { kind: "bytes", bytes: fs.readFileSync(file) };
-  } catch {
-    return { kind: "unreadable" };
+  const read = readHardenedFile(path.join(dir, name), MAX_FILE_BYTES);
+  if (read.ok) return { kind: "bytes", bytes: read.bytes };
+  switch (read.reason) {
+    case "missing":
+      return { kind: "absent" };
+    case "not-regular":
+      return { kind: "not-regular" };
+    case "too-large":
+      return { kind: "too-large", size: read.size };
+    case "unreadable":
+      return { kind: "unreadable" };
   }
 }
 
@@ -182,6 +185,12 @@ function compareWithHead(
     return {
       ok: false,
       message: `${name} must be a regular file, not a link or a directory`,
+    };
+  }
+  if (work.kind === "too-large") {
+    return {
+      ok: false,
+      message: `${name} is ${work.size} bytes, the limit is ${MAX_FILE_BYTES}`,
     };
   }
   if (work.kind === "unreadable") {
@@ -383,6 +392,27 @@ export function proposeSpecDir(
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
       return refuse(`${BINDINGS_LOG_FILE} cannot be checked`);
     }
+  }
+  // HEAD must not hold the log either: a committed log the work tree
+  // deleted would otherwise let a second propose create a new one and drop
+  // the committed entry from the spec's history.
+  let logAtHead: Buffer | null;
+  try {
+    logAtHead = readBlobBytes(
+      git.repo,
+      git.head,
+      repoPathOf(specPath, BINDINGS_LOG_FILE),
+    );
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    return refuse(
+      `${BINDINGS_LOG_FILE} at HEAD could not be read (${err.code})`,
+    );
+  }
+  if (logAtHead !== null) {
+    return refuse(
+      `${BINDINGS_LOG_FILE} is committed at HEAD but not in the work tree`,
+    );
   }
 
   // The log must reach the repository: an ignore rule that matches it (and
