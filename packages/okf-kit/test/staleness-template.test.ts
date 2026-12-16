@@ -226,9 +226,7 @@ describe("templates/okf-staleness.yml check step, executed", () => {
     const block = rule.match(
       /const RECOGNISED_EXTS = new Set\(\[([^\]]*)\]\);/,
     )?.[1];
-    const recognised = [...(block ?? "").matchAll(/"(\w+)"/g)].map(
-      (m) => m[1],
-    );
+    const recognised = [...(block ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]);
     expect(recognised.length).toBeGreaterThan(0);
 
     const f = '{"severity":"warning","ruleId":"x","file":"a.md","message":"m"}';
