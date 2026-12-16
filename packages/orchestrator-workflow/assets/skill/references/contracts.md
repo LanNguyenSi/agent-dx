@@ -50,9 +50,8 @@ expected_output:
 A structural check for a briefing ships as a CLI subcommand:
 `orchestrator-workflow validate-briefing <file>` (pass `-` to read the
 briefing from stdin) checks the briefing's YAML against this contract and,
-when its `constraints` declare a narrow round, against the line forms of the
-Narrow rounds section of [review and recovery](review-and-recovery.md), then
-applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
+when the briefing carries it, its optional `narrow_round` field (next
+section), then applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
 file exists; it is structural only, and a passing check authorizes no spawn.
 
 `runbooks` lists the runbooks the orchestrator selected for that task (step 3
@@ -91,6 +90,37 @@ there) as a finding, classified by its consequence under the ordinary severity
 gate; report a diff to or an addition of any other runbook as a
 `runbook_notes` entry. The task slicer's output carries no `runbooks` field;
 the orchestrator sets it at delegation.
+
+## Narrow round field
+
+The optional `narrow_round` field of the Subagent input contract declares a
+narrow round and appears only on implementer and reviewer briefings. A
+briefing without it is not a narrow round. What each key means, and the rules
+around them, are in the Narrow rounds section of [review and
+recovery](review-and-recovery.md). The shape:
+
+```yaml
+narrow_round:
+  findings:
+    - ""
+  time_budget: ""
+  mandatory_probes:
+    - ""
+  replay_scope: ""
+  skip:
+    - check: full-suite | real-environment
+      run_by: ""
+  shape_change:
+    - ""
+  still_run:
+    - ""
+```
+
+`findings` and `mandatory_probes` are non-empty lists, `time_budget` is a
+non-blank string, and every list entry is a non-blank string. `replay_scope`,
+`skip`, `shape_change` and `still_run` may be left out; `skip` may be empty,
+and an absent `skip` means the same. A `skip` entry names each `check` at
+most once. Any other key, or any other value of `check`, is a finding.
 
 ## Implementer output contract
 

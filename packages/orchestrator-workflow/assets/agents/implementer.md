@@ -58,13 +58,13 @@ Rules:
   `not_applicable` (reason: `no definition recorded`), not a regression. A
   replayed probe whose `expectation` is now `violated`, or which can no longer
   be applied (reason: `target text no longer present`), is a regression:
-  report it as such and resolve it before you return. When the assignment's
-  `constraints` name the round `narrow`, replay only the earlier probes their
-  replay scope covers and report every other one as `not_applicable` with
+  report it as such and resolve it before you return. When the assignment
+  carries a `narrow_round`, replay only the earlier probes its `replay_scope`
+  covers and report every other one as `not_applicable` with
   `replayed: true` (reason: `outside the round's delta`), not a regression.
-  A narrow assignment without a replay-scope line means: replay every
+  A `narrow_round` without a `replay_scope` means: replay every
   earlier probe.
-- When the assignment's `constraints` set a time budget, it is a checkpoint
+- When the assignment's `narrow_round` sets a `time_budget`, it is a checkpoint
   for your report, not a licence to skip work: once it has passed, start no
   new check, let a running check finish (never abort a mutation probe before
   its restore), and return `status: partial` with what is open in
@@ -73,8 +73,8 @@ Rules:
   checks below; a check you did not run is missing evidence, not a pass.
 - When your delta changes the shape of an exported type, interface or return
   value, search for the symbol's callers and run their tests, or the full
-  suite, before you return; the briefing's `shape change:` and `still run:`
-  lines name them. A shared shape the briefing did not announce is run the
+  suite, before you return; the briefing's `shape_change` and `still_run`
+  name them. A shared shape the briefing did not announce is run the
   same way, and you say so in `summary`.
 - On any round after the task's first that fixes a review finding, enumerate
   the defect's class: search for the pattern the fix addresses and list every

@@ -48,135 +48,35 @@ and a passing check authorizes no spawn.
   every member, known or unknown, is absent, null or a blank string; any
   other member, a blank `reference` beside a filled one included, is
   content. The field is never reported as an unknown top-level field.
-- **A narrow round's constraint lines.** A briefing whose `constraints` carry
-  a line starting with `round: narrow` is checked for the line forms of
-  the Narrow rounds section of `assets/skill/references/review-and-recovery.md`,
-  each a line that starts with the prefix (the first five are required, the
-  last two optional):
-
-  | Prefix | Content after it |
-  |---|---|
-  | `round: narrow` | the findings the round is limited to |
-  | `time budget:` | the budget |
-  | `mandatory probes:` | the mandatory probes |
-  | `replay scope:` | the replay scope |
-  | `may leave out:` | the checks the round may leave out |
-  | `shape change:` | the exported types, interfaces and return shapes the round changes (optional) |
-  | `still run:` | the test files of every caller of those symbols, or the full suite (optional) |
-
-  A missing required line is a finding, and so is a line that states no content. A
-  missing `replay scope:` line is a warning that says so: without it the
-  implementer replays every earlier probe, which is the section's own default
-  and not an error; an empty `replay scope:` line is a finding. If a line form
-  occurs twice, the first one with content counts.
-
-  The two optional lines carry one rule, for narrow briefings only: a
-  `shape change:` line with content, together with a `may leave out:` line that
-  names the full suite (`suite`, `test suites`, `npm test`, `full test`), needs
-  a `still run:` line with content; without one the briefing has a finding that
-  says to add it. Absent lines are fine. A present `shape change:` or
-  `still run:` line with no content is a finding on its own, except an empty
-  `still run:` line that the rule above already reports. The rule checks that
-  the line has content, not that the content is true: `still run: none`
-  passes. Outside a narrow round the rule does not apply.
-- **How a constraint line is read.** Every `constraints` entry is normalised
-  once, and every check reads only the normalised lines:
-  - An entry of several physical lines is read line by line. A line that
-    follows a line form in the same entry, and starts no form itself,
-    continues that form's content.
-  - List markers at the start (`-`, `*`, `+`, `1.`, `1)`, also nested) are
-    dropped, and so are wrapper characters at both ends of the line, matched
-    or not: backticks, single and double quotes, `*` and `_` (so `**bold**`,
-    `__bold__` and `*italic*` too).
-  - The label is matched in any case. Its words may be joined by spaces, `_`
-    or `-`; wrapper characters may stand around the label, the colon and the
-    round value (`` `time budget:` 20 minutes``, `**round:** narrow F1`,
-    `round: "narrow" F1`). The round label may be written `round kind`,
-    `round_kind`, `round-kind` or `roundkind`. The colon is the ASCII colon.
-  - A line states content when a letter or a digit follows the prefix.
-    Wrapper characters, punctuation, whitespace and letters that show nothing
-    (the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, the tatweel U+0640)
-    are not content; a placeholder word such as `TBD` is. So
-    `` `replay scope:` ``, `"time budget:"` and `may leave out: ""` are empty
-    lines.
-- **Look-alike labels are findings, in every briefing.** A line that starts
-  like one of the labels (`round`, `time budget`, `mandatory probes`,
-  `replay scope`, `may leave out`, `shape change`, `still run`, and `may skip`, `may omit`, `may drop`,
-  `may be left out` and `can leave out` as other wordings of the last) but is not in the form above is a finding, whether the briefing is a
-  narrow round or not: read as a plain constraint, it would switch a check off
-  without a trace. That covers a colon that is not the ASCII colon (a
-  fullwidth colon, say), `=` or nothing in its place, a word between the label
-  and the colon, label words joined without a separator, a plural or singular
-  of the label, a marker the list above does not name (`a)`, `ii.`), and a
-  label that carries an invisible character, an accent, a fullwidth letter or
-  a letter of another script, inside it or directly before or after it; a
-  digit directly after the label counts as well. One word between `may` and
-  the rest of the leave-out label counts too (`may also leave out`,
-  `may also skip`); a negated `may` (`may not skip ...`, `may never skip ...`,
-  `may no longer leave out ...`) is not a leave-out line and stays a plain
-  constraint. A label later in a line
-  counts too when a colon or `=` follows it (`note: may leave out: ...`),
-  also in a line that starts with a line form
-  (`time budget: 20 min; may leave out: ...`): one line holds one line form,
-  and a second one goes on a line of its own. A line break or tab written out
-  as text (`\n`, `\r`, `\t`, `%0A`, `%0D`) is read as a space, so a label
-  behind it counts, and any other written-out escape separates as well:
-  `\xNN`, `\uNNNN`, `\u{...}`, a backslash and the letter it escapes (`\f`,
-  `\v`, `\e`, `\a`, `\b`), a percent-encoded control (`%0B`, `%0C`, `%1B`) and
-  a backslash directly before the label (`\round:`, `\time budget:`) all leave
-  the label a label, so no spelling of a control character hides one.
-  A round line may name a round again
-  (`round: narrow; findings of review round: 3`); only another label makes it
-  a second form.
-  Start the line with the form, or word it so that it does not start like a
-  label. `shape change` and `still run` are also ordinary words: they count
-  as look-alikes only with a colon or `=` right after them (`still run = ...`),
-  so `Still run the linter before you commit` is a plain constraint.
-  The word `round` is also an ordinary word, so it counts as a look-alike
-  only when the line says `narrow` somewhere, or when the line starts with it
-  and no word or number follows the label (`round = redesign`);
-  `round trips stay green` is a plain constraint. A line in the round form with another kind
-  (`round: redesign`) is no finding and gets a warning that the narrow-round
-  lines were not checked. A constraint that mentions `narrow` without a round
-  line gets the same kind of warning.
-  The detection has limits: a letter of another script counts only as long as
-  most of the label's letters (an inserted word included) are plain or
-  well-known homoglyphs, a label
-  inside a sentence without a colon or `=` after it is not recognised, and a
-  written-out backslash (`\\`) is read as the character it escapes rather than
-  as a separator of its own (it hides no label: the characters as written are
-  read too).
-- **The leave-out line, in every briefing.** Every `may leave out:` line is
-  scanned, whether the briefing is a narrow round or not. In a briefing that
-  is not a narrow round, a `may leave out:` line with content is a finding. A
-  line is reported when it names a duty the section lists as never droppable
-  (the mutation probe per fixed finding, `class_closure`, the tests the round
-  touched, the bundle check, the hygiene checks, the reviewer's `review_method`
-  duties, the reviewer's probe replay in run mode `single`) under one of the
-  names the check knows for it (`mandatory probes`, `per-finding probes`,
-  `changed tests`, `the test files the round touched`, `bundle validation`,
-  `the bundle validator`, `class.closure` and `pre-commit checks` among them,
-  singular or plural, with words joined by spaces, `_` or `-`), and when it
-  uses blanket wording (`all checks`, `all remaining checks`, `the other checks`, `all slow tests`,
-  `etc`, `everything`, `the rest`) instead of naming what is left out.
-  This duty check is a denylist of names. It proves nothing about a line it
-  does not flag: a duty described in other words passes it. It also flags a
-  line that says a duty is kept, so word the line without the duty names.
-- **Constraint lines are YAML strings, so quote them.** A bare
-  `- round: narrow F1` is a one-key mapping, not a line. When a `constraints`
-  element is a one-key mapping whose key is a line-form label, the finding says
-  to quote the line. A narrow briefing, with each line quoted:
-
-  ```yaml
-  constraints:
-    - "round: narrow; findings: F1, F2"
-    - "time budget: 25 minutes"
-    - "mandatory probes: one per fixed finding and one per changed branch"
-    - "replay scope: replay a probe only when the delta touches its files"
-    - "may leave out: the full test suite (run by: CI)"
-    - "shape change: the Diagnostic type in src/briefing.ts"
-    - "still run: test/briefing.test.ts, test/cli.test.ts"
-  ```
+- **`narrow_round` only on an implementer or reviewer briefing, and only
+  as the contract states it.** A briefing is a narrow round exactly when it
+  carries the field (`narrow` in the JSON output). Its shape is in the
+  "Subagent input contract" section of `assets/skill/references/contracts.md`
+  and what its keys mean is in the Narrow rounds section of
+  `assets/skill/references/review-and-recovery.md`. The check reports a field
+  that is not a mapping (`null` and an empty mapping included, which are not
+  an absent field), an unknown key (in the field or in a `skip` entry), a
+  missing or empty `findings`, `time_budget` or `mandatory_probes`, a `skip`
+  entry whose `check` is not one of `full-suite` and `real-environment` or
+  names the same check twice, a blank `run_by`, and a blank string in any list.
+  On any other role it is reported like `runbooks`, and while the role is
+  unknown it is not judged.
+- **Two rules of the section.** A missing `replay_scope` is a warning that
+  says the implementer replays every earlier probe, which is the section's own
+  default and not an error; a blank one is a finding. With a non-empty
+  `shape_change` and `full-suite` in `skip`, `still_run` must be non-empty. The
+  check reads that it has entries, not that they are true.
+- **A constraints line in a text form of an earlier release.** Narrow rounds
+  used to be declared by lines in `constraints`. A line that starts, after
+  trimming and an optional list marker (`-`, `*`, `+`, `1.`, `1)`), with
+  `round: narrow`, `time budget:`, `mandatory probes:`, `replay scope:`,
+  `may leave out:`, `shape change:` or `still run:`, in any case, is a finding
+  that names the `narrow_round` key to use, with or without the field. An
+  unquoted `- time budget: 20 minutes` is a one-key mapping to YAML and gets
+  the same finding. The check reads only the start of a line: a wrapped label
+  (`` `time budget:` ``), another spelling, a label later in a line or the bare
+  word `round:` pass as ordinary text, because the orchestrator writes the
+  briefing itself and the check catches the old habit, not an evasion.
 
 ## Local rules
 
@@ -192,7 +92,8 @@ The file is a JSON object with a `rules` array. Each rule has:
 
 - `roles`: a non-empty array of the roles above the rule applies to.
 - `round` (optional): `narrow` or `not-narrow`; absent, the rule applies to
-  both.
+  both. A briefing is narrow exactly when it carries `narrow_round`, whatever
+  the field holds.
 - `require`: exactly one of `field`, a dotted path in the briefing
   (`context.relevant_docs`) that must be present and non-empty, or `pattern`,
   a JavaScript regular expression (case-sensitive) that must match at least one
@@ -263,7 +164,7 @@ control characters written as visible escapes like the other output; the
 parser's suggestion line ("Did you mean ...") is kept as it is (the exit
 code stays 2).
 
-The field list and the narrow-round line forms are hand-maintained in
-`src/briefing.ts` and pinned against the contract block and the Narrow rounds
+The field list and the `narrow_round` keys are hand-maintained in
+`src/briefing.ts` and pinned against the contract blocks and the Narrow rounds
 section by `test/docs-consistency.test.ts`, so an edit to either without a
 matching edit to the other fails the suite instead of drifting silently.

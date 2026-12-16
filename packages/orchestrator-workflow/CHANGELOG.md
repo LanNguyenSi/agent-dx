@@ -82,6 +82,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   briefing or not. A skipped, limited or inconclusive result, or a named check
   missing from a return, is a non-pass (`references/contracts.md`), and the
   bundle check stays in the implementer and reviewer prompts.
+- **BREAKING:** a narrow round is declared by the optional `narrow_round`
+  field of the Subagent input contract, not by lines in `constraints`. The
+  field holds `findings`, `time_budget`, `mandatory_probes`, an optional
+  `replay_scope`, an optional `skip` (entries of `check`, either `full-suite`
+  or `real-environment`, and `run_by`), and an optional `shape_change` and
+  `still_run`; it is valid only on implementer and reviewer briefings, and its
+  shape is stated in `references/contracts.md`. A briefing without the field
+  is not a narrow round, and `rules` of `briefing-rules.json` with `round:
+  narrow` or `not-narrow` select by the field's presence. `validate-briefing`
+  reports a `constraints` line that starts with `round: narrow`,
+  `time budget:`, `mandatory probes:`, `replay scope:`, `may leave out:`,
+  `shape change:` or `still run:` (also as an unquoted one-key mapping) as a
+  finding that names the key to use, whether or not the briefing has the
+  field. The label folding, look-alike detection and duty denylist for those
+  lines are gone, and so are the `narrow` warnings they gave. The JSON output
+  keeps its keys; `narrow` now says the field is present. The rules of the
+  Narrow rounds section, the never-droppable duties and the replay rules are
+  unchanged. Migration: replace the lines by the field. Before:
+
+  ```yaml
+  constraints:
+    - "round: narrow; findings: F1"
+    - "time budget: 25 minutes"
+    - "mandatory probes: one per fixed finding"
+    - "may leave out: the full test suite (run by: CI)"
+  ```
+
+  After:
+
+  ```yaml
+  narrow_round:
+    findings: ["F1"]
+    time_budget: 25 minutes
+    mandatory_probes: ["one per fixed finding"]
+    skip:
+      - check: full-suite
+        run_by: CI
+  ```
 
 ### Security
 
