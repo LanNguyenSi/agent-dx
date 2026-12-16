@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `04-implementation-summary.md` records each mutation probe in one compact
+  row (round, mutant and file, result, killing test file, path of the return
+  or result file that holds the full definition) and no longer carries the
+  12-column probe table or the Optional Probe Plan and Result Index; a
+  definition not reachable through that path counts as not recorded.
+- The docs-only closure is the only closing option. The second option, for a
+  medium `docs` or `tests` finding, is removed, so every fix that touches a
+  test or source file goes through a reviewer round. The closure text keeps
+  its bounds (low or medium `docs` or `maintainability` findings only, never
+  high or critical, not on an `adversarial` task, recorded in
+  `05-review-findings.md`, no review round) and says in one sentence what
+  counts as configuration.
 - `validate-review-report` rejects a blank `findings[].description` or
   `withdrawn[].description`, and, with `method_applied` `rigorous` or
   `adversarial`, a blank `reproduction.method` or `reproduction.result`.

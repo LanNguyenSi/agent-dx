@@ -30,15 +30,16 @@ not_started | in_progress | done | partial | blocked
 
 ### Mutation Probes
 
-Before/After cells hold a single-line excerpt. When the mutant's actual
-before/after text is multi-line or contains an unescaped `|`, or the mutant
-is a patch/diff rather than a text swap, put the full text or diff in the
-implementer report or a fenced block directly under the table, and note
-where it lives in the row's own cell.
+One row per probe. The full definition (file, anchor, before, after, how the
+mutant was verified applied, expectation, restoration) stays in the
+implementer return or the runner's result file, and Definition names its path;
+a definition not reachable through that path counts as not recorded. In run
+mode `single` no return exists: name the runner's result file or a fenced block
+under the table.
 
-| Round | Mutant | File | Anchor | Before | After | Verified Applied Via | Result | Expectation | Reason | Restored Verified | Replayed |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| <!-- round --> | <!-- mutant --> | <!-- file --> | <!-- anchor --> | <!-- before --> | <!-- after --> | <!-- verified_applied_via --> | <!-- result --> | <!-- expectation --> | <!-- reason --> | <!-- restored_verified --> | <!-- replayed --> |
+| Round | Mutant and File | Result | Killing Test File | Definition |
+|---|---|---|---|---|
+| <!-- round --> | <!-- mutant_and_file --> | <!-- result --> | <!-- killing_test_file --> | <!-- definition --> |
 
 ### Class Closure
 
@@ -54,21 +55,6 @@ An unclosed site of the row's class is named in Risks / Notes with the reason.
 | Round | Class | Enumeration Command | Sites | Closure Kind |
 |---|---|---|---|---|
 | <!-- round --> | <!-- class --> | <!-- enumeration_command --> | <!-- sites --> | <!-- closure_kind --> |
-
-### Optional Probe Plan and Result Index
-
-An optional runner-supported probe plan may be referenced here by relative
-path, immutable revision/hash, and mutant locator/index. It helps later
-assignments locate an unchanged definition but is never evidence by itself.
-Each result reference binds that plan to checked state, cwd, attempt,
-expectation, applied mutant, and restoration. Missing, stale, or unresolved
-references block the relevant proof rather than count as skipped. Preserve the
-legacy table above; when a source move requires a replacement plan, record its
-intentional supersession and rationale in `03-decisions.md`.
-
-| Plan reference | Immutable revision/hash | Mutant locator/index | Result reference |
-|---|---|---|---|
-| <!-- relative plan path --> | <!-- immutable id --> | <!-- locator --> | <!-- relative result artifact --> |
 
 ## Runbooks Consulted
 

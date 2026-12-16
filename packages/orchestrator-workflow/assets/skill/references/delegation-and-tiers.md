@@ -104,8 +104,8 @@ The rules that apply to the three rows:
   highest class, and a doubt between two classes goes to the higher one.
 - Fix and delta rounds of a task keep the task's class: a round never drops
   below the highest class an earlier round of the task was given, whatever
-  its own delta contains. The closing options in
-  [review and recovery](review-and-recovery.md) are not review rounds and are
+  its own delta contains. The docs-only closure in
+  [review and recovery](review-and-recovery.md) is not a review round and is
   governed there, not here.
 - The operator's high-risk flag can only raise a class to `adversarial`; it
   never lowers one.

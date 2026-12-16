@@ -246,7 +246,7 @@ describe("the implementer accounts for every listed runbook and the reviewer ret
     ).toHaveLength(1);
     const at = (heading: string) => summary.indexOf(`\n${heading}\n`);
     expect(at("## Runbooks Consulted")).toBeGreaterThan(
-      at("### Optional Probe Plan and Result Index"),
+      at("### Class Closure"),
     );
     expect(at("## Risks / Notes")).toBeGreaterThan(at("## Runbooks Consulted"));
   });
