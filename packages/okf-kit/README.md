@@ -184,7 +184,7 @@ Modules under `src/`:
 - `report.ts`: `summarize`, and the text (`renderText`) and JSON (`renderJson`) output of `check`.
 - `git.ts`: `runGit`, the git child-process wrapper (it runs `git -C <repo>` from the directory of the running node binary, never from the scanned repository), and `detectRepoRoot`.
 - `bounded-walk.ts`: the bounded path walk (`makeBound`, `reachWithin`) every rule and `docs-for` use to look a repository path up on disk, following a symlink only while the path stays inside the repository or bundle.
-- `spec-version.ts`: `isV02OrLater`, `isV03OrLater` and `okfVersionText`, the spec-version gates the rules and the scaffolding use instead of comparing against a version literal.
+- `spec-version.ts`: the spec-version gates `isV02OrLater` and `isV03OrLater`, which the rules use instead of comparing against a version literal, and `okfVersionText`, which returns the text of the `okf_version` frontmatter value for a spec version.
 - `terminal.ts`: `visible`, which escapes control and bidi characters in every value the text output and the stderr lines print.
 - `util.ts`: frontmatter `sources` (string and v0.2 mapping entries)/`applies_to` getters, `resolveRepoPath`, and `timestamp` parsing.
 - `footnotes.ts`: `scanFootnotes`, the `[^id]` reference and definition scanner shared by `footnotes-resolve` and `citations-resolve`.

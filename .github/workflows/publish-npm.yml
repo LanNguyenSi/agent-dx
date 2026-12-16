@@ -167,7 +167,10 @@ jobs:
             # The package version is read from a file of the checkout, so it
             # reaches the annotation only through scripts/ci-text.mjs
             # (%, CR, LF encoded, other control characters made visible).
-            pkg_version_esc=$(node --input-type=module -e 'import { escapeAnnotationData } from "../../scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.argv[1]));' "$pkg_version")
+            # An older tag may have no helper: the placeholder keeps the step
+            # red with its annotation. The text goes in an environment
+            # variable, so a leading dash is never read as an option.
+            pkg_version_esc=$(PKG_VERSION_TEXT="$pkg_version" node --input-type=module -e 'import { escapeAnnotationData } from "../../scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.env.PKG_VERSION_TEXT));' 2>/dev/null) || pkg_version_esc="(text not printable)"
             echo "::error::Tag version ($EXPECTED_VERSION) does not match packages/${PKG_DIR}/package.json ($pkg_version_esc)" >&2
             exit 1
           fi

@@ -8635,7 +8635,12 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         ["line feed", "9.9.9\n::error::pwn", "9.9.9%0A::error::pwn"],
         ["carriage return", "9.9.9\r::error::pwn", "9.9.9%0D::error::pwn"],
         ["literal %0A", "9.9.9%0Aboom", "9.9.9%250Aboom"],
-        ["leading ::error::", "::error::pwn", "::error::pwn"],
+        [
+          "leading --eval option",
+          "--eval=x\n::error::pwn",
+          "--eval=x%0A::error::pwn",
+        ],
+        ["leading dash", "-1.2.3", "-1.2.3"],
       ])(
         "unpublished, hostile package.json version (%s): the annotation stays one line and encodes it",
         (_what, hostile, encoded) => {
@@ -8660,19 +8665,57 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         },
       );
 
-      it("registry error with hostile npm stderr: the annotation stays one line", () => {
+      // npm's stderr is text from outside: after the registry-error line the
+      // log holds the two stderr blocks, each as one `::warning` command in
+      // the annotation encoding, so a `::error::` or a legacy `##[error]`
+      // inside them is data of that command and no line of its own.
+      it("registry error with hostile npm stderr: every stderr line of the log is one encoded warning command", () => {
         writePkgVersion(WORKFLOW_PIN);
-        const { status, stderr } = runInstall(getBody(), {
+        const { status, stdout, stderr } = runInstall(getBody(), {
           NPM_STUB_PIN: WORKFLOW_PIN,
           NPM_STUB_VIEW_PIN_EXIT: "1",
           NPM_STUB_VIEW_PIN_STDOUT: "",
-          NPM_STUB_VIEW_PIN_STDERR: "boom\r::error::pwn 100%\n",
+          NPM_STUB_VIEW_PIN_STDERR: "boom\r::error::pwn 100%\n::error::two\n##[error]three\n",
           NPM_STUB_VIEW_VERSIONS_EXIT: "1",
           NPM_STUB_VIEW_VERSIONS_STDOUT: "",
-          NPM_STUB_VIEW_VERSIONS_STDERR: "x\n",
+          NPM_STUB_VIEW_VERSIONS_STDERR: "  ::error::v1\n##[error]v2\n",
         });
-        expect(status).not.toBe(0);
-        expect(stderr).toContain("refusing to guess: boom%0D::error::pwn 100%25");
+        expect(status).toBe(1);
+        expect(stderr).toContain(
+          "refusing to guess: boom%0D::error::pwn 100%25 ::error::two ##[error]three",
+        );
+        expect(stdout.split("\n").filter((l) => l !== "")).toEqual([
+          "okf-kit install path: registry-error (fail)",
+          `::warning title=okf-kit install::npm view okf-kit@${WORKFLOW_PIN} version stderr: boom%0D::error::pwn 100%25%0A::error::two%0A##[error]three`,
+          "::warning title=okf-kit install::npm view okf-kit versions --json stderr:   ::error::v1%0A##[error]v2",
+        ]);
+        expect(stderr.split("\n").filter((l) => l !== "")).toHaveLength(1);
+      });
+
+      it("registry error with the text helper missing: placeholders, the annotation and the original exit code survive", () => {
+        writePkgVersion(WORKFLOW_PIN);
+        rmSync(`${repoDir}/scripts/ci-text.mjs`);
+        try {
+          const { status, stdout, stderr } = runInstall(getBody(), {
+            NPM_STUB_PIN: WORKFLOW_PIN,
+            NPM_STUB_VIEW_PIN_EXIT: "1",
+            NPM_STUB_VIEW_PIN_STDOUT: "",
+            NPM_STUB_VIEW_PIN_STDERR: "boom\n",
+            NPM_STUB_VIEW_VERSIONS_EXIT: "3",
+            NPM_STUB_VIEW_VERSIONS_STDOUT: "",
+            NPM_STUB_VIEW_VERSIONS_STDERR: "x\n",
+          });
+          expect(status).toBe(3);
+          expect(stderr).toContain("refusing to guess: (text not printable)");
+          expect(stdout).toContain(
+            `version stderr: (text not printable)`,
+          );
+        } finally {
+          writeFileSync(
+            `${repoDir}/scripts/ci-text.mjs`,
+            readRepoFile("scripts/ci-text.mjs"),
+          );
+        }
       });
 
       it("network error on both probes: fails loudly, never falls back", () => {
@@ -10771,7 +10814,11 @@ describe("publish-npm.yml version check step: hostile package.json version", () 
     return body.join("\n");
   };
 
-  const replay = async (version: string, expected: string) => {
+  const replay = async (
+    version: string,
+    expected: string,
+    withHelper = true,
+  ) => {
     const { spawnSync } = await import("node:child_process");
     const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import(
       "node:fs"
@@ -10781,10 +10828,12 @@ describe("publish-npm.yml version check step: hostile package.json version", () 
     try {
       mkdirSync(`${dir}/packages/okf-kit`, { recursive: true });
       mkdirSync(`${dir}/scripts`);
-      writeFileSync(
-        `${dir}/scripts/ci-text.mjs`,
-        readFileSync(`${repoRoot}/scripts/ci-text.mjs`, "utf8"),
-      );
+      if (withHelper) {
+        writeFileSync(
+          `${dir}/scripts/ci-text.mjs`,
+          readFileSync(`${repoRoot}/scripts/ci-text.mjs`, "utf8"),
+        );
+      }
       writeFileSync(
         `${dir}/packages/okf-kit/package.json`,
         JSON.stringify({ version }),
@@ -10814,11 +10863,24 @@ describe("publish-npm.yml version check step: hostile package.json version", () 
     expect(r.stderr).toBe("");
   });
 
+  it("an older tag without the text helper: the step stays red with its annotation and a placeholder", async () => {
+    const r = await replay("1.2.4", "1.2.3", false);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toBe(
+      "::error::Tag version (1.2.3) does not match packages/okf-kit/package.json ((text not printable))\n",
+    );
+  });
+
   it.each([
     ["line feed", "1.2.3\n::error::pwn", "1.2.3%0A::error::pwn"],
     ["carriage return", "1.2.3\r::error::pwn", "1.2.3%0D::error::pwn"],
     ["literal %0A", "1.2.3%0Aboom", "1.2.3%250Aboom"],
-    ["leading ::error::", "::error::pwn", "::error::pwn"],
+    [
+      "leading --eval option",
+      "--eval=x\n::error::pwn",
+      "--eval=x%0A::error::pwn",
+    ],
+    ["leading dash", "-1.2.3", "-1.2.3"],
   ])(
     "a mismatching version with a %s is one encoded annotation line",
     async (_what, hostile, encoded) => {

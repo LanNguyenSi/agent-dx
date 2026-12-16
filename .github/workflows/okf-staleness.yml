@@ -100,13 +100,16 @@ jobs:
           pin="${install_cmd[3]#*okf-kit@}"
           echo "OKF_KIT_PIN=${pin}" >> "${GITHUB_ENV}"
 
-          # Text read from a file of the checkout (the package version) is
-          # data: it reaches the log only through the annotation encoding of
-          # scripts/ci-text.mjs (%, CR, LF as %25, %0D, %0A; other control
-          # characters as visible escapes), never raw. Comparisons use the
-          # raw value.
+          # Text from a file of the checkout (the package version) or from
+          # npm is data: it reaches the log only through the annotation
+          # encoding of scripts/ci-text.mjs (%, CR, LF as %25, %0D, %0A;
+          # other control characters as visible escapes), never raw.
+          # Comparisons use the raw value. The text goes to node in an
+          # environment variable, never as an argument, so a value with a
+          # leading dash is never read as an option. A failing helper
+          # yields a fixed placeholder and never changes the step's exit.
           ann_esc() {
-            node --input-type=module -e 'import { escapeAnnotationData } from "./scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.argv[1]));' "$1"
+            ANN_TEXT="$1" node --input-type=module -e 'import { escapeAnnotationData } from "./scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.env.ANN_TEXT));' 2>/dev/null || printf '%s' "(text not printable)"
           }
 
           view_out="$(mktemp)"
@@ -153,10 +156,14 @@ jobs:
             single_line_view_stderr="${view_stderr//$'\n'/ }"
             single_line_view_stderr="$(ann_esc "${single_line_view_stderr}")"
             echo "::error title=okf-kit install::npm view okf-kit@${pin} version failed (exit ${view_exit}, ${hint}) and npm view okf-kit versions --json could not confirm it is unpublished (exit ${versions_exit}); refusing to guess: ${single_line_view_stderr}" >&2
-            echo "npm view okf-kit@${pin} version stderr:"
-            printf '%s\n' "${view_stderr}" | sed 's/^/  /'
-            echo "npm view okf-kit versions --json stderr:"
-            printf '%s\n' "${versions_stderr}" | sed 's/^/  /'
+            # The stderr blocks go out as one `::warning` command each, in
+            # the annotation encoding: the runner reads a line that starts
+            # with `::` as that single command (TryParseV2, tried before the
+            # legacy `##[` form), so the text after the second `::` is data
+            # and a `::error::` or `##[error]` inside it starts nothing; the
+            # encoding keeps it on one line.
+            echo "::warning title=okf-kit install::npm view okf-kit@${pin} version stderr: $(ann_esc "${view_stderr}")"
+            echo "::warning title=okf-kit install::npm view okf-kit versions --json stderr: $(ann_esc "${versions_stderr}")"
             if [ "${versions_exit}" -eq 0 ]; then
               exit 1
             fi
