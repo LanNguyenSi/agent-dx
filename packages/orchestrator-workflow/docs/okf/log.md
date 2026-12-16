@@ -13447,6 +13447,8 @@ Re-stamped install-fence-mechanics.md, model-preselection.md, operator-install-a
 
 ## 2026-12-16
 
+- 2026-12-16T08:34:40Z, escaped package version and npm output in CI: `ci.yml`, `okf-staleness.yml` and `publish-npm.yml` print the package version and npm stderr only in the annotation encoding of `scripts/ci-text.mjs`, and `test/docs-consistency.test.ts` gained replay rows for it (later lines moved; its line citations in review-gate-and-waivers.md and subagent-contracts-superset.md were re-pointed with okf-kit repoint). No statement of a doc changed. Re-stamped model-preselection.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
+
 - 2026-12-16T08:08:50Z, publish without prepublishOnly: `package.json` lost the script and CHANGELOG.md gained an [Unreleased] Changed entry (later lines moved by 7; the log.md CHANGELOG line citations were re-pointed with okf-kit repoint --include-log). No doc names the script. Re-stamped review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
 
 ## 2026-12-13
