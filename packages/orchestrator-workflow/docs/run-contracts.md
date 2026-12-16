@@ -76,7 +76,11 @@ reader, each the stricter or the simpler reading:
   or `## Acceptance Recommendation` when a file has no marker; `--close` reports
   a missing marker whatever the prose says.
 - No review-method axis: the reader also compares the `review-method` and
-  `method-applied` records of each review round; `--close` does not read them.
+  `method-applied` records of each review round; `--close` does not compare
+  them. When the review file has such a record with a key other than the
+  template placeholder `<round>` (a malformed value included), `--close` adds
+  a `note:` line (code `review-method-not-compared`, also in the JSON `notes`)
+  saying so; the note changes neither the findings nor the exit code.
 - No run-base binding and no active-run resolution: `run check` checks the
   markers of `00-goal.md`, and the run directory is the one named to the
   command.

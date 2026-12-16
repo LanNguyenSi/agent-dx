@@ -32,8 +32,10 @@
  *    `## Acceptance Recommendation` value lines when a file has no marker;
  *    here a missing marker is a finding, whatever the prose says.
  *  - No review-method axis. The reader also compares the `review-method` and
- *    `method-applied` records of each review round; this check does not read
- *    them.
+ *    `method-applied` records of each review round; this check does not
+ *    compare them. It adds a note (never a finding) when the review file has
+ *    such a record with a key other than the template placeholder `<round>`,
+ *    so an ok is not read as covering that axis.
  *  - No run-base binding and no active-run resolution. `run check` already
  *    checks the markers of `00-goal.md`, and the run directory is the one
  *    named to the command, not found by pointer or scan.
@@ -45,7 +47,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { RunCheckIssue } from "./run-check.js";
+import type { RunCheckIssue, RunCheckNote } from "./run-check.js";
 
 const REVIEW_FILE = "05-review-findings.md";
 const HANDOFF_FILE = "06-handoff.md";
@@ -315,4 +317,29 @@ export function checkRunClosure(runDir: string): RunCheckIssue[] {
     ),
     ...checkFindings(review),
   ];
+}
+
+const ROUND_RECORD = /(?:review-method|method-applied)\[([^\]]*)\]/g;
+
+/**
+ * The notes `run check --close` adds: one when the review file carries a
+ * `review-method[<key>]` or `method-applied[<key>]` record whose key is not
+ * the template placeholder `<round>`, because this check does not compare
+ * those records and the external completeness reader does.
+ */
+export function closeNotes(runDir: string): RunCheckNote[] {
+  const review = readOrNull(join(runDir, REVIEW_FILE));
+  if (review === null) return [];
+  for (const match of review.matchAll(ROUND_RECORD)) {
+    if (match[1] !== "<round>") {
+      return [
+        {
+          code: "review-method-not-compared",
+          message:
+            "the closing check does not compare the review-method and method-applied records of the review rounds; the external completeness reader does, so an ok here does not cover them",
+        },
+      ];
+    }
+  }
+  return [];
 }

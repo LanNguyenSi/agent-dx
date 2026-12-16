@@ -1140,6 +1140,41 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         codes: [],
       },
       {
+        name: "an open high row in a CRLF review file",
+        edit: {
+          review: (t) =>
+            t
+              .replace(
+                "## Missing Tests",
+                `${HEADER}\n|---|---|---|---|---|\n${row("high", "x", "fix")}\n\n## Missing Tests`,
+              )
+              .replace(/\n/g, "\r\n"),
+        },
+        codes: ["finding-unresolved"],
+      },
+      {
+        name: "an open high row inside a fenced block",
+        edit: {
+          review: (t) =>
+            t.replace(
+              "## Missing Tests",
+              `\`\`\`\n${HEADER}\n|---|---|---|---|---|\n${row("high", "x", "fix")}\n\`\`\`\n\n## Missing Tests`,
+            ),
+        },
+        codes: ["finding-unresolved"],
+      },
+      {
+        name: "an open high row in a table without a Description column",
+        edit: {
+          review: (t) =>
+            t.replace(
+              "## Missing Tests",
+              "| Severity | Decision |\n|---|---|\n| high | open |\n\n## Missing Tests",
+            ),
+        },
+        codes: ["finding-unresolved"],
+      },
+      {
         name: "the placeholder row next to a concrete row",
         edit: {
           review: (t) =>
@@ -1158,6 +1193,65 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       expect(check(dir, ["--close"]).status).toBe(
         expected.length === 0 ? 0 : 1,
       );
+    });
+
+    // The note says the closing check does not compare the review-method
+    // records; it never changes the findings or the exit code.
+    const NOTE = "review-method-not-compared";
+    const noteRows: Array<{
+      name: string;
+      close: boolean;
+      review: (t: string) => string;
+      note: boolean;
+    }> = [
+      {
+        name: "untouched placeholder keys give no note",
+        close: true,
+        review: (t) => t,
+        note: false,
+      },
+      {
+        name: "a concrete round key gives the note",
+        close: true,
+        review: (t) => t.replace("review-method[<round>]", "review-method[1]"),
+        note: true,
+      },
+      {
+        name: "a method-applied key gives the note",
+        close: true,
+        review: (t) =>
+          t.replace("method-applied[<round>]", "method-applied[r2]"),
+        note: true,
+      },
+      {
+        name: "a malformed value under a concrete key gives the note",
+        close: true,
+        review: (t) => `${t}\n<!-- review-method[R1] = foo -->\n`,
+        note: true,
+      },
+      {
+        name: "a concrete key gives no note without --close",
+        close: false,
+        review: (t) => t.replace("review-method[<round>]", "review-method[1]"),
+        note: false,
+      },
+    ];
+
+    it.each(noteRows)("$name", ({ close, review, note }) => {
+      const dir = closing({ review });
+      const { status, report } = check(dir, close ? ["--close"] : []);
+      expect(status).toBe(0);
+      expect(report.findings).toEqual([]);
+      expect((report.notes ?? []).map((n) => n.code)).toEqual(
+        note ? [NOTE] : [],
+      );
+      if (note) {
+        const text = cli(["run", "check", "--close", dir]);
+        expect(text.stdout).toContain(
+          "note: the closing check does not compare",
+        );
+        expect(text.status).toBe(0);
+      }
     });
 
     it("reports the unset marker of a missing handoff next to the missing file", () => {
