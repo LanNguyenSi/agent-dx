@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import { bundleDocsFor, loadBundle } from "./bundle.js";
+import { loadBundle, scopeBundleDocs } from "./bundle.js";
 import {
   renderDocsForJson,
   renderDocsForText,
@@ -17,7 +17,11 @@ import { detectRepoRoot } from "./git.js";
 import { formatInitSummary, runInit } from "./init.js";
 import { renderRepointJson, renderRepointText, runRepoint } from "./repoint.js";
 import { renderRestampJson, renderRestampText, runRestamp } from "./restamp.js";
-import { allRules } from "./rules/index.js";
+import {
+  allRules,
+  docTooLargeRule,
+  targetTooLargeRule,
+} from "./rules/index.js";
 import { renderJson, renderText, summarize } from "./report.js";
 import { visible } from "./terminal.js";
 import type {
@@ -173,6 +177,16 @@ function validateRuleIds(ids: string[]): void {
   }
 }
 
+/**
+ * The rules whose findings no `--rule` or `--min-severity` filter removes: a
+ * filtered run must not call a bundle clean that the unfiltered run fails
+ * because a file was too large to read.
+ */
+const ALWAYS_REPORTED: ReadonlySet<string> = new Set([
+  docTooLargeRule.id,
+  targetTooLargeRule.id,
+]);
+
 export function runCheck(
   bundleDir: string,
   options: CheckOptions = {},
@@ -212,6 +226,7 @@ export function runCheck(
   // invalid --min-severity gets.
   if (options.spec !== undefined) {
     ctx.specVersion = parseSpecVersion(options.spec);
+    ctx.specUnknownBy = undefined;
   }
   // OKF v0.3 (section 3.2, conformance 11.1): dot files and dot
   // directories are not part of the bundle, so under v0.3 every rule
@@ -225,7 +240,7 @@ export function runCheck(
   // (`runDocsFor`, `runRestamp`, `runRepoint`) apply the same filter
   // with the version `loadBundle` detected (they have no `--spec`), so
   // restamp never re-stamps a doc `check` does not report.
-  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
+  scopeBundleDocs(ctx);
   if (options.requireAnchors) {
     ctx.requireAnchors = { allow: options.requireAnchorsAllow ?? [] };
   }
@@ -255,12 +270,20 @@ export function runCheck(
     options.minSeverity !== undefined ? SEVERITY_RANK[options.minSeverity] : 0;
   // Filter what is reported; the exit code below is computed from the
   // reported findings only.
-  const findings = allRules
+  // An oversized document is never filtered out: a filtered run that skips
+  // it would call a bundle clean that the unfiltered run fails. With the spec
+  // version unknown, the only rule that can speak is `doc-too-large`.
+  const rules =
+    ctx.specUnknownBy !== undefined
+      ? allRules.filter((rule) => rule.id === docTooLargeRule.id)
+      : allRules;
+  const findings = rules
     .flatMap((rule) => rule.run(ctx))
     .filter(
       (finding) =>
-        (selectedRules === undefined || selectedRules.has(finding.ruleId)) &&
-        SEVERITY_RANK[finding.severity] >= minRank,
+        ALWAYS_REPORTED.has(finding.ruleId) ||
+        ((selectedRules === undefined || selectedRules.has(finding.ruleId)) &&
+          SEVERITY_RANK[finding.severity] >= minRank),
     );
   const summary = summarize(findings);
   const exitCode =
@@ -363,7 +386,8 @@ program
   .option(
     "--rule <ids>",
     "Report only findings of these rule ids (comma-separated, repeatable); the exit status counts only the " +
-      "reported findings; an unknown id is a usage error that lists the valid ids",
+      "reported findings, except `doc-too-large` and `target-too-large` (a document or cited file over the file size limit), which are always reported; " +
+      "an unknown id is a usage error that lists the valid ids",
     (value: string, previous: string[] = []) => [
       ...previous,
       ...value

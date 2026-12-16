@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+import { FileTooLargeError, readFileBounded } from "../bounded-read.js";
 import { getValidSources } from "../util.js";
 import {
   CITATION_RE,
@@ -17,6 +17,7 @@ import {
 import type {
   BundleDoc,
   Finding,
+  OversizedTarget,
   ProseLineReferencesOptions,
   Rule,
 } from "../types.js";
@@ -411,12 +412,12 @@ function checkTarget(
   resolvedPath: string,
   startLine: number,
   endLine: number | null,
-): Problem | null | "unreadable" {
+): Problem | null | "unreadable" | FileTooLargeError {
   let content: string;
   try {
-    content = fs.readFileSync(resolvedPath, "utf8");
-  } catch {
-    return "unreadable";
+    content = readFileBounded(resolvedPath);
+  } catch (err) {
+    return err instanceof FileTooLargeError ? err : "unreadable";
   }
   const lines = splitLines(content);
   const last = endLine ?? startLine;
@@ -495,6 +496,7 @@ function scanDoc(
   bundleDir: string,
   doc: BundleDoc,
   options: ProseLineReferencesOptions,
+  oversized: OversizedTarget[],
 ): Finding[] {
   if (doc.isReserved) return [];
 
@@ -631,7 +633,15 @@ function scanDoc(
       } else {
         boundFile = path.relative(root, resolution.path);
         const problem = checkTarget(resolution.path, startLine, endLine);
-        if (problem === "unreadable") {
+        if (problem instanceof FileTooLargeError) {
+          // Not this rule's to judge: recorded for `target-too-large`.
+          oversized.push({
+            doc: doc.relPath,
+            target: boundFile.split(path.sep).join("/"),
+            size: problem.size,
+            limit: problem.limit,
+          });
+        } else if (problem === "unreadable") {
           pushFinding(
             findings,
             doc.relPath,
@@ -696,7 +706,14 @@ export const proseLineReferencesRule: Rule = {
     const root = ctx.repoRoot;
     const cache: BasenameCache = new Map();
     return ctx.docs.flatMap((doc) =>
-      scanDoc(cache, root, ctx.bundleDir, doc, ctx.proseLineReferences!),
+      scanDoc(
+        cache,
+        root,
+        ctx.bundleDir,
+        doc,
+        ctx.proseLineReferences!,
+        ctx.oversizedTargets,
+      ),
     );
   },
 };

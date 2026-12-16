@@ -6,6 +6,11 @@ import {
   isInside,
   makeBound,
 } from "../bounded-walk.js";
+import {
+  FILE_TOO_LARGE_CODE,
+  FileTooLargeError,
+  readFileBounded,
+} from "../bounded-read.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -17,6 +22,7 @@ import type { SourceEntry } from "../util.js";
 import type {
   BundleDoc,
   Finding,
+  OversizedTarget,
   RequireAnchorsOptions,
   Rule,
   SpecVersion,
@@ -76,7 +82,9 @@ const RULE_ID = "citations-resolve";
  * bundle-level `notice` tagged `unreadable-target` with the OS error code in
  * `detail`, rather than throwing and aborting the whole check: a citation
  * pointing at a file the checker itself cannot read is not evidence the
- * citation is wrong.
+ * citation is wrong. A target over the file size limit is the exception: it
+ * is recorded for `target-too-large` (an `error`, see `OversizedTarget` in
+ * `src/types.ts`) and this rule reports nothing for it.
  *
  * Porting decision (scope cut from the original): the original script also
  * scanned any `docs/testing/*.md` file that an okf doc's frontmatter
@@ -1241,6 +1249,9 @@ type Problem = {
   rule: string;
   message: string;
   code?: string;
+  /** With `code` `FILE_TOO_LARGE`: the size seen and the limit. */
+  size?: number;
+  limit?: number;
   severity?: "notice";
 };
 
@@ -1766,17 +1777,22 @@ function checkRangeBound(
  * Returned as a `Problem` with `rule: "unreadable-target"` and `code` set to
  * the OS error code, so callers can route it to a `notice`-severity finding
  * (see pushUnreadable) instead of the usual `warning`-severity drift finding
- * -- an unreadable file is not evidence the citation itself is wrong.
+ * -- an unreadable file is not evidence the citation itself is wrong. The one
+ * exception is a target over the file size limit (`code` `FILE_TOO_LARGE`):
+ * pushUnreadable records it for `target-too-large` and emits no finding.
  */
 function readTarget(resolvedPath: string): { content: string } | Problem {
   try {
-    return { content: fs.readFileSync(resolvedPath, "utf8") };
+    return { content: readFileBounded(resolvedPath) };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
     return {
       rule: "unreadable-target",
       message: "target file exists but could not be read",
       code,
+      ...(err instanceof FileTooLargeError
+        ? { size: err.size, limit: err.limit }
+        : {}),
     };
   }
 }
@@ -3046,11 +3062,25 @@ function pushAmbiguous(
 
 function pushUnreadable(
   findings: Finding[],
+  oversized: OversizedTarget[],
   file: string,
   citation: string,
   resolvedTo: string,
-  code: string,
+  problem: Problem,
 ): void {
+  const code = problem.code ?? "UNKNOWN";
+  if (code === FILE_TOO_LARGE_CODE) {
+    // A target over the file size limit is not this rule's to judge: it goes
+    // to the one place that reports every unread target (see
+    // `OversizedTarget`), as an error.
+    oversized.push({
+      doc: file,
+      target: resolvedTo.split(path.sep).join("/"),
+      size: problem.size ?? 0,
+      limit: problem.limit ?? 0,
+    });
+    return;
+  }
   findings.push({
     ruleId: RULE_ID,
     severity: "notice",
@@ -3184,6 +3214,7 @@ function scanDoc(
   root: string,
   bundleDir: string,
   doc: BundleDoc,
+  oversized: OversizedTarget[],
   requireAnchors?: RequireAnchorsOptions,
   specVersion?: SpecVersion,
   sink?: ResolvedCitation[],
@@ -3384,10 +3415,11 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3435,10 +3467,11 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3587,10 +3620,11 @@ function scanDoc(
       if (problem.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else {
         pushDrift(
@@ -3677,10 +3711,11 @@ function scanDoc(
     if (problem?.rule === "unreadable-target") {
       pushUnreadable(
         findings,
+        oversized,
         doc.relPath,
         citation,
         path.relative(root, resolution.path),
-        problem.code ?? "UNKNOWN",
+        problem,
       );
     } else if (problem) {
       pushDrift(
@@ -3887,10 +3922,11 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3907,7 +3943,7 @@ function scanDoc(
   }
 
   if (specVersion !== undefined && isV02OrLater(specVersion)) {
-    scanFootnoteLineCitations(cache, root, doc, findings);
+    scanFootnoteLineCitations(cache, root, doc, findings, oversized);
   }
 
   return findings;
@@ -3940,6 +3976,7 @@ function scanFootnoteLineCitations(
   root: string,
   doc: BundleDoc,
   findings: Finding[],
+  oversized: OversizedTarget[],
 ): void {
   if (doc.isReserved) return;
   const analysis = analyzeSources(doc.frontmatter.parsed);
@@ -3968,10 +4005,11 @@ function scanFootnoteLineCitations(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolved),
-          problem.code ?? "UNKNOWN",
+          problem,
         );
       } else if (problem) {
         pushDrift(
@@ -3992,15 +4030,19 @@ function scanFootnoteLineCitations(
  * real file, in the order the rule meets them (findings are discarded).
  * Footnote-form line numbers (spec v0.2) are not included: their digits sit
  * in a footnote definition, which has no stable offset in `doc.raw`.
+ * A cited file over the file size limit goes to `oversized`, as in the rule:
+ * pass the list of the run for a doc as it is in the working tree, and a list
+ * to throw away for any other text (see `OversizedTarget`).
  */
 export function collectResolvedCitations(
   root: string,
   bundleDir: string,
   doc: BundleDoc,
+  oversized: OversizedTarget[],
   cache: BasenameCache = new Map(),
 ): ResolvedCitation[] {
   const sink: ResolvedCitation[] = [];
-  scanDoc(cache, root, bundleDir, doc, undefined, undefined, sink);
+  scanDoc(cache, root, bundleDir, doc, oversized, undefined, undefined, sink);
   return sink;
 }
 
@@ -4032,6 +4074,7 @@ export const citationsResolveRule: Rule = {
         root,
         ctx.bundleDir,
         doc,
+        ctx.oversizedTargets,
         ctx.requireAnchors,
         ctx.specVersion,
       ),

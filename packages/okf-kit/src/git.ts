@@ -14,7 +14,7 @@ import type { RunGit } from "./types.js";
  * (as null, which every caller treats as "not assessable") rather than grow
  * the process heap without bound.
  */
-const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Environment variables that change how git parses a pathspec. Rules hand

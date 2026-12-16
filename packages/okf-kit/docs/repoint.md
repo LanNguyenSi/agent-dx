@@ -55,14 +55,18 @@ Residual: only the files are checked. A bundle directory, or a directory below i
 | `-w, --write` | Rewrite the docs. Without it nothing is written. |
 | `--include-log` | Also re-point the live citations of `log.md` (see above). Off by default. |
 | `-r, --repo-root <path>` | Repo root the citations resolve against (auto-detected from the bundle dir when omitted). |
-| `-j, --json` | Output `{ bundleDir, base, written, rewrites, refused, skipped, unchanged }`. |
+| `-j, --json` | Output `{ bundleDir, base, written, rewrites, refused, skipped, unchanged, oversized, oversizedTargets }` (`oversized` is `[{ relPath, size, limit }]`; `oversizedTargets` is `[{ doc, target, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
+
+## Oversized files
+
+A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not read, so none of its citations is checked or rewritten, with or without `--write`. It is listed as `OVERSIZED` (and under `oversized` in `--json`, counted as `N oversized` in the summary line) and makes the exit code 1. A cited file over the limit is listed as `OVERSIZED <file> (cited in <doc>)` (and under `oversizedTargets` in `--json`), none of its citations is changed, and the exit code is 1; `check` reports the same file as a `target-too-large` error. It is listed once for each doc that cites it now, under the path as cited, whether or not the doc carried that citation at the ref; a file the doc cited only at the ref is not listed. (`repoint` reads the backtick citations of the docs it processes: a file named only by a footnote's line numbers, by a prose line reference, in an `index.md`, or in a `log.md` without `--include-log` is `check`'s to report.) An oversized `index.md` never counts, and an oversized `log.md` only under `--include-log`, at any depth, because those are the only cases in which `repoint` reads them. When the bundle-root `index.md` is the oversized one, the spec version is unknown (see [File size limit](check-catalog.md#file-size-limit)): `repoint` judges and writes nothing, with or without `--write`, says so, and exits 1.
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Nothing needs manual handling (with `--write` the rewrites are written; without it the plan was printed). |
-| 1 | At least one citation needs manual handling. Under `--write` the re-pointable citations are still written. |
+| 1 | At least one citation needs manual handling, or a doc or a cited file is over the file size limit. Under `--write` the re-pointable citations are still written. |
 | 2 | Usage or tool error: unknown bundle directory, missing `--base`, a `--base` ref that names no commit, no git work tree; `--include-log` with a `log.md` that is a symbolic link; under `--write`, a doc that is missing, is a special file or has more than one hard link, or an error while writing (see [Writing safely](#writing-safely)). |
 
 `repoint` counts only the citations that reach the drift analysis. A citation that no longer resolves to a file (the cited file was deleted, or the doc still spells the old path of a renamed file) is not counted in the summary and does not make the exit code 1; `okf-kit check` reports it as `missing-file`. A citation whose sentence changed since the ref and which is paired with the ref's citation only by file and numbers is listed as `MANUAL` and never rewritten, because it may already have been fixed by hand.

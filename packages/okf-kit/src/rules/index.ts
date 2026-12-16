@@ -11,6 +11,8 @@ import { footnotesResolveRule } from "./footnotes-resolve.js";
 import { citationsResolveRule } from "./citations-resolve.js";
 import { citationDriftRule } from "./citation-drift.js";
 import { proseLineReferencesRule } from "./prose-line-references.js";
+import { docTooLargeRule } from "./doc-too-large.js";
+import { targetTooLargeRule } from "./target-too-large.js";
 import { frontmatterRefsResolveRule } from "./frontmatter-refs-resolve.js";
 
 // proseLineReferencesRule is always registered here, same as
@@ -27,6 +29,7 @@ import { frontmatterRefsResolveRule } from "./frontmatter-refs-resolve.js";
 // assesses the same doc population as sourcesFreshRule, just the opposite
 // time direction, so it is always registered alongside it.
 export const allRules: Rule[] = [
+  docTooLargeRule,
   frontmatterRequiredRule,
   reservedFilesBareRule,
   reservedFilesStructureRule,
@@ -41,9 +44,13 @@ export const allRules: Rule[] = [
   citationDriftRule,
   proseLineReferencesRule,
   frontmatterRefsResolveRule,
+  // Last: reads what the reading rules above recorded.
+  targetTooLargeRule,
 ];
 
 export {
+  docTooLargeRule,
+  targetTooLargeRule,
   frontmatterRequiredRule,
   reservedFilesBareRule,
   reservedFilesStructureRule,

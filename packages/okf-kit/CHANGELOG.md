@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Every read of a repository-controlled file (bundle documents, citation
+  targets, prose-reference targets, the files `citation-drift` compares) goes
+  through one bounded reader with a 16 MiB limit, the cap on a blob read through
+  `git show`. A multi-GiB file no longer fills the heap, and an oversized file is
+  never read as clean. A bundle document over the limit is one `doc-too-large`
+  error finding that names the file, its size and the limit, instead of ending
+  `check` with exit 2; no rule judges its content. A cited file over the limit
+  is recorded by the rules that read targets (`citations-resolve`,
+  `prose-line-references`, `citation-drift`), none of which reports it itself,
+  and the new last rule `target-too-large` reports one error per file and
+  document that cites it in the working tree, under the path as cited. `--rule`
+  and `--min-severity` never filter out either finding, and both exit 1 with and
+  without `--strict`. A bundle that cites a file over 16 MiB could pass before
+  and now fails. `repoint` lists an oversized cited file, changes none of
+  its citations and exits 1. When the oversized document
+  is the bundle-root `index.md` and `--spec` is not given, the spec version is
+  unknown: `check` runs only `doc-too-large` and exits 1, `repoint` and `restamp`
+  change nothing and exit 1, and `docs-for` says so and leaves dot-path docs out.
+  `docs-for`, `repoint` and `restamp` list an oversized doc and never write it;
+  `repoint` and `restamp` exit 1 on one (`repoint` ignores an oversized
+  `index.md`, and an oversized `log.md` unless `--include-log`, at any depth).
+
 ### Fixed
 
 - `templates/okf-staleness.yml`: the job summary now lists every extension

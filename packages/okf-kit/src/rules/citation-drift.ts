@@ -22,7 +22,12 @@ export const citationDriftRule: Rule = {
     const { ref } = ctx.citationDrift;
     const findings: Finding[] = [];
     for (const verdict of analyzeCitationDrift(
-      { root: ctx.repoRoot, bundleDir: ctx.bundleDir, docs: ctx.docs },
+      {
+        root: ctx.repoRoot,
+        bundleDir: ctx.bundleDir,
+        docs: ctx.docs,
+        oversizedTargets: ctx.oversizedTargets,
+      },
       ctx.citationDrift,
     )) {
       const { citation } = verdict;

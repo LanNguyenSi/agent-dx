@@ -71,6 +71,10 @@ The entry reads `- <stamp>, <text>`. Entries are separated by a blank line when 
 
 Residual: only the files are checked. A bundle directory, or a directory below it, that is a symbolic link or becomes one while the command runs is not walked component by component; point the command at the real path of the bundle.
 
+## Oversized files
+
+A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not read, so it is neither judged stale nor stamped, with or without `--write`. It is listed as `OVERSIZED` (and under `oversized` in `--json`) and makes the exit code 1. `--log-entry` with a `log.md` over the limit is a usage error. When the bundle-root `index.md` is the oversized one, the spec version is unknown (see [File size limit](check-catalog.md#file-size-limit)): `restamp` stamps nothing, with or without `--write`, says so, and exits 1.
+
 ## Options
 
 | Option | Meaning |
@@ -79,12 +83,12 @@ Residual: only the files are checked. A bundle directory, or a directory below i
 | `--log-entry <text>` | Add one entry to the bundle-root `log.md` when a doc is re-stamped. |
 | `-r, --repo-root <path>` | Repo root the `sources` resolve against (auto-detected from the bundle dir when omitted). |
 | `--future-skew-minutes <n>` | How far ahead of the clock the new stamp may be, in minutes (default 10), as for `check`. A non-negative number; anything else is a usage error. |
-| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, logEntry }`. |
+| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Nothing is refused or left for manual handling (including: no doc is stale). |
-| 1 | A source has uncommitted changes (nothing written), or a doc needs manual handling (the others are still stamped under `--write`). |
+| 1 | A source has uncommitted changes (nothing written), a doc is over the file size limit, or a doc needs manual handling (the others are still stamped under `--write`). |
 | 2 | Usage or tool error: unknown bundle directory, no git work tree, `--log-entry` with an empty text, without a root `log.md`, or with a log whose newest heading is later than today; `--log-entry` with a `log.md` that is a symbolic link; under `--write`, a doc or the log that is missing, is a special file or has more than one hard link, or an error while writing (see [Writing safely](#writing-safely)). |

@@ -23,7 +23,7 @@ It validates frontmatter shape, link resolution, staleness against git history, 
 
 ## Key features
 
-- 14 rules covering frontmatter shape, reserved files, link resolution, and staleness/citation drift assessed against git history; see the [check catalog](docs/check-catalog.md).
+- 16 rules covering frontmatter shape, reserved files, link resolution, and staleness/citation drift assessed against git history; see the [check catalog](docs/check-catalog.md).
 - `init` scaffolds a starter bundle: `index.md`, `log.md`, and one template doc per concept type.
 - `docs-for` reverse lookup: given one or more changed paths, which bundle docs claim them as `sources` or `applies_to` (a lookup-only field that `sources-fresh` ignores).
 - A citation can carry an anchor (`#heading` or `#"text"`) so a `path:N-M` citation survives content moving above it; see [Citation resolution](docs/citations.md).
@@ -150,7 +150,7 @@ Pin the exact version and use a full (non-shallow) checkout; [CI usage](docs/ci.
 
 ## Documentation
 
-- [Check catalog](docs/check-catalog.md): all 14 rules, repo-root auto-detection, exit codes, output format.
+- [Check catalog](docs/check-catalog.md): all 16 rules, the 16 MiB file size limit, repo-root auto-detection, exit codes, output format.
 - [Scaffold a bundle (`init`)](docs/init.md): generated files, placeholder sources, authoring guidance.
 - [Reverse lookup (`docs-for`)](docs/docs-for.md): matching rules, path resolution, output formats.
 - [Staleness (`sources-fresh`)](docs/staleness.md): the re-stamp rule, comment-only source edits, designator-less timestamps, squash-merge interaction, `--dirty-as-now`, `sources-fresh-future`.
@@ -188,6 +188,7 @@ Modules under `src/`:
 - `terminal.ts`: `visible`, which escapes control and bidi characters in every value the text output and the stderr lines print.
 - `util.ts`: frontmatter `sources` (string and v0.2 mapping entries)/`applies_to` getters, `resolveRepoPath`, and `timestamp` parsing.
 - `footnotes.ts`: `scanFootnotes`, the `[^id]` reference and definition scanner shared by `footnotes-resolve` and `citations-resolve`.
+- `bounded-read.ts`: `readFileBounded` and the 16 MiB `MAX_FILE_BYTES`, the one reader of every repository-controlled file.
 - `links.ts`: `extractMarkdownLinks`, shared by `links-resolve` and `no-absolute-links`.
 - `companions.ts`: `--companion` parsing (`parseCompanions`).
 - `docs-for.ts`: `runDocsFor` and its text and JSON output.

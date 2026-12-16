@@ -46,6 +46,47 @@ export interface BundleDoc {
 }
 
 /**
+ * A bundle document `loadBundle` did not read because it is over the file
+ * size limit (see `MAX_FILE_BYTES`). It is kept out of `BundleContext.docs`,
+ * so no rule judges content it never saw.
+ */
+export interface OversizedDoc {
+  /** Bundle-relative path, forward-slash separated. */
+  relPath: string;
+  /** The size in bytes, as seen when the file was opened (at least the limit plus one when the file grew while it was read). */
+  size: number;
+  limit: number;
+}
+
+/**
+ * A cited file that was not read because it is over the file size limit.
+ *
+ * Who records one: the scan of a document's text as it is in the working tree
+ * now, for each citation whose file it has to read, under the path the
+ * citation resolved to (relative to the repository root, not the real path, so
+ * a file cited through a symlink is one target). That is the citation scan of
+ * `citations-resolve`, also when `citation-drift` and `repoint` run it to
+ * collect a doc's citations, and the prose scan of `prose-line-references`.
+ * Reading for any other purpose records nothing: the text a doc had at a ref,
+ * the base side of a file, and the drift analysis comparing the lines of a
+ * file the scan has already met.
+ *
+ * A scan emits no finding for the file and draws no conclusion from it.
+ * `check` turns the records into one `target-too-large` error per target and
+ * citing document after every rule ran, and `repoint` lists them the same way.
+ * Every scan takes the list as a required parameter, so no caller reads
+ * citation targets without saying where the records go.
+ */
+export interface OversizedTarget {
+  /** The bundle-relative path of the citing document. */
+  doc: string;
+  /** The repository-relative path of the target, forward-slash separated. */
+  target: string;
+  size: number;
+  limit: number;
+}
+
+/**
  * Runs `git <args>` in `cwd`. Returns trimmed stdout on success (git exit
  * code 0), or null on any failure (non-zero exit, not a git work tree, git
  * binary missing). Never throws. Injectable so rules that shell out to git
@@ -106,6 +147,18 @@ export interface BundleContext {
   bundleDir: string;
   repoRoot?: string;
   docs: BundleDoc[];
+  /** Documents over the file size limit, not in `docs` (see `OversizedDoc`). Reported by `doc-too-large`. */
+  oversizedDocs: OversizedDoc[];
+  /** Cited files over the file size limit, filled by the rules that scan the docs while they run (see `OversizedTarget`); reported by `target-too-large`. */
+  oversizedTargets: OversizedTarget[];
+  /**
+   * Set when the bundle-root `index.md` is over the file size limit and no
+   * `--spec` replaced the detection: its `okf_version` was not read, so the
+   * spec version is unknown (`specVersion` then holds `v0.1` only as a
+   * placeholder). Commands that would judge or write by version stop on it
+   * (see `unknownSpecReason`).
+   */
+  specUnknownBy?: OversizedDoc;
   /**
    * The OKF spec version every rule judges this bundle against: detected
    * by `loadBundle` from the bundle-root `index.md` frontmatter

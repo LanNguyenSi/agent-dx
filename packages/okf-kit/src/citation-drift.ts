@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./bundle.js";
+import { readFileBounded } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { runGitRaw } from "./git.js";
 import {
@@ -10,7 +11,7 @@ import {
   type LineSpan,
   type ResolvedCitation,
 } from "./rules/citations-resolve.js";
-import type { BundleDoc } from "./types.js";
+import type { BundleDoc, OversizedTarget } from "./types.js";
 
 /**
  * Citation drift against a git ref (`check --base <ref>`, `repoint --base
@@ -221,7 +222,7 @@ function loadFileInfo(
   }
   let newRaw: string;
   try {
-    newRaw = fs.readFileSync(path.join(root, rel), "utf8");
+    newRaw = readFileBounded(path.join(root, rel));
   } catch {
     return { ...empty, skip: `${rel} could not be read` };
   }
@@ -437,6 +438,12 @@ export interface DriftInput {
   root: string;
   bundleDir: string;
   docs: BundleDoc[];
+  /**
+   * Receives every cited file over the file size limit that one of `docs`
+   * cites as it is now, as the scan of that doc meets it (see
+   * `OversizedTarget`).
+   */
+  oversizedTargets: OversizedTarget[];
 }
 
 /**
@@ -467,6 +474,7 @@ export function analyzeCitationDrift(
       input.root,
       input.bundleDir,
       doc,
+      input.oversizedTargets,
       cache,
     );
     if (citations.length === 0) continue;
@@ -485,10 +493,19 @@ export function analyzeCitationDrift(
     if (refRaw !== null) {
       const { frontmatter, body } = parseFrontmatter(refRaw);
       const refDoc: BundleDoc = { ...doc, raw: refRaw, frontmatter, body };
+      // The doc's text at the ref is scanned only to pair its citations with
+      // the ones it has now. A file over the size limit met here is not
+      // recorded: if the doc still cites it, the scan above has recorded it.
       const atRef = docCitations(
         root,
         refRaw,
-        collectResolvedCitations(input.root, input.bundleDir, refDoc, refCache),
+        collectResolvedCitations(
+          input.root,
+          input.bundleDir,
+          refDoc,
+          [],
+          refCache,
+        ),
       );
       carried = carriedAtRef(now, atRef);
     }
