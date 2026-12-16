@@ -8692,6 +8692,22 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         expect(stderr.split("\n").filter((l) => l !== "")).toHaveLength(1);
       });
 
+      // Read as a node option, `--version` would exit 0 and pass for a list.
+      it("versions probe answer with a leading dash: registry-error, never a valid list", () => {
+        writePkgVersion(WORKFLOW_PIN);
+        const { status, stdout } = runInstall(getBody(), {
+          NPM_STUB_PIN: WORKFLOW_PIN,
+          NPM_STUB_VIEW_PIN_EXIT: "1",
+          NPM_STUB_VIEW_PIN_STDOUT: "",
+          NPM_STUB_VIEW_PIN_STDERR: "boom\n",
+          NPM_STUB_VIEW_VERSIONS_EXIT: "0",
+          NPM_STUB_VIEW_VERSIONS_STDOUT: "--version",
+          NPM_STUB_VIEW_VERSIONS_STDERR: "",
+        });
+        expect(status).not.toBe(0);
+        expect(stdout).toContain("okf-kit install path: registry-error (fail)");
+      });
+
       it("registry error with the text helper missing: placeholders, the annotation and the original exit code survive", () => {
         writePkgVersion(WORKFLOW_PIN);
         rmSync(`${repoDir}/scripts/ci-text.mjs`);
