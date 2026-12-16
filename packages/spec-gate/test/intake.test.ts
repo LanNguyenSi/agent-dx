@@ -702,6 +702,77 @@ it("--check with no recorded source fails with a named error", async () => {
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
+// One row per way the recorded meta file is not a file the check may read:
+// the check refuses it as `meta-unusable` instead of following a link,
+// reading a directory, or reading without a size bound.
+const metaRefusals: [
+  string,
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  (metaPath: string) => void,
+  string,
+  string?,
+][] = [
+  [
+    "a symlink",
+    (metaPath) => {
+      fs.renameSync(metaPath, `${metaPath}.real`);
+      fs.symlinkSync("meta.json.real", metaPath);
+    },
+    "must be a regular file, not a link or a directory",
+  ],
+  [
+    "a directory",
+    (metaPath) => {
+      fs.rmSync(metaPath);
+      fs.mkdirSync(metaPath);
+    },
+    "must be a regular file, not a link or a directory",
+  ],
+  [
+    "over the size limit",
+    (metaPath) => {
+      fs.writeFileSync(metaPath, "x".repeat(4 * 1024 * 1024 + 1));
+    },
+    "the limit is 4194304",
+  ],
+  [
+    "below a link to itself",
+    (metaPath) => {
+      fs.rmSync(path.dirname(metaPath), { recursive: true });
+      fs.symlinkSync("source", path.dirname(metaPath));
+    },
+    "cannot be read; run intake file first",
+    "meta-missing",
+  ],
+];
+for (const [what, make, says, code = "meta-unusable"] of metaRefusals) {
+  it(`--check refuses a recorded meta.json that is ${what} as ${code}`, async () => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo);
+    expect(
+      (await runCli(["intake", "file", ticket, "--id", "sg-meta"], fx.repo))
+        .code,
+    ).toBe(0);
+    const metaPath = path.join(
+      fx.repo,
+      "specs",
+      "sg-meta",
+      "source",
+      "meta.json",
+    );
+    make(metaPath);
+    const run = await runCli(
+      ["intake", "file", ticket, "--id", "sg-meta", "--check"],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(code);
+    expect(run.stderr).toContain("specs/sg-meta/source/meta.json");
+    expect(run.stderr).toContain(says);
+  });
+}
+
 it("without --repo the git toplevel of the current directory is the target", async () => {
   const fx = await makeFixture();
   const ticket = writeTicket(fx.repo);

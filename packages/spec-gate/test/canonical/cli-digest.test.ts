@@ -272,6 +272,92 @@ describe("spec-gate digest: the exit code", () => {
     expect(run.stderr).toContain("[input-not-utf8]");
   });
 
+  // Each row makes `spec.md` itself unusable. The shared reader decides
+  // both on the descriptor: the link is refused by the open itself
+  // (`O_NOFOLLOW`), the size before the first byte is read.
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  type MakeInput = (target: string) => void;
+  const inputRefusals: [string, MakeInput, string][] = [
+    [
+      "a link, refused at the open",
+      (dir) => {
+        fs.writeFileSync(path.join(dir, "real.md"), baseSpec);
+        fs.rmSync(path.join(dir, "spec.md"));
+        fs.symlinkSync("real.md", path.join(dir, "spec.md"));
+      },
+      "input-not-regular",
+    ],
+    [
+      "a directory in place of the file",
+      (dir) => {
+        fs.rmSync(path.join(dir, "spec.md"));
+        fs.mkdirSync(path.join(dir, "spec.md"));
+      },
+      "input-not-regular",
+    ],
+    [
+      "over the size limit",
+      (dir) =>
+        fs.appendFileSync(
+          path.join(dir, "spec.md"),
+          `${"#".repeat(4 * 1024 * 1024)}\n`,
+        ),
+      "input-too-large",
+    ],
+  ];
+  inputRefusals.forEach(([what, make, code], i) => {
+    it(`2: a spec.md that is ${what} cannot be read`, async () => {
+      const dir = specWith(`exit-input-${i}`, {});
+      make(dir);
+      const run = await cli(["digest", dir, "--repo", repo], scratch);
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(`[${code}]`);
+    });
+  });
+
+  // Without read permission the open fails before the descriptor can tell what
+  // the name is.
+  const closedInputs: [string, MakeInput, string][] = [
+    [
+      "a directory",
+      (file) => {
+        fs.rmSync(file);
+        fs.mkdirSync(file);
+      },
+      "[input-not-regular]",
+    ],
+    [
+      "over the size limit",
+      (file) => fs.truncateSync(file, 4 * 1024 * 1024 + 1),
+      "[input-too-large]",
+    ],
+    [
+      "a regular file",
+      () => {},
+      "[input-unreadable]: spec.md cannot be read: EACCES",
+    ],
+  ];
+  closedInputs.forEach(([what, make, says], i) => {
+    it.skipIf(process.getuid?.() === 0)(
+      `2: a spec.md without read permission that is ${what} is named as what it is`,
+      async () => {
+        const dir = specWith(`exit-closed-${i}`, {});
+        const file = path.join(dir, "spec.md");
+        make(file);
+        fs.chmodSync(file, 0o000);
+        try {
+          const run = await cli(["digest", dir, "--repo", repo], scratch);
+          expect(run.code).toBe(2);
+          expect(run.stderr).toContain(says);
+        } finally {
+          fs.chmodSync(file, 0o700);
+        }
+      },
+    );
+  });
+
   it("2: a spec directory outside a repository without --repo is a git failure", async () => {
     const run = await cli(["digest", outside], scratch);
     expect(run.code).toBe(2);

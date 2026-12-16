@@ -9,7 +9,8 @@ import type { ParseResult, Spec, TestPlan } from "../formats/index.js";
 import { parseSpec, parseTestPlan } from "../formats/index.js";
 import type { DigestParts } from "./digest.js";
 import { computeDigest, referencedCommandNames } from "./digest.js";
-import { specDirState } from "../lint/files.js";
+import { readHardenedFile } from "../hardened-file.js";
+import { MAX_FILE_BYTES, specDirState } from "../lint/files.js";
 import { readProbeCommands } from "../lint/probe.js";
 import {
   parseCommandSet,
@@ -28,58 +29,47 @@ import {
 export const SPEC_FILE = "spec.md";
 export const TESTPLAN_FILE = "testplan.yaml";
 
-/** More than the format layer accepts (1 MiB of characters, up to 3 bytes each). */
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
-
+/**
+ * One spec file for the digest, read by the shared hardened reader (link
+ * refused at the open, size checked on the descriptor). The error code and
+ * message name the outcome in the digest's own words.
+ */
 function readInput(dir: string, name: string): string {
-  const file = path.join(dir, name);
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(file);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new DigestError(
-        "input-missing",
-        `${name} does not exist in ${dir}`,
-        {
-          file: name,
-        },
-      );
+  const read = readHardenedFile(path.join(dir, name), MAX_FILE_BYTES);
+  if (!read.ok) {
+    switch (read.reason) {
+      case "missing":
+        throw new DigestError(
+          "input-missing",
+          `${name} does not exist in ${dir}`,
+          {
+            file: name,
+          },
+        );
+      case "not-regular":
+        throw new DigestError(
+          "input-not-regular",
+          `${name} must be a regular file, not a link or a directory`,
+          { file: name },
+        );
+      case "too-large":
+        throw new DigestError(
+          "input-too-large",
+          `${name} is ${read.size} bytes, the limit is ${MAX_FILE_BYTES}`,
+          { file: name },
+        );
+      case "unreadable":
+        throw new DigestError(
+          "input-unreadable",
+          `${name} cannot be read: ${(read.error as Error).message}`,
+          { file: name },
+        );
     }
-    throw new DigestError(
-      "input-unreadable",
-      `${name} cannot be read: ${(err as Error).message}`,
-      { file: name },
-    );
-  }
-  if (!stat.isFile()) {
-    throw new DigestError(
-      "input-not-regular",
-      `${name} must be a regular file, not a link or a directory`,
-      { file: name },
-    );
-  }
-  if (stat.size > MAX_FILE_BYTES) {
-    throw new DigestError(
-      "input-too-large",
-      `${name} is ${stat.size} bytes, the limit is ${MAX_FILE_BYTES}`,
-      { file: name },
-    );
-  }
-  let bytes: Buffer;
-  try {
-    bytes = fs.readFileSync(file);
-  } catch (err) {
-    throw new DigestError(
-      "input-unreadable",
-      `${name} cannot be read: ${(err as Error).message}`,
-      { file: name },
-    );
   }
   try {
     // Fatal decoding: invalid bytes must not collapse to U+FFFD and so
     // give two different files the same digest.
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true }).decode(read.bytes);
   } catch {
     throw new DigestError("input-not-utf8", `${name} is not valid UTF-8`, {
       file: name,

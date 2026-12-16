@@ -16,8 +16,8 @@
  * ledger existed.
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { readHardenedFile } from "../hardened-file.js";
 import { ALL_HARNESSES, type Harness, type PlannedFile } from "./plan.js";
 
 export const LEDGER_SCHEMA = "spec-gate-init-ledger/1";
@@ -168,15 +168,16 @@ export function loadLedger(file: string = packagedLedgerFile()): LedgerLoad {
       "a file that differs from the installed text is reported as conflicted, " +
       "not as outdated",
   });
-  let text: string;
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile()) return cannot("is not a regular file");
-    if (stat.size > MAX_LEDGER_BYTES) return cannot("is too large");
-    text = fs.readFileSync(file, "utf8");
-  } catch {
+  // The shared hardened reader: a link at the name is refused at the open
+  // and the size bound is checked on the descriptor before any byte is
+  // read. The warning wording is the one this file has always used.
+  const read = readHardenedFile(file, MAX_LEDGER_BYTES);
+  if (!read.ok) {
+    if (read.reason === "not-regular") return cannot("is not a regular file");
+    if (read.reason === "too-large") return cannot("is too large");
     return cannot("could not be read");
   }
+  const text = read.bytes.toString("utf8");
   try {
     return { ledger: parseLedger(text) };
   } catch (err) {

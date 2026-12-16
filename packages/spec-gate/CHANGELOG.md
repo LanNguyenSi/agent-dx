@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The digest (`digest`, and with it `propose`, `approve-check`, `export` and
+  `closure`), the work tree reads of `propose`, the work tree comparison of
+  `export` and the `meta.json` read of `intake file --check` now read a file
+  the way the lint does: a link at the name is refused by the open itself, and
+  the type and the size (at most 4 MiB) are checked on the open file before a
+  byte is read. Between the check and the read, a file could be swapped for a
+  link before. All of them, the lint, the `.git` gitdir file and the init
+  ledger share one function; the last two keep their own limits. On a platform
+  without `O_NOFOLLOW`, such as Windows, the name is looked at before the open.
+  `intake file --check` refuses a `meta.json` that is a link, not a regular
+  file or over the limit with the new code `meta-unusable`.
+
+### Fixed
+
+- `propose` refuses when `bindings.log` is committed at `HEAD` and missing in
+  the work tree. It created a new log before, which dropped the committed
+  propose entry. It also refuses a file over 4 MiB, naming the file and the
+  limit.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
