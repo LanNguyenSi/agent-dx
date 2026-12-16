@@ -289,11 +289,11 @@ described in [lint.md](lint.md); the code lives in `src/lint/`.
 <commit>]` first refuses unless `spec.md`, `bindings.yaml`, `testplan.yaml`
 and, when present, `review/coldread.md`, `triage.json`, `questions.json`,
 `source/meta.json`, `acks.yaml` and the files of `evidence/` are the committed
-files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too,
-and so is a `bindings.log` that `HEAD` holds and the work tree deleted: the
-committed entry is part of the spec's history, and a second propose would
-write a log that drops it). Only then does it run the final lint with those
-git inputs (resolved as for
+files at `HEAD` (a file at `HEAD` that the work tree lacks is a refusal too).
+It also refuses a file over 4 MiB, and a spec whose `bindings.log` is committed
+at `HEAD` and missing in the work tree, because a new log would drop the
+committed entry.
+Only then does it run the final lint with those git inputs (resolved as for
 `lint`) and, when it is clean, set the frontmatter `status` to `proposed` and
 create `bindings.log` with the commit it ran at; it exits 0 when written, 1 when the final
 lint has findings and 2 on any refusal. The log must be committed with the

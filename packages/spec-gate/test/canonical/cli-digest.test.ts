@@ -277,7 +277,7 @@ describe("spec-gate digest: the exit code", () => {
   // (`O_NOFOLLOW`), the size before the first byte is read.
   // The base no-unused-vars rule reads the names in a signature as variables.
   // eslint-disable-next-line no-unused-vars
-  type MakeInput = (dir: string) => void;
+  type MakeInput = (target: string) => void;
   const inputRefusals: [string, MakeInput, string][] = [
     [
       "a link, refused at the open",
@@ -317,23 +317,46 @@ describe("spec-gate digest: the exit code", () => {
     });
   });
 
-  // The open fails before the descriptor can tell what the name is.
-  it.skipIf(process.getuid?.() === 0)(
-    "2: a spec.md that is a directory without read permission is named as no regular file",
-    async () => {
-      const dir = specWith("exit-input-closed-dir", {});
-      const closed = path.join(dir, "spec.md");
-      fs.rmSync(closed);
-      fs.mkdirSync(closed, { mode: 0o000 });
-      try {
-        const run = await cli(["digest", dir, "--repo", repo], scratch);
-        expect(run.code).toBe(2);
-        expect(run.stderr).toContain("[input-not-regular]");
-      } finally {
-        fs.chmodSync(closed, 0o700);
-      }
-    },
-  );
+  // Without read permission the open fails before the descriptor can tell what
+  // the name is.
+  const closedInputs: [string, MakeInput, string][] = [
+    [
+      "a directory",
+      (file) => {
+        fs.rmSync(file);
+        fs.mkdirSync(file);
+      },
+      "[input-not-regular]",
+    ],
+    [
+      "over the size limit",
+      (file) => fs.truncateSync(file, 4 * 1024 * 1024 + 1),
+      "[input-too-large]",
+    ],
+    [
+      "a regular file",
+      () => {},
+      "[input-unreadable]: spec.md cannot be read: EACCES",
+    ],
+  ];
+  closedInputs.forEach(([what, make, says], i) => {
+    it.skipIf(process.getuid?.() === 0)(
+      `2: a spec.md without read permission that is ${what} is named as what it is`,
+      async () => {
+        const dir = specWith(`exit-closed-${i}`, {});
+        const file = path.join(dir, "spec.md");
+        make(file);
+        fs.chmodSync(file, 0o000);
+        try {
+          const run = await cli(["digest", dir, "--repo", repo], scratch);
+          expect(run.code).toBe(2);
+          expect(run.stderr).toContain(says);
+        } finally {
+          fs.chmodSync(file, 0o700);
+        }
+      },
+    );
+  });
 
   it("2: a spec directory outside a repository without --repo is a git failure", async () => {
     const run = await cli(["digest", outside], scratch);

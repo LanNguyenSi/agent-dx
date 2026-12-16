@@ -711,6 +711,7 @@ const metaRefusals: [
   // eslint-disable-next-line no-unused-vars
   (metaPath: string) => void,
   string,
+  string?,
 ][] = [
   [
     "a symlink",
@@ -735,9 +736,18 @@ const metaRefusals: [
     },
     "the limit is 4194304",
   ],
+  [
+    "below a link to itself",
+    (metaPath) => {
+      fs.rmSync(path.dirname(metaPath), { recursive: true });
+      fs.symlinkSync("source", path.dirname(metaPath));
+    },
+    "cannot be read; run intake file first",
+    "meta-missing",
+  ],
 ];
-for (const [what, make, says] of metaRefusals) {
-  it(`--check refuses a recorded meta.json that is ${what} as meta-unusable`, async () => {
+for (const [what, make, says, code = "meta-unusable"] of metaRefusals) {
+  it(`--check refuses a recorded meta.json that is ${what} as ${code}`, async () => {
     const fx = await makeFixture();
     const ticket = writeTicket(fx.repo);
     expect(
@@ -757,7 +767,7 @@ for (const [what, make, says] of metaRefusals) {
       fx.repo,
     );
     expect(run.code).toBe(2);
-    expect(run.stderr).toContain("meta-unusable");
+    expect(run.stderr).toContain(code);
     expect(run.stderr).toContain("specs/sg-meta/source/meta.json");
     expect(run.stderr).toContain(says);
   });

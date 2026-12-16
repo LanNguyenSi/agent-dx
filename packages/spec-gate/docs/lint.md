@@ -166,19 +166,20 @@ writing nothing, when they are missing (`--repo` alone is not enough), when
 the spec directory is not `<root>/<name>`, exactly one level below the
 spec root of the repository (`specs`, or the `specs_root` of the settings at the
 `--default-ref` commit), when
-the frontmatter `status` is not `draft`, when `bindings.log` already exists,
+the frontmatter `status` is not `draft`, when `bindings.log` already exists or
+is committed at `HEAD` and missing in the work tree,
 when git would ignore `bindings.log` (see below), when the spec directory
 holds an entry of any type at `review/coldread.probe.md`
 (`probe-artefact-present`, see [roles.md](roles.md)), or when a file the final lint reads from the work tree is not, there, byte
 for byte the file at `HEAD` at its exact path. The compared inputs are the
 ones the lint loads (`loadInputs`, `loadAcks` and `loadEvidence` in
 `src/lint/load.ts`), and no others. `spec.md`, `bindings.yaml` and
-`testplan.yaml` are always judged: missing, not a regular file, not committed
+`testplan.yaml` are always judged: missing, not a regular file, over 4 MiB, not committed
 at `HEAD` or different from `HEAD` is a refusal (the propose entry hashes the
 committed `bindings.yaml`, so a spec without bindings commits a
 `bindings.yaml` holding `{}`). `review/coldread.md`, `triage.json`,
 `questions.json`, `source/meta.json` and `acks.yaml` are optional: a file that
-is present must equal `HEAD` (not a regular file, not committed at `HEAD`
+is present must equal `HEAD` (not a regular file, over 4 MiB, not committed at `HEAD`
 under that exact name, a file that a case-folding volume finds under another
 case is not that file, or different from `HEAD` is a refusal), and a file that
 `HEAD` holds but the work tree lacks is a refusal too, because the lint would

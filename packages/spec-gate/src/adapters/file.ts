@@ -195,8 +195,8 @@ async function resolveRepoDir(
 /**
  * The recorded `meta.json` of `--check`, read by the shared hardened
  * reader: a link at the name is refused at the open and a file over the
- * size limit is refused, so a checked-out `meta.json` is never read through
- * a link or without a bound. A file that is no file to read at all stays
+ * size limit is refused, so a checked-out `meta.json` that is itself a link
+ * is never followed, and none is read without a bound. A file that is no file to read at all stays
  * `meta-missing`; one that is there but unusable as recorded meta is
  * `meta-unusable`.
  */

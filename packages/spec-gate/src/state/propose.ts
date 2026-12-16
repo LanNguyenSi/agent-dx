@@ -396,24 +396,8 @@ export function proposeSpecDir(
   // HEAD must not hold the log either: a committed log the work tree
   // deleted would otherwise let a second propose create a new one and drop
   // the committed entry from the spec's history.
-  let logAtHead: Buffer | null;
-  try {
-    logAtHead = readBlobBytes(
-      git.repo,
-      git.head,
-      repoPathOf(specPath, BINDINGS_LOG_FILE),
-    );
-  } catch (err) {
-    if (!(err instanceof LintGitError)) throw err;
-    return refuse(
-      `${BINDINGS_LOG_FILE} at HEAD could not be read (${err.code})`,
-    );
-  }
-  if (logAtHead !== null) {
-    return refuse(
-      `${BINDINGS_LOG_FILE} is committed at HEAD but not in the work tree`,
-    );
-  }
+  const logAtHead = atHeadOnly(git, specPath, BINDINGS_LOG_FILE);
+  if (!logAtHead.ok) return refuse(logAtHead.message);
 
   // The log must reach the repository: an ignore rule that matches it (and
   // does not track it, the log not existing yet) would leave the spec
