@@ -367,7 +367,8 @@ directory and the subagents.
    follow-up), suggested next step. Before handing off, check that no org-,
    machine-, or point-in-time-bound evidence was added to a reusable
    instruction file; such evidence belongs in the changelog, the run files,
-   or the consuming workspace, with a pointer left behind.
+   or the consuming workspace, with a pointer left behind. With `06-handoff.md` and the review file filled, run
+   `orchestrator-workflow run check --close` on the run directory; it reports what keeps the run from being closed completely.
 
 When finalizing `05-review-findings.md` and `06-handoff.md`, replace the `TODO`
 in each `<!-- solution-acceptance: ... = TODO -->` marker with the chosen enum

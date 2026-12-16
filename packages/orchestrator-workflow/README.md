@@ -343,7 +343,7 @@ the rules file, and the exit codes.
 orchestrator-workflow run new <slug> [--mode single|delegated|batch] [--outward <classes>] [--repo <path>]... [--runs-dir <dir>] [--force]
 orchestrator-workflow run bind <repo-or-worktree> [--run <dir>] [--force]
 orchestrator-workflow run close [<run-dir>] [--repo <path>]...
-orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>]
+orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>] [--close]
 ```
 
 `run new` creates `.ai/runs/<YYYY-MM-DD>-<slug>/` from the installed
@@ -371,7 +371,15 @@ HEAD, a spec directory that the pinned commit does not hold, or a spec
 directory followed by a commit that touched it is a warning, never a finding
 (the directory is relative to the top level of that work tree, not to the
 workspace that holds the run). Without `--spec-repo` no git command runs and an advisory
-marker only gets a `note:` line that it was not checked. The grammar is in the skill's
+marker only gets a `note:` line that it was not checked. With `--close` it also
+reads `05-review-findings.md` and `06-handoff.md` and reports, as findings, what
+keeps the run from being closed completely: a `final-status` or
+`acceptance-recommendation` marker that is missing, `TODO`, malformed or not
+accepting, a high or critical findings-table row whose Decision is not
+`accepted` or `defer`, a findings section without a table, and the untouched
+placeholder row; the rules are those of the grounding-mcp completeness reader,
+with the deviations listed in [Run contracts](docs/run-contracts.md#closing-check).
+Without `--close` the output and exit codes are unchanged. The grammar is in the skill's
 `references/run-state-and-harness.md`, section "Checking a run". The check
 never grants an outward class.
 

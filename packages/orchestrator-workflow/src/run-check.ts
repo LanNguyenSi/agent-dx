@@ -9,6 +9,7 @@ import {
   type RunMode,
 } from "./run-state.js";
 import { readRunPointer, runGit } from "./run-pointer.js";
+import { checkRunClosure } from "./run-close.js";
 
 /** The input could not be read: no run directory, no pointer, unreadable file. Exit 2. */
 export class RunCheckInputError extends Error {}
@@ -43,6 +44,11 @@ export interface RunCheckNote {
 export interface RunCheckOptions {
   /** A directory inside the git work tree that holds the advisory spec directory. */
   specRepo?: string;
+  /**
+   * Also read `05-review-findings.md` and `06-handoff.md` and report what
+   * keeps the run from being closed completely (see `run-close.ts`).
+   */
+  close?: boolean;
 }
 
 const GOAL_FILE = "00-goal.md";
@@ -201,7 +207,8 @@ function checkAdvisorySpec(
 
 /**
  * Checks one run directory: the run files its mode requires and the markers of
- * `00-goal.md`; with `specRepo` also the advisory spec marker against git.
+ * `00-goal.md`; with `specRepo` also the advisory spec marker against git;
+ * with `close` also the closing state of the review and handoff files.
  * Reads only.
  */
 export function checkRun(
@@ -305,7 +312,11 @@ export function checkRun(
   return {
     runDir,
     mode,
-    findings: [...fileFindings, ...markerFindings],
+    findings: [
+      ...fileFindings,
+      ...markerFindings,
+      ...(options.close === true ? checkRunClosure(runDir) : []),
+    ],
     warnings,
     notes,
   };

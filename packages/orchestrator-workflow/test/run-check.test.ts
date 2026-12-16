@@ -965,6 +965,227 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("--close: is the run closed completely", () => {
+    const REC =
+      "<!-- solution-acceptance: acceptance-recommendation = TODO -->";
+    const FINAL = "<!-- solution-acceptance: final-status = TODO -->";
+    const PLACEHOLDER = readFileSync(
+      join(TEMPLATES, "05-review-findings.md"),
+      "utf8",
+    )
+      .split("\n")
+      .find((line) => line.startsWith("| low/medium/high/critical"))!;
+    const HEADER =
+      "| Severity | Category | Description | Suggested Fix | Decision |";
+    const row = (severity: string, description: string, decision: string) =>
+      `| ${severity} | correctness | ${description} | fix it | ${decision} |`;
+
+    /** A run whose two closing files are edited; the defaults close it cleanly. */
+    function closing(
+      edit: {
+        review?: (text: string) => string;
+        handoff?: (text: string) => string;
+      } = {},
+    ): string {
+      const dir = makeRun();
+      const reviewPath = join(dir, "05-review-findings.md");
+      const handoffPath = join(dir, "06-handoff.md");
+      let review = readFileSync(reviewPath, "utf8");
+      review = replaceOnce(review, REC, REC.replace("TODO", "accept"));
+      review = replaceOnce(review, `${PLACEHOLDER}\n`, "");
+      let handoff = readFileSync(handoffPath, "utf8");
+      handoff = replaceOnce(handoff, FINAL, FINAL.replace("TODO", "accepted"));
+      writeFileSync(reviewPath, edit.review?.(review) ?? review);
+      writeFileSync(handoffPath, edit.handoff?.(handoff) ?? handoff);
+      return dir;
+    }
+    const closeCodes = (dir: string) =>
+      codes(check(dir, ["--close"]).report.findings);
+
+    it("passes a run whose markers accept and whose findings are all transferred", () => {
+      const { status, report } = check(closing(), ["--close"]);
+      expect(status).toBe(0);
+      expect(report.findings).toEqual([]);
+    });
+
+    it("reports every open item of the untouched templates, and nothing without --close", () => {
+      const dir = makeRun();
+      expect(check(dir).status).toBe(0);
+      const { status, report } = check(dir, ["--close"]);
+      expect(status).toBe(1);
+      expect(report.findings).toEqual([
+        expect.objectContaining({
+          file: "06-handoff.md",
+          marker: "final-status",
+          code: "final-status-todo",
+        }),
+        expect.objectContaining({
+          file: "05-review-findings.md",
+          marker: "acceptance-recommendation",
+          code: "acceptance-recommendation-todo",
+        }),
+        expect.objectContaining({
+          file: "05-review-findings.md",
+          code: "findings-placeholder-row",
+        }),
+      ]);
+    });
+
+    // Each row edits the handoff or the review of a cleanly closed run.
+    const rows: Array<{
+      name: string;
+      edit: { review?: (t: string) => string; handoff?: (t: string) => string };
+      codes: string[];
+    }> = [
+      ...[
+        ["accepted_with_notes", []],
+        ["Accepted", []],
+        ["needs_followup", ["final-status-not-accepted"]],
+        ["blocked", ["final-status-not-accepted"]],
+        ["1accepted", ["final-status-malformed"]],
+      ].map(([value, expected]) => ({
+        name: `final-status ${value}`,
+        edit: {
+          handoff: (t: string) => t.replace("= accepted -->", `= ${value} -->`),
+        },
+        codes: expected as string[],
+      })),
+      {
+        name: "final-status marker removed, prose filled in",
+        edit: {
+          handoff: (t) =>
+            t
+              .replace(
+                "<!-- solution-acceptance: final-status = accepted -->",
+                "",
+              )
+              .replace(
+                "accepted | accepted_with_notes | needs_followup | blocked",
+                "accepted",
+              ),
+        },
+        codes: ["final-status-unset"],
+      },
+      ...[
+        ["accept_with_notes", []],
+        ["fix_required", ["acceptance-recommendation-not-accepted"]],
+        ["reject", ["acceptance-recommendation-not-accepted"]],
+        ["TODO", ["acceptance-recommendation-todo"]],
+        ["1accept", ["acceptance-recommendation-malformed"]],
+      ].map(([value, expected]) => ({
+        name: `acceptance-recommendation ${value}`,
+        edit: {
+          review: (t: string) => t.replace("= accept -->", `= ${value} -->`),
+        },
+        codes: expected as string[],
+      })),
+      ...[
+        ["high", "fix", ["finding-unresolved"]],
+        ["critical", "", ["finding-unresolved"]],
+        ["High", "reject", ["finding-unresolved"]],
+        ["high", "defer", []],
+        ["critical", "accepted", []],
+        ["medium", "fix", []],
+        ["low", "open", []],
+      ].map(([severity, decision, expected]) => ({
+        name: `${severity} finding with Decision "${decision}"`,
+        edit: {
+          review: (t: string) =>
+            t.replace(
+              "## Missing Tests",
+              `${HEADER}\n|---|---|---|---|---|\n${row(severity as string, "a finding", decision as string)}\n\n## Missing Tests`,
+            ),
+        },
+        codes: expected as string[],
+      })),
+      {
+        name: "an open critical finding in a second table below the first",
+        edit: {
+          review: (t) =>
+            `${t}\n## Round 2\n\n${HEADER}\n|---|---|---|---|---|\n${row("critical", "late", "open")}\n`,
+        },
+        codes: ["finding-unresolved"],
+      },
+      {
+        name: "an open high finding under a drifted heading",
+        edit: {
+          review: (t) =>
+            t.replace(
+              "## Missing Tests",
+              `## Findings (summary)\n\n${HEADER}\n|---|---|---|---|---|\n${row("high", "x", "fix")}\n\n## Missing Tests`,
+            ),
+        },
+        codes: ["finding-unresolved"],
+      },
+      {
+        name: "findings as a bullet list, no table",
+        edit: {
+          review: (t) =>
+            t.replace(
+              /\n\| Severity[\s\S]*?\n## Missing Tests/,
+              "\n- a high finding\n\n## Missing Tests",
+            ),
+        },
+        codes: ["findings-not-table"],
+      },
+      {
+        name: "a findings section with only comments and no table",
+        edit: {
+          review: (t) =>
+            t.replace(
+              /\n\| Severity[\s\S]*?\n## Missing Tests/,
+              "\n\n## Missing Tests",
+            ),
+        },
+        codes: [],
+      },
+      {
+        name: "the placeholder row next to a concrete row",
+        edit: {
+          review: (t) =>
+            t.replace(
+              "|---|---|---|---|---|\n",
+              `|---|---|---|---|---|\n${PLACEHOLDER}\n${row("low", "x", "accepted")}\n`,
+            ),
+        },
+        codes: [],
+      },
+    ];
+
+    it.each(rows)("$name", ({ edit, codes: expected }) => {
+      const dir = closing(edit);
+      expect(closeCodes(dir)).toEqual(expected);
+      expect(check(dir, ["--close"]).status).toBe(
+        expected.length === 0 ? 0 : 1,
+      );
+    });
+
+    it("reports the unset marker of a missing handoff next to the missing file", () => {
+      const dir = closing();
+      rmSync(join(dir, "06-handoff.md"));
+      expect(closeCodes(dir)).toEqual(["file-missing", "final-status-unset"]);
+    });
+
+    it("escapes control characters from a finding's text, in text and in JSON", () => {
+      const dir = closing({
+        review: (t) =>
+          t.replace(
+            "## Missing Tests",
+            `${HEADER}\n|---|---|---|---|---|\n${row("high", "a\u001b[31mb", "fix")}\n\n## Missing Tests`,
+          ),
+      });
+      const text = cli(["run", "check", "--close", dir]);
+      expect(text.status).toBe(1);
+      expect(text.stdout).toContain("\\u001b[31mb");
+      expect(text.stdout).not.toContain("\u001b");
+      const json = cli(["run", "check", "--close", "--format", "json", dir]);
+      expect(json.stdout).not.toContain("\u001b");
+      expect((JSON.parse(json.stdout) as Report).findings[0].message).toContain(
+        "\u001b[31mb",
+      );
+    });
+  });
+
   describe("usage errors exit 2", () => {
     const dir = () => makeRun();
     it.each([

@@ -790,9 +790,9 @@ describe("validateReviewReport: schema-derived coverage of every field and input
     // whatever else it still produces.
     expect(counts).toEqual({
       TOP_LEVEL_FIELDS: 118,
-      FINDING_FIELDS: 60,
+      FINDING_FIELDS: 61,
       REPRODUCTION_FIELDS: 31,
-      WITHDRAWN_FIELDS: 16,
+      WITHDRAWN_FIELDS: 17,
     });
   });
 
@@ -836,6 +836,70 @@ describe("validateReviewReport: schema-derived coverage of every field and input
     expect(result.valid).toBe(true);
     expect(result.diagnostics).toEqual([]);
   });
+});
+
+describe("validateReviewReport: reproduction text of a rigorous or adversarial review", () => {
+  // Each row sets method_applied and the reproduction fields of a fresh valid
+  // return. `blank` lists the reproduction fields that must be reported.
+  const rows: Array<{
+    name: string;
+    methodApplied: string;
+    reproduction: Record<string, unknown>;
+    blank: string[];
+  }> = [
+    {
+      name: "rigorous with a blank method",
+      methodApplied: "rigorous",
+      reproduction: { method: "  " },
+      blank: ["method"],
+    },
+    {
+      name: "rigorous with an empty result",
+      methodApplied: "rigorous",
+      reproduction: { result: "" },
+      blank: ["result"],
+    },
+    {
+      name: "adversarial with both blank",
+      methodApplied: "adversarial",
+      reproduction: { method: "", result: " " },
+      blank: ["method", "result"],
+    },
+    {
+      name: "normal keeps blank texts valid",
+      methodApplied: "normal",
+      reproduction: { method: "", result: "" },
+      blank: [],
+    },
+    ...["normal", "rigorous", "adversarial"].map((methodApplied) => ({
+      name: `${methodApplied} with not_applicable and filled texts`,
+      methodApplied,
+      reproduction: { matches_implementer_claim: "not_applicable" },
+      blank: [],
+    })),
+    {
+      name: "rigorous with a numeric result is not blank",
+      methodApplied: "rigorous",
+      reproduction: { result: 3 },
+      blank: [],
+    },
+  ];
+
+  for (const row of rows) {
+    it(row.name, () => {
+      const doc = validDoc();
+      doc.method_applied = row.methodApplied;
+      Object.assign(
+        doc.reproduction as Record<string, unknown>,
+        row.reproduction,
+      );
+      const result = validateReviewReport(stringifyYaml(doc));
+      expect(result.diagnostics.map((d) => d.path)).toEqual(
+        row.blank.map((field) => `reproduction.${field}`),
+      );
+      expect(result.valid).toBe(row.blank.length === 0);
+    });
+  }
 });
 
 describe("validateReviewReport: array element-kind edge cases beyond the generated single-element probes", () => {
