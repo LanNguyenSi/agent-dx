@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`comment-slop/ascii-banner` runs in linear time.** A comment line of a few thousand `*` followed by any other character took seconds in one regex test (about 1.5 s for 2000, growing with the cube of the length), so a crafted comment could stall a scan or the MCP server. The rule now checks the line in one pass with the same verdict for every line. `ui-slop/flat-type-hierarchy` no longer retries a long run of digits quadratically when it reads a `font-size` value.
 - **semver 7.8.6 in the lockfile.** Lockfile-only update of 1 vulnerable record for GHSA-rfgr-cjwv-66j6 (moderate; quadratic CPU use when parsing a crafted version range). No source or dependency-range changes.
 
 ## [0.10.2] - 2026-12-15

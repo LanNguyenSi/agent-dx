@@ -690,7 +690,7 @@ const monospaceEverywhere: Rule = {
 // ─────────────────────────── Rule 6: flat-type-hierarchy ───
 
 function fontSizeToPx(value: string): number | null {
-  const m = /^(-?\d*\.?\d+)\s*(px|rem|em|pt|%)?$/i.exec(value.trim());
+  const m = /^(-?(?:\d+|\d*\.\d+))\s*(px|rem|em|pt|%)?$/i.exec(value.trim());
   if (!m) return null;
   const n = Number(m[1]);
   if (!Number.isFinite(n) || n <= 0) return null;

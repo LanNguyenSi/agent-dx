@@ -483,7 +483,51 @@ const commentHeavierThanBody: Rule = {
 
 // ─────────────────────────── Rule 5: ascii banner divider ─────────────────
 
-const BANNER_LINE = /^[\s/*#]*[=*\-_~]{8,}[\s/*#]*$/;
+const BANNER_MIN_LENGTH = 8;
+const WHITESPACE = /\s/;
+
+/** A character the divider may be surrounded by: whitespace, `/`, `*`, `#`. */
+function isBannerFill(ch: string): boolean {
+  return ch === "/" || ch === "*" || ch === "#" || WHITESPACE.test(ch);
+}
+
+/**
+ * True for a line of the shape `[\s/*#]*[=*\-_~]{8,}[\s/*#]*`, matched in one
+ * pass over the line. The same shape as a single regex backtracks without
+ * bound on a long run of `*` (a character of both sets) followed by anything
+ * else, so a crafted comment could stall a scan.
+ *
+ * `*` is the only character in both sets. Every other bar character
+ * (`=`, `-`, `_`, `~`) must sit inside the bar, so the bar spans the first to
+ * the last of them and may reach over the `*` next to it on either side. A line
+ * with no such character is a bar only when it holds eight `*` in a row.
+ */
+function isBannerLine(line: string): boolean {
+  let first = -1;
+  let last = -1;
+  let starRun = 0;
+  let longestStarRun = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "=" || ch === "-" || ch === "_" || ch === "~") {
+      if (first < 0) first = i;
+      last = i;
+    } else if (!isBannerFill(ch)) {
+      return false;
+    }
+    starRun = ch === "*" ? starRun + 1 : 0;
+    if (starRun > longestStarRun) longestStarRun = starRun;
+  }
+  if (first < 0) return longestStarRun >= BANNER_MIN_LENGTH;
+  // Between the first and the last bar-only character only bar characters fit.
+  let length = last - first + 1;
+  for (let i = first + 1; i < last; i++) {
+    if (isBannerFill(line[i]) && line[i] !== "*") return false;
+  }
+  for (let i = first - 1; i >= 0 && line[i] === "*"; i--) length++;
+  for (let i = last + 1; i < line.length && line[i] === "*"; i++) length++;
+  return length >= BANNER_MIN_LENGTH;
+}
 
 const asciiBanner: Rule = {
   id: "comment-slop/ascii-banner",
@@ -500,10 +544,10 @@ const asciiBanner: Rule = {
     const violations: Violation[] = [];
     for (const comment of ast.comments ?? []) {
       const lines = comment.value.split("\n");
-      const hasBanner = lines.some((l) => BANNER_LINE.test(l));
+      const hasBanner = lines.some(isBannerLine);
       if (!hasBanner) continue;
       // Ignore single short bars — flag obvious decorative dividers.
-      const bar = lines.find((l) => BANNER_LINE.test(l)) ?? "";
+      const bar = lines.find(isBannerLine) ?? "";
       const bareChars = bar.replace(/[\s/*#]/g, "");
       if (bareChars.length < 8) continue;
       violations.push(

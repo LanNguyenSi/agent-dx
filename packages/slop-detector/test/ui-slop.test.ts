@@ -394,6 +394,38 @@ describe("ui-slop/flat-type-hierarchy", () => {
     expect(v).toHaveLength(0);
   });
 
+  // The three sizes are within a ratio of 1.125 only when every value is read
+  // as a number, so the verdict shows how the value was parsed.
+  it.each([
+    ["decimal with a unit", ["16px", "17px", "18.0px"], 1],
+    ["unitless integer", ["16px", "17px", "18"], 1],
+    ["leading dot", [".5px", ".55px", ".6px"], 1],
+    ["negative size is skipped", ["16px", "17px", "-18px"], 0],
+    ["trailing dot is no number", ["16px", "17px", "18."], 0],
+    ["dot without digits is no number", ["16px", "17px", "."], 0],
+    ["letters after the digits", ["16px", "17px", "18x"], 0],
+  ])("reads the font-size value: %s", (_name, sizes, expected) => {
+    const body = sizes
+      .map((size, i) => `.s${i} { font-size: ${size}; }`)
+      .join("\n");
+    const v = run("ui-slop/flat-type-hierarchy", css(body));
+    expect(v).toHaveLength(expected);
+  });
+
+  // A long run of digits that ends in a letter is the input that made the
+  // former number pattern retry the digits at every split (quadratic). With
+  // 100000 digits it would take seconds; the bound only guards against a hang.
+  it("parses a font-size of 100000 digits in linear time", () => {
+    const file = css(
+      `.a { font-size: ${"1".repeat(100000)}x; }\n.b { font-size: 16px; }\n`,
+    );
+    const started = process.cpuUsage();
+    const v = run("ui-slop/flat-type-hierarchy", file);
+    const usage = process.cpuUsage(started);
+    expect(v).toHaveLength(0);
+    expect((usage.user + usage.system) / 1000).toBeLessThan(5000);
+  });
+
   it("does not flag when only ONE consecutive ratio is below 1.125 (mixed scale)", () => {
     // 8 → 16 is a 2× jump (healthy); 16 → 17 → 18 are close. The scale as
     // a whole is not flat, so the rule should stay quiet.
