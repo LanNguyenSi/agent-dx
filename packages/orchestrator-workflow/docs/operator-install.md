@@ -76,6 +76,9 @@ The defaults live in
 environment variable names a different directory. A relative value is
 resolved against each command's working directory, so set an absolute path:
 `setup`, `apply`, `doctor` and `adopt` then share one home and one lock.
+The kit creates an operator home it did not find with mode `0700`, and the
+manifest, its backup and the lock owner file with mode `0600`, while an
+operator home that already exists keeps its mode.
 
 **`apply --target <repo>`** projects the operator's install onto a target
 repository and registers that target, by its real resolved path, in the

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -25,6 +27,7 @@ import {
   OPERATOR_HOME_ENV,
   OperatorManifestLockTimeoutError,
   applyRegistrationFailureMessage,
+  backupOperatorManifestUnlocked,
   createOperatorManifest,
   describeOperatorManifestDrops,
   operatorManifestState,
@@ -476,6 +479,136 @@ describe("writeOperatorManifest atomicity", () => {
     expect(readdirSync(home)).toEqual(["manifest.json"]);
   });
 });
+
+// Windows does not enforce POSIX permission bits, so every mode assertion
+// here is skipped there, the way this package's other filesystem-semantics
+// tests skip their platform-specific cases.
+describe.skipIf(process.platform === "win32")(
+  "operator manifest private modes",
+  () => {
+    const modeOf = (path: string) => statSync(path).mode & 0o777;
+
+    it("writes manifest.json with mode 0600", () => {
+      writeOperatorManifest(
+        home,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      expect(modeOf(join(home, "manifest.json"))).toBe(0o600);
+    });
+
+    it("tightens a pre-existing manifest of mode 0644 to 0600 on the next write", () => {
+      writeOperatorManifest(
+        home,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      chmodSync(join(home, "manifest.json"), 0o644);
+      const result = updateOperatorManifest(home, (current) => current);
+      expect(result.written).toBe(true);
+      expect(modeOf(join(home, "manifest.json"))).toBe(0o600);
+    });
+
+    it("leaves the mode of a manifest that is only read", () => {
+      writeOperatorManifest(
+        home,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      chmodSync(join(home, "manifest.json"), 0o644);
+      expect(operatorManifestState(home).kind).toBe("ok");
+      expect(readOperatorManifest(home)).toBeDefined();
+      expect(modeOf(join(home, "manifest.json"))).toBe(0o644);
+    });
+
+    it("writes manifest.json.bak with mode 0600", () => {
+      writeOperatorManifest(
+        home,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      const { backupPath } = backupOperatorManifestUnlocked(home);
+      expect(modeOf(backupPath)).toBe(0o600);
+      expect(readdirSync(home)).toEqual(["manifest.json", "manifest.json.bak"]);
+    });
+
+    it("writes the lock owner file with mode 0600", () => {
+      withOperatorManifestLock(home, () => {
+        expect(modeOf(join(home, ".manifest.lock", "owner"))).toBe(0o600);
+      });
+    });
+
+    it("creates a missing operator home with mode 0700", () => {
+      const nestedHome = join(home, "nested", "deeper");
+      writeOperatorManifest(
+        nestedHome,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      expect(modeOf(nestedHome)).toBe(0o700);
+    });
+
+    it("leaves the mode of an already-existing operator home unchanged", () => {
+      // `home` already exists (mkdtemp) and is widened here, as a deliberately
+      // shared `ORCHESTRATOR_WORKFLOW_HOME` might be: no write path of the
+      // kit may narrow it.
+      chmodSync(home, 0o755);
+      writeOperatorManifest(
+        home,
+        createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+      );
+      expect(modeOf(home)).toBe(0o755);
+    });
+
+    // One row per caller umask, each pinning a different part of the rule:
+    // the permissive row catches anything falling back to the `0666`/`0777`
+    // creation defaults; the restrictive row (a umask clearing owner-read)
+    // catches a creation mode that was never re-set, because under it a
+    // plain `mkdir`/`open` of the given mode loses an owner bit and only
+    // the follow-up `chmod`/`fchmod` restores it.
+    it("holds the modes at 0600 and 0700 under a permissive (0o000) umask", () => {
+      const previous = process.umask(0o000);
+      try {
+        const newHome = join(home, "umask-permissive");
+        writeOperatorManifest(
+          newHome,
+          createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z"),
+        );
+        expect(modeOf(newHome)).toBe(0o700);
+        expect(modeOf(join(newHome, "manifest.json"))).toBe(0o600);
+        const { backupPath } = backupOperatorManifestUnlocked(newHome);
+        expect(modeOf(backupPath)).toBe(0o600);
+        withOperatorManifestLock(newHome, () => {
+          expect(modeOf(join(newHome, ".manifest.lock", "owner"))).toBe(0o600);
+        });
+      } finally {
+        process.umask(previous);
+      }
+    });
+
+    it("holds the modes at 0600 and 0700 under an owner-read-clearing (0o400) umask", () => {
+      const previous = process.umask(0o400);
+      const newHome = join(home, "umask-restrictive");
+      try {
+        let ownerMode: number | undefined;
+        updateOperatorManifest(newHome, () => {
+          ownerMode = modeOf(join(newHome, ".manifest.lock", "owner"));
+          return createOperatorManifest(defaults(), "2026-01-01T00:00:00.000Z");
+        });
+        expect(ownerMode).toBe(0o600);
+        expect(modeOf(newHome)).toBe(0o700);
+        expect(modeOf(join(newHome, "manifest.json"))).toBe(0o600);
+      } finally {
+        process.umask(previous);
+        // Releasing the lock under this umask cannot `readdir` the lock
+        // directory (the release guard swallows that), so it is left behind
+        // for this test to remove, once the umask is back to normal.
+        const lockDir = join(newHome, ".manifest.lock");
+        try {
+          chmodSync(lockDir, 0o700);
+        } catch {
+          // No lock directory was left behind to remove.
+        }
+        rmSync(lockDir, { recursive: true, force: true });
+      }
+    });
+  },
+);
 
 describe("operatorManifestState", () => {
   it("reports absent when no manifest file exists", () => {

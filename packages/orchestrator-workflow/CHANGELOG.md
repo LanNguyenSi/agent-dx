@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both twice inside one job timeout. A publish by hand has to run
   `npm run build` and `npm test` first.
 
+### Security
+
+- The operator manifest, its backup, their temporary files and the lock owner
+  file are created with mode `0600`, and an operator home directory the kit
+  creates itself with mode `0700`, so the registry of repository paths the
+  operator manages is readable only by its owner whatever the caller's umask.
+  A write replaces a pre-existing wider mode with `0600`; a manifest that is
+  only read keeps its mode, and an operator home that already exists keeps
+  its mode. On Windows these modes are not enforced and behaviour is
+  unchanged.
+
 ## [0.63.0] - 2026-12-15
 
 ### Added
