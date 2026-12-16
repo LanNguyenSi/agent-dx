@@ -294,7 +294,7 @@ jobs:
 
           versions_json_valid=0
           if [ "${versions_exit}" -eq 0 ] && [ -n "${versions_stdout}" ]; then
-            if node -e 'const v = JSON.parse(process.argv[1]); if (!Array.isArray(v)) process.exit(1);' "${versions_stdout}" >/dev/null 2>&1; then
+            if node -e 'const v = JSON.parse(process.argv[1]); if (!Array.isArray(v)) process.exit(1);' -- "${versions_stdout}" >/dev/null 2>&1; then
               versions_json_valid=1
             fi
           fi
@@ -319,7 +319,7 @@ jobs:
           fi
 
           pin_in_versions=0
-          if node -e 'const v = JSON.parse(process.argv[1]); process.exit(v.includes(process.argv[2]) ? 0 : 1);' "${versions_stdout}" "${pin}" >/dev/null 2>&1; then
+          if node -e 'const v = JSON.parse(process.argv[1]); process.exit(v.includes(process.argv[2]) ? 0 : 1);' -- "${versions_stdout}" "${pin}" >/dev/null 2>&1; then
             pin_in_versions=1
           fi
 
