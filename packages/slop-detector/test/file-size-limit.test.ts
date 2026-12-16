@@ -1,0 +1,299 @@
+// No existing test covers the per-file size limit: the read in `_checkFiles`
+// and the corpus read in `buildCorpus`, the `binary` skip, the size warning
+// and the silence of the cross-file rules that a left-out file forces. Everything
+// here is driven through the public `checkFiles`/`buildCorpus` entry points,
+// with `loadConfig` (public config API) for the config read.
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkFiles, buildCorpus } from "../src/engine.js";
+import { defaultConfig, loadConfig, mergeConfig } from "../src/config.js";
+import { allPacks, packsByFilter } from "../src/packs/registry.js";
+import { codeSlopPack } from "../src/packs/code-slop.js";
+import { MAX_FILE_BYTES } from "../src/util/bounded-read.js";
+import type { ResolvedConfig } from "../src/types.js";
+
+// A buffer just over the limit; its content never matters because an
+// oversized file is never read or scanned.
+const OVER = Buffer.alloc(MAX_FILE_BYTES + 4096, 0x61);
+// A buffer of exactly the limit; a file this size is read, not skipped.
+const EXACT = Buffer.alloc(MAX_FILE_BYTES, 0x61);
+
+function codeConfig(ruleId?: string): ResolvedConfig {
+  return mergeConfig({
+    packs: { "code-slop": true },
+    ...(ruleId ? { rules: { [ruleId]: { enabled: true } } } : {}),
+  });
+}
+
+describe("scan size limit (bounded reads of repository files)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "slop-size-limit-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // An oversized file is not scanned, yields one warning naming the
+  // file, its size and the limit, and is not counted as scanned.
+  // A binary file is never read and draws no size warning, but still
+  // counts as scanned; its size is irrelevant.
+  describe("checkFiles", () => {
+    const cases: Array<{
+      name: string;
+      file: string; // name to write
+      content: Buffer | string;
+      expectWarn: boolean;
+      scanned: number;
+    }> = [
+      {
+        name: "oversized text file is warned about and not scanned",
+        file: "big.txt",
+        content: OVER,
+        expectWarn: true,
+        scanned: 0,
+      },
+      {
+        name: "a file of exactly the limit is read and scanned",
+        file: "exact.txt",
+        content: EXACT,
+        expectWarn: false,
+        scanned: 1,
+      },
+      {
+        name: "an oversized binary is not read and draws no warning",
+        file: "big.png",
+        content: OVER,
+        expectWarn: false,
+        scanned: 1,
+      },
+      {
+        name: "a binary under the limit is scanned as before",
+        file: "small.png",
+        content: Buffer.alloc(1024, 0x00),
+        expectWarn: false,
+        scanned: 1,
+      },
+    ];
+    for (const c of cases) {
+      it(c.name, () => {
+        const path = join(dir, c.file);
+        writeFileSync(path, c.content);
+        const summary = checkFiles([path], {
+          packs: allPacks,
+          config: defaultConfig(),
+        });
+        const sizeWarnings = (summary.warnings ?? []).filter((w) =>
+          w.includes("scan limit"),
+        );
+        expect(sizeWarnings.length).toBe(c.expectWarn ? 1 : 0);
+        expect(summary.filesScanned).toBe(c.scanned);
+        if (c.expectWarn) {
+          expect(sizeWarnings[0]).toContain(path);
+          expect(sizeWarnings[0]).toContain(String(OVER.length));
+          expect(sizeWarnings[0]).toContain(String(MAX_FILE_BYTES));
+          expect(sizeWarnings[0]).toContain("5 MiB");
+        }
+      });
+    }
+
+    it("names an oversized file met by both the corpus and the file loop exactly once", () => {
+      // The same oversized file meets both reads of a corpus run;
+      // it must still produce a single warning.
+      const big = join(dir, "big.ts");
+      writeFileSync(big, OVER);
+      const small = join(dir, "a.ts");
+      writeFileSync(small, "export const x = 1;\n");
+      const summary = checkFiles([small, big], {
+        packs: [codeSlopPack],
+        config: codeConfig(),
+        corpusEnabled: true,
+      });
+      const mentions = (summary.warnings ?? []).filter((w) => w.includes(big));
+      expect(mentions.length).toBe(1);
+      expect(summary.filesScanned).toBe(1); // only a.ts counted
+    });
+
+    it("rethrows a file it cannot read, as the base scan did", () => {
+      // `_checkFiles` has no catch around the read; an unreadable file
+      // (here, missing) throws out of checkFiles exactly as base did.
+      const missing = join(dir, "gone.txt");
+      expect(() =>
+        checkFiles([missing], {
+          packs: allPacks,
+          config: defaultConfig(),
+        }),
+      ).toThrow();
+    });
+  });
+
+  // When the corpus leaves out an oversized file, `unused-export` must
+  // not report an export as unused only because its reference sits in that
+  // file. The smallest correct behaviour is to report nothing for an
+  // incomplete corpus.
+  describe("unused-export with a corpus left incomplete by size", () => {
+    let pkgDir: string;
+    beforeEach(() => {
+      pkgDir = mkdtempSync(join(tmpdir(), "slop-size-corp-"));
+      writeFileSync(
+        join(pkgDir, "package.json"),
+        JSON.stringify({ name: "p" }),
+      );
+    });
+    afterEach(() => {
+      rmSync(pkgDir, { recursive: true, force: true });
+    });
+
+    function runUnused(): { xFlagged: boolean; yFlagged: boolean } {
+      const summary = checkFiles(
+        [
+          join(pkgDir, "a.ts"),
+          join(pkgDir, "consumer.ts"),
+          join(pkgDir, "b.ts"),
+        ],
+        {
+          packs: packsByFilter(["code-slop"]),
+          config: codeConfig("code-slop/unused-export"),
+          corpusEnabled: true,
+          scanRoot: pkgDir,
+        },
+      );
+      const flagged = new Set(
+        summary.violations
+          .filter((v) => v.ruleId === "code-slop/unused-export")
+          .map((v) => v.message.match(/`(\w+)`/)?.[1]),
+      );
+      return { xFlagged: flagged.has("x"), yFlagged: flagged.has("y") };
+    }
+
+    it("reports nothing when the only reference to an export sits in a file left out for size", () => {
+      // `x` is exported by a.ts and imported ONLY by consumer.ts, which is
+      // oversized and so never enters the corpus. Without the guard `x` would
+      // look unused. `y` is a genuinely unused export, present to show the
+      // whole rule goes quiet for an incomplete corpus.
+      writeFileSync(
+        join(pkgDir, "a.ts"),
+        "export function x() { return 1; }\n",
+      );
+      writeFileSync(join(pkgDir, "consumer.ts"), OVER);
+      writeFileSync(
+        join(pkgDir, "b.ts"),
+        "export function y() { return 2; }\n",
+      );
+      const { xFlagged, yFlagged } = runUnused();
+      expect(xFlagged).toBe(false); // not a false positive on an unread reference
+      expect(yFlagged).toBe(false); // rule suppressed for an incomplete corpus
+    });
+
+    it("still reports a genuinely unused export when no file is left out", () => {
+      // Control proving the rule is live: consumer.ts is now a small, valid
+      // importer of `x`, so `x` is used and `y` is the only unused export.
+      writeFileSync(
+        join(pkgDir, "a.ts"),
+        "export function x() { return 1; }\n",
+      );
+      writeFileSync(
+        join(pkgDir, "consumer.ts"),
+        'import { x } from "./a.js";\nexport const z = x;\n',
+      );
+      writeFileSync(
+        join(pkgDir, "b.ts"),
+        "export function y() { return 2; }\n",
+      );
+      const { xFlagged, yFlagged } = runUnused();
+      expect(xFlagged).toBe(false); // referenced by a real, read importer
+      expect(yFlagged).toBe(true); // still reported when the corpus is complete
+    });
+  });
+
+  // The second cross-file rule draws the same conclusion from the call count.
+  it.each([
+    ["a small file holds no second call", "export const z = 1;\n", 1],
+    ["the file with the second call may be the one left out", OVER, 0],
+  ])("single-callsite-helper: %s", (_name, other, expected) => {
+    const files = [join(dir, "a.ts"), join(dir, "other.ts")];
+    writeFileSync(
+      files[0],
+      "function helper() { return 1; }\nexport const v = helper();\n",
+    );
+    writeFileSync(files[1], other);
+    const summary = checkFiles(files, {
+      packs: packsByFilter(["code-slop"]),
+      config: codeConfig("code-slop/single-callsite-helper"),
+      corpusEnabled: true,
+      scanRoot: dir,
+    });
+    const hits = summary.violations.filter(
+      (v) => v.ruleId === "code-slop/single-callsite-helper",
+    );
+    expect(hits).toHaveLength(expected);
+  });
+
+  // The other repository-controlled reads go through the bounded reader
+  // where their failure path already exists.
+  describe("other bounded reads (config, package.json)", () => {
+    let r: string;
+    beforeEach(() => {
+      r = mkdtempSync(join(tmpdir(), "slop-size-other-"));
+    });
+    afterEach(() => {
+      rmSync(r, { recursive: true, force: true });
+    });
+
+    it("throws a size error for a config file over the limit", () => {
+      const cfg = join(r, "huge.yml");
+      writeFileSync(cfg, OVER);
+      // Asserts the size limit is what rejects it (not a downstream parse
+      // error), so an unbounded read that let it through would differ.
+      expect(() => loadConfig(cfg)).toThrow(/read limit/);
+    });
+
+    // A device reports size 0 and never ends, like a file that grows while it
+    // is read: only the bound on the read itself can stop it.
+    it.skipIf(process.platform === "win32")(
+      "stops reading at the limit when the size said less",
+      () => {
+        expect(() => loadConfig("/dev/zero")).toThrow(/read limit/);
+      },
+    );
+
+    it("resolves no entrypoints from a package.json over the limit", () => {
+      // A valid manifest whose padding pushes it past the limit: an
+      // unbounded read would parse it and register `index.ts` as an
+      // entrypoint; the bounded reader keeps `_resolveEntrypoints`'s
+      // "unreadable manifest resolves nothing" failure path instead.
+      const huge = JSON.stringify({
+        name: "p",
+        main: "./index.ts",
+        pad: "x".repeat(MAX_FILE_BYTES),
+      });
+      expect(Buffer.byteLength(huge)).toBeGreaterThan(MAX_FILE_BYTES);
+      writeFileSync(join(r, "package.json"), huge);
+      const entry = join(r, "index.ts");
+      writeFileSync(entry, "export const x = 1;\n");
+      const corpus = buildCorpus([entry], defaultConfig(), r);
+      expect(corpus.entrypoints.size).toBe(0);
+    });
+
+    it("still resolves entrypoints from a small package.json", () => {
+      writeFileSync(
+        join(r, "package.json"),
+        JSON.stringify({ name: "p", main: "./index.ts" }),
+      );
+      const entry = join(r, "index.ts");
+      writeFileSync(entry, "export const x = 1;\n");
+      const corpus = buildCorpus([entry], defaultConfig(), r);
+      expect(corpus.entrypoints.size).toBeGreaterThan(0);
+    });
+
+    it("skips an unreadable file in buildCorpus without throwing", () => {
+      // The corpus pass keeps its "skip a file that cannot be read"
+      // behaviour for an unreadable file.
+      const missing = join(r, "gone.ts");
+      const corpus = buildCorpus([missing], defaultConfig(), r);
+      expect(corpus.exportsByFile.size).toBe(0);
+    });
+  });
+});

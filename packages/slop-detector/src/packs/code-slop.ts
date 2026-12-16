@@ -3,6 +3,7 @@ import path from "node:path";
 import YAML from "yaml";
 import type { TSESTree } from "@typescript-eslint/types";
 import type {
+  Corpus,
   FileTarget,
   PackDefinition,
   Rule,
@@ -18,6 +19,7 @@ import {
   type AnyNode,
   type ParsedTsFile,
 } from "../util/ts-ast.js";
+import { readCappedOrThrow } from "../util/bounded-read.js";
 
 function appliesToCode(file: FileTarget): boolean {
   return isTypeScriptOrJavaScript(file);
@@ -395,7 +397,7 @@ function readPackageVersion(filePath: string): string | null {
       visited.push(dir);
       const pkg = path.join(dir, "package.json");
       if (fs.existsSync(pkg)) {
-        const raw = JSON.parse(fs.readFileSync(pkg, "utf8")) as {
+        const raw = JSON.parse(readCappedOrThrow(pkg)) as {
           version?: string;
         };
         const version = typeof raw.version === "string" ? raw.version : null;
@@ -592,7 +594,7 @@ const packageContextCache = new Map<string, PackageContext>();
 
 function readJsonSafe(file: string): PackageJsonShape | null {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as PackageJsonShape;
+    return JSON.parse(readCappedOrThrow(file)) as PackageJsonShape;
   } catch {
     return null;
   }
@@ -602,7 +604,7 @@ function readJsonSafe(file: string): PackageJsonShape | null {
 // Returns the parsed object, or null on any read/parse error.
 function readYamlSafe(file: string): unknown {
   try {
-    return YAML.parse(fs.readFileSync(file, "utf8")) as unknown;
+    return YAML.parse(readCappedOrThrow(file)) as unknown;
   } catch {
     return null;
   }
@@ -1066,6 +1068,15 @@ const stubBody: Rule = {
   },
 };
 
+/**
+ * Whether the corpus pass left a file out for its size. That file may hold the
+ * reference or the call a cross-file rule did not find, so the rule reports
+ * nothing (docs/configuration.md, "File size limit").
+ */
+function isIncomplete(corpus: Corpus): boolean {
+  return (corpus.filesSkippedForSize?.length ?? 0) > 0;
+}
+
 // ─────────────────────────── Rule 8: unused export (corpus-aware) ────────────
 
 const unusedExport: Rule = {
@@ -1081,6 +1092,8 @@ const unusedExport: Rule = {
     // Bail early when corpus is absent; preserves backward compat with direct
     // rule.check() calls in unit tests that do not build a corpus.
     if (!ctx.corpus) return [];
+
+    if (isIncomplete(ctx.corpus)) return [];
 
     const { exportsByFile, referencingFilesByName, entrypoints } = ctx.corpus;
 
@@ -1142,6 +1155,7 @@ const singleCallsiteHelper: Rule = {
   appliesTo: appliesToCode,
   check(ctx: RuleContext): Violation[] {
     if (!ctx.corpus) return [];
+    if (isIncomplete(ctx.corpus)) return [];
 
     const { callCountBySymbol, entrypoints } = ctx.corpus;
 

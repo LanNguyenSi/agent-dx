@@ -13,6 +13,7 @@ import {
   describePattern,
   testStandalone,
 } from "./util/bounded-match.js";
+import { readCappedOrThrow } from "./util/bounded-read.js";
 import type {
   PackId,
   ResolvedConfig,
@@ -380,7 +381,13 @@ export function loadConfig(configPath?: string): ResolvedConfig {
     throw new Error(`Config file not found: ${abs}`);
   }
 
-  const raw = fs.readFileSync(abs, "utf8");
+  // Bounded read, the same 5 MiB limit every other repository-controlled
+  // file gets: a `--config` can name a file inside the scanned tree. A
+  // config is never megabytes of real settings, and the failure path already
+  // exists (`loadConfig` throws for a missing or invalid config, and its
+  // callers turn that into exit 2 / a tool error), so an over-limit or
+  // unreadable file simply throws the same way an unparseable one does.
+  const raw = readCappedOrThrow(abs);
   const parsed = abs.endsWith(".json") ? JSON.parse(raw) : YAML.parse(raw);
   const result = ConfigFileSchema.safeParse(parsed);
   if (!result.success) {

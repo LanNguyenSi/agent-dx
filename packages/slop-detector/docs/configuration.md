@@ -128,6 +128,22 @@ The bound interrupts the match on the same thread (a `vm` context with a timeout
 
 No cumulative budget per run exists.
 
+## File size limit
+
+A scan reads no file over 5 MiB (5,242,880 bytes). The limit also covers the files the scan reads besides the scanned ones: the config file, `package.json` and `pnpm-workspace.yaml`. There is no config key or CLI flag for it, so the config of a scanned repository cannot raise it. The size is checked on the opened file, and the read stops at the limit, so a file that grows during the scan is not loaded whole either.
+
+A scanned file over the limit is left out. It does not count in `filesScanned`, and one warning names it, its size and the limit:
+
+```
+slop-detector: warning: skipped /repo/dist/bundle.js: 8388608 bytes is over the 5242880-byte (5 MiB) scan limit, not read
+```
+
+The warning appears in the text report, the JSON output, the `slop_check` MCP answer and the action's `::warning` annotations. It does not change the exit code, so a run that left a file out can still exit 0: read the warnings when a complete scan matters. A `binary` file is never opened, so it draws no size warning, and it counts as scanned.
+
+A config file over the limit is an error, like one that cannot be parsed. A `package.json` or `pnpm-workspace.yaml` over the limit is treated like one that cannot be read.
+
+When the corpus pre-pass of the cross-file rules below leaves out a file, `code-slop/unused-export` and `code-slop/single-callsite-helper` report nothing in that run: the missing reference or call may sit in the file that was not read.
+
 ## Cross-file rules (experimental)
 
 Two `code-slop` rules analyse symbols across all files in the scan root rather than per file. They are **off by default** and require a corpus pre-pass that parses every TypeScript/JavaScript file once before the rule loop runs. The pre-pass also builds an inverted name → referencing-files index, so `unused-export`'s "does any other file use this?" check is an O(1) map lookup per export rather than an O(files) scan repeated for every export in the scan root.
