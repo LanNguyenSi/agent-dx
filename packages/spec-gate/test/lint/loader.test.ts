@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_FILE_BYTES,
   lintSpecDir,
@@ -26,6 +26,50 @@ describe("readSpecFile", () => {
     const dir = specDir();
     const read = readSpecFile(dir, "spec.md");
     expect(read.ok).toBe(true);
+  });
+
+  // The file system between the size check and the last byte: the read takes
+  // what is there, up to the size that was checked.
+  const changes: [string, () => void, string][] = [
+    ["grows after the check", () => fs.appendFileSync(changing, "new"), "text"],
+    ["shrinks after the check", () => fs.truncateSync(changing, 2), "te"],
+    ["comes in pieces of one byte", () => {}, "text"],
+  ];
+  let changing = "";
+  it.each(changes)("reads a file that %s", (_what, change, expected) => {
+    changing = path.join(scratch(), "spec.md");
+    fs.writeFileSync(changing, "text");
+    const stat = fs.fstatSync;
+    const read = fs.readSync;
+    const spies = [
+      vi.spyOn(fs, "fstatSync").mockImplementation(((fd: number) => {
+        const opened = stat(fd);
+        change();
+        return opened;
+      }) as typeof fs.fstatSync),
+      vi
+        .spyOn(fs, "readSync")
+        .mockImplementation(((
+          fd: number,
+          into: Buffer,
+          offset: number,
+          length: number,
+          at: number | null,
+        ) =>
+          read(
+            fd,
+            into,
+            offset,
+            Math.min(length, 1),
+            at,
+          )) as typeof fs.readSync),
+    ];
+    try {
+      const result = readSpecFile(path.dirname(changing), "spec.md");
+      expect(result).toMatchObject({ ok: true, text: expected });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   it("reports a missing file as input-missing", () => {

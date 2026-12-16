@@ -1,19 +1,18 @@
 /**
  * One hardened read of one file, shared by these readers of the files of a
  * spec directory and of other files the commands take from a repository: the
- * lint (`lint/files.ts`), the digest (`canonical/load.ts`),
- * the export work tree check (`exporters/worktree.ts`), `propose`
- * (`state/propose.ts`), `intake file --check` (`adapters/file.ts`), the
- * `.git` entry (`canonical/git-hardening.ts`) and the init ledger
- * (`init/ledger.ts`).
+ * lint (`lint/files.ts`), the digest (`canonical/load.ts`), the export work
+ * tree check (`exporters/worktree.ts`), `propose` (`state/propose.ts`),
+ * `intake file --check` (`adapters/file.ts`), the `.git` entry
+ * (`canonical/git-hardening.ts`) and the init ledger (`init/ledger.ts`).
  *
  * The file is opened once, with `O_RDONLY`, `O_NOFOLLOW` and `O_NONBLOCK`:
- * a link at the name is refused by the open itself and never followed, so there is no check that a swapped path could slip between.
- * A platform without `O_NOFOLLOW` (Windows, for one) is the exception:
- * there the name is looked at before the open, so a link put in place
- * between the two is followed.
- * `O_NONBLOCK` keeps a FIFO from blocking the open. Being a regular file
- * and being at most the given size are decided on the descriptor, before
+ * a link at the name is refused by the open itself and never followed, so
+ * there is no check that a swapped path could slip between. A platform
+ * without `O_NOFOLLOW` (Windows, for one) is the exception: there the name is
+ * looked at before the open, so a link put in place between the two is
+ * followed. `O_NONBLOCK` keeps a FIFO from blocking the open. Being a regular
+ * file and being at most the given size are decided on the descriptor, before
  * any byte is read, and the bytes are read through that same descriptor.
  * The reader never throws: every outcome is returned, and each caller
  * names it in its own error code and message.
