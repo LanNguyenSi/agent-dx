@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
 ### Security
 
 - **A scan no longer loads an oversized file into memory.** Scanned files, the config file, `package.json` and `pnpm-workspace.yaml` are read up to a fixed limit of 5 MiB, which also holds for a file that grows while it is read. A scanned file over the limit is left out of the scan and of `filesScanned`, and one warning names it, its size and the limit in the text report, the JSON output, the `slop_check` tool and the action's annotations; the exit code does not change because of it. A config file over the limit is an error. A `binary` file is no longer opened at all and still counts as scanned. When the corpus pre-pass leaves a file out, or the `package.json` that names the entrypoints is over the limit, `code-slop/unused-export` and `code-slop/single-callsite-helper` report nothing in that run. `code-slop/phantom-import` reports nothing for files whose check needs a `package.json` or `pnpm-workspace.yaml` over the limit. The limit has no configuration.

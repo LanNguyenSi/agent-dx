@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-16
+
 ### Added
 
 - `orchestrator-workflow run check --close` also reads `05-review-findings.md`
