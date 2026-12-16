@@ -15,7 +15,6 @@ import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
 import { assertLogNotSymlink, writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
-import { collectingOversizedTargets } from "./oversized-targets.js";
 import type { OversizedDoc, OversizedTarget } from "./types.js";
 
 export interface RepointOptions {
@@ -132,12 +131,15 @@ export function runRepoint(
     return name !== "index.md" && (options.includeLog || name !== "log.md");
   });
   const targetRecords: OversizedTarget[] = [];
-  const verdicts = collectingOversizedTargets(targetRecords, () =>
-    analyzeCitationDrift(
-      { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
-      base,
-      { includeLog: options.includeLog },
-    ),
+  const verdicts = analyzeCitationDrift(
+    {
+      root: repoRoot,
+      bundleDir: resolvedBundleDir,
+      docs: ctx.docs,
+      oversizedTargets: targetRecords,
+    },
+    base,
+    { includeLog: options.includeLog },
   );
   const oversizedTargets = [
     ...new Map(

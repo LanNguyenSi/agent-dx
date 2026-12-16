@@ -10,8 +10,16 @@ import {
   MAX_FILE_BYTES,
   readFileBounded,
 } from "../src/bounded-read.js";
+import { loadBundle } from "../src/bundle.js";
+import { resolveBaseCommit } from "../src/citation-drift.js";
 import { MAX_GIT_OUTPUT_BYTES } from "../src/git.js";
-import { recordOversizedTarget } from "../src/oversized-targets.js";
+import {
+  citationDriftRule,
+  citationsResolveRule,
+  proseLineReferencesRule,
+  targetTooLargeRule,
+} from "../src/rules/index.js";
+import type { BundleContext, Rule } from "../src/types.js";
 import { createTmpGitRepo, type TmpGitRepo } from "./git-helpers.js";
 import { runCli } from "./helpers.js";
 
@@ -263,7 +271,7 @@ describe("oversized files through the commands", () => {
     ["nested log.md", "sub/log.md", [], false],
     ["nested log.md with --include-log", "sub/log.md", ["--include-log"], true],
     [
-      "root index.md is the unknown-version case, not this one",
+      "nested index.md with --include-log",
       "sub/index.md",
       ["--include-log"],
       false,
@@ -428,31 +436,32 @@ describe("oversized files through the commands", () => {
  * base build exits 1 for the moved and out-of-range shapes and 0 for the rest;
  * the point of this table is that no cell is 0.)
  */
-// No command can reach this: it pins that a future reader outside a collecting
-// call fails loudly instead of losing the record.
-it("recording an oversized target outside a collecting call throws", () => {
-  expect(() =>
-    recordOversizedTarget({ doc: "a.md", target: "big.ts", size: 2, limit: 1 }),
-  ).toThrow(/outside collectingOversizedTargets: big\.ts/);
-});
-
 describe("an oversized cited file fails check whatever the citation, filter or option", () => {
-  type Kind = "line" | "anchor" | "moved" | "prose";
+  type Kind = "line" | "anchor" | "moved" | "prose" | "footnote";
+  const body = (text: string) => frontmatter + "# Doc\n\n" + text;
   const docFor: Record<Kind, string> = {
-    line: "Cited: `src/big.ts:1`.\n",
-    anchor: 'Cited: `src/big.ts:1#"export const a = 1;"`.\n',
-    moved: "Cited: `src/big.ts:2`.\n",
-    prose: "In `src/big.ts` lines 1-2 it is.\n",
+    line: body("Cited: `src/big.ts:1`.\n"),
+    anchor: body('Cited: `src/big.ts:1#"export const a = 1;"`.\n'),
+    moved: body("Cited: `src/big.ts:2`.\n"),
+    prose: body("In `src/big.ts` lines 1-2 it is.\n"),
+    // Line numbers in a footnote definition, on the file its `sources` entry names (spec v0.2).
+    footnote:
+      "---\ntype: concept\nsources:\n  - id: n\n    resource: src/big.ts\n---\n\n# Doc\n\nClaim.[^n]\n\n[^n]: Lines `L1-2`.\n",
   };
   function scenario(kind: Kind): string {
     const r = createTmpGitRepo();
     repo = r;
     r.commitFiles(
       [
-        {
-          relPath: "docs/okf/doc.md",
-          content: frontmatter + "# Doc\n\n" + docFor[kind],
-        },
+        { relPath: "docs/okf/doc.md", content: docFor[kind] },
+        ...(kind === "footnote"
+          ? [
+              {
+                relPath: "docs/okf/index.md",
+                content: '---\nokf_version: "0.2"\n---\n\n# Index\n',
+              },
+            ]
+          : []),
         {
           relPath: "src/big.ts",
           content: "export const a = 1;\nexport const b = 2;\n",
@@ -470,13 +479,14 @@ describe("an oversized cited file fails check whatever the citation, filter or o
     fs.truncateSync(big, OVER);
     return path.join(r.dir, "docs/okf");
   }
-  const kinds: Kind[] = ["line", "anchor", "moved", "prose"];
+  const kinds: Kind[] = ["line", "anchor", "moved", "prose", "footnote"];
   /** The rule that reads the target of each shape: the filter that would hide its own finding. */
   const reader: Record<Kind, string> = {
     line: "citations-resolve",
     anchor: "citations-resolve",
     moved: "citation-drift",
     prose: "prose-line-references",
+    footnote: "citations-resolve",
   };
   const filtersFor = (kind: Kind): string[][] => [
     [],
@@ -520,6 +530,135 @@ describe("an oversized cited file fails check whatever the citation, filter or o
       }
     },
     60_000,
+  );
+});
+
+/**
+ * Who is named for an oversized cited file: each doc that cites it in the
+ * working tree now, once, under the path as cited, whatever the doc cited at
+ * the ref.
+ */
+describe("an oversized cited file is reported once for each doc that cites it now", () => {
+  const cite = (...targets: string[]) =>
+    frontmatter +
+    "# Doc\n\n" +
+    targets.map((t) => `Cited: \`${t}:1\`.\n`).join("\n");
+  type Docs = Record<string, string>;
+  type Named = Array<[doc: string, target: string]>;
+  const rows: Array<[name: string, atRef: Docs, now: Docs, named: Named]> = [
+    [
+      "a doc that dropped its citation since the ref is not named",
+      { "doc.md": cite("src/big.ts", "src/small.ts") },
+      { "doc.md": cite("src/small.ts") },
+      [],
+    ],
+    [
+      "a citation that moved to another doc names only that doc",
+      {
+        "doc.md": cite("src/big.ts", "src/small.ts"),
+        "other.md": cite("src/small.ts"),
+      },
+      {
+        "doc.md": cite("src/small.ts"),
+        "other.md": cite("src/small.ts", "src/big.ts"),
+      },
+      [["other.md", "src/big.ts"]],
+    ],
+    [
+      "two docs that cite it are each named",
+      { "doc.md": cite("src/big.ts"), "other.md": cite("src/big.ts") },
+      {},
+      [
+        ["doc.md", "src/big.ts"],
+        ["other.md", "src/big.ts"],
+      ],
+    ],
+    [
+      "a file cited through a symlink is named once, as cited",
+      { "doc.md": cite("src/link.ts") },
+      {},
+      [["doc.md", "src/link.ts"]],
+    ],
+  ];
+  it.each(rows)("%s", (_name, atRef, now, named) => {
+    const r = createTmpGitRepo();
+    repo = r;
+    const source = "export const a = 1;\nexport const b = 2;\n";
+    r.commitFiles(
+      [
+        ...Object.entries(atRef).map(([name, content]) => ({
+          relPath: `docs/okf/${name}`,
+          content,
+        })),
+        { relPath: "src/big.ts", content: source },
+        { relPath: "src/small.ts", content: source },
+      ],
+      T0,
+    );
+    fs.symlinkSync("big.ts", path.join(r.dir, "src/link.ts"));
+    r.git(["add", "src/link.ts"]);
+    r.gitAt(["commit", "--quiet", "-m", "link"], T0);
+    const bundle = path.join(r.dir, "docs/okf");
+    for (const [name, content] of Object.entries(now)) {
+      fs.writeFileSync(path.join(bundle, name), content);
+    }
+    fs.truncateSync(path.join(r.dir, "src/big.ts"), OVER);
+    const exit = named.length > 0 ? 1 : 0;
+
+    const check = runCli(["check", bundle, "--base", "HEAD", "--json"]);
+    const findings = (
+      JSON.parse(check.stdout) as {
+        findings: Array<{ ruleId: string; file: string; message: string }>;
+      }
+    ).findings.filter((f) => f.ruleId === "target-too-large");
+    expect(
+      findings.map((f) => [
+        f.file,
+        /Cited file `([^`]+)`/.exec(f.message)?.[1],
+      ]),
+    ).toEqual(named);
+    expect(check.status).toBe(exit);
+
+    const repoint = runCli(["repoint", bundle, "--base", "HEAD", "--json"]);
+    const listed = (
+      JSON.parse(repoint.stdout) as {
+        oversizedTargets: Array<{ doc: string; target: string }>;
+      }
+    ).oversizedTargets;
+    expect(listed.map((t) => [t.doc, t.target])).toEqual(named);
+    expect(repoint.status).toBe(exit);
+  });
+
+  // `check` runs every rule, so through the CLI another rule's record hides a
+  // rule that reads a cited file and records nothing: each one alone here.
+  const alone: Array<[string, Rule, (ctx: BundleContext) => void]> = [
+    ["citations-resolve", citationsResolveRule, () => {}],
+    [
+      "citation-drift",
+      citationDriftRule,
+      (ctx) => {
+        ctx.citationDrift = resolveBaseCommit(ctx.repoRoot!, "HEAD");
+      },
+    ],
+    [
+      "prose-line-references",
+      proseLineReferencesRule,
+      (ctx) => {
+        ctx.proseLineReferences = {};
+      },
+    ],
+  ];
+  it.each(alone)(
+    "%s run alone records the file it did not read",
+    (_id, rule, arm) => {
+      const { r, bundle } = setup(false);
+      const ctx = loadBundle(bundle, r.dir);
+      arm(ctx);
+      expect(rule.run(ctx)).toEqual([]);
+      expect(targetTooLargeRule.run(ctx).map((f) => f.file)).toEqual([
+        "doc.md",
+      ]);
+    },
   );
 });
 

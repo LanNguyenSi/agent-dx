@@ -1,9 +1,5 @@
 import path from "node:path";
 import { FileTooLargeError, readFileBounded } from "../bounded-read.js";
-import {
-  collectingOversizedTargets,
-  recordOversizedTarget,
-} from "../oversized-targets.js";
 import { getValidSources } from "../util.js";
 import {
   CITATION_RE,
@@ -21,6 +17,7 @@ import {
 import type {
   BundleDoc,
   Finding,
+  OversizedTarget,
   ProseLineReferencesOptions,
   Rule,
 } from "../types.js";
@@ -499,6 +496,7 @@ function scanDoc(
   bundleDir: string,
   doc: BundleDoc,
   options: ProseLineReferencesOptions,
+  oversized: OversizedTarget[],
 ): Finding[] {
   if (doc.isReserved) return [];
 
@@ -637,7 +635,7 @@ function scanDoc(
         const problem = checkTarget(resolution.path, startLine, endLine);
         if (problem instanceof FileTooLargeError) {
           // Not this rule's to judge: recorded for `target-too-large`.
-          recordOversizedTarget({
+          oversized.push({
             doc: doc.relPath,
             target: boundFile.split(path.sep).join("/"),
             size: problem.size,
@@ -707,9 +705,14 @@ export const proseLineReferencesRule: Rule = {
     }
     const root = ctx.repoRoot;
     const cache: BasenameCache = new Map();
-    return collectingOversizedTargets(ctx.oversizedTargets, () =>
-      ctx.docs.flatMap((doc) =>
-        scanDoc(cache, root, ctx.bundleDir, doc, ctx.proseLineReferences!),
+    return ctx.docs.flatMap((doc) =>
+      scanDoc(
+        cache,
+        root,
+        ctx.bundleDir,
+        doc,
+        ctx.proseLineReferences!,
+        ctx.oversizedTargets,
       ),
     );
   },

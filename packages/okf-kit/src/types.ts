@@ -59,8 +59,23 @@ export interface OversizedDoc {
 }
 
 /**
- * A file a rule had to read (a citation target) and did not, because it is
- * over the file size limit; see `src/oversized-targets.ts`.
+ * A cited file that was not read because it is over the file size limit.
+ *
+ * Who records one: the scan of a document's text as it is in the working tree
+ * now, for each citation whose file it has to read, under the path the
+ * citation resolved to (relative to the repository root, not the real path, so
+ * a file cited through a symlink is one target). That is the citation scan of
+ * `citations-resolve`, also when `citation-drift` and `repoint` run it to
+ * collect a doc's citations, and the prose scan of `prose-line-references`.
+ * Reading for any other purpose records nothing: the text a doc had at a ref,
+ * the base side of a file, and the drift analysis comparing the lines of a
+ * file the scan has already met.
+ *
+ * A scan emits no finding for the file and draws no conclusion from it.
+ * `check` turns the records into one `target-too-large` error per target and
+ * citing document after every rule ran, and `repoint` lists them the same way.
+ * Every scan takes the list as a required parameter, so no caller reads
+ * citation targets without saying where the records go.
  */
 export interface OversizedTarget {
   /** The bundle-relative path of the citing document. */
@@ -134,7 +149,7 @@ export interface BundleContext {
   docs: BundleDoc[];
   /** Documents over the file size limit, not in `docs` (see `OversizedDoc`). Reported by `doc-too-large`. */
   oversizedDocs: OversizedDoc[];
-  /** Citation targets over the file size limit, filled by the rules that read targets while they run; reported by `target-too-large`. */
+  /** Cited files over the file size limit, filled by the rules that scan the docs while they run (see `OversizedTarget`); reported by `target-too-large`. */
   oversizedTargets: OversizedTarget[];
   /**
    * Set when the bundle-root `index.md` is over the file size limit and no

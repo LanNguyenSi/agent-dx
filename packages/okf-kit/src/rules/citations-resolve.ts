@@ -11,10 +11,6 @@ import {
   FileTooLargeError,
   readFileBounded,
 } from "../bounded-read.js";
-import {
-  collectingOversizedTargets,
-  recordOversizedTarget,
-} from "../oversized-targets.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -26,6 +22,7 @@ import type { SourceEntry } from "../util.js";
 import type {
   BundleDoc,
   Finding,
+  OversizedTarget,
   RequireAnchorsOptions,
   Rule,
   SpecVersion,
@@ -86,8 +83,8 @@ const RULE_ID = "citations-resolve";
  * `detail`, rather than throwing and aborting the whole check: a citation
  * pointing at a file the checker itself cannot read is not evidence the
  * citation is wrong. A target over the file size limit is the exception: it
- * is recorded for `target-too-large` (an `error`, see
- * `src/oversized-targets.ts`) and this rule reports nothing for it.
+ * is recorded for `target-too-large` (an `error`, see `OversizedTarget` in
+ * `src/types.ts`) and this rule reports nothing for it.
  *
  * Porting decision (scope cut from the original): the original script also
  * scanned any `docs/testing/*.md` file that an okf doc's frontmatter
@@ -3065,6 +3062,7 @@ function pushAmbiguous(
 
 function pushUnreadable(
   findings: Finding[],
+  oversized: OversizedTarget[],
   file: string,
   citation: string,
   resolvedTo: string,
@@ -3074,8 +3072,8 @@ function pushUnreadable(
   if (code === FILE_TOO_LARGE_CODE) {
     // A target over the file size limit is not this rule's to judge: it goes
     // to the one place that reports every unread target (see
-    // `src/oversized-targets.ts`), as an error.
-    recordOversizedTarget({
+    // `OversizedTarget`), as an error.
+    oversized.push({
       doc: file,
       target: resolvedTo.split(path.sep).join("/"),
       size: problem.size ?? 0,
@@ -3216,6 +3214,7 @@ function scanDoc(
   root: string,
   bundleDir: string,
   doc: BundleDoc,
+  oversized: OversizedTarget[],
   requireAnchors?: RequireAnchorsOptions,
   specVersion?: SpecVersion,
   sink?: ResolvedCitation[],
@@ -3416,6 +3415,7 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
@@ -3467,6 +3467,7 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, governing.resolvedPath),
@@ -3619,6 +3620,7 @@ function scanDoc(
       if (problem.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
@@ -3709,6 +3711,7 @@ function scanDoc(
     if (problem?.rule === "unreadable-target") {
       pushUnreadable(
         findings,
+        oversized,
         doc.relPath,
         citation,
         path.relative(root, resolution.path),
@@ -3919,6 +3922,7 @@ function scanDoc(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolution.path),
@@ -3939,7 +3943,7 @@ function scanDoc(
   }
 
   if (specVersion !== undefined && isV02OrLater(specVersion)) {
-    scanFootnoteLineCitations(cache, root, doc, findings);
+    scanFootnoteLineCitations(cache, root, doc, findings, oversized);
   }
 
   return findings;
@@ -3972,6 +3976,7 @@ function scanFootnoteLineCitations(
   root: string,
   doc: BundleDoc,
   findings: Finding[],
+  oversized: OversizedTarget[],
 ): void {
   if (doc.isReserved) return;
   const analysis = analyzeSources(doc.frontmatter.parsed);
@@ -4000,6 +4005,7 @@ function scanFootnoteLineCitations(
       if (problem?.rule === "unreadable-target") {
         pushUnreadable(
           findings,
+          oversized,
           doc.relPath,
           citation,
           path.relative(root, resolved),
@@ -4024,15 +4030,19 @@ function scanFootnoteLineCitations(
  * real file, in the order the rule meets them (findings are discarded).
  * Footnote-form line numbers (spec v0.2) are not included: their digits sit
  * in a footnote definition, which has no stable offset in `doc.raw`.
+ * A cited file over the file size limit goes to `oversized`, as in the rule:
+ * pass the list of the run for a doc as it is in the working tree, and a list
+ * to throw away for any other text (see `OversizedTarget`).
  */
 export function collectResolvedCitations(
   root: string,
   bundleDir: string,
   doc: BundleDoc,
+  oversized: OversizedTarget[],
   cache: BasenameCache = new Map(),
 ): ResolvedCitation[] {
   const sink: ResolvedCitation[] = [];
-  scanDoc(cache, root, bundleDir, doc, undefined, undefined, sink);
+  scanDoc(cache, root, bundleDir, doc, oversized, undefined, undefined, sink);
   return sink;
 }
 
@@ -4058,16 +4068,15 @@ export const citationsResolveRule: Rule = {
     // Fresh per invocation: see findByBasename's doc comment for why this
     // is not held at module scope.
     const cache: BasenameCache = new Map();
-    return collectingOversizedTargets(ctx.oversizedTargets, () =>
-      ctx.docs.flatMap((doc) =>
-        scanDoc(
-          cache,
-          root,
-          ctx.bundleDir,
-          doc,
-          ctx.requireAnchors,
-          ctx.specVersion,
-        ),
+    return ctx.docs.flatMap((doc) =>
+      scanDoc(
+        cache,
+        root,
+        ctx.bundleDir,
+        doc,
+        ctx.oversizedTargets,
+        ctx.requireAnchors,
+        ctx.specVersion,
       ),
     );
   },

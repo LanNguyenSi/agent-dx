@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./bundle.js";
-import { FileTooLargeError, readFileBounded } from "./bounded-read.js";
-import { recordOversizedTarget } from "./oversized-targets.js";
+import { readFileBounded } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { runGitRaw } from "./git.js";
 import {
@@ -12,7 +11,7 @@ import {
   type LineSpan,
   type ResolvedCitation,
 } from "./rules/citations-resolve.js";
-import type { BundleDoc } from "./types.js";
+import type { BundleDoc, OversizedTarget } from "./types.js";
 
 /**
  * Citation drift against a git ref (`check --base <ref>`, `repoint --base
@@ -166,8 +165,6 @@ export function lineShiftAbove(hunks: Hunk[], from: number): number {
 export interface FileInfo {
   /** Set when the file cannot be judged; the reason. */
   skip?: string;
-  /** Set with `skip` when the file is over the file size limit (see `src/oversized-targets.ts`). */
-  oversized?: { size: number; limit: number };
   oldLines: string[];
   newLines: string[];
   hunks: Hunk[];
@@ -226,14 +223,7 @@ function loadFileInfo(
   let newRaw: string;
   try {
     newRaw = readFileBounded(path.join(root, rel));
-  } catch (err) {
-    if (err instanceof FileTooLargeError) {
-      return {
-        ...empty,
-        skip: `${rel} is over the file size limit`,
-        oversized: { size: err.size, limit: err.limit },
-      };
-    }
+  } catch {
     return { ...empty, skip: `${rel} could not be read` };
   }
   const paths = oldPath === rel ? [rel] : [oldPath, rel];
@@ -448,6 +438,12 @@ export interface DriftInput {
   root: string;
   bundleDir: string;
   docs: BundleDoc[];
+  /**
+   * Receives every cited file over the file size limit that one of `docs`
+   * cites as it is now, as the scan of that doc meets it (see
+   * `OversizedTarget`).
+   */
+  oversizedTargets: OversizedTarget[];
 }
 
 /**
@@ -478,6 +474,7 @@ export function analyzeCitationDrift(
       input.root,
       input.bundleDir,
       doc,
+      input.oversizedTargets,
       cache,
     );
     if (citations.length === 0) continue;
@@ -496,10 +493,19 @@ export function analyzeCitationDrift(
     if (refRaw !== null) {
       const { frontmatter, body } = parseFrontmatter(refRaw);
       const refDoc: BundleDoc = { ...doc, raw: refRaw, frontmatter, body };
+      // The doc's text at the ref is scanned only to pair its citations with
+      // the ones it has now. A file over the size limit met here is not
+      // recorded: if the doc still cites it, the scan above has recorded it.
       const atRef = docCitations(
         root,
         refRaw,
-        collectResolvedCitations(input.root, input.bundleDir, refDoc, refCache),
+        collectResolvedCitations(
+          input.root,
+          input.bundleDir,
+          refDoc,
+          [],
+          refCache,
+        ),
       );
       carried = carriedAtRef(now, atRef);
     }
@@ -542,13 +548,6 @@ export function analyzeCitationDrift(
         files.set(file, info);
       }
       if (info.skip !== undefined) {
-        if (info.oversized !== undefined) {
-          recordOversizedTarget({
-            doc: doc.relPath,
-            target: file,
-            ...info.oversized,
-          });
-        }
         verdicts.push(skipped(info.skip));
         continue;
       }

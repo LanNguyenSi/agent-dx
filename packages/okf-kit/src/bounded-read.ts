@@ -11,7 +11,7 @@ import { MAX_GIT_OUTPUT_BYTES } from "./git.js";
  */
 export const MAX_FILE_BYTES = MAX_GIT_OUTPUT_BYTES;
 
-/** `code` of the `unreadable-target` detail a file over the limit gets. */
+/** `code` of a `FileTooLargeError`. Internal: `citations-resolve` routes a target to `target-too-large` by it, and no finding carries it. */
 export const FILE_TOO_LARGE_CODE = "FILE_TOO_LARGE";
 
 /** A file over `MAX_FILE_BYTES`: `size` is what was seen, at least the limit plus one. */

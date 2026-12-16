@@ -18,10 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `check` with exit 2; no rule judges its content. A cited file over the limit
   is recorded by the rules that read targets (`citations-resolve`,
   `prose-line-references`, `citation-drift`), none of which reports it itself,
-  and the new last rule `target-too-large` reports one error per file and citing
-  document. `--rule` and `--min-severity` never filter out either finding, and
-  both exit 1 with and without `--strict`. `repoint` lists an oversized cited
-  file, changes none of its citations and exits 1. When the oversized document
+  and the new last rule `target-too-large` reports one error per file and
+  document that cites it in the working tree, under the path as cited. `--rule`
+  and `--min-severity` never filter out either finding, and both exit 1 with and
+  without `--strict`. `repoint` lists an oversized cited file, changes none of
+  its citations and exits 1. When the oversized document
   is the bundle-root `index.md` and `--spec` is not given, the spec version is
   unknown: `check` runs only `doc-too-large` and exits 1, `repoint` and `restamp`
   change nothing and exit 1, and `docs-for` says so and leaves dot-path docs out.
