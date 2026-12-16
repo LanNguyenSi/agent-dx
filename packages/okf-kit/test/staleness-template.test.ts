@@ -216,6 +216,29 @@ describe("templates/okf-staleness.yml check step, executed", () => {
   it("fails red on a tool/usage error (exit 2)", () => {
     expect(runCheck(report(0, 0, ""), { exit: 2 }).status).not.toBe(0);
   });
+
+  // The summary text tells a reader which `path:N` citations the
+  // citations-resolve rule checks. The set comes from the rule's source (the
+  // set is not exported), so a recognised extension added to the rule without
+  // the template, or the other way round, fails here in both directions.
+  it("names exactly the extensions citations-resolve recognises in the job summary", () => {
+    const rule = read("../src/rules/citations-resolve.ts");
+    const block = rule.match(
+      /const RECOGNISED_EXTS = new Set\(\[([^\]]*)\]\);/,
+    )?.[1];
+    const recognised = [...(block ?? "").matchAll(/"(\w+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(recognised.length).toBeGreaterThan(0);
+
+    const f = '{"severity":"warning","ruleId":"x","file":"a.md","message":"m"}';
+    const { summary } = runCheck(report(0, 1, f), { exit: 0 });
+    const listed = summary.match(/extensions: ((?:\.\w+(?:, )?)+)\)/)?.[1];
+    expect(listed).toBeDefined();
+    const named = (listed ?? "").split(", ").map((e) => e.replace(/^\./, ""));
+    expect(new Set(named)).toEqual(new Set(recognised));
+    expect(named).toHaveLength(recognised.length);
+  });
 });
 
 describe("templates/okf-staleness.yml check step, hostile finding text", () => {

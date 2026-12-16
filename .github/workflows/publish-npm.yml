@@ -164,7 +164,11 @@ jobs:
         run: |
           pkg_version=$(node -p "require('./package.json').version")
           if [ "$pkg_version" != "$EXPECTED_VERSION" ]; then
-            echo "::error::Tag version ($EXPECTED_VERSION) does not match packages/${PKG_DIR}/package.json ($pkg_version)" >&2
+            # The package version is read from a file of the checkout, so it
+            # reaches the annotation only through scripts/ci-text.mjs
+            # (%, CR, LF encoded, other control characters made visible).
+            pkg_version_esc=$(node --input-type=module -e 'import { escapeAnnotationData } from "../../scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.argv[1]));' "$pkg_version")
+            echo "::error::Tag version ($EXPECTED_VERSION) does not match packages/${PKG_DIR}/package.json ($pkg_version_esc)" >&2
             exit 1
           fi
 

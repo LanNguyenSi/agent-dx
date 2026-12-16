@@ -8423,6 +8423,12 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
       mkdirSync(binDir, { recursive: true });
       repoDir = `${workDir}/repo`;
       mkdirSync(`${repoDir}/packages/okf-kit`, { recursive: true });
+      // The step encodes repository text with the repository's own helper.
+      mkdirSync(`${repoDir}/scripts`, { recursive: true });
+      writeFileSync(
+        `${repoDir}/scripts/ci-text.mjs`,
+        readRepoFile("scripts/ci-text.mjs"),
+      );
       npmLogPath = `${workDir}/npmlog`;
       githubEnvPath = `${workDir}/github-env`;
 
@@ -8618,6 +8624,55 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         expect(stderr).toContain(
           "does not equal packages/okf-kit/package.json's version (9.9.9); refusing to install",
         );
+      });
+
+      // A version read from packages/okf-kit/package.json is text from the
+      // checkout: a line feed, a carriage return, a literal %0A or a leading
+      // ::error:: in it must not start a new line or a workflow command in
+      // the annotation, and the comparison with the pin still uses the raw
+      // value (so the hostile value is a mismatch, never a match).
+      it.each([
+        ["line feed", "9.9.9\n::error::pwn", "9.9.9%0A::error::pwn"],
+        ["carriage return", "9.9.9\r::error::pwn", "9.9.9%0D::error::pwn"],
+        ["literal %0A", "9.9.9%0Aboom", "9.9.9%250Aboom"],
+        ["leading ::error::", "::error::pwn", "::error::pwn"],
+      ])(
+        "unpublished, hostile package.json version (%s): the annotation stays one line and encodes it",
+        (_what, hostile, encoded) => {
+          writePkgVersion(hostile);
+          const { status, stderr } = runInstall(getBody(), {
+            NPM_STUB_PIN: WORKFLOW_PIN,
+            NPM_STUB_VIEW_PIN_EXIT: "1",
+            NPM_STUB_VIEW_PIN_STDOUT: "",
+            NPM_STUB_VIEW_PIN_STDERR: "npm error code E404\n",
+            NPM_STUB_VIEW_VERSIONS_EXIT: "0",
+            NPM_STUB_VIEW_VERSIONS_STDOUT: JSON.stringify(["1.0.0"]),
+            NPM_STUB_VIEW_VERSIONS_STDERR: "",
+          });
+          expect(status).not.toBe(0);
+          const lines = stderr.split("\n").filter((l) => l !== "");
+          expect(lines).toHaveLength(1);
+          expect(lines[0]).toMatch(/^::error title=okf-kit install::pin /);
+          expect(lines[0]).toContain(
+            `package.json's version (${encoded}); refusing to install`,
+          );
+          expect(stderr).not.toMatch(/\r/);
+        },
+      );
+
+      it("registry error with hostile npm stderr: the annotation stays one line", () => {
+        writePkgVersion(WORKFLOW_PIN);
+        const { status, stderr } = runInstall(getBody(), {
+          NPM_STUB_PIN: WORKFLOW_PIN,
+          NPM_STUB_VIEW_PIN_EXIT: "1",
+          NPM_STUB_VIEW_PIN_STDOUT: "",
+          NPM_STUB_VIEW_PIN_STDERR: "boom\r::error::pwn 100%\n",
+          NPM_STUB_VIEW_VERSIONS_EXIT: "1",
+          NPM_STUB_VIEW_VERSIONS_STDOUT: "",
+          NPM_STUB_VIEW_VERSIONS_STDERR: "x\n",
+        });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain("refusing to guess: boom%0D::error::pwn 100%25");
       });
 
       it("network error on both probes: fails loudly, never falls back", () => {
@@ -10688,4 +10743,90 @@ describe("run templates point their rule pointers at shipped skill references, n
     const skill = readFileSync(`${skillDir}/SKILL.md`, "utf8");
     expect(skill).not.toMatch(/^## Review-round escalation budget$/m);
   });
+});
+
+// publish-npm.yml's "Verify package.json version matches tag" step prints the
+// package version, a text from the checkout, in an annotation. Replays the
+// committed step under the Actions bash invocation, from packages/<pkg> as the
+// job's working directory, with the repository's text helper two levels up.
+describe("publish-npm.yml version check step: hostile package.json version", () => {
+  const STEP = "Verify package.json version matches tag";
+  const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+
+  const stepBody = (): string => {
+    const lines = readFileSync(
+      `${repoRoot}/.github/workflows/publish-npm.yml`,
+      "utf8",
+    ).split("\n");
+    const start = lines.findIndex((l) => l.trim() === `- name: ${STEP}`);
+    expect(start).toBeGreaterThan(-1);
+    const run = lines.findIndex(
+      (l, i) => i > start && l.trim() === "run: |",
+    );
+    const body: string[] = [];
+    for (const l of lines.slice(run + 1)) {
+      if (l.trim() !== "" && !l.startsWith("          ")) break;
+      body.push(l.slice(10));
+    }
+    return body.join("\n");
+  };
+
+  const replay = async (version: string, expected: string) => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import(
+      "node:fs"
+    );
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(`${tmpdir()}/ow-publish-ver-`);
+    try {
+      mkdirSync(`${dir}/packages/okf-kit`, { recursive: true });
+      mkdirSync(`${dir}/scripts`);
+      writeFileSync(
+        `${dir}/scripts/ci-text.mjs`,
+        readFileSync(`${repoRoot}/scripts/ci-text.mjs`, "utf8"),
+      );
+      writeFileSync(
+        `${dir}/packages/okf-kit/package.json`,
+        JSON.stringify({ version }),
+      );
+      const res = spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepBody()],
+        {
+          cwd: `${dir}/packages/okf-kit`,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            EXPECTED_VERSION: expected,
+            PKG_DIR: "okf-kit",
+          },
+        },
+      );
+      return { status: res.status, stderr: res.stderr };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("a matching version passes silently", async () => {
+    const r = await replay("1.2.3", "1.2.3");
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe("");
+  });
+
+  it.each([
+    ["line feed", "1.2.3\n::error::pwn", "1.2.3%0A::error::pwn"],
+    ["carriage return", "1.2.3\r::error::pwn", "1.2.3%0D::error::pwn"],
+    ["literal %0A", "1.2.3%0Aboom", "1.2.3%250Aboom"],
+    ["leading ::error::", "::error::pwn", "::error::pwn"],
+  ])(
+    "a mismatching version with a %s is one encoded annotation line",
+    async (_what, hostile, encoded) => {
+      const r = await replay(hostile, "1.2.3");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toBe(
+        `::error::Tag version (1.2.3) does not match packages/okf-kit/package.json (${encoded})\n`,
+      );
+    },
+  );
 });

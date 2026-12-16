@@ -41,8 +41,11 @@ jobs:
     timeout-minutes: 10
 
     env:
-      # REPO-SPECIFIC (2 of 2): path of the knowledge bundle to check
-      # (`knowledge` in .ai/workflow/manifest.json; default docs/okf).
+      # REPO-SPECIFIC (2 of 2): path of the knowledge bundle to check.
+      # The `knowledge` entry of .ai/workflow/manifest.json exists only in
+      # repositories set up with orchestrator-workflow; any other
+      # repository chooses its bundle directory itself, by convention
+      # docs/okf.
       BUNDLE_PATH: packages/orchestrator-workflow/docs/okf
 
     steps:
@@ -97,6 +100,15 @@ jobs:
           pin="${install_cmd[3]#*okf-kit@}"
           echo "OKF_KIT_PIN=${pin}" >> "${GITHUB_ENV}"
 
+          # Text read from a file of the checkout (the package version) is
+          # data: it reaches the log only through the annotation encoding of
+          # scripts/ci-text.mjs (%, CR, LF as %25, %0D, %0A; other control
+          # characters as visible escapes), never raw. Comparisons use the
+          # raw value.
+          ann_esc() {
+            node --input-type=module -e 'import { escapeAnnotationData } from "./scripts/ci-text.mjs"; process.stdout.write(escapeAnnotationData(process.argv[1]));' "$1"
+          }
+
           view_out="$(mktemp)"
           view_err="$(mktemp)"
           set +e
@@ -139,6 +151,7 @@ jobs:
           if [ "${versions_json_valid}" -ne 1 ]; then
             echo "okf-kit install path: registry-error (fail)"
             single_line_view_stderr="${view_stderr//$'\n'/ }"
+            single_line_view_stderr="$(ann_esc "${single_line_view_stderr}")"
             echo "::error title=okf-kit install::npm view okf-kit@${pin} version failed (exit ${view_exit}, ${hint}) and npm view okf-kit versions --json could not confirm it is unpublished (exit ${versions_exit}); refusing to guess: ${single_line_view_stderr}" >&2
             echo "npm view okf-kit@${pin} version stderr:"
             printf '%s\n' "${view_stderr}" | sed 's/^/  /'
@@ -176,7 +189,8 @@ jobs:
             npm install -g ./packages/okf-kit --no-audit --no-fund
           else
             echo "okf-kit install path: unpublished-pin-mismatch (fail)"
-            echo "::error title=okf-kit install::pin okf-kit@${pin} is confirmed unpublished (via npm view okf-kit versions --json) and does not equal packages/okf-kit/package.json's version (${pkg_version}); refusing to install" >&2
+            pkg_version_esc="$(ann_esc "${pkg_version}")"
+            echo "::error title=okf-kit install::pin okf-kit@${pin} is confirmed unpublished (via npm view okf-kit versions --json) and does not equal packages/okf-kit/package.json's version (${pkg_version_esc}); refusing to install" >&2
             exit 1
           fi
 
@@ -291,7 +305,7 @@ jobs:
               echo "closing-brace-start-line, missing-file, inverted-range,"
               echo "range-exceeds-file, path-traversal-rejected) means a"
               echo "\`path:N\`/\`path:N-M\` citation (recognised"
-              echo "extensions: .ts, .tsx, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go)"
+              echo "extensions: .ts, .tsx, .js, .mjs, .md, .yml, .yaml, .json, .prisma, .go, .php, .module, .install, .inc, .theme, .profile)"
               echo "in the doc's prose no longer points at real content, even"
               echo "though the source file itself is not stale: re-check the"
               echo "citation against the file's current line numbers and"

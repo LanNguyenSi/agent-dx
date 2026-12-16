@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `templates/okf-staleness.yml`: the job summary now lists every extension
+  `citations-resolve` recognises (it named only the first ten), and the comment
+  at `BUNDLE_PATH` says that the `knowledge` entry of
+  `.ai/workflow/manifest.json` exists only in repositories set up with
+  orchestrator-workflow and that other repositories choose the bundle
+  directory, by convention `docs/okf`. Consumers copy the template again to
+  pick both up. The README's module list now names `bounded-walk.ts` and
+  `spec-version.ts`.
+
 ## [0.29.0] - 2026-12-15
 
 ### Security
