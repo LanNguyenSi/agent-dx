@@ -635,9 +635,10 @@ a fixed-order pin locking all eleven sub-fields to their exact order in
 both copies
 (`test/docs-consistency.test.ts:3445#"both copies' mutation_probes block has exactly the eleven sub-fields in a fixed order"`),
 and the template's Mutation Probes table is a compact summary (round,
-mutant and file, result, killing test file, definition path), so no pin ties
-its columns to the sub-field list: the full eleven-field definition stays in
-the implementer return or the runner's result file.
+mutant and file, result, killing test file, definition), so no pin ties its
+columns to the sub-field list: the full eleven-field definition stays out of
+the row, and the text above the table in the template says where it may be
+(`packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:33#"The full definition"`).
 
 ## Class closure field
 

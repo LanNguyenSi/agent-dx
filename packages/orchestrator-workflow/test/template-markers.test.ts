@@ -391,7 +391,7 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
       .slice(mutationProbesIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
-      "The full definition (file, anchor, before, after, how the mutant was verified applied, expectation, restoration) stays out of the row: Definition names the path of the saved implementer return or the runner's result file, or a fenced block under the table (any run mode). Before filling the row, save the return or result file under the run's `evidence/`, unless the run already keeps it as a file. A definition not reachable there counts as not recorded; an older row that holds its definition inline still counts as recorded.",
+      "The full definition (file, anchor, before, after, how the mutant was verified applied, expectation, restoration) stays out of the row: Definition names the path of the saved implementer return or the runner's result file, a resolved immutable plan-and-result reference (the Persisted probe plans section of the skill's `references/evidence-and-probes.md` says what it carries and when it counts), or a fenced block under the table (any run mode). Before filling the row, save the return or result file under the run's `evidence/`, unless the run already keeps it as a file. A definition not reachable there counts as not recorded; an older row that holds its definition inline still counts as recorded.",
     );
     expect(implementationTemplate).not.toContain("Probe Plan and Result Index");
   });
