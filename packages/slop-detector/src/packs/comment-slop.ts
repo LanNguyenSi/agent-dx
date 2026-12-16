@@ -355,7 +355,7 @@ const ORPHAN_PATTERNS: Array<{ re: RegExp; reason: string }> = [
       "`// deprecated, kept for backcompat` shim marker — verify the caller exists or delete",
   },
   {
-    re: /^\s*todo\s+old\s*[:.]?\s*.*$/i,
+    re: /^\s*todo\s+old\s*(?:[:.]\s*)?(?:\S.*)?$/i,
     reason:
       "`// TODO old` is a stale follow-up marker — convert to a real TODO with context or delete",
   },

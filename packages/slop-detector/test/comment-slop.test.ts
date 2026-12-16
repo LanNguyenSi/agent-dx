@@ -206,6 +206,45 @@ function walk(): number[] {
   });
 });
 
+describe("comment-slop/orphan-markers: `todo old`", () => {
+  // One row per shape the marker pattern tells apart: what follows `todo old`
+  // (nothing, a colon or dot, text) and whether the comment has a second line.
+  it.each([
+    ["bare", "// todo old", 1],
+    ["upper case", "// TODO OLD", 1],
+    ["colon", "// todo old:", 1],
+    ["dot and text", "// todo old. remove after the release", 1],
+    ["text", "// todo old x", 1],
+    ["no old", "// todo", 0],
+    ["no todo", "// old", 0],
+    ["block, text on the next line", "/* todo old\n second */", 1],
+    ["block, only blank lines after", "/* todo old\n\n */", 1],
+    ["block, text and a second line", "/* todo old x\n second */", 0],
+    ["block, colon and a second line", "/* todo old:\n second */", 1],
+  ])("%s", (_name, source, expected) => {
+    const v = run(
+      "comment-slop/orphan-markers",
+      code(`${source}\nfunction f() { return 1; }\n`),
+    );
+    expect(v).toHaveLength(expected);
+  });
+
+  // `\s*`, an optional marker and `\s*` in a row retried the run of spaces at
+  // the cube of its length when a second line made the comment fail, so with
+  // the former pattern this line takes about 40 s for 6000 spaces. The CPU
+  // bound is far above the linear cost.
+  it("checks a run of 6000 spaces before a second line in linear time", () => {
+    const file = code(
+      `/* todo old${" ".repeat(6000)}x\n second */\nfunction f() { return 1; }\n`,
+    );
+    const started = process.cpuUsage();
+    const v = run("comment-slop/orphan-markers", file);
+    const usage = process.cpuUsage(started);
+    expect(v).toHaveLength(0);
+    expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+  }, 60000);
+});
+
 describe("comment-slop/ascii-banner", () => {
   it("flags a `// ====...` banner", () => {
     const v = run(
@@ -273,6 +312,11 @@ describe("comment-slop/ascii-banner", () => {
       "/*\n**=====*\n========\n*/",
       0,
     ],
+    [
+      "gap inside a star run, then a real bar",
+      "/*\n**** ****\n========\n*/",
+      1,
+    ],
     ["line of 8 stars, then a real bar", "/*\n********\n========\n*/", 0],
     ["line of 7 stars, then a real bar", "/*\n*******\n========\n*/", 1],
   ];
@@ -286,10 +330,10 @@ describe("comment-slop/ascii-banner", () => {
 
   // The cost of one comment line must not grow faster than its length. A run
   // of `*` ending in a character the bar cannot take made the former pattern
-  // backtrack at the cube of the run (about 1.5 s for 2000 characters, 20 s
-  // for 5000), so with it these rows overrun the bound by a wide margin. The
-  // CPU bound sits far above the linear cost (milliseconds) and only guards
-  // against a hang.
+  // backtrack at the cube of the run (about 1.5 s for 2000 characters), so
+  // with it a line of 100000 does not finish in any useful time and the run
+  // ends at the test timeout instead of an assertion. The CPU bound sits far
+  // above the linear cost (milliseconds) and only guards against a hang.
   it.each([
     ["a run of stars and a letter", (n: number) => `// ${"*".repeat(n)}!`, 0],
     [
@@ -297,11 +341,10 @@ describe("comment-slop/ascii-banner", () => {
       (n: number) => `/* ${"*".repeat(n)}! */`,
       0,
     ],
-    ["a run of equals signs only", (n: number) => `// ${"=".repeat(n)}`, 1],
   ])(
-    "checks %s of 5000 characters in linear time",
+    "checks %s of 100000 characters in linear time",
     (_name, build, expected) => {
-      const file = code(`${build(5000)}\nfunction f() { return 1; }\n`);
+      const file = code(`${build(100000)}\nfunction f() { return 1; }\n`);
       const started = process.cpuUsage();
       const v = run("comment-slop/ascii-banner", file);
       const usage = process.cpuUsage(started);

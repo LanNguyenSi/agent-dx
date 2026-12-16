@@ -9,7 +9,11 @@ import type {
 } from "../types.js";
 import { execAllBounded, regexPattern } from "../util/bounded-match.js";
 import { globToRegex, globsMatchBounded } from "../util/file-kind.js";
-import { findAllRegex, offsetToLineCol } from "../util/text.js";
+import {
+  findAllRegex,
+  findAllRegexClosedBy,
+  offsetToLineCol,
+} from "../util/text.js";
 
 // ─────────────────────────── shared helpers ───────────────────────────
 
@@ -177,7 +181,7 @@ function computeExcludedSpans(
   for (const m of findAllRegex(text, URL_OR_WWW_SPAN)) {
     spans.push({ start: m.index, end: m.index + m.match.length });
   }
-  for (const m of findAllRegex(text, MD_LINK_TARGET_SPAN)) {
+  for (const m of findAllRegexClosedBy(text, MD_LINK_TARGET_SPAN, ")")) {
     spans.push({ start: m.index, end: m.index + m.match.length });
   }
   return spans;

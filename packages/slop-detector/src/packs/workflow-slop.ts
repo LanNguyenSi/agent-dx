@@ -8,7 +8,11 @@ import type {
   RuleContext,
   Violation,
 } from "../types.js";
-import { findAllRegex, offsetToLineCol } from "../util/text.js";
+import {
+  findAllRegex,
+  findAllRegexClosedBy,
+  offsetToLineCol,
+} from "../util/text.js";
 import { DEFAULT_NODE20_ACTIONS } from "../data/node20-actions.js";
 import {
   DEFAULT_EXECUTED_ACTION_INPUTS,
@@ -1201,7 +1205,7 @@ function collectExpressionTexts(
   for (const scalar of [...runScalars, ...executedInputScalars]) {
     const [start, end] = scalar.range;
     const raw = file.text.slice(start, end);
-    for (const m of findAllRegex(raw, EXPRESSION_RE)) {
+    for (const m of findAllRegexClosedBy(raw, EXPRESSION_RE, "}}")) {
       const expr = (m.groups[1] ?? "").trim();
       if (expr) result.add(expr);
     }
@@ -1275,7 +1279,7 @@ const runExpression: Rule = {
     for (const scalar of uniqueBy(runScalars, (s) => String(s.range[0]))) {
       const [start, end] = scalar.range;
       const raw = file.text.slice(start, end);
-      for (const m of findAllRegex(raw, EXPRESSION_RE)) {
+      for (const m of findAllRegexClosedBy(raw, EXPRESSION_RE, "}}")) {
         const expr = m.groups[1] ?? "";
         if (isAllowedExpression(expr, config)) continue;
         violations.push(
@@ -1289,7 +1293,7 @@ const runExpression: Rule = {
     )) {
       const [start, end] = scalar.range;
       const raw = file.text.slice(start, end);
-      for (const m of findAllRegex(raw, EXPRESSION_RE)) {
+      for (const m of findAllRegexClosedBy(raw, EXPRESSION_RE, "}}")) {
         const expr = m.groups[1] ?? "";
         if (isAllowedExpression(expr, config)) continue;
         violations.push(
@@ -1435,7 +1439,7 @@ function trailingCommentMajor(
     afterOffset,
     newlineIndex === -1 ? text.length : newlineIndex,
   );
-  const match = restOfLine.match(/#.*?\bv(\d+)\b/i);
+  const match = restOfLine.match(/#[^#\n\r\u2028\u2029]*?\bv(\d+)\b/i);
   return match ? `v${match[1]}` : undefined;
 }
 
