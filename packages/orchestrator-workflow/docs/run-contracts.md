@@ -53,3 +53,35 @@ run lands in the contracts above: the installed skill reference
 [`spec-handover.md`](../assets/skill/references/spec-handover.md) stays the
 single definition site of the `spec` marker, the `interrupt_reason` vocabulary,
 and the reviewer's spec duty, and closing the bound spec stays the spec tool's.
+
+## Closing check
+
+`orchestrator-workflow run check [<run-dir>] --close` does everything `run check`
+does and also reads `05-review-findings.md` and `06-handoff.md`, so the
+orchestrator learns before the handoff whether the run is closed completely. It
+reports, each as a finding (exit 1): a `final-status` marker (handoff) or an
+`acceptance-recommendation` marker (review) that is missing, `TODO`, malformed
+or not accepting (`accepted`, `accepted_with_notes`; `accept`,
+`accept_with_notes`; case ignored); each findings-table row with severity
+`high` or `critical` whose Decision is not `accepted` or `defer`; a findings
+section with content but no table; and the shipped placeholder row when no row
+with a concrete severity (`low`, `medium`, `high`, `critical`) exists. Every
+table whose header row has a Severity and a Decision cell counts, wherever it
+stands in the file. These are the verdict rules of the completeness reader in
+grounding-mcp (`readOwRunCompleteness` and `scanFindings`); the kit has no
+dependency on it. Without `--close` nothing changes. Deviations from that
+reader, each the stricter or the simpler reading:
+
+- No prose fallback: the reader accepts the value line under `## Final Status`
+  or `## Acceptance Recommendation` when a file has no marker; `--close` reports
+  a missing marker whatever the prose says.
+- No review-method axis: the reader also compares the `review-method` and
+  `method-applied` records of each review round; `--close` does not read
+  them. It always prints a `note:` line saying so (code
+  `review-method-not-read`, also in the JSON `notes`), whatever the review file
+  contains, so an ok does not cover that axis; the note changes neither the
+  findings nor the exit code.
+- No run-base binding and no active-run resolution: `run check` checks the
+  markers of `00-goal.md`, and the run directory is the one named to the
+  command.
+- Findings carry a line number where the file has one to name.

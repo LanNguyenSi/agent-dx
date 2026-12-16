@@ -1989,11 +1989,15 @@ const runCheckCommand = runCommand
     "--spec-repo <dir>",
     "a directory inside the git work tree that holds the advisory spec directory; with it, an advisory spec marker is checked against git",
   )
+  .option(
+    "--close",
+    "also read 05-review-findings.md and 06-handoff.md and report what keeps the run from being closed completely: a final-status or acceptance-recommendation marker that is missing, TODO, malformed or not accepting, an unresolved high or critical finding, a findings section without a table, the untouched placeholder row",
+  )
   .allowExcessArguments(false)
   .action(
     async (
       runDirArg: string | undefined,
-      opts: { format?: string; specRepo?: string },
+      opts: { format?: string; specRepo?: string; close?: boolean },
     ) => {
       // Imported dynamically, like the validate commands above, so adding this
       // command does not shift the line numbers docs/okf/ citations anchor to.
@@ -2020,6 +2024,7 @@ const runCheckCommand = runCommand
       try {
         const result = checkRun(resolveRunDir(runDirArg, process.cwd()), {
           specRepo: opts.specRepo,
+          close: opts.close === true,
         });
         print(renderRunCheck(result, format));
         process.exitCode = result.findings.length === 0 ? 0 : 1;

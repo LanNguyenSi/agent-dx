@@ -7,8 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `orchestrator-workflow run check --close` also reads `05-review-findings.md`
+  and `06-handoff.md` and reports what keeps the run from being closed
+  completely, with the verdict rules of the grounding-mcp completeness reader:
+  a `final-status` or `acceptance-recommendation` marker that is missing,
+  `TODO`, malformed or not accepting, each high or critical findings-table row
+  whose Decision is not `accepted` or `defer`, a findings section without a
+  table, and the untouched placeholder row. The deviations from that reader
+  are listed in `docs/run-contracts.md`; `--close` always prints a `note:` line
+  that it does not read the review-method records. Without `--close` nothing
+  changes.
+
 ### Changed
 
+- `validate-review-report` rejects a blank `findings[].description` or
+  `withdrawn[].description`, and, with `method_applied` `rigorous` or
+  `adversarial`, a blank `reproduction.method` or `reproduction.result`.
 - The package no longer has a `prepublishOnly` script. The publish workflow
   already runs build and tests as steps before `npm publish`, so a release ran
   both twice inside one job timeout. A publish by hand has to run

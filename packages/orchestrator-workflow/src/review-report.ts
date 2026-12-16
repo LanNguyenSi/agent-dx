@@ -285,7 +285,12 @@ const FINDING_CHECKS: Record<(typeof FINDING_FIELDS)[number], FieldChecker> = {
       diagnostics,
     ),
   description: (entry, path, diagnostics) =>
-    checkStringField(entry, "description", `${path}.description`, diagnostics),
+    checkNonEmptyStringField(
+      entry,
+      "description",
+      `${path}.description`,
+      diagnostics,
+    ),
   suggested_fix: (entry, path, diagnostics) =>
     checkStringField(
       entry,
@@ -338,7 +343,12 @@ const WITHDRAWN_CHECKS: Record<
   FieldChecker
 > = {
   description: (entry, path, diagnostics) =>
-    checkStringField(entry, "description", `${path}.description`, diagnostics),
+    checkNonEmptyStringField(
+      entry,
+      "description",
+      `${path}.description`,
+      diagnostics,
+    ),
   reason: (entry, path, diagnostics) =>
     checkStringField(entry, "reason", `${path}.reason`, diagnostics),
 };
@@ -399,6 +409,24 @@ function checkReproduction(
   }
   for (const field of REPRODUCTION_FIELDS) {
     REPRODUCTION_CHECKS[field](value, "reproduction", diagnostics);
+  }
+  // A rigorous or adversarial review must say how it reproduced and what came
+  // out; a blank text there records nothing. The shape checks above already
+  // reported a missing or non-scalar value, so only a blank string is added.
+  if (
+    doc.method_applied === "rigorous" ||
+    doc.method_applied === "adversarial"
+  ) {
+    for (const field of ["method", "result"] as const) {
+      const text = value[field];
+      if (typeof text === "string" && text.trim().length === 0) {
+        diagnostics.push({
+          path: `reproduction.${field}`,
+          expected: `non-empty string when method_applied is ${doc.method_applied}`,
+          got: describeValue(text),
+        });
+      }
+    }
   }
 }
 
@@ -541,7 +569,7 @@ export type FieldKind =
  * The declared kind of every field of every contract constant, keyed by
  * bare field name the way {@link ENUM_VALUES} is: a name is unique across
  * the whole contract block except for `description`, which `findings[]`
- * and `withdrawn[]` share with the same kind. The `satisfies
+ * and `withdrawn[]` share with the same kind (a non-blank string). The `satisfies
  * Record<SchemaFieldName, FieldKind>` clause means a name added to any of
  * the four constants without a kind here is a TypeScript compile error,
  * the same way it is already an error to add one without a checker in the
@@ -566,7 +594,7 @@ export const FIELD_KINDS = {
   runbook_notes: "array",
   severity: "enum",
   category: "enum",
-  description: "string",
+  description: "non-empty-string",
   suggested_fix: "string",
   recurrence: "enum",
   introduced_by_delta: "enum",

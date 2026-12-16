@@ -59,8 +59,12 @@ argument, an unknown option, or an excess positional argument).
 error (missing argument, unknown option, excess arguments) or an
 unrecognized `--format` value itself still prints plain text to stderr
 with nothing on stdout, regardless of `--format`; the one exception is an
-unreadable file, which does emit the JSON envelope on stdout. This check
-is structural only: it never judges semantic adequacy, cannot waive a
+unreadable file, which does emit the JSON envelope on stdout. A
+`findings[].description` (and a `withdrawn[].description`) that is blank is
+rejected, and with `method_applied` `rigorous` or `adversarial` so is a blank
+`reproduction.method` or `reproduction.result`;
+`matches_implementer_claim: not_applicable` stays valid with every method. This
+check is structural only: it never judges semantic adequacy, cannot waive a
 finding, and passing it is never orchestrator acceptance. The
 required-field set it checks is hand-maintained in `src/review-report.ts`
 and pinned against the contract block itself by
