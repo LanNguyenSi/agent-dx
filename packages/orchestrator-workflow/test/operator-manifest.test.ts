@@ -64,6 +64,8 @@ const fsHooks = vi.hoisted(() => ({
   /** Error code `fchmodSync` / `chmodSync` throws instead of changing a mode. */
   fchmodCode: undefined as string | undefined,
   chmodCode: undefined as string | undefined,
+  /** Runs once in place of the next `openSync`, and throws for it. */
+  insteadOfOpen: undefined as ((path: string) => never) | undefined,
   /** When set, the mode each file or directory has when `fchmodSync` /
    * `chmodSync` is called is pushed here. */
   modesAtCall: undefined as
@@ -84,6 +86,12 @@ vi.mock("node:fs", async (importOriginal) => {
         hook(String(args[0]));
       }
       return result;
+    },
+    openSync: (...args: Parameters<typeof actual.openSync>) => {
+      const hook = fsHooks.insteadOfOpen;
+      fsHooks.insteadOfOpen = undefined;
+      if (hook) return hook(String(args[0]));
+      return actual.openSync(...args);
     },
     fchmodSync: (...args: Parameters<typeof actual.fchmodSync>) => {
       fsHooks.modesAtCall?.push({
@@ -644,6 +652,7 @@ describe.skipIf(process.platform === "win32")(
         fsHooks.fchmodCode = undefined;
         fsHooks.chmodCode = undefined;
         fsHooks.modesAtCall = undefined;
+        fsHooks.insteadOfOpen = undefined;
       });
 
       it("refuses a lock owner file another holder planted before this call wrote it", () => {
@@ -660,6 +669,23 @@ describe.skipIf(process.platform === "win32")(
         expect(fn).not.toHaveBeenCalled();
         // The directory and its owner file belong to the other holder.
         expect(readFileSync(foreignOwner, "utf8")).toBe("foreign-token");
+      });
+
+      it("leaves the lock of a holder that reclaimed the directory before the owner write", () => {
+        const lockDir = join(home, ".manifest.lock");
+        fsHooks.insteadOfOpen = (path) => {
+          // This call's directory is gone and a new holder made its own.
+          rmSync(lockDir, { recursive: true });
+          mkdirSync(lockDir);
+          writeFileSync(join(lockDir, "owner"), "foreign-token", "utf8");
+          throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+        };
+        const fn = vi.fn();
+        expect(() => withOperatorManifestLock(home, fn)).toThrow(/ENOENT/);
+        expect(fn).not.toHaveBeenCalled();
+        expect(readFileSync(join(lockDir, "owner"), "utf8")).toBe(
+          "foreign-token",
+        );
       });
 
       it("gives every file and directory its private mode at creation, before any chmod", () => {

@@ -75,8 +75,8 @@ A read lands in exactly one of three states, `OperatorManifestState`: `absent`
 (no file at all, the fresh-operator case), `unreadable` (a file exists but did
 not parse or validate, e.g. corrupt JSON or a foreign envelope), or `ok` (with
 `manifest` set)
-(operator-manifest.ts:675-678#"manifest: OperatorManifest };",
-operator-manifest.ts:680-684#"return manifest ? { kind:"). This distinction
+(operator-manifest.ts:677-680#"manifest: OperatorManifest };",
+operator-manifest.ts:682-686#"return manifest ? { kind:"). This distinction
 matters operationally: `absent` says "run `setup`", `unreadable` says "back it
 up and repair it, or remove it and run `setup` again"; re-running `setup`
 blindly over an unreadable file would silently wipe whatever registry data
@@ -86,7 +86,7 @@ survives next to the damaged envelope.
 
 The manifest is never written directly outside of one function,
 `updateOperatorManifest`
-(operator-manifest.ts:718#"export function updateOperatorManifest("): every
+(operator-manifest.ts:720#"export function updateOperatorManifest("): every
 write from `setup`, `apply`, `doctor --prune`, and `adopt` goes through it, so
 no command can bypass the lock and race another's read-modify-write. It runs
 the whole re-read, `mutate`, and write inside one locked critical section: the
@@ -94,9 +94,9 @@ manifest handed to `mutate` is re-read *inside* the lock, not whatever the
 caller read earlier (which can already be stale by the time the lock is
 granted). Returning `undefined` from `mutate` means "write nothing" and yields
 `written: false`
-(operator-manifest.ts:717-737#"return { state, written: false };"); returning
+(operator-manifest.ts:719-739#"return { state, written: false };"); returning
 a manifest writes it inside the lock via the internal, unlocked writer
-(operator-manifest.ts:718-764#"writeOperatorManifestUnlocked(home, toWrite);").
+(operator-manifest.ts:720-766#"writeOperatorManifestUnlocked(home, toWrite);").
 
 The lock itself, `withOperatorManifestLock`
 (operator-manifest.ts:554-561#"const pollMs = options.pollMs ?? DEFAULT_LOCK_POLL_MS;"),
@@ -107,24 +107,24 @@ creation is atomic on every filesystem Node targets, so a second concurrent
 succeeding. Right after acquiring the lock directory, a fresh random token is
 written with mode `0600` to `<lockPath>/owner`
 (operator-manifest.ts:574#"writePrivateFileExclusive(ownerPath, ownToken);"),
-created exclusively: an owner file another holder planted first makes this call wait as for a held lock, and any other write failure removes the lock directory this call created;
+created exclusively: an owner file another holder planted first makes this call wait as for a held lock, a directory reclaimed in between (`ENOENT`) is left alone, and any other write failure removes the lock directory this call created;
 the lock is
 released in `finally` only when that owner file still holds this call's own
-token (operator-manifest.ts:647#"if (currentOwner === ownToken) {"), so a
+token (operator-manifest.ts:649#"if (currentOwner === ownToken) {"), so a
 call whose lock was reclaimed out from under it (see below) never tears down
 the new owner's critical section.
 
 A caller that finds the lock held retries with a short synchronous sleep until
 either it acquires the lock or the default 40-second timeout elapses, in which
 case it throws `OperatorManifestLockTimeoutError` without ever calling `fn`
-(operator-manifest.ts:636#"throw new OperatorManifestLockTimeoutError(lockPath);",
+(operator-manifest.ts:638#"throw new OperatorManifestLockTimeoutError(lockPath);",
 operator-manifest.ts:387#"export const DEFAULT_LOCK_TIMEOUT_MS = 40_000;").
 On every failed attempt, a lock directory older than the default 30-second
 staleness window (checked via its mtime) is treated as abandoned, most likely
 left behind by a process that crashed between acquiring and releasing it, and
 reclaim is attempted by renaming it aside
 (operator-manifest.ts:391#"export const DEFAULT_LOCK_STALE_MS = 30_000;",
-operator-manifest.ts:591#"const staleRenamePath ="). The staleness check and
+operator-manifest.ts:593#"const staleRenamePath ="). The staleness check and
 the rename are two separate syscalls, so age is re-checked a second time on
 the renamed copy before it is actually destroyed
 (operator-manifest.ts:470#"export function shouldDestroyReclaimedLock(",
@@ -132,7 +132,7 @@ operator-manifest.ts:470-474#"return postAgeMs !== undefined && postAgeMs > stal
 a lock that turns out fresh on that second check is handed back to its real
 owner instead of destroyed. The 40-second timeout is deliberately kept above
 the 30-second staleness window, and pinned as such by a dedicated test
-(test/operator-manifest.test.ts:903-910#"expect(DEFAULT_LOCK_TIMEOUT_MS).toBeGreaterThan(DEFAULT_LOCK_STALE_MS);"):
+(test/operator-manifest.test.ts:929-936#"expect(DEFAULT_LOCK_TIMEOUT_MS).toBeGreaterThan(DEFAULT_LOCK_STALE_MS);"):
 a waiter that starts anywhere from 0ms up to the staleness window after a
 killed holder left its lock behind must still be alive, polling, when that
 lock crosses the staleness threshold, rather than timing out first.
@@ -140,11 +140,11 @@ lock crosses the staleness threshold, rather than timing out first.
 ## The target registry
 
 Registering a target is `upsertOperatorTarget`
-(operator-manifest.ts:824#"export function upsertOperatorTarget("): it
+(operator-manifest.ts:826#"export function upsertOperatorTarget("): it
 dedupes by realpath, not raw string equality
-(operator-manifest.ts:823-832#"(target) => safeRealpath(target.path) === resolvedPath,"),
+(operator-manifest.ts:825-834#"(target) => safeRealpath(target.path) === resolvedPath,"),
 via a realpath helper that never throws
-(operator-manifest.ts:800#"export function safeRealpath(candidate: string): string {"),
+(operator-manifest.ts:802#"export function safeRealpath(candidate: string): string {"),
 so the same directory reached via a symlink or a differently-cased path
 updates the existing entry in place instead of appending a duplicate. Both
 `apply` and `adopt` call it inside their own `updateOperatorManifest`
@@ -323,13 +323,13 @@ Inside that locked section `--prune` copies the current file to `manifest.json.b
 first (one generation; a failed copy aborts with exit 2, manifest unchanged;
 doctor.ts:1076#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
 values and unknown keys get one `warning:` stderr line naming the field path, never the value
-(operator-manifest.ts:941#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
+(operator-manifest.ts:943#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
 `setup`, `apply` and `adopt` share that rule through `updateManifestWithBackup`, a wrapper around
 `updateOperatorManifest`: when a rewrite of an existing manifest would drop anything (the drop lines
 plus one count line for unreadable `targets` entries), the same backup is written first
 inside the lock and each line is printed as `warning:` on stderr; a clean rewrite writes no
 backup, and a failed backup throws `OperatorManifestBackupError` before the write
-(operator-manifest.ts:1129#"export function updateManifestWithBackup(").
+(operator-manifest.ts:1131#"export function updateManifestWithBackup(").
 
 ## `adopt`: register an already-installed target verbatim
 

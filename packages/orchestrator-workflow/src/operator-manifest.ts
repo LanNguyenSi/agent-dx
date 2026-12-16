@@ -574,10 +574,12 @@ export function withOperatorManifestLock<T>(
         writePrivateFileExclusive(ownerPath, ownToken);
       } catch (writeError) {
         // `EEXIST` on the owner file means another holder planted it in the
-        // directory this call just made: that directory is theirs. Any
-        // other failure leaves a directory only this call created, which
-        // would block every later run until it goes stale.
-        if (!isEexist(writeError)) {
+        // directory this call just made, and `ENOENT` that the directory was
+        // reclaimed: what is at the path now is theirs. Any other failure
+        // leaves a directory only this call created, which would block every
+        // later run until it goes stale.
+        const code = (writeError as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST" && code !== "ENOENT") {
           rmSync(lockPath, { recursive: true, force: true });
         }
         throw writeError;
