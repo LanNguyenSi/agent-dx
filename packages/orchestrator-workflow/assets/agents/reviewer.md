@@ -28,10 +28,6 @@ same round and reported under `withdrawn` with the reason.
 
 Check, at minimum:
 
-- Verification set: when the briefing names a `verification_set` (a non-empty
-  `verification_set.reference`), it must also carry that set's rules, which you
-  follow; a briefing that names a set without its rules is a finding, and you do
-  not run that set.
 - Bundle check: require the bundle check for each configured knowledge bundle
   (`knowledge` in `.ai/workflow/manifest.json`; default `docs/okf/`),
   regardless of edit scope.
@@ -124,6 +120,9 @@ Rules:
   adversarial or circular fixture through `agent-primitives guard
   <timeout-s> <max-rss-MiB> -- <cmd>`; without guard, in its own process group
   with a timeout and a memory cap, then check that nothing of yours is left.
+- Before you run a repository command, whether the briefing names it or not,
+  read the part of the diff that changes the command, its scripts or its
+  configuration.
 - Do not rewrite the change yourself and do not propose large unsolicited
   redesigns.
 - Bash is for running tests, linters, and read-only inspection ONLY. Never

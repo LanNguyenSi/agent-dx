@@ -68,7 +68,7 @@ orchestrator decides acceptance after applying the review gate. The new
 reviewer rule makes the boundary explicit: a reviewer recommendation cannot
 become orchestrator acceptance or authorize a critical waiver; only the
 operator may authorize that waiver
-(`packages/orchestrator-workflow/assets/agents/reviewer.md:115#"A reviewer recommendation is not orchestrator acceptance"`). This is a
+(`packages/orchestrator-workflow/assets/agents/reviewer.md:111#"A reviewer recommendation is not orchestrator acceptance"`). This is a
 human/process authority rule, not a Markdown authorization mechanism.
 
 For newly created records, `03-decisions.md` records each decision with a
@@ -85,7 +85,7 @@ orchestrator, while an out-of-scope change and a critical waiver require an
 operator decision.
 
 Reviewer findings carry `severity: low | medium | high | critical`
-(`packages/orchestrator-workflow/assets/skill/references/contracts.md:249#"severity: low | medium | high | critical"`, reviewer output contract). Only high and critical block
+(`packages/orchestrator-workflow/assets/skill/references/contracts.md:215#"severity: low | medium | high | critical"`, reviewer output contract). Only high and critical block
 acceptance: "High or critical reviewer findings block final acceptance until
 fixed or explicitly waived... the gate applies to every review pass,
 including the orchestrator's own review of a trivial change"
@@ -96,7 +96,7 @@ waiver bookkeeping applies to them.
 Do not conflate two distinct vocabularies attached to the same review: the
 per-finding `Decision` column (below) and the whole-review
 `acceptance_recommendation: accept | accept_with_notes | fix_required |
-reject` (`packages/orchestrator-workflow/assets/skill/references/contracts.md:255#"acceptance_recommendation: accept | accept_with_notes |"`; mirrored in the findings template's Acceptance
+reject` (`packages/orchestrator-workflow/assets/skill/references/contracts.md:221#"acceptance_recommendation: accept | accept_with_notes |"`; mirrored in the findings template's Acceptance
 Recommendation section,
 `packages/orchestrator-workflow/assets/templates/05-review-findings.md:32#"accept | accept_with_notes | fix_required | reject"`).
 A review can recommend `fix_required` overall while individual low findings
@@ -105,7 +105,7 @@ rows. Since 0.16.0 the field is hard-mandatory, not just conventionally
 expected: "`acceptance_recommendation` is mandatory: every reviewer return
 must set it. When it is missing, the orchestrator asks the reviewer to
 resupply it instead of inferring one from the findings list"
-(`packages/orchestrator-workflow/assets/skill/references/contracts.md:272-274#"instead of inferring one from the findings list."`; the installed `reviewer.md:268#"leave it blank or omit it."` prompt carries the mirrored
+(`packages/orchestrator-workflow/assets/skill/references/contracts.md:238-240#"instead of inferring one from the findings list."`; the installed `reviewer.md:267#"leave it blank or omit it."` prompt carries the mirrored
 second-person rule). Full treatment is out of scope here; see
 [Acceptance-recommendation mandatory rule](#acceptance-recommendation-mandatory-rule-0160)
 below.
@@ -171,7 +171,7 @@ is now its one site; the charter only points to it
 (`agents-md-section.md:44#"The docs-only closure rule and the escalation budget are in the skill's"`), and step 8 of
 the detailed workflow does the same. It is
 pinned as sentences at that site only, in
-`test/docs-consistency.test.ts:3205#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
+`test/docs-consistency.test.ts:3202#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
 
 A second closing option sits in the same section, with its own conditions
 (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:299#"A second closing option covers a medium finding in the category"`).
@@ -272,7 +272,7 @@ line outside a test case keeps the round there too
 `review-and-recovery.md:360#"when any round of the task was given the"`;
 `review-and-recovery.md:365#"such a task goes through a reviewer round. On such a task the test class is"`).
 The clauses are pinned as whole sentences
-in `test/docs-consistency.test.ts:10077#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
+in `test/docs-consistency.test.ts:10075#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
 their single site in `test/charter.test.ts:188#"sits only in review-and-recovery.md"`.
 
 ## The Decision legend in 05-review-findings.md
@@ -377,9 +377,9 @@ evidence, the reviewer must reproduce it independently (its own runs or
 measurements) and record method, sample size, and result against the
 implementer's claim; a single deterministic check (one test run, `tsc`,
 lint) does not trigger it. The installed `reviewer.md` prompt carries the
-same rule (`reviewer.md:171#"lint) do not trigger this."`), and both output contracts gained a matching
+same rule (`reviewer.md:170#"lint) do not trigger this."`), and both output contracts gained a matching
 `reproduction: {method, sample_size, result, matches_implementer_claim}`
-field (`packages/orchestrator-workflow/assets/skill/references/contracts.md:264#"matches_implementer_claim: matched | mismatched |"`, `reviewer.md:241#"residual_risks:"`); `matches_implementer_claim`
+field (`packages/orchestrator-workflow/assets/skill/references/contracts.md:230#"matches_implementer_claim: matched | mismatched |"`, `reviewer.md:240#"residual_risks:"`); `matches_implementer_claim`
 accepts `not_applicable` so a review that never hits the narrow trigger is
 not forced to fabricate a reproduction record.
 
@@ -401,16 +401,16 @@ live, the misfire rule) are out of scope here; see
 previously forced a reviewer return to set `acceptance_recommendation` at
 all, so the orchestrator could be left inferring a verdict from the findings
 list alone. The field is now hard-mandatory in both output-contract copies:
-`packages/orchestrator-workflow/assets/skill/references/contracts.md:272-274#"instead of inferring one from the findings list."` states it and adds the orchestrator's response when it is
+`packages/orchestrator-workflow/assets/skill/references/contracts.md:238-240#"instead of inferring one from the findings list."` states it and adds the orchestrator's response when it is
 missing: ask the reviewer to resupply it, rather than infer one from the
-findings, and the installed `reviewer.md:268#"leave it blank or omit it."` prompt carries the mirrored
+findings, and the installed `reviewer.md:267#"leave it blank or omit it."` prompt carries the mirrored
 second-person rule ("always set it in your output; never leave it blank or
 omit it"). This is distinct from the per-finding `Decision` column and the
 severity ladder above: a reviewer could previously satisfy every other part
 of the contract and still omit the one field that carries its overall
 verdict. 8ab22cb0 adds a mechanical, structure-only check for this same
 requirement: the `validate-review-report` CLI subcommand documented at
-`packages/orchestrator-workflow/assets/skill/references/contracts.md:276#"A structural check for this exact contract ships as a CLI subcommand:"`
+`packages/orchestrator-workflow/assets/skill/references/contracts.md:242#"A structural check for this exact contract ships as a CLI subcommand:"`
 parses a reviewer return and reports a missing or invalid
 `acceptance_recommendation` (or any other required field) as a diagnostic,
 but never judges semantic adequacy or substitutes for this rule's
@@ -421,7 +421,7 @@ Motivated by the same 16-round dogfood as the mutation-probes hardening in
 (`CHANGELOG.md:#[0.16.0]#"as a hard-mandatory"`, agent-tasks task 16637a96): one reviewer round in
 that dogfood omitted `acceptance_recommendation` entirely.
 The mandatory rule is pinned in the installed reviewer prompt only
-(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1008#"is mandatory: always set it in your output"`);
+(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1005#"is mandatory: always set it in your output"`);
 `SKILL.md`'s ask-back sentence carries no sentence pin.
 
 ## Review-round escalation budget
@@ -557,30 +557,30 @@ its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
 paragraph, or list item, and one test compares the section with that
 record, from its heading to the next second-level heading, with line wraps
 and runs of whitespace collapsed
-(`test/docs-consistency.test.ts:10576#"pins the Narrow rounds section as a whole"`).
+(`test/docs-consistency.test.ts:10574#"pins the Narrow rounds section as a whole"`).
 A sentence that is changed, added, removed, or moved inside the section
 fails that test, a rewrap does not, and the failure message tells the
 editor to update the recorded text deliberately and to have that change
 reviewed. The section is the one normative site of these rules under the
 Pinned-prose rule below and part of the safety core's review-gate rule
-(`test/docs-consistency.test.ts:10561#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
+(`test/docs-consistency.test.ts:10559#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
 Every statement of the rules outside the section, in the prompts, the
 detailed workflow, this bundle, or the CHANGELOG, is a copy and carries no
 pin. The constant `NARROW_ROUNDS_CLAIMS` stays as a readable list of ten
 sentences of the section that bound the gate and test adequacy, and its
 test adds that each stands once in the whole file
-(`test/docs-consistency.test.ts:10583#"it.each(NARROW_ROUNDS_CLAIMS)("`);
+(`test/docs-consistency.test.ts:10581#"it.each(NARROW_ROUNDS_CLAIMS)("`);
 the list is not the boundary of the pin. A further test keeps the sentence
 "A time budget neither replaces a review round nor lifts a duty this
 section names as never droppable." out of every other packaged skill and
 agent file
-(`test/docs-consistency.test.ts:10598#"states the sentence at no other site"`).
+(`test/docs-consistency.test.ts:10596#"states the sentence at no other site"`).
 The reviewer prompt states the checkpoint as its own bullet
-(`packages/orchestrator-workflow/assets/agents/reviewer.md:214#"set a time budget, it is a checkpoint"`),
+(`packages/orchestrator-workflow/assets/agents/reviewer.md:213#"set a time budget, it is a checkpoint"`),
 and the verdict-cap sentence of that bullet is the one sentence with a
 second pinned site, the prompt, because the reviewer acts on the prompt's
 own wording
-(`test/docs-consistency.test.ts:10605#"states the reviewer prompt's verdict cap whole, once"`).
+(`test/docs-consistency.test.ts:10603#"states the reviewer prompt's verdict cap whole, once"`).
 The rule lives in the skill reference and the implementer and reviewer
 prompts; `agents-md-section.md` does not carry it, so it needs no AGENTS.md
 re-install.

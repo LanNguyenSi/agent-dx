@@ -34,16 +34,12 @@ role definitions where available rather than improvising prompts.
 - **Slice/delegate a task; validate a role return:** read
   [contracts](references/contracts.md).
 - **Plan, implement, review, decide acceptance, hand off, or assign/assess
-  verification evidence, verification sets, or mutation probes:** read
+  verification evidence, or mutation probes:** read
   [detailed workflow and probe evidence](references/evidence-and-probes.md).
   For recovery, invalid
   returns, inconclusive probes, interrupted, blocked, or partial runs,
   repeated findings, misfires, halts, escalation, and unavailable models, also read
   [review and recovery](references/review-and-recovery.md).
-- **Name a `verification_set` (a non-empty `verification_set.reference`) in an
-  implementer or reviewer briefing:** also
-  copy [verification set rules](references/verification-set-rules.md) into that
-  briefing.
 - **Delegate a diff that touches workflow or action files:** also copy
   [GitHub Actions replay rules](references/github-actions-replay.md) into the
   implementer and reviewer briefings, as the detailed workflow says.

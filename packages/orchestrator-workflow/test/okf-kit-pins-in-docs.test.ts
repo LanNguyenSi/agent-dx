@@ -10,9 +10,8 @@ const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 // the placeholder form (`@<pinned-version>`), an environment value
 // (`@$OKF_KIT_VERSION` or `@${OKF_KIT_VERSION}`) or a concrete version.
 // An unpinned `npx okf-kit` floats to whatever okf-kit publishes next, and
-// a dist-tag (`@latest`) floats too; the worked example in
-// docs/verification-sets.md used to carry the unpinned form, and the CI
-// reference (assets/skill/references/bundle-gate-in-ci.md) is what pins.
+// a dist-tag (`@latest`) floats too; the CI reference
+// (assets/skill/references/bundle-gate-in-ci.md) is what pins.
 
 /** An okf-kit invocation in `npx` form: shell form or JSON argv form.
  * Zero or more `-y`/`--yes` flags may precede the package spec, which is
@@ -83,7 +82,6 @@ describe("no kit doc or asset runs okf-kit through npx unpinned", () => {
     for (const expected of [
       "README.md",
       "INSTALL-AGENT.md",
-      "docs/verification-sets.md",
       "docs/architecture.md",
       "assets/skill/references/bundle-gate-in-ci.md",
     ]) {
@@ -92,10 +90,9 @@ describe("no kit doc or asset runs okf-kit through npx unpinned", () => {
     expect(files.filter((f) => f.startsWith("docs/okf/"))).toEqual([]);
   });
 
-  it("finds npx-form sites in both the shell and the JSON argv form (sanity: not vacuous)", () => {
-    expect(sites.length).toBeGreaterThanOrEqual(2);
+  it("finds npx-form sites in the scanned files (sanity: not vacuous)", () => {
+    expect(sites.length).toBeGreaterThanOrEqual(1);
     expect(sites.some((site) => site.form === "shell")).toBe(true);
-    expect(sites.some((site) => site.form === "argv")).toBe(true);
   });
 
   it("every npx-form okf-kit invocation in the scanned files carries a pin", () => {

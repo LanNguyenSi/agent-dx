@@ -17,7 +17,7 @@ unfenced; the fence is located with the same rules `validate-review-report`
 uses (see its [reference](validate-review-report.md)), including its warnings
 about prose around the fence. One exception: trailing text that starts with
 the heading of a shipped reference the kit appends to a briefing (`## Test
-rules`, `## Verification set rules`, `## GitHub Actions replay rules`, read
+rules`, `## GitHub Actions replay rules`, read
 from `assets/skill/references/`) draws no warning after the fence, in any
 order and with any further sections after it. Text before the first such
 heading still warns, and `validate-review-report` has no such exception.
@@ -37,11 +37,17 @@ and a passing check authorizes no spawn.
   `expected_output` with `format: structured`. An implementer or reviewer
   briefing lists at least one acceptance criterion.
 - **Unknown top-level fields**, reported by name.
-- **`runbooks` and `verification_set` only on an implementer or reviewer
-  briefing.** There `runbooks` is required (`[]` when no runbook applies) and
-  `verification_set` is optional; when its `reference` is non-empty, its
-  `digest`, `repository_identity` and `snapshot` must be non-empty too. On any
-  other role either field is reported.
+- **`runbooks` only on an implementer or reviewer briefing.** There it is
+  required (`[]` when no runbook applies). On any other role it is reported.
+- **`verification_set` was removed from the contract.** A briefing that still
+  carries it with content is a finding that says the field was removed: name
+  the checks in the briefing instead (`acceptance_criteria` for what must
+  pass, `constraints` for the exact command). An empty one is a warning, so a
+  briefing written for the last release with the empty field still passes.
+  It is empty when it has no value, is a blank string, or is a mapping whose
+  every member, known or unknown, is absent, null or a blank string; any
+  other member, a blank `reference` beside a filled one included, is
+  content. The field is never reported as an unknown top-level field.
 - **A narrow round's constraint lines.** A briefing whose `constraints` carry
   a line starting with `round: narrow` is checked for the line forms of
   the Narrow rounds section of `assets/skill/references/review-and-recovery.md`,

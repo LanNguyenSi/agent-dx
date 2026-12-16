@@ -10,9 +10,8 @@ import { readAsset } from "../src/assets.js";
 // names `-c`. The bullet names each point's members, the commit-message slop
 // check over every commit of the range, the rerun rule for a stale result,
 // reading a red check's own log, the bundle finding-count comparison against
-// the base count the briefing names, the rule that the chain never replaces,
-// reorders or extends a named verification set and covers only the checks
-// outside that set, and the `tests.executed` reporting. Without a commit the
+// the base count the briefing names, and the `tests.executed` reporting.
+// Without a commit the
 // hygiene check runs over the worktree instead of the committed range and the
 // range checks are reported as not applicable, not as passes. The bullet
 // carries no duration and no harness or product name, which the negative case
@@ -147,15 +146,6 @@ describe("implementer closure-chain bullet", () => {
     expect(bullet).toContain(
       "a higher count or a newly stale doc is a finding",
     );
-  });
-
-  it("never replaces, reorders or extends a named verification set", () => {
-    const bullet = closureChainBullet();
-    expect(bullet).toContain(
-      "never replaces, reorders or extends a named verification set",
-    );
-    expect(bullet).toContain("runs as the briefing says");
-    expect(bullet).toContain("covers only the checks outside that set");
   });
 
   it("reports every chain check under tests.executed with the envelope or the command and exit code", () => {

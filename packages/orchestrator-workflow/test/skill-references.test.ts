@@ -93,7 +93,6 @@ describe("packaged skill references", () => {
       "spec-handover.md",
       "test-rules.md",
       "trust-and-outward.md",
-      "verification-set-rules.md",
     ]);
 
     const manifest = JSON.parse(

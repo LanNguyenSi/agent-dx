@@ -8,7 +8,7 @@ subagent contracts, review gate, installer fence, and model preselection
 interlock. For feature-level reference, see the package `README.md`,
 `INSTALL-AGENT.md`, and the reference docs under `docs/*.md` two levels up
 (architecture, harnesses, `install-reference`, model routing, operator
-install, role profile, run contracts, verification sets, and the
+install, role profile, run contracts, and the
 `validate-review-report` and `validate-briefing` CLI references); these docs
 deliberately do not duplicate them.
 

@@ -33,7 +33,6 @@ const inputKeys = [
   "acceptance_criteria",
   "context",
   "runbooks",
-  "verification_set",
   "constraints",
   "allowed_changes",
   "forbidden_changes",
@@ -51,7 +50,6 @@ const taskKeys = [
   "allowed_changes",
   "forbidden_changes",
   "dependencies",
-  "verification_set",
   "risk",
 ];
 const producerKeys = [
