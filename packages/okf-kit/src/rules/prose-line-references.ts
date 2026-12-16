@@ -1,5 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
+import {
+  describeLimit,
+  FileTooLargeError,
+  readFileBounded,
+} from "../bounded-read.js";
 import { getValidSources } from "../util.js";
 import {
   CITATION_RE,
@@ -411,12 +415,12 @@ function checkTarget(
   resolvedPath: string,
   startLine: number,
   endLine: number | null,
-): Problem | null | "unreadable" {
+): Problem | null | "unreadable" | "oversized" {
   let content: string;
   try {
-    content = fs.readFileSync(resolvedPath, "utf8");
-  } catch {
-    return "unreadable";
+    content = readFileBounded(resolvedPath);
+  } catch (err) {
+    return err instanceof FileTooLargeError ? "oversized" : "unreadable";
   }
   const lines = splitLines(content);
   const last = endLine ?? startLine;
@@ -631,7 +635,18 @@ function scanDoc(
       } else {
         boundFile = path.relative(root, resolution.path);
         const problem = checkTarget(resolution.path, startLine, endLine);
-        if (problem === "unreadable") {
+        if (problem === "oversized") {
+          pushFinding(
+            findings,
+            doc.relPath,
+            matchedText,
+            normalizedRef,
+            docLine,
+            "unresolvable",
+            `bound target \`${boundFile}\` is over the ${describeLimit()} limit and was not read`,
+            "notice",
+          );
+        } else if (problem === "unreadable") {
           pushFinding(
             findings,
             doc.relPath,

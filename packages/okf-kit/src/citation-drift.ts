@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./bundle.js";
+import {
+  describeLimit,
+  FileTooLargeError,
+  readFileBounded,
+} from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { runGitRaw } from "./git.js";
 import {
@@ -221,8 +226,14 @@ function loadFileInfo(
   }
   let newRaw: string;
   try {
-    newRaw = fs.readFileSync(path.join(root, rel), "utf8");
-  } catch {
+    newRaw = readFileBounded(path.join(root, rel));
+  } catch (err) {
+    if (err instanceof FileTooLargeError) {
+      return {
+        ...empty,
+        skip: `${rel} is over the ${describeLimit()} limit and was not read`,
+      };
+    }
     return { ...empty, skip: `${rel} could not be read` };
   }
   const paths = oldPath === rel ? [rel] : [oldPath, rel];

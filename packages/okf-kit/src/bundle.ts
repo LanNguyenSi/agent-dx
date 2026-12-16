@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
+import { FileTooLargeError, readFileBounded } from "./bounded-read.js";
 import { isV03OrLater } from "./spec-version.js";
 import { isRecord } from "./util.js";
 import type {
   BundleContext,
   BundleDoc,
   FrontmatterInfo,
+  OversizedDoc,
   RunGit,
   SpecVersion,
 } from "./types.js";
@@ -25,25 +27,41 @@ export function loadBundle(
   runGit?: RunGit,
 ): BundleContext {
   const files = walkMarkdownFiles(bundleDir);
-  const docs: BundleDoc[] = files.map((absPath) => {
+  const docs: BundleDoc[] = [];
+  const oversizedDocs: OversizedDoc[] = [];
+  for (const absPath of files) {
     const relPath = path.relative(bundleDir, absPath).split(path.sep).join("/");
     const basename = path.basename(absPath);
-    const raw = fs.readFileSync(absPath, "utf8");
+    let raw: string;
+    try {
+      raw = readFileBounded(absPath);
+    } catch (err) {
+      // An oversized document is reported, not read: it stays out of `docs`
+      // so no rule draws a conclusion from content that is not there. Any
+      // other read failure propagates exactly as it always has.
+      if (err instanceof FileTooLargeError) {
+        oversizedDocs.push({ relPath, size: err.size, limit: err.limit });
+        continue;
+      }
+      throw err;
+    }
     const { frontmatter, body } = parseFrontmatter(raw);
-    return {
+    docs.push({
       relPath,
       basename,
       isReserved: RESERVED_BASENAMES.has(basename),
       raw,
       frontmatter,
       body,
-    };
-  });
+    });
+  }
   docs.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  oversizedDocs.sort((a, b) => a.relPath.localeCompare(b.relPath));
   return {
     bundleDir,
     repoRoot,
     docs,
+    oversizedDocs,
     runGit,
     specVersion: detectSpecVersion(docs),
   };
@@ -179,6 +197,18 @@ export function bundleDocsFor(
   return isV03OrLater(specVersion)
     ? docs.filter((doc) => !hasDotPathSegment(doc.relPath))
     : docs;
+}
+
+/**
+ * `bundleDocsFor`, applied to a loaded bundle: narrows both its readable docs
+ * and its oversized docs to the ones that belong to the bundle under the
+ * context's spec version. Every command that loads a bundle calls it once.
+ */
+export function scopeBundleDocs(ctx: BundleContext): void {
+  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
+  ctx.oversizedDocs = isV03OrLater(ctx.specVersion)
+    ? ctx.oversizedDocs.filter((doc) => !hasDotPathSegment(doc.relPath))
+    : ctx.oversizedDocs;
 }
 
 /**

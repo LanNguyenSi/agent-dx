@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import { bundleDocsFor, loadBundle } from "./bundle.js";
+import { loadBundle, scopeBundleDocs } from "./bundle.js";
 import {
   renderDocsForJson,
   renderDocsForText,
@@ -225,7 +225,7 @@ export function runCheck(
   // (`runDocsFor`, `runRestamp`, `runRepoint`) apply the same filter
   // with the version `loadBundle` detected (they have no `--spec`), so
   // restamp never re-stamps a doc `check` does not report.
-  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
+  scopeBundleDocs(ctx);
   if (options.requireAnchors) {
     ctx.requireAnchors = { allow: options.requireAnchorsAllow ?? [] };
   }

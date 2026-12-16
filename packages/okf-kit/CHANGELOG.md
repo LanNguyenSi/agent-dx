@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Every read of a repository-controlled file (bundle documents, citation
+  targets, prose-reference targets, the files `citation-drift` compares) goes
+  through one bounded reader with a 16 MiB limit, the cap on a blob read through
+  `git show`. A multi-GiB file no longer fills the heap. A citation target over
+  the limit takes the path of an unreadable one (`unreadable-target` notice,
+  `unresolvable`, skipped citation). A bundle document over the limit is one
+  `doc-too-large` error finding that names the file, its size and the limit
+  instead of ending `check` with exit 2, and no rule judges its content;
+  `docs-for`, `repoint` and `restamp` list it and never write it (`repoint` and
+  `restamp` exit 1).
+
 ### Fixed
 
 - `templates/okf-staleness.yml`: the job summary now lists every extension

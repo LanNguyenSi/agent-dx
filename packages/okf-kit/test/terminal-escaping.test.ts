@@ -145,6 +145,7 @@ describe("renderText", () => {
 describe("renderDocsForText", () => {
   const result = {
     bundleDir: `/b${HOSTILE}`,
+    oversized: [],
     matches: [
       {
         doc: `d${HOSTILE}.md`,
@@ -204,6 +205,7 @@ describe("renderRepointText", () => {
       ],
       skipped: [],
       unchanged: 0,
+      oversized: [],
       exitCode: 1,
     });
     expect(text).toContain(
@@ -234,6 +236,7 @@ describe("renderRestampText", () => {
       ],
       refused: [{ doc: `f${HOSTILE}.md`, source: "src/a.ts", reason: HOSTILE }],
       manual: [{ doc: `m${HOSTILE}.md`, reason: HOSTILE }],
+      oversized: [],
       logEntry: {
         file: `log${HOSTILE}.md`,
         // Only the first line of an entry is shown; its LF is real text.

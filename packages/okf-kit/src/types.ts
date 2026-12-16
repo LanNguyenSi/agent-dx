@@ -46,6 +46,19 @@ export interface BundleDoc {
 }
 
 /**
+ * A bundle document `loadBundle` did not read because it is over the file
+ * size limit (see `MAX_FILE_BYTES`). It is kept out of `BundleContext.docs`,
+ * so no rule judges content it never saw.
+ */
+export interface OversizedDoc {
+  /** Bundle-relative path, forward-slash separated. */
+  relPath: string;
+  /** The size in bytes, as seen when the file was opened (at least the limit plus one when the file grew while it was read). */
+  size: number;
+  limit: number;
+}
+
+/**
  * Runs `git <args>` in `cwd`. Returns trimmed stdout on success (git exit
  * code 0), or null on any failure (non-zero exit, not a git work tree, git
  * binary missing). Never throws. Injectable so rules that shell out to git
@@ -106,6 +119,8 @@ export interface BundleContext {
   bundleDir: string;
   repoRoot?: string;
   docs: BundleDoc[];
+  /** Documents over the file size limit, not in `docs` (see `OversizedDoc`). Reported by `doc-too-large`. */
+  oversizedDocs: OversizedDoc[];
   /**
    * The OKF spec version every rule judges this bundle against: detected
    * by `loadBundle` from the bundle-root `index.md` frontmatter

@@ -140,8 +140,9 @@ function addHardLink(file: string): string {
 }
 
 /**
- * Makes the first `openSync` of `target` run `swap` just before the real open,
- * and only that one. Everything else, and later opens, go straight through.
+ * Makes the first `openSync` of `target` for writing run `swap` just before
+ * the real open, and only that one. Everything else, the read-only open of a
+ * doc while the bundle loads included, and later opens, go straight through.
  */
 function swapLeafOnce(target: string, swap: () => void): { swaps: number } {
   const state = { swaps: 0 };
@@ -149,7 +150,9 @@ function swapLeafOnce(target: string, swap: () => void): { swaps: number } {
   vi.spyOn(fs, "openSync").mockImplementation(((
     ...args: Parameters<typeof fs.openSync>
   ) => {
-    if (state.swaps === 0 && String(args[0]) === target) {
+    const forWrite =
+      (Number(args[1]) & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== 0;
+    if (state.swaps === 0 && forWrite && String(args[0]) === target) {
       state.swaps++;
       swap();
     }
@@ -704,7 +707,7 @@ describe("writeBundleDocs: every shape of target is checked before the first wri
  * it, so the descriptor's own link count reads 1.
  */
 function hardLinkInThenNameOut(target: string, victim: string): void {
-  swapLeafOnce(target, () => {
+  const state = swapLeafOnce(target, () => {
     fs.rmSync(target);
     fs.linkSync(victim, target);
   });
@@ -713,7 +716,8 @@ function hardLinkInThenNameOut(target: string, victim: string): void {
   vi.spyOn(fs, "fstatSync").mockImplementation(((
     ...args: Parameters<typeof fs.fstatSync>
   ) => {
-    if (!removed) {
+    // Only after the swap: the bundle load fstats its docs before any write.
+    if (!removed && state.swaps > 0) {
       removed = true;
       fs.rmSync(target);
     }

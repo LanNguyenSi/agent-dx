@@ -6,6 +6,11 @@ import {
   isInside,
   makeBound,
 } from "../bounded-walk.js";
+import {
+  describeLimit,
+  FILE_TOO_LARGE_CODE,
+  readFileBounded,
+} from "../bounded-read.js";
 import { scanFootnotes } from "../footnotes.js";
 import {
   analyzeSources,
@@ -1770,7 +1775,7 @@ function checkRangeBound(
  */
 function readTarget(resolvedPath: string): { content: string } | Problem {
   try {
-    return { content: fs.readFileSync(resolvedPath, "utf8") };
+    return { content: readFileBounded(resolvedPath) };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
     return {
@@ -3055,7 +3060,10 @@ function pushUnreadable(
     ruleId: RULE_ID,
     severity: "notice",
     file,
-    message: `\`${citation}\`: target file exists but could not be read [unreadable-target]`,
+    message:
+      code === FILE_TOO_LARGE_CODE
+        ? `\`${citation}\`: target file is over the ${describeLimit()} limit and was not read [unreadable-target]`
+        : `\`${citation}\`: target file exists but could not be read [unreadable-target]`,
     detail: `resolvedTo: ${resolvedTo}, errorCode: ${code}`,
   });
 }

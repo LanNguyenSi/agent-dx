@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { bundleDocsFor, loadBundle } from "./bundle.js";
+import { loadBundle, scopeBundleDocs } from "./bundle.js";
 import {
   analyzeCitationDrift,
   applyEdits,
@@ -10,10 +10,12 @@ import {
   type CitationVerdict,
   type DocEdit,
 } from "./citation-drift.js";
+import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
 import { assertLogNotSymlink, writeBundleDocs } from "./safe-fs.js";
 import { visible } from "./terminal.js";
+import type { OversizedDoc } from "./types.js";
 
 export interface RepointOptions {
   /** Git ref the docs' line numbers were written against. */
@@ -61,6 +63,8 @@ export interface RepointResult {
   skipped: Array<{ reason: string; count: number }>;
   /** Citations whose text still sits at the cited lines. */
   unchanged: number;
+  /** Docs over the file size limit: not read, so none of their citations was checked or rewritten, whatever `--write` says. */
+  oversized: OversizedDoc[];
   exitCode: number;
 }
 
@@ -96,7 +100,7 @@ export function runRepoint(
   const base = resolveBaseCommit(repoRoot, options.base);
   const ctx = loadBundle(resolvedBundleDir, repoRoot);
   // Under v0.3 dot paths are not part of the bundle (as in `check`).
-  ctx.docs = bundleDocsFor(ctx.docs, ctx.specVersion);
+  scopeBundleDocs(ctx);
   const verdicts = analyzeCitationDrift(
     { root: repoRoot, bundleDir: resolvedBundleDir, docs: ctx.docs },
     base,
@@ -155,7 +159,8 @@ export function runRepoint(
     refused,
     skipped: [...skipped].map(([reason, count]) => ({ reason, count })),
     unchanged,
-    exitCode: refused.length > 0 ? 1 : 0,
+    oversized: ctx.oversizedDocs,
+    exitCode: refused.length > 0 || ctx.oversizedDocs.length > 0 ? 1 : 0,
   };
 }
 
@@ -170,6 +175,11 @@ export function renderRepointText(result: RepointResult): string {
   for (const r of result.refused) {
     lines.push(
       `MANUAL ${visible(r.doc)}: \`${visible(r.citation)}\`: ${visible(r.reason)}`,
+    );
+  }
+  for (const d of result.oversized) {
+    lines.push(
+      `MANUAL ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, its citations were neither checked nor rewritten`,
     );
   }
   const skippedCount = result.skipped.reduce((n, s) => n + s.count, 0);
@@ -190,6 +200,7 @@ export function renderRepointJson(result: RepointResult): string {
         refused: result.refused,
         skipped: result.skipped,
         unchanged: result.unchanged,
+        oversized: result.oversized,
       },
       null,
       2,
