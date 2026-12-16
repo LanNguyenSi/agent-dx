@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -55,8 +56,9 @@ const OPERATOR_HOME_MODE = 0o700;
 /** Errors a mode call (`fchmod`, `chmod`) may return on a mount that does
  * not let the caller change modes (a foreign owner, a filesystem without
  * modes). They are tolerated because the mode given to `open` and `mkdir`
- * already excludes others, and a umask can only clear bits. Every other
- * error is thrown. */
+ * already excludes others where the mount honours modes at all; where it does
+ * not, no call here could make the files private. Every other error is
+ * thrown. */
 const MODE_REFUSED_CODES: ReadonlySet<string | undefined> = new Set([
   "EPERM",
   "ENOTSUP",
@@ -419,6 +421,30 @@ function isEexist(error: unknown): boolean {
   );
 }
 
+/**
+ * Removes the lock directory a call made but could not finish, because its
+ * owner write failed and the directory would block every later run until it
+ * goes stale. By then the path may belong to another holder (the directory
+ * was reclaimed, or its owner file planted first), so an owner file that does
+ * not start with this call's token is left alone with its directory. Never
+ * throws: the caller reports the failed write.
+ */
+function discardOwnLock(
+  lockPath: string,
+  ownerPath: string,
+  ownToken: string,
+): void {
+  try {
+    if (existsSync(ownerPath)) {
+      if (!ownToken.startsWith(readFileSync(ownerPath, "utf8"))) return;
+      rmSync(ownerPath);
+    }
+    rmdirSync(lockPath);
+  } catch {
+    // The directory stays until it goes stale.
+  }
+}
+
 /** Synchronous sleep via `Atomics.wait` on a throwaway `SharedArrayBuffer`,
  * used instead of a busy loop so a waiter parks rather than spinning the
  * CPU while it holds no work to do. `withOperatorManifestLock`'s callers
@@ -573,15 +599,7 @@ export function withOperatorManifestLock<T>(
       try {
         writePrivateFileExclusive(ownerPath, ownToken);
       } catch (writeError) {
-        // `EEXIST` on the owner file means another holder planted it in the
-        // directory this call just made, and `ENOENT` that the directory was
-        // reclaimed: what is at the path now is theirs. Any other failure
-        // leaves a directory only this call created, which would block every
-        // later run until it goes stale.
-        const code = (writeError as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST" && code !== "ENOENT") {
-          rmSync(lockPath, { recursive: true, force: true });
-        }
+        discardOwnLock(lockPath, ownerPath, ownToken);
         throw writeError;
       }
       break;

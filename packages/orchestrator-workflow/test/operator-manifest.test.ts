@@ -671,21 +671,41 @@ describe.skipIf(process.platform === "win32")(
         expect(readFileSync(foreignOwner, "utf8")).toBe("foreign-token");
       });
 
-      it("leaves the lock of a holder that reclaimed the directory before the owner write", () => {
-        const lockDir = join(home, ".manifest.lock");
+      it.each(["ENOENT", "EMFILE"])(
+        "leaves the lock of a holder that took over before the owner write failed with %s",
+        (code) => {
+          const lockDir = join(home, ".manifest.lock");
+          fsHooks.insteadOfOpen = (path) => {
+            rmSync(lockDir, { recursive: true });
+            mkdirSync(lockDir);
+            writeFileSync(join(lockDir, "owner"), "foreign-token", "utf8");
+            throw Object.assign(new Error(`${code}: ${path}`), { code });
+          };
+          const fn = vi.fn();
+          expect(() => withOperatorManifestLock(home, fn)).toThrow(code);
+          expect(fn).not.toHaveBeenCalled();
+          expect(readFileSync(join(lockDir, "owner"), "utf8")).toBe(
+            "foreign-token",
+          );
+        },
+      );
+
+      it("reports the failed owner write when the cleanup fails too", () => {
         fsHooks.insteadOfOpen = (path) => {
-          // This call's directory is gone and a new holder made its own.
-          rmSync(lockDir, { recursive: true });
-          mkdirSync(lockDir);
-          writeFileSync(join(lockDir, "owner"), "foreign-token", "utf8");
-          throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+          mkdirSync(path); // reading the owner file now fails with EISDIR
+          throw Object.assign(new Error(`EMFILE: ${path}`), { code: "EMFILE" });
         };
-        const fn = vi.fn();
-        expect(() => withOperatorManifestLock(home, fn)).toThrow(/ENOENT/);
-        expect(fn).not.toHaveBeenCalled();
-        expect(readFileSync(join(lockDir, "owner"), "utf8")).toBe(
-          "foreign-token",
+        expect(() => withOperatorManifestLock(home, () => undefined)).toThrow(
+          "EMFILE",
         );
+      });
+
+      it("names a home that another process created as a file while this call made its parents", () => {
+        const racedHome = join(home, "parent", "raced");
+        fsHooks.afterMkdir = () => writeFileSync(racedHome, "x");
+        expect(() =>
+          updateOperatorManifest(racedHome, () => undefined),
+        ).toThrow(expect.objectContaining({ code: "EEXIST", path: racedHome }));
       });
 
       it("gives every file and directory its private mode at creation, before any chmod", () => {
