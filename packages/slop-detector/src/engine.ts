@@ -15,6 +15,7 @@ import type {
 } from "./types.js";
 import { effectiveSeverity, isRuleEnabled } from "./config.js";
 import { detectFileKind, globsMatchBounded } from "./util/file-kind.js";
+import { MAX_FILE_BYTES, readCapped } from "./util/bounded-read.js";
 import { runWithBoundReports } from "./util/bounded-match.js";
 import {
   findUnmatchedAllowExpressions,
@@ -75,7 +76,13 @@ export function checkText(
 ): Violation[] {
   const { value, reports } = runWithBoundReports(options.config, () => {
     const scanRoot = resolveScanRootForFile(filePath, options.scanRoot);
-    return _checkTextWithCorpus(text, filePath, options, undefined, scanRoot);
+    const kind = detectFileKind(filePath, options.config, options.configAnchor);
+    return _checkTextWithCorpus(
+      { path: filePath, text, kind },
+      options,
+      undefined,
+      scanRoot,
+    );
   });
   if (reports.length > 0) throw new Error(reports.join("; "));
   return value;
@@ -98,20 +105,14 @@ function withBoundReports(
 }
 
 function _checkTextWithCorpus(
-  text: string,
-  filePath: string,
+  file: FileTarget,
   options: CheckOptions,
   corpus: Corpus | undefined,
   scanRoot: string,
 ): Violation[] {
-  const file: FileTarget = {
-    path: filePath,
-    text,
-    kind: detectFileKind(filePath, options.config, options.configAnchor),
-  };
   if (file.kind === "binary") return [];
 
-  const disable = buildDisableMap(text);
+  const disable = buildDisableMap(file.text);
   const violations: Violation[] = [];
 
   for (const pack of options.packs) {
@@ -232,15 +233,35 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   // a second time just for the `allowExpressions` usage check below.
   const workflowFiles: Array<{ path: string; text: string }> = [];
   let scanned = 0;
+  // Files not read because they were over the size limit. Keyed by resolved
+  // path, so a file met twice (by the corpus pass and this loop, or given
+  // twice) is named once.
+  const oversized = new Map<string, { path: string; size: number }>();
   for (const filePath of files) {
-    const text = fs.readFileSync(filePath, "utf8");
+    // Decide the kind before opening the file: a binary file is never read
+    // at all, so it neither costs a read nor draws a size warning, and it
+    // still counts as scanned exactly as it did before the size limit.
+    const kind = detectFileKind(filePath, options.config, options.configAnchor);
+    if (kind === "binary") {
+      scanned++;
+      continue;
+    }
+    const read = readCapped(filePath);
+    if (read.status === "too-large") {
+      oversized.set(path.resolve(filePath), {
+        path: filePath,
+        size: read.size,
+      });
+      continue;
+    }
+    if (read.status === "error") throw read.error;
+    const text = read.text;
     if (isRunScannedFile({ path: filePath })) {
       workflowFiles.push({ path: filePath, text });
     }
     violations.push(
       ..._checkTextWithCorpus(
-        text,
-        filePath,
+        { path: filePath, text, kind },
         options,
         corpus,
         resolvedScanRoot,
@@ -251,6 +272,14 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   const summary = summarize(violations, scanned);
 
   const warnings: string[] = [];
+  // The corpus pass also reads the nearest package.json, which may lie
+  // outside the scanned files.
+  for (const [filePath, size] of corpus?.filesSkippedForSize ?? []) {
+    const key = path.resolve(filePath);
+    if (!oversized.has(key)) oversized.set(key, { path: filePath, size });
+  }
+  for (const skipped of oversized.values())
+    warnings.push(oversizedWarning(skipped.path, skipped.size));
   if (corpus && corpus.unmatchedEntrypointGlobs.length > 0) {
     warnings.push(
       ...corpus.unmatchedEntrypointGlobs.map(
@@ -276,7 +305,16 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
     );
   }
   const allowExpressions = options.config.workflow?.allowExpressions ?? [];
-  if (allowExpressions.length > 0 && isPackSelected("workflow-slop", options)) {
+  // An entry may match only in a workflow file that was not read, so nothing
+  // is said about unmatched entries then.
+  const workflowFileLeftOut = [...oversized.values()].some((skipped) =>
+    isRunScannedFile({ path: skipped.path }),
+  );
+  if (
+    allowExpressions.length > 0 &&
+    !workflowFileLeftOut &&
+    isPackSelected("workflow-slop", options)
+  ) {
     const unmatched = findUnmatchedAllowExpressions(
       workflowFiles,
       options.config,
@@ -290,6 +328,18 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   }
   if (warnings.length > 0) summary.warnings = warnings;
   return summary;
+}
+
+/**
+ * The `CheckSummary.warnings` entry naming one file left out of a scan
+ * because it was larger than the size limit (`util/bounded-read.ts`). It
+ * names the file, its size and the limit, and travels through the same
+ * warnings channel as the unmatched-glob and over-bound warnings, so the
+ * text report, the JSON output, the `slop_check` tool and the action
+ * annotations all show it. A warning alone does not change the exit code.
+ */
+function oversizedWarning(filePath: string, size: number): string {
+  return `skipped ${filePath}: ${size} bytes is over the ${MAX_FILE_BYTES}-byte (5 MiB) scan limit, not read`;
 }
 
 export function checkPath(
@@ -419,6 +469,9 @@ export function buildCorpus(
   // Files reached via `export * from "./mod.js"` somewhere in the scan.
   // Merged into `entrypoints` after the main loop (see rationale below).
   const starReexportTargets = new Set<string>();
+  // Files left out because they were larger than the size limit (see the
+  // Corpus field's own doc).
+  const filesSkippedForSize = new Map<string, number>();
 
   const addExport = (
     filePath: string,
@@ -450,18 +503,28 @@ export function buildCorpus(
   };
 
   for (const filePath of files) {
+    // Decide whether this file is TypeScript/JavaScript from its path and
+    // kind before opening it: a file the corpus would discard anyway (a
+    // binary, a prose file, a non-code kind) is never read, so a large one
+    // of those never costs a read or draws a size skip. `isTypeScriptOrJavaScript`
+    // reads only `kind` and `path`, never `text`, so the probe carries none.
+    const kind = detectFileKind(filePath, config, configAnchor);
+    if (!isTypeScriptOrJavaScript({ path: filePath, text: "", kind })) continue;
+
     let text: string;
-    try {
-      text = fs.readFileSync(filePath, "utf8");
-    } catch {
+    const read = readCapped(filePath);
+    if (read.status === "error") continue;
+    if (read.status === "too-large") {
+      filesSkippedForSize.set(filePath, read.size);
       continue;
     }
+    text = read.text;
+
     const file: FileTarget = {
       path: filePath,
       text,
-      kind: detectFileKind(filePath, config, configAnchor),
+      kind,
     };
-    if (file.kind !== "code" || !isTypeScriptOrJavaScript(file)) continue;
 
     const result = parseTsFile(file);
     if (!result.ok) continue;
@@ -560,7 +623,7 @@ export function buildCorpus(
 
   // ── Resolve package.json entrypoints ──────────────────────────────────────
   const pkgRoot = scanRoot ?? _findNearestPackageRoot(files);
-  if (pkgRoot) _resolveEntrypoints(pkgRoot, entrypoints);
+  if (pkgRoot) _resolveEntrypoints(pkgRoot, entrypoints, filesSkippedForSize);
 
   // `entrypointGlobs` doesn't require a package.json — resolve it whenever
   // globs are configured, independent of the `if (pkgRoot)` branch above,
@@ -591,6 +654,7 @@ export function buildCorpus(
     entrypoints,
     callCountBySymbol,
     unmatchedEntrypointGlobs,
+    filesSkippedForSize,
   };
 }
 
@@ -676,12 +740,21 @@ interface _PkgEntryShape {
  * resolved on-disk are silently skipped (they may be pre-built dist
  * paths that map to no source file in the scan root).
  */
-function _resolveEntrypoints(root: string, into: Set<string>): void {
+function _resolveEntrypoints(
+  root: string,
+  into: Set<string>,
+  skippedForSize: Map<string, number>,
+): void {
   let pkg: _PkgEntryShape;
+  // An unreadable or malformed manifest resolves no entrypoints. One over the
+  // size limit is recorded as well: without its entrypoints a public export
+  // would look unused.
+  const manifest = path.join(root, "package.json");
+  const read = readCapped(manifest);
+  if (read.status === "too-large") skippedForSize.set(manifest, read.size);
+  if (read.status !== "ok") return;
   try {
-    pkg = JSON.parse(
-      fs.readFileSync(path.join(root, "package.json"), "utf8"),
-    ) as _PkgEntryShape;
+    pkg = JSON.parse(read.text) as _PkgEntryShape;
   } catch {
     return;
   }

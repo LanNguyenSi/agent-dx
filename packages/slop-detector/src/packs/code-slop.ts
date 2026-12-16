@@ -3,6 +3,7 @@ import path from "node:path";
 import YAML from "yaml";
 import type { TSESTree } from "@typescript-eslint/types";
 import type {
+  Corpus,
   FileTarget,
   PackDefinition,
   Rule,
@@ -18,6 +19,7 @@ import {
   type AnyNode,
   type ParsedTsFile,
 } from "../util/ts-ast.js";
+import { readCapped, readCappedOrThrow } from "../util/bounded-read.js";
 
 function appliesToCode(file: FileTarget): boolean {
   return isTypeScriptOrJavaScript(file);
@@ -395,7 +397,7 @@ function readPackageVersion(filePath: string): string | null {
       visited.push(dir);
       const pkg = path.join(dir, "package.json");
       if (fs.existsSync(pkg)) {
-        const raw = JSON.parse(fs.readFileSync(pkg, "utf8")) as {
+        const raw = JSON.parse(readCappedOrThrow(pkg)) as {
           version?: string;
         };
         const version = typeof raw.version === "string" ? raw.version : null;
@@ -581,8 +583,9 @@ interface PackageContext {
   // dependency names (all four blocks), the package's own name, and workspace
   // sibling names.
   known: ReadonlySet<string>;
-  // false when no package.json was found above the file — the rule cannot
-  // decide and stays a no-op.
+  // false when no package.json was found above the file, or a manifest the
+  // answer depends on is over the size limit: the rule cannot decide and
+  // stays a no-op.
   found: boolean;
 }
 
@@ -590,9 +593,22 @@ interface PackageContext {
 // repo would otherwise re-walk package.json for every file in a directory.
 const packageContextCache = new Map<string, PackageContext>();
 
+// A manifest over the size limit. Unlike a broken one it is not read as
+// "declares nothing": the names in it are unknown, so the rule cannot decide.
+class ManifestTooLarge extends Error {}
+
+// The text of a manifest, or null when it cannot be read.
+function readManifest(file: string): string | null {
+  const read = readCapped(file);
+  if (read.status === "too-large") throw new ManifestTooLarge(file);
+  return read.status === "ok" ? read.text : null;
+}
+
 function readJsonSafe(file: string): PackageJsonShape | null {
+  const text = readManifest(file);
+  if (text === null) return null;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as PackageJsonShape;
+    return JSON.parse(text) as PackageJsonShape;
   } catch {
     return null;
   }
@@ -601,8 +617,10 @@ function readJsonSafe(file: string): PackageJsonShape | null {
 // Mirror of readJsonSafe for YAML files (e.g. pnpm-workspace.yaml).
 // Returns the parsed object, or null on any read/parse error.
 function readYamlSafe(file: string): unknown {
+  const text = readManifest(file);
+  if (text === null) return null;
   try {
-    return YAML.parse(fs.readFileSync(file, "utf8")) as unknown;
+    return YAML.parse(text) as unknown;
   } catch {
     return null;
   }
@@ -742,7 +760,17 @@ function readPackageContext(filePath: string): PackageContext {
   const startDir = path.dirname(path.resolve(filePath));
   const cached = packageContextCache.get(startDir);
   if (cached) return cached;
+  try {
+    return findPackageContext(startDir);
+  } catch (error) {
+    if (!(error instanceof ManifestTooLarge)) throw error;
+    const miss: PackageContext = { known: new Set(), found: false };
+    packageContextCache.set(startDir, miss);
+    return miss;
+  }
+}
 
+function findPackageContext(startDir: string): PackageContext {
   // Phase 1 — walk up to the nearest package.json (the file's own package).
   const chain: string[] = [];
   let dir = startDir;
@@ -1066,6 +1094,15 @@ const stubBody: Rule = {
   },
 };
 
+/**
+ * Whether the corpus pass left a file out for its size. That file may hold the
+ * reference or the call a cross-file rule did not find, so the rule reports
+ * nothing (docs/configuration.md, "File size limit").
+ */
+function isIncomplete(corpus: Corpus): boolean {
+  return (corpus.filesSkippedForSize?.size ?? 0) > 0;
+}
+
 // ─────────────────────────── Rule 8: unused export (corpus-aware) ────────────
 
 const unusedExport: Rule = {
@@ -1081,6 +1118,8 @@ const unusedExport: Rule = {
     // Bail early when corpus is absent; preserves backward compat with direct
     // rule.check() calls in unit tests that do not build a corpus.
     if (!ctx.corpus) return [];
+
+    if (isIncomplete(ctx.corpus)) return [];
 
     const { exportsByFile, referencingFilesByName, entrypoints } = ctx.corpus;
 
@@ -1142,6 +1181,7 @@ const singleCallsiteHelper: Rule = {
   appliesTo: appliesToCode,
   check(ctx: RuleContext): Violation[] {
     if (!ctx.corpus) return [];
+    if (isIncomplete(ctx.corpus)) return [];
 
     const { callCountBySymbol, entrypoints } = ctx.corpus;
 
