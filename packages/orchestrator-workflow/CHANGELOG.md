@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The package no longer has a `prepublishOnly` script. The publish workflow
+  already runs build and tests as steps before `npm publish`, so a release ran
+  both twice inside one job timeout. A publish by hand has to run
+  `npm run build` and `npm test` first.
+
 ## [0.63.0] - 2026-12-15
 
 ### Added
