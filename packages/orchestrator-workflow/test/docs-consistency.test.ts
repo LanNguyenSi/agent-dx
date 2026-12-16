@@ -171,7 +171,7 @@ function phraseBoundedSlice(
  *   2. Outward actions only by the orchestrator. Sites: the charter and
  *      trust-and-outward.md; pinned in outward-actions.test.ts.
  *   3. The review gate severities and waiver authority. Sites: the charter,
- *      for the docs-only closing options review-and-recovery.md, and, for the
+ *      for the docs-only closure review-and-recovery.md, and, for the
  *      review method class mapping, delegation-and-tiers.md.
  *   4. The reviewer's read-only rule. Site: assets/agents/reviewer.md.
  *
@@ -845,6 +845,18 @@ describe("the mutation_probes contract fixes its sub-field names, enums, and rea
       "can no longer be applied (reason: `target text no longer present`)";
     expect(implementerMd).toContain(noDefinition);
     expect(implementerMd).toContain(noLongerPresent);
+  });
+
+  it("step 6 names an earlier probe by its definition, and leaves what the Definition column may name to the template", () => {
+    const evidence = unwrap(
+      readAsset("skill/references/evidence-and-probes.md"),
+    );
+    expect(evidence).toContain(
+      "naming each by its mutant definition (file, anchor, before, after), read where the row's Definition column says, not merely by its id; a probe whose definition the template counts as not recorded cannot be replayed and is `not_applicable` (reason: `no definition recorded`), not a regression.",
+    );
+    expect(evidence).toContain(
+      "The text above that table says what the Definition column may name and what to save before filling a row.",
+    );
   });
 
   /**
@@ -3215,7 +3227,7 @@ describe("safety core: the docs-only closing delta stays narrowly bounded at the
   it("states the two sentences of the rule whole", () => {
     for (const rule of rules) {
       expect(rule).toContain(
-        "After independent review, the orchestrator may close a docs-only delta without another reviewer round only when its entire unreviewed delta is explanatory documentation, comments, or citations; has no source- or test-file edits or semantic changes to executable commands, configuration, policy, instructions, or behavior; and closes only low/medium documentation or maintainability findings.",
+        "After independent review, the orchestrator may close a docs-only delta without another reviewer round only when its entire unreviewed delta is explanatory documentation, comments in documentation files, or citations; has no source- or test-file edits or semantic changes to executable commands, configuration, policy, instructions, or behavior; and closes only low/medium documentation or maintainability findings.",
       );
       expect(rule).toContain(
         "It never closes a high/critical or other ineligible finding, and records the concrete verification in a `05-review-findings.md` row with its Severity and Decision headers unchanged and Decision `accepted`.",
@@ -3229,7 +3241,7 @@ describe("safety core: the docs-only closing delta stays narrowly bounded at the
       expect(rule).toContain("without another reviewer round");
       expect(rule).toContain("entire unreviewed delta");
       expect(rule).toContain(
-        "explanatory documentation, comments, or citations",
+        "explanatory documentation, comments in documentation files, or citations",
       );
     }
   });
@@ -5815,7 +5827,7 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     start: 57,
     end: 57,
     anchorKey: "42832de5",
-    paragraphLine: 323,
+    paragraphLine: 238,
     uncitedLines: [91],
     claim:
       'line 57 cites the `00-goal.md carries the run-base marker line byte-exactly, w…` test (`"<!-- solution-acceptance: run-base = TODO -->",`); uncited 91 is instead line 91 in the `the keyed run-base placeholder line sits directly below the…` test (`line.includes("<!-- solution-acceptance: run-base = TODO -->"),`), a different site the citing sentence never names.',
@@ -5852,9 +5864,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 73,
     anchorKey: "ea438f34",
     paragraphLine: 185,
-    uncitedLines: [602],
+    uncitedLines: [523],
     claim:
-      "line 73 cites the test that 00-goal.md carries the keyed run-base placeholder line byte-exactly; uncited 602 repeats the identical marker line at a wholly separate site the citing sentence never names.",
+      "line 73 cites the test that 00-goal.md carries the keyed run-base placeholder line byte-exactly; uncited 523 repeats the identical marker line at a wholly separate site the citing sentence never names.",
   },
   {
     doc: "run-state-lifecycle-and-markers.md",
@@ -5864,9 +5876,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 95,
     anchorKey: "3cd8bcb0",
     paragraphLine: 189,
-    uncitedLines: [602],
+    uncitedLines: [523],
     claim:
-      "line 95 cites the test that the keyed run-base placeholder line sits directly below the unkeyed one; uncited 602 repeats the identical marker line at a wholly separate site the citing sentence never names.",
+      "line 95 cites the test that the keyed run-base placeholder line sits directly below the unkeyed one; uncited 523 repeats the identical marker line at a wholly separate site the citing sentence never names.",
   },
   {
     doc: "run-state-lifecycle-and-markers.md",
@@ -10065,150 +10077,46 @@ describe("safety core: the reviewer's in-place exception is pinned whole at revi
 });
 
 /**
- * Safety core, rule 3 (continued): the second closing option, for a medium
- * `docs` or `tests` finding, never reaches a high or critical finding and
- * never closes a fix that changes code, configuration or instruction
- * semantics. Its load-bearing clauses are pinned as whole sentences at the
- * same site, the Docs-only closure section of the review and recovery
- * reference.
+ * Safety core, rule 3 (continued): the docs-only closure is the only closing
+ * option. Its adversarial-class exclusion and its configuration definition
+ * are pinned as whole sentences at the same site, the Docs-only closure
+ * section of the review and recovery reference; the category limit and the
+ * high/critical exclusion are pinned in the closing-delta describe above.
  */
-describe("safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference", () => {
+describe("safety core: the docs-only closure is the only closing option at the review and recovery reference", () => {
   const recovery = readAsset("skill/references/review-and-recovery.md");
   const sectionStart = recovery.indexOf("## Docs-only closure");
   const sectionEnd = recovery.indexOf("## Final acceptance rule");
   const section = unwrap(recovery.slice(sectionStart, sectionEnd));
-  const optionStart = section.indexOf("A second closing option covers");
-  const option = section.slice(optionStart);
 
-  it("sits in the Docs-only closure section after the first option (sanity: not vacuously true)", () => {
+  it("sits between its heading and the Final acceptance rule heading (sanity: not vacuously true)", () => {
     expect(sectionStart).toBeGreaterThanOrEqual(0);
     expect(sectionEnd).toBeGreaterThan(sectionStart);
-    expect(optionStart).toBeGreaterThan(
-      section.indexOf("It never closes a high/critical or other ineligible"),
-    );
+    expect(section).toContain("After independent review");
   });
 
-  it("names the two finding categories and the independent-review precondition", () => {
-    expect(option).toContain(
-      "A second closing option covers a medium finding in the category the reviewer reported (`docs` or `tests`).",
-    );
-    expect(option).toContain(
-      "After independent review, the orchestrator may close such a finding without another reviewer round only when the task's entire unreviewed delta consists of fixes of these two classes.",
-    );
-  });
-
-  it("states the explanatory-text class without letting instruction semantics change", () => {
-    expect(option).toContain(
-      "The first class changes only explanatory text: documentation, comments, citations, or explanatory prose in an instruction file that changes no instruction semantics.",
-    );
-  });
-
-  it("counts text that a tool consumes as data or configuration as configuration, not explanatory text", () => {
-    expect(option).toContain(
-      "Text that a tool consumes as data or configuration counts as configuration, not explanatory text: comment directives (lint, type-check, coverage, formatter, or test-environment directives, shebangs, build tags), document frontmatter such as a bundle's `sources:` list, and any part of a documentation or instruction file that a test or tool reads as data (markers, pinned sentences).",
-    );
-  });
-
-  it("keeps citations, anchored ones included, as explanatory text", () => {
-    expect(option).toContain(
-      "Citations, anchored ones included, stay explanatory text.",
-    );
-  });
-
-  it("makes the configuration definition govern the first option too", () => {
+  it("is no review round and is withheld from a task whose delta, or any round of it, was of the adversarial class", () => {
     expect(section).toContain(
-      "What counts as explanatory text for this option is limited by the definition of configuration under the second option below, which governs both options.",
+      "Such a closure is not a review round and is unavailable on a task whose delta, or any round of it, was of the `adversarial` class ([delegation and tiers](delegation-and-tiers.md)).",
     );
   });
 
-  it("states the test class with its no-loosening bound", () => {
-    expect(option).toContain(
-      "The second class adds tests or tightens existing ones, with no assertion removed or loosened and no test deleted or skipped.",
+  it("states the general configuration rule, with directives, frontmatter, markers and pinned sentences as examples, and keeps citations explanatory", () => {
+    expect(section).toContain(
+      "Text that a tool or test reads as data is configuration, not explanatory text, such as comment directives, frontmatter like `sources:`, markers, and pinned sentences; citations stay explanatory text.",
     );
   });
 
-  it("closes a test-class fix only when every added, changed, or removed line belongs to an added assertion in an existing test case or a new test case in an existing test file", () => {
-    expect(option).toContain(
-      "This test class closes a fix only when the fix changes existing test files exclusively and every line it adds, changes, or removes is part of an assertion added inside an existing test case or part of a new test case added to an existing test file, where a new test case is the call or declaration that defines it and its body.",
-    );
-  });
-
-  it("keeps every existing assertion in place and counts a rewritten expected value as loosening", () => {
-    expect(option).toContain(
-      "An added assertion leaves every existing assertion in place: none is removed, rewritten, or loosened, and rewriting an existing test's expected value counts as loosening.",
-    );
-  });
-
-  it("allows several new test cases and added assertions in one fix and counts a describe wrapper of only new cases as part of them", () => {
-    expect(option).toContain(
-      "One fix may add several new test cases and add assertions next to them; a new `describe` block whose body holds nothing but new test cases counts as part of those new test cases, and so do blank lines that separate a new test case from its neighbours.",
-    );
-  });
-
-  it("keeps the reviewer round for every other change: new files, helpers, fixtures, entries, imports, lines outside a test case, configuration", () => {
-    expect(option).toContain(
-      "Anything else keeps the reviewer round: a new file of any kind (a test file, helper, fixture, snapshot, or golden file); a helper, fixture, snapshot, golden file, or allowlist or exemption entry that the fix adds or changes anywhere but inside a new test case; an import; a module mock (`vi.mock` or `jest.mock`) wherever it is written, since the runner hoists it to module level; any other line outside a test case, such as a hook (`beforeEach`, `beforeAll`, a Go `TestMain`, a pytest `setup_module` or autouse fixture), or module-level or init-time code (a pytest module-level patch, a Go `func init()`, a package-level initializer); and a configuration change.",
-    );
-  });
-
-  it("counts `.only` and a narrowing condition as loosening without exception", () => {
-    expect(option).toContain(
-      "Adding `.only` or a condition that narrows a test counts as loosening without exception.",
-    );
-  });
-
-  it("excludes a finding the reviewer marked repeated and delta-introduced, and a task whose escalation budget has fired", () => {
-    expect(option).toContain(
-      "A finding the reviewer marked `recurrence: repeated` with `introduced_by_delta` `yes` or `unknown`, and any fix on a task whose Review-round escalation budget has fired, is not eligible for this option: those rules govern and the next attempt goes through the reviewer subagent.",
-    );
-  });
-
-  it("keeps the reviewer round for a fix that changes code, configuration, or instruction semantics", () => {
-    expect(option).toContain(
-      "A fix that changes code, configuration, or instruction semantics keeps the reviewer round, whatever the finding's category.",
-    );
-  });
-
-  it("keeps high and critical findings blocking under both closing options", () => {
-    expect(option).toContain(
-      "High and critical findings stay blocking: neither closing option closes one, and accepting one follows the waiver rules.",
-    );
-  });
-
-  it("records the closure in the review-findings row with the evidence list", () => {
-    expect(option).toContain(
-      "Record the closure in the `05-review-findings.md` row with its Severity and Decision headers unchanged and Decision `accepted`: the finding, the fix commit, the test run as the package's full test command (plus the type-check when a test or source file was touched) with its exit code, a killed mutation probe for each added assertion and each new test case, and the bundle check result where the repository has a knowledge bundle.",
-    );
-  });
-
-  it("is not a review round for the cap, the halt rule, the escalation budget, or the fix-regression decision point", () => {
-    expect(option).toContain(
-      "Such a closure is not a review round: it counts toward none of the cap in Pinned-prose changes, the Round-2 halt rule, the Review-round escalation budget, or the Fix-regression decision point.",
-    );
-  });
-
-  it("withholds the first option from an adversarial-class task and limits the second to test-only fixes", () => {
-    expect(option).toContain(
-      "On a task of the `adversarial` class, the classes listed in the `adversarial` row of [delegation and tiers](delegation-and-tiers.md), the first option (the docs-only closure above) is not available, and the second option closes a finding only when the fix changes test files exclusively: its explanatory-text class is not available there and its test class is.",
-    );
-  });
-
-  it("takes the adversarial class from the delta or from any round given the adversarial class", () => {
-    expect(option).toContain(
-      "A task is of the `adversarial` class when its delta falls in a class that row lists or when any round of the task was given the `adversarial` class (the task's class follows Fix and delta rounds in [delegation and tiers](delegation-and-tiers.md)), so a docs-only fix on such a task does not qualify.",
-    );
-  });
-
-  it("keeps the reviewer round for any non-test fix on an adversarial-class task", () => {
-    expect(option).toContain(
-      "A fix that touches anything other than test files (documentation, wording, instructions, configuration, or non-test code) on such a task goes through a reviewer round.",
-    );
-  });
-
-  it("applies the same line-level test class on an adversarial-class task", () => {
-    expect(option).toContain(
-      "On such a task the test class is the same as under the second option: a fix closes only when every line it adds, changes, or removes is part of an added assertion in an existing test case or of a new test case in an existing test file, so a new or changed helper, fixture, snapshot, or golden file, an import, a module mock wherever it is written, or any other line outside a test case keeps the reviewer round there too.",
-    );
+  it("offers no second closing option for a medium finding or a test-only fix, and stays at most 12 lines", () => {
+    const body = recovery
+      .slice(sectionStart, sectionEnd)
+      .split(/\r?\n/)
+      .slice(2)
+      .filter((line) => line.trim() !== "");
+    expect(body.length).toBeLessThanOrEqual(12);
+    expect(section).not.toContain("second closing option");
+    expect(section).not.toContain("test class");
+    expect(unwrap(recovery)).not.toContain("closing options");
   });
 });
 
@@ -10277,9 +10185,9 @@ describe("safety core: the review method and tier class list stays pinned at the
     );
   });
 
-  it("leaves the closing options of the review and recovery reference to that reference", () => {
+  it("leaves the docs-only closure of the review and recovery reference to that reference", () => {
     expect(section).toContain(
-      "The closing options in [review and recovery](review-and-recovery.md) are not review rounds and are governed there, not here.",
+      "The docs-only closure in [review and recovery](review-and-recovery.md) is not a review round and is governed there, not here.",
     );
   });
 
@@ -10486,7 +10394,7 @@ const NARROW_ROUNDS_SECTION = [
   ].join(" "),
   [
     "The killing test file of a probe is the file or files of the failing tests the runner's verdict, the return's `tests.executed` entry, or the probe's plan or result reference names for it.",
-    "The orchestrator records the artifact naming them as the probe's result reference in the Optional Probe Plan and Result Index of `04-implementation-summary.md`, and a narrow briefing names them beside each earlier probe's definition; a probe named without one is replayed.",
+    "The orchestrator records them in the Killing Test File column of the Mutation Probes table of `04-implementation-summary.md`, and a narrow briefing names them beside each earlier probe's definition; a probe named without one is replayed.",
   ].join(" "),
   [
     "The briefing still names every earlier probe by its definition, as step 6 of the [detailed workflow](evidence-and-probes.md) says.",

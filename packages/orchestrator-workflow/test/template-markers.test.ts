@@ -359,7 +359,7 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
     expect(risksIndex).toBeGreaterThan(mutationProbesIndex);
   });
 
-  it("carries a header row with Round, Mutant, File, Anchor, Before, After, Verified Applied Via, Result, Expectation, Reason, Restored Verified, and Replayed columns", () => {
+  it("carries a compact header row with Round, Mutant and File, Result, Killing Test File, and Definition columns", () => {
     const mutationProbesIndex = implementationTemplate.indexOf(
       "### Mutation Probes",
     );
@@ -375,21 +375,14 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
       .map((cell) => cell.trim().toLowerCase());
     expect(cells).toEqual([
       "round",
-      "mutant",
-      "file",
-      "anchor",
-      "before",
-      "after",
-      "verified applied via",
+      "mutant and file",
       "result",
-      "expectation",
-      "reason",
-      "restored verified",
-      "replayed",
+      "killing test file",
+      "definition",
     ]);
   });
 
-  it("states Before/After cells hold a single-line excerpt, with the full text or diff elsewhere for multi-line or patch-form mutants", () => {
+  it("keeps the full mutant definition out of the table and states that an unreachable definition counts as not recorded", () => {
     const mutationProbesIndex = implementationTemplate.indexOf(
       "### Mutation Probes",
     );
@@ -398,51 +391,9 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
       .slice(mutationProbesIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
-      "Before/After cells hold a single-line excerpt",
+      "The full definition (file, anchor, before, after, how the mutant was verified applied, expectation, restoration) stays out of the row: Definition names the path of the saved implementer return or the runner's result file, a resolved immutable plan-and-result reference (the Persisted probe plans section of the skill's `references/evidence-and-probes.md` says what it carries and when it counts), or a fenced block under the table (any run mode). Before filling the row, save the return or result file under the run's `evidence/`, unless the run already keeps it as a file. A definition not reachable there counts as not recorded; an older row that holds its definition inline still counts as recorded.",
     );
-    expect(sectionText).toContain(
-      "the full text or diff in the implementer report or a fenced block directly under the table",
-    );
-  });
-
-  /**
-   * Reviewer round-2 finding: nothing tied the template's Mutation Probes
-   * columns to the implementer output contract's `mutation_probes`
-   * sub-field list, so the two could drift independently (a column
-   * renamed or dropped in one without the other) with no test to catch
-   * it. This derives both lists programmatically -- the template's header
-   * row (dropping the "round" column, which is about which round a probe
-   * was named in, not a `mutation_probes` sub-field) and implementer.md's
-   * YAML sub-field order (dropping the `mutation_probes` array key itself)
-   * -- and asserts they agree.
-   */
-  it("the template's Mutation Probes columns and the mutation_probes contract's sub-field list agree", () => {
-    const implementerMd = readAsset("agents/implementer.md");
-    const match = implementerMd.match(/^mutation_probes:\n(?: {2}.+\n)*/m);
-    expect(
-      match,
-      "mutation_probes block not found in implementer.md",
-    ).toBeTruthy();
-    const subFieldNames = [
-      ...(match as RegExpMatchArray)[0].matchAll(/^\s*(?:- )?(\w+):/gm),
-    ]
-      .map((m) => m[1])
-      .filter((name) => name !== "mutation_probes");
-
-    const mutationProbesIndex = implementationTemplate.indexOf(
-      "### Mutation Probes",
-    );
-    const tableText = implementationTemplate.slice(mutationProbesIndex);
-    const headerRow = tableText
-      .split(/\r?\n/)
-      .find((line) => line.trim().startsWith("|") && /round/i.test(line));
-    const columnNames = (headerRow ?? "")
-      .split("|")
-      .slice(1, -1)
-      .map((cell) => cell.trim().toLowerCase().replace(/ /g, "_"))
-      .filter((name) => name !== "round");
-
-    expect(columnNames).toEqual(subFieldNames);
+    expect(implementationTemplate).not.toContain("Probe Plan and Result Index");
   });
 });
 
@@ -451,9 +402,8 @@ describe("04-implementation-summary.md Mutation Probes subsection", () => {
  * rather than the class itself, so the class routinely recurred at a new
  * site in a later review round. This pins the added "Class Closure"
  * subsection, one row per fix round, sitting between the Mutation Probes
- * subsection (whose own probes a fix round also names) and the Optional
- * Probe Plan and Result Index, both still between Test Evidence and
- * Risks / Notes.
+ * subsection (whose own probes a fix round also names) and Runbooks
+ * Consulted, both after Test Evidence and before Risks / Notes.
  */
 describe("04-implementation-summary.md Class Closure subsection", () => {
   const implementationTemplate = readAsset(
@@ -464,20 +414,20 @@ describe("04-implementation-summary.md Class Closure subsection", () => {
     expect(implementationTemplate).toContain("### Class Closure");
   });
 
-  it("places the Class Closure subsection between Mutation Probes and the Optional Probe Plan and Result Index", () => {
+  it("places the Class Closure subsection between Mutation Probes and Runbooks Consulted", () => {
     const mutationProbesIndex = implementationTemplate.indexOf(
       "### Mutation Probes",
     );
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
-      "### Optional Probe Plan and Result Index",
+    const runbooksIndex = implementationTemplate.indexOf(
+      "## Runbooks Consulted",
     );
     const risksIndex = implementationTemplate.indexOf("## Risks / Notes");
     expect(mutationProbesIndex).toBeGreaterThanOrEqual(0);
     expect(classClosureIndex).toBeGreaterThan(mutationProbesIndex);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
-    expect(risksIndex).toBeGreaterThan(probePlanIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
+    expect(risksIndex).toBeGreaterThan(runbooksIndex);
   });
 
   it("carries a header row with Round, Class, Enumeration Command, Sites, and Closure Kind columns", () => {
@@ -505,13 +455,13 @@ describe("04-implementation-summary.md Class Closure subsection", () => {
   it("states the closure-kind enum (no not_applicable, since a row exists only for a fix round) and the blank-when-not-enumerated rule", () => {
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
-      "### Optional Probe Plan and Result Index",
+    const runbooksIndex = implementationTemplate.indexOf(
+      "## Runbooks Consulted",
     );
     expect(classClosureIndex).toBeGreaterThanOrEqual(0);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
     const sectionText = implementationTemplate
-      .slice(classClosureIndex, probePlanIndex)
+      .slice(classClosureIndex, runbooksIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
       "(`enumerated | source`) the implementer reported in `class_closure`",
@@ -523,35 +473,6 @@ describe("04-implementation-summary.md Class Closure subsection", () => {
     expect(sectionText).toContain(
       "`not_applicable` never appears in this table",
     );
-  });
-});
-
-describe("04-implementation-summary.md Mutation Probes / Class Closure placement guard", () => {
-  const implementationTemplate = readAsset(
-    "templates/04-implementation-summary.md",
-  );
-
-  /**
-   * Review round 3 finding (LOW): SKILL.md step 6's Before/After
-   * single-line-excerpt sentence had no cross-copy pin, unlike the
-   * template's own copy of the same rule above. Both state the same
-   * rule (a single-line excerpt in the table cell, with the full text or
-   * a diff placed elsewhere for a multi-line, `|`-containing, or
-   * patch-form mutant); this pins the shared key phrases in both.
-   */
-  it("SKILL.md step 6 states the same Before/After single-line-excerpt rule as the template note", () => {
-    const skillMd = readAsset("skill/SKILL.md");
-    const sharedPhrases = [
-      "cells hold a single-line excerpt",
-      "multi-line",
-      "unescaped `|`",
-      "patch/diff",
-      "fenced block",
-    ];
-    for (const phrase of sharedPhrases) {
-      expect(skillMd).toContain(phrase);
-      expect(implementationTemplate).toContain(phrase);
-    }
   });
 });
 
@@ -688,13 +609,13 @@ describe("04-implementation-summary.md table marker rows", () => {
   it("the Class Closure subsection routes an unclosed site of the row's class to Risks / Notes", () => {
     const classClosureIndex =
       implementationTemplate.indexOf("### Class Closure");
-    const probePlanIndex = implementationTemplate.indexOf(
-      "### Optional Probe Plan and Result Index",
+    const runbooksIndex = implementationTemplate.indexOf(
+      "## Runbooks Consulted",
     );
     expect(classClosureIndex).toBeGreaterThanOrEqual(0);
-    expect(probePlanIndex).toBeGreaterThan(classClosureIndex);
+    expect(runbooksIndex).toBeGreaterThan(classClosureIndex);
     const sectionText = implementationTemplate
-      .slice(classClosureIndex, probePlanIndex)
+      .slice(classClosureIndex, runbooksIndex)
       .replace(/\s+/g, " ");
     expect(sectionText).toContain(
       "An unclosed site of the row's class is named in Risks / Notes with the reason.",

@@ -3,7 +3,7 @@ type: invariant
 title: Review gate and waiver semantics
 description: Review is never skipped; the severity ladder, waiver rules, and the Decision-column vocabulary that gate acceptance across policy, skill, and templates.
 tags: [review-gate, waivers, severity-ladder, decision-legend, misfire-rule]
-timestamp: 2026-12-16T13:23:25Z
+timestamp: 2026-12-16T14:03:13Z
 sources:
   - packages/orchestrator-workflow/assets/agents-md-section.md
   - packages/orchestrator-workflow/assets/agents/reviewer.md
@@ -52,7 +52,7 @@ rules; this prevents a reproduced pre-existing issue from consuming the
 delta's bounded-review budget. Attribution is the second of the halt's two
 clauses, and both sites carrying the halt state both: step 8 halts "at the
 first `recurrence: repeated` finding whose class a previous round's fix already addressed and whose `introduced_by_delta` is `yes` or `unknown`"
-(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:344#"Halt at the first"`),
+(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:343#"Halt at the first"`),
 and the Round-2 halt rule's own cross-reference to step 8 states the
 identical scope, both clauses
 (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:84#"Step 8 of the detailed workflow states the operational"`),
@@ -156,14 +156,14 @@ explanatory documentation, comments, or citations. It excludes source- and
 test-file edits and semantic changes to executable commands, configuration,
 policy, instructions, or behavior; it applies only to low/medium
 documentation or maintainability findings and never to high/critical or any
-other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:293#"ineligible finding, and records the concrete verification in a"`). This is a closing
+other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:292#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
 option after review, not an exception to the review requirement or the waiver
 rules above.
 
 For an eligible closure, record the concrete verification in a
 `05-review-findings.md` row without changing its Severity or Decision headers,
 and set the row's Decision to `accepted`
-(`review-and-recovery.md:295#"and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
+(`review-and-recovery.md:294#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
 No reader or template schema changes: the existing Decision legend and all
 high/critical waiver and escalation rules continue to apply. The rule moved
 out of the always-loaded charter into the review and recovery reference, which
@@ -171,124 +171,39 @@ is now its one site; the charter only points to it
 (`agents-md-section.md:44#"The docs-only closure rule and the escalation budget are in the skill's"`), and step 8 of
 the detailed workflow does the same. It is
 pinned as sentences at that site only, in
-`test/docs-consistency.test.ts:3202#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
+`test/docs-consistency.test.ts:3214#"safety core: the docs-only closing delta stays narrowly bounded at the review and recovery reference"`.
 
-A second closing option sits in the same section, with its own conditions
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:299#"A second closing option covers a medium finding in the category"`).
-After independent review, the orchestrator may close a *medium* finding in the
-category the reviewer reported (`docs` or `tests`) without another reviewer
-round when the task's entire unreviewed delta consists of fixes of two classes:
-only explanatory text, or tests added or existing tests tightened with no
-assertion removed or loosened and no test deleted or skipped
-(`review-and-recovery.md:311#"The second class adds tests or"`).
-Text that a tool consumes as data or configuration counts as configuration,
-not explanatory text: comment directives (lint, type-check, coverage,
-formatter, or test-environment directives, shebangs, build tags), document
-frontmatter such as a bundle's `sources:` list, and any part of a
-documentation or instruction file that a test or tool reads as data (markers,
-pinned sentences), so a documentation file that a test reads as data is
-configuration and closes under neither option
-(`review-and-recovery.md:305#"semantics. Text that a tool consumes as data or configuration counts as"`).
-Citations, anchored ones included, stay explanatory text, so a citation fix
-stays closable under either option on a task outside the `adversarial` class;
-on an `adversarial`-class task only test-only fixes close, and a citation fix,
-being documentation, keeps the reviewer round
-(`review-and-recovery.md:310#"pinned sentences). Citations, anchored ones included, stay explanatory text."`;
-`review-and-recovery.md:354#"the classes listed in the"`).
-The definition governs the first option too: what counts as explanatory text
-there is limited by it
-(`review-and-recovery.md:295#"What counts as explanatory text for this option is"`).
-The test class is bounded line by line, not by who reads a change: it closes a
-fix only when the fix changes existing test files exclusively and every line
-it adds, changes, or removes is part of an assertion added inside an existing
-test case or part of a new test case added to an existing test file, the new
-test case being the call or declaration that defines it and its body, so a new
-`it(...)` in an existing file, or a new Go `func TestX` in an existing
-`_test.go` file, can close a finding
-(`review-and-recovery.md:313#"This test class closes a fix only when the fix changes existing test files"`).
-An added assertion leaves every existing assertion in place, and rewriting an
-existing test's expected value counts as loosening, so a changed expected
-value keeps the round
-(`review-and-recovery.md:318#"An added assertion leaves every existing assertion in place: none is removed,"`).
-One fix may combine several new test cases and added assertions, and a new
-`describe` block whose body holds nothing but new test cases counts as part of
-them, as do the blank lines that separate a new test case from its neighbours
-(`review-and-recovery.md:321#"One fix may add several new test cases and add assertions next to them; a"`).
-Everything else keeps the reviewer round: a new file of any kind (test file,
-helper, fixture, snapshot, golden file), a helper, fixture, snapshot, golden
-file, or allowlist or exemption entry added or changed anywhere but inside a
-new test case, an import, a module mock such as `vi.mock` wherever it is
-written (the runner hoists it to module level), any other line outside a test
-case (a hook such as `beforeEach` or a Go `TestMain`, module-level or
-init-time code such as a Go `func init()`), and a configuration change
-(`review-and-recovery.md:325#"Anything else keeps the reviewer round: a new file of any kind (a test file,"`).
-An orchestrator decides eligibility from the diff alone, with no search for
-readers: a new fixture file, a new helper, a new allowlist entry, or a new
-import keeps the round whatever reads it. The boundary is lexical, so state
-that a new test case leaves behind when it runs (an unrestored spy, an
-environment variable it sets) is not judged by this rule; that residual is
-accepted, and the probe requirement below still asks each new test case to
-discriminate.
-This rule replaces an earlier dependent-test exception, so neither
-dependent-test evidence nor a search for readers is asked for.
-Adding `.only` or a condition that narrows a test counts as loosening
-without exception
-(`review-and-recovery.md:334#"a condition that narrows a test counts as loosening without"`).
-Unlike the first option it may touch test files, which is why the bound and
-the probe requirement below exist: a test change can hide a behaviour change.
-A fix that changes code, configuration, or instruction semantics keeps the
-reviewer round
-(`review-and-recovery.md:335#"exception. A fix that changes code, configuration, or instruction semantics"`).
-The halt exclusion reads the reviewer's markers, not the orchestrator's
-judgement: a finding marked `recurrence: repeated` with `introduced_by_delta`
-`yes` or `unknown`, and any fix on a task whose Review-round escalation budget
-has fired, are not eligible, so those rules govern
-(`review-and-recovery.md:339#"fired, is not eligible for this option: those rules govern and the next"`),
-and high and critical findings stay blocking under both options
-(`review-and-recovery.md:341#"High and critical findings stay blocking: neither closing option closes one,"`).
-The closure is recorded in the same `05-review-findings.md` row, Decision
-`accepted`, with the finding, the fix commit, the test run as the package's
-full test command (plus the type-check when a test or source file was touched)
-with its exit code, a killed mutation probe for each added assertion and each
-new test case, and the bundle check result where the repository has a
-knowledge bundle
-(`review-and-recovery.md:346#"was touched) with its exit code, a killed mutation probe for each added"`;
-`review-and-recovery.md:347#"bundle check result where the"`). It is
-not a review round, so it counts toward neither the test-adequacy cap, the
-Round-2 halt rule, the Review-round escalation budget nor the Fix-regression
-decision point
-(`review-and-recovery.md:348#"closure is not a review round: it"`).
-On a task of the `adversarial` class the first option is not available and the
-second closes a finding only when the fix changes test files exclusively
-(`review-and-recovery.md:354#"the classes listed in the"`).
-A task is of that class when its delta falls in a class the `adversarial` row
-lists or when any round of the task was given the `adversarial` class, so a
-docs-only fix on such a task does not qualify, and any fix other than one
-confined to test files goes through a reviewer round; on such a task the test
-class is the same line-level rule as under the second option, so a new or
-changed helper, fixture, snapshot, or golden file, an import, or any other
-line outside a test case keeps the round there too
-(`review-and-recovery.md:359#"when its delta falls in a class that row lists or"`;
-`review-and-recovery.md:360#"when any round of the task was given the"`;
-`review-and-recovery.md:365#"such a task goes through a reviewer round. On such a task the test class is"`).
-The clauses are pinned as whole sentences
-in `test/docs-consistency.test.ts:10075#"safety core: the docs-or-test medium closing option stays bounded at the review and recovery reference"`, and
-their single site in `test/charter.test.ts:188#"sits only in review-and-recovery.md"`.
+The docs-only closure is the only closing option. Text that a tool or test
+reads as data (comment directives, a bundle's `sources:` frontmatter, markers,
+pinned sentences) is configuration, not explanatory text, while citations stay
+explanatory text, and a source or test file edit, comment-only ones included,
+takes a reviewer round
+(`review-and-recovery.md:289#"has no source- or test-file edits"`,
+`review-and-recovery.md:296#"Text that a tool or test reads as"`).
+Such a closure is not a review round, so it counts toward neither the
+test-adequacy cap, the Round-2 halt rule, the Review-round escalation budget
+nor the Fix-regression decision point, and it is unavailable on a task whose
+delta, or any round of it, was of the `adversarial` class
+(`review-and-recovery.md:294#"Such a closure is not a review round and is"`).
+The clauses are pinned as whole sentences in
+`test/docs-consistency.test.ts:10086#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
+and their single site in
+`test/charter.test.ts:187#"the docs-only closure's bounds are normative once"`.
 
 ## The Decision legend in 05-review-findings.md
 
 detailed workflow reference is the transfer instruction: "transfer each finding from the
 reviewer output contract into the table's columns as-is, keeping the
 Severity and Decision headers unchanged, since those two are what the
-orchestrator-workflow completeness reader verifies" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:262#"those two are what the orchestrator-workflow completeness reader verifies; for every"`).
+orchestrator-workflow completeness reader verifies" (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:261#"those two are what the orchestrator-workflow completeness reader verifies; for every"`).
 Immediately after that quote, detailed workflow reference also carries a 0.13.0 addition
-on the same table's placeholder/legend row (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:266#"rows as the template never having been filled in. When"`): replace it
+on the same table's placeholder/legend row (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:265#"rows as the template never having been filled in. When"`): replace it
 when transferring findings, delete it outright for a genuine zero-findings
 review; full treatment (the mixed-state bypass it closes, the mirrored
 template comment, the reader's literal match) is out of scope here, see
 [run-state-lifecycle-and-markers.md](run-state-lifecycle-and-markers.md).
 Immediately after the placeholder-row rule, step 7 also carries the 0.14.0
-reproduction requirement (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:273#"lint): only claims that could vary run to run trigger"`); full treatment is out of scope
+reproduction requirement (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:272#"lint): only claims that could vary run to run trigger"`); full treatment is out of scope
 here, see [Reproduction requirement](#reproduction-requirement-0140) below.
 The table header is `Severity | Category | Description | Suggested Fix |
 Decision` (`05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`). Its Decision legend comment
@@ -318,7 +233,7 @@ Two machine-readable markers sit next to the prose gate: `<!--
 solution-acceptance: acceptance-recommendation = TODO -->`
 (`05-review-findings.md:34#"<!-- solution-acceptance: acceptance-recommendation = TODO -->"`) and `<!-- solution-acceptance: final-status =
 TODO -->` (`06-handoff.md:63#"<!-- solution-acceptance: final-status = TODO -->"`). SKILL.md instructs replacing `TODO` with the
-chosen enum value when finalizing each file (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:378#"non-accepting (fail-closed)."`). Left as
+chosen enum value when finalizing each file (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:377#"non-accepting (fail-closed)."`). Left as
 `TODO`, the harness solution-acceptance gate reads the run as non-accepting.
 `packages/orchestrator-workflow/test/template-markers.test.ts:57#"<!-- solution-acceptance: run-base = TODO -->"` pins
 exactly one marker per template, each defaulting to `TODO`. This is a
@@ -372,7 +287,7 @@ rules above do not cover: nothing previously required the reviewer to
 independently verify an implementer's *empirical* claim (a flake rate, a
 benchmark, "n runs green", a timing number) rather than transcribe it into
 the findings table as reported. detailed workflow reference now states it right after
-the placeholder-row rule (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:273#"lint): only claims that could vary run to run trigger"`): when acceptance rests on such
+the placeholder-row rule (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:272#"lint): only claims that could vary run to run trigger"`): when acceptance rests on such
 evidence, the reviewer must reproduce it independently (its own runs or
 measurements) and record method, sample size, and result against the
 implementer's claim; a single deterministic check (one test run, `tsc`,
@@ -421,7 +336,7 @@ Motivated by the same 16-round dogfood as the mutation-probes hardening in
 (`CHANGELOG.md:#[0.16.0]#"as a hard-mandatory"`, agent-tasks task 16637a96): one reviewer round in
 that dogfood omitted `acceptance_recommendation` entirely.
 The mandatory rule is pinned in the installed reviewer prompt only
-(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1005#"is mandatory: always set it in your output"`);
+(`packages/orchestrator-workflow/test/docs-consistency.test.ts:1017#"is mandatory: always set it in your output"`);
 `SKILL.md`'s ask-back sentence carries no sentence pin.
 
 ## Review-round escalation budget
@@ -507,7 +422,7 @@ continuing is a valid outcome, it is no round-2 halt signal, it adds
 nothing to the budget's count, and it never replaces a review round; when
 the same review also fires the Round-2 halt signal, the halt rule governs.
 Step 8 of the workflow points to it without restating the trigger
-(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:350#"record the Fix-regression decision point"`).
+(`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:349#"record the Fix-regression decision point"`).
 The rule lives only in the skill references; `agents-md-section.md` does
 not carry it, so it needs no AGENTS.md re-install and reaches an existing
 install with the next kit re-install. No test pins the section's clauses;
@@ -557,30 +472,30 @@ its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
 paragraph, or list item, and one test compares the section with that
 record, from its heading to the next second-level heading, with line wraps
 and runs of whitespace collapsed
-(`test/docs-consistency.test.ts:10574#"pins the Narrow rounds section as a whole"`).
+(`test/docs-consistency.test.ts:10482#"pins the Narrow rounds section as a whole"`).
 A sentence that is changed, added, removed, or moved inside the section
 fails that test, a rewrap does not, and the failure message tells the
 editor to update the recorded text deliberately and to have that change
 reviewed. The section is the one normative site of these rules under the
 Pinned-prose rule below and part of the safety core's review-gate rule
-(`test/docs-consistency.test.ts:10559#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
+(`test/docs-consistency.test.ts:10467#"safety core: a time budget replaces no review round and lifts no never-droppable duty"`).
 Every statement of the rules outside the section, in the prompts, the
 detailed workflow, this bundle, or the CHANGELOG, is a copy and carries no
 pin. The constant `NARROW_ROUNDS_CLAIMS` stays as a readable list of ten
 sentences of the section that bound the gate and test adequacy, and its
 test adds that each stands once in the whole file
-(`test/docs-consistency.test.ts:10581#"it.each(NARROW_ROUNDS_CLAIMS)("`);
+(`test/docs-consistency.test.ts:10489#"it.each(NARROW_ROUNDS_CLAIMS)("`);
 the list is not the boundary of the pin. A further test keeps the sentence
 "A time budget neither replaces a review round nor lifts a duty this
 section names as never droppable." out of every other packaged skill and
 agent file
-(`test/docs-consistency.test.ts:10596#"states the sentence at no other site"`).
+(`test/docs-consistency.test.ts:10504#"states the sentence at no other site"`).
 The reviewer prompt states the checkpoint as its own bullet
 (`packages/orchestrator-workflow/assets/agents/reviewer.md:213#"set a time budget, it is a checkpoint"`),
 and the verdict-cap sentence of that bullet is the one sentence with a
 second pinned site, the prompt, because the reviewer acts on the prompt's
 own wording
-(`test/docs-consistency.test.ts:10603#"states the reviewer prompt's verdict cap whole, once"`).
+(`test/docs-consistency.test.ts:10511#"states the reviewer prompt's verdict cap whole, once"`).
 The rule lives in the skill reference and the implementer and reviewer
 prompts; `agents-md-section.md` does not carry it, so it needs no AGENTS.md
 re-install.
@@ -605,7 +520,7 @@ and a delta that touches an instruction, policy, template, or prompt file is nev
 The rules under the rows: the tier a row names is the class default (a higher tier is the recorded non-default choice, a lower one is never chosen), and for the `adversarial` row, which names two tiers, the unsuffixed reviewer is the default and `reviewer-xhigh` the higher, recorded choice
 (`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:95#"tiers: the unsuffixed reviewer (high) is that row's default, and"`), a delta spanning classes takes its highest class and a
 doubt goes up, fix and delta rounds keep the task's class, the operator flag only
-raises, the closing options in `review-and-recovery.md` are not review rounds and are
+raises, the docs-only closure in `review-and-recovery.md` is not a review round and is
 governed there, and the safety core is the one each repository declares, the kit's installed
 trust boundary, outward-action, review-gate, and reviewer read-only rules included.
 The charter states none of this; it sits in `delegation-and-tiers.md`, and step 7

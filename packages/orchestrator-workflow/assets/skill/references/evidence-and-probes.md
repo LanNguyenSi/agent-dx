@@ -84,8 +84,9 @@ directory and the subagents.
    every mutation probe named in an earlier round of this task (on the
    task's first round there are none), drawn from the run's
    `04-implementation-summary.md`, naming each by its mutant definition
-   (file, anchor, before, after), not merely by its id; a probe recorded
-   with only an id and no definition to reapply cannot be replayed and is
+   (file, anchor, before, after), read where the row's Definition column
+   says, not merely by its id; a probe whose definition the template counts
+   as not recorded cannot be replayed and is
    `not_applicable` (reason: `no definition recorded`), not a regression.
    The implementer replays each one, not only the round's new probes,
    before the next reviewer spawn, and reports each in `mutation_probes`
@@ -98,7 +99,10 @@ directory and the subagents.
    `03-decisions.md` and consolidate evidence in
    `04-implementation-summary.md`, recording each probe the implementer
    reports as a row in `04-implementation-summary.md`'s Mutation Probes
-   subsection, with the round it was named in. Before transferring a probe
+   subsection: the round it was named in, the mutant and its file, the result,
+   the killing test file, and where the full definition is. The text above
+   that table says what the Definition column may name and what to save before
+   filling a row. Before transferring a probe
    row, compare each copied field with the quoted verdict and each derived
    field with its stated declaration and evidence. An explicit absence of
    a machine-readable verdict requires the manual comparison, not resupply
@@ -110,12 +114,7 @@ directory and the subagents.
    requesting an unavailable verdict. Never invent a verdict, override a
    supplied field, or fill an unsupported derivation. Apply the same
    evidence reporting and comparison to probes you run yourself before
-   recording their rows in `04-implementation-summary.md`. Each row's Before/After
-   cells hold a single-line excerpt; when the mutant's actual before/after
-   text is multi-line or contains an unescaped `|`, or the mutant is a
-   patch/diff rather than a text swap, the full text or diff goes in the
-   implementer report or a fenced block placed directly under the table,
-   with the row noting where it lives. When the diff will touch
+   recording their rows in `04-implementation-summary.md`. When the diff will touch
    `.github/workflows/**` or an `action.yml` or `action.yaml` at any depth (an
    implementer briefing judges this from the task's allowed changes, a reviewer
    briefing from the actual diff), copy [GitHub Actions replay
@@ -297,8 +296,9 @@ directory and the subagents.
    The reviewer output contract itself is unchanged. In run mode `single`
    the reviewer's permission to skip re-running does not apply: nobody but the orchestrator has
    seen its probe evidence. A probe counts as named when the briefing
-   gives its full definition or a resolved immutable plan-and-result
-   reference; an id alone does not name a probe. The orchestrator records
+   gives its full definition, read where the row's Definition column says,
+   or a resolved immutable plan-and-result reference; an id
+   alone does not name a probe. The orchestrator records
    every probe it ran in one of those two forms in
    `04-implementation-summary.md` before requesting review, the reviewer
    briefing states the run mode and names each of those probes, and the
@@ -339,8 +339,7 @@ directory and the subagents.
    Routine decisions within the delegated contract remain the orchestrator's
    responsibility; an out-of-scope change requires an operator decision.
    Markdown records evidence of real authority and never grant it by themselves.
-   The docs-only and the docs-or-test medium closing options are
-   in [review and recovery](review-and-recovery.md).
+   The docs-only closure is in [review and recovery](review-and-recovery.md).
    Halt at the first
    `recurrence: repeated` finding whose class a previous round's fix already addressed and
    whose `introduced_by_delta` is `yes` or `unknown` (see Round-2 halt rule below): before any

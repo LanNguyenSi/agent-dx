@@ -30,15 +30,20 @@ not_started | in_progress | done | partial | blocked
 
 ### Mutation Probes
 
-Before/After cells hold a single-line excerpt. When the mutant's actual
-before/after text is multi-line or contains an unescaped `|`, or the mutant
-is a patch/diff rather than a text swap, put the full text or diff in the
-implementer report or a fenced block directly under the table, and note
-where it lives in the row's own cell.
+One row per probe. The full definition (file, anchor, before, after, how the
+mutant was verified applied, expectation, restoration) stays out of the row:
+Definition names the path of the saved implementer return or the runner's
+result file, a resolved immutable plan-and-result reference (the Persisted
+probe plans section of the skill's `references/evidence-and-probes.md` says
+what it carries and when it counts), or a fenced block under the table (any run
+mode). Before filling the row, save the return or result file under the run's
+`evidence/`, unless the run already keeps it as a file. A definition not
+reachable there counts as not recorded; an older row that holds its definition
+inline still counts as recorded.
 
-| Round | Mutant | File | Anchor | Before | After | Verified Applied Via | Result | Expectation | Reason | Restored Verified | Replayed |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| <!-- round --> | <!-- mutant --> | <!-- file --> | <!-- anchor --> | <!-- before --> | <!-- after --> | <!-- verified_applied_via --> | <!-- result --> | <!-- expectation --> | <!-- reason --> | <!-- restored_verified --> | <!-- replayed --> |
+| Round | Mutant and File | Result | Killing Test File | Definition |
+|---|---|---|---|---|
+| <!-- round --> | <!-- mutant_and_file --> | <!-- result --> | <!-- killing_test_file --> | <!-- definition --> |
 
 ### Class Closure
 
@@ -54,21 +59,6 @@ An unclosed site of the row's class is named in Risks / Notes with the reason.
 | Round | Class | Enumeration Command | Sites | Closure Kind |
 |---|---|---|---|---|
 | <!-- round --> | <!-- class --> | <!-- enumeration_command --> | <!-- sites --> | <!-- closure_kind --> |
-
-### Optional Probe Plan and Result Index
-
-An optional runner-supported probe plan may be referenced here by relative
-path, immutable revision/hash, and mutant locator/index. It helps later
-assignments locate an unchanged definition but is never evidence by itself.
-Each result reference binds that plan to checked state, cwd, attempt,
-expectation, applied mutant, and restoration. Missing, stale, or unresolved
-references block the relevant proof rather than count as skipped. Preserve the
-legacy table above; when a source move requires a replacement plan, record its
-intentional supersession and rationale in `03-decisions.md`.
-
-| Plan reference | Immutable revision/hash | Mutant locator/index | Result reference |
-|---|---|---|---|
-| <!-- relative plan path --> | <!-- immutable id --> | <!-- locator --> | <!-- relative result artifact --> |
 
 ## Runbooks Consulted
 

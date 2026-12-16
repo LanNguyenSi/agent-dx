@@ -172,9 +172,9 @@ return.
 
 The killing test file of a probe is the file or files of the failing tests the
 runner's verdict, the return's `tests.executed` entry, or the probe's plan or
-result reference names for it. The orchestrator records the artifact naming
-them as the probe's result reference in the Optional Probe Plan and Result
-Index of `04-implementation-summary.md`, and a narrow briefing names them
+result reference names for it. The orchestrator records them in the Killing
+Test File column of the Mutation Probes table of
+`04-implementation-summary.md`, and a narrow briefing names them
 beside each earlier probe's definition; a probe named without one is replayed.
 
 The briefing still names every earlier probe by its definition, as step 6
@@ -284,91 +284,18 @@ the entry for this rule in the orchestrator-workflow CHANGELOG.
 
 ## Docs-only closure
 
-After independent review, the orchestrator may close a docs-only delta
-without another reviewer round only when its entire unreviewed delta is
-explanatory documentation, comments, or citations; has no source- or
-test-file edits or semantic changes to executable commands, configuration,
-policy, instructions, or behavior; and closes only low/medium documentation
-or maintainability findings. It never closes a high/critical or other
-ineligible finding, and records the concrete verification in a
-`05-review-findings.md` row with its Severity and Decision headers unchanged
-and Decision `accepted`. What counts as explanatory text for this option is
-limited by the definition of configuration under the second option below,
-which governs both options.
-
-A second closing option covers a medium finding in the category the reviewer
-reported (`docs` or `tests`). After independent review, the orchestrator may
-close such a finding without another reviewer round only when the task's
-entire unreviewed delta consists of fixes of these two classes. The first
-class changes only explanatory text: documentation, comments, citations, or
-explanatory prose in an instruction file that changes no instruction
-semantics. Text that a tool consumes as data or configuration counts as
-configuration, not explanatory text: comment directives (lint, type-check,
-coverage, formatter, or test-environment directives, shebangs, build tags),
-document frontmatter such as a bundle's `sources:` list, and any part of a
-documentation or instruction file that a test or tool reads as data (markers,
-pinned sentences). Citations, anchored ones included, stay explanatory text.
-The second class adds tests or tightens existing ones, with no assertion
-removed or loosened and no test deleted or skipped.
-This test class closes a fix only when the fix changes existing test files
-exclusively and every line it adds, changes, or removes is part of an
-assertion added inside an existing test case or part of a new test case added
-to an existing test file, where a new test case is the call or declaration
-that defines it and its body.
-An added assertion leaves every existing assertion in place: none is removed,
-rewritten, or loosened, and rewriting an existing test's expected value counts
-as loosening.
-One fix may add several new test cases and add assertions next to them; a
-new `describe` block whose body holds nothing but new test cases counts as
-part of those new test cases, and so do blank lines that separate a new test
-case from its neighbours.
-Anything else keeps the reviewer round: a new file of any kind (a test file,
-helper, fixture, snapshot, or golden file); a helper, fixture, snapshot,
-golden file, or allowlist or exemption entry that the fix adds or changes
-anywhere but inside a new test case; an import; a module mock (`vi.mock` or
-`jest.mock`) wherever it is written, since the runner hoists it to module
-level; any other line outside a test case, such as a hook (`beforeEach`,
-`beforeAll`, a Go `TestMain`, a pytest `setup_module` or autouse fixture), or
-module-level or init-time code (a pytest module-level patch, a Go `func
-init()`, a package-level initializer); and a configuration change.
-Adding `.only` or a condition that narrows a test counts as loosening without
-exception. A fix that changes code, configuration, or instruction semantics
-keeps the reviewer round, whatever the finding's category. A finding the
-reviewer marked `recurrence: repeated` with `introduced_by_delta` `yes` or
-`unknown`, and any fix on a task whose Review-round escalation budget has
-fired, is not eligible for this option: those rules govern and the next
-attempt goes through the reviewer subagent.
-High and critical findings stay blocking: neither closing option closes one,
-and accepting one follows the waiver rules. Record the closure in the
-`05-review-findings.md` row with its Severity and Decision headers unchanged
-and Decision `accepted`: the finding, the fix commit, the test run as the
-package's full test command (plus the type-check when a test or source file
-was touched) with its exit code, a killed mutation probe for each added
-assertion and each new test case, and the bundle check result where the
-repository has a knowledge bundle. Such a closure is not a review round: it
-counts toward none of the cap in Pinned-prose changes, the Round-2 halt rule,
-the Review-round escalation budget, or the Fix-regression decision point.
-Anchored by an observed run; see the entry for this rule in the
-orchestrator-workflow CHANGELOG.
-
-On a task of the `adversarial` class, the classes listed in the `adversarial`
-row of [delegation and tiers](delegation-and-tiers.md), the first option (the
-docs-only closure above) is not available, and the second option closes a
-finding only when the fix changes test files exclusively: its
-explanatory-text class is not available there and its test class is. A task is
-of the `adversarial` class when its delta falls in a class that row lists or
-when any round of the task was given the `adversarial` class (the task's class
-follows Fix and delta rounds in
-[delegation and tiers](delegation-and-tiers.md)), so a docs-only fix on such a
-task does not qualify. A fix that touches anything other than test files
-(documentation, wording, instructions, configuration, or non-test code) on
-such a task goes through a reviewer round. On such a task the test class is
-the same as under the second option: a fix closes only when every line it adds,
-changes, or removes is part of an added assertion in an existing test case or
-of a new test case in an existing test file, so a new or changed helper,
-fixture, snapshot, or golden file, an import, a module mock wherever it is
-written, or any other line outside a test case keeps the reviewer round there
-too.
+After independent review, the orchestrator may close a docs-only delta without another
+reviewer round only when its entire unreviewed delta is explanatory documentation,
+comments in documentation files, or citations; has no source- or test-file edits or
+semantic changes to executable commands, configuration, policy, instructions, or
+behavior; and closes only low/medium documentation or maintainability findings. It never
+closes a high/critical or other ineligible finding, and records the concrete
+verification in a `05-review-findings.md` row with its Severity and Decision headers
+unchanged and Decision `accepted`. Such a closure is not a review round and is
+unavailable on a task whose delta, or any round of it, was of the `adversarial` class
+([delegation and tiers](delegation-and-tiers.md)). Text that a tool or test reads as
+data is configuration, not explanatory text, such as comment directives, frontmatter
+like `sources:`, markers, and pinned sentences; citations stay explanatory text.
 
 ## Final acceptance rule
 
