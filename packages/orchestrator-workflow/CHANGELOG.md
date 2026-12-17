@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs
+
+- The `resolveOperatorHome` JSDoc is whole sentences again: the precedence is stated once, and the lookup says it performs no filesystem access, creates no directory and reads no environment variable beyond the one named in the precedence. The README's Documentation link to `agentic-coding-playbook` is a full GitHub URL now, like its neighbour, so it also resolves outside a source checkout.
+
 ## [0.64.0] - 2026-12-16
 
 ### Added

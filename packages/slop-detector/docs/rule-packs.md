@@ -15,6 +15,8 @@ Each pack groups related rules; enable or disable a pack per repo via `slop.conf
 
 The six opt-in packs (`comment-slop`, `code-slop`, `ui-slop`, `placement-slop`, `workflow-slop`, `review-slop`) are off by default because their false-positive surface in mixed codebases is wider; opt in with `--pack <id>` or set `packs.<id>: true` in `slop.config.yml`.
 
+The two default-on packs also carry off-by-default rules: `agent-tics/coauthored-by-claude` and `agent-tics/ellipsis-promise` in `agent-tics`, and `prose-slop/redundant-note`, `prose-slop/tldr-at-end` and `prose-slop/triple-adjective` in `prose-slop`. The five off-by-default rules are info-level and need an explicit `rules.<id>.enabled: true` in `slop.config.yml`, passed with `--config` (there is no per-rule CLI flag); they remain off because each has legitimate counter-uses (a wanted `Co-Authored-By` trailer, self-narration you accept, a deliberate `Note:` callout, a retrospective summary, a chosen rule-of-three cadence).
+
 Run `slop-detector list-rules` for the full rule catalogue with severities and rationales.
 
 ## `ui-slop` (M3 v1) by example

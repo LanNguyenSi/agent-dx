@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs
+
+- Docs now say what the code does. `docs/rule-packs.md` names the off-by-default rules of the two default-on packs (`agent-tics/coauthored-by-claude`, `agent-tics/ellipsis-promise`, `prose-slop/redundant-note`, `prose-slop/tldr-at-end`, `prose-slop/triple-adjective`) and how to switch them on; the config example in `docs/configuration.md` says that `prose-slop/redundant-note` is off by default; the M3 roadmap line in `docs/integration.md` no longer reads as the current `ui-slop` rule count and points at `docs/rule-packs.md` instead; and the `placement.allow` JSDoc states the real semantics: patterns are matched per line and only the matched span is excused.
+
 ## [0.11.0] - 2026-12-16
 
 ### Security
