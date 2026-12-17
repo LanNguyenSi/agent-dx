@@ -56,6 +56,7 @@ import {
   readBlobAtCommit,
 } from "../lint/git/index.js";
 import { approvalSettingAt } from "../lint/git/config.js";
+import { specDirMatchesCommit } from "../approve/git.js";
 import { resolveGitInputs } from "../lint/git/resolve.js";
 import { specDirState } from "../lint/files.js";
 import {
@@ -65,6 +66,7 @@ import {
   loadInputs,
   type FindingSink,
 } from "../lint/load.js";
+import { checkBindingsLogAt } from "../lint/run.js";
 import type { EvidenceFiles, RuleFinding } from "../lint/types.js";
 import {
   PROBE_ARTEFACT_CODE,
@@ -233,6 +235,42 @@ interface Judged {
   ci: CiTarget[];
 }
 
+/**
+ * The checks of `--at-head`, as refusals: the spec directory of the work
+ * tree equals the one `git.head` holds, and the `bindings-log` rule, run
+ * alone from `git.diffBase`, has no finding. A rule that could not run for
+ * an input that did not load is a refusal too, never a pass. Only the
+ * finding codes are named: the findings themselves carry text from the spec
+ * author.
+ */
+function refuseUnlessAtHead(
+  repo: string,
+  specRel: string,
+  specDir: string,
+  git: { reference: string; diffBase: string; head: string },
+): void {
+  if (!specDirMatchesCommit(repo, git.head, specRel, specDir)) {
+    refuse(
+      "worktree-not-head",
+      "the spec directory of the work tree is not, byte for byte, the one the evaluated head commit holds; --at-head judges what that commit holds",
+    );
+  }
+  const run = checkBindingsLogAt(specDir, { repo, ...git });
+  if (!run.ran) {
+    refuse(
+      "bindings-log-not-checked",
+      `the bindings log is not checked: the input ${run.input} of the spec directory did not load`,
+    );
+  }
+  if (run.findings.length > 0) {
+    const codes = [...new Set(run.findings.map((f) => f.code))].sort();
+    refuse(
+      "bindings-log-failed",
+      `the bindings at the evaluated head are not the ones the bindings log records, measured from --start (${codes.join(", ")}); change bindings through spec-gate bind`,
+    );
+  }
+}
+
 function judge(specDir: string, request: ClosureRequest): Judged {
   // Flag shapes first: nothing is read for a value that is not a full id.
   if (!COMMIT_RE.test(request.start)) {
@@ -379,6 +417,18 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   }
   if (!ancestry.is(start, head)) {
     refuse("head-before-start", "--head is not --start or a descendant of it");
+  }
+
+  // `--at-head`: the spec directory is what the evaluated head commit holds,
+  // byte for byte, and its bindings are what the bindings log says they are.
+  // The diff base is `--start`: after the merge the lint's own base is the
+  // tip itself, which would pass a binding changed by hand.
+  if (request.atHead === true) {
+    refuseUnlessAtHead(repo, specRel, specDir, {
+      reference: defaultCommit,
+      diffBase: start,
+      head,
+    });
   }
 
   // The command set at commands_ref, trusted only on the default branch.
@@ -686,7 +736,7 @@ export async function runClosure(
       // directory so named is given as `./-x`.
       refuse(
         "unknown-argument",
-        "takes one <spec-dir> and the options --repo, --default-ref, --start, --head, --github-repo and --api-url; an argument or option it does not know was given (it is not repeated here). The token is read from " +
+        "takes one <spec-dir> and the options --repo, --default-ref, --start, --head, --at-head, --github-repo and --api-url; an argument or option it does not know was given (it is not repeated here). The token is read from " +
           TOKEN_VARIABLE +
           " only",
       );

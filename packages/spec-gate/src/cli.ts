@@ -1027,6 +1027,10 @@ program
     "full commit id the work is evaluated at, the start commit or a descendant of it (default: HEAD of the checkout)",
   )
   .option(
+    "--at-head",
+    "judge what the evaluated head commit holds: refuse unless the spec directory equals the head's byte for byte, and unless the bindings log check, run with that head and --start as the diff base, has no finding",
+  )
+  .option(
     "--github-repo <owner/name>",
     "check every counted producer: ci envelope against this GitHub repository; needs a token in the environment variable GITHUB_TOKEN",
   )
@@ -1048,6 +1052,7 @@ program
         defaultRef: string;
         start: string;
         head?: string;
+        atHead?: boolean;
         githubRepo?: string;
         apiUrl?: string;
       },
@@ -1060,6 +1065,7 @@ program
           defaultRef: options.defaultRef,
           start: options.start,
           ...(options.head !== undefined ? { head: options.head } : {}),
+          ...(options.atHead === true ? { atHead: true } : {}),
           ...(options.githubRepo !== undefined
             ? { githubRepo: options.githubRepo }
             : {}),
@@ -1114,7 +1120,11 @@ program
   )
   .requiredOption(
     "--to <commit>",
-    "full commit id to report changes up to: base_commit or a descendant of it, on --default-ref",
+    "full commit id to report changes up to: base_commit or a descendant of it, on --default-ref (without --allow-unmerged)",
+  )
+  .option(
+    "--allow-unmerged",
+    "accept a --to that is not on --default-ref, for work not merged yet: spec.md, testplan.yaml and bindings.yaml are read at the --default-ref commit alone and the work tree copies are not compared; the report carries allow_unmerged and is no check of merged work",
   )
   .helpOption(false)
   .allowUnknownOption()
@@ -1125,13 +1135,19 @@ program
   .action(
     (
       specDir: string,
-      options: { repo: string; defaultRef: string; to: string },
+      options: {
+        repo: string;
+        defaultRef: string;
+        to: string;
+        allowUnmerged?: boolean;
+      },
       command: Command,
     ) => {
       const result = runDrift(specDir, {
         repo: options.repo,
         defaultRef: options.defaultRef,
         to: options.to,
+        ...(options.allowUnmerged === true ? { allowUnmerged: true } : {}),
         unknownArguments: command.args.length - 1,
       });
       if (!result.ok) {

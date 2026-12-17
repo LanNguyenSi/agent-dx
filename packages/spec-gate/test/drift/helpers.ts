@@ -20,7 +20,7 @@ import {
 
 export { REMOTE_MAIN };
 
-const SPEC_REL = "specs/s1";
+export const SPEC_REL = "specs/s1";
 
 /** One file to add or change at a step: bytes, or `null` to delete it. */
 export type StepFile = string | null;
@@ -154,4 +154,28 @@ export function driftRequest(
   to: string = repo.default,
 ): { repo: string; defaultRef: string; to: string } {
   return { repo: repo.dir, defaultRef: REMOTE_MAIN, to };
+}
+
+/**
+ * Work that is not merged yet: one commit on top of the default tip (the
+ * default ref stays where it is), with `files` written and committed, and
+ * `HEAD` and the work tree left on it. Returns the commit id.
+ */
+export async function commitOnBranch(
+  r: DriftRepo,
+  files: Record<string, StepFile>,
+): Promise<string> {
+  await git(r.dir, ["checkout", "-q", "-b", "work"], 20);
+  for (const [rel, content] of Object.entries(files)) {
+    const target = path.join(r.dir, rel);
+    if (content === null) {
+      fs.rmSync(target, { force: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
+  await git(r.dir, ["add", "-A"], 21);
+  await git(r.dir, ["commit", "-q", "-m", "work"], 21);
+  return git(r.dir, ["rev-parse", "HEAD"], 21);
 }

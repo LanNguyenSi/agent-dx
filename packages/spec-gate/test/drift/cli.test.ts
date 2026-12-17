@@ -11,7 +11,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GATE_VERSION } from "../gate-version.js";
 import { git, runBounded } from "../canonical/helpers.js";
 import { runCli, type CliRun } from "../lint/helpers.js";
-import { makeDriftRepo, REMOTE_MAIN, type DriftRepo } from "./helpers.js";
+import {
+  commitOnBranch,
+  makeDriftRepo,
+  REMOTE_MAIN,
+  type DriftRepo,
+} from "./helpers.js";
 
 const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const roots: string[] = [];
@@ -92,12 +97,34 @@ describe("spec-gate drift exit codes", () => {
     expect(run.stdout).toBe("");
   });
 
-  it("prints the help of the verb, which names --to", async () => {
+  it("prints the help of the verb, which names --to and --allow-unmerged", async () => {
     const run = await runCli(["help", "drift"]);
     expect(run.code).toBe(0);
     const help = run.stdout + run.stderr;
     expect(help).toContain("--to");
+    expect(help).toContain("--allow-unmerged");
     expect(help).toContain("base_commit");
+  });
+
+  it("refuses a --to ahead of the default branch with exit 2, and with --allow-unmerged reports it, marked", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const to = await commitOnBranch(r, { "src/legacy.ts": "y\n" });
+    const refused = await cli(r, to);
+    expect(refused.code).toBe(2);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain("spec-gate: drift: to-not-on-default:");
+
+    const run = await cli(r, to, ["--allow-unmerged"]);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toBe("");
+    const report = JSON.parse(run.stdout) as {
+      to: string;
+      allow_unmerged: boolean;
+      hits: { path: string }[];
+    };
+    expect(report.to).toBe(to);
+    expect(report.allow_unmerged).toBe(true);
+    expect(report.hits.map((h) => h.path)).toEqual(["src/legacy.ts"]);
   });
 });
 

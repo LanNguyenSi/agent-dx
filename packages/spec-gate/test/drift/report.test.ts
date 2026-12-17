@@ -7,7 +7,13 @@
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDrift } from "../../src/drift/index.js";
-import { makeDriftRepo, driftRequest, type DriftRepo } from "./helpers.js";
+import {
+  SPEC_REL,
+  commitOnBranch,
+  makeDriftRepo,
+  driftRequest,
+  type DriftRepo,
+} from "./helpers.js";
 
 const roots: string[] = [];
 
@@ -161,5 +167,107 @@ describe("drift report", () => {
       "nongoals",
       "bindings",
     ]);
+  });
+});
+
+describe("drift report with --allow-unmerged", () => {
+  async function unmerged(r: DriftRepo, to: string) {
+    const result = runDrift(r.spec, {
+      ...driftRequest(r, to),
+      allowUnmerged: true,
+    });
+    if (!result.ok) {
+      throw new Error(
+        `expected a report, got refusal ${result.code}: ${result.message}`,
+      );
+    }
+    return result.report;
+  }
+
+  it("measures a --to that is ahead of the default branch and says that the flag was used", async () => {
+    const r = await repo({ steps: [{ "docs/readme.md": "x\n" }] });
+    const to = await commitOnBranch(r, { "src/legacy.ts": "y\n" });
+    const rep = await unmerged(r, to);
+    expect(rep.to).toBe(to);
+    expect(rep.allow_unmerged).toBe(true);
+    expect(rep.hits).toEqual([
+      { path: "src/legacy.ts", nongoals: ["NG-1"], bindings: [] },
+    ]);
+    expect(rep.interrupt_candidates).toEqual(["NG-1"]);
+    expect(Object.keys(JSON.parse(JSON.stringify(rep)))).toEqual([
+      "format",
+      "spec",
+      "base_commit",
+      "to",
+      "allow_unmerged",
+      "hits",
+      "interrupt_candidates",
+      "review_only",
+      "gaps",
+    ]);
+  });
+
+  it("for a --to on the default branch gives the report of the run without the flag, plus the marker", async () => {
+    const r = await repo({ steps: [{ "src/legacy.ts": "y\n" }] });
+    const plain = await report(r);
+    expect("allow_unmerged" in plain).toBe(false);
+    expect(await unmerged(r, r.default)).toEqual({
+      ...plain,
+      allow_unmerged: true,
+    });
+  });
+
+  it("reads the bindings from the default-ref commit when the branch changed bindings.yaml, as bind does", async () => {
+    const r = await repo({ steps: [{ "docs/readme.md": "x\n" }] });
+    const bound =
+      "TP-1:\n  status: new\n  file: test/other.test.ts\n" +
+      "TP-2:\n  status: existing\n  selector: login works\n  file: test/auth.test.ts\n";
+    const to = await commitOnBranch(r, {
+      [`${SPEC_REL}/bindings.yaml`]: bound,
+      "test/other.test.ts": "o\n",
+      "test/auth.test.ts": "a\n",
+    });
+    const rep = await unmerged(r, to);
+    // The default-ref bindings name test/auth.test.ts for TP-1 and TP-2 and
+    // never test/other.test.ts.
+    expect(rep.hits).toEqual([
+      { path: "test/auth.test.ts", nongoals: [], bindings: ["TP-1", "TP-2"] },
+    ]);
+    // Without the flag the same work-tree bindings are not merged.
+    const plain = runDrift(r.spec, driftRequest(r, r.default));
+    expect(!plain.ok && plain.code).toBe("not-merged");
+  });
+
+  // The base no-unused-vars rule reads the names in a signature as variables.
+  // eslint-disable-next-line no-unused-vars
+  it.each<[string, (r: DriftRepo) => Promise<string>]>([
+    [
+      "a branch edit of the spec's Non-goal",
+      async (r) =>
+        commitOnBranch(r, {
+          [`${SPEC_REL}/spec.md`]: fs
+            .readFileSync(`${r.spec}/spec.md`, "utf8")
+            .replace("src/legacy.ts, src/auth/**", "src/elsewhere.ts"),
+          "src/legacy.ts": "y\n",
+        }),
+    ],
+    [
+      "a work-tree edit of the spec that was not committed",
+      async (r) => {
+        const to = await commitOnBranch(r, { "src/legacy.ts": "y\n" });
+        fs.appendFileSync(`${r.spec}/spec.md`, "\nNothing here counts.\n");
+        fs.appendFileSync(`${r.spec}/testplan.yaml`, "# not committed\n");
+        fs.appendFileSync(`${r.spec}/bindings.yaml`, "# not committed\n");
+        return to;
+      },
+    ],
+  ])("%s does not change what the report says", async (_what, make) => {
+    const r = await repo({ steps: [{ "docs/readme.md": "x\n" }] });
+    const to = await make(r);
+    const rep = await unmerged(r, to);
+    expect(rep.hits).toEqual([
+      { path: "src/legacy.ts", nongoals: ["NG-1"], bindings: [] },
+    ]);
+    expect(rep.interrupt_candidates).toEqual(["NG-1"]);
   });
 });

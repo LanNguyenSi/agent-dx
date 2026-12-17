@@ -468,6 +468,17 @@ describe("spec-gate closure: the host flags", { timeout: 60_000 }, () => {
     expect(help.code).toBe(0);
     expect(help.stdout).toContain("--github-repo <owner/name>");
     expect(help.stdout).toContain("--api-url <url>");
+    expect(help.stdout).toContain("--at-head");
+  });
+
+  it("takes --at-head as an option of its own, not an unknown argument: a work tree that is not the head's is refused by name", async () => {
+    const s = await scenario();
+    fs.appendFileSync(specFile(s, "bindings.yaml"), "# edited\n");
+    await refused([...argsOf(s), "--at-head"], "worktree-not-head");
+    // Without the flag the same run still gives its report.
+    const plain = await cli(argsOf(s));
+    expect(plain.stderr).toBe("");
+    expect(plain.stdout).toContain('"format":"spec-gate-closure/1"');
   });
 
   it("refuses --github-repo without GITHUB_TOKEN, naming the variable", async () => {

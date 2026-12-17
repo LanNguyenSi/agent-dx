@@ -20,7 +20,7 @@ row's binding is listed and never counted.
 ## CLI
 
 ```
-spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--head <commit>] [--github-repo <owner/name> [--api-url <url>]]
+spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--head <commit>] [--at-head] [--github-repo <owner/name> [--api-url <url>]]
 ```
 
 | Flag | Meaning |
@@ -30,6 +30,7 @@ spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [
 | `--default-ref <ref>` | the full ref name of the fetched default branch (for example `refs/remotes/origin/main`), resolved offline |
 | `--start <commit>` | the full id of the start commit, given by the host: the commit the implementation work started from |
 | `--head <commit>` | the full id of the commit the work is evaluated at; default: `HEAD` of the checkout |
+| `--at-head` | judge exactly what the evaluated head commit holds: refuse unless the spec directory equals the head's byte for byte, and unless the bindings log check, run with that head and `--start` as the diff base, has no finding; see "At the head" |
 | `--github-repo <owner/name>` | check the run of every counted `producer: ci` envelope against this GitHub repository; needs a token in the environment variable `GITHUB_TOKEN`, read from there only, never from an option |
 | `--api-url <url>` | the API root of the host (default: `https://api.github.com`); `https:`, or `http:` for a loopback host; only read with `--github-repo` |
 
@@ -74,6 +75,9 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `start-before-spec` | `--start` is not the merged spec commit or a descendant of it |
 | `start-not-on-default` | `--start` is not an ancestor of (or equal to) the `--default-ref` commit |
 | `head-before-start` | `--head` is not `--start` or a descendant of it |
+| `worktree-not-head` | only with `--at-head`: the spec directory of the work tree is not, file for file and byte for byte, the one the evaluated head commit holds (a file more or less, an uncommitted edit, an ignored file, `evidence/` included) |
+| `bindings-log-failed` | only with `--at-head`: the `bindings-log` check, run with the evaluated head and `--start` as the diff base, has a finding; the message names the finding codes only, never their text |
+| `bindings-log-not-checked` | only with `--at-head`: the `bindings-log` check could not run because an input of the spec directory at the head did not load (`spec.md`, `bindings.yaml` or `testplan.yaml`); a check that did not run is no pass |
 | `commands-ref-untrusted` | `commands_ref` is not a commit or not an ancestor of the `--default-ref` commit |
 | `commands-file-missing`, `commands-file-invalid` | the command set at `commands_ref` is missing, not a regular file, not UTF-8 or does not parse |
 | a git code (`git-failed`, ...) | git could not be read |
@@ -83,6 +87,31 @@ The merged spec commit is the last commit along the first parents of the
 `<spec-dir>/testplan.yaml`: for a merge commit the merge, for a squash or
 rebase merge the commit that landed. A later change on the work branch does
 not move it.
+
+## At the head
+
+Without `--at-head` the check reads `bindings.yaml` and `evidence/` from the
+work tree and judges whatever they hold. With `--at-head` the run first
+requires that the spec directory of the work tree is the one the evaluated
+head holds, byte for byte (`specDirMatchesCommit`, the comparison
+`approve-check` makes before it runs the final lint), so the verdict is about
+that commit and not about a file somebody changed afterwards. It then runs the
+`bindings-log` check alone with that head and `--start` as the diff base, as
+`approve-check --merged` runs it from the start of a merged step. The bindings
+at the head must be the replay of the bind entries of `bindings.log` over the
+bindings the spec was proposed with, and a log merged at `--start` must be
+extended by the one at the head. A binding changed by hand instead of through
+`spec-gate bind` is refused (`bindings-log-failed`) before the work is merged,
+after a merge commit, after a squash merge of the work, and when the spec
+itself was squash merged; a binding changed through `bind` passes in the same
+cases. `--start` is the diff base because the `lint --final` of the merged
+tip compares the tip with itself and, after a squash, anchors on the merged
+log, so it passes a hand change; `--start` is the merged spec commit or a
+descendant of it, which still holds the log the work must extend.
+
+The flag only refuses: a run that passes it prints the report a run without
+it prints, and a run without it is unchanged, its report and its exit code
+included.
 
 ## Counted envelopes
 
@@ -289,6 +318,8 @@ host is asked.
 - Measured values, manual and runtime evidence: those rows are for review.
 - `bindings.yaml`: it is read from the spec directory, as `lint` reads it;
   that a selector was changed only through `bind` is the `bindings-log` lint
-  rule's question.
+  rule's question, which `--at-head` asks (see "At the head"); without it the
+  question is not asked.
 - Whether the evidence files are the ones `--head` holds: they are read from
-  the spec directory on disk.
+  the spec directory on disk, unless `--at-head` requires the directory to
+  equal the head's.

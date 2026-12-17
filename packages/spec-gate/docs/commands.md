@@ -523,8 +523,8 @@ described in [approve.md](approve.md) ("CLI"); the code lives in
 ## closure
 
 `spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start
-<commit> [--head <commit>] [--github-repo <owner/name> [--api-url <url>]]`
-prints one JSON report line
+<commit> [--head <commit>] [--at-head] [--github-repo <owner/name>
+[--api-url <url>]]` prints one JSON report line
 (`spec-gate-closure/1`) that says for every row of the test plan, as the
 merged spec commit holds it, whether the evidence files in the spec directory
 prove it at or after the start commit: `proven`, `failed`, `unproven`,
@@ -555,13 +555,17 @@ line `spec-gate: closure: not approved (approval: none)`; settings that do
 not parse there give `approval: "unreadable"` and the line `spec-gate:
 closure: approval level not readable (...)`. Neither changes a row, `ok` or
 the exit code, and with `required` or without the key there is no field and
-no line. It is described in
-[closure.md](closure.md); the code lives in `src/closure/`.
+no line. With `--at-head` the run also refuses unless the spec directory
+equals the one of the evaluated head byte for byte (`worktree-not-head`) and
+unless the `bindings-log` check, run with that head and `--start` as the diff
+base, has no finding (`bindings-log-failed`, naming the finding codes only;
+`bindings-log-not-checked` when it could not run); without it nothing changes.
+It is described in [closure.md](closure.md); the code lives in `src/closure/`.
 
 ## drift
 
-`spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>`
-prints one JSON report line (`spec-gate-drift/1`) listing every path that
+`spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>
+[--allow-unmerged]` prints one JSON report line (`spec-gate-drift/1`) listing every path that
 changed between a merged proposed spec's `base_commit` and `--to` that a
 binding `file` or `fixtures` entry or a Non-goal `paths` entry covers, with
 the Non-goal IDs of each hit and the Non-goal IDs that name no paths listed
@@ -571,8 +575,11 @@ with one `git diff-tree` of `base_commit` with `--to`, both sides of a rename
 included. It fails closed: `--to` must be `base_commit` or a descendant of it
 on the default branch, `base_commit` an ancestor of the default commit, and a
 Non-goal path it cannot judge is a refusal, never a silent "no drift". It
-exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. It is
-read-only and offline, and `discovery.md` (free text, no path grammar) is never
+exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. With
+`--allow-unmerged` a `--to` that is not on the default branch is accepted, the
+spec, test plan and bindings are read at the `--default-ref` commit alone (the
+work tree copies are not compared) and the report carries `allow_unmerged:
+true`; every other refusal stays. It is read-only and offline, and `discovery.md` (free text, no path grammar) is never
 matched. It is described in [drift.md](drift.md); the code lives in
 `src/drift/`.
 

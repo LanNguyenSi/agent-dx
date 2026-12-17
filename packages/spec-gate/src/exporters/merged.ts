@@ -41,6 +41,7 @@ import { MAX_OUTPUT_BYTES, runGit } from "../lint/git/exec.js";
 import {
   PROBE_ARTEFACT_CODE,
   PROBE_ARTEFACT_MESSAGE,
+  probeArtefactAtCommit,
   probeArtefactInWorkTree,
 } from "../probe-artefact.js";
 import { ExportError } from "./errors.js";
@@ -68,6 +69,15 @@ export interface MergedInputs {
 export interface MergedRequest {
   repo?: string;
   defaultRef?: string;
+  /**
+   * Read the three spec files, and the probe artefact, from the
+   * `--default-ref` commit alone: the work tree copies are neither read nor
+   * compared, so nothing in the work tree can change what is returned. The
+   * spec directory is still resolved in the work tree, by name, to find its
+   * place in the repository. Without it (the default, and what `export` uses)
+   * the three files must be byte-equal in the work tree.
+   */
+  commitOnly?: boolean;
 }
 
 function parseInput<T>(
@@ -173,7 +183,22 @@ export function loadMergedSpecDir(
     );
   }
 
-  if (probeArtefactInWorkTree(specReal)) {
+  const commitOnly = request.commitOnly === true;
+  let probed: boolean;
+  if (commitOnly) {
+    try {
+      probed = probeArtefactAtCommit(toplevel, commit, specRel);
+    } catch (err) {
+      if (!(err instanceof LintGitError)) throw err;
+      throw new ExportError(
+        "git-failed",
+        `whether ${specRel} holds a probe artefact at ${request.defaultRef} (${commit}) could not be read`,
+      );
+    }
+  } else {
+    probed = probeArtefactInWorkTree(specReal);
+  }
+  if (probed) {
     throw new ExportError(
       PROBE_ARTEFACT_CODE,
       `${specRel}/${PROBE_ARTEFACT_MESSAGE}`,
@@ -238,6 +263,13 @@ export function loadMergedSpecDir(
         "git-failed",
         `${rel} could not be read from ${at}`,
       );
+    }
+    if (commitOnly) {
+      workTexts[name] = decodeWorktreeText(
+        blobBytes,
+        `${rel} at ${request.defaultRef} (${commit})`,
+      );
+      continue;
     }
     const work = readWorktreeBytes(
       path.join(specReal, name),

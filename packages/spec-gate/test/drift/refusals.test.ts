@@ -13,7 +13,15 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { git } from "../canonical/helpers.js";
 import { runDrift } from "../../src/drift/index.js";
-import { makeDriftRepo, driftRequest, type DriftRepo } from "./helpers.js";
+import {
+  REMOTE_MAIN,
+  SPEC_REL,
+  commitOnBranch,
+  makeDriftRepo,
+  driftRequest,
+  type DriftOptions,
+  type DriftRepo,
+} from "./helpers.js";
 import { fixtureText } from "../exporters/repo.js";
 
 const roots: string[] = [];
@@ -195,5 +203,115 @@ describe("drift refusals", () => {
     const spec = fixtureText("spec.md").replace("## Acceptance", "## Wishes");
     const r = await repo({ spec, steps: [{ "docs/a.md": "x\n" }] });
     expect(await refusal(r)).toBe("spec-invalid");
+  });
+});
+
+describe("drift refusals with --allow-unmerged", () => {
+  function refusalWith(r: DriftRepo, to: string): string {
+    const result = runDrift(r.spec, {
+      ...driftRequest(r, to),
+      allowUnmerged: true,
+    });
+    if (result.ok) throw new Error("expected a refusal, got a report");
+    return result.code;
+  }
+
+  it("the refusal of a --to ahead of the default branch is the flag's alone", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const to = await commitOnBranch(r, { "docs/b.md": "y\n" });
+    expect(await refusal(r, to)).toBe("to-not-on-default");
+    const result = runDrift(r.spec, {
+      ...driftRequest(r, to),
+      allowUnmerged: true,
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  // Every other refusal of the verb stays with the flag. Each row builds a
+  // repository, names the commit `--to` takes, and the code it must refuse
+  // with.
+  it.each<
+    [
+      string,
+      DriftOptions,
+      // The base no-unused-vars rule reads the names in a signature as variables.
+      // eslint-disable-next-line no-unused-vars
+      (r: DriftRepo) => Promise<string>,
+      string,
+    ]
+  >([
+    [
+      "to-before-base: --to is the parent of base_commit",
+      { preBase: true },
+      async (r) => r.preBase!,
+      "to-before-base",
+    ],
+    [
+      "to-before-base: --to shares no history with base_commit",
+      {},
+      async (r) => unrelatedCommit(r.dir),
+      "to-before-base",
+    ],
+    [
+      "to-not-a-commit: --to is no commit of the repository",
+      {},
+      async () => "0".repeat(40),
+      "to-not-a-commit",
+    ],
+    [
+      "base-untrusted: base_commit sits on a side branch",
+      { sideBranchBase: true },
+      async (r) => r.default,
+      "base-untrusted",
+    ],
+    [
+      "not-proposed: the spec at the default commit is a draft",
+      { draft: true },
+      async (r) => r.default,
+      "not-proposed",
+    ],
+    [
+      "binding-path-not-canonical: a binding file with a '..' segment",
+      { bindings: "TP-1:\n  status: new\n  file: ../evil.ts\n" },
+      async (r) => r.default,
+      "binding-path-not-canonical",
+    ],
+    [
+      "not-merged: the default commit holds no spec yet",
+      {},
+      async (r) => {
+        await git(r.dir, ["update-ref", REMOTE_MAIN, r.base]);
+        return r.default;
+      },
+      "not-merged",
+    ],
+  ])("%s", async (_what, options, toOf, code) => {
+    const r = await repo({ ...options, steps: [{ "docs/a.md": "x\n" }] });
+    expect(refusalWith(r, await toOf(r))).toBe(code);
+  });
+
+  it("probe-artefact-present: the default commit holds a probe artefact", async () => {
+    const r = await repo({
+      steps: [
+        {
+          "docs/a.md": "x\n",
+          [`${SPEC_REL}/review/coldread.probe.md`]: "probe\n",
+        },
+      ],
+    });
+    const to = await commitOnBranch(r, { "docs/b.md": "y\n" });
+    expect(refusalWith(r, to)).toBe("probe-artefact-present");
+  });
+
+  it("a probe artefact only in the work tree is not read: the default commit is the input", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const to = await commitOnBranch(r, { "docs/b.md": "y\n" });
+    fs.mkdirSync(`${r.spec}/review`, { recursive: true });
+    fs.writeFileSync(`${r.spec}/review/coldread.probe.md`, "probe\n");
+    const result = runDrift(r.spec, {
+      ...driftRequest(r, to),
+      allowUnmerged: true,
+    });
+    expect(result.ok).toBe(true);
   });
 });

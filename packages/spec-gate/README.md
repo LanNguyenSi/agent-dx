@@ -139,8 +139,8 @@ spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <com
                         --github-repo <owner/name> --pr <number> [--api-url <url>] [--merged]
 spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
 spec-gate plan-evidence <spec-dir> --phase <baseline|closure> --repo <dir> --default-ref <ref>
-spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
-spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>
+spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--at-head]
+spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit> [--allow-unmerged]
 spec-gate init [--harness <list>] [--target-dir <dir>] [--force]
                [--github-repo <owner/name> --branch <name> [--api-url <url>]]
 ```
