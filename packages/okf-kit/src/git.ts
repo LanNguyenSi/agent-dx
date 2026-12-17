@@ -4,15 +4,15 @@ import type { RunGit } from "./types.js";
 
 /**
  * Output cap (bytes) for a single git invocation. Node's own default for
- * `execFileSync` is 1 MiB, and exceeding it does not throw a distinguishable
- * error here -- it lands in the catch below and resolves to null, i.e. the
- * caller sees "git failed" for a perfectly healthy repository. `sources-fresh`
- * reads whole doc blobs (`git show <sha>:<path>`) to compare frontmatter
- * timestamps, and an OKF doc larger than 1 MiB is unusual but entirely legal,
- * so the cap is raised well past any plausible doc size. It is deliberately
- * still a cap and not `Infinity`: a runaway git invocation should fail loudly
- * (as null, which every caller treats as "not assessable") rather than grow
- * the process heap without bound.
+ * `execFileSync` is 1 MiB, and exceeding it surfaces as an ENOBUFS failure,
+ * i.e. the caller sees "git failed" for a perfectly healthy repository.
+ * `sources-fresh` reads whole doc blobs (`git show <sha>:<path>`) to compare
+ * frontmatter timestamps, and an OKF doc larger than 1 MiB is unusual but
+ * entirely legal, so the cap is raised well past any plausible doc size. It
+ * is deliberately still a cap and not `Infinity`: a runaway git invocation
+ * should fail loudly (every caller of `runGit` and `runGitRaw` gets null,
+ * which it treats as "not assessable"; `readBlob` reports it as over the
+ * limit) rather than grow the process heap without bound.
  */
 export const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -48,14 +48,27 @@ function gitChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 }
 
 /**
- * Runs `git <args>` and returns stdout exactly as git wrote it, or null on
- * any failure (non-zero exit, git missing, output past MAX_GIT_OUTPUT_BYTES).
- * stderr is discarded (git's own "fatal: not a git repository" etc. text is
- * an expected, silent signal here, not something to surface). The child runs
- * with gitChildEnv(), so pathspec parsing ignores the caller's pathspec-mode
- * variables.
+ * One `git` attempt, classified. The classification is for `readBlob`, which
+ * has to name WHY a blob did not come back; `runGit` and `runGitRaw` collapse
+ * every non-`ok` outcome to `null`, exactly as before this type existed.
  */
-function execGit(args: string[], cwd: string): string | null {
+type GitAttempt =
+  /** git exited 0 within the output cap; `stdout` is exactly what it wrote. */
+  | { kind: "ok"; stdout: string }
+  /** git output passed MAX_GIT_OUTPUT_BYTES (node killed the read at the cap). */
+  | { kind: "too-large" }
+  /** git ran and exited non-zero; `exit` is the code it exited with. */
+  | { kind: "refused"; exit: number }
+  /** git could not be consulted at all (binary missing, killed by a signal). */
+  | { kind: "unavailable" };
+
+/**
+ * Runs `git <args>`, classified (see `GitAttempt`). stderr is discarded (git's
+ * own "fatal: not a git repository" etc. text is an expected, silent signal
+ * here, not something to surface). The child runs with gitChildEnv(), so
+ * pathspec parsing ignores the caller's pathspec-mode variables.
+ */
+function execGit(args: string[], cwd: string): GitAttempt {
   try {
     // The scanned repository is untrusted input, so the child does not start
     // there: on Windows, Node (libuv) looks for `git.com` and `git.exe` in the
@@ -66,33 +79,91 @@ function execGit(args: string[], cwd: string): string | null {
     // at the repository; relative pathspecs stay relative to it. A relative
     // `cwd` is resolved here, against this process's directory as before,
     // because the child no longer shares it.
-    return execFileSync("git", ["-C", path.resolve(cwd), ...args], {
+    const stdout = execFileSync("git", ["-C", path.resolve(cwd), ...args], {
       cwd: path.dirname(process.execPath),
       env: gitChildEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
     });
-  } catch {
-    return null;
+    return { kind: "ok", stdout };
+  } catch (error) {
+    const err = error as { code?: unknown; status?: unknown };
+    if (err.code === "ENOBUFS") return { kind: "too-large" };
+    if (typeof err.status === "number")
+      return { kind: "refused", exit: err.status };
+    return { kind: "unavailable" };
   }
 }
 
 /**
  * Default RunGit implementation: shells out to the real `git` binary and
  * returns trimmed stdout (see `execGit` for the failure contract). Any
- * failure resolves to null instead of throwing.
+ * failure (including output past MAX_GIT_OUTPUT_BYTES) resolves to null
+ * instead of throwing.
  */
-export const runGit: RunGit = (args, cwd) => execGit(args, cwd)?.trim() ?? null;
+export const runGit: RunGit = (args, cwd) => {
+  const attempt = execGit(args, cwd);
+  return attempt.kind === "ok" ? attempt.stdout.trim() : null;
+};
 
 /**
  * Like `runGit`, but returns stdout UNTRIMMED. File content read through
  * `git show <rev>:<path>` needs it: trimming would drop the first line's
  * indentation and any trailing blank lines, and line numbers (which the
  * citation-drift check maps through `git diff -U0` hunks) must count every
- * line of the real file.
+ * line of the real file. Any failure (including output past
+ * MAX_GIT_OUTPUT_BYTES) resolves to null, as for `runGit`.
  */
-export const runGitRaw: RunGit = (args, cwd) => execGit(args, cwd);
+export const runGitRaw: RunGit = (args, cwd) => {
+  const attempt = execGit(args, cwd);
+  return attempt.kind === "ok" ? attempt.stdout : null;
+};
+
+/**
+ * The outcome of reading one `<rev>:<path>` blob, with the reason for a
+ * failure told apart (see `readBlob`).
+ */
+export type BlobRead =
+  | { kind: "ok"; content: string }
+  /**
+   * The blob exists at the rev and its content passed
+   * MAX_GIT_OUTPUT_BYTES: git streamed it up to the cap.
+   */
+  | { kind: "over-limit" }
+  /** The path does not exist at the rev. */
+  | { kind: "missing" }
+  /** git could not answer, or refused for a reason that is not "absent". */
+  | { kind: "failed" };
+
+/**
+ * Reads `<rev>:<path>` (given as one spec, `git cat-file` spelling) and says
+ * why when nothing came back: a blob over the output cap, a path absent at
+ * the rev and a git failure for another reason are three answers, and a
+ * caller reporting them must not offer one for another.
+ *
+ * The classification costs git calls only where it has to: the happy path is
+ * the single `cat-file blob`, and `cat-file` failing with ENOBUFS after
+ * streaming exactly MAX_GIT_OUTPUT_BYTES bytes IS the over-limit signal (no
+ * size lookup up front, so small blobs -- every blob a run normally reads --
+ * stay at one process). Only a refusal (git exited non-zero) spends a second
+ * process, `git rev-parse --verify --quiet` on the same spec: it resolves a
+ * `<rev>:<path>` name through the trees WITHOUT reading the blob, so exit 0
+ * means the object is there and the read failed for another reason, exit 1
+ * means the name resolves to nothing (no such path at the rev), and any
+ * further failure leaves the answer "git could not say".
+ */
+export function readBlob(cwd: string, spec: string): BlobRead {
+  const read = execGit(["cat-file", "blob", spec], cwd);
+  if (read.kind === "ok") return { kind: "ok", content: read.stdout };
+  if (read.kind === "too-large") return { kind: "over-limit" };
+  if (read.kind !== "refused") return { kind: "failed" };
+  const probe = execGit(["rev-parse", "--verify", "--quiet", spec], cwd);
+  if (probe.kind === "ok") return { kind: "failed" };
+  return probe.kind === "refused" && probe.exit === 1
+    ? { kind: "missing" }
+    : { kind: "failed" };
+}
 
 /**
  * Resolves the git work tree root containing `startDir`, or undefined when

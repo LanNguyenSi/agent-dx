@@ -197,10 +197,16 @@ export function runRestamp(
   // stamp does not clear. Every source of the doc counts, not only the one
   // found stale. The bundle's own docs (and its log) do not count as dirty
   // content of a directory source that contains the bundle: they are what
-  // this command writes.
+  // this command writes. git resolves the two roots it is given, so the paths
+  // it reports are spelled from their REAL locations: when the bundle path or
+  // `--repo-root` names them through a symlinked alias (for example /tmp
+  // against /private/tmp), the exclusion has to spell them the same way, so
+  // both roots are resolved before the paths are cut relative to them.
+  const realRepoRoot = resolveReal(repoRoot);
+  const realBundleDir = resolveReal(resolvedBundleDir);
   const bundleFiles = [...ctx.docs, ...ctx.oversizedDocs].map((d) =>
     path
-      .relative(repoRoot, path.join(resolvedBundleDir, d.relPath))
+      .relative(realRepoRoot, path.join(realBundleDir, d.relPath))
       .split(path.sep)
       .join("/"),
   );
@@ -315,6 +321,19 @@ function isDirectory(absPath: string): boolean {
     return fs.statSync(absPath).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/**
+ * The real location of `target` (`realpathSync`), or `target` itself when it
+ * cannot be resolved: a root that does not exist leaves that failure to the
+ * git calls made with it, which report it (a refused run), as before.
+ */
+function resolveReal(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
   }
 }
 

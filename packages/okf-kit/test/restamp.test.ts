@@ -619,6 +619,65 @@ describe("restamp: refuses while a source is uncommitted", () => {
       });
       expect(result.refused.map((x) => x.source)).toEqual(["docs/okf/log.md"]);
     });
+
+    // Each row spells the bundle path and the repo root through the real
+    // directory or through a symlinked alias of it (the /tmp against
+    // /private/tmp shape; "detect" omits repoRoot and lets the work tree
+    // answer). git always reports the real paths, so every row must get the
+    // same verdict the real/real row gets.
+    const aliasRows: Array<
+      [name: string, bundleVia: string, rootVia: string, dirtyBelow: boolean]
+    > = [
+      ["bundle through the alias, root real", "alias", "real", false],
+      ["bundle real, root through the alias", "real", "alias", false],
+      ["bundle and root through the alias", "alias", "alias", false],
+      ["bundle through the alias, root detected", "alias", "detect", false],
+      [
+        "through the alias, a real dirty file below the source still refuses",
+        "alias",
+        "real",
+        true,
+      ],
+    ];
+    it.each(aliasRows)("%s", (_name, bundleVia, rootVia, dirtyBelow) => {
+      const r = dirRepo();
+      const alias = path.join(
+        path.dirname(r.dir),
+        `${path.basename(r.dir)}-alias`,
+      );
+      fs.symlinkSync(r.dir, alias);
+      try {
+        // The bundle's own docs, modified: they must never be what makes
+        // the directory source look dirty.
+        fs.writeFileSync(path.join(r.dir, "docs/okf/log.md"), LOG + "- more\n");
+        fs.writeFileSync(
+          path.join(r.dir, "docs/okf/doc.md"),
+          doc(T0, "extra: 1\n", "docs"),
+        );
+        if (dirtyBelow) {
+          fs.writeFileSync(path.join(r.dir, "docs/note.txt"), "three\n");
+        }
+        const result = runRestamp(
+          path.join(bundleVia === "alias" ? alias : r.dir, "docs/okf"),
+          {
+            now: nowMs(NOW),
+            ...(rootVia === "detect"
+              ? {}
+              : { repoRoot: rootVia === "alias" ? alias : r.dir }),
+          },
+        );
+        if (dirtyBelow) {
+          expect(result.refused.map((x) => x.source)).toEqual(["docs"]);
+          expect(result.exitCode).toBe(1);
+        } else {
+          expect(result.refused).toEqual([]);
+          expect(result.stamped.map((s) => s.doc)).toEqual(["doc.md"]);
+          expect(result.exitCode).toBe(0);
+        }
+      } finally {
+        fs.rmSync(alias);
+      }
+    });
   });
 
   it("git status that cannot be read is a refusal, never a pass", () => {
