@@ -2068,19 +2068,19 @@ const ci: Omit<ConjunctMutant, "table">[] = [
   // ciRunStatus: what makes a run verified.
   {
     id: "C-CI-01",
-    match: 'if (!isCommitId(commit)) return "unverified";',
-    with: 'if (!isCommitId(commit) && false) return "unverified";',
+    match: "if (!isCommitId(commit)) return unverified;",
+    with: "if (!isCommitId(commit) && false) return unverified;",
   },
   {
     id: "C-CI-02",
-    match: 'if (id === null) return "unverified";',
-    with: 'if (id === null && false) return "unverified";',
+    match: "if (id === null) return unverified;",
+    with: "if (id === null && false) return unverified;",
   },
   { id: "C-CI-03", match: 'get(path, "", [404])', with: 'get(path, "", [])' },
   {
     id: "C-CI-04",
-    match: 'if (answer.status !== 200) return "unverified";',
-    with: 'if (answer.status !== 200) return "unknown";',
+    match: "if (answer.status !== 200) return unverified;",
+    with: 'if (answer.status !== 200) return { status: "unknown", conclusion: null };',
   },
   {
     id: "C-CI-05",
@@ -2091,7 +2091,7 @@ const ci: Omit<ConjunctMutant, "table">[] = [
     id: "C-CI-06",
     match: 'if (!isRecord(json)) throw failure(path, 200, "not an object");',
     after: "const json = answer.json;",
-    with: 'if (!isRecord(json)) return "unverified";',
+    with: "if (!isRecord(json)) return unverified;",
   },
   {
     id: "C-CI-07",
@@ -2125,26 +2125,30 @@ const ci: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-CI-13",
-    match: "String(runId) === id &&",
-    with: "(String(runId) === id || true) &&",
+    match: "String(runId) !== id ||",
+    with: "(String(runId) !== id && false) ||",
   },
   {
     id: "C-CI-14",
-    match: "sameRepository(fullName) &&",
-    with: "(sameRepository(fullName) || true) &&",
+    match: "!sameRepository(fullName) ||",
+    with: "(!sameRepository(fullName) && false) ||",
   },
   {
     id: "C-CI-15",
-    match: "headSha === commit &&",
-    with: "(headSha === commit || true) &&",
+    match: "headSha !== commit ||",
+    with: "(headSha !== commit && false) ||",
   },
   {
     id: "C-CI-16",
-    match: 'status === "completed"',
-    with: '(status === "completed" || true)',
+    match: 'status !== "completed"',
+    with: '(status !== "completed" && false)',
   },
-  { id: "C-CI-17", match: '? "verified"', with: '? "unknown"' },
-  { id: "C-CI-18", match: ': "unverified";', with: ': "unknown";' },
+  { id: "C-CI-17", match: 'status: "verified",', with: 'status: "unknown",' },
+  {
+    id: "C-CI-18",
+    match: 'status: "unverified",',
+    with: 'status: "unknown",',
+  },
   {
     id: "C-RUN-23",
     match: "runIdOf(run, repoKey, api.origin === GITHUB_API_URL)",
@@ -2157,8 +2161,8 @@ const ci: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-CI-19",
-    match: 'status === "completed"',
-    with: 'String(status).toLowerCase() === "completed"',
+    match: 'status !== "completed"',
+    with: 'String(status).toLowerCase() !== "completed"',
   },
   {
     id: "C-CI-20",
@@ -2169,6 +2173,16 @@ const ci: Omit<ConjunctMutant, "table">[] = [
     id: "C-CI-21",
     match: "isRecord(repo) ? repo.full_name : undefined",
     with: "(repo as { full_name?: unknown }).full_name",
+  },
+  {
+    id: "C-CI-22",
+    match: 'typeof conclusion === "string" ? conclusion : null',
+    with: 'typeof conclusion === "string" ? "success" : null',
+  },
+  {
+    id: "C-CI-23",
+    match: 'typeof conclusion === "string" ? conclusion : null',
+    with: "conclusion as string | null",
   },
   {
     id: "C-RUN-25",

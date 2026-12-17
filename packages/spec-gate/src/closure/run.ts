@@ -40,6 +40,8 @@ import { COMMIT_RE } from "../formats/validate.js";
 import {
   CI_RUN_STATES,
   createGitHubHost,
+  type CiRunAnswer,
+  type CiRunStatus,
   type GitHubHostOptions,
   type HostAdapter,
 } from "../host/index.js";
@@ -221,6 +223,8 @@ interface CiTarget {
   row: number;
   commit: string;
   run: string;
+  /** What the envelope claims; the run's conclusion must fit it. */
+  result: EvidenceEnvelope["result"];
 }
 
 /** The report, and the counted `producer: ci` envelopes the host must be asked about. */
@@ -447,7 +451,9 @@ function judge(specDir: string, request: ClosureRequest): Judged {
       kind: row.kind,
       state: verdict.state,
       reason: verdict.reason,
-      self_reported: counted.some(({ env }) => env.producer === "local"),
+      self_reported: counted.some(
+        ({ env }) => env.producer === "local" || env.producer === "host",
+      ),
       ci_unverified: counted.some(({ env }) => env.producer === "ci"),
       counted: counted.length,
       ignored,
@@ -463,7 +469,12 @@ function judge(specDir: string, request: ClosureRequest): Judged {
     }
     for (const { env } of counted) {
       if (env.producer === "ci" && env.ci_run !== undefined) {
-        ci.push({ row: rowIndex, commit: env.commit, run: env.ci_run });
+        ci.push({
+          row: rowIndex,
+          commit: env.commit,
+          run: env.ci_run,
+          result: env.result,
+        });
       }
     }
     rows.push(out);
@@ -503,23 +514,51 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   return { report, ci };
 }
 
+/** What the host said about one `(commit, run)`, or that it could not say. */
+type RunAnswer = CiRunAnswer | "host-failed";
+
 /**
- * Asks the host about one `(commit, run)` and marks what comes back: an
- * answer outside `CI_RUN_STATES` and a throw are `host-failed`, which is
- * the marking of a run nobody vouched for, never a pass and never a
- * refusal.
+ * Asks the host about one `(commit, run)`: an answer that is not a status
+ * of `CI_RUN_STATES` with a conclusion that is a string or null, and a
+ * throw, are `host-failed`, which is the marking of a run nobody vouched
+ * for, never a pass and never a refusal.
  */
 async function askRun(
   host: HostAdapter,
   commit: string,
   run: string,
-): Promise<CiStatus> {
+): Promise<RunAnswer> {
   try {
-    const answer = await host.ciRunStatus(commit, run);
-    return CI_RUN_STATES.includes(answer) ? answer : "host-failed";
+    const answer: unknown = await host.ciRunStatus(commit, run);
+    if (typeof answer !== "object" || answer === null) return "host-failed";
+    const { status, conclusion } = answer as Record<string, unknown>;
+    if (
+      typeof status !== "string" ||
+      !(CI_RUN_STATES as readonly string[]).includes(status) ||
+      (conclusion !== null && typeof conclusion !== "string")
+    ) {
+      return "host-failed";
+    }
+    return { status: status as CiRunStatus, conclusion };
   } catch {
     return "host-failed";
   }
+}
+
+/**
+ * The marking of one counted ci envelope: a `verified` run counts only
+ * when its conclusion fits the result the envelope claims (`pass` needs
+ * `success`; `fail` accepts `success` or `failure`; `skip`, `error` and
+ * every other conclusion, a missing one included, fit nothing).
+ */
+function statusOf(answer: RunAnswer, result: CiTarget["result"]): CiStatus {
+  if (answer === "host-failed") return answer;
+  if (answer.status !== "verified") return answer.status;
+  const fits =
+    (result === "pass" && answer.conclusion === "success") ||
+    (result === "fail" &&
+      (answer.conclusion === "success" || answer.conclusion === "failure"));
+  return fits ? "verified" : "unverified";
 }
 
 /**
@@ -560,7 +599,7 @@ async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
   }
   // At most CI_FAN_OUT pairs are asked at a time, so a large evidence set
   // never opens a host call per pair at once.
-  const marked = new Map<string, CiStatus>();
+  const marked = new Map<string, RunAnswer>();
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < pairs.length) {
@@ -577,7 +616,12 @@ async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
   const byRow = new Map<number, CiStatus[]>();
   for (const target of judged.ci) {
     const list = byRow.get(target.row) ?? [];
-    list.push(marked.get(JSON.stringify([target.commit, target.run]))!);
+    list.push(
+      statusOf(
+        marked.get(JSON.stringify([target.commit, target.run]))!,
+        target.result,
+      ),
+    );
     byRow.set(target.row, list);
   }
   for (const [rowIndex, statuses] of byRow) {

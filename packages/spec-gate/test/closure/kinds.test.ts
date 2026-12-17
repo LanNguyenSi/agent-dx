@@ -425,11 +425,11 @@ describe("closure: producer marks", { timeout: 60_000 }, () => {
     });
   });
 
-  it("marks neither for a host envelope", async () => {
+  it("counts a host envelope and marks it self-reported, like a local one", async () => {
     expect(await marks("host")).toEqual({
       state: "proven",
       counted: 1,
-      self_reported: false,
+      self_reported: true,
       ci_unverified: false,
     });
   });
@@ -437,7 +437,7 @@ describe("closure: producer marks", { timeout: 60_000 }, () => {
   it("does not mark a row for an ignored local envelope", async () => {
     const s = await scenario();
     writeEvidence(s.repo, "TP-2", [
-      { commit: s.spec },
+      { commit: s.spec, producer: "ci" },
       { commit: s.a, producer: "local", dirty: true },
     ]);
     expect(rowOf(await reportIn(s), "TP-2").self_reported).toBe(false);

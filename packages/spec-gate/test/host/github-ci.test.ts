@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createGitHubHost } from "../../src/host/index.js";
+import { createGitHubHost, type HostAdapter } from "../../src/host/index.js";
 import { conjunctIds } from "./conjunct-mutants.js";
 import {
   failing,
@@ -14,6 +14,11 @@ import {
   Stub,
   TOKEN,
 } from "./stub.js";
+
+/** The status the adapter gives for a run, without the conclusion. */
+async function statusOf(call: ReturnType<HostAdapter["ciRunStatus"]>) {
+  return (await giving(call)).status;
+}
 
 let stub: Stub;
 
@@ -76,7 +81,9 @@ function onRoot(
 describe("ciRunStatus: verified", () => {
   it("a completed run of this repository at the commit, named by its id", async () => {
     stub.on(RUN_PATH, { json: runJson() });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe("verified");
+    expect(await statusOf(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
+      "verified",
+    );
     expect(stub.hits.map((hit) => hit.url)).toEqual([RUN_PATH]);
   });
 
@@ -87,34 +94,54 @@ describe("ciRunStatus: verified", () => {
     "the same run named by its address %s, on the API root of github.com",
     async (run) => {
       const github = onRoot();
-      expect(await giving(github.host.ciRunStatus(HEAD, run))).toBe("verified");
+      expect(await statusOf(github.host.ciRunStatus(HEAD, run))).toBe(
+        "verified",
+      );
       expect(github.asked).toEqual([`https://api.github.com${RUN_PATH}`]);
     },
   );
 
   it("a run named by its id on another API root", async () => {
     const other = onRoot("https://ghe.example/api/v3");
-    expect(await giving(other.host.ciRunStatus(HEAD, RUN))).toBe("verified");
+    expect(await statusOf(other.host.ciRunStatus(HEAD, RUN))).toBe("verified");
     expect(other.asked).toEqual([`https://ghe.example/api/v3${RUN_PATH}`]);
   });
 
-  it("says nothing about how the run ended: a failed run that completed is a run", async () => {
-    stub.on(RUN_PATH, { json: runJson({ conclusion: "failure" }) });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe("verified");
-  });
+  it.each([
+    ["success", "success"],
+    ["failure", "failure"],
+    ["cancelled", "cancelled"],
+    ["an unknown word", "exploded"],
+    ["null", null],
+    ["a number", 7],
+    ["no field", undefined],
+  ])(
+    "hands on the conclusion of a completed run (%s) and leaves judging it to the caller",
+    async (_what, conclusion) => {
+      const run = runJson({ conclusion });
+      if (conclusion === undefined) delete run.conclusion;
+      stub.on(RUN_PATH, { json: run });
+      expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toEqual({
+        status: "verified",
+        conclusion: typeof conclusion === "string" ? conclusion : null,
+      });
+    },
+  );
 
   it("accepts another spelling of the repository's case in the answer", async () => {
     stub.on(RUN_PATH, {
       json: runJson({ repository: { full_name: "Acme/Widgets" } }),
     });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe("verified");
+    expect(await statusOf(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
+      "verified",
+    );
   });
 });
 
 describe("ciRunStatus: unverified", () => {
   it("a run the repository does not have", async () => {
     stub.on(RUN_PATH, { status: 404, json: { message: "Not Found" } });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
+    expect(await statusOf(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
       "unverified",
     );
     expect(stub.hits).toHaveLength(1);
@@ -135,7 +162,7 @@ describe("ciRunStatus: unverified", () => {
     ["with a status in another case", { status: "Completed" }],
   ])("a run %s", async (_what, over) => {
     stub.on(RUN_PATH, { json: runJson(over) });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
+    expect(await statusOf(hostAt(stub).ciRunStatus(HEAD, RUN))).toBe(
       "unverified",
     );
   });
@@ -205,7 +232,7 @@ describe("ciRunStatus: unverified", () => {
     const github = onRoot();
     stub.on(RUN_PATH, { json: runJson() });
     for (const host of [hostAt(stub), github.host]) {
-      expect(await giving(host.ciRunStatus(HEAD, run as string))).toBe(
+      expect(await statusOf(host.ciRunStatus(HEAD, run as string))).toBe(
         "unverified",
       );
     }
@@ -226,7 +253,7 @@ describe("ciRunStatus: unverified", () => {
     async (_what, apiUrl) => {
       const other = onRoot(apiUrl ?? stub.url);
       const address = `https://github.com/acme/widgets/actions/runs/${RUN}`;
-      expect(await giving(other.host.ciRunStatus(HEAD, address))).toBe(
+      expect(await statusOf(other.host.ciRunStatus(HEAD, address))).toBe(
         "unverified",
       );
       expect(other.asked).toEqual([]);
@@ -241,9 +268,9 @@ describe("ciRunStatus: unverified", () => {
     ["nothing", undefined],
   ])("%s as the commit, without asking the host", async (_what, commit) => {
     stub.on(RUN_PATH, { json: runJson({ head_sha: commit }) });
-    expect(await giving(hostAt(stub).ciRunStatus(commit as string, RUN))).toBe(
-      "unverified",
-    );
+    expect(
+      await statusOf(hostAt(stub).ciRunStatus(commit as string, RUN)),
+    ).toBe("unverified");
     expect(stub.hits).toEqual([]);
   });
 
@@ -252,7 +279,7 @@ describe("ciRunStatus: unverified", () => {
     stub.on(`${P}/actions/runs/${id}`, {
       json: runJson({ id: Number.MAX_SAFE_INTEGER }),
     });
-    expect(await giving(hostAt(stub).ciRunStatus(HEAD, id))).toBe("verified");
+    expect(await statusOf(hostAt(stub).ciRunStatus(HEAD, id))).toBe("verified");
   });
 });
 
@@ -302,6 +329,8 @@ interface RunRow {
   over?: Record<string, unknown>;
   json?: unknown;
   expect: "verified" | "unverified" | { error: string };
+  /** The conclusion handed on with a verified run; not looked at when left out. */
+  conclusion?: string | null;
   /** How many requests the host gets. */
   asked: number;
   /** The repository the adapter is made for; acme/widgets when left out. */
@@ -719,6 +748,30 @@ const CONJUNCTS: {
     },
   },
   {
+    id: "C-CI-22",
+    function: "ciRunStatus",
+    conjunct: "the conclusion of the run is the one handed on",
+    row: {
+      run: RUN,
+      over: { conclusion: "failure" },
+      expect: "verified",
+      conclusion: "failure",
+      asked: 1,
+    },
+  },
+  {
+    id: "C-CI-23",
+    function: "ciRunStatus",
+    conjunct: "a conclusion that is no text is no conclusion",
+    row: {
+      run: RUN,
+      over: { conclusion: 7 },
+      expect: "verified",
+      conclusion: null,
+      asked: 1,
+    },
+  },
+  {
     id: "C-RUN-25",
     function: "ciRunStatus",
     conjunct: "the id is read from the name that was given",
@@ -756,7 +809,11 @@ describe("CONJUNCTS: the name of a run and what makes it verified", () => {
     );
     const call = root.host.ciRunStatus(row.commit ?? HEAD, row.run as string);
     if (typeof row.expect === "string") {
-      expect(await giving(call)).toBe(row.expect);
+      const answer = await giving(call);
+      expect(answer.status).toBe(row.expect);
+      if (row.conclusion !== undefined) {
+        expect(answer.conclusion).toBe(row.conclusion);
+      }
     } else {
       expect((await failing(call)).message).toBe(row.expect.error);
     }
@@ -779,7 +836,7 @@ describe("CONJUNCTS: the name of a run and what makes it verified", () => {
         ADDRESS.replace(RUN, `8${char}1`),
       ]) {
         const root = onRoot();
-        expect(await giving(root.host.ciRunStatus(HEAD, run))).toBe(
+        expect(await statusOf(root.host.ciRunStatus(HEAD, run))).toBe(
           "unverified",
         );
         expect(root.asked).toEqual([]);

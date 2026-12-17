@@ -44,6 +44,17 @@ export const CI_RUN_STATES = ["verified", "unverified", "unknown"] as const;
 export type CiRunStatus = (typeof CI_RUN_STATES)[number];
 
 /**
+ * What the host answers about one CI run: `status` is its vouching, and
+ * `conclusion` is how the whole run ended as the host names it (`success`,
+ * `failure`, `cancelled`, ...), `null` when the host names none or the run
+ * has not completed. The conclusion is the run's, not one job's.
+ */
+export interface CiRunAnswer {
+  status: CiRunStatus;
+  conclusion: string | null;
+}
+
+/**
  * The kinds of update a host records for a branch. The approval check reads
  * the kind to tell the update that merged a pull request (`pr_merge`,
  * `merge_queue_merge`) from any other update that names the same commit, both
@@ -209,11 +220,14 @@ export interface HostAdapter {
    * Whether the host vouches that `run`, a run of its own CI named by the
    * id or the address the host gave it, ran at `commit` (a full commit id).
    * `verified` only for a run that exists in this repository, has completed
-   * and ran at that commit; it says nothing about what the run did or how
-   * it ended. The approval check does not call it; the evidence checks do.
+   * and ran at that commit; it says nothing about what the run did. The
+   * approval check does not call it; the evidence checks do. `conclusion`
+   * is how the whole run ended, so the caller can judge whether it fits
+   * the result an envelope claims; it is `null` unless the status is
+   * `verified`.
    */
   // eslint-disable-next-line no-unused-vars
-  ciRunStatus(commit: string, run: string): Promise<CiRunStatus>;
+  ciRunStatus(commit: string, run: string): Promise<CiRunAnswer>;
   /**
    * The updates of the branch the pull request targets, from the host's own
    * record of them (who moved the branch from which commit to which, and

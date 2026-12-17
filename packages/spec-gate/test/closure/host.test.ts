@@ -30,7 +30,11 @@ const REPOSITORY = "acme/widgets";
 const RUN = "8123456789";
 const RUN_PATH = `/repos/${REPOSITORY}/actions/runs/${RUN}`;
 
-/** A host made of answers: `answer(commit, run)` is what `ciRunStatus` gives. */
+/**
+ * A host made of answers: `answer(commit, run)` is what `ciRunStatus` gives.
+ * A bare status text stands for a run of that status that ended `success`;
+ * anything else is handed on as it is.
+ */
 function fakeHost(
   // The base no-unused-vars rule reads the names in a signature as variables.
   // eslint-disable-next-line no-unused-vars
@@ -40,7 +44,12 @@ function fakeHost(
   const host = {
     ciRunStatus: async (commit: string, run: string) => {
       calls.push([commit, run]);
-      return answer(commit, run) as never;
+      const given = answer(commit, run);
+      return (
+        typeof given === "string"
+          ? { status: given, conclusion: "success" }
+          : given
+      ) as never;
     },
   } as unknown as HostAdapter;
   return { host, calls };
@@ -165,6 +174,17 @@ describe(
       },
     );
 
+    it("a bare status text, the answer of an adapter from before the conclusion: host-failed", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", [ci(s.spec)]);
+      const host = {
+        ciRunStatus: async () => "verified",
+      } as unknown as HostAdapter;
+      const row = rowOf(await reportWithHost(s, host), "TP-2");
+      expect(row.ci_status).toBe("host-failed");
+      expect(row.ci_unverified).toBe(true);
+    });
+
     it("a host that throws: host-failed, the report still printed, never a refusal", async () => {
       const s = await scenario();
       writeEvidence(s.repo, "TP-2", [ci(s.spec)]);
@@ -186,6 +206,9 @@ describe(
       ["a number", 7],
       ["null", null],
       ["undefined", undefined],
+      ["an object without a conclusion", { status: "verified" }],
+      ["a conclusion that is no text", { status: "verified", conclusion: 5 }],
+      ["a status outside the three", { status: "done", conclusion: null }],
     ])(
       "an answer outside CI_RUN_STATES (%s): host-failed",
       async (_name, answer) => {
@@ -263,6 +286,79 @@ describe(
       );
       expect(mixed.ci_status).toBe("unknown");
       expect(mixed.ci_unverified).toBe(true);
+    });
+  },
+);
+
+describe(
+  "closure with --github-repo: the conclusion of the run must fit the result",
+  { timeout: 120_000 },
+  () => {
+    const results = ["pass", "fail", "skip", "error"] as const;
+    const conclusions = [
+      "success",
+      "failure",
+      "cancelled",
+      "timed_out",
+      "skipped",
+      "neutral",
+      "action_required",
+      "stale",
+      "startup_failure",
+      null,
+      "exploded",
+    ];
+    // The only pairs that are verified; every other one is unverified.
+    const fits = new Set(["pass/success", "fail/success", "fail/failure"]);
+    const table = results.flatMap((result) =>
+      conclusions.map((conclusion) => [
+        result,
+        conclusion,
+        fits.has(`${result}/${conclusion}`) ? "verified" : "unverified",
+      ]),
+    );
+
+    it.each(table)(
+      "result %s with conclusion %s: %s",
+      async (result, conclusion, expected) => {
+        const s = await scenario();
+        writeEvidence(s.repo, "TP-2", [
+          ci(s.spec, RUN, { result: result as "pass" }),
+        ]);
+        const host = fakeHost(() => ({
+          status: "verified",
+          conclusion,
+        })).host;
+        const row = rowOf(await reportWithHost(s, host), "TP-2");
+        expect(row.ci_status).toBe(expected);
+        expect(row.ci_unverified).toBe(expected !== "verified");
+      },
+    );
+
+    it("a status that is not verified stays as it is whatever the conclusion", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", [ci(s.spec)]);
+      const host = fakeHost(() => ({
+        status: "unknown",
+        conclusion: "success",
+      })).host;
+      expect(rowOf(await reportWithHost(s, host), "TP-2").ci_status).toBe(
+        "unknown",
+      );
+    });
+
+    it("a pass and a fail envelope of one run are one host call, each judged by its own result", async () => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", [ci(s.a, "9")]);
+      writeEvidence(s.repo, "TP-3", [ci(s.a, "9", { result: "fail" })]);
+      const made = fakeHost(() => ({
+        status: "verified",
+        conclusion: "failure",
+      }));
+      const report = await reportWithHost(s, made.host);
+      expect(made.calls).toEqual([[s.a, "9"]]);
+      expect(rowOf(report, "TP-2").ci_status).toBe("unverified");
+      expect(rowOf(report, "TP-3").ci_status).toBe("verified");
     });
   },
 );
@@ -769,7 +865,7 @@ describe(
           peak = Math.max(peak, inFlight);
           await new Promise((res) => setTimeout(res, 5));
           inFlight -= 1;
-          return answer as never;
+          return { status: answer, conclusion: "success" } as never;
         },
       } as unknown as HostAdapter;
       return { host, inFlightMax: () => peak, calls: () => started };
@@ -809,7 +905,8 @@ describe(
             setTimeout(() => {
               inFlight -= 1;
               if (k === 2) reject(new Error("rejected"));
-              else resolve("verified" as never);
+              else
+                resolve({ status: "verified", conclusion: "success" } as never);
             }, 5);
           });
         },

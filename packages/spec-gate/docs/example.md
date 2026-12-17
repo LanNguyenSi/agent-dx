@@ -472,8 +472,8 @@ spec-gate lint specs/truncate-ellipsis --repo . --default-ref refs/remotes/origi
 ```
 
 Exit 0. `unproven` is gone and the git rules ran. The new warning,
-`self-reported`, says that an envelope made by a local run is the spec
-directory vouching for itself. The five rules still skipped are the ones that
+`self-reported`, says that an envelope made by a local run (or
+one of `producer: host`) is the spec directory vouching for itself. The five rules still skipped are the ones that
 apply only once a spec is `proposed` or under `--final` (`reason: gate`).
 
 `--default-ref` takes the full name of the remote-tracking ref; a short name

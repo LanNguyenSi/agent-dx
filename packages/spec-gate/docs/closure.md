@@ -102,8 +102,9 @@ of these hold. The first condition it fails is its reason, in this order:
 Every ignored envelope is listed under its row as `{ "line": <n>, "reason":
 <code> }`, `line` being its 1-based line in the file.
 
-Producers: `host` counts as external. `local` counts and marks the row
-`self_reported: true`. `ci` counts and marks the row `ci_unverified: true`;
+Producers: `local` and `host` count and mark the row `self_reported: true`
+(a `host` envelope is written by the producer's own host process, so nothing
+outside the spec directory confirms it). `ci` counts and marks the row `ci_unverified: true`;
 with `--github-repo` the run it names is checked with the host and the row
 is marked `ci_unverified: false` only when every counted ci envelope of the
 row names a run the host vouches for (see "CI runs checked with the host").
@@ -191,8 +192,14 @@ With `--github-repo` the host is asked, once per distinct
 `(commit, ci_run)` pair of the counted `producer: ci` envelopes of the whole
 report, whether a run named `ci_run` ran at `commit` in that repository
 (`ciRunStatus`, see "CI runs" in [approve.md](approve.md): `verified` only
-for a completed run of the repository at that commit, about which nothing
-is said as to how it ended). The pairs are asked at most four at a time, so
+for a completed run of the repository at that commit) and how that run ended.
+An envelope is marked `verified` only when the run's `conclusion` fits the
+`result` it claims: `pass` needs `success`; `fail` accepts `success` or
+`failure`. Every other pair is `unverified`: a `skip` or `error` result, and
+a `cancelled`, `timed_out`, `skipped`, `neutral`, `action_required`, `stale`
+or `startup_failure` conclusion, a missing or `null` one and one the adapter
+does not know. One pair is asked once even when a pass and a fail envelope
+name the same run; each envelope is judged by its own result. The pairs are asked at most four at a time, so
 a large evidence set never opens one host call per pair at once. More than
 100 distinct pairs is refused as `ci-pairs-too-many` before the first host
 call, and nothing from the evidence is repeated in the refusal; duplicate
@@ -202,9 +209,10 @@ failure, changes a row's `state` or the report's `ok` or the exit code.
 
 | The host's answer for a pair | The pair is marked | The row with such an envelope |
 |---|---|---|
-| `verified` | `verified` | `ci_unverified: false` when every counted ci envelope of the row is `verified` |
+| `verified`, with a conclusion that fits the envelope's `result` | `verified` | `ci_unverified: false` when every counted ci envelope of the row is `verified` |
+| `verified`, with a conclusion that does not fit (or none) | `unverified` | `ci_unverified: true`, `ci_status` at least `unverified` |
 | `unverified` or `unknown` | that answer | `ci_unverified: true`, `ci_status` at least that status |
-| the method throws, or answers a value outside `verified`, `unverified` and `unknown` | `host-failed` | `ci_unverified: true`; the row's `ci_status` is `host-failed` (no status is worse) |
+| the method throws, or answers a status outside `verified`, `unverified` and `unknown`, or a conclusion that is neither a string nor `null` | `host-failed` | `ci_unverified: true`; the row's `ci_status` is `host-failed` (no status is worse) |
 | no `--github-repo` | nothing is asked | `ci_unverified: true` for any counted ci envelope; no `host`, no `ci_status`: the report is the offline one |
 
 A row that holds a counted ci envelope gains `ci_status` (added last, after
@@ -271,10 +279,13 @@ host is asked.
   again at the squashed commit or later (for example by CI on the default
   branch), because nothing red is then counted.
 - What a CI run did: with `--github-repo` the run of a `producer: ci`
-  envelope is checked (see "CI runs checked with the host") only as to
-  whether the host vouches that it ran at the envelope's commit; without
-  the flag the run is not checked at all and the row stays
-  `ci_unverified: true`.
+  envelope is checked (see "CI runs checked with the host") as to whether
+  the host vouches that it ran at the envelope's commit and whether the
+  conclusion of the whole run fits the envelope's result. It is the run's
+  conclusion, not a job's: another failing job of the run makes an envelope
+  that claims a pass `unverified`, and a re-run of the run changes what is
+  read the next time. Without the flag the run is not checked at all and the
+  row stays `ci_unverified: true`.
 - Measured values, manual and runtime evidence: those rows are for review.
 - `bindings.yaml`: it is read from the spec directory, as `lint` reads it;
   that a selector was changed only through `bind` is the `bindings-log` lint

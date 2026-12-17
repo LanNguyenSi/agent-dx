@@ -36,9 +36,12 @@ export type IgnoreReason = (typeof IGNORE_REASONS)[number];
 /**
  * How a counted `producer: ci` envelope is marked after the host was asked
  * about its run, worst first: `unknown` and `unverified` are answers of the
- * host (`CiRunStatus`), `host-failed` is what a host that throws or answers
- * with a value outside `CI_RUN_STATES` is marked as. A row's `ci_status` is
- * the worst status of its counted ci envelopes.
+ * host (`CiRunStatus`), and a run the host vouches for is `unverified` too
+ * when its conclusion does not fit the result the envelope claims.
+ * `host-failed` is what a host that throws, or answers with anything but a
+ * status of `CI_RUN_STATES` and a conclusion that is a string or null, is
+ * marked as. A row's `ci_status` is the worst status of its counted ci
+ * envelopes.
  */
 export const CI_STATUSES: readonly CiStatus[] = [
   "host-failed",
@@ -59,9 +62,9 @@ export interface ClosureRow {
   kind: TestPlanKind;
   state: RowState;
   reason: string;
-  /** A counted envelope has `producer: local`. */
+  /** A counted envelope has `producer: local` or `producer: host`. */
   self_reported: boolean;
-  /** A counted envelope has `producer: ci` whose run the host did not vouch for; without a host, any counted `producer: ci` envelope. */
+  /** A counted envelope has `producer: ci` whose run the host did not vouch for or whose result the run's conclusion does not fit; without a host, any counted `producer: ci` envelope. */
   ci_unverified: boolean;
   /** Only when the host was asked and a `ci` envelope counted, added last: the worst status of the counted ci envelopes. It never changes `state` or `ok`. */
   ci_status?: CiStatus;

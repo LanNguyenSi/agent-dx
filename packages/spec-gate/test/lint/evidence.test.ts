@@ -143,7 +143,7 @@ describe("unproven: a stays-green row needs a fresh passing baseline", () => {
   });
 });
 
-describe("self-reported: a local envelope is judged, ci and host are not", () => {
+describe("self-reported: a local or host envelope is judged, ci is not", () => {
   const flagged = (report: LintReport) => ofRule(report, "self-reported");
   const expected = expect.objectContaining({
     level: "warning",
@@ -158,8 +158,17 @@ describe("self-reported: a local envelope is judged, ci and host are not", () =>
     ).toEqual([expected]);
   });
 
-  it("producer host is not self-reported", () => {
-    expect(flagged(run({ "evidence/TP-1.jsonl": envelope() }))).toEqual([]);
+  it("producer host is one warning for the row, and the message names the producer", () => {
+    expect(flagged(run({ "evidence/TP-1.jsonl": envelope() }))).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("an envelope of producer host:"),
+      }),
+    ]);
+    expect(
+      flagged(
+        run({ "evidence/TP-1.jsonl": envelope({ producer: "local" }) }),
+      )[0]!.message,
+    ).toContain("an envelope of producer local:");
   });
 
   it("producer ci is not judged by lint: closure marks it verified only when the host vouches for its run", () => {
