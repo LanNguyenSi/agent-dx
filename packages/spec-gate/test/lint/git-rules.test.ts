@@ -1313,6 +1313,93 @@ describe("stale-evidence", () => {
     }
   }
 
+  // The line that clears a stays-green row must also prove it green: a stale
+  // passing line next to a clean failing or skipped one leaves the row stale,
+  // in either order. A row of another kind keeps the rule of any clean line.
+  const notGreen = (
+    c1: string,
+    over: Record<string, unknown>,
+    selector: string | null,
+  ) =>
+    envelope(c1, selector === null ? TYPECHECK_DIGEST : SELECTOR_DIGEST, {
+      selector,
+      ...over,
+    });
+  const notProving: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["fail", { result: "fail", exit: 1 }],
+    ["skip", { result: "skip", exit: null }],
+    ["pass with a non-zero exit", { result: "pass", exit: 1 }],
+  ];
+  for (const [name, over] of notProving) {
+    for (const order of ["stale first", "clean first"] as const) {
+      gitCase(
+        "stale-evidence",
+        "fail",
+        `stays-green: a stale-digest pass and a clean ${name} line, ${order}: the row stays stale`,
+        async () => {
+          const { repo, c1 } = await evidenceHistory();
+          const stale = causes[3]![1](c1);
+          const clean = notGreen(c1, over, "login works");
+          await repo.commit(
+            specWithEvidence(c1, {
+              [`${SPEC_REL}/evidence/TP-2.jsonl`]:
+                order === "stale first" ? stale + clean : clean + stale,
+              [`${SPEC_REL}/evidence/TP-3.jsonl`]: cleanTp3(c1),
+            }),
+            "spec and evidence",
+          );
+          const report = lintIn(repo, DEFAULT, { final: true });
+          expect(
+            ofRule(report, "stale-evidence").map((f) => [f.id, f.code]),
+          ).toEqual([["TP-2", "digest-mismatch"]]);
+          return report;
+        },
+      );
+    }
+    gitCase(
+      "stale-evidence",
+      "pass",
+      `another kind: a stale-digest pass and a clean ${name} line clear a static row`,
+      async () => {
+        const { repo, c1 } = await evidenceHistory();
+        const stale = envelope(c1, SELECTOR_DIGEST);
+        await repo.commit(
+          specWithEvidence(c1, {
+            [`${SPEC_REL}/evidence/TP-2.jsonl`]: cleanTp2(c1),
+            [`${SPEC_REL}/evidence/TP-3.jsonl`]:
+              stale + notGreen(c1, over, null),
+          }),
+          "spec and evidence",
+        );
+        return lintIn(repo, DEFAULT, { final: true });
+      },
+    );
+  }
+
+  gitCase(
+    "stale-evidence",
+    "pass",
+    "a stays-green row with only a clean failing line: stale-evidence is silent, unproven reports",
+    async () => {
+      const { repo, c1 } = await evidenceHistory();
+      await repo.commit(
+        specWithEvidence(c1, {
+          [`${SPEC_REL}/evidence/TP-2.jsonl`]: notGreen(
+            c1,
+            { result: "fail", exit: 1 },
+            "login works",
+          ),
+          [`${SPEC_REL}/evidence/TP-3.jsonl`]: cleanTp3(c1),
+        }),
+        "spec and evidence",
+      );
+      const report = lintIn(repo, DEFAULT, { final: true });
+      expect(ofRule(report, "stale-evidence")).toEqual([]);
+      expect(ofRule(report, "unproven").map((f) => f.id)).toEqual(["TP-2"]);
+      return report;
+    },
+  );
+
   gitCase(
     "stale-evidence",
     "fail",

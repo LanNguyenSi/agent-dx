@@ -291,7 +291,7 @@ describe("spec-gate lint-ack: several ids and the refused rules", () => {
       "evidence/TP-3.jsonl": localEnvelope,
     });
 
-  it("one call acknowledges every id, prints one line per id and the lint then passes --strict on those warnings", async () => {
+  it("one call acknowledges every id, prints one line per id and the lint then reports those warnings as acknowledged", async () => {
     const dir = twoSelfReported();
     const before = report((await runCli(["lint", dir])).stdout);
     expect(

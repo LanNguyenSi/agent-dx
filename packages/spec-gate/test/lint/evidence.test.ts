@@ -87,6 +87,7 @@ describe("unproven: a stays-green row needs a fresh passing baseline", () => {
   for (const [name, over] of [
     ["a fail envelope", { result: "fail" }],
     ["a skip envelope", { result: "skip" }],
+    ["a pass envelope with a non-zero exit", { exit: 1 }],
     ["an error envelope", { result: "error" }],
     ["a dirty envelope", { dirty: true }],
     ["an envelope on another commit", { commit: "f".repeat(40) }],

@@ -476,8 +476,10 @@ spec-gate lint specs/truncate-ellipsis --repo . --default-ref refs/remotes/origi
 
 Exit 0. `unproven` is gone and the git rules ran. `stale-evidence` is one of
 them: like `unproven` it is an error at the gate, and it fails only when no
-baseline envelope of the row is clean, so gathering the baseline again in a
-clean work tree always clears it. The new warning,
+baseline envelope of the row is clean (for a stays-green row, clean and
+passing), so gathering the baseline again in a clean work tree clears it, as
+long as the command set has a command for the row: an unknown command or an
+unreadable command set stays a finding. The new warning,
 `self-reported`, says that an envelope made by a local run (or one of
 `producer: host`) is the spec directory vouching for itself. The five rules still skipped are the ones that
 apply only once a spec is `proposed` or under `--final` (`reason: gate`).

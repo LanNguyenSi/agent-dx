@@ -144,7 +144,9 @@ warnings `unproven` and `stale-evidence` are fixed by the runner of step [4b],
 not acknowledged away. They are errors once the spec is `proposed` or the lint
 is `--final`, so `propose` refuses them, and `lint-ack` refuses them in every
 mode; the runner gathers the baseline again, in a clean checkout at
-`base_commit`, after any `bind` that changes the selector of a stays-green row.
+`base_commit`, after any `bind` that changes the selector of a row with baseline
+envelopes. A stays-green row needs a command with `{selector}` in the command
+set; gathering again does not fix a missing one, `plan-evidence` names it.
 
 ### [6] Cold read (cold-reader, then main agent)
 

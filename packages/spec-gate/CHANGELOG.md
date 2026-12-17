@@ -56,11 +56,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and gather the baseline instead. After a `bind` that changes the selector of
   a stays-green row, gather the baseline again for the new selector (in a
   clean checkout at `base_commit`); the old envelope carries the old selector
-  and is stale. The rule table in `docs/lint.md` shows both levels.
+  and is stale; the bind affects every row that has baseline envelopes, not
+  only stays-green rows, because every envelope carries its row's selector. A
+  stays-green row needs a command with `{selector}` in the command set at
+  `commands_ref`: without one it cannot be proposed, and `plan-evidence`
+  names the missing command (gathering again does not clear an unknown
+  command or an unreadable command set). Upgrade: a spec already proposed or
+  merged without a baseline, or with an old acknowledgement of these rules,
+  fails `approve-check` until a follow-up commit repairs it. The rule table in
+  `docs/lint.md` shows both levels.
 - `stale-evidence` reports a row only when none of its baseline envelopes is
   free of every stale cause: a file with a dirty first line and a later clean,
-  matching line passes, in either order of the lines. The finding about an
-  unreadable command set stays.
+  matching line passes, in either order of the lines. For a stays-green row
+  the clean line must also prove it green (`result: pass`, exit 0): a stale
+  passing line next to a clean failing or skipped one stays stale, in either
+  order, and `unproven` no longer accepts a pass with a non-zero exit. The
+  finding about an unreadable command set stays.
 - Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
   pasted with its newline works; a value of whitespace only reads as no token.
   A token that is still not usable (a space, a control or non-ASCII character
