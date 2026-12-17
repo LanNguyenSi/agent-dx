@@ -34,7 +34,7 @@ rules:
   prose-slop/em-dash:
     severity: block
   prose-slop/redundant-note:
-    enabled: true
+    enabled: true # the rule is off by default, so it needs this explicit opt-in
 
 ignorePaths:
   - "**/vendor/**"

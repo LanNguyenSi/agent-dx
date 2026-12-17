@@ -90,7 +90,7 @@ steps, including the one package without a build step, are in
 Example: run the AI-slop linter against a Markdown file from a local build.
 
 ```bash
-cd packages/slop-detector && npm install && npm run build && cd ../..
+cd packages/slop-detector && npm ci --no-audit --no-fund && npm run build && cd ../..
 node packages/slop-detector/dist/cli.js check examples/slop-sample.md --explain
 ```
 

@@ -120,12 +120,12 @@ export interface OperatorManifest {
 
 /**
  * Resolves the operator-level home directory. Precedence: an explicit
- * argument, then `ORCHESTRATOR_WORKFLOW_HOME`, then `~/.orchestrator-workflow/`.
- * Both the explicit argument and the env var are made absolute via
- * `node:path`'s `resolve` (relative to `process.cwd()`), matching the
- * Precedence: an explicit argument, then the environment override, then the
- * default directory under the user's home.
- * access, no directory creation, no env-var reads beyond the lookup itself.
+ * argument, then the `ORCHESTRATOR_WORKFLOW_HOME` environment variable,
+ * then `~/.orchestrator-workflow/`. Both the explicit argument and the
+ * env var are made absolute via `node:path`'s `resolve` (relative to
+ * `process.cwd()`). The lookup performs no filesystem access, creates
+ * no directory, and reads no environment variable beyond the one named
+ * in that precedence.
  */
 export function resolveOperatorHome(explicit?: string): string {
   if (typeof explicit === "string" && explicit.length > 0) {

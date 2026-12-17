@@ -388,7 +388,7 @@ never grants an outward class.
 - [`validate-review-report` CLI reference](docs/validate-review-report.md): every flag, exit code, and fence-detection edge case.
 - [`validate-briefing` CLI reference](docs/validate-briefing.md): the contract and narrow-round checks, the rules file, and the exit codes.
 - [Curated knowledge bundle](https://github.com/LanNguyenSi/agent-dx/tree/master/packages/orchestrator-workflow/docs/okf): the OKF-format reference docs for this package's own contracts and mechanics, at `docs/okf/`, the default location a repository falls back to when `knowledge` in `.ai/workflow/manifest.json` is unset.
-- [agentic-coding-playbook](../agentic-coding-playbook): the extended role prompts and organizational guidance this kit's skill references.
+- [agentic-coding-playbook](https://github.com/LanNguyenSi/agent-dx/tree/master/packages/agentic-coding-playbook): the extended role prompts and organizational guidance this kit's skill references.
 
 ## Development
 
