@@ -21,6 +21,7 @@
 import {
   buildHost,
   holdsToken,
+  readHostTimeout,
   readToken,
   TOKEN_VARIABLE,
 } from "../cli-host.js";
@@ -107,6 +108,7 @@ async function attempt(
   args: ApproveCheckArgs,
   token: string,
   seams: ApproveCheckSeams,
+  env: Readonly<Record<string, string | undefined>>,
 ): Promise<ApproveCheckRun> {
   if ((args.unknownArguments ?? 0) > 0) {
     // What was not understood is not repeated: an argument given by mistake
@@ -125,6 +127,8 @@ async function attempt(
       `needs a token in the environment variable ${TOKEN_VARIABLE}; it is read from there only, never from an option`,
     );
   }
+  const timeout = readHostTimeout(env);
+  if (!timeout.ok) return refusal(timeout.message);
   const specsRoot = specsRootOfRequest(args.repo, args.defaultRef);
   const built = buildHost(
     seams.createHost,
@@ -133,6 +137,7 @@ async function attempt(
       pullRequest: Number(args.pr),
       ...(args.apiUrl !== undefined ? { apiUrl: args.apiUrl } : {}),
       ...(specsRoot !== DEFAULT_SPECS_ROOT ? { specsRoot } : {}),
+      timeoutMs: timeout.timeoutMs,
     },
     token,
   );
@@ -195,7 +200,7 @@ export async function runApproveCheck(
   const token = readToken(env);
   let run: ApproveCheckRun;
   try {
-    run = await attempt(args, token, seams);
+    run = await attempt(args, token, seams, env);
   } catch (err) {
     const text =
       err instanceof Error ? (err.stack ?? err.message) : String(err);

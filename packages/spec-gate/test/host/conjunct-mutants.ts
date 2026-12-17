@@ -2208,7 +2208,7 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   { id: "C-GET-05", match: 'redirect: "manual",', with: 'redirect: "follow",' },
   {
     id: "C-GET-06",
-    match: "signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),",
+    match: "signal: AbortSignal.timeout(timeoutMs),",
     with: "",
   },
   {
@@ -2219,13 +2219,13 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-GET-08",
-    match: 'isTimeout(error) ? "timed out" : "no answer"',
-    with: 'isTimeout(error) ? "no answer" : "timed out"',
+    match: 'isTimeout(error) ? "timed out" : cause(error, "no answer")',
+    with: 'isTimeout(error) ? cause(error, "no answer") : "timed out"',
   },
   {
     id: "C-GET-09",
-    match: 'isTimeout(error) ? "timed out" : "no answer"',
-    with: '"no answer"',
+    match: 'isTimeout(error) ? "timed out" : cause(error, "no answer")',
+    with: 'cause(error, "no answer")',
   },
   {
     id: "C-GET-10",
@@ -2329,8 +2329,8 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-FAL-02",
-    match: "reason === undefined ? head : `${head} (${reason})`",
-    with: "`${head} (${reason})`",
+    match: "reason === undefined ? head : `${head} (${reasonPhrase(reason)})`",
+    with: "`${head} (${reasonPhrase(reason)})`",
   },
   {
     id: "C-FAL-03",
@@ -2351,13 +2351,15 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-BOD-02",
-    match: 'isTimeout(error) ? "timed out" : "body not readable",',
+    match:
+      'isTimeout(error) ? "timed out" : cause(error, "body not readable"),',
     with: '"timed out",',
   },
   {
     id: "C-BOD-03",
-    match: 'isTimeout(error) ? "timed out" : "body not readable",',
-    with: '"body not readable",',
+    match:
+      'isTimeout(error) ? "timed out" : cause(error, "body not readable"),',
+    with: 'cause(error, "body not readable"),',
   },
   {
     id: "C-BOD-04",

@@ -1181,7 +1181,7 @@ describe("readBranchReviewEnforcement: the enforcement of a branch, without a pu
     [
       "a token with a space",
       { token: "a b" },
-      "github: token must be printable ASCII without a space",
+      "github: GITHUB_TOKEN must be printable ASCII without a space, 1 to 4096 characters",
     ],
     [
       "an API root that is no URL",

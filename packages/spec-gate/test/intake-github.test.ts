@@ -62,6 +62,8 @@ interface FakeReply {
   headers?: Record<string, string>;
   /** Thrown instead of answered. */
   error?: unknown;
+  /** The body breaks off with this error on its first read. */
+  bodyError?: unknown;
 }
 
 type FakeRoute =
@@ -98,6 +100,16 @@ function fakeFetch(routes: Record<string, FakeRoute>): FakeFetch {
     }
     const reply = typeof route === "function" ? route(url) : route;
     if (reply.error !== undefined) throw reply.error;
+    if (reply.bodyError !== undefined) {
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(reply.bodyError);
+          },
+        }),
+        { status: reply.status ?? 200 },
+      );
+    }
     const body =
       reply.body ??
       (reply.json === undefined ? "" : JSON.stringify(reply.json));
@@ -1739,6 +1751,34 @@ describe("spec-gate intake github: read-only, whatever comes back", () => {
     expect(err.message).toContain("body over the size cap");
   });
 
+  it.each([
+    ["UND_ERR_CONNECT_TIMEOUT"],
+    ["UND_ERR_HEADERS_TIMEOUT"],
+    ["UND_ERR_BODY_TIMEOUT"],
+  ])(
+    "refuses a request that hits a limit of the fetch of Node itself (%s) and says SPEC_GATE_GITHUB_TIMEOUT does not raise it",
+    async (code) => {
+      const limit = Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("x"), { code }),
+      });
+      for (const [i, route] of [
+        { error: limit },
+        { bodyError: limit },
+      ].entries()) {
+        const err = await refused(
+          `sg-gh-nl-${code.slice(8, 10).toLowerCase()}-${i}`,
+          {
+            [ISSUE_PATH]: route,
+            [COMMENTS_PATH]: { json: [] },
+          },
+        );
+        expect(err.message).toContain(
+          "timed out in the HTTP client of Node itself; SPEC_GATE_GITHUB_TIMEOUT does not raise this limit",
+        );
+      }
+    },
+  );
+
   it("refuses a request that times out", async () => {
     const aborted = new Error("the signal fired");
     aborted.name = "TimeoutError";
@@ -1936,6 +1976,85 @@ describe("spec-gate intake github: the token", () => {
       ]);
     }
   });
+
+  it.each([
+    ["leading spaces", `  ${TOKEN}`],
+    ["a trailing line break", `${TOKEN}\n`],
+    ["a trailing CRLF", `${TOKEN}\r\n`],
+  ])(
+    "%s around GITHUB_TOKEN: every request carries the token as if it had none",
+    async (what, raw) => {
+      const { repo } = await repoFixture();
+      const f = fakeFetch(okRoutes(fixture("comments.json")));
+      await run(repo, f, {
+        id: `sg-gh-padded-${what.length}`,
+        env: { GITHUB_TOKEN: raw },
+      });
+      expect(f.calls.length).toBeGreaterThan(1);
+      for (const call of f.calls) {
+        expect(call.headers["Authorization"]).toBe(`Bearer ${TOKEN}`);
+      }
+    },
+  );
+
+  it.each([["  "], ["\n"], [" \t\r\n"]])(
+    "a GITHUB_TOKEN of whitespace only (%j) reads as no token: no Authorization header",
+    async (raw) => {
+      const { repo } = await repoFixture();
+      const f = fakeFetch(okRoutes(fixture("comments.json")));
+      await run(repo, f, {
+        id: `sg-gh-blank-${raw.length}`,
+        env: { GITHUB_TOKEN: raw },
+      });
+      expect(f.calls.length).toBeGreaterThan(1);
+      for (const call of f.calls) {
+        expect(Object.keys(call.headers)).not.toContain("Authorization");
+      }
+    },
+  );
+
+  it.each([
+    ["10 seconds when unset", {}, 10_000],
+    [
+      "the value of SPEC_GATE_GITHUB_TIMEOUT",
+      { SPEC_GATE_GITHUB_TIMEOUT: "7" },
+      7000,
+    ],
+    ["not the git setting", { SPEC_GATE_GIT_TIMEOUT: "99" }, 10_000],
+  ])("the limit of every request is %s", async (what, extra, timeoutMs) => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const { repo } = await repoFixture();
+      const f = fakeFetch(okRoutes(fixture("comments.json")));
+      await run(repo, f, {
+        id: `sg-gh-limit-${timeoutMs}-${what.length}`,
+        env: { GITHUB_TOKEN: TOKEN, ...extra },
+      });
+      expect(f.calls.length).toBeGreaterThan(1);
+      expect(spy.mock.calls).toEqual(f.calls.map(() => [timeoutMs]));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([[""], ["3601"]])(
+    "refuses SPEC_GATE_GITHUB_TIMEOUT=%j, naming the variable and not the value, before any request",
+    async (raw) => {
+      const { repo } = await repoFixture();
+      const f = fakeFetch(okRoutes(fixture("comments.json")));
+      const err = await refusal(
+        run(repo, f, {
+          id: "sg-gh-bad-limit",
+          env: { GITHUB_TOKEN: TOKEN, SPEC_GATE_GITHUB_TIMEOUT: raw },
+        }),
+      );
+      expect(err.code).toBe("bad-github-input");
+      expect(err.message).toBe(
+        "bad-github-input: SPEC_GATE_GITHUB_TIMEOUT must be a whole number of seconds from 1 to 3600, written in plain decimal digits",
+      );
+      expect(f.calls).toEqual([]);
+    },
+  );
 
   it("holds the last check of a text that would carry the token", () => {
     expect(() => assertNoToken(`x ${TOKEN} y`, TOKEN, "meta.json")).toThrow(
@@ -2168,23 +2287,33 @@ describe("spec-gate intake github: what it refuses before it reads", () => {
     }
   });
 
-  it("refuses a GITHUB_TOKEN that holds a space and does not print it", async () => {
-    const spaceToken = "not a header value 41";
-    const err = await refusal(
-      intakeGithub({
-        issue: `${REPO}#5`,
-        id: "sg-gh-token-space",
-        repo: plainDir(),
-        remote: "origin",
-        raw: true,
-        env: { GITHUB_TOKEN: spaceToken },
-        fetch: fakeFetch({}).fetch,
-      }),
-    );
-    expect(err.code).toBe("bad-github-input");
-    expect(err.message).toContain("printable ASCII without a space");
-    expect(err.message).not.toContain(spaceToken);
-  });
+  it.each([
+    ["a space", "not a header value 41"],
+    ["a tab", "tab\tinside-41"],
+    ["a non-ASCII character", "tök-en-41"],
+    ["a control character", "con\u0001trol-41"],
+    ["too many characters", "x".repeat(4097)],
+  ])(
+    "refuses a GITHUB_TOKEN that holds %s, names the variable and does not print it",
+    async (_what, bad) => {
+      const err = await refusal(
+        intakeGithub({
+          issue: `${REPO}#5`,
+          id: "sg-gh-token-space",
+          repo: plainDir(),
+          remote: "origin",
+          raw: true,
+          env: { GITHUB_TOKEN: bad },
+          fetch: fakeFetch({}).fetch,
+        }),
+      );
+      expect(err.code).toBe("bad-github-input");
+      expect(err.message).toBe(
+        "bad-github-input: github: GITHUB_TOKEN must be printable ASCII without a space, 1 to 4096 characters",
+      );
+      expect(err.message).not.toContain(bad);
+    },
+  );
 
   it("refuses an issue number that is a pull request", async () => {
     const err = await refused("sg-gh-is-pr", {
@@ -2557,8 +2686,26 @@ describe(
       expect(done.code).toBe(2);
       expect(done.stderr).toContain("github-timeout");
       expect(done.stderr).toContain("timed out");
+      expect(done.stderr).toContain("SPEC_GATE_GITHUB_TIMEOUT");
       expect(fs.existsSync(sourceDir(repo, id))).toBe(false);
     }, 40_000);
+
+    it("refuses a SPEC_GATE_GITHUB_TIMEOUT it cannot read with exit 2, naming the variable and not the value", async () => {
+      const { repo } = await repoFixture();
+      stub.reset();
+      const id = "sg-gh-cli-bad-limit";
+      const done = await cli(flags(id, "--repo", repo), {
+        ...process.env,
+        GITHUB_TOKEN: TOKEN,
+        SPEC_GATE_GITHUB_TIMEOUT: "12s",
+      });
+      expect(done.code).toBe(2);
+      expect(done.stderr).toContain("bad-github-input");
+      expect(done.stderr).toContain("SPEC_GATE_GITHUB_TIMEOUT must be");
+      expect(done.stderr).not.toContain("12s");
+      expect(stub.hits).toEqual([]);
+      expect(fs.existsSync(sourceDir(repo, id))).toBe(false);
+    });
 
     it("refuses a rate-limited answer by name, never as a missing permission", async () => {
       const { repo } = await repoFixture();
@@ -2723,6 +2870,31 @@ describe(
           id,
         );
       }
+    });
+
+    it("withholds the token although GITHUB_TOKEN holds it with a line break around it", async () => {
+      const { repo } = await repoFixture();
+      stub.reset();
+      const done = await cli(
+        [
+          "intake",
+          "github",
+          `${REPO}#5`,
+          "--id",
+          TOKEN,
+          "--repo",
+          repo,
+          "--api-url",
+          stub.url,
+        ],
+        { ...process.env, GITHUB_TOKEN: `${TOKEN}\n` },
+      );
+      expect(done.code).toBe(2);
+      expect(done.stdout).toBe("");
+      expect(done.stderr).toBe(
+        "spec-gate: token-in-output: an output of intake github would hold " +
+          "the token read from GITHUB_TOKEN; it is not printed and nothing is written\n",
+      );
     });
 
     it("refuses a list with more pages than the page cap with exit 2", async () => {

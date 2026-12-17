@@ -42,6 +42,12 @@ import {
   GITHUB_PAGE_SIZE,
   GITHUB_TIMEOUT_MS,
 } from "../host/github.js";
+import {
+  GITHUB_TOKEN_REFUSAL,
+  cause,
+  reasonPhrase,
+  requestTimeoutMs,
+} from "../host/request-limits.js";
 
 const OWNER_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,38}$/;
 const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -78,6 +84,11 @@ export interface GitHubReadOptions {
    * `http:` is accepted for a loopback host only.
    */
   apiUrl?: string | undefined;
+  /**
+   * The time one request may take, headers and body together, in
+   * milliseconds. Default `GITHUB_TIMEOUT_MS`.
+   */
+  timeoutMs?: number | undefined;
   /**
    * A replacement for the global `fetch`. A seam for tests only; every
    * request that comes through it is checked for its method here.
@@ -134,7 +145,9 @@ function readFailed(
     status === null
       ? `github: GET ${path} failed`
       : `github: GET ${path} answered ${status}`;
-  const error = new Error(reason === undefined ? head : `${head} (${reason})`);
+  const error = new Error(
+    reason === undefined ? head : `${head} (${reasonPhrase(reason)})`,
+  );
   Object.defineProperty(error, FAILURE_INFO, {
     value: { path, status, reason: reason ?? null },
   });
@@ -298,9 +311,10 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
   // value, and a token that is not a text at all is a configuration that
   // went wrong.
   if (typeof token !== "string" || (token !== "" && !TOKEN_RE.test(token))) {
-    throw new Error("github: token must be printable ASCII without a space");
+    throw new Error(GITHUB_TOKEN_REFUSAL);
   }
   const { apiUrl } = options;
+  const timeoutMs = requestTimeoutMs(options.timeoutMs, GITHUB_TIMEOUT_MS);
   // Only a missing option means the default: a value of another type, null
   // included, is a configuration that went wrong, not a wish for github.com.
   if (apiUrl !== undefined && typeof apiUrl !== "string") {
@@ -327,7 +341,7 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
           throw readFailed(
             path,
             response.status,
-            isTimeout(error) ? "timed out" : "body not readable",
+            isTimeout(error) ? "timed out" : cause(error, "body not readable"),
           );
         }
         if (step.done || step.value === undefined) break;
@@ -378,7 +392,7 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
           "X-GitHub-Api-Version": GITHUB_API_VERSION,
         },
         redirect: "manual",
-        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       const info = readFailureInfo(error);
@@ -386,7 +400,7 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
       throw readFailed(
         path,
         null,
-        isTimeout(error) ? "timed out" : "no answer",
+        isTimeout(error) ? "timed out" : cause(error, "no answer"),
       );
     }
     const status = response.status;

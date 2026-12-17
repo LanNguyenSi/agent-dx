@@ -31,7 +31,13 @@ export class GitTimeoutSettingError extends Error {
   }
 }
 
-function parseSeconds(raw: string, source: string): number {
+/**
+ * One whole number of seconds, in plain decimal digits, from
+ * `MIN_GIT_TIMEOUT_SECONDS` to `MAX_GIT_TIMEOUT_SECONDS`; `source` names the
+ * setting in the refusal. The one grammar of every time limit of the package
+ * (the git calls and the GitHub requests), so the settings cannot drift apart.
+ */
+export function parseTimeoutSeconds(raw: string, source: string): number {
   const seconds = /^(?:0|[1-9][0-9]{0,3})$/.test(raw)
     ? Number(raw)
     : Number.NaN;
@@ -58,10 +64,11 @@ export function resolveGitTimeoutMs(
   env: NodeJS.ProcessEnv,
   defaultSeconds: number,
 ): number {
-  if (flag !== undefined) return parseSeconds(flag, "--git-timeout") * 1000;
+  if (flag !== undefined)
+    return parseTimeoutSeconds(flag, "--git-timeout") * 1000;
   const fromEnv = env[GIT_TIMEOUT_ENV];
   if (fromEnv !== undefined) {
-    return parseSeconds(fromEnv, GIT_TIMEOUT_ENV) * 1000;
+    return parseTimeoutSeconds(fromEnv, GIT_TIMEOUT_ENV) * 1000;
   }
   return defaultSeconds * 1000;
 }

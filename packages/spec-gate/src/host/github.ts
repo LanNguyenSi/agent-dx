@@ -19,6 +19,12 @@ import type { TimedReview } from "../approve/facts.js";
 import { isLogin } from "../approve/logins.js";
 import { standingApprovals } from "../approve/reviews.js";
 import {
+  GITHUB_TOKEN_REFUSAL,
+  cause,
+  reasonPhrase,
+  requestTimeoutMs,
+} from "./request-limits.js";
+import {
   REF_UPDATE_KINDS,
   REVIEW_STATES,
   reviewPathsOfOption,
@@ -39,7 +45,7 @@ import {
 export const GITHUB_API_URL = "https://api.github.com";
 /** The REST API version every request pins. */
 export const GITHUB_API_VERSION = "2022-11-28";
-/** The time one request may take, headers and body together. */
+/** The time one request may take by default, headers and body together. */
 export const GITHUB_TIMEOUT_MS = 10_000;
 /** The largest response body that is read. */
 export const GITHUB_MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -68,6 +74,12 @@ export interface GitHubHostOptions {
    * about, and a path outside that pair is refused.
    */
   specsRoot?: string;
+  /**
+   * The time one request may take, headers and body together, in
+   * milliseconds. Default `GITHUB_TIMEOUT_MS`. The verbs set it from
+   * `SPEC_GATE_GITHUB_TIMEOUT`.
+   */
+  timeoutMs?: number;
   /** A replacement for the global `fetch`. A seam for tests only. */
   fetch?: typeof globalThis.fetch;
 }
@@ -128,7 +140,9 @@ function failure(path: string, status: number | null, reason?: string): Error {
     status === null
       ? `github: GET ${path} failed`
       : `github: GET ${path} answered ${status}`;
-  return new Error(reason === undefined ? head : `${head} (${reason})`);
+  return new Error(
+    reason === undefined ? head : `${head} (${reasonPhrase(reason)})`,
+  );
 }
 
 /**
@@ -320,9 +334,10 @@ function connect(options: GitHubHostOptions): Connection {
     throw new Error("github: pullRequest must be a positive integer");
   }
   if (typeof token !== "string" || !TOKEN_RE.test(token)) {
-    throw new Error("github: token must be printable ASCII without a space");
+    throw new Error(GITHUB_TOKEN_REFUSAL);
   }
   const { apiUrl } = options;
+  const timeoutMs = requestTimeoutMs(options.timeoutMs, GITHUB_TIMEOUT_MS);
   // Only a missing option means the default: a value of another type, null
   // included, is a configuration that went wrong, not a wish for github.com.
   if (apiUrl !== undefined && typeof apiUrl !== "string") {
@@ -356,7 +371,7 @@ function connect(options: GitHubHostOptions): Connection {
           throw failure(
             path,
             response.status,
-            isTimeout(error) ? "timed out" : "body not readable",
+            isTimeout(error) ? "timed out" : cause(error, "body not readable"),
           );
         }
         if (step.done || step.value === undefined) break;
@@ -412,10 +427,14 @@ function connect(options: GitHubHostOptions): Connection {
           "X-GitHub-Api-Version": GITHUB_API_VERSION,
         },
         redirect: "manual",
-        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      throw failure(path, null, isTimeout(error) ? "timed out" : "no answer");
+      throw failure(
+        path,
+        null,
+        isTimeout(error) ? "timed out" : cause(error, "no answer"),
+      );
     }
     const status = response.status;
     if (status === 200) {

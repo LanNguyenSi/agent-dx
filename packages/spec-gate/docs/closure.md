@@ -58,8 +58,8 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | Code | When |
 |---|---|
 | `unknown-argument` | the command line held an argument or option the verb does not know, including a `<spec-dir>` that starts with `-` (a value so given is named in the refusal only as such: it is not repeated) |
-| `token-missing` | `--github-repo` was given and `GITHUB_TOKEN` is absent or empty |
-| `host-input-invalid` | `--github-repo` or `--api-url` is not accepted by the host adapter (a name that is not `<owner>/<name>`, an API root that is not `https:` or a loopback `http:`); `--api-url` without `--github-repo` |
+| `token-missing` | `--github-repo` was given and `GITHUB_TOKEN` is absent, empty or only whitespace (whitespace around a token is dropped) |
+| `host-input-invalid` | `--github-repo` or `--api-url` is not accepted by the host adapter (a name that is not `<owner>/<name>`, an API root that is not `https:` or a loopback `http:`); `--api-url` without `--github-repo`; a `GITHUB_TOKEN` that is still not usable after the whitespace around it is dropped (a space, a control or non-ASCII character inside it, or over 4096 characters; the message names `GITHUB_TOKEN` and never the value); a `SPEC_GATE_GITHUB_TIMEOUT` that is set but empty or not a whole number of seconds from 1 to 3600 (the message names the variable, not the value) |
 | `ci-pairs-too-many` | `--github-repo` was given and the counted `producer: ci` envelopes name more than 100 distinct `(commit, ci_run)` pairs (the refusal is made before the host is asked, and repeats nothing from the evidence) |
 | `start-invalid`, `head-invalid` | `--start` or `--head` is not a full commit id (40 or 64 lower-case hex digits) |
 | `spec-dir-invalid` | the spec directory is a symbolic link, not a directory, or a path that cannot be read from a commit |
@@ -218,7 +218,9 @@ rules as `approve-check`: no option takes the token; a refusal names the
 input that is wrong and never its value; before the report or an error line
 is returned, both are searched for the token and an output that holds it is
 withheld as a whole (`token-in-output`). A host that fails mid-check is not
-a refusal: its pairs are `host-failed` and the report is printed. The only
+a refusal: its pairs are `host-failed` and the report is printed. The time one
+request may take is 10 seconds, or `SPEC_GATE_GITHUB_TIMEOUT` (whole seconds from 1
+to 3600); a request is not repeated. The only
 refusal about the pairs themselves is `ci-pairs-too-many`, made before the
 host is asked.
 

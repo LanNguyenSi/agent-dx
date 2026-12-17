@@ -16,7 +16,12 @@
  * No path writes `.spec-gate/config.yaml`: the proposal is a field of the
  * report, and the settings stay a person's change.
  */
-import { holdsToken, readToken, TOKEN_VARIABLE } from "../cli-host.js";
+import {
+  holdsToken,
+  readHostTimeout,
+  readToken,
+  TOKEN_VARIABLE,
+} from "../cli-host.js";
 import { reportLine } from "../gate-version.js";
 import {
   ENFORCEMENT_STATES,
@@ -111,6 +116,7 @@ const unwritten = (run: InitRun): Attempt => ({ run, installed: false });
 async function withProposal(
   args: InitArgs,
   token: string,
+  env: Readonly<Record<string, string | undefined>>,
   seams: InitSeams,
 ): Promise<Attempt> {
   if (args.githubRepo === undefined || args.branch === undefined) {
@@ -134,12 +140,19 @@ async function withProposal(
       ),
     );
   }
+  const timeout = readHostTimeout(env);
+  if (!timeout.ok) {
+    return unwritten(
+      refusal("host_failed", `${timeout.message}; nothing was written`),
+    );
+  }
   let enforcement: unknown;
   try {
     enforcement = await seams.readEnforcement({
       repository: args.githubRepo,
       branch: args.branch,
       token,
+      timeoutMs: timeout.timeoutMs,
       ...(args.apiUrl !== undefined ? { apiUrl: args.apiUrl } : {}),
     });
   } catch (err) {
@@ -198,5 +211,5 @@ export async function runInitCommand(
   // no host is asked.
   if (!asksHost) return install(args, seams);
   const token = readToken(env);
-  return withoutToken(await withProposal(args, token, seams), token);
+  return withoutToken(await withProposal(args, token, env, seams), token);
 }

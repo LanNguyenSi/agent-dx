@@ -223,7 +223,7 @@ export function expectClean(value: unknown): void {
 
 /** What an error of the adapter may say: the method, the path, a status, one fixed phrase. */
 const MESSAGE_RE =
-  /^github: GET \/[A-Za-z0-9._/+-]+ (answered [0-9]{3}|failed)( \([A-Za-z ]+\))?$/;
+  /^github: GET \/[A-Za-z0-9._/+-]+ (answered [0-9]{3}|failed)( \([A-Za-z_; ]+\))?$/;
 
 /** Every error a suite produced through `failing`, for a last scan. */
 export const produced: Error[] = [];

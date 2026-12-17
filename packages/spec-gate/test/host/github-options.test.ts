@@ -48,6 +48,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Marks a row whose options have no `timeoutMs` key at all. */
+const NO_TIMEOUT = Symbol("no timeoutMs");
+
 const OPTIONS: GitHubHostOptions = {
   repository: REPOSITORY,
   pullRequest: PULL,
@@ -305,13 +308,46 @@ describe("createGitHubHost: repository, pull request and token", () => {
     [undefined],
   ])("refuses the token %j without repeating it", (token) => {
     const error = refusal({ ...OPTIONS, token });
-    expect(error.message).toBe(
-      "github: token must be printable ASCII without a space",
-    );
+    expect(error.message).toBe(TOKEN_FORM);
     if (typeof token === "string" && token.length > 0) {
       expect(inspect(error)).not.toContain(token);
     }
   });
+
+  it.each([
+    ["is left out", NO_TIMEOUT, 10_000],
+    ["is undefined", undefined, 10_000],
+    ["is the smallest", 1, 1],
+    ["is 2 seconds", 2000, 2000],
+    ["is the largest, an hour", 3_600_000, 3_600_000],
+  ])(
+    "a time limit that %s sets the limit of a request to %j ms",
+    async (_what, timeoutMs, asked) => {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      const seam = recorder();
+      const over = typeof timeoutMs === "symbol" ? {} : { timeoutMs };
+      await giving(
+        createGitHubHost({
+          ...OPTIONS,
+          ...over,
+          fetch: seam.fetch,
+        }).pullRequest(),
+      );
+      expect(seam.calls).toHaveLength(1);
+      expect(spy.mock.calls).toEqual([[asked]]);
+    },
+  );
+
+  it.each([[0], [-1], [1.5], [Number.NaN], [3_600_001], ["5"], [null], [true]])(
+    "refuses the time limit %j before any request",
+    (timeoutMs) => {
+      const seam = recorder();
+      expect(
+        refusal({ ...OPTIONS, timeoutMs, fetch: seam.fetch }).message,
+      ).toBe(TIMEOUT_FORM);
+      expect(seam.calls).toEqual([]);
+    },
+  );
 
   it.each([[null], [undefined], ["acme/widgets"], [[OPTIONS]]])(
     "refuses options that are %j",
@@ -408,7 +444,10 @@ interface ApiUrlRow {
 
 const REPOSITORY_FORM = "github: repository must be <owner>/<name>";
 const NUMBER_FORM = "github: pullRequest must be a positive integer";
-const TOKEN_FORM = "github: token must be printable ASCII without a space";
+const TIMEOUT_FORM =
+  "github: timeoutMs must be a whole number of milliseconds from 1 to 3600000";
+const TOKEN_FORM =
+  "github: GITHUB_TOKEN must be printable ASCII without a space, 1 to 4096 characters";
 const USUAL = { asked: `https://api.github.com${PULL_PATH}` };
 const repository = (value: unknown): ApiUrlRow => ({
   over: { repository: value },

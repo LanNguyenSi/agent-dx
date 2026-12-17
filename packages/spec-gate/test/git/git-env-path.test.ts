@@ -205,6 +205,23 @@ describe("gitEnv filters the PATH it gives git", () => {
   });
 });
 
+describe("gitEnv leaves the token of the host API out", () => {
+  it.each([
+    ["linux", "GITHUB_TOKEN", false],
+    ["linux", "github_token", true],
+    ["win32", "GITHUB_TOKEN", false],
+    ["win32", "Github_Token", false],
+    ["win32", "GITHUB_TOKEN_OTHER", true],
+  ])("%s: %s is kept: %s", (platform, key, kept) => {
+    const env = gitEnv({
+      platform,
+      base: { [key]: "made-up-token-value", KEEP: "1" },
+    });
+    expect(Object.keys(env).includes(key)).toBe(kept);
+    expect(env["KEEP"]).toBe("1");
+  });
+});
+
 describe("an intake fetch resolves ssh only from the kept PATH entries", () => {
   interface Creds {
     repo: string;

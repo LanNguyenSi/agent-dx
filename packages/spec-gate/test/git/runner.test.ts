@@ -156,6 +156,62 @@ describe("where the git child starts and which git it runs", () => {
   });
 });
 
+/** A `git` that writes the environment it was started with to `log`, then runs the real git. */
+function envShim(): { dir: string; log: string } {
+  const dir = fs.mkdtempSync(path.join(scratch(), "envshim-"));
+  const log = path.join(dir, "env.log");
+  fs.writeFileSync(
+    path.join(dir, "git"),
+    ["#!/bin/sh", `env >> "${log}"`, `exec "${REAL_GIT}" "$@"`, ""].join("\n"),
+    { mode: 0o755 },
+  );
+  return { dir, log };
+}
+
+describe("the token of the host API is not given to a git child", () => {
+  // Not a real token.
+  const TOKEN_VALUE = "ghp_spec-gate-made-up-token-6d1e";
+
+  const runners: EntryPoint[] = [
+    ...ENTRY_POINTS,
+    {
+      name: "the synchronous runner (runGitSync)",
+      call: (repo) =>
+        runGitSync(repo, ["rev-parse", "HEAD"], { timeoutMs: 20_000 }),
+    },
+    {
+      name: "the asynchronous runner without a fetch (runGitAsync)",
+      call: (repo) =>
+        runGitAsync(repo, ["rev-parse", "HEAD"], { timeoutMs: 20_000 }),
+    },
+    {
+      name: "the asynchronous runner with a fetch (runGitAsync, fetching)",
+      call: (repo) =>
+        runGitAsync(repo, ["rev-parse", "HEAD"], {
+          timeoutMs: 20_000,
+          fetching: true,
+        }),
+    },
+  ];
+
+  for (const runner of runners) {
+    it(`${runner.name}: the child sees no GITHUB_TOKEN and the token text is nowhere in its environment`, async () => {
+      const { repo, c1 } = await plainHistory();
+      const shim = envShim();
+      pathFirst(shim.dir);
+      process.env["GITHUB_TOKEN"] = TOKEN_VALUE;
+      // A variable that must still arrive: the stub really records the
+      // environment of the child, and this one is the control.
+      process.env["SPEC_GATE_TEST_CONTROL"] = "arrives";
+      await runner.call(repo.dir, c1);
+      const seen = fs.readFileSync(shim.log, "utf8");
+      expect(seen).toContain("SPEC_GATE_TEST_CONTROL=arrives");
+      expect(seen).not.toMatch(/^GITHUB_TOKEN=/m);
+      expect(seen).not.toContain(TOKEN_VALUE);
+    });
+  }
+});
+
 describe("a git planted in the repository or in the caller's directory is never run", () => {
   /** An executable `git` that writes `marker` when it is started. */
   function plant(dir: string, marker: string): void {

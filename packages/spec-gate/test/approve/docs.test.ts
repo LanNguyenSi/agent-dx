@@ -786,6 +786,7 @@ describe("the approval sources", () => {
     const shared = fs.readFileSync(at("../../src/cli-host.ts"), "utf8");
     expect([...shared.matchAll(/\benv\[[^\]]*\]/g)].map((m) => m[0])).toEqual([
       "env[TOKEN_VARIABLE]",
+      "env[GITHUB_TIMEOUT_ENV]",
     ]);
     // The shared construction opens no connection and touches no environment
     // of its own: the caller hands the environment in and the adapter is the

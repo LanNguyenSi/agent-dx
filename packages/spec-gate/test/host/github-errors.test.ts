@@ -57,6 +57,8 @@ afterEach(() => {
 });
 
 const AT = `github: GET ${PULL_PATH}`;
+/** What a request that ran out of time says, and where its limit is set. */
+const TIMED_OUT = "timed out; the limit is set with SPEC_GATE_GITHUB_TIMEOUT";
 
 describe("errors: statuses", () => {
   it.each([
@@ -197,7 +199,7 @@ describe("errors: time", () => {
       const spy = shortTimeouts();
       stub.on(PULL_PATH, { hang: "before-headers" });
       const error = await failing(hostAt(stub).pullRequest());
-      expect(error.message).toBe(`${AT} failed (timed out)`);
+      expect(error.message).toBe(`${AT} failed (${TIMED_OUT})`);
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith(GITHUB_TIMEOUT_MS);
     },
@@ -210,7 +212,7 @@ describe("errors: time", () => {
       const spy = shortTimeouts();
       stub.on(PULL_PATH, { hang: "mid-body" });
       const error = await failing(hostAt(stub).pullRequest());
-      expect(error.message).toBe(`${AT} answered 200 (timed out)`);
+      expect(error.message).toBe(`${AT} answered 200 (${TIMED_OUT})`);
       expect(spy).toHaveBeenCalledTimes(1);
     },
   );
@@ -245,6 +247,96 @@ describe("errors: time", () => {
     const error = await failing(hostAt(stub, { fetch }).pullRequest());
     expect(error.message).toBe(`${AT} failed (no answer)`);
   });
+});
+
+describe("errors: the limits of the fetch of Node itself", () => {
+  const NODE_LIMIT =
+    "timed out in the HTTP client of Node itself; SPEC_GATE_GITHUB_TIMEOUT does not raise this limit";
+
+  /** The error `fetch` delivers: `fetch failed`, with the code on its cause. */
+  const fetchFailed = (cause: unknown): Error =>
+    Object.assign(new TypeError("fetch failed"), { cause });
+  const coded = (code: string): Error =>
+    Object.assign(new Error("x"), { code });
+  const CODES = [
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_BODY_TIMEOUT",
+  ];
+
+  it.each([
+    ...CODES.map((code) => [`${code} on the cause`, fetchFailed(coded(code))]),
+    [
+      "a code inside an AggregateError (several addresses tried)",
+      fetchFailed(
+        new AggregateError([coded("ECONNREFUSED"), coded(CODES[0]!)]),
+      ),
+    ],
+    [
+      "a code two causes down",
+      fetchFailed(Object.assign(new Error("y"), { cause: coded(CODES[1]!) })),
+    ],
+  ] as [string, Error][])(
+    "a request that hits a limit of Node's fetch says so and names the variable: %s",
+    async (_what, thrown) => {
+      const fetch = (async () => {
+        throw thrown;
+      }) as typeof globalThis.fetch;
+      const error = await failing(hostAt(stub, { fetch }).pullRequest());
+      expect(error.message).toBe(`${AT} failed (${NODE_LIMIT})`);
+    },
+  );
+
+  it.each([
+    ["no cause", fetchFailed(undefined)],
+    ["another code", fetchFailed(coded("UND_ERR_SOCKET"))],
+    [
+      "a code that only looks alike",
+      fetchFailed(coded("UND_ERR_BODY_TIMEOUT_X")),
+    ],
+    [
+      "a cycle of causes",
+      (() => {
+        const a: Error & { cause?: unknown } = new Error("a");
+        a.cause = a;
+        return a;
+      })(),
+    ],
+  ] as [string, Error][])(
+    "an error without a limit of Node's fetch stays 'no answer': %s",
+    async (_what, thrown) => {
+      const fetch = (async () => {
+        throw thrown;
+      }) as typeof globalThis.fetch;
+      const error = await failing(hostAt(stub, { fetch }).pullRequest());
+      expect(error.message).toBe(`${AT} failed (no answer)`);
+    },
+  );
+
+  /** A 200 answer whose body breaks off with `thrown` on the first read. */
+  const breaking = (thrown: unknown) =>
+    (async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(thrown);
+          },
+        }),
+        { status: 200 },
+      )) as typeof globalThis.fetch;
+
+  it.each([...CODES.map((code) => [code, fetchFailed(coded(code))])] as [
+    string,
+    Error,
+  ][])(
+    "a body that hits a limit of Node's fetch says so: %s",
+    async (_what, thrown) => {
+      const error = await failing(
+        hostAt(stub, { fetch: breaking(thrown) }).pullRequest(),
+      );
+      expect(error.message).toBe(`${AT} answered 200 (${NODE_LIMIT})`);
+    },
+  );
 });
 
 describe("errors: bodies", () => {
@@ -520,7 +612,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "before-headers" },
       shortLimits: true,
-      expect: { error: `${AT} failed (timed out)` },
+      expect: { error: `${AT} failed (${TIMED_OUT})` },
     },
   },
   {
@@ -547,7 +639,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "before-headers" },
       shortLimits: true,
-      expect: { error: `${AT} failed (timed out)` },
+      expect: { error: `${AT} failed (${TIMED_OUT})` },
     },
   },
   {
@@ -732,7 +824,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "mid-body" },
       shortLimits: true,
-      expect: { error: `${AT} answered 200 (timed out)` },
+      expect: { error: `${AT} answered 200 (${TIMED_OUT})` },
     },
   },
   {

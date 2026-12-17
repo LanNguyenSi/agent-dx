@@ -1068,7 +1068,7 @@ describe("spec-gate approve-check", { timeout: 60_000 }, () => {
     it("exits 2 for a token the adapter refuses, and does not print it", async () => {
       const stderr = await refused(argsFor(S), `${TOKEN} and more`);
       expect(stderr).toBe(
-        "spec-gate: approve-check: github: token must be printable ASCII without a space\n",
+        "spec-gate: approve-check: github: GITHUB_TOKEN must be printable ASCII without a space, 1 to 4096 characters\n",
       );
     });
 

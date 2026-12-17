@@ -91,7 +91,12 @@ describe("runApproveCheck: what it hands on", () => {
     const using = seams();
     await run(ARGS, ENV, using);
     expect(using.seen.hostOptions).toEqual([
-      { repository: "acme/widgets", pullRequest: 7, token: TOKEN },
+      {
+        repository: "acme/widgets",
+        pullRequest: 7,
+        token: TOKEN,
+        timeoutMs: 10_000,
+      },
     ]);
     expect(Object.keys(using.seen.hostOptions[0]!)).not.toContain("apiUrl");
   });
@@ -103,6 +108,7 @@ describe("runApproveCheck: what it hands on", () => {
       repository: "acme/widgets",
       pullRequest: 7,
       token: TOKEN,
+      timeoutMs: 10_000,
       apiUrl: "http://127.0.0.1:1/api/v3",
     });
   });
@@ -362,6 +368,105 @@ describe("runApproveCheck: usage", () => {
     const out = await run({ ...ARGS, unknownArguments: 0 }, ENV, seams());
     expect(out.exitCode).toBe(0);
   });
+});
+
+describe("runApproveCheck: the token as the environment holds it", () => {
+  it.each([
+    ["leading spaces", `  ${TOKEN}`],
+    ["a trailing line break", `${TOKEN}\n`],
+    ["a trailing CRLF", `${TOKEN}\r\n`],
+    ["tabs and spaces on both sides", `\t ${TOKEN} \t`],
+  ])("%s: the adapter gets the token as if it had none", async (_what, raw) => {
+    const using = seams();
+    const out = await run(ARGS, { [TOKEN_VARIABLE]: raw }, using);
+    expect(out.exitCode).toBe(0);
+    expect(using.seen.hostOptions.map((o) => o.token)).toEqual([TOKEN]);
+  });
+
+  it.each([["  "], ["\n"], [" \t\r\n"]])(
+    "whitespace only (%j) reads as no token, with the missing-token message",
+    async (raw) => {
+      const using = seams();
+      const out = await run(ARGS, { [TOKEN_VARIABLE]: raw }, using);
+      expect(out.exitCode).toBe(2);
+      expect(out.stderr).toBe(
+        "spec-gate: approve-check: needs a token in the environment variable GITHUB_TOKEN; it is read from there only, never from an option\n",
+      );
+      expect(using.seen.hostOptions).toEqual([]);
+    },
+  );
+
+  it("an output that holds the trimmed token is withheld, though the variable held more", async () => {
+    const out = await run(
+      ARGS,
+      { [TOKEN_VARIABLE]: `${TOKEN}\n` },
+      seams({ kind: "refused", message: `approve-check: ${TOKEN}` }),
+    );
+    expect(out).toEqual({
+      exitCode: 2,
+      stdout: "",
+      stderr:
+        "spec-gate: approve-check: an output held the token and was withheld; nothing is reported\n",
+    });
+  });
+});
+
+describe("runApproveCheck: the time limit of a GitHub request", () => {
+  const SETTING =
+    "SPEC_GATE_GITHUB_TIMEOUT must be a whole number of seconds from 1 to 3600, written in plain decimal digits";
+
+  it.each([
+    ["unset: the default of 10 seconds", {}, 10_000],
+    [
+      "undefined counts as unset",
+      { SPEC_GATE_GITHUB_TIMEOUT: undefined },
+      10_000,
+    ],
+    ["the smallest", { SPEC_GATE_GITHUB_TIMEOUT: "1" }, 1000],
+    ["a value", { SPEC_GATE_GITHUB_TIMEOUT: "25" }, 25_000],
+    ["the largest", { SPEC_GATE_GITHUB_TIMEOUT: "3600" }, 3_600_000],
+    [
+      "the git setting does not set it",
+      { SPEC_GATE_GIT_TIMEOUT: "99" },
+      10_000,
+    ],
+  ])("%s", async (_what, extra, timeoutMs) => {
+    const using = seams();
+    const out = await run(ARGS, { ...ENV, ...extra }, using);
+    expect(out.exitCode).toBe(0);
+    expect(using.seen.hostOptions.map((o) => o.timeoutMs)).toEqual([timeoutMs]);
+  });
+
+  it.each([
+    [""],
+    ["0"],
+    ["3601"],
+    ["-5"],
+    ["+5"],
+    ["05"],
+    ["abc"],
+    ["1.5"],
+    ["1e3"],
+    [" 5"],
+    ["5 "],
+    ["10000"],
+  ])(
+    "refuses the value %j, names the variable and not the value, and asks no host",
+    async (raw) => {
+      const using = seams();
+      const out = await run(
+        ARGS,
+        { ...ENV, SPEC_GATE_GITHUB_TIMEOUT: raw },
+        using,
+      );
+      expect(out).toEqual({
+        exitCode: 2,
+        stdout: "",
+        stderr: `spec-gate: approve-check: ${SETTING}\n`,
+      });
+      expect(using.seen).toEqual({ hostOptions: [], requests: [] });
+    },
+  );
 });
 
 describe("runApproveCheck: the token reaches no output", () => {

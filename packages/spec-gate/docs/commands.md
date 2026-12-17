@@ -57,6 +57,18 @@ exit 2 before its first git call, and the message names the setting and not its
 value. A git call that runs past its limit fails as a git failure of the verb,
 and its message names the limit and the setting.
 
+The environment of every git call has no `GITHUB_TOKEN`, on every path that
+starts git (the lint and digest reads and the fetch of `intake`): the token is
+for the host API only. Other variables, such as `GH_TOKEN`, are passed on
+unchanged. Upgrade note: a credential helper that takes its password from
+`GITHUB_TOKEN` in the environment is not given it by spec-gate; configure the
+helper with its own credential source. A private remote that only such a
+helper could open fails in the two `intake` calls that talk to a remote, with
+`spec-gate: no-remote: remote "origin" cannot be read: git ls-remote exited
+with status 128` or `spec-gate: fetch-failed: cannot fetch "main" from
+"origin": git fetch exited with status 128`; the message does not say that git
+was not given `GITHUB_TOKEN`.
+
 Before its first fetch, `intake file` and `intake github` check the layout of
 the repository, as `digest` and `lint` do: from the current directory, or from
 the directory `--repo` names. The work tree, the git directory and the common
@@ -186,9 +198,15 @@ and `--no-raw` as for `intake file`, and `--api-url <url>` (an
 The command reads and never writes: every request it makes is a `GET`, and one
 that is not is refused before it leaves. It follows no redirect, reads at most
 4 MiB per response and 100 comments per page up to 30 pages, and stops at its
-own request timeout. The token is read from the environment variable
-`GITHUB_TOKEN` only: no option takes it, an empty value reads unauthenticated
-with no `Authorization` header at all, and the value is never printed, never
+own request timeout: 10 seconds, or `SPEC_GATE_GITHUB_TIMEOUT` (whole seconds
+from 1 to 3600, by the rule of `SPEC_GATE_GIT_TIMEOUT`; a request is not
+repeated; the connect, response header and body timers of Node's own
+`fetch` are not changed by it, see [approve.md](approve.md), "Errors and
+limits"). The token is read from the environment variable
+`GITHUB_TOKEN` only: no option takes it, whitespace and line breaks around it
+are dropped, an empty value or one of whitespace only reads unauthenticated
+with no `Authorization` header at all, a value that is still not a header value
+is refused with a message that names `GITHUB_TOKEN`, and the value is never printed, never
 written and never sent to any host but the API root. The source of an issue is
 as untrusted as the source of a file: the composed ticket goes through the same
 secret scan before anything is written, so a secret in a body or a comment
@@ -426,7 +444,9 @@ condition 6; the report then names the gap `review-enforcement-unverified`
 check never reports an approval: the conditions are evaluated as always,
 `approved` is `false`, the report names the gap `approval-disabled`, and the
 exit code is 1. The token is read from the environment variable
-`GITHUB_TOKEN` only: no command line option takes it, and spec-gate never
+`GITHUB_TOKEN` only (whitespace around it is dropped): no command line option
+takes it. The time one request to the host may take is 10 seconds, or
+`SPEC_GATE_GITHUB_TIMEOUT`, set like `SPEC_GATE_GIT_TIMEOUT`. spec-gate never
 prints the value of an option in its error output (the option's name stays).
 A bare argument before the verb name is printed as an unknown command, so the
 token belongs in the environment only. The checkout
