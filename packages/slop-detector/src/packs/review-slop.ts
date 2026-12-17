@@ -15,6 +15,7 @@ import {
   testEachBounded,
 } from "../util/bounded-match.js";
 import { globsMatchBounded } from "../util/file-kind.js";
+import { insideAnySpan } from "../util/spans.js";
 import {
   findAllRegex,
   offsetToLineCol,
@@ -190,16 +191,6 @@ const allowedTextMemo = new WeakMap<
   FileTarget,
   { config: ResolvedConfig; verdicts: Map<string, boolean> }
 >();
-
-function insideAnySpan(
-  offset: number,
-  matchLength: number,
-  spans: Array<{ start: number; end: number }>,
-): boolean {
-  return spans.some(
-    (span) => offset >= span.start && offset + matchLength <= span.end,
-  );
-}
 
 function isAllowedByReviewAllow(
   file: FileTarget,
@@ -397,15 +388,20 @@ function checkReviewTokenRule(
 ): Violation[] {
   const { file, config } = ctx;
   if (isAllowedPath(ctx)) return [];
+  // Matches are appended one by one: a text with some hundred thousand of
+  // them would overflow the argument list of a spread into `push`.
   const matches: Match[] = [];
   if (isMarkdownFile(file) || isCommitMessageFile(file)) {
-    for (const { re, filter } of regexRules)
-      matches.push(...scanProseSurface(file, config, re, filter));
+    for (const { re, filter } of regexRules) {
+      for (const m of scanProseSurface(file, config, re, filter)) {
+        matches.push(m);
+      }
+    }
   }
   if (isTypeScriptOrJavaScript(file)) {
     for (const { re, filter } of regexRules) {
-      matches.push(...scanComments(file, config, re, filter));
-      matches.push(...scanTestTitles(file, config, re, filter));
+      for (const m of scanComments(file, config, re, filter)) matches.push(m);
+      for (const m of scanTestTitles(file, config, re, filter)) matches.push(m);
     }
   }
   matches.sort((a, b) => a.index - b.index);

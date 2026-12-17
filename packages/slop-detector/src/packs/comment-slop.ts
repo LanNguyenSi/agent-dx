@@ -281,20 +281,47 @@ function codeIdentifiers(line: string): string[] {
   return pieces;
 }
 
-function nextNonBlankCodeLine(text: string, afterLine: number): string | null {
-  const lines = text.split("\n");
-  for (let i = afterLine; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.length === 0) continue;
-    if (
-      trimmed.startsWith("//") ||
-      trimmed.startsWith("/*") ||
-      trimmed.startsWith("*")
-    )
-      continue;
-    return lines[i];
-  }
-  return null;
+function isCodeLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length === 0) return false;
+  return !(
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("*")
+  );
+}
+
+/**
+ * Answers "the identifiers of the first non-blank line that does not open a
+ * comment, at or after 0-based line `afterLine`" for one text. The text is
+ * split once and the answer for every line is found in one pass backwards on
+ * first use, so a run of comment lines does not look through the lines behind
+ * it again for each one of them. The identifiers of the line last answered
+ * are kept, since a run of comments above one line all read the same line.
+ */
+function codeLineIdentifiers(
+  text: string,
+): (afterLine: number) => Set<string> | null {
+  let lines: string[] | undefined;
+  let nextCode: Int32Array | undefined;
+  let kept: { index: number; ids: Set<string> } | undefined;
+  return (afterLine) => {
+    if (!lines || !nextCode) {
+      lines = text.split("\n");
+      nextCode = new Int32Array(lines.length + 1);
+      nextCode[lines.length] = -1;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        nextCode[i] = isCodeLine(lines[i]) ? i : nextCode[i + 1];
+      }
+    }
+    if (afterLine >= lines.length) return null;
+    const index = nextCode[afterLine];
+    if (index === -1) return null;
+    if (!kept || kept.index !== index) {
+      kept = { index, ids: new Set(codeIdentifiers(lines[index])) };
+    }
+    return kept.ids;
+  };
 }
 
 const commentRestatesNextLine: Rule = {
@@ -310,16 +337,13 @@ const commentRestatesNextLine: Rule = {
     if (!result.ok) return [];
     const ast = result.ast;
     const violations: Violation[] = [];
+    const identifiersAfter = codeLineIdentifiers(ctx.file.text);
     for (const comment of ast.comments ?? []) {
       if (comment.type !== "Line") continue;
       const tokens = commentTokens(comment.value);
       if (tokens.length === 0 || tokens.length > 6) continue;
-      const nextLine = nextNonBlankCodeLine(
-        ctx.file.text,
-        comment.loc.end.line,
-      );
-      if (!nextLine) continue;
-      const ids = new Set(codeIdentifiers(nextLine));
+      const ids = identifiersAfter(comment.loc.end.line);
+      if (!ids) continue;
       const matched = tokens.filter((t) => ids.has(t));
       if (matched.length >= tokens.length) {
         violations.push(

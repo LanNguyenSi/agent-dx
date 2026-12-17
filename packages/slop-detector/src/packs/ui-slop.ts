@@ -6,7 +6,7 @@ import type {
   RuleContext,
   Violation,
 } from "../types.js";
-import { offsetToLineCol } from "../util/text.js";
+import { findAllRegexClosedBy, offsetToLineCol } from "../util/text.js";
 
 // ─────────────────────────── shared helpers ───────────────────────────
 
@@ -150,6 +150,22 @@ function iterateBlocks(text: string): BlockSpan[] {
   return out;
 }
 
+// For each `{` of `text`, the offset of the `}` that closes it, or -1 when it
+// is never closed (the other offsets hold -1 too). A `}` with nothing open is
+// skipped. Every brace counts, quoted or not, as in a walk that counts depth
+// from the opening brace, but each answer costs one step of a single pass
+// instead of a walk to the end of the text for every unclosed brace.
+function matchBraces(text: string): Int32Array {
+  const close = new Int32Array(text.length).fill(-1);
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 123) open.push(i);
+    else if (c === 125 && open.length > 0) close[open.pop()!] = i;
+  }
+  return close;
+}
+
 // Walks every `prop: value;` declaration in a CSS body. Returns absolute
 // offset (relative to the original file) of the property name start. Comments
 // must already be stripped from `bodyText`.
@@ -162,24 +178,91 @@ interface Decl {
   valueEnd: number;
 }
 
+const WHITESPACE = /\s/;
+const DECLARATION_NAME = /[\w-]+/g;
+
+function skipWhitespace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && WHITESPACE.test(text[i])) i++;
+  return i;
+}
+
+// Reads the declarations the pattern
+//   /([\w-]+)\s*:\s*([^;{}\n]*?)\s*(?:;|$)/g
+// would find, in time linear in the text. The pattern retries a run of name
+// characters at every split and a value at every start, so a long name, a
+// long run of spaces in a value or many colons in front of a `{` cost the
+// square of the text. A match is: a name (a whole run of `[\w-]`, since a
+// shorter one cannot be followed by `:`), optional whitespace, a colon,
+// whitespace, then the value up to the first `;`, `{`, `}` or line break.
+// A `;` or the end of the text ends the declaration there; a `{` or `}` means
+// the name does not start one; a line break ends it only when whitespace and
+// then a `;` or the end of the text follow. The value is the text between the
+// colon's whitespace and the end, without its trailing whitespace.
 function iterateDeclarations(bodyText: string, bodyStart: number): Decl[] {
   const out: Decl[] = [];
-  const re = /([\w-]+)\s*:\s*([^;{}\n]*?)\s*(?:;|$)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(bodyText)) !== null) {
-    // Skip pseudo-selector-like matches: a `:hover` inside the body has no
-    // property name, but our regex would still match if preceded by an
-    // identifier. The guard below filters out matches inside a nested rule
-    // (treat as belonging to the inner block, handled when iterateBlocks
-    // recurses).
-    const prop = m[1];
-    const value = m[2];
-    if (!value || value.length === 0) continue;
+  const size = bodyText.length;
+  // The first `;`, `{`, `}` or line break at or after an offset, kept for the
+  // range of offsets it holds for: names that fail share one stop.
+  let stopFrom = 0;
+  let stopAt = -1;
+  const stopAfter = (from: number): number => {
+    if (stopAt !== -1 && from >= stopFrom && from <= stopAt) return stopAt;
+    let i = from;
+    while (i < size) {
+      const c = bodyText[i];
+      if (c === ";" || c === "{" || c === "}" || c === "\n") break;
+      i++;
+    }
+    stopFrom = from;
+    stopAt = i;
+    return i;
+  };
+  // The whitespace behind a line break, kept for the same reason.
+  let breakAt = -1;
+  let breakEnd = -1;
+  const skipBehind = (at: number): number => {
+    if (at !== breakAt) {
+      breakAt = at;
+      breakEnd = skipWhitespace(bodyText, at);
+    }
+    return breakEnd;
+  };
+
+  let pos = 0;
+  while (pos < size) {
+    DECLARATION_NAME.lastIndex = pos;
+    const name = DECLARATION_NAME.exec(bodyText);
+    if (!name) break;
+    const nameEnd = name.index + name[0].length;
+    pos = nameEnd;
+    const colon = skipWhitespace(bodyText, nameEnd);
+    if (bodyText[colon] !== ":") continue;
+    const valueStart = skipWhitespace(bodyText, colon + 1);
+    const stop = stopAfter(valueStart);
+    let end: number;
+    if (stop === size) {
+      end = size;
+    } else if (bodyText[stop] === ";") {
+      end = stop + 1;
+    } else if (bodyText[stop] === "\n") {
+      const behind = skipBehind(stop);
+      if (behind === size) end = size;
+      else if (bodyText[behind] === ";") end = behind + 1;
+      else continue;
+    } else {
+      continue;
+    }
+    pos = end;
+    // Comments must already be stripped from `bodyText`. A `:hover` inside
+    // the body has no value before the next `{`, so it never gets here.
+    const value = bodyText.slice(valueStart, stop).trimEnd();
+    if (value.length === 0) continue;
     out.push({
-      prop: prop.toLowerCase(),
+      prop: name[0].toLowerCase(),
       value,
-      propOffset: bodyStart + m.index,
-      valueEnd: bodyStart + m.index + m[0].length,
+      propOffset: bodyStart + name.index,
+      valueEnd: bodyStart + end,
     });
   }
   return out;
@@ -188,8 +271,37 @@ function iterateDeclarations(bodyText: string, bodyStart: number): Decl[] {
 // ─────────────────────────── Rule 1: gradient-text ───
 
 const GRADIENT_TEXT_BG_CLIP = /(?:-webkit-)?background-clip\s*:\s*text\b/i;
-const GRADIENT_TEXT_GRADIENT =
-  /background(?:-image)?\s*:[^;}]*\blinear-gradient\s*\(/i;
+const BACKGROUND_COLON = /background(?:-image)?\s*:/gi;
+const LINEAR_GRADIENT_CALL = /\blinear-gradient\s*\(/gi;
+
+// True when `body` matches
+//   /background(?:-image)?\s*:[^;}]*\blinear-gradient\s*\(/i
+// The pattern scans to the next `;` or `}` for every `background:` that has no
+// gradient after it, which costs the square of the text on a body of
+// `background:` repeated. Here the end of the `;` / `}` delimited run and the
+// next gradient call are each looked up once for a stretch of
+// `background:` openers, and a call counts when it starts before the run ends.
+function hasBackgroundGradient(body: string): boolean {
+  let call: RegExpExecArray | null | undefined;
+  let runEnd = -1;
+  BACKGROUND_COLON.lastIndex = 0;
+  let background: RegExpExecArray | null;
+  while ((background = BACKGROUND_COLON.exec(body)) !== null) {
+    const afterColon = background.index + background[0].length;
+    if (call === undefined || (call !== null && call.index < afterColon)) {
+      LINEAR_GRADIENT_CALL.lastIndex = afterColon;
+      call = LINEAR_GRADIENT_CALL.exec(body);
+    }
+    if (call === null) return false;
+    if (runEnd === -1 || afterColon > runEnd) {
+      let i = afterColon;
+      while (i < body.length && body[i] !== ";" && body[i] !== "}") i++;
+      runEnd = i;
+    }
+    if (call.index < runEnd) return true;
+  }
+  return false;
+}
 
 const gradientText: Rule = {
   id: "ui-slop/gradient-text",
@@ -205,8 +317,7 @@ const gradientText: Rule = {
     for (const block of iterateBlocks(text)) {
       const clipMatch = GRADIENT_TEXT_BG_CLIP.exec(block.body);
       if (!clipMatch) continue;
-      const gradMatch = GRADIENT_TEXT_GRADIENT.exec(block.body);
-      if (!gradMatch) continue;
+      if (!hasBackgroundGradient(block.body)) continue;
       const startOffset = block.bodyStart + clipMatch.index;
       const endOffset = startOffset + clipMatch[0].length;
       violations.push(
@@ -308,87 +419,182 @@ function classifyColor(token: string): ColorClass {
     return out;
   }
   // hsl()/hsla()
-  const hslMatch =
-    /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:\s*deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/.exec(
-      t,
-    );
-  if (hslMatch) {
-    let h = Number(hslMatch[1]);
-    const s = Number(hslMatch[2]) / 100;
-    const l = Number(hslMatch[3]) / 100;
-    if (s < 0.25) return out;
-    if (l < 0.1 || l > 0.9) return out;
-    h = ((h % 360) + 360) % 360;
-    if (hueInRange(h, PURPLE_HUE)) out.purple = true;
-    else if (hueInRange(h, CYAN_HUE)) out.cyan = true;
-  }
+  const hslMatch = HSL_COLOR.exec(t);
+  if (hslMatch) return classifyHsl(hslMatch);
   return out;
 }
 
-// Extract every gradient call (linear or radial), one at a time. Tolerates
-// nested parens (e.g. `rgb(...)` color stops) via depth-tracked scan.
+// The leading `hsl(` / `hsla(` colour of a lower case string. Case is spelled
+// out in the pattern for the one that reads the text as it is.
+const HSL_COLOR =
+  /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:\s*deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/;
+const HSL_COLOR_AT =
+  /[hH][sS][lL][aA]?\(\s*(-?\d+(?:\.\d+)?)(?:\s*[dD][eE][gG])?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/y;
+
+function classifyHsl(m: RegExpExecArray): ColorClass {
+  const out: ColorClass = { purple: false, cyan: false };
+  let h = Number(m[1]);
+  const s = Number(m[2]) / 100;
+  const l = Number(m[3]) / 100;
+  if (s < 0.25) return out;
+  if (l < 0.1 || l > 0.9) return out;
+  h = ((h % 360) + 360) % 360;
+  if (hueInRange(h, PURPLE_HUE)) out.purple = true;
+  else if (hueInRange(h, CYAN_HUE)) out.cyan = true;
+  return out;
+}
+
+// A gradient call (linear or radial) and whether its colour stops hold a
+// purple and a cyan colour.
 interface GradientCall {
   /** offset of the `linear-gradient(` / `radial-gradient(` start */
   startOffset: number;
   /** offset just past the closing `)` */
   endOffset: number;
-  /** raw inside-paren text */
-  inner: string;
+  purple: boolean;
+  cyan: boolean;
 }
 
+const GRADIENT_HEAD = /\b(?:linear|radial)-gradient\s*\(/gi;
+const HEX_COLOR = /#[0-9a-fA-F]{3,8}\b/g;
+const HSL_OPEN = /hsla?\(/gi;
+
+// First index of `starts` that is at least `from`, or `starts.length`.
+function firstAtOrAfter(starts: number[], from: number): number {
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Every gradient call of `text` that is closed, in order of its start, up to
+// the first one that is not (a call counts its parentheses to the end of the
+// text, and the scan stops at a call that never closes).
+//
+// A call's colour stops are the pieces of its parentheses between top-level
+// commas; a piece holds the first `#hex` colour and the first `hsl()` colour
+// it contains. Calls nest, so reading each call's text again, splitting it
+// and searching it costs time quadratic in the text. Here every comma and
+// parenthesis is read once, and the first colour of a piece is found among
+// the colours of the whole text, which are listed once and looked up by
+// offset. An `hsl()` colour is classified once, however many pieces choose it.
 function iterateGradients(text: string): GradientCall[] {
-  const out: GradientCall[] = [];
-  const head = /\b(?:linear|radial)-gradient\s*\(/gi;
+  const heads: Array<{ index: number; open: number }> = [];
+  GRADIENT_HEAD.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = head.exec(text)) !== null) {
-    const openParen = m.index + m[0].length - 1;
-    let depth = 1;
-    let j = openParen + 1;
-    while (j < text.length && depth > 0) {
-      const c = text[j];
-      if (c === "(") depth++;
-      else if (c === ")") depth--;
-      j++;
+  while ((m = GRADIENT_HEAD.exec(text)) !== null) {
+    heads.push({ index: m.index, open: m.index + m[0].length - 1 });
+  }
+  if (heads.length === 0) return [];
+
+  const hexStart: number[] = [];
+  HEX_COLOR.lastIndex = 0;
+  while ((m = HEX_COLOR.exec(text)) !== null) hexStart.push(m.index);
+  // An `hsl(` colour runs to the first `)` after its `(`, and holds at least
+  // one character before it.
+  const hslStart: number[] = [];
+  const hslEnd: number[] = [];
+  let closeAt = -2;
+  HSL_OPEN.lastIndex = 0;
+  while ((m = HSL_OPEN.exec(text)) !== null) {
+    const open = m.index + m[0].length - 1;
+    if (text[open + 1] === ")") continue;
+    if (closeAt < open + 1) closeAt = text.indexOf(")", open + 1);
+    // No `)` follows, so no later `hsl(` holds a colour either.
+    if (closeAt === -1) break;
+    hslStart.push(m.index);
+    hslEnd.push(closeAt + 1);
+  }
+
+  // A hex colour is at most nine characters, so it is classified where it is
+  // found. An `hsl()` colour is read up to its numbers, but the whitespace in
+  // front of them has no limit and many pieces can choose the same colour, so
+  // it is classified once.
+  const classOfHex = (at: number): ColorClass => {
+    HEX_COLOR.lastIndex = at;
+    return classifyColor(HEX_COLOR.exec(text)![0]);
+  };
+  const hslClass = new Map<number, ColorClass>();
+  const classOfHsl = (at: number): ColorClass => {
+    let cls = hslClass.get(at);
+    if (!cls) {
+      HSL_COLOR_AT.lastIndex = at;
+      const hsl = HSL_COLOR_AT.exec(text);
+      cls = hsl ? classifyHsl(hsl) : { purple: false, cyan: false };
+      hslClass.set(at, cls);
     }
-    if (depth !== 0) break;
+    return cls;
+  };
+
+  // One pass over the parentheses. Each open one holds the start of the
+  // piece being read and the colours seen so far; a piece ends at a
+  // top-level comma and at the closing parenthesis.
+  interface Open {
+    pieceStart: number;
+    head: number;
+    purple: boolean;
+    cyan: boolean;
+  }
+  const headAt = new Map<number, number>();
+  heads.forEach((head, k) => headAt.set(head.open, k));
+  const closeOf = new Array<number>(heads.length).fill(-1);
+  const purpleOf = new Array<boolean>(heads.length).fill(false);
+  const cyanOf = new Array<boolean>(heads.length).fill(false);
+  const stack: Open[] = [];
+  const endPiece = (open: Open, end: number): void => {
+    if (open.head === -1) return;
+    const hex = firstAtOrAfter(hexStart, open.pieceStart);
+    if (hex < hexStart.length && hexStart[hex] < end) {
+      const cls = classOfHex(hexStart[hex]);
+      if (cls.purple) open.purple = true;
+      if (cls.cyan) open.cyan = true;
+    }
+    const hsl = firstAtOrAfter(hslStart, open.pieceStart);
+    if (hsl < hslStart.length && hslEnd[hsl] <= end) {
+      const cls = classOfHsl(hslStart[hsl]);
+      if (cls.purple) open.purple = true;
+      if (cls.cyan) open.cyan = true;
+    }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 40) {
+      stack.push({
+        pieceStart: i + 1,
+        head: headAt.get(i) ?? -1,
+        purple: false,
+        cyan: false,
+      });
+    } else if (c === 44 && stack.length > 0) {
+      const open = stack[stack.length - 1];
+      endPiece(open, i);
+      open.pieceStart = i + 1;
+    } else if (c === 41 && stack.length > 0) {
+      const open = stack.pop()!;
+      endPiece(open, i);
+      if (open.head !== -1) {
+        closeOf[open.head] = i + 1;
+        purpleOf[open.head] = open.purple;
+        cyanOf[open.head] = open.cyan;
+      }
+    }
+  }
+
+  const out: GradientCall[] = [];
+  for (let k = 0; k < heads.length; k++) {
+    if (closeOf[k] === -1) break;
     out.push({
-      startOffset: m.index,
-      endOffset: j,
-      inner: text.slice(openParen + 1, j - 1),
+      startOffset: heads[k].index,
+      endOffset: closeOf[k],
+      purple: purpleOf[k],
+      cyan: cyanOf[k],
     });
   }
   return out;
-}
-
-function extractColorTokens(inner: string): string[] {
-  // Split top-level commas (color stops); each token may itself contain
-  // commas inside `rgb(...)` etc., so use depth-tracked split.
-  const tokens: string[] = [];
-  let depth = 0;
-  let buf = "";
-  for (const c of inner) {
-    if (c === "(") depth++;
-    else if (c === ")") depth--;
-    if (c === "," && depth === 0) {
-      tokens.push(buf);
-      buf = "";
-    } else {
-      buf += c;
-    }
-  }
-  if (buf.trim()) tokens.push(buf);
-  // For each token, the first whitespace-separated word that LOOKS like a
-  // color is the color; the rest is the position. Pull out both #hex and
-  // hsl()/rgb() forms.
-  const colors: string[] = [];
-  for (const tok of tokens) {
-    const trimmed = tok.trim();
-    const hex = /#[0-9a-fA-F]{3,8}\b/.exec(trimmed);
-    if (hex) colors.push(hex[0]);
-    const hsl = /hsla?\([^)]+\)/i.exec(trimmed);
-    if (hsl) colors.push(hsl[0]);
-  }
-  return colors;
 }
 
 const aiColorPalette: Rule = {
@@ -403,15 +609,7 @@ const aiColorPalette: Rule = {
     const text = stripCssComments(file.text);
     const violations: Violation[] = [];
     for (const grad of iterateGradients(text)) {
-      const colors = extractColorTokens(grad.inner);
-      let purple = false;
-      let cyan = false;
-      for (const c of colors) {
-        const cls = classifyColor(c);
-        if (cls.purple) purple = true;
-        if (cls.cyan) cyan = true;
-      }
-      if (purple && cyan) {
+      if (grad.purple && grad.cyan) {
         violations.push(
           makeViolation(
             aiColorPalette,
@@ -477,20 +675,21 @@ const animateLayoutProperties: Rule = {
     // (a) `@keyframes` blocks containing animated layout props.
     const keyframesHead = /@(?:-webkit-)?keyframes\s+[\w-]+\s*/g;
     let m: RegExpExecArray | null;
+    // The `{` after a head and the `}` closing it are looked up once for a
+    // run of heads, not by a walk to the end of the text for each of them.
+    let braceClose: Int32Array | undefined;
+    let braceAt = -1;
     while ((m = keyframesHead.exec(text)) !== null) {
       // find the brace immediately after
-      const braceIdx = text.indexOf("{", m.index + m[0].length);
-      if (braceIdx === -1) continue;
-      // walk balanced
-      let depth = 1;
-      let j = braceIdx + 1;
-      while (j < text.length && depth > 0) {
-        const c = text[j];
-        if (c === "{") depth++;
-        else if (c === "}") depth--;
-        j++;
-      }
-      if (depth !== 0) continue;
+      const from = m.index + m[0].length;
+      const braceIdx = braceAt >= from ? braceAt : text.indexOf("{", from);
+      // No `{` follows this head, so none follows a later one.
+      if (braceIdx === -1) break;
+      braceAt = braceIdx;
+      // find the matching brace
+      braceClose ??= matchBraces(text);
+      if (braceClose[braceIdx] === -1) continue;
+      const j = braceClose[braceIdx] + 1;
       const outerBody = text.slice(braceIdx + 1, j - 1);
       const outerBodyStart = braceIdx + 1;
 
@@ -574,17 +773,18 @@ const skippedHeadingLevels: Rule = {
     const headingRe = /<h([1-6])\b[^>]*>/g;
     const violations: Violation[] = [];
     let prevLevel = 0;
-    let m: RegExpExecArray | null;
-    while ((m = headingRe.exec(file.text)) !== null) {
-      const level = Number(m[1]);
+    // An opener without a `>` after it matches nothing, and retried it would
+    // read the rest of the text: only the text up to the last `>` is read.
+    for (const m of findAllRegexClosedBy(file.text, headingRe, ">")) {
+      const level = Number(m.groups[1]);
       if (prevLevel > 0 && level > prevLevel + 1) {
         violations.push(
           makeViolation(
             skippedHeadingLevels,
             file,
             m.index,
-            m.index + m[0].length,
-            m[0],
+            m.index + m.match.length,
+            m.match,
             `Heading jumps from h${prevLevel} to h${level} — skipped level h${prevLevel + 1}.`,
           ),
         );
@@ -897,6 +1097,35 @@ const focusOutlineRemoved: Rule = {
         decls: iterateDeclarations(block.body, block.bodyStart),
       });
     }
+    // What the `:focus-visible` blocks of one base selector offer, read once
+    // so that a removal does not compare itself with every block:
+    //  - `lastProviderOrder`: the offset of the last block that provides a
+    //    focus indicator (it excuses a removal that comes before it);
+    //  - `replacementFrom`: for each property a block sets as a replacement
+    //    indicator, the offset of the first block that does (it excuses a
+    //    removal that comes after it, unless the removal resets the property).
+    // The replacement properties are a short fixed list (`box-shadow`, the
+    // `background*`, `border*` and `text-decoration*` ones), so a removal
+    // reads its own declarations a bounded number of times.
+    interface VisibleBase {
+      lastProviderOrder: number;
+      replacementFrom: Map<string, number>;
+    }
+    const visibleByBase = new Map<string, VisibleBase>();
+    for (const o of blocks) {
+      if (!o.visible) continue;
+      let entry = visibleByBase.get(o.base);
+      if (!entry) {
+        entry = { lastProviderOrder: -1, replacementFrom: new Map() };
+        visibleByBase.set(o.base, entry);
+      }
+      if (providesFocusIndicator(o.decls)) entry.lastProviderOrder = o.order;
+      for (const r of o.decls) {
+        if (isFocusReplacement(r) && !entry.replacementFrom.has(r.prop)) {
+          entry.replacementFrom.set(r.prop, o.order);
+        }
+      }
+    }
     const violations: Violation[] = [];
     for (const b of blocks) {
       const decls = b.decls;
@@ -913,17 +1142,13 @@ const focusOutlineRemoved: Rule = {
       // a replacement. An earlier one excuses it only with a replacement the
       // `:focus` block does not reset: the removal overrides its outline but
       // leaves its box-shadow or border in place.
-      const keepsIndicator = (o: FocusBlock): boolean => {
-        if (o.order > b.order) return providesFocusIndicator(o.decls);
-        return o.decls.some(
-          (r) => isFocusReplacement(r) && !resetsProperty(decls, r.prop),
-        );
-      };
+      const visible = b.visible ? undefined : visibleByBase.get(b.base);
       if (
-        !b.visible &&
-        blocks.some(
-          (o) => o !== b && o.visible && o.base === b.base && keepsIndicator(o),
-        )
+        visible &&
+        (visible.lastProviderOrder > b.order ||
+          [...visible.replacementFrom].some(
+            ([prop, order]) => order < b.order && !resetsProperty(decls, prop),
+          ))
       ) {
         continue;
       }
@@ -959,11 +1184,9 @@ const viewportZoomDisabled: Rule = {
   appliesTo: appliesToHeadingHosts,
   check({ file }: RuleContext): Violation[] {
     const violations: Violation[] = [];
-    VIEWPORT_META.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = VIEWPORT_META.exec(file.text)) !== null) {
-      if (!VIEWPORT_NAME.test(m[0])) continue;
-      const zoom = ZOOM_DISABLED.exec(m[0]);
+    for (const m of findAllRegexClosedBy(file.text, VIEWPORT_META, ">")) {
+      if (!VIEWPORT_NAME.test(m.match)) continue;
+      const zoom = ZOOM_DISABLED.exec(m.match);
       if (!zoom) continue;
       const start = m.index + zoom.index;
       violations.push(
@@ -983,28 +1206,42 @@ const viewportZoomDisabled: Rule = {
 
 // ─────────────────────────── Rule 9: img-missing-alt ───
 
-// Returns the offset just past the `>` closing the tag that starts at
-// `from`, skipping quoted attribute values and `{...}` JSX expressions so an
-// arrow function or `>` inside an attribute does not end the tag early.
-function findTagEnd(text: string, from: number): number {
-  let quote: '"' | "'" | null = null;
-  let braces = 0;
-  for (let i = from; i < text.length; i++) {
-    const c = text[i];
-    if (quote) {
-      if (c === quote) quote = null;
-    } else if (braces > 0) {
-      if (c === "{") braces++;
-      else if (c === "}") braces--;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === "{") {
-      braces++;
-    } else if (c === ">") {
-      return i + 1;
+// Returns, for the tag that starts at `from`, the offset just past the `>`
+// that closes it, skipping quoted attribute values and `{...}` JSX
+// expressions so an arrow function or `>` inside an attribute does not end
+// the tag early, or -1 when nothing closes it. The finder is made for one
+// text: a tag that is never closed would otherwise be read to the end of the
+// text again for every `<img` behind it. The reading is a walk outside quotes
+// and braces: a quote runs to the next one of its kind, a `{` to the `}` that
+// closes it. An offset the walk reached outside both is marked, and a walk
+// that comes to a marked offset again is known to end the same way. Tags that
+// are closed are consumed by the caller, so a mark never meets a later walk
+// whose answer differs.
+function createTagEndFinder(text: string): (from: number) => number {
+  let reached: Uint8Array | undefined;
+  let braceClose: Int32Array | undefined;
+  return (from) => {
+    reached ??= new Uint8Array(text.length);
+    let i = from;
+    while (i < text.length) {
+      if (reached[i]) return -1;
+      reached[i] = 1;
+      const c = text[i];
+      if (c === ">") return i + 1;
+      if (c === '"' || c === "'") {
+        const close = text.indexOf(c, i + 1);
+        if (close === -1) return -1;
+        i = close + 1;
+      } else if (c === "{") {
+        braceClose ??= matchBraces(text);
+        if (braceClose[i] === -1) return -1;
+        i = braceClose[i] + 1;
+      } else {
+        i++;
+      }
     }
-  }
-  return -1;
+    return -1;
+  };
 }
 
 const IMG_OPEN = /<img(?=[\s/>])/g;
@@ -1013,6 +1250,7 @@ const IMG_OPEN = /<img(?=[\s/>])/g;
 const ALT_NAME = /^(?:(?:v-bind:|bind:|:)?alt|\[(?:attr\.)?alt\])$/i;
 
 const blankOut = (m: string): string => m.replace(/[^\n]/g, " ");
+const HTML_COMMENT_END = /--!?>/g;
 
 // Blanks each terminated `<!-- ... -->` comment in markup (same length,
 // newlines kept) so an `<img` inside one is not scanned. As in the HTML
@@ -1025,7 +1263,32 @@ const blankOut = (m: string): string => m.replace(/[^\n]/g, " ");
 // `<script>` or `<style>` body, or a `<textarea>`) and a later comment end.
 function maskHtmlComments(text: string, kind: FileKind): string {
   if (kind !== "markup") return text;
-  return text.replace(/<!--(?:-?>|[\s\S]*?--!?>)/g, blankOut);
+  // Each opener is read once: `<!-->` and `<!--->` end at once, any other ends
+  // at the first `-->` or `--!>`, and when there is none no later opener has
+  // one either. A pattern that looks for the end of every opener reads the
+  // rest of the text for each `<!--` that never closes.
+  let masked = "";
+  let copied = 0;
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    if (open === -1) break;
+    let end: number;
+    if (text[open + 4] === ">") {
+      end = open + 5;
+    } else if (text[open + 4] === "-" && text[open + 5] === ">") {
+      end = open + 6;
+    } else {
+      HTML_COMMENT_END.lastIndex = open + 4;
+      const close = HTML_COMMENT_END.exec(text);
+      if (!close) break;
+      end = close.index + close[0].length;
+    }
+    masked += text.slice(copied, open) + blankOut(text.slice(open, end));
+    copied = end;
+    from = end;
+  }
+  return copied === 0 ? text : masked + text.slice(copied);
 }
 
 // Attribute-name based check over the text after `<img`: skips quoted and
@@ -1097,10 +1360,11 @@ const imgMissingAlt: Rule = {
   check({ file }: RuleContext): Violation[] {
     const violations: Violation[] = [];
     const masked = maskHtmlComments(file.text, file.kind);
+    const findTagEnd = createTagEndFinder(masked);
     IMG_OPEN.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = IMG_OPEN.exec(masked)) !== null) {
-      const end = findTagEnd(masked, m.index + m[0].length);
+      const end = findTagEnd(m.index + m[0].length);
       if (end === -1) continue;
       const tag = file.text.slice(m.index, end);
       IMG_OPEN.lastIndex = end;

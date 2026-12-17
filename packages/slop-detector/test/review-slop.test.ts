@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { checkText } from "../src/engine.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkFiles, checkText } from "../src/engine.js";
 import { defaultConfig, mergeConfig } from "../src/config.js";
 import { allPacks } from "../src/packs/registry.js";
 import {
@@ -913,6 +916,46 @@ describe("review-slop", () => {
       expect(vBlocked.find((x) => x.matched === "F1")).toBeDefined();
     });
 
+    // A match is excused by one span that holds all of it; spans that only
+    // cover it between them do not excuse it.
+    it.each([
+      ["one span holds the match", ["F1"], 0],
+      [
+        "a wide span and a narrow one that starts later",
+        ["see F1 ok", "e F"],
+        0,
+      ],
+      ["two spans cover it between them", ["see F", "1 ok"], 1],
+      ["a span after the match", ["ok"], 1],
+      ["a span ends inside the match", ["see F"], 1],
+    ])("allow spans around F1: %s", (_name, allow, expected) => {
+      const v = checkText("see F1 ok", "docs/NOTES.md", {
+        packs: allPacks,
+        config: mergeConfig({ review: { allow } }),
+        packFilter: ["review-slop"],
+      });
+      expect(
+        v.filter((x) => x.ruleId === "review-slop/finding-id"),
+      ).toHaveLength(expected);
+    });
+
+    // Each match was compared with every span, so many of both cost their
+    // product. The CPU bound is far above the linear cost.
+    it("checks 40000 matches against 40000 spans in linear time", () => {
+      const text = `${"zz ".repeat(40000)}${"F1 ".repeat(40000)}`;
+      const started = process.cpuUsage();
+      const v = checkText(text, "docs/NOTES.md", {
+        packs: allPacks,
+        config: mergeConfig({ review: { allow: ["zz"] } }),
+        packFilter: ["review-slop"],
+      });
+      const usage = process.cpuUsage(started);
+      expect(
+        v.filter((x) => x.ruleId === "review-slop/finding-id"),
+      ).toHaveLength(40000);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    }, 60000);
+
     it("an allow pattern can excuse a match that spans a line break", () => {
       // `\bround\s+\d+\b` matches across a line break (`\s+` includes
       // `\n`); the allow-span computation used to run per line, so it
@@ -1436,4 +1479,54 @@ describe("review-slop sentence window", () => {
       ["review-slop/round-reference", "round\n\n2"],
     ]);
   });
+});
+
+// A text with several hundred thousand matches ends the run with a RangeError
+// when the matches are spread into the arguments of `push`: the findings of
+// one file must not cost the findings of the others.
+describe("review-slop: a text with 250000 matches", () => {
+  const many = (unit: string) => unit.repeat(250000);
+  const findingIds = (v: Array<{ ruleId: string }>) =>
+    v.filter((x) => x.ruleId === "review-slop/finding-id");
+
+  it.each([
+    ["Markdown text", "docs/NOTES.md", () => many("F1 ")],
+    [
+      "a line comment in a TypeScript file",
+      "src/a.ts",
+      () => `// ${many("F1 ")}\n`,
+    ],
+    [
+      "a test title in a TypeScript file",
+      "src/a.test.ts",
+      () => `it("${many("F1 ")}", () => {});\n`,
+    ],
+  ])(
+    "checkText finds them all in %s",
+    (_name, path, build) => {
+      expect(findingIds(checkText(build(), path, baseOpts()))).toHaveLength(
+        250000,
+      );
+    },
+    60000,
+  );
+
+  it("checkFiles reports them and still scans the other files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "slop-many-matches-"));
+    try {
+      const big = join(dir, "NOTES.md");
+      const small = join(dir, "OTHER.md");
+      writeFileSync(big, many("F1 "));
+      writeFileSync(small, "See F2 for the fix.\n");
+      const summary = checkFiles([big, small], {
+        packs: allPacks,
+        config: defaultConfig(),
+        packFilter: ["review-slop"],
+      });
+      expect(summary.filesScanned).toBe(2);
+      expect(findingIds(summary.violations)).toHaveLength(250001);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
 });

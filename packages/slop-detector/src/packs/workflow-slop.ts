@@ -662,7 +662,9 @@ function placeAtAnchorTokens(text: string, issues: AliasIssue[]): void {
   while (stack.length > 0) {
     const token = stack.pop();
     if (Array.isArray(token)) {
-      stack.push(...token);
+      // One by one: a list of some hundred thousand tokens would overflow the
+      // argument list of a spread into `push`.
+      for (const item of token) stack.push(item);
       continue;
     }
     if (typeof token !== "object" || token === null) continue;
@@ -2766,7 +2768,9 @@ function normalizeRunBlock(
         separatorBefore: "start",
       };
     }
-    statements.push(...split.statements);
+    // One by one: a line of some hundred thousand statements would overflow
+    // the argument list of a spread into `push`.
+    for (const statement of split.statements) statements.push(statement);
   }
   return {
     statements,

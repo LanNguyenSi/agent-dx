@@ -1300,3 +1300,646 @@ describe("ui-slop: hsl() colour and `!important` in value reads", () => {
     }
   }, 60000);
 });
+
+describe("ui-slop: declarations, gradients, tags and keyframes are read in one pass", () => {
+  const cpuMs = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1000;
+
+  // The smallest of three flat font sizes is where flat-type-hierarchy
+  // reports, so its position and text show how the first declaration was read:
+  // its name, its value without the whitespace around it, and where it ends.
+  // The last row is a declaration that is not read: a value that ends at a
+  // line break is a declaration only when a `;` or the end of the block
+  // follows.
+  it.each([
+    [
+      "ended by a semicolon",
+      " font-size: 16px; ",
+      [1, 6, 22, "font-size: 16px"],
+    ],
+    [
+      "not ended at the end of the block",
+      " font-size: 16px ",
+      [1, 6, 22, "font-size: 16px"],
+    ],
+    [
+      "a space before the colon",
+      " font-size : 16px; ",
+      [1, 6, 23, "font-size: 16px"],
+    ],
+    [
+      "a value on the next line",
+      " font-size:\n    16px;",
+      [1, 6, 10, "font-size: 16px"],
+    ],
+    [
+      "a semicolon on its own line",
+      " font-size: 16px\n  ;",
+      [1, 6, 4, "font-size: 16px"],
+    ],
+    [
+      "a line break before the end of the block",
+      " font-size: 16px\n",
+      [1, 6, 1, "font-size: 16px"],
+    ],
+    [
+      "tabs around the value",
+      " font-size:\t16px\t;",
+      [1, 6, 23, "font-size: 16px"],
+    ],
+    ["an upper case name", " FONT-SIZE: 16px;", [1, 6, 22, "font-size: 16px"]],
+    [
+      "names before a brace do not start a declaration",
+      " a:b:c { } font-size: 16px;",
+      [1, 16, 32, "font-size: 16px"],
+    ],
+    [
+      "a line break and then another declaration without a semicolon",
+      " font-size: 16px\n  color: red;",
+      null,
+    ],
+    [
+      "a line break read at one place, another read at the next",
+      " font-size: 17px\n  x\n font-size: 16px\n  ;",
+      [3, 2, 4, "font-size: 16px"],
+    ],
+    [
+      "a declaration inside the value of another is not read",
+      " margin: 0 font-size: 16px;",
+      null,
+    ],
+  ])("reads a declaration: %s", (_name, first, expected) => {
+    const v = run(
+      "ui-slop/flat-type-hierarchy",
+      css(`.a {${first}}\n.b { font-size: 17px; }\n.c { font-size: 18px; }`),
+    );
+    expect(v.map((x) => [x.line, x.column, x.endColumn, x.matched])).toEqual(
+      expected === null ? [] : [expected],
+    );
+  });
+
+  // `background-clip: text` is there in every row: what differs is whether a
+  // `background` declaration carries a linear-gradient call.
+  it.each([
+    [
+      "in the background declaration",
+      "-webkit-background-clip: text; background: linear-gradient(red, blue);",
+      1,
+    ],
+    [
+      "in background-image",
+      "background-clip: text; background-image: linear-gradient(red, blue);",
+      1,
+    ],
+    [
+      "in a later background declaration",
+      "-webkit-background-clip: text; background: red; background: linear-gradient(a);",
+      1,
+    ],
+    [
+      "after a space before the colon and a line break before the call",
+      "-webkit-background-clip: text; background : \n linear-gradient (a);",
+      1,
+    ],
+    [
+      "in another property, then a later background",
+      "-webkit-background-clip: text; background: red; x: linear-gradient(a); background: blue;",
+      0,
+    ],
+    [
+      "in another property, before the background",
+      "-webkit-background-clip: text; x: linear-gradient(a); background: red;",
+      0,
+    ],
+    [
+      "in the background of another rule",
+      "-webkit-background-clip: text; background: red; } .y { background: linear-gradient(a);",
+      0,
+    ],
+    [
+      "a url background",
+      "-webkit-background-clip: text; background: url(a.png);",
+      0,
+    ],
+    [
+      "a conic gradient",
+      "-webkit-background-clip: text; background: conic-gradient(a);",
+      0,
+    ],
+  ])("gradient-text, a linear-gradient %s", (_name, body, expected) => {
+    expect(run("ui-slop/gradient-text", css(`.x { ${body} }`))).toHaveLength(
+      expected,
+    );
+  });
+
+  // A comment ends where the HTML parser ends it, and what it covers is not
+  // read as a tag: the `>` of `<!--->` and of `<!-->` is part of the comment.
+  it.each([
+    ["a comment that covers the end of a tag", `<img src="a.png"<!--->`, []],
+    [
+      "an empty comment that covers the end of a tag",
+      `<img src="a.png"<!-->`,
+      [],
+    ],
+    ["a comment closed by --!>", `<!-- a --!><img src="a.png">`, [[1, 12]]],
+    [
+      "an img named in a comment, and one after it",
+      `<!-- a <img src="a.png"> -->\n<img src="b.png">`,
+      [[2, 1]],
+    ],
+    [
+      "a second opener inside a comment",
+      `<!-- a\n<!-- b --> <img src="c.png">`,
+      [[2, 12]],
+    ],
+    ["a stray brace before the tag", `}<img {a} src="b.png">`, [[1, 2]]],
+    [
+      "<!--!> does not end a comment, the --> after it does",
+      `<!--!><img src="a.png"> --><img src="b.png">`,
+      [[1, 28]],
+    ],
+  ])("img-missing-alt, %s", (_name, text, expected) => {
+    expect(
+      run("ui-slop/img-missing-alt", markup(text)).map((x) => [
+        x.line,
+        x.column,
+      ]),
+    ).toEqual(expected);
+  });
+
+  // A tag whose end is never found is not read again to the end of the text
+  // for every `<img` behind it, and a later tag is still found: the quote or
+  // brace that kept the first one open is closed by the second.
+  it.each([
+    ["a double quote", `<img "a <img src="b.png">`, 1],
+    ["a single quote", `<img 'a <img src='b.png'>`, 1],
+    ["a brace", `<img {a <img src="b.png">`, 1],
+    ["a second unclosed tag", `<img "a <img "b <img src="c.png">`, 1],
+    ["a closed tag after an open brace", `<img {a <img src={b} alt="c">`, 0],
+    ["nothing that closes", `<img "a <img "b <img "c`, 0],
+  ])(
+    "img-missing-alt: finds the end of a tag after %s",
+    (_name, text, expected) => {
+      expect(run("ui-slop/img-missing-alt", markup(text))).toHaveLength(
+        expected,
+      );
+    },
+  );
+
+  // An @keyframes rule that is never closed does not hide a later one, and the
+  // layout properties inside a closed one are reported.
+  it.each([
+    [
+      "an unclosed rule before a closed one",
+      "@keyframes a{ @keyframes b{ from { width: 0 } to { width: 9px } }",
+      ["width: 0", "width: 9px"],
+    ],
+    [
+      "a closed rule",
+      "@keyframes a { from { width: 0 } to { width: 9px } }",
+      ["width: 0", "width: 9px"],
+    ],
+    [
+      "two rules, one with a layout property",
+      "@keyframes a { from { color: red } }\n@keyframes b { to { height: 9px } }",
+      ["height: 9px"],
+    ],
+    [
+      "a rule without a body and a head without a brace",
+      "@keyframes a {\n} @keyframes b",
+      [],
+    ],
+  ])("animate-layout-properties, keyframes: %s", (_name, text, expected) => {
+    expect(
+      run("ui-slop/animate-layout-properties", css(text)).map((x) => x.matched),
+    ).toEqual(expected);
+  });
+
+  // The colour stops of a gradient are the pieces of its parentheses between
+  // top-level commas, and a piece counts its first `#hex` and its first
+  // `hsl()` colour. Calls nest, and a piece holds the calls inside it.
+  it.each([
+    [
+      "an outer piece holds an inner call",
+      "linear-gradient(#06b6d4, linear-gradient(#7c3aed, #06b6d4))",
+      2,
+    ],
+    [
+      "a call inside another function",
+      "calc(linear-gradient(#7c3aed, #06b6d4))",
+      1,
+    ],
+    [
+      "three calls inside each other",
+      "linear-gradient(linear-gradient(linear-gradient(#7c3aed, #06b6d4)))",
+      1,
+    ],
+    [
+      "an outer call that never closes hides a closed one",
+      "linear-gradient(a linear-gradient(#7c3aed, #06b6d4)",
+      0,
+    ],
+    [
+      "a call that never closes does not hide an earlier one",
+      "linear-gradient(#7c3aed, #06b6d4) linear-gradient(#7c3aed, #06b6d4",
+      1,
+    ],
+    [
+      "an hsl() and a hex colour in one piece",
+      "linear-gradient(hsl(270, 70%, 50%) #06b6d4)",
+      1,
+    ],
+    [
+      "two hex colours in one piece, only the first counts",
+      "linear-gradient(#7c3aed #06b6d4)",
+      0,
+    ],
+    [
+      "a later piece holds the cyan colour",
+      "linear-gradient(#7c3aed, rgb(1, 2, 3) #06b6d4)",
+      1,
+    ],
+    [
+      "a nested call in a piece hides the colour behind it",
+      "linear-gradient(to right, linear-gradient(#7c3aed, #7c3aed), #06b6d4)",
+      1,
+    ],
+    [
+      "an empty hsl() before the colours",
+      "linear-gradient(hsl(), #7c3aed, #06b6d4)",
+      1,
+    ],
+    [
+      "a hex colour of nine digits",
+      "linear-gradient(#7c3aed123456, #06b6d4)",
+      0,
+    ],
+    [
+      "a hex colour followed by a letter",
+      "linear-gradient(#7c3aedx, #06b6d4)",
+      0,
+    ],
+    ["a radial gradient", "radial-gradient(circle, #7c3aed, #06b6d4)", 1],
+    [
+      "upper case head and hsl()",
+      "LINEAR-GRADIENT(HSL(270DEG 70% 50%), HSLA(185, 80%, 50%, .5))",
+      1,
+    ],
+    ["a space before the parenthesis", "linear-gradient (#7c3aed, #06b6d4)", 1],
+    [
+      "a closing parenthesis before the call",
+      "a) linear-gradient(#7c3aed, #06b6d4)",
+      1,
+    ],
+    [
+      "an hsl() that never closes",
+      "linear-gradient(hsl(270 70% 50%, #06b6d4)",
+      0,
+    ],
+    [
+      "a hex colour after the call is not one of its stops",
+      "linear-gradient(#06b6d4, a) #7c3aed",
+      0,
+    ],
+    [
+      "an hsl() colour after the call is not one of its stops",
+      "linear-gradient(#06b6d4, a) hsl(270 70% 50%)",
+      0,
+    ],
+    [
+      "an hsl() colour after a call that holds an hsl() colour",
+      "linear-gradient(hsl(1 1% 1%), #06b6d4) hsl(270 70% 50%)",
+      0,
+    ],
+    ["a comma before the call", "a, linear-gradient(#7c3aed, #06b6d4)", 1],
+    [
+      "an empty hsl() in front of one that holds a colour",
+      "linear-gradient(hsl() hsl(270 70% 50%), #06b6d4)",
+      1,
+    ],
+    [
+      "an hsl( colour after the call with no parenthesis behind it",
+      "linear-gradient(#06b6d4, a) hsl(270 70% 50%",
+      0,
+    ],
+    [
+      "a comma list in a function between the stops",
+      "linear-gradient(#7c3aed, calc(1, 2), #06b6d4)",
+      1,
+    ],
+  ])("ai-color-palette, gradient calls: %s", (_name, value, expected) => {
+    expect(
+      run("ui-slop/ai-color-palette", css(`.a { background: ${value}; }`)),
+    ).toHaveLength(expected);
+  });
+
+  // The finding spans the call from its name to its closing parenthesis, the
+  // outer one when calls nest.
+  it("ai-color-palette: reports the call from its name to its closing parenthesis", () => {
+    const v = run(
+      "ui-slop/ai-color-palette",
+      css(
+        ".a { background: linear-gradient(#06b6d4, linear-gradient(#7c3aed, #06b6d4)); }",
+      ),
+    );
+    expect(v.map((x) => [x.column, x.endColumn, x.matched])).toEqual([
+      [18, 77, "linear-gradient(#06b6d4, linear-gradient(#7c3aed, #06b6d4))"],
+      [43, 76, "linear-gradient(#7c3aed, #06b6d4)"],
+    ]);
+  });
+
+  // A removal on `:focus` is excused by a `:focus-visible` block of the same
+  // base selector: a later one with a visible outline or a replacement, an
+  // earlier one with a replacement the removal does not reset. Each row lists
+  // the lines of the removals that are reported.
+  it.each([
+    [
+      "two later visible blocks, the last one paints",
+      [
+        "a:focus{outline:none}",
+        "a:focus-visible{color:red}",
+        "a:focus-visible{outline:2px solid red}",
+      ],
+      [],
+    ],
+    [
+      "two later visible blocks that remove or paint nothing",
+      [
+        "a:focus{outline:none}",
+        "a:focus-visible{outline:none}",
+        "a:focus-visible{color:red}",
+      ],
+      [1, 2],
+    ],
+    [
+      "an earlier visible outline and a later block with nothing",
+      [
+        "a:focus-visible{outline:2px solid red}",
+        "a:focus{outline:none}",
+        "a:focus-visible{color:red}",
+      ],
+      [2],
+    ],
+    [
+      "an earlier replacement is kept",
+      ["a:focus-visible{box-shadow:0 0 2px red}", "a:focus{outline:none}"],
+      [],
+    ],
+    [
+      "an earlier replacement reset by a shorthand",
+      ["a:focus-visible{border-color:red}", "a:focus{outline:none;border:0}"],
+      [2],
+    ],
+    [
+      "an earlier replacement reset by a longhand",
+      [
+        "a:focus-visible{border:1px solid red}",
+        "a:focus{outline:none;border-width:0}",
+      ],
+      [2],
+    ],
+    [
+      "two earlier replacements, one reset",
+      [
+        "a:focus-visible{border-color:red}",
+        "a:focus-visible{box-shadow:0 0 2px red}",
+        "a:focus{outline:none;border:0}",
+      ],
+      [],
+    ],
+    [
+      "a replacement in the second of two earlier blocks, reset",
+      [
+        "a:focus-visible{color:red}",
+        "a:focus-visible{background:red}",
+        "a:focus{outline:none;background:none}",
+      ],
+      [3],
+    ],
+    [
+      "a visible block of another base",
+      ["b:focus-visible{box-shadow:0 0 2px red}", "a:focus{outline:none}"],
+      [2],
+    ],
+    [
+      "several removals of one base",
+      [
+        "a:focus{outline:none}",
+        "a:focus{outline:0}",
+        "a:focus-visible{outline:1px solid red}",
+      ],
+      [],
+    ],
+    [
+      "a removal between two visible blocks, an earlier replacement only",
+      [
+        "a:focus-visible{background:red}",
+        "a:focus{outline:none}",
+        "a:focus-visible{outline:none}",
+      ],
+      [3],
+    ],
+    [
+      "selector lists",
+      [
+        "a:focus,b:focus{outline:none}",
+        "a:focus-visible,b:focus-visible{outline:1px solid red}",
+      ],
+      [],
+    ],
+    [
+      "an upper case replacement with !important",
+      [
+        "a:focus{outline:none}",
+        "a:focus-visible{BOX-SHADOW:0 0 1px red !important}",
+      ],
+      [],
+    ],
+    [
+      "a removal between two :focus-visible blocks that both have an outline",
+      [
+        "a:focus-visible{outline:1px solid}",
+        "a:focus{outline:0}",
+        "a:focus-visible{outline:1px solid}",
+      ],
+      [],
+    ],
+    [
+      "a later :focus block with a replacement is not a :focus-visible block",
+      ["a:focus{outline:none}", "a:focus{box-shadow:0 0 1px red}"],
+      [1],
+    ],
+    [
+      "a visible block that removes its own outline",
+      ["a:focus-visible{outline:none}", "a:focus{box-shadow:0 0 1px red}"],
+      [1],
+    ],
+  ])(
+    "focus-outline-removed, removals against the visible blocks of one base: %s",
+    (_name, blocks, expected) => {
+      expect(
+        run("ui-slop/focus-outline-removed", css(blocks.join("\n"))).map(
+          (x) => x.line,
+        ),
+      ).toEqual(expected);
+    },
+  );
+
+  // Each shape is quadratic in its length with the former reading (several
+  // seconds at these sizes) and takes milliseconds when read in one pass. The
+  // CPU bound is far above the linear cost; none of them has a finding. The
+  // row with names in front of a line break is the exception: the former
+  // reading takes hours on a shape this size and does not finish in a test
+  // run, so that row guards the remembered whitespace scan instead (reading
+  // the spaces again for every name costs tens of seconds here and fails the
+  // bound).
+  it.each([
+    [
+      "a name of 100000 characters",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a".repeat(100000)}}`),
+    ],
+    [
+      "100000 characters of colons before a brace",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a:".repeat(50000)}{}}`),
+    ],
+    [
+      "a value of 100000 spaces",
+      "ui-slop/monospace-everywhere",
+      () => css(`body{font-family: x${" ".repeat(100000)}y;}`),
+    ],
+    [
+      "4000 names in front of one line break and 60000 spaces",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a:".repeat(4000)}\n${" ".repeat(60000)}{}}`),
+    ],
+    [
+      "100000 characters of gradient calls inside each other",
+      "ui-slop/ai-color-palette",
+      () =>
+        css(
+          `.a{background:${"linear-gradient(".repeat(6000)}#7c3aed${")".repeat(6000)}}`,
+        ),
+    ],
+    [
+      "100000 characters of hsl( colours that share one closing parenthesis",
+      "ui-slop/ai-color-palette",
+      () =>
+        css(
+          `.a{background:${"linear-gradient(hsl(270 70% 50% ".repeat(3000)}${")".repeat(6000)}}`,
+        ),
+    ],
+    [
+      "one gradient call with 200000 colour stops",
+      "ui-slop/ai-color-palette",
+      () =>
+        css(
+          `.a{background:linear-gradient(${"#7c3aed,".repeat(200000)}#7c3aed)}`,
+        ),
+    ],
+    [
+      "500000 hsl( openers and one closing parenthesis",
+      "ui-slop/ai-color-palette",
+      () => css(`.a{background:linear-gradient(${"hsl(".repeat(500000)})}`),
+    ],
+    [
+      "gradient calls nested around an hsl() with 100000 spaces in the colour",
+      "ui-slop/ai-color-palette",
+      () =>
+        css(
+          `.a{background:${"linear-gradient(".repeat(20000)}hsl(270 ${" ".repeat(100000)}x)${")".repeat(20000)}}`,
+        ),
+    ],
+    [
+      "400000 characters of background: without a gradient",
+      "ui-slop/gradient-text",
+      () =>
+        css(`.x{-webkit-background-clip:text;${"background:".repeat(36000)}}`),
+    ],
+    [
+      "200000 characters of unclosed heading openers",
+      "ui-slop/skipped-heading-levels",
+      () => markup("<h1".repeat(66000)),
+    ],
+    [
+      "200000 characters of unclosed meta openers",
+      "ui-slop/viewport-zoom-disabled",
+      () => markup("<meta ".repeat(33000)),
+    ],
+    [
+      "400000 characters of unclosed comment openers",
+      "ui-slop/img-missing-alt",
+      () => markup(`${"<!-- ".repeat(66000)}>`),
+    ],
+    [
+      "200000 characters of img tags with an open quote",
+      "ui-slop/img-missing-alt",
+      () => markup(`<img "`.repeat(33000)),
+    ],
+    [
+      "200000 characters of img tags with an open brace",
+      "ui-slop/img-missing-alt",
+      () => markup(`<img {`.repeat(33000)),
+    ],
+    [
+      "300000 characters of unclosed @keyframes rules",
+      "ui-slop/animate-layout-properties",
+      () => css("@keyframes a{".repeat(23000)),
+    ],
+    [
+      "2000000 characters of @keyframes heads with no brace",
+      "ui-slop/animate-layout-properties",
+      () => css("@keyframes a ".repeat(150000)),
+    ],
+    [
+      "2000000 characters of @keyframes heads before one open brace",
+      "ui-slop/animate-layout-properties",
+      () => css(`${"@keyframes a ".repeat(150000)}{`),
+    ],
+  ] as Array<[string, string, () => FileTarget]>)(
+    "checks %s in linear time",
+    (_name, ruleId, build) => {
+      const file = build();
+      const started = process.cpuUsage();
+      const v = run(ruleId, file);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(0);
+      expect(cpuMs(usage)).toBeLessThan(2000);
+    },
+    60000,
+  );
+  // A removal was compared with every focus block, and with the declarations
+  // of each visible block it reset (several seconds at these sizes with the
+  // former comparison). Each row has findings, so the count is part of the
+  // check.
+  it.each([
+    [
+      "60000 removals and no visible block",
+      () => ".a:focus{outline:0}".repeat(60000),
+      60000,
+    ],
+    [
+      "10000 removals behind 10000 visible blocks without an indicator",
+      () =>
+        `${".a:focus-visible{color:red}\n".repeat(10000)}${".a:focus{outline:0}\n".repeat(10000)}`,
+      10000,
+    ],
+    [
+      "20000 replacements that a block with 20000 declarations resets",
+      () =>
+        `button:focus-visible{${"box-shadow:1px;".repeat(20000)}}\nbutton:focus{outline:none;${"color:red;".repeat(20000)}box-shadow:0}`,
+      1,
+    ],
+  ])(
+    "focus-outline-removed: checks %s in linear time",
+    (_name, build, expected) => {
+      const file = css(build());
+      const started = process.cpuUsage();
+      const v = run("ui-slop/focus-outline-removed", file);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(expected);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    },
+    60000,
+  );
+});
