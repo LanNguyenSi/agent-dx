@@ -22,6 +22,19 @@ const RULES_WITHOUT_PREPASS = "corpus pre-pass is off";
 const corpusWarnings = (summary: CheckSummary, needle: string): string[] =>
   (summary.warnings ?? []).filter((w) => w.includes(needle));
 
+// The three facts the pre-pass-without-rules warning can name; a row says
+// exactly which ones its warning must name and, by exclusion, which it
+// must NOT name (a pack that is on is never told to be enabled, a filter
+// is blamed on the filter because a config `packs:` entry cannot override
+// it, rules that are on are never told to be enabled).
+const FRAGMENTS = {
+  packConfig: 'packs: { "code-slop": true }',
+  packFilter: "does not name the code-slop pack",
+  rules: "neither cross-file rule is enabled",
+} as const;
+type Frag = keyof typeof FRAGMENTS;
+const ALL_FRAGS: readonly Frag[] = ["packConfig", "packFilter", "rules"];
+
 const UNUSED = "code-slop/unused-export";
 const CALLSITE = "code-slop/single-callsite-helper";
 const RULES_YAML = `rules:\n  ${UNUSED}:\n    enabled: true\n  ${CALLSITE}:\n    enabled: true\n`;
@@ -32,7 +45,12 @@ const RULES_YAML = `rules:\n  ${UNUSED}:\n    enabled: true\n  ${CALLSITE}:\n   
 const A_TS = "export function helperA() { return 1; }\nhelperA();\n";
 
 type PrePass = false | "corpusEnabled" | "config";
-type PackSwitch = "off" | "config" | "filter";
+// `filter`: packFilter names code-slop. `otherFilter`: packFilter names
+// another pack, so code-slop is excluded by the filter. `emptyFilter`:
+// packFilter is the empty array -- it names no pack, so it selects
+// nothing, exactly what the pack loop has always done; the warning must
+// agree (one shared predicate).
+type PackSwitch = "off" | "config" | "filter" | "otherFilter" | "emptyFilter";
 type RuleSwitch = "none" | "unused" | "callsite" | "both";
 
 interface Row {
@@ -42,6 +60,7 @@ interface Row {
   rules: RuleSwitch;
   warn: 0 | 1; // which warning is expected, and expected exactly once
   rulesRun: boolean; // at least one cross-file rule actually reports
+  names?: readonly Frag[]; // warn=1 + pre-pass on: fragments it must name
 }
 
 const ROWS: Row[] = [
@@ -55,7 +74,7 @@ const ROWS: Row[] = [
     rulesRun: false,
   },
   // AC2: pre-pass on (each of its forms) with no cross-file rule running,
-  // because the pack is off, or the pack is on but both rules are off.
+  // because the pack is off AND both rules are off: names both switches.
   {
     name: "pre-pass via corpusEnabled, pack and rules off",
     prePass: "corpusEnabled",
@@ -63,6 +82,7 @@ const ROWS: Row[] = [
     rules: "none",
     warn: 1,
     rulesRun: false,
+    names: ["packConfig", "rules"],
   },
   {
     name: "pre-pass via config corpus:true, pack and rules off",
@@ -71,7 +91,9 @@ const ROWS: Row[] = [
     rules: "none",
     warn: 1,
     rulesRun: false,
+    names: ["packConfig", "rules"],
   },
+  // AC2: pack on, rules off: names only the rules, never the pack.
   {
     name: "pre-pass on, pack on by config, both rules off",
     prePass: "corpusEnabled",
@@ -79,6 +101,7 @@ const ROWS: Row[] = [
     rules: "none",
     warn: 1,
     rulesRun: false,
+    names: ["rules"],
   },
   {
     name: "pre-pass on, pack on by packFilter, both rules off",
@@ -87,6 +110,40 @@ const ROWS: Row[] = [
     rules: "none",
     warn: 1,
     rulesRun: false,
+    names: ["rules"],
+  },
+  // AC2: pack off, rules on: names only the pack, never the rules.
+  {
+    name: "pre-pass on, pack off, both rules on",
+    prePass: "corpusEnabled",
+    pack: "off",
+    rules: "both",
+    warn: 1,
+    rulesRun: false,
+    names: ["packConfig"],
+  },
+  // AC2: pack excluded BY THE FILTER: naming the config `packs:` entry
+  // would be wrong advice, the filter is the reason.
+  {
+    name: "pre-pass on, packFilter names another pack, rules on",
+    prePass: "corpusEnabled",
+    pack: "otherFilter",
+    rules: "both",
+    warn: 1,
+    rulesRun: false,
+    names: ["packFilter"],
+  },
+  // F5: the empty packFilter selects nothing in the loop, so no rule runs
+  // even though config would enable pack and rules: the warning says so,
+  // blaming the filter (the shared predicate, not a disagreeing one).
+  {
+    name: "pre-pass on, empty packFilter, config would enable pack and rules",
+    prePass: "corpusEnabled",
+    pack: "emptyFilter",
+    rules: "both",
+    warn: 1,
+    rulesRun: false,
+    names: ["packFilter"],
   },
   // AC4: pre-pass and at least one rule both on draws no warning, and the
   // rule really ran (violation present), so the warning did not mask it.
@@ -120,6 +177,17 @@ const ROWS: Row[] = [
     name: "no pre-pass, pack off, both rules on",
     prePass: false,
     pack: "off",
+    rules: "both",
+    warn: 0,
+    rulesRun: false,
+  },
+  // F5 mirror: the empty filter runs no rule, so with the pre-pass off
+  // there is no running rule to warn about either: the warning and the
+  // loop agree in both directions.
+  {
+    name: "no pre-pass, empty packFilter, config would enable pack and rules",
+    prePass: false,
+    pack: "emptyFilter",
     rules: "both",
     warn: 0,
     rulesRun: false,
@@ -187,10 +255,23 @@ describe("corpus pre-pass / cross-file rule mismatch warning (checkFiles)", () =
   it.each(ROWS)("$name", (row) => {
     const config: ResolvedConfig = mergeConfig({
       ...(row.prePass === "config" ? { corpus: true } : {}),
-      ...(row.pack === "config" ? { packs: { "code-slop": true } } : {}),
+      // The empty-filter rows keep the pack enabled in the config on
+      // purpose: it is what makes the predicate's reading of an empty
+      // filter observable -- a predicate that fell back to the config
+      // there would run the rules the loop must skip.
+      ...(row.pack === "config" || row.pack === "emptyFilter"
+        ? { packs: { "code-slop": true } }
+        : {}),
       rules: rulesOverride(row.rules),
     });
-    const packFilter = row.pack === "filter" ? ["code-slop"] : undefined;
+    const packFilter =
+      row.pack === "filter"
+        ? ["code-slop"]
+        : row.pack === "otherFilter"
+          ? ["prose-slop"]
+          : row.pack === "emptyFilter"
+            ? []
+            : undefined;
     const summary = checkFiles([join(dir, "a.ts")], {
       packs: packFilter ? packsByFilter(packFilter) : allPacks,
       config,
@@ -200,7 +281,7 @@ describe("corpus pre-pass / cross-file rule mismatch warning (checkFiles)", () =
     });
     const missingRules = corpusWarnings(summary, PREPASS_WITHOUT_RULES);
     const missingPrePass = corpusWarnings(summary, RULES_WITHOUT_PREPASS);
-    // AC2: exactly one warning naming the missing pack and both rule ids.
+    // AC2: exactly one warning naming exactly the missing switch(es).
     // AC3: exactly one warning naming the missing pre-pass and its switches.
     expect(missingRules.length + missingPrePass.length).toBe(row.warn);
     if (row.warn === 1 && !row.rulesRun) {
@@ -213,11 +294,24 @@ describe("corpus pre-pass / cross-file rule mismatch warning (checkFiles)", () =
         expect(warning).toContain("corpus: true");
         expect(warning).toContain("corpusEnabled");
       } else {
-        // AC2: the pre-pass is on but nothing reads the index.
+        // AC2: the pre-pass is on but nothing reads the index: the text
+        // is built from the facts, so every fragment the row does not
+        // name must be absent.
         expect(missingRules).toHaveLength(1);
-        expect(warning).toContain(UNUSED);
-        expect(warning).toContain(CALLSITE);
-        expect(warning).toContain("--pack code-slop");
+        const named = new Set<Frag>(row.names ?? []);
+        for (const frag of ALL_FRAGS) {
+          if (named.has(frag)) expect(warning).toContain(FRAGMENTS[frag]);
+          else expect(warning).not.toContain(FRAGMENTS[frag]);
+        }
+        // The rules are named (both ids, with their switch) exactly when
+        // the `rules` fragment is named; a pack that is missing because
+        // of the filter is never blamed on the config.
+        if (named.has("rules")) {
+          expect(warning).toContain(UNUSED);
+          expect(warning).toContain(CALLSITE);
+        } else {
+          expect(warning).not.toContain("unused-export");
+        }
       }
     }
     if (row.rulesRun) {
@@ -225,6 +319,11 @@ describe("corpus pre-pass / cross-file rule mismatch warning (checkFiles)", () =
       // corpus, which is also why no AC3 warning belongs on those rows.
       const ruleIds = new Set(summary.violations.map((v) => v.ruleId));
       expect(ruleIds.has(UNUSED) || ruleIds.has(CALLSITE)).toBeTruthy();
+    } else {
+      // No row above ever runs a cross-file rule, so none may report:
+      // the empty-packFilter rows in particular prove the warning
+      // agrees with the scan, not with a second predicate.
+      expect(summary.violations.map((v) => v.ruleId)).toEqual([]);
     }
   });
 });
@@ -273,17 +372,40 @@ describe("corpus pre-pass / cross-file rule mismatch warning (CLI)", () => {
     return p;
   }
 
-  it("SLOP_CORPUS=1 with the pack and the rules off: one warning naming what is missing, exit 0", () => {
+  it("SLOP_CORPUS=1 with the pack and the rules off: one warning naming both missing switches, exit 0", () => {
     const { summary, status } = run(["a.ts"], { SLOP_CORPUS: "1" });
+    const [warning] = corpusWarnings(summary, PREPASS_WITHOUT_RULES);
     expect(corpusWarnings(summary, PREPASS_WITHOUT_RULES)).toHaveLength(1);
     expect(corpusWarnings(summary, RULES_WITHOUT_PREPASS)).toHaveLength(0);
+    expect(warning).toContain(FRAGMENTS.packConfig);
+    expect(warning).toContain(FRAGMENTS.rules);
+    expect(warning).not.toContain(FRAGMENTS.packFilter);
     expect(status).toBe(0);
   });
 
-  it("corpus:true config with the pack on and both rules off: one warning, exit 0", () => {
+  it("--pack of another pack with SLOP_CORPUS=1 and the rules on: the warning blames the filter, not the config, exit 0", () => {
+    const cfg = config(RULES_YAML);
+    const { summary, status } = run(
+      ["a.ts", "--pack", "review-slop", "--config", cfg],
+      { SLOP_CORPUS: "1" },
+    );
+    const [warning] = corpusWarnings(summary, PREPASS_WITHOUT_RULES);
+    expect(corpusWarnings(summary, PREPASS_WITHOUT_RULES)).toHaveLength(1);
+    expect(warning).toContain(FRAGMENTS.packFilter);
+    // The advice must be right: setting `packs:` in the config cannot
+    // override an exclusive filter, so the warning must not suggest it.
+    expect(warning).not.toContain(FRAGMENTS.packConfig);
+    expect(warning).not.toContain(FRAGMENTS.rules);
+    expect(status).toBe(0);
+  });
+
+  it("corpus:true config with the pack on and both rules off: one warning naming only the rules, exit 0", () => {
     const cfg = config("corpus: true\npacks:\n  code-slop: true\n");
     const { summary, status } = run(["a.ts", "--config", cfg]);
+    const [warning] = corpusWarnings(summary, PREPASS_WITHOUT_RULES);
     expect(corpusWarnings(summary, PREPASS_WITHOUT_RULES)).toHaveLength(1);
+    expect(warning).toContain(FRAGMENTS.rules);
+    expect(warning).not.toContain(FRAGMENTS.packConfig);
     expect(status).toBe(0);
   });
 

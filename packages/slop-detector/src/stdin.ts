@@ -34,12 +34,19 @@
 // the bytes seen exceed MAX_FILE_BYTES the reader stops (pause, reject) and
 // the run ends through the same usage-error path and exit code as the
 // "no content" stdin errors above, naming the limit. Bytes, not characters:
-// with `setEncoding("utf8")` Node's decoder reassembles a character split
-// across chunks before delivering it, so counting `Buffer.byteLength` of
-// each delivered chunk counts every byte of multi-byte input exactly once.
-// The limit is not configurable, same as the file limit, and input of
-// exactly the limit is scanned.
+// the limit guards memory and work, so it counts the RAW BYTES delivered on
+// the wire (each Buffer chunk's `.length`), exactly what an oversized file's
+// `stat`/read size costs a file scan. Decoding happens separately, through
+// a `StringDecoder` (what `setEncoding("utf8")` would use), so a character
+// split across chunk boundaries is still decoded whole across the chunks
+// that carry it, invalid bytes still decode to U+FFFD as they did with
+// `setEncoding`, and a leading BOM decodes to its leading U+FEFF as it
+// did -- yet invalid bytes never inflate the counted size the way
+// re-encoding U+FFFD would: the same 0xFF bytes are measured the same
+// whether they arrive on stdin or on disk. The limit is not configurable,
+// same as the file limit, and input of exactly the limit is scanned.
 
+import { StringDecoder } from "node:string_decoder";
 import { MAX_FILE_BYTES } from "./util/bounded-read.js";
 
 export const DEFAULT_STDIN_FIRST_BYTE_TIMEOUT_MS = 10_000;
@@ -69,14 +76,28 @@ export function noStdinContentError(reason: string): Error {
 }
 
 /**
+ * The over-limit counterpart of {@link noStdinContentError}: thrown (not
+ * returned) through the same usage-error path and exit code, but with its
+ * own advice. The "pipe it in or pass a path" advice would be wrong here:
+ * the same limit makes a scan skip an oversized FILE too, so neither
+ * delivery form lifts it.
+ */
+function stdinOverLimitError(): Error {
+  return new Error(
+    `stdin was over the ${MAX_FILE_BYTES}-byte (5 MiB) read limit, so nothing was scanned. Piped content is capped by the same limit that makes a scan skip an oversized file, so writing this content to a file and passing its path does not lift it: split the input, or scan a smaller set of files.`,
+  );
+}
+
+/**
  * The slice of `NodeJS.ReadStream` `readStdin` actually needs, so a unit
  * test can pass a plain `EventEmitter`-backed fake instead of a real
- * stream.
+ * stream. No `setEncoding`: `readStdin` decodes itself (see the module
+ * comment), so it consumes exactly what an un-encoded stdin delivers --
+ * `Buffer` chunks -- and the fake must deliver the same.
  */
 export interface StdinLike {
-  setEncoding(encoding: BufferEncoding): void;
   // `any[]`, matching Node's own `EventEmitter#on` signature, not
-  // `unknown[]`: a narrower listener type (e.g. `(chunk: string) => void`)
+  // `unknown[]`: a narrower listener type (e.g. `(chunk: Buffer) => void`)
   // must still be assignable here under `strictFunctionTypes`, which
   // `any` (but not `unknown`) permits.
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -88,10 +109,16 @@ export function readStdin(
   stdin: StdinLike = process.stdin,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    // Decodes the raw chunks with the very decoder `setEncoding("utf8")`
+    // would install, so a character split across chunk boundaries is
+    // reassembled and the decoded text matches today's exactly.
+    const decoder = new StringDecoder("utf8");
     let data = "";
-    // Bytes of decoded content accumulated so far. A character split across
-    // chunk boundaries is delivered whole in the chunk that completes it
-    // (the stream's StringDecoder), so its bytes are counted exactly there.
+    // RAW bytes seen so far -- `chunk.length`, never a re-encoding of the
+    // decoded text, which would over-count invalid bytes (each decodes to
+    // a 3-byte U+FFFD) and refuse input a file of the same size would get
+    // scanned. A character split across chunks is counted once per chunk,
+    // by the raw bytes each chunk really carries.
     let bytes = 0;
     let overLimit = false;
     let firstByte: NodeJS.Timeout | undefined = setTimeout(() => {
@@ -113,25 +140,20 @@ export function readStdin(
       disarm();
       fn();
     };
-    stdin.setEncoding("utf8");
-    stdin.on("data", (chunk: string) => {
+    stdin.on("data", (chunk: Buffer) => {
       if (overLimit) return; // the outcome is settled; stop accumulating
       disarm();
-      data += chunk;
-      bytes += Buffer.byteLength(chunk, "utf8");
+      bytes += chunk.length;
       if (bytes > MAX_FILE_BYTES) {
         overLimit = true;
         stdin.pause();
-        settle(() =>
-          reject(
-            noStdinContentError(
-              `stdin was over the ${MAX_FILE_BYTES}-byte (5 MiB) read limit`,
-            ),
-          ),
-        );
+        settle(() => reject(stdinOverLimitError()));
+        return;
       }
+      data += decoder.write(chunk);
     });
-    stdin.on("end", () => settle(() => resolve(data)));
+    // `decoder.end()` flushes a character the input cut short, as a U+FFFD.
+    stdin.on("end", () => settle(() => resolve(data + decoder.end())));
     stdin.on("error", (err: Error) => settle(() => reject(err)));
   });
 }

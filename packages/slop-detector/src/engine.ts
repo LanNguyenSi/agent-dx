@@ -14,6 +14,7 @@ import type {
   Violation,
 } from "./types.js";
 import { effectiveSeverity, isRuleEnabled } from "./config.js";
+import { allPacks } from "./packs/registry.js";
 import { detectFileKind, globsMatchBounded } from "./util/file-kind.js";
 import { MAX_FILE_BYTES, readCapped } from "./util/bounded-read.js";
 import { runWithBoundReports } from "./util/bounded-match.js";
@@ -116,15 +117,12 @@ function _checkTextWithCorpus(
   const violations: Violation[] = [];
 
   for (const pack of options.packs) {
-    if (options.packFilter && !options.packFilter.includes(pack.id)) continue;
-    // `--pack <id>` (packFilter) is documented as the opt-in path for
-    // off-by-default packs (`comment-slop`, `code-slop`). A bare config
-    // gate would mean `--pack code-slop` silently scans nothing — which
-    // is exactly what users would not expect when they explicitly named
-    // the pack on the CLI. So if the pack is in the explicit filter,
-    // treat it as enabled regardless of `config.packs[pack.id]`.
-    const explicitlyRequested = options.packFilter?.includes(pack.id) ?? false;
-    if (!explicitlyRequested && !options.config.packs[pack.id]) continue;
+    // The same predicate the corpus-mismatch warning consults. `--pack <id>`
+    // (packFilter) is the opt-in path for off-by-default packs
+    // (`comment-slop`, `code-slop`): a pack the filter names runs even when
+    // the config leaves it off, because `--pack code-slop` scanning nothing
+    // without a word is not what a user who named the pack expects.
+    if (!isPackSelected(pack.id, options)) continue;
 
     for (const rule of pack.rules) {
       if (
@@ -164,70 +162,103 @@ function _checkTextWithCorpus(
  * True when `packId` would actually run for this `CheckOptions`: either
  * named explicitly via `--pack`/`packFilter` (the opt-in path for a pack
  * that is off by default, e.g. `workflow-slop`) or enabled through
- * `config.packs[packId]` when no filter is given. Mirrors the predicate
- * `_checkTextWithCorpus`'s pack loop uses to decide whether to skip a
- * pack (a non-empty filter excludes every pack it does not name), so a warning that only makes sense when a specific pack actually
- * ran (e.g. the `workflow.allowExpressions` unmatched-entry warning
- * below) doesn't fire for a scan that never selected that pack.
+ * `config.packs[packId]` when no filter is given. THE one predicate for
+ * pack selection: both `_checkTextWithCorpus`'s pack loop and the
+ * corpus-mismatch warning below ask it, so a warning can never disagree
+ * with what the scan runs (an empty `packFilter` array names no pack, so
+ * it selects nothing -- the loop has always skipped every pack then, and
+ * the predicate says the same). A non-empty filter is exclusive the same
+ * way: a pack it does not name never runs, even when config.packs enables
+ * it. This also keeps a warning that only makes sense when a specific pack
+ * actually ran (e.g. the `workflow.allowExpressions` unmatched-entry
+ * warning below) from firing for a scan that never selected that pack.
  */
 function isPackSelected(packId: PackId, options: CheckOptions): boolean {
-  // A non-empty packFilter is exclusive: a pack it does not name never runs,
-  // even when config.packs enables it (the pack loop skips it the same way).
-  if (options.packFilter && options.packFilter.length > 0) {
+  if (options.packFilter !== undefined) {
     return options.packFilter.includes(packId);
   }
   return Boolean(options.config.packs[packId]);
 }
 
 /**
- * The two corpus-aware (cross-file) rules: they `return []` when
- * `RuleContext.corpus` is absent and are `enabledByDefault: false` inside a
- * pack that is off by default, so pre-pass and rules can be switched
- * independently and end up mismatched.
+ * The two corpus-aware (cross-file) rules and their pack: they `return []`
+ * when `RuleContext.corpus` is absent and are `enabledByDefault: false`
+ * inside a pack that is off by default, so pre-pass and rules can be
+ * switched independently and end up mismatched.
  */
+const CROSS_FILE_PACK: PackId = "code-slop";
 const CROSS_FILE_RULE_IDS: readonly string[] = [
   "code-slop/unused-export",
   "code-slop/single-callsite-helper",
 ];
 
 /**
- * Whether at least one cross-file rule would actually run under this
- * `CheckOptions`: the pack predicate is `isPackSelected` and the rule
- * predicate is `isRuleEnabled`, the same pair the rule loop in
- * `_checkTextWithCorpus` applies per rule, so the corpus-mismatch warnings
- * below fire exactly when the loop would (not) run a cross-file rule.
+ * The three facts the corpus-mismatch warning is built from, each judged
+ * by the same predicates the scan uses: `isPackSelected` for the pack and
+ * `isRuleEnabled` for the rules (looked up on the registry's `code-slop`
+ * definition, since a `--pack` filter that excludes the pack also drops it
+ * from `options.packs`). `packSkippedByFilter` distinguishes a pack the
+ * filter excludes (a config `packs:` entry would not help) from one the
+ * config simply leaves off. A cross-file rule runs exactly when
+ * `packSelected && anyRuleEnabled` -- the pair of conditions the rule
+ * loop in `_checkTextWithCorpus` applies per rule, through the same
+ * predicates.
  */
-function anyCrossFileRuleRuns(options: CheckOptions): boolean {
-  for (const pack of options.packs) {
-    if (!isPackSelected(pack.id, options)) continue;
-    for (const rule of pack.rules) {
-      if (!CROSS_FILE_RULE_IDS.includes(rule.id)) continue;
-      if (
-        isRuleEnabled(rule.id, rule.pack, rule.enabledByDefault, options.config)
-      )
-        return true;
-    }
-  }
-  return false;
+function crossFileRunFacts(options: CheckOptions): {
+  packSelected: boolean;
+  packSkippedByFilter: boolean;
+  anyRuleEnabled: boolean;
+} {
+  const packSelected = isPackSelected(CROSS_FILE_PACK, options);
+  const packSkippedByFilter =
+    options.packFilter !== undefined &&
+    !options.packFilter.includes(CROSS_FILE_PACK);
+  const anyRuleEnabled =
+    allPacks
+      .find((p) => p.id === CROSS_FILE_PACK)
+      ?.rules.some(
+        (r) =>
+          CROSS_FILE_RULE_IDS.includes(r.id) &&
+          isRuleEnabled(r.id, r.pack, r.enabledByDefault, options.config),
+      ) ?? false;
+  return { packSelected, packSkippedByFilter, anyRuleEnabled };
 }
 
 /**
  * One `CheckSummary.warnings` entry for a corpus run whose other switches
  * do not match it (see docs/configuration.md, "Enabling the corpus
  * pre-pass"): the pre-pass on with no cross-file rule to read the index,
- * or a cross-file rule running with no corpus to read. Each names what is
- * missing and how to supply it. A warning alone does not change the exit
- * code; the point is that such a run no longer reads as a clean codebase.
- * `checkText` (stdin, one document) builds no corpus at all, so neither
- * mismatch is representable there and nothing warns.
+ * or a cross-file rule running with no corpus to read. The text is built
+ * from `crossFileRunFacts` and names ONLY the missing switch or switches
+ * and how to set them -- a pack that is already on is never told to be
+ * enabled, and a pack the `--pack`/`packFilter` filter excludes is blamed
+ * on the filter (where a config `packs:` entry would not help), never on
+ * the config. A warning alone does not change the exit code; the point is
+ * that such a run no longer reads as a clean codebase. `checkText` (stdin,
+ * one document) builds no corpus at all, so neither mismatch is
+ * representable there and nothing warns.
  */
 function corpusMismatchWarning(
   wantCorpus: boolean,
   options: CheckOptions,
 ): string | null {
-  const rulesRun = anyCrossFileRuleRuns(options);
+  const facts = crossFileRunFacts(options);
+  const rulesRun = facts.packSelected && facts.anyRuleEnabled;
   if (wantCorpus && !rulesRun) {
-    return `corpus pre-pass is on but no cross-file rule runs: the code-slop pack is off by default and code-slop/unused-export and code-slop/single-callsite-helper are each off by default, so the index is built and nothing reads it; enable the pack (packs: { "code-slop": true } or --pack code-slop) and at least one of the two rules (see docs/configuration.md, "Enabling the corpus pre-pass")`;
+    const missing: string[] = [];
+    if (!facts.packSelected) {
+      missing.push(
+        facts.packSkippedByFilter
+          ? `the pack filter (--pack) does not name the code-slop pack, so it is skipped and a packs: entry in the config would not override the filter: add code-slop to the filter`
+          : `the code-slop pack is off: enable it with packs: { "code-slop": true } or --pack code-slop`,
+      );
+    }
+    if (!facts.anyRuleEnabled) {
+      missing.push(
+        `neither cross-file rule is enabled: enable code-slop/unused-export and/or code-slop/single-callsite-helper with rules: { "<rule id>": { "enabled": true } }`,
+      );
+    }
+    return `corpus pre-pass is on but no cross-file rule runs, so the index is built and nothing reads it: ${missing.join("; ")} (see docs/configuration.md, "Enabling the corpus pre-pass")`;
   }
   if (!wantCorpus && rulesRun) {
     return `a cross-file rule is enabled but the corpus pre-pass is off, so it sees no cross-file data and reports nothing: enable the pre-pass with SLOP_CORPUS=1, corpus: true or corpusEnabled (see docs/configuration.md, "Enabling the corpus pre-pass")`;

@@ -418,7 +418,12 @@ describe("cli check with an over-limit stdin", () => {
       expect(stderr).toContain(`${MAX_FILE_BYTES}-byte`);
       expect(stderr).toContain("(5 MiB) read limit");
       expect(stderr).toMatch(/nothing was scanned/);
-      expect(stderr).toContain("--stdin-path");
+      // Its own advice: passing the same content as a path does not lift
+      // the limit (an oversized file is skipped by the same rule), so the
+      // "pipe it in or pass a path" advice of the empty-stdin error must
+      // not appear here.
+      expect(stderr).toMatch(/same limit/);
+      expect(stderr).not.toContain("Pipe content in");
       expect(stdout).not.toMatch(/files scanned/);
     }, 60_000);
   }

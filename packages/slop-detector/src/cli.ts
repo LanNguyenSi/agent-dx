@@ -285,11 +285,12 @@ async function runCheck(
     const violations = perPath.flatMap((s) => s.violations);
     const filesScanned = perPath.reduce((sum, s) => sum + s.filesScanned, 0);
     summary = summarize(violations, filesScanned);
-    // Identical warning texts collapse to one: the engine warns once per
-    // `checkFiles`/`checkPath` call, so a per-target run would otherwise
-    // repeat a run-level warning (e.g. the corpus pre-pass/rule mismatch)
-    // once per target. Warnings that name a specific file carry its path
-    // and so stay distinct.
+    // Identical warning texts collapse to one, whatever their kind: the
+    // engine warns once per `checkFiles`/`checkPath` call, so any warning
+    // that describes the run rather than a file (the corpus pre-pass/rule
+    // mismatch, or two targets hitting the same unmatched glob) would
+    // otherwise repeat once per target. Warnings that name a specific
+    // file carry its path and so stay distinct.
     const warnings = [
       ...new Set([
         ...skipWarnings,
