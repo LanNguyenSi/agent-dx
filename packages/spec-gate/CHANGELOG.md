@@ -21,9 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--default-ref`, to ask for drift before the work is merged. The spec, test
   plan and bindings are then read from the `--default-ref` commit alone and the
   work tree copies are not compared, so a `bindings.yaml` that `spec-gate bind`
-  changed on the branch does not refuse, and no edit in the work tree or on the
-  branch changes the result; the spec directory is still located by name in the
-  work tree, and a symbolic link among its parents is refused
+  changed on the branch does not refuse, and an edit of these files in the work
+  tree or on the branch changes nothing; the spec directory is still located by
+  name in the work tree, and a symbolic link among its parents is refused
   (`spec-dir-invalid`). Every other refusal stays, and the report says
   `allow_unmerged: true` so that it is not read as a check of merged work.
   Without the flag the command and its report are unchanged.
@@ -38,10 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming finding codes only; `bindings-log-not-checked` when the check could
   not run) before the work is merged and after a merge commit, a squash merge
   of the work and a squash merge of the spec. Not found: a hand-written bind
-  entry with a valid hash chain, and, when the spec was squash merged, a hand
-  edit made inside the spec's own pull request after `propose` or squashed
-  together with a change of `spec.md` or `testplan.yaml`; `docs/closure.md`
-  says why. Without the flag the report and the exit code are unchanged.
+  entry with a valid hash chain, and, when the spec was squash or rebase
+  merged, a hand edit that landed before or with the latest change of `spec.md`
+  or `testplan.yaml` on the default branch; `docs/closure.md` says why.
+  Without the flag the report and the exit code are unchanged.
 - `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
   --default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`) that
   tells a runner outside spec-gate which command to run for which test-plan

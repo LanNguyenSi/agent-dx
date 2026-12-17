@@ -176,6 +176,12 @@ describe("spec-gate closure --at-head", { timeout: 120_000 }, () => {
           },
         ],
         [
+          "testplan.yaml deleted",
+          (repo: Repo) => {
+            fs.rmSync(path.join(repo.spec, "testplan.yaml"));
+          },
+        ],
+        [
           "a hand-changed selector, the id of spec.md changed, status draft, bindings.log dropped",
           (repo: Repo) => {
             handEdit(repo);

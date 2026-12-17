@@ -87,7 +87,10 @@ such as the tip of a work branch. The spec is still the merged one:
   that a branch removed or moved is refused (`git-input-invalid`, the spec
   directory is not inside the repository), and a parent of the directory below
   the repository root that is a symbolic link is `spec-dir-invalid`, so that
-  no edit on the branch makes the run read another merged directory.
+  a link on the branch does not make the run read another merged directory.
+  Two spellings are not caught: a parent that links to the repository root
+  itself, and a `<spec-dir>` with a `..` segment behind a link. Pass the
+  directory without `..`, and run the check without the flag after the merge.
 - The `to-not-on-default` refusal is the only one the flag lifts. Every other
   refusal stays: `base_commit` must be an ancestor of the `--default-ref`
   commit, `--to` must be `base_commit` or a descendant of it, the spec at the

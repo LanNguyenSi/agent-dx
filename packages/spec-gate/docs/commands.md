@@ -562,8 +562,8 @@ holds (`spec-changed-on-branch`: a branch that changes its own spec needs it
 merged first), and the `bindings-log` check, run with that head from the merged
 spec commit and from `--start`, has no finding (`bindings-log-failed`, naming
 the finding codes only; `bindings-log-not-checked` when it could not run);
-without it nothing changes. A hand edit inside a squash-merged spec's own pull
-request is not found; see "At the head" in [closure.md](closure.md).
+without it nothing changes. A hand edit that landed before or with the latest
+change of a squash- or rebase-merged spec is not found; see "At the head" in [closure.md](closure.md).
 It is described in [closure.md](closure.md); the code lives in `src/closure/`.
 
 ## drift

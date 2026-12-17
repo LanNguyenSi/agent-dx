@@ -75,7 +75,7 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `start-before-spec` | `--start` is not the merged spec commit or a descendant of it |
 | `start-not-on-default` | `--start` is not an ancestor of (or equal to) the `--default-ref` commit |
 | `head-before-start` | `--head` is not `--start` or a descendant of it |
-| `worktree-not-head` | only with `--at-head`: the spec directory of the work tree is not, file for file and byte for byte, the one the evaluated head commit holds (a file more or less, an uncommitted edit, an ignored file, `evidence/` included) |
+| `worktree-not-head` | only with `--at-head`: the spec directory of the work tree is not, file for file and byte for byte, the one the evaluated head commit holds (a file more or less, an uncommitted edit, an ignored file, `evidence/` included; a checkout that rewrites line ends is refused too) |
 | `spec-changed-on-branch` | only with `--at-head`: `spec.md` or `testplan.yaml` at the evaluated head is not, byte for byte, the copy the merged spec commit holds, which is the one closure judges; a branch that changes its own spec needs the spec merged first |
 | `bindings-log-failed` | only with `--at-head`: the `bindings-log` check, run with the evaluated head from the merged spec commit and, when `--start` is another commit, from `--start` as well, has a finding in either run; the message names the finding codes only, never their text |
 | `bindings-log-not-checked` | only with `--at-head`: the `bindings-log` check could not run because an input of the spec directory did not load (`spec.md`, `bindings.yaml` or `testplan.yaml`); the loaders of both reads agree and the copies were compared before, so only a file that changed between the reads gets here; a check that did not run is no pass |
@@ -107,7 +107,8 @@ would otherwise slip past the log check below. `--start` descends from the
 merged spec commit and the head from `--start`, so a branch that only does the
 work never trips on this; a branch that amends its own spec needs the spec
 merged first. Both sides are read as blobs of the two commits, never from the
-work tree.
+work tree, and compared as decoded text, so a byte order mark added on the
+branch is the one difference this check does not see.
 
 Last it runs the `bindings-log` check alone with that head, as
 `approve-check --merged` runs it from the start of a merged step: from the
@@ -125,19 +126,26 @@ commit alone misses a bind entry that was merged between the two and rewritten
 on the branch. The `lint --final` of the merged tip compares the tip with
 itself, so it passes a binding changed by hand.
 
-When the spec was squash merged, the log of the squash commit is the anchor,
-not the one the spec was proposed with: the propose commit is gone from the
-history and the squash holds the files of the spec's last commit. What is
-checked is therefore the bindings from the squash on. Two cases stay undetected:
+The anchor is the merged spec commit: the latest commit of the default branch
+that changed `spec.md` or `testplan.yaml`. When the spec came in by a squash
+or a rebase merge, the files that commit holds are taken as they are, because the commit
+the spec was proposed in is not in the history or not its ancestor. Any hand
+edit of the bindings that landed before that commit or with it is therefore not
+found. Examples:
 
-- a hand edit made inside the spec's own pull request after `propose`, since
-  the squash holds the edited `bindings.yaml` as its anchor; and
-- a hand edit squashed together with a change of `spec.md` or `testplan.yaml`
-  (a `--start` before the squash is then refused as `start-before-spec`, and the
-  refusal names the new merged spec commit).
+- a hand edit made inside the spec's own pull request after `propose`;
+- a hand edit that landed together with a change of `spec.md` or
+  `testplan.yaml`, by a squash or a merge commit; and
+- a hand edit that landed alone and was followed by a merged change of the spec.
 
-A hand edit that landed after the squash is found, from the merged spec commit,
-whatever `--start` is.
+In the last two cases a `--start` before the new merged spec commit is refused
+as `start-before-spec`, and the refusal names that commit. A hand edit that
+landed after the merged spec commit is found, whatever `--start` is.
+
+One honest history is refused: a rebase-merged spec whose `spec.md` and
+`bindings.log` were committed separately after `propose`. Its merged spec commit
+holds no log yet, so the check from there has a finding
+(`propose-not-ancestor`). Commit the two files together.
 
 `--start` is the commit before any work landed.
 
