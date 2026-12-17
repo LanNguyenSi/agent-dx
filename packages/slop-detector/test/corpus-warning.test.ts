@@ -133,7 +133,7 @@ const ROWS: Row[] = [
     rulesRun: false,
     names: ["packFilter"],
   },
-  // F5: the empty packFilter selects nothing in the loop, so no rule runs
+  // The empty packFilter selects nothing in the loop, so no rule runs
   // even though config would enable pack and rules: the warning says so,
   // blaming the filter (the shared predicate, not a disagreeing one).
   {
@@ -181,7 +181,7 @@ const ROWS: Row[] = [
     warn: 0,
     rulesRun: false,
   },
-  // F5 mirror: the empty filter runs no rule, so with the pre-pass off
+  // The mirror row: the empty filter runs no rule, so with the pre-pass off
   // there is no running rule to warn about either: the warning and the
   // loop agree in both directions.
   {
