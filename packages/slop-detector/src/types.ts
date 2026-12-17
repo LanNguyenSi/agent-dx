@@ -170,7 +170,7 @@ export interface ResolvedConfig {
     markers: string[];
     /** Additive glob patterns, on top of the pack's built-in instruction-file globs (SKILL.md, AGENTS.md, ...). */
     instructionGlobs: string[];
-    /** Regex patterns, matched per line; only the span a pattern actually matched is excused, across every rule in the pack, so the rest of the line still fires. */
+    /** Regex patterns, matched per line; only the span a pattern actually matched is excused, across every rule in the pack: a violation that is not wholly inside one such span still fires. */
     allow: string[];
   };
   /**
