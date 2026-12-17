@@ -28,7 +28,7 @@ import {
   REF_UPDATE_KINDS,
   REVIEW_STATES,
   reviewPathsOfOption,
-  type CiRunStatus,
+  type CiRunAnswer,
   type Enforcement,
   type HostAdapter,
   type HostConfigCommit,
@@ -893,13 +893,17 @@ function connect(options: GitHubHostOptions): Connection {
       };
     },
 
-    async ciRunStatus(commit: string, run: string): Promise<CiRunStatus> {
-      if (!isCommitId(commit)) return "unverified";
+    async ciRunStatus(commit: string, run: string): Promise<CiRunAnswer> {
+      const unverified: CiRunAnswer = {
+        status: "unverified",
+        conclusion: null,
+      };
+      if (!isCommitId(commit)) return unverified;
       const id = runIdOf(run, repoKey, api.origin === GITHUB_API_URL);
-      if (id === null) return "unverified";
+      if (id === null) return unverified;
       const path = `${repoPath}/actions/runs/${id}`;
       const answer = await get(path, "", [404]);
-      if (answer.status !== 200) return "unverified";
+      if (answer.status !== 200) return unverified;
       const json = answer.json;
       if (!isRecord(json)) throw failure(path, 200, "not an object");
       const runId = json.id;
@@ -915,12 +919,21 @@ function connect(options: GitHubHostOptions): Connection {
       ) {
         throw failure(path, 200, "a run has an unexpected shape");
       }
-      return String(runId) === id &&
-        sameRepository(fullName) &&
-        headSha === commit &&
-        status === "completed"
-        ? "verified"
-        : "unverified";
+      if (
+        String(runId) !== id ||
+        !sameRepository(fullName) ||
+        headSha !== commit ||
+        status !== "completed"
+      ) {
+        return unverified;
+      }
+      // How the whole run ended; a missing or odd value is no conclusion,
+      // which the caller reads as a run that fits no result.
+      const conclusion = json.conclusion;
+      return {
+        status: "verified",
+        conclusion: typeof conclusion === "string" ? conclusion : null,
+      };
     },
 
     async targetRefUpdates(): Promise<HostRefUpdate[]> {

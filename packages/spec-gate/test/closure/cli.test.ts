@@ -265,7 +265,7 @@ describe("spec-gate closure: report and exit", { timeout: 60_000 }, () => {
     expect(run.stdout.split("\n")).toHaveLength(2);
     expect(golden(s, run.stdout)).toBe(
       '{"format":"spec-gate-closure/1","spec":"tiny-valid","start":"<spec>","head":"<b>","spec_commit":"<spec>","ok":false,"rows":[' +
-        '{"id":"TP-1","kind":"red-first","state":"proven","reason":"red-then-green","self_reported":false,"ci_unverified":false,"counted":2,"ignored":[],"red_reason":"not-checked"},' +
+        '{"id":"TP-1","kind":"red-first","state":"proven","reason":"red-then-green","self_reported":true,"ci_unverified":false,"counted":2,"ignored":[],"red_reason":"not-checked"},' +
         '{"id":"TP-2","kind":"stays-green","state":"proven","reason":"pass-at-start-and-latest-pass","self_reported":true,"ci_unverified":false,"counted":1,"ignored":[{"line":2,"reason":"dirty"}],"probe":"not-checked"},' +
         '{"id":"TP-3","kind":"static","state":"unproven","reason":"no-evidence-file","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[]},' +
         '{"id":"TP-4","kind":"measurement","state":"not-decidable","reason":"kind-needs-review","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[],"evidence_location":null},' +

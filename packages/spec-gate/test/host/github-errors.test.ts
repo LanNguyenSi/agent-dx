@@ -483,7 +483,10 @@ describe("errors: the token", () => {
     await giving(host.reviews());
     expect(await giving(host.reviewEnforcement("specs/"))).toBe("unknown");
     await giving(host.lastConfigCommit());
-    expect(await giving(host.ciRunStatus(HEAD, "1"))).toBe("unverified");
+    expect(await giving(host.ciRunStatus(HEAD, "1"))).toEqual({
+      status: "unverified",
+      conclusion: null,
+    });
   });
 
   it("no error of this file shows the token, whatever the host said", () => {

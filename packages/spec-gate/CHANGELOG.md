@@ -15,6 +15,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment is not given it; configure it with its own credential source.
   Other variables, such as `GH_TOKEN`, are passed on unchanged.
 
+### Changed
+
+- Closure with `--github-repo` marks a counted `producer: ci` envelope
+  `verified` only when the conclusion of the run it names fits its `result`:
+  `pass` needs `success`; `fail` accepts `success` or `failure`; every other
+  pair (a `skip` or `error` result, a `cancelled`, `timed_out`, `skipped`,
+  `neutral`, `action_required`, `stale` or `startup_failure` conclusion, a
+  missing or unknown one) is `unverified`. The host is still asked once per
+  distinct `(commit, ci_run)` pair, and each envelope is judged by its own
+  result. The conclusion is that of the whole run, so another failing job
+  makes a passing envelope `unverified`, and a re-run changes what is read.
+  `HostAdapter.ciRunStatus` now resolves to `{ status, conclusion }` (the
+  new `CiRunAnswer`) instead of the bare status; an adapter of your own must
+  return the object, and an answer of any other shape is `host-failed`.
+- `producer: host` envelopes set `self_reported` in closure and raise the
+  `self-reported` lint warning, like `local`; the warning message names the
+  producer found.
+
 ### Added
 
 - `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>

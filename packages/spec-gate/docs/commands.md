@@ -480,7 +480,8 @@ read-only, and offline unless `--github-repo <owner/name>` asks for the host:
 with it the run of every counted `producer: ci` envelope is checked against
 that GitHub repository (the token from `GITHUB_TOKEN`, as for
 `approve-check`) and the row is marked verified only when the host vouches
-for the run; no host answer changes a row's state. The squash rule is not
+for the run and the conclusion of the run fits the envelope's result; no
+host answer changes a row's state. The squash rule is not
 applied. The closing check is not gated on an approval: when
 `.spec-gate/config.yaml` at the `--default-ref` commit says `approval: none`,
 the report carries `approval: "none"` before `ok` and stderr holds the one

@@ -1374,12 +1374,15 @@ the approver list is not detected.
   bounded time: the check waits for each answer;
 - keep secrets out of what it returns. What it throws is discarded.
 
-`ciRunStatus(commit, run)` (`verified`, `unverified`, `unknown`) is part of
-the interface for the evidence checks; the approval check does not call it.
-`run` is the host's own name of a CI run: its id, or its address on the host.
-`verified` means only that such a run exists in this repository, has completed
-and ran at `commit`. It does not say which workflow ran, how the run ended, or
-that a given evidence file came out of it.
+`ciRunStatus(commit, run)` is part of the interface for the evidence checks;
+the approval check does not call it. `run` is the host's own name of a CI run:
+its id, or its address on the host. It answers `{ status, conclusion }`:
+`status` is `verified`, `unverified` or `unknown`, and `verified` means only
+that such a run exists in this repository, has completed and ran at `commit`.
+`conclusion` is how the whole run ended as the host names it (a string, or
+`null` unless the status is `verified` and the host names one); the caller
+judges whether it fits what an evidence file claims. It does not say which
+workflow ran, or that a given evidence file came out of it.
 
 ## GitHub adapter
 
@@ -1647,10 +1650,15 @@ the id in it would name another run than the one the address shows, so the
 answer is `unverified` and nothing is asked. So is a `commit` that is not a
 full commit id. Then `verified` needs all of: the run
 exists (404 is `unverified`), its `repository.full_name` is this repository,
-its `head_sha` is `commit` and its `status` is `completed`. The remaining gap:
-any workflow of the repository counts, whatever started it and however it
-ended, and a run address on another host than `github.com` is never
-verified. This adapter never answers `unknown`.
+its `head_sha` is `commit` and its `status` is `completed`. The answer then
+carries the run's `conclusion` (`null` when the run names none or not a
+string). The remaining gaps: any workflow of the repository counts, whatever
+started it; the conclusion is that of the whole run, so another failing job of
+the run makes an envelope that claims a pass `unverified` (and a job that
+failed does not show in a run that ended `success`); a re-run of the run
+changes what is read, because the host answers with the run as it stands
+now; and a run address on another host than `github.com` is never verified.
+This adapter never answers `unknown`.
 
 ### Errors and limits
 
