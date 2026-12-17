@@ -1644,6 +1644,8 @@ function showsPartOf(text: string, secret: string): boolean {
  * branch.
  */
 interface Unreadable {
+  /** The row rests on a file mode that root ignores. */
+  needsNoRoot?: boolean;
   name: string;
   /** The URL of the remote; `port` is the one of the `http` server, if any. */
   // eslint-disable-next-line no-unused-vars
@@ -2110,6 +2112,7 @@ const reasons: [Unreadable, string][] = [
   [
     {
       name: "a file of the local repository that cannot be written",
+      needsNoRoot: true,
       url: (fx) => {
         const file = path.join(fx.repo, ".git", "FETCH_HEAD");
         fs.writeFileSync(file, "", { mode: 0o400 });
@@ -2146,15 +2149,20 @@ const reasons: [Unreadable, string][] = [
 ];
 
 for (const [row, ending] of reasons) {
-  it(`a remote that cannot be read (${row.name}) ends its message with ${ending === "" ? "nothing" : JSON.stringify(ending)}`, async () => {
-    const fx = await makeFixture();
-    const run = await intakeOf(fx, row);
-    expect(run.code).toBe(2);
-    expect(run.stderr).toMatch(
-      remoteFailureLine("unreadable", row.branch, ending),
-    );
-    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
-  });
+  // Root writes a read-only file, so the row that needs one proves nothing.
+  const asRoot = row.needsNoRoot === true && process.getuid?.() === 0;
+  it.skipIf(asRoot)(
+    `a remote that cannot be read (${row.name}) ends its message with ${ending === "" ? "nothing" : JSON.stringify(ending)}`,
+    async () => {
+      const fx = await makeFixture();
+      const run = await intakeOf(fx, row);
+      expect(run.code).toBe(2);
+      expect(run.stderr).toMatch(
+        remoteFailureLine("unreadable", row.branch, ending),
+      );
+      expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+    },
+  );
 }
 
 // The reasons are recognised by the untranslated wording, so the two calls
