@@ -3,6 +3,7 @@
 // react to the same oversized file. Large files are sparse (truncate), so no
 // case writes 16 MiB of text.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1036,6 +1037,20 @@ describe("a blob over the limit at the base commit", () => {
       expect(readBlob(r.dir, "HEAD:./src/big.ts")).toEqual({ kind: "failed" });
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("git that refuses for a reason other than absent or oversized is failed, not missing", () => {
+    // Real git, no stub: a directory that is no repository makes BOTH the
+    // `cat-file blob` read and the `rev-parse --verify --quiet` probe exit 128
+    // -- neither exit 0 (the object is there) nor exit 1 (the name resolves to
+    // nothing). So readBlob must answer "failed", never the "missing" that a
+    // genuine path-absence at a real rev gets, and never "over-limit".
+    const nonRepo = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-nonrepo-"));
+    try {
+      expect(readBlob(nonRepo, "HEAD:./doc.md")).toEqual({ kind: "failed" });
+    } finally {
+      fs.rmSync(nonRepo, { recursive: true, force: true });
     }
   });
 });

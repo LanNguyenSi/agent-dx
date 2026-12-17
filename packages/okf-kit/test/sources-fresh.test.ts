@@ -5,7 +5,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBundle } from "../src/bundle.js";
 import { runGit } from "../src/git.js";
-import { sourcesFreshRule } from "../src/rules/sources-fresh.js";
+import {
+  sourcesFreshFutureRule,
+  sourcesFreshRule,
+} from "../src/rules/sources-fresh.js";
 import type { RunGit } from "../src/types.js";
 import {
   createTmpGitRepo,
@@ -2154,6 +2157,107 @@ describe("sources-fresh", () => {
         expect(shallowFindings[0].message).not.toContain("not assessable");
       } finally {
         fs.rmSync(shallowDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  // A doc's own git lookups (its last-commit epoch, its blob, its dirty state)
+  // cut the doc's path relative to the repository root. The bundle directory
+  // and `--repo-root` arrive independently, so when either names a location
+  // through a symlinked alias (the /tmp against /private/tmp shape) while the
+  // other is spelled with the real path, the cut leaves the repository, git
+  // matches no commit for the doc, and the two verdicts that need the doc's OWN
+  // history -- FUTURE-DATED (sources-fresh-future) and re-stamp-moved-backwards
+  // (sources-fresh) -- silently vanish. git answers from the real location, so
+  // every alias row must produce EXACTLY the findings the real path produces.
+  describe("a doc's own commit lookup through a symlinked alias of a root", () => {
+    // Two docs, each depending on the doc's OWN history at the root:
+    // `future.md` is stamped a full day after its own commit (FUTURE-DATED);
+    // `back.md` had its stamp re-committed to an EARLIER instant alongside a
+    // source change (re-stamp moved backwards -> STALE + backwards warning).
+    const aliasMessages = (bundleDir: string, repoRoot: string): string[] =>
+      [
+        ...sourcesFreshRule
+          .run(loadBundle(bundleDir, repoRoot))
+          .map((f) => f.message),
+        ...sourcesFreshFutureRule
+          .run(loadBundle(bundleDir, repoRoot))
+          .map((f) => f.message),
+      ].sort();
+
+    const buildFixture = (): void => {
+      repo.commitFile("src/a.ts", "a\n", "2025-01-01T00:00:00Z");
+      repo.commitFile(
+        "bundle/future.md",
+        docContent({
+          type: "concept",
+          timestamp: "2026-01-02T00:00:00Z",
+          sources: ["src/a.ts"],
+        }),
+        "2026-01-01T00:00:00Z",
+      );
+      repo.commitFiles(
+        [
+          {
+            relPath: "bundle/back.md",
+            content: docContent({
+              type: "concept",
+              timestamp: "2026-03-01T00:00:00Z",
+              sources: ["src/b.ts"],
+            }),
+          },
+          { relPath: "src/b.ts", content: "b1\n" },
+        ],
+        "2026-01-01T00:00:00Z",
+      );
+      repo.commitFiles(
+        [
+          {
+            relPath: "bundle/back.md",
+            content: docContent({
+              type: "concept",
+              timestamp: "2026-02-01T00:00:00Z",
+              sources: ["src/b.ts"],
+            }),
+          },
+          { relPath: "src/b.ts", content: "b2\n" },
+        ],
+        "2026-04-01T00:00:00Z",
+      );
+    };
+
+    const aliasRows: Array<
+      [name: string, bundleVia: "real" | "alias", rootVia: "real" | "alias"]
+    > = [
+      ["bundle through the alias, root real", "alias", "real"],
+      ["bundle real, root through the alias", "real", "alias"],
+      ["bundle and root through the alias", "alias", "alias"],
+    ];
+    it.each(aliasRows)("%s", (_name, bundleVia, rootVia) => {
+      buildFixture();
+      const realBundle = path.join(repo.dir, "bundle");
+      // The control (both roots spelled with the real path) pins the baseline
+      // the alias row is compared against, from the same repository.
+      const control = aliasMessages(realBundle, repo.dir);
+      expect(control.filter((m) => m.includes("FUTURE-DATED"))).toHaveLength(1);
+      expect(control.filter((m) => m.includes("moved backwards"))).toHaveLength(
+        1,
+      );
+
+      const alias = path.join(
+        path.dirname(repo.dir),
+        `${path.basename(repo.dir)}-alias`,
+      );
+      fs.symlinkSync(repo.dir, alias);
+      try {
+        const bundleDir = path.join(
+          bundleVia === "alias" ? alias : repo.dir,
+          "bundle",
+        );
+        const repoRoot = rootVia === "alias" ? alias : repo.dir;
+        expect(aliasMessages(bundleDir, repoRoot)).toEqual(control);
+      } finally {
+        fs.rmSync(alias);
       }
     });
   });

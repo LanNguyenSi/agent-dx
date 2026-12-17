@@ -152,6 +152,14 @@ export type BlobRead =
  * means the object is there and the read failed for another reason, exit 1
  * means the name resolves to nothing (no such path at the rev), and any
  * further failure leaves the answer "git could not say".
+ *
+ * `missing` therefore also covers a `<rev>` that is itself absent: `rev-parse
+ * --verify --quiet` exits 1 for a `<rev>:<path>` whose rev does not resolve,
+ * so readBlob cannot tell "no such path at a real rev" from "no such rev".
+ * Every caller resolves the base rev FIRST (see `resolveBaseCommit`, which
+ * turns a ref that names no commit into a UsageError) before asking for a
+ * blob, so a `missing` here always means the PATH is absent at a rev that
+ * does exist.
  */
 export function readBlob(cwd: string, spec: string): BlobRead {
   const read = execGit(["cat-file", "blob", spec], cwd);

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
+import { physicalDir } from "./bounded-walk.js";
 import { loadBundle, scopeBundleDocs, unknownSpecReason } from "./bundle.js";
 import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
@@ -201,9 +202,10 @@ export function runRestamp(
   // it reports are spelled from their REAL locations: when the bundle path or
   // `--repo-root` names them through a symlinked alias (for example /tmp
   // against /private/tmp), the exclusion has to spell them the same way, so
-  // both roots are resolved before the paths are cut relative to them.
-  const realRepoRoot = resolveReal(repoRoot);
-  const realBundleDir = resolveReal(resolvedBundleDir);
+  // both roots are resolved before the paths are cut relative to them
+  // (`physicalDir`, the same shared resolution the freshness rules use).
+  const realRepoRoot = physicalDir(repoRoot);
+  const realBundleDir = physicalDir(resolvedBundleDir);
   const bundleFiles = [...ctx.docs, ...ctx.oversizedDocs].map((d) =>
     path
       .relative(realRepoRoot, path.join(realBundleDir, d.relPath))
@@ -321,19 +323,6 @@ function isDirectory(absPath: string): boolean {
     return fs.statSync(absPath).isDirectory();
   } catch {
     return false;
-  }
-}
-
-/**
- * The real location of `target` (`realpathSync`), or `target` itself when it
- * cannot be resolved: a root that does not exist leaves that failure to the
- * git calls made with it, which report it (a refused run), as before.
- */
-function resolveReal(target: string): string {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return target;
   }
 }
 

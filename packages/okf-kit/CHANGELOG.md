@@ -17,7 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `restamp` also excludes the bundle's own documents from the dirty-source
   check when the bundle path or the repository root is given through a
   symlinked alias (for example `/tmp` against `/private/tmp`), as it already
-  did for the real paths.
+  did for the real paths. `sources-fresh` and `sources-fresh-future` now cut
+  the doc's own path relative to the repository root in its real location too,
+  so the `FUTURE-DATED` and `re-stamp moved backwards` verdicts no longer
+  silently vanish when the bundle path or `--repo-root` names the location
+  through such an alias, and the two commands share one root-resolution helper.
 
 ## [0.30.0] - 2026-12-16
 
