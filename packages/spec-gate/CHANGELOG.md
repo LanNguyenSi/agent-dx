@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
+  --default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`) that
+  tells a runner outside spec-gate which command to run for which test-plan
+  row: the command name, the argv template with `{selector}` still in it, the
+  selector, the `commands_digest` an envelope must carry and the evidence file,
+  plus `base_commit`, `commands_ref` and the discovery argv. A row that cannot
+  be planned is listed under `blocked` and the exit code is 1; a
+  `commands_ref` that is not on `--default-ref` is refused. It runs no command
+  and writes nothing. The skill step [4b], `docs/commands.md` and the example
+  describe it as the input of the host runner.
 - `SPEC_GATE_GITHUB_TIMEOUT` sets the time one GitHub request may take, in whole
   seconds from 1 to 3600 by the rule of `SPEC_GATE_GIT_TIMEOUT` (default 10
   seconds), for `approve-check`, `closure --github-repo`, `init --github-repo`

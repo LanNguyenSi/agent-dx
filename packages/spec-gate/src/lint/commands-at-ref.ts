@@ -44,6 +44,8 @@ export type Templates =
       selectorArgv?: string[];
       /** The `discovery` argv of the set, when it has one. */
       discoveryArgv?: string[];
+      /** The name of the command that carries `{selector}`, with `selectorArgv`. */
+      selectorName?: string;
       byName: Map<string, string[]>;
     }
   | { ok: false; code: string; message: string };
@@ -113,14 +115,19 @@ function templatesOf(text: string, probe: boolean): Templates {
   }
   const byName = new Map<string, string[]>();
   let selectorArgv: string[] | undefined;
+  let selectorName: string | undefined;
   for (const command of parsed.value.commands) {
     byName.set(command.name, command.argv);
-    if (command.usesSelector) selectorArgv = command.argv;
+    if (command.usesSelector) {
+      selectorArgv = command.argv;
+      selectorName = command.name;
+    }
   }
   const discoveryArgv = parsed.value.discovery;
   return {
     ok: true,
     ...(selectorArgv ? { selectorArgv } : {}),
+    ...(selectorName ? { selectorName } : {}),
     ...(discoveryArgv ? { discoveryArgv } : {}),
     byName,
   };

@@ -22,7 +22,7 @@ that wrote it.
 ## The git calls of every verb
 
 Every verb that starts git (`intake file`, `intake github`, `digest`, `lint`,
-`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `export`, `closure`, `drift` and
+`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `export`, `closure`, `drift`, `plan-evidence` and
 `approve-check`) starts it the same way. The program is the first `git` on
 `PATH` that is found at an absolute entry; an empty entry, `.` and any other
 relative entry of `PATH` are skipped, and no `git` is looked for in the
@@ -508,6 +508,64 @@ exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. It is
 read-only and offline, and `discovery.md` (free text, no path grammar) is never
 matched. It is described in [drift.md](drift.md); the code lives in
 `src/drift/`.
+
+## plan-evidence
+
+`spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
+--default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`): the
+input of the host runner of step [4b] and of the evidence of the closing check.
+For each test-plan row of the phase it names the command to run, so nobody
+copies commands, selectors and digests by hand. The runner itself stays outside
+spec-gate: the verb runs no command of the repository, writes nothing and
+fetches nothing.
+
+The fields, in the order of the line: `format`, `spec` (the spec id), `phase`,
+`base_commit` (the commit a `baseline` run is made at), `commands_ref`,
+`discovery_argv` (the `discovery` argv of the command set, `null` when it has
+none), `rows`, `blocked` and `gate_version`, last as in every report. A `rows`
+entry holds:
+
+| field | value |
+|---|---|
+| `id`, `kind` | the test-plan row |
+| `command` | the name of the command in `.spec-gate/commands.yaml` at `commands_ref`: the `check_command_ref` of a `static` row, the one command that carries `{selector}` for any other row |
+| `argv` | the argv template exactly as in the command set, the `{selector}` element still in it |
+| `selector` | the selector of the row's binding to put in its place, `null` for a `static` row |
+| `commands_digest` | the digest an envelope of the row must carry (`expectedCommandsDigest` of `argv`, the one the lint and the closing check compare with) |
+| `evidence_file` | the file the envelope is appended to, relative to the spec directory (`evidence/TP-<n>.jsonl`) |
+
+An envelope made from a row, with the `commands_digest` and the `selector` as
+printed, is neither `digest-mismatch` nor `selector-mismatch` in the lint and
+the closing check. The runner still sets `commit`, `dirty`, `phase` and the
+rest of the envelope itself.
+
+Phase `baseline` plans the `stays-green` rows. Phase `closure` plans the kinds
+the closing check judges from envelopes: `stays-green`, `red-first` and
+`static`. Rows of other kinds are left out.
+
+A row that should be planned but has no determinable command or selector is
+listed under `blocked` with its `id` and a `reason`: `selector-missing` (a row
+that is not `static` and whose binding has no selector), `selector-command-missing`
+(a selector-bound row while no command of the set carries `{selector}`) or
+`command-unknown` (a `static` row whose `check_command_ref` names no command of
+the set). The line is still printed, with the rows that could be planned.
+
+It exits 0 when every row of the phase is planned, 1 when `blocked` is not
+empty, and 2 on a usage error or a refusal (a precondition that does not hold;
+no line is printed then).
+
+`spec.md`, `testplan.yaml` and `bindings.yaml` are read from the spec directory
+on disk, a draft included, because the runner works while the spec is written.
+Only the command set needs a trusted source: it is read through the same
+function as the lint and the closing check, at `commands_ref` only, and a
+`commands_ref` that is not a commit of `--repo` that is an ancestor of the
+`--default-ref` commit is refused (`commands-ref-untrusted`), so a command file
+of the work tree, such as `drafts/commands.yaml`, is never read. The other
+refusal codes are `commands-file-missing`, `commands-file-invalid`,
+`git-input-invalid`, `spec-dir-invalid`, `spec-invalid`, `testplan-invalid`,
+`bindings-invalid`, `phase-invalid` and `unknown-argument`; the verb has no
+help option of its own and does not repeat an argument it refuses. The code
+lives in `src/plan-evidence/`.
 
 ## init
 

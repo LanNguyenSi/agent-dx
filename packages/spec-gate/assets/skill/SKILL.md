@@ -120,11 +120,15 @@ The author is the login of the person who answered, never the agent's own, and
 option. `--provisional` (with `--until <text>` saying what it depends on) records a working
 answer that a later `spec-gate answer` replaces, and `--confirm` makes it final. Then run the translator's decision pass of step [3].
 
-### [4b] Baseline evidence (host runner; no role, no verb)
+### [4b] Baseline evidence (host runner; no role)
 
 The host runner fills `evidence/` from the command set at `commands_ref`. No
-model role and not the main agent writes an envelope there, and this skill has
-no verb for it. The light profile has no such step.
+model role and not the main agent writes an envelope there. The one verb here
+only reads: `spec-gate plan-evidence <spec-dir> --phase baseline --repo <repo> --default-ref refs/remotes/<remote>/<default>`
+prints one JSON line that is the runner's input (per row the command, the
+selector, the `commands_digest` and the evidence file; a row it cannot plan is
+under `blocked`, exit 1). It runs no command and writes no file; the runner
+stays outside spec-gate. The light profile has no such step.
 
 ### [5] Lint (main agent)
 

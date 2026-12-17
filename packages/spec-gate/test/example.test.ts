@@ -92,6 +92,7 @@ interface Built {
   repoCheck: Run;
   exportOw: Run;
   drift: Run;
+  planBaseline: Run;
   mergedTip: string;
 }
 
@@ -200,6 +201,13 @@ beforeAll(async () => {
     "--to",
     mergedTip,
   ]);
+  const planBaseline = await cli(repo, [
+    "plan-evidence",
+    SPEC_REL,
+    "--phase",
+    "baseline",
+    ...gitInputs,
+  ]);
 
   built = {
     repo,
@@ -219,6 +227,7 @@ beforeAll(async () => {
     repoCheck,
     exportOw,
     drift,
+    planBaseline,
     mergedTip,
   };
 }, 120_000);
@@ -333,6 +342,7 @@ describe("examples/truncate-ellipsis", () => {
       built.status,
       built.repoCheck,
       built.drift,
+      built.planBaseline,
     ]) {
       expect(run.code, run.stderr).toBe(0);
       const line = withoutGateVersion(run.stdout.trim());

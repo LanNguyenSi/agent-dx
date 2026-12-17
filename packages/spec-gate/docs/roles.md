@@ -23,7 +23,7 @@ the CLI and the format pages.
 | [2] | the triage class and the profile it leads to | `spec-gate triage`, `spec-gate status` |
 | [3] | `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json` | translator, which takes the source line IDs from `spec-gate source-lines` |
 | [4] | open questions listed and answered by people | `spec-gate questions`, `spec-gate answer`, then the translator again |
-| [4b] | the baseline evidence under `evidence/`, from the command set at `commands_ref`; none on the light profile | the host runner (no role, no verb, never the main agent) |
+| [4b] | the baseline evidence under `evidence/`, from the command set at `commands_ref`; none on the light profile | the host runner (no role, never the main agent; `spec-gate plan-evidence` says what it runs and writes nothing) |
 | [5] | the lint | `spec-gate lint`, `spec-gate lint-ack`; `unproven` and `stale-evidence` are fixed by the runner, not acknowledged away |
 | [6] | the cold read, then the final lint; the light profile has no cold read, only the final lint | `spec-gate digest`, cold-reader, the main agent, `spec-gate lint --final` |
 | [7] | proposal and approval | `spec-gate propose`, `spec-gate repo-check`, `spec-gate approve-check`, `spec-gate bind` |
