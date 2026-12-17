@@ -120,10 +120,14 @@ added: every outcome lands as a finding.
 
 Closing the bound spec stays the spec tool's: the orchestrator runs that
 tool's closing check at the head and records its output in
-`06-handoff.md` as recorded evidence. The closing check is not the approval
-check of the spec, which accepts the spec before implementation starts, and not
-the drift check, which compares the spec with the code; with the spec-gate tool
-the closing check is `spec-gate closure`. The kit adds no fourth touch point
+`06-handoff.md` as recorded evidence. The closing check says
+for each test-plan row whether the recorded evidence proves it; with the
+spec-gate tool it is `spec-gate closure`. Two other checks of the spec tool
+answer other questions: its approval check (`spec-gate approve-check`) says
+whether the spec is approved, and its drift check (`spec-gate drift`) lists
+the paths the spec's non-goals and bindings name that changed since the
+spec's base commit. The kit's own `run check --close` is about the run files,
+not about the spec. The kit adds no fourth touch point
 beside the three this file defines: the marker binds the spec, the
 interrupt reports a wrong spec, and the reviewer's spec duty proves the head;
 closure travels as evidence beside the rest. That holds for the bound form;
