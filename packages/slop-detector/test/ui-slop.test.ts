@@ -1605,6 +1605,11 @@ describe("ui-slop: declarations, gradients, tags and keyframes are read in one p
       "linear-gradient(#06b6d4, a) hsl(270 70% 50%)",
       0,
     ],
+    [
+      "an hsl() colour after a call that holds an hsl() colour",
+      "linear-gradient(hsl(1 1% 1%), #06b6d4) hsl(270 70% 50%)",
+      0,
+    ],
     ["a comma before the call", "a, linear-gradient(#7c3aed, #06b6d4)", 1],
     [
       "an empty hsl() in front of one that holds a colour",
@@ -1750,6 +1755,15 @@ describe("ui-slop: declarations, gradients, tags and keyframes are read in one p
       [],
     ],
     [
+      "a removal between two :focus-visible blocks that both have an outline",
+      [
+        "a:focus-visible{outline:1px solid}",
+        "a:focus{outline:0}",
+        "a:focus-visible{outline:1px solid}",
+      ],
+      [],
+    ],
+    [
       "a later :focus block with a replacement is not a :focus-visible block",
       ["a:focus{outline:none}", "a:focus{box-shadow:0 0 1px red}"],
       [1],
@@ -1774,7 +1788,7 @@ describe("ui-slop: declarations, gradients, tags and keyframes are read in one p
   // seconds at these sizes) and takes milliseconds when read in one pass. The
   // CPU bound is far above the linear cost; none of them has a finding. The
   // row with names in front of a line break is the exception: the former
-  // reading takes minutes on a shape this size and does not finish in a test
+  // reading takes hours on a shape this size and does not finish in a test
   // run, so that row guards the remembered whitespace scan instead (reading
   // the spaces again for every name costs tens of seconds here and fails the
   // bound).
@@ -1824,16 +1838,16 @@ describe("ui-slop: declarations, gradients, tags and keyframes are read in one p
         ),
     ],
     [
-      "250000 hsl( openers and one closing parenthesis",
+      "500000 hsl( openers and one closing parenthesis",
       "ui-slop/ai-color-palette",
-      () => css(`.a{background:linear-gradient(${"hsl(".repeat(250000)})}`),
+      () => css(`.a{background:linear-gradient(${"hsl(".repeat(500000)})}`),
     ],
     [
-      "gradient calls nested around an hsl() with 100000 spaces",
+      "gradient calls nested around an hsl() with 100000 spaces in the colour",
       "ui-slop/ai-color-palette",
       () =>
         css(
-          `.a{background:${"linear-gradient(".repeat(6000)}hsl(270 ${" ".repeat(100000)}x)${")".repeat(6000)}}`,
+          `.a{background:${"linear-gradient(".repeat(20000)}hsl(270 ${" ".repeat(100000)}x)${")".repeat(20000)}}`,
         ),
     ],
     [

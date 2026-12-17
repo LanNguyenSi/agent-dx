@@ -6205,6 +6205,51 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
     }
   }, 60000);
 
+  // Lists and statements are appended one by one. A spread into `push` of
+  // some hundred thousand items overflows the call stack; the rule then ends
+  // without findings (the first row), or the whole run ends with an error (the
+  // second).
+  it.each([
+    [
+      "an anchor defined twice and a flow list of 130000 items",
+      WORKFLOW_PATH,
+      [
+        "on: push",
+        "jobs:",
+        "  j:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: echo ${{ github.event.issue.title }}",
+        "      - &a x",
+        "      - &a y",
+        `  k: [${"1,".repeat(130000)}1]`,
+      ].join("\n"),
+      [
+        "workflow-slop/run-expression",
+        "workflow-slop/unsupported-yaml-construct",
+      ],
+    ],
+    [
+      "130000 statements on one run line of an audit workflow",
+      ".github/workflows/audit.yml",
+      [
+        "on: push",
+        "jobs:",
+        "  j:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        `      - run: ${"a;".repeat(130000)} echo \${{ github.event.issue.title }}`,
+      ].join("\n"),
+      ["workflow-slop/audit-gate-missing", "workflow-slop/run-expression"],
+    ],
+  ])("reports findings for %s", (_name, filePath, text, expected) => {
+    expect(
+      runViolations(text, filePath)
+        .map((v) => v.ruleId)
+        .sort(),
+    ).toEqual(expected);
+  });
+
   // The version comment is the first `# vN` after a `#` on the line of the
   // `uses:` value.
   it.each([

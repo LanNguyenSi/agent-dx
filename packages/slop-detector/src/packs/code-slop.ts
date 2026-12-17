@@ -704,7 +704,9 @@ function collectWorkspaceSiblings(
           }
         }
         collectSubdirs(dir, 0);
-        next.push(...resolveGlob(allDirs, rest));
+        // One by one: a tree of some hundred thousand directories would
+        // overflow the argument list of a spread into `push`.
+        for (const found of resolveGlob(allDirs, rest)) next.push(found);
       } else if (seg.includes("*")) {
         // Escape regex metacharacters except `*`, then replace `*` with `.*`.
         // `?` is escaped too (we only honor `*`), and the RegExp build is
