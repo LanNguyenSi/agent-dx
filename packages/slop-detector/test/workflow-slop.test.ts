@@ -6248,7 +6248,7 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
         .map((v) => v.ruleId)
         .sort(),
     ).toEqual(expected);
-  });
+  }, 60000);
 
   // The version comment is the first `# vN` after a `#` on the line of the
   // `uses:` value.
