@@ -3,8 +3,13 @@
  * stdin ignored, `-C <repoDir>`, each call in its own process group with a
  * timeout that kills the whole group. The calls go through the shared git
  * runner (`../git/runner.ts`), which finds an absolute git on `PATH` and
- * starts it outside the repository. No message built here carries an argv,
- * git's own stderr or a URL: a configured remote URL can hold credentials.
+ * starts it outside the repository. No message built here carries an argv or a
+ * path. What git wrote to its stderr reaches a message only where the caller
+ * reports a failure, and only as the one bounded, cleaned line of
+ * {@link gitSaid}; a call whose exit status is the answer the caller asked for
+ * (a name that is not a branch, a ref that is not there) prints nothing of it.
+ * The line of a remote that is unreachable repeats the remote URL, so the
+ * credentials of that URL are stripped from it.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +18,7 @@ import {
   INTAKE_TIMEOUT_HINT,
   ProcessFailure,
   gitEnv as runnerGitEnv,
+  gitSaid,
   runGitAsync,
   runProcess,
   type ProcessRun,
@@ -93,7 +99,11 @@ async function gitOrNull(
   }
 }
 
-/** Why a git call failed, without argv, stderr or any URL. */
+/**
+ * Why a git call could not be run to completion, or ran and said nothing: the
+ * message of the `ProcessFailure`, which already carries what git said when it
+ * said something before it failed.
+ */
 function failureReason(err: unknown): string {
   return err instanceof ProcessFailure ? err.message : "git did not run";
 }
@@ -286,7 +296,7 @@ export async function remoteDefaultBranch(
     if (run.status !== 0) {
       throw new ProcessFailure(
         "spawn",
-        `git ls-remote exited with status ${run.status}`,
+        `git ls-remote exited with status ${run.status}${gitSaid(run.stderr)}`,
       );
     }
     out = run.stdout;
@@ -387,7 +397,9 @@ export async function remoteHeadCommit(
       timeoutMs,
     );
     if (fetched.status !== 0) {
-      throw failed(`git fetch exited with status ${fetched.status}`);
+      throw failed(
+        `git fetch exited with status ${fetched.status}${gitSaid(fetched.stderr)}`,
+      );
     }
     const where = await runGitWithin(
       repoDir,

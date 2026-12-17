@@ -8,12 +8,14 @@
  * The time one GitHub request may take is read here too, from
  * `SPEC_GATE_GITHUB_TIMEOUT`, by the one rule of `SPEC_GATE_GIT_TIMEOUT`.
  *
- * Nothing here holds or returns the token except `readToken`, which hands
- * it to the adapter: a refusal names the input that is wrong and never its
- * value, and the guard withholds an output that would hold the token as a
- * whole.
+ * Nothing here holds the token: the verb reads it with `readToken` of
+ * `token-variable.ts` from the environment it was given and hands the text to
+ * `buildHost`, which gives it to the adapter; a refusal names the input that is
+ * wrong and never its value, and the guard withholds an output that would hold
+ * the token as a whole. `readToken` and `holdsToken` live in that file, where
+ * the git runner can reach them without importing the adapters, and are
+ * exported from here as before.
  */
-import { TOKEN_VARIABLE } from "./token-variable.js";
 import { GitTimeoutSettingError, parseTimeoutSeconds } from "./git/timeout.js";
 import {
   GITHUB_TIMEOUT_ENV,
@@ -23,7 +25,7 @@ import {
   type HostAdapter,
 } from "./host/index.js";
 
-export { TOKEN_VARIABLE };
+export { TOKEN_VARIABLE, readToken, holdsToken } from "./token-variable.js";
 
 /**
  * The pull request number given to an adapter that is only ever asked about
@@ -33,21 +35,6 @@ export { TOKEN_VARIABLE };
  * real one.
  */
 export { NO_PULL_REQUEST };
-
-/**
- * The token of the environment, and from nowhere else: there is no option
- * for it. Whitespace and line breaks around it are dropped (a token pasted
- * with its newline works), so an unset variable, an empty one and one that
- * holds only whitespace all read as no token (`""`). The trimmed text is
- * what is sent and what `holdsToken` looks for. Text that is still not a
- * header value (a space, a control or a non-ASCII character inside it) is
- * refused by the adapter, which names the variable and not the value.
- */
-export function readToken(
-  env: Readonly<Record<string, string | undefined>>,
-): string {
-  return (env[TOKEN_VARIABLE] ?? "").trim();
-}
 
 /** The time limit of one GitHub request, or the one line that says why it is refused. */
 export type HostTimeout =
@@ -129,15 +116,4 @@ export function buildHost(
       message: err instanceof Error ? err.message : String(err),
     };
   }
-}
-
-/**
- * Whether `text` holds `token`, as it is or as a JSON text holds it. The
- * last check before anything is written or returned: an output that holds
- * the token is withheld as a whole.
- */
-export function holdsToken(text: string, token: string): boolean {
-  if (token === "") return false;
-  const forms = [token, JSON.stringify(token).slice(1, -1)];
-  return forms.some((form) => text.includes(form));
 }

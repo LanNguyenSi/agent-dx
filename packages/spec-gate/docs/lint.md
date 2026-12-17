@@ -450,7 +450,10 @@ as "not an ancestor". A value from outside goes behind
 resolved. A file is read at a commit by `ls-tree` first: the entry must be a
 regular file (a symbolic link, a submodule and a directory are refused, and a
 path below a link is not found), and only then is the blob read. Git's own
-messages never reach the report. A git call that cannot run or does not
+messages never reach the report: the reads of the lint do not ask for git's
+stderr at all (see
+[What a git failure message says](commands.md#what-a-git-failure-message-says)).
+A git call that cannot run or does not
 finish is an error finding of the rule that needed it (code `git-failed`), not
 a pass.
 
@@ -557,7 +560,11 @@ the repository. The file (relative to the current directory, or absolute)
 must lie inside the work tree of `--repo`; every component from the top
 level of the work tree down to the file must be a real directory and the
 file a regular file (a symbolic link anywhere below the top level is
-refused), not over 4 MiB, and valid UTF-8. A file that fails any of this is
+refused), not over 4 MiB, and valid UTF-8. Whether two paths are the same
+directory is decided with the case the file system reports, as for the
+repository check: a spelling of a component in another case is that directory
+on a volume that folds case and no path at all on a volume that does not. A
+file that fails any of this is
 a usage error, exit 2, with the code (`input-missing`, `input-not-regular`,
 `input-too-large`, `input-not-utf8`, `input-unreadable` or
 `probe-outside-work-tree`) in the one stderr line. A file that does not parse

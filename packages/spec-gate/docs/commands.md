@@ -55,7 +55,8 @@ the two intake verbs also take `--git-timeout <seconds>`, which wins over the
 variable. A value that is set but empty or out of range stops the verb with
 exit 2 before its first git call, and the message names the setting and not its
 value. A git call that runs past its limit fails as a git failure of the verb,
-and its message names the limit and the setting.
+and its message names the limit and the setting, and what git said before it was
+stopped if it said anything (see "What a git failure message says").
 
 The environment of every git call has no `GITHUB_TOKEN`, on every path that
 starts git (the lint and digest reads and the fetch of `intake`): the token is
@@ -65,9 +66,13 @@ unchanged. Upgrade note: a credential helper that takes its password from
 helper with its own credential source. A private remote that only such a
 helper could open fails in the two `intake` calls that talk to a remote, with
 `spec-gate: no-remote: remote "origin" cannot be read: git ls-remote exited
-with status 128` or `spec-gate: fetch-failed: cannot fetch "main" from
-"origin": git fetch exited with status 128`; the message does not say that git
-was not given `GITHUB_TOKEN`.
+with status 128; git said: fatal: unable to access
+'https://github.com/acme/widgets.git/': Failed to connect to github.com port
+443 after 21 ms: Couldn't connect to server` or `spec-gate: fetch-failed:
+cannot fetch "main" from "origin": git fetch exited with status 128; git said:
+fatal: could not read Username for 'https://github.com': terminal prompts
+disabled` (see "What a git failure message says"); the message does not say
+that git was not given `GITHUB_TOKEN`.
 
 Before its first fetch, `intake file` and `intake github` check the layout of
 the repository, as `digest` and `lint` do: from the current directory, or from
@@ -89,6 +94,26 @@ and nothing is fetched. From the current directory, a directory with a `.git`
 entry that git gives no work tree for is reported as `repo-invalid` with the
 reason, not as `no-git-toplevel`. In `intake github`, input errors (spec ID,
 issue, token, API URL) are reported before a directory error.
+
+## What a git failure message says
+
+Where a verb reports a git failure, its one stderr line carries git's own
+reason beside the fixed text: the first meaningful line of the call's stderr,
+which is its first `fatal:` line, or its first `error:` line when there is no
+`fatal:` one, or its first `warning:` line, or, when git printed none of those,
+its first line that is not blank. Nothing else of
+the output is shown. The line is taken from the complete lines in the first
+8 KiB of stderr (a line that bound cuts is left out), at most 400 characters
+are shown (the three dots mark a cut), control characters and marks that change
+the text direction become `?`, and the user information of a URL
+(`//user:secret@`) is removed whatever the secret is. A line that holds `GITHUB_TOKEN` is withheld whole and the
+message says no more than it did before. A git call whose exit status is the
+answer the verb asked for (a name that is not a branch, a ref that is not
+there, a path that is ignored) prints nothing of its stderr, and a lint finding
+never carries any of it: the messages of the lint rules are fixed text per code,
+because they go into the report, and the reads of the lint do not ask for stderr
+at all, which is what keeps a git that writes a great deal of it from failing a
+read that succeeds today.
 
 ## Integration branch other than main
 

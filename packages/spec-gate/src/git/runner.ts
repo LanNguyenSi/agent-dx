@@ -22,8 +22,19 @@
  *   A signal is never an exit status: a killed `merge-base --is-ancestor`
  *   must not read as "not an ancestor".
  *
- * No message built here carries an argument, a path, git's own stderr or a
- * URL: a configured remote URL can hold credentials.
+ * No message built here carries an argument, a path or a URL the package was
+ * given. git's own stderr is a fourth kind of text, as untrusted as the
+ * repository (git repeats a path, a ref name or a remote URL of that
+ * repository in it), and it reaches a message in one shape only:
+ * {@link gitStderrLine}, the first meaningful line, bounded while it is read,
+ * with control characters escaped, its length capped, the credentials of a URL
+ * removed and the host token withheld. A caller that reads stderr (the digest)
+ * is given no other form of it. A caller that does not ask for it (every
+ * synchronous read of the lint and of the approval checks) gets none of it:
+ * `spawnSync` bounds stderr only by killing the child, so reading stderr there
+ * would turn a call that succeeds today behind a git that writes a lot of it
+ * into a failure. stderr is always drained to the end, so a child can never
+ * block on it.
  */
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
@@ -37,7 +48,7 @@ import {
   resolveGitExecutable,
   usablePathEntries,
 } from "./resolve-git.js";
-import { TOKEN_VARIABLE } from "../token-variable.js";
+import { holdsToken, readToken, TOKEN_VARIABLE } from "../token-variable.js";
 
 export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
@@ -61,7 +72,9 @@ export class ProcessFailure extends Error {
  * `GIT_*` variable and without `GITHUB_TOKEN` (the token is for the host
  * API only and is passed to git nowhere, so a credential helper, a hook or a
  * transport git starts cannot read it from the environment; the `ls-remote`
- * and `fetch` of intake, the calls that talk to a remote, go without it),
+ * and `fetch` of intake, the calls that talk to a remote, go without it, and
+ * what their stderr says about a URL that holds a password is stripped by
+ * {@link gitStderrLine} before it reaches a message),
  * plus
  * the switches that keep the call non-interactive and
  * exact (no replace refs, no lazy fetch, no grafts). `fetching` leaves the
@@ -118,6 +131,105 @@ export function gitChildCwd(): string {
   return path.dirname(process.execPath);
 }
 
+/**
+ * The most bytes of a child's stderr that a message is made from. On the
+ * asynchronous path the rest is drained (so the child cannot block) and
+ * dropped (so a child that writes a great deal of it cannot grow this process
+ * by the same amount). {@link runGitSync} hands stderr to `spawnSync`, whose
+ * one bound is the `maxBuffer` of the call, which applies to stderr as well as
+ * to stdout and kills the child past it; {@link gitStderrLine} reads no more
+ * than this much of what it returns.
+ */
+export const STDERR_CAPTURE_BYTES = 8 * 1024;
+
+/** The most characters of that stderr one message shows. */
+export const STDERR_LINE_MAX = 400;
+
+/**
+ * The prefixes git puts before its own diagnosis, in the order a message
+ * prefers them: `fatal:` is the reason a call failed, `error:` the reason a
+ * part of it failed, `warning:` a complaint the call went on to make. Progress
+ * and the remote's messages carry none of them (`remote: Enumerating objects`,
+ * a `Receiving objects:` percentage), so they never stand in for the reason.
+ */
+const DIAGNOSTICS = ["fatal:", "error:", "warning:"] as const;
+
+/**
+ * The first meaningful line of a stderr: by the order of {@link DIAGNOSTICS},
+ * and failing all three the first line that is not blank.
+ */
+function firstMeaningfulLine(lines: readonly string[]): string {
+  const kept = lines.map((line) => line.trim()).filter((line) => line !== "");
+  for (const prefix of DIAGNOSTICS) {
+    const found = kept.find((line) => line.toLowerCase().startsWith(prefix));
+    if (found !== undefined) return found;
+  }
+  return kept[0] ?? "";
+}
+
+/**
+ * The complete lines of the first {@link STDERR_CAPTURE_BYTES} bytes. A line
+ * the bound cuts is left out: what is left of it can hold the first half of
+ * the token or a URL without the `@` that ends its user information, and
+ * neither would be recognised.
+ */
+function completeLines(stderr: Buffer): string[] {
+  const lines = stderr
+    .subarray(0, STDERR_CAPTURE_BYTES)
+    .toString("utf8")
+    .split(/[\r\n]+/);
+  return stderr.length < STDERR_CAPTURE_BYTES ? lines : lines.slice(0, -1);
+}
+
+/**
+ * The user information of a URL: what stands between `//` and the last `@`
+ * before the path. A remote URL that holds a password is the one way a secret
+ * reaches git's stderr (the child is given no token, but the URL is in the
+ * repository configuration and git repeats it), and the password may be any
+ * text the caller chose, also one that holds an `@`. A username is stripped
+ * with it: no diagnostic needs it. A path that holds an `@`
+ * (`https://host/a@b`) is kept.
+ */
+const URL_USER_INFO = /:\/\/[^\s/]*@/g;
+
+// Characters that are never shown: the C0 and C1 controls (a terminal acts on
+// both), the line and paragraph separators, and the marks that reverse the
+// direction of the text after them. A message is one line, and what git chose
+// to print must not format the caller's screen.
+const CONTROL =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * The one line of a child's stderr a message may carry: {@link
+ * firstMeaningfulLine} of it, cleaned. The user information of a URL goes,
+ * control characters become `?`, and the result is at most
+ * {@link STDERR_LINE_MAX} characters (three of them the dots that mark a cut).
+ * It is `""` when there is nothing to show or the cleaned line holds the token
+ * of the environment: such a line is withheld whole, and it is checked before
+ * the cut, so a cut cannot leave a part of the token. Bytes that are not UTF-8
+ * read as replacement characters.
+ */
+export function gitStderrLine(stderr: Buffer): string {
+  const shown = firstMeaningfulLine(completeLines(stderr))
+    .replace(URL_USER_INFO, "://")
+    .replace(CONTROL, "?");
+  if (holdsToken(shown, readToken(process.env))) return "";
+  return shown.length > STDERR_LINE_MAX
+    ? `${shown.slice(0, STDERR_LINE_MAX - 3)}...`
+    : shown;
+}
+
+/**
+ * `; <who> said: <line>`, the one shape a failure message of the runner and of
+ * intake uses for what a child wrote to stderr, and `""` when there is no line
+ * to show. `stderr` is the raw stderr of the call, or the part that was kept.
+ */
+export function gitSaid(stderr: Buffer, who = "git"): string {
+  const line = gitStderrLine(stderr);
+  return line === "" ? "" : `; ${who} said: ${line}`;
+}
+
 /** `<seconds> seconds`, as the limit is written in a message. */
 function describeLimit(timeoutMs: number): string {
   return `${timeoutMs / 1000} seconds`;
@@ -132,7 +244,13 @@ export const INTAKE_TIMEOUT_HINT =
 export interface GitSyncOptions {
   /** The limit of the call, in milliseconds. */
   timeoutMs: number;
-  /** Whether git's stderr is read (`pipe`) or dropped (`ignore`, the default). */
+  /**
+   * Whether git's stderr is read (`pipe`) or dropped (`ignore`, the default).
+   * Asking for it costs the call its stderr bound: `spawnSync` caps stderr at
+   * the `maxBuffer` of the call and kills the child past it, so a git that
+   * writes a great deal of stderr fails the call that reads it and not the one
+   * that drops it.
+   */
   stderr?: "pipe" | "ignore";
   /** The cap on stdout; the default is `MAX_OUTPUT_BYTES`. */
   maxOutputBytes?: number;
@@ -173,16 +291,17 @@ export function runGitSync(
   );
   if (run.error) {
     const code = (run.error as NodeJS.ErrnoException).code;
+    const said = gitSaid(run.stderr ?? Buffer.alloc(0));
     if (code === "ENOBUFS") {
       throw new ProcessFailure(
         "output",
-        `git wrote more than ${maxBuffer} bytes`,
+        `git wrote more than ${maxBuffer} bytes${said}`,
       );
     }
     if (code === "ETIMEDOUT") {
       throw new ProcessFailure(
         "timeout",
-        `git did not finish within ${describeLimit(options.timeoutMs)}; ${TIMEOUT_HINT}`,
+        `git did not finish within ${describeLimit(options.timeoutMs)}; ${TIMEOUT_HINT}${said}`,
       );
     }
     throw new ProcessFailure(
@@ -194,7 +313,10 @@ export function runGitSync(
   }
   if (run.status === null) {
     // A signal is not an exit status: it must not read as a refusal.
-    throw new ProcessFailure("signal", "git was stopped before it finished");
+    throw new ProcessFailure(
+      "signal",
+      `git was stopped before it finished${gitSaid(run.stderr ?? Buffer.alloc(0))}`,
+    );
   }
   return {
     status: run.status,
@@ -206,6 +328,14 @@ export function runGitSync(
 export interface ProcessRun {
   status: number;
   stdout: string;
+  /**
+   * The kept stderr of the call: at most {@link STDERR_CAPTURE_BYTES} bytes,
+   * the rest drained and dropped. It is untrusted text, shown nowhere as it
+   * is: a message built from it goes through {@link gitSaid}, and a caller
+   * that uses a non-zero exit as an answer rather than a failure prints none
+   * of it.
+   */
+  stderr: Buffer;
 }
 
 export interface ProcessOptions {
@@ -236,8 +366,15 @@ function killGroup(pid: number | undefined): void {
 /**
  * Runs `program` with an argument list and no shell, stdin ignored, in a
  * process group of its own. On a timeout or an oversized output the whole
- * group gets SIGKILL, so a grandchild cannot outlive the call. stderr is
- * drained and dropped.
+ * group gets SIGKILL, so a grandchild cannot outlive the call.
+ *
+ * stderr is drained to the end, so the child can never block on it, and the
+ * first {@link STDERR_CAPTURE_BYTES} bytes of it are kept, so a child that
+ * writes a great deal of it cannot grow this process by the same amount. On a
+ * failure the message carries what {@link gitSaid} makes of those bytes; the
+ * kept bytes go on the result as they are, for a caller that reports a failure
+ * of a non-zero exit itself. A message built here names the program and no
+ * path or argument.
  */
 export function runProcess(
   program: string,
@@ -246,6 +383,16 @@ export function runProcess(
 ): Promise<ProcessRun> {
   const maxBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   const name = options.name ?? program;
+  const kept: Buffer[] = [];
+  let keptSize = 0;
+  const keep = (chunk: Buffer): void => {
+    if (keptSize >= STDERR_CAPTURE_BYTES) return;
+    const room = STDERR_CAPTURE_BYTES - keptSize;
+    kept.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
+    keptSize += chunk.length;
+  };
+  const keptStderr = (): Buffer => Buffer.concat(kept);
+  const said = (): string => gitSaid(keptStderr(), name);
   return new Promise((resolve, reject) => {
     const child = spawn(program, [...args], {
       env: options.env,
@@ -271,7 +418,8 @@ export function runProcess(
             `${name} did not finish within ${describeLimit(options.timeoutMs)}` +
               (options.timeoutHint === undefined
                 ? ""
-                : `; ${options.timeoutHint}`),
+                : `; ${options.timeoutHint}`) +
+              said(),
           ),
         ),
       );
@@ -282,14 +430,19 @@ export function runProcess(
         killGroup(child.pid);
         settle(() =>
           reject(
-            new ProcessFailure("output", `${name} printed too much output`),
+            new ProcessFailure(
+              "output",
+              `${name} printed too much output` + said(),
+            ),
           ),
         );
         return;
       }
       chunks.push(chunk);
     });
-    child.stderr.on("data", () => {});
+    // Every chunk is consumed, which is what drains the pipe; only the first
+    // STDERR_CAPTURE_BYTES of them are kept.
+    child.stderr.on("data", keep);
     child.on("error", (err: NodeJS.ErrnoException) => {
       settle(() =>
         reject(
@@ -309,7 +462,7 @@ export function runProcess(
           reject(
             new ProcessFailure(
               "signal",
-              `${name} was stopped before it finished`,
+              `${name} was stopped before it finished` + said(),
             ),
           );
           return;
@@ -317,6 +470,7 @@ export function runProcess(
         resolve({
           status: code,
           stdout: Buffer.concat(chunks).toString("utf8"),
+          stderr: keptStderr(),
         });
       });
     });

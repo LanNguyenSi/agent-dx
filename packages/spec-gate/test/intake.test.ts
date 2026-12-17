@@ -1533,26 +1533,71 @@ it("--remote naming a remote that is not configured is refused", async () => {
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
-it("an unreachable remote does not leak the URL or its credentials", async () => {
-  const fx = await makeFixture();
-  const ticket = writeTicket(fx.repo);
-  await git(
-    fx.repo,
-    "remote",
-    "add",
-    "leaky",
-    "http://user:s3cr3tpassw0rd@127.0.0.1:1/r.git",
-  );
-  const run = await runCli(
-    ["intake", "file", ticket, "--id", "sg-leak", "--remote", "leaky"],
-    fx.repo,
-  );
-  expect(run.code).toBe(2);
-  expect(run.stderr).toContain("no-remote");
-  expect(run.stderr).not.toContain("s3cr3tpassw0rd");
-  expect(run.stderr).not.toContain("127.0.0.1");
-  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
-});
+/**
+ * A remote that cannot be read: the refusal carries git's own reason, so the
+ * caller sees why, and the user information of a URL git repeats does not.
+ * The host of an unreachable URL is not a secret and does show: it is the
+ * half of the line that says where the call failed. Without `--branch` the
+ * call that fails is the HEAD read, with it the fetch of the named branch.
+ */
+const unreadableRemotes: [
+  string,
+  // eslint-disable-next-line no-unused-vars
+  (fx: Fixture) => string,
+  string[],
+  "no-remote" | "fetch-failed",
+  string,
+][] = [
+  [
+    "an unreachable http URL that holds a password",
+    () => "http://user:s3cr3tpassw0rd@127.0.0.1:1/r.git",
+    [],
+    "no-remote",
+    "unable to access 'http://127.0.0.1:1/r.git/'",
+  ],
+  [
+    "a path that is no repository",
+    (fx) => path.join(fx.root, "no-such-store"),
+    [],
+    "no-remote",
+    "does not appear to be a git repository",
+  ],
+  [
+    "the same path, asked for the branch main",
+    (fx) => path.join(fx.root, "no-such-store"),
+    ["--branch", "main"],
+    "fetch-failed",
+    "does not appear to be a git repository",
+  ],
+];
+
+for (const [name, urlOf, extra, code, reason] of unreadableRemotes) {
+  it(`a remote that cannot be read (${name}) says so with git's own line and no credentials`, async () => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo);
+    await git(fx.repo, "remote", "add", "unreadable", urlOf(fx));
+    const run = await runCli(
+      [
+        "intake",
+        "file",
+        ticket,
+        "--id",
+        "sg-unreadable",
+        "--remote",
+        "unreadable",
+        ...extra,
+      ],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(`spec-gate: ${code}:`);
+    expect(run.stderr).toContain("git said: fatal: ");
+    expect(run.stderr).toContain(reason);
+    expect(run.stderr).not.toContain("s3cr3tpassw0rd");
+    expect(run.stderr).not.toContain("user:");
+    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Error paths of the repository, the attachments and meta.json

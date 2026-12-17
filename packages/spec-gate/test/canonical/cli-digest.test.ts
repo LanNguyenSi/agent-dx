@@ -516,6 +516,50 @@ describe("spec-gate digest --probe-commands", () => {
     expect(later.stdout).not.toBe(`${expected.base}\n`);
   });
 
+  it("reads a probe path spelled in another case than the one on disk, on a volume that folds case", async (ctx) => {
+    /** Whether `dir`'s volume folds case: make `CaseProbe`, read `caseprobe`. */
+    const foldsCase = (dir: string): boolean => {
+      const made = path.join(dir, "CaseProbe");
+      fs.mkdirSync(made);
+      const folds = fs.existsSync(path.join(dir, "caseprobe"));
+      fs.rmSync(made, { recursive: true, force: true });
+      return folds;
+    };
+    put(repo, "casefold/later.yaml", laterCommands);
+    if (!foldsCase(repo)) ctx.skip();
+    // The path of the work tree itself in another case, and a component below
+    // it in another case: the containment test compares real paths with the
+    // case the file system gives, so both are the one file. The stamp names
+    // the file as it was given, below the work tree.
+    const top = path.basename(repo);
+    const givenAbove = path.join(repo.toUpperCase(), "casefold/later.yaml");
+    expect(givenAbove).not.toBe(path.join(repo, "casefold/later.yaml"));
+    const fromAbove = await cli(
+      ["digest", inside, "--probe-commands", givenAbove],
+      scratch,
+    );
+    expect([fromAbove.code, fromAbove.stderr]).toEqual([
+      0,
+      stamp("casefold/later.yaml", laterCommands),
+    ]);
+    expect(fromAbove.stdout).toMatch(/^sha256:[0-9a-f]{64}\n$/);
+    expect(top).not.toBe(top.toUpperCase());
+    const fromBelow = await cli(
+      [
+        "digest",
+        "specs/golden-sample",
+        "--probe-commands",
+        "CASEFOLD/later.yaml",
+      ],
+      repo,
+    );
+    expect([fromBelow.code, fromBelow.stderr]).toEqual([
+      0,
+      stamp("CASEFOLD/later.yaml", laterCommands),
+    ]);
+    expect(fromBelow.stdout).toBe(fromAbove.stdout);
+  });
+
   it("gives a digest where .spec-gate/commands.yaml is missing at commands_ref", async () => {
     const bare = await makeRepo(scratch, [
       [{ path: "README.md", content: "x\n" }],

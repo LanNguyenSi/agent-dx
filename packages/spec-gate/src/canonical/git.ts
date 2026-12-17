@@ -5,11 +5,23 @@
  * repository, with the overrides of `git-hardening.ts` so that nothing the
  * repository's own configuration names is run. The package never runs
  * anything the repository holds.
+ *
+ * A refusal that quotes git's own reason quotes the one line of
+ * {@link gitStderrLine}: the first meaningful line, with control characters
+ * escaped, its length capped, the credentials of a URL removed and the host
+ * token withheld. The digest reads stderr for no other reason than that line,
+ * and a git call whose exit status is the answer the digest asked for leaves it
+ * unread.
  */
 import type { CommandSet, FormatError } from "../formats/index.js";
 import { parseCommandSet } from "../formats/index.js";
 import { COMMIT_RE } from "../formats/validate.js";
-import { MAX_OUTPUT_BYTES, ProcessFailure, runGitSync } from "../git/runner.js";
+import {
+  MAX_OUTPUT_BYTES,
+  ProcessFailure,
+  gitStderrLine,
+  runGitSync,
+} from "../git/runner.js";
 import { GitTimeoutSettingError, defaultGitTimeoutMs } from "../git/timeout.js";
 import { DigestError, type DigestErrorCode } from "./errors.js";
 import {
@@ -24,14 +36,15 @@ export const COMMANDS_PATH = ".spec-gate/commands.yaml";
 interface GitRun {
   status: number;
   stdout: Buffer;
-  stderr: string;
+  stderr: Buffer;
 }
 
 /**
  * One git call at the time limit of the run: `SPEC_GATE_GIT_TIMEOUT`, else
  * 30 seconds. A git that cannot run, is stopped or does not finish in time
  * is a `DigestError` `git-failed`; the message names the limit and the
- * setting, never an argument or a path.
+ * setting, never an argument or a path, and what git itself said if it said
+ * anything before it failed.
  */
 function git(cwd: string, args: string[]): GitRun {
   let timeoutMs: number;
@@ -50,7 +63,7 @@ function git(cwd: string, args: string[]): GitRun {
     return {
       status: run.status,
       stdout: run.stdout,
-      stderr: run.stderr.toString("utf8").trim(),
+      stderr: run.stderr,
     };
   } catch (err) {
     if (!(err instanceof ProcessFailure)) throw err;
@@ -60,10 +73,6 @@ function git(cwd: string, args: string[]): GitRun {
         : err.message;
     throw new DigestError("git-failed", why);
   }
-}
-
-function firstLine(text: string): string {
-  return text.split("\n")[0] ?? "";
 }
 
 /**
@@ -84,7 +93,7 @@ function checkedToplevel(
   if (layout === null) {
     throw new DigestError(
       outside.code,
-      `${dir} is not inside a git work tree (${firstLine(run.stderr) || outside.silent}); ${outside.advice}`,
+      `${dir} is not inside a git work tree (${gitStderrLine(run.stderr) || outside.silent}); ${outside.advice}`,
     );
   }
   const problem = gitDirProblem(
@@ -193,7 +202,7 @@ function commandsBlobId(repo: string, ref: string): string {
   if (run.status !== 0) {
     throw new DigestError(
       "git-failed",
-      `could not read the tree of ${ref} (${firstLine(run.stderr) || "git refused it"}); the object may not be available locally, and the digest never fetches`,
+      `could not read the tree of ${ref} (${gitStderrLine(run.stderr) || "git refused it"}); the object may not be available locally, and the digest never fetches`,
     );
   }
   const entries = run.stdout
@@ -237,7 +246,7 @@ export function readCommandsFile(repo: string, ref: string): string {
   if (blob.status !== 0) {
     throw new DigestError(
       "git-failed",
-      `could not read ${COMMANDS_PATH} at ${ref} (${firstLine(blob.stderr) || "git refused it"}); the object may not be available locally, and the digest never fetches`,
+      `could not read ${COMMANDS_PATH} at ${ref} (${gitStderrLine(blob.stderr) || "git refused it"}); the object may not be available locally, and the digest never fetches`,
     );
   }
   try {
