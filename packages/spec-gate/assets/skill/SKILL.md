@@ -229,10 +229,13 @@ slicer's return names every acceptance criterion and test-plan row. Before the
 implementation starts,
 `spec-gate drift <spec-dir> --repo <repo> --default-ref <default-ref> --to <commit>`
 lists the paths changed since `base_commit` that a binding or a non-goal
-covers; a non-goal hit is a reason to stop and ask. When the
+covers; a non-goal hit is a reason to stop and ask. For a commit of the work
+branch before its merge, add `--allow-unmerged`. When the
 implementation work is done and its evidence is in the spec directory,
 `spec-gate closure <spec-dir> --repo <repo> --default-ref <default-ref> --start <commit>`
-says per test-plan row whether the evidence proves it.
+says per test-plan row whether the evidence proves it. Once the bindings and
+the evidence are committed, add `--at-head`: it also refuses bindings that were
+changed by hand instead of through `bind`.
 
 ## Who writes what
 
