@@ -346,14 +346,16 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
     if (isRunScannedFile({ path: filePath })) {
       workflowFiles.push({ path: filePath, text });
     }
-    violations.push(
-      ..._checkTextWithCorpus(
-        { path: filePath, text, kind },
-        options,
-        corpus,
-        resolvedScanRoot,
-      ),
-    );
+    // Appended one by one: a file with some hundred thousand findings would
+    // overflow the argument list of a spread into `push`.
+    for (const found of _checkTextWithCorpus(
+      { path: filePath, text, kind },
+      options,
+      corpus,
+      resolvedScanRoot,
+    )) {
+      violations.push(found);
+    }
     scanned++;
   }
   const summary = summarize(violations, scanned);

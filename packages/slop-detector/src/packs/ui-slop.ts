@@ -283,7 +283,6 @@ const LINEAR_GRADIENT_CALL = /\blinear-gradient\s*\(/gi;
 // `background:` openers, and a call counts when it starts before the run ends.
 function hasBackgroundGradient(body: string): boolean {
   let call: RegExpExecArray | null | undefined;
-  let runFrom = 0;
   let runEnd = -1;
   BACKGROUND_COLON.lastIndex = 0;
   let background: RegExpExecArray | null;
@@ -294,10 +293,9 @@ function hasBackgroundGradient(body: string): boolean {
       call = LINEAR_GRADIENT_CALL.exec(body);
     }
     if (call === null) return false;
-    if (runEnd === -1 || afterColon < runFrom || afterColon > runEnd) {
+    if (runEnd === -1 || afterColon > runEnd) {
       let i = afterColon;
       while (i < body.length && body[i] !== ";" && body[i] !== "}") i++;
-      runFrom = afterColon;
       runEnd = i;
     }
     if (call.index < runEnd) return true;
@@ -421,87 +419,182 @@ function classifyColor(token: string): ColorClass {
     return out;
   }
   // hsl()/hsla()
-  const hslMatch =
-    /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:\s*deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/.exec(
-      t,
-    );
-  if (hslMatch) {
-    let h = Number(hslMatch[1]);
-    const s = Number(hslMatch[2]) / 100;
-    const l = Number(hslMatch[3]) / 100;
-    if (s < 0.25) return out;
-    if (l < 0.1 || l > 0.9) return out;
-    h = ((h % 360) + 360) % 360;
-    if (hueInRange(h, PURPLE_HUE)) out.purple = true;
-    else if (hueInRange(h, CYAN_HUE)) out.cyan = true;
-  }
+  const hslMatch = HSL_COLOR.exec(t);
+  if (hslMatch) return classifyHsl(hslMatch);
   return out;
 }
 
-// Extract every gradient call (linear or radial), one at a time. Tolerates
-// nested parens (e.g. `rgb(...)` color stops) via depth-tracked scan.
+// The leading `hsl(` / `hsla(` colour of a lower case string. Case is spelled
+// out in the pattern for the one that reads the text as it is.
+const HSL_COLOR =
+  /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:\s*deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/;
+const HSL_COLOR_AT =
+  /[hH][sS][lL][aA]?\(\s*(-?\d+(?:\.\d+)?)(?:\s*[dD][eE][gG])?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%/y;
+
+function classifyHsl(m: RegExpExecArray): ColorClass {
+  const out: ColorClass = { purple: false, cyan: false };
+  let h = Number(m[1]);
+  const s = Number(m[2]) / 100;
+  const l = Number(m[3]) / 100;
+  if (s < 0.25) return out;
+  if (l < 0.1 || l > 0.9) return out;
+  h = ((h % 360) + 360) % 360;
+  if (hueInRange(h, PURPLE_HUE)) out.purple = true;
+  else if (hueInRange(h, CYAN_HUE)) out.cyan = true;
+  return out;
+}
+
+// A gradient call (linear or radial) and whether its colour stops hold a
+// purple and a cyan colour.
 interface GradientCall {
   /** offset of the `linear-gradient(` / `radial-gradient(` start */
   startOffset: number;
   /** offset just past the closing `)` */
   endOffset: number;
-  /** raw inside-paren text */
-  inner: string;
+  purple: boolean;
+  cyan: boolean;
 }
 
+const GRADIENT_HEAD = /\b(?:linear|radial)-gradient\s*\(/gi;
+const HEX_COLOR = /#[0-9a-fA-F]{3,8}\b/g;
+const HSL_OPEN = /hsla?\(/gi;
+
+// First index of `starts` that is at least `from`, or `starts.length`.
+function firstAtOrAfter(starts: number[], from: number): number {
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Every gradient call of `text` that is closed, in order of its start, up to
+// the first one that is not (a call counts its parentheses to the end of the
+// text, and the scan stops at a call that never closes).
+//
+// A call's colour stops are the pieces of its parentheses between top-level
+// commas; a piece holds the first `#hex` colour and the first `hsl()` colour
+// it contains. Calls nest, so reading each call's text again, splitting it
+// and searching it costs time quadratic in the text. Here every comma and
+// parenthesis is read once, and the first colour of a piece is found among
+// the colours of the whole text, which are listed once and looked up by
+// offset. An `hsl()` colour is classified once, however many pieces choose it.
 function iterateGradients(text: string): GradientCall[] {
-  const out: GradientCall[] = [];
-  const head = /\b(?:linear|radial)-gradient\s*\(/gi;
+  const heads: Array<{ index: number; open: number }> = [];
+  GRADIENT_HEAD.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = head.exec(text)) !== null) {
-    const openParen = m.index + m[0].length - 1;
-    let depth = 1;
-    let j = openParen + 1;
-    while (j < text.length && depth > 0) {
-      const c = text[j];
-      if (c === "(") depth++;
-      else if (c === ")") depth--;
-      j++;
+  while ((m = GRADIENT_HEAD.exec(text)) !== null) {
+    heads.push({ index: m.index, open: m.index + m[0].length - 1 });
+  }
+  if (heads.length === 0) return [];
+
+  const hexStart: number[] = [];
+  HEX_COLOR.lastIndex = 0;
+  while ((m = HEX_COLOR.exec(text)) !== null) hexStart.push(m.index);
+  // An `hsl(` colour runs to the first `)` after its `(`, and holds at least
+  // one character before it.
+  const hslStart: number[] = [];
+  const hslEnd: number[] = [];
+  let closeAt = -2;
+  HSL_OPEN.lastIndex = 0;
+  while ((m = HSL_OPEN.exec(text)) !== null) {
+    const open = m.index + m[0].length - 1;
+    if (text[open + 1] === ")") continue;
+    if (closeAt < open + 1) closeAt = text.indexOf(")", open + 1);
+    // No `)` follows, so no later `hsl(` holds a colour either.
+    if (closeAt === -1) break;
+    hslStart.push(m.index);
+    hslEnd.push(closeAt + 1);
+  }
+
+  // A hex colour is at most nine characters, so it is classified where it is
+  // found. An `hsl()` colour is read up to its numbers, but the whitespace in
+  // front of them has no limit and many pieces can choose the same colour, so
+  // it is classified once.
+  const classOfHex = (at: number): ColorClass => {
+    HEX_COLOR.lastIndex = at;
+    return classifyColor(HEX_COLOR.exec(text)![0]);
+  };
+  const hslClass = new Map<number, ColorClass>();
+  const classOfHsl = (at: number): ColorClass => {
+    let cls = hslClass.get(at);
+    if (!cls) {
+      HSL_COLOR_AT.lastIndex = at;
+      const hsl = HSL_COLOR_AT.exec(text);
+      cls = hsl ? classifyHsl(hsl) : { purple: false, cyan: false };
+      hslClass.set(at, cls);
     }
-    if (depth !== 0) break;
+    return cls;
+  };
+
+  // One pass over the parentheses. Each open one holds the start of the
+  // piece being read and the colours seen so far; a piece ends at a
+  // top-level comma and at the closing parenthesis.
+  interface Open {
+    pieceStart: number;
+    head: number;
+    purple: boolean;
+    cyan: boolean;
+  }
+  const headAt = new Map<number, number>();
+  heads.forEach((head, k) => headAt.set(head.open, k));
+  const closeOf = new Array<number>(heads.length).fill(-1);
+  const purpleOf = new Array<boolean>(heads.length).fill(false);
+  const cyanOf = new Array<boolean>(heads.length).fill(false);
+  const stack: Open[] = [];
+  const endPiece = (open: Open, end: number): void => {
+    if (open.head === -1) return;
+    const hex = firstAtOrAfter(hexStart, open.pieceStart);
+    if (hex < hexStart.length && hexStart[hex] < end) {
+      const cls = classOfHex(hexStart[hex]);
+      if (cls.purple) open.purple = true;
+      if (cls.cyan) open.cyan = true;
+    }
+    const hsl = firstAtOrAfter(hslStart, open.pieceStart);
+    if (hsl < hslStart.length && hslEnd[hsl] <= end) {
+      const cls = classOfHsl(hslStart[hsl]);
+      if (cls.purple) open.purple = true;
+      if (cls.cyan) open.cyan = true;
+    }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 40) {
+      stack.push({
+        pieceStart: i + 1,
+        head: headAt.get(i) ?? -1,
+        purple: false,
+        cyan: false,
+      });
+    } else if (c === 44 && stack.length > 0) {
+      const open = stack[stack.length - 1];
+      endPiece(open, i);
+      open.pieceStart = i + 1;
+    } else if (c === 41 && stack.length > 0) {
+      const open = stack.pop()!;
+      endPiece(open, i);
+      if (open.head !== -1) {
+        closeOf[open.head] = i + 1;
+        purpleOf[open.head] = open.purple;
+        cyanOf[open.head] = open.cyan;
+      }
+    }
+  }
+
+  const out: GradientCall[] = [];
+  for (let k = 0; k < heads.length; k++) {
+    if (closeOf[k] === -1) break;
     out.push({
-      startOffset: m.index,
-      endOffset: j,
-      inner: text.slice(openParen + 1, j - 1),
+      startOffset: heads[k].index,
+      endOffset: closeOf[k],
+      purple: purpleOf[k],
+      cyan: cyanOf[k],
     });
   }
   return out;
-}
-
-function extractColorTokens(inner: string): string[] {
-  // Split top-level commas (color stops); each token may itself contain
-  // commas inside `rgb(...)` etc., so use depth-tracked split.
-  const tokens: string[] = [];
-  let depth = 0;
-  let buf = "";
-  for (const c of inner) {
-    if (c === "(") depth++;
-    else if (c === ")") depth--;
-    if (c === "," && depth === 0) {
-      tokens.push(buf);
-      buf = "";
-    } else {
-      buf += c;
-    }
-  }
-  if (buf.trim()) tokens.push(buf);
-  // For each token, the first whitespace-separated word that LOOKS like a
-  // color is the color; the rest is the position. Pull out both #hex and
-  // hsl()/rgb() forms.
-  const colors: string[] = [];
-  for (const tok of tokens) {
-    const trimmed = tok.trim();
-    const hex = /#[0-9a-fA-F]{3,8}\b/.exec(trimmed);
-    if (hex) colors.push(hex[0]);
-    const hsl = /hsla?\([^)]+\)/i.exec(trimmed);
-    if (hsl) colors.push(hsl[0]);
-  }
-  return colors;
 }
 
 const aiColorPalette: Rule = {
@@ -516,15 +609,7 @@ const aiColorPalette: Rule = {
     const text = stripCssComments(file.text);
     const violations: Violation[] = [];
     for (const grad of iterateGradients(text)) {
-      const colors = extractColorTokens(grad.inner);
-      let purple = false;
-      let cyan = false;
-      for (const c of colors) {
-        const cls = classifyColor(c);
-        if (cls.purple) purple = true;
-        if (cls.cyan) cyan = true;
-      }
-      if (purple && cyan) {
+      if (grad.purple && grad.cyan) {
         violations.push(
           makeViolation(
             aiColorPalette,
@@ -593,18 +678,13 @@ const animateLayoutProperties: Rule = {
     // The `{` after a head and the `}` closing it are looked up once for a
     // run of heads, not by a walk to the end of the text for each of them.
     let braceClose: Int32Array | undefined;
-    let braceFrom = 0;
     let braceAt = -1;
     while ((m = keyframesHead.exec(text)) !== null) {
       // find the brace immediately after
       const from = m.index + m[0].length;
-      const braceIdx =
-        braceAt >= from && from >= braceFrom
-          ? braceAt
-          : text.indexOf("{", from);
+      const braceIdx = braceAt >= from ? braceAt : text.indexOf("{", from);
       // No `{` follows this head, so none follows a later one.
       if (braceIdx === -1) break;
-      braceFrom = from;
       braceAt = braceIdx;
       // find the matching brace
       braceClose ??= matchBraces(text);
@@ -1017,6 +1097,35 @@ const focusOutlineRemoved: Rule = {
         decls: iterateDeclarations(block.body, block.bodyStart),
       });
     }
+    // What the `:focus-visible` blocks of one base selector offer, read once
+    // so that a removal does not compare itself with every block:
+    //  - `lastProviderOrder`: the offset of the last block that provides a
+    //    focus indicator (it excuses a removal that comes before it);
+    //  - `replacementFrom`: for each property a block sets as a replacement
+    //    indicator, the offset of the first block that does (it excuses a
+    //    removal that comes after it, unless the removal resets the property).
+    // The replacement properties are a short fixed list (`box-shadow`, the
+    // `background*`, `border*` and `text-decoration*` ones), so a removal
+    // reads its own declarations a bounded number of times.
+    interface VisibleBase {
+      lastProviderOrder: number;
+      replacementFrom: Map<string, number>;
+    }
+    const visibleByBase = new Map<string, VisibleBase>();
+    for (const o of blocks) {
+      if (!o.visible) continue;
+      let entry = visibleByBase.get(o.base);
+      if (!entry) {
+        entry = { lastProviderOrder: -1, replacementFrom: new Map() };
+        visibleByBase.set(o.base, entry);
+      }
+      if (providesFocusIndicator(o.decls)) entry.lastProviderOrder = o.order;
+      for (const r of o.decls) {
+        if (isFocusReplacement(r) && !entry.replacementFrom.has(r.prop)) {
+          entry.replacementFrom.set(r.prop, o.order);
+        }
+      }
+    }
     const violations: Violation[] = [];
     for (const b of blocks) {
       const decls = b.decls;
@@ -1033,17 +1142,13 @@ const focusOutlineRemoved: Rule = {
       // a replacement. An earlier one excuses it only with a replacement the
       // `:focus` block does not reset: the removal overrides its outline but
       // leaves its box-shadow or border in place.
-      const keepsIndicator = (o: FocusBlock): boolean => {
-        if (o.order > b.order) return providesFocusIndicator(o.decls);
-        return o.decls.some(
-          (r) => isFocusReplacement(r) && !resetsProperty(decls, r.prop),
-        );
-      };
+      const visible = b.visible ? undefined : visibleByBase.get(b.base);
       if (
-        !b.visible &&
-        blocks.some(
-          (o) => o !== b && o.visible && o.base === b.base && keepsIndicator(o),
-        )
+        visible &&
+        (visible.lastProviderOrder > b.order ||
+          [...visible.replacementFrom].some(
+            ([prop, order]) => order < b.order && !resetsProperty(decls, prop),
+          ))
       ) {
         continue;
       }

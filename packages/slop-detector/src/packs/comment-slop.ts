@@ -315,7 +315,7 @@ function codeLineIdentifiers(
       }
     }
     if (afterLine >= lines.length) return null;
-    const index = nextCode[Math.max(afterLine, 0)];
+    const index = nextCode[afterLine];
     if (index === -1) return null;
     if (!kept || kept.index !== index) {
       kept = { index, ids: new Set(codeIdentifiers(lines[index])) };

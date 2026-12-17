@@ -153,7 +153,11 @@ describe("comment-slop/comment-restates-next-line: the line a comment is read ag
   // comments with the former search). The CPU bound is far above the linear
   // cost.
   it("checks 25000 comment lines above one code line in linear time", () => {
-    const file = code(`${"// item\n".repeat(25000)}item();\n`);
+    // The code line is long, so reading its identifiers again for every
+    // comment would show too.
+    const file = code(
+      `${"// item\n".repeat(25000)}item(${"ab,".repeat(20000)});\n`,
+    );
     const started = process.cpuUsage();
     const v = run(id, file);
     const usage = process.cpuUsage(started);

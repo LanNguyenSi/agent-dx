@@ -1244,6 +1244,29 @@ describe("placement-slop: spans that excuse a match", () => {
     },
   );
 
+  // The spans come in the order of the allow patterns, not of the text, and
+  // the lookup reads them in text order.
+  it.each([
+    [
+      "listed last to first",
+      ["tail /home/zed/y", "mid /home/bob/x", "head /home/amy/z"],
+      0,
+    ],
+    [
+      "the first of three listed last",
+      ["tail /home/zed/y", "mid /home/bob/x"],
+      1,
+    ],
+    ["only the middle one listed", ["mid /home/bob/x"], 2],
+  ])("paths in three places with allow spans %s", (_name, allow, expected) => {
+    expect(
+      homePathHits(
+        "head /home/amy/z and mid /home/bob/x and tail /home/zed/y",
+        allow,
+      ),
+    ).toHaveLength(expected);
+  });
+
   // Each match was compared with every span, so many matches and many spans
   // cost the product of the two (about 8 s for 40000 of each with the former
   // check). The CPU bound is far above the linear cost.
