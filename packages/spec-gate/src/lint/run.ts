@@ -15,7 +15,7 @@ import { specDirState } from "./files.js";
 import { readProbeCommands, type ProbeCommands } from "./probe.js";
 import { loadAcks, loadConfig, loadInputs, type FindingSink } from "./load.js";
 import { resolveProfile } from "./profile.js";
-import { RULES, findRule, planRules } from "./registry.js";
+import { RULES, findRule, levelOf, planRules } from "./registry.js";
 import { buildReport } from "./report.js";
 import { checkLog as checkBindingsLogOnly } from "./rules/bindings-log.js";
 import type {
@@ -74,14 +74,16 @@ export type LintRunResult =
 
 /**
  * Turns a rule id and a rule's finding into a `Finding` with the registered
- * level. The registry fields come last, so a rule cannot change its own id
- * or level. A finding of an ackable rule must name its target `id`: that is
+ * level (the one `levelOf` gives for the run: a rule that is raised at the
+ * gate carries its gate level when the gate is open). The registry fields
+ * come last, so a rule cannot change its own id or level. A finding of an ackable rule must name its target `id`: that is
  * what an ack matches on, and a rule without one breaks its contract.
  */
 function stamp(
   rules: readonly RuleDef[],
   rule: string,
   finding: RuleFinding,
+  gate: Pick<RuleContext, "status" | "mode">,
 ): Finding {
   const def = findRule(rules, rule);
   if (def === undefined) {
@@ -95,7 +97,7 @@ function stamp(
       `rule ${rule} is ackable and returned a finding without an id an ack can name`,
     );
   }
-  return { ...finding, rule, level: def.level };
+  return { ...finding, rule, level: levelOf(def, gate) };
 }
 
 /**
@@ -156,9 +158,11 @@ export function lintSpecDir(
     probe = read;
   }
 
-  const found: Finding[] = [];
+  // Stamped once the status and the mode are known: the level of a rule that
+  // is raised at the gate depends on them.
+  const pending: { rule: string; finding: RuleFinding }[] = [];
   const sink: FindingSink = {
-    add: (rule, finding) => found.push(stamp(rules, rule, finding)),
+    add: (rule, finding) => pending.push({ rule, finding }),
   };
   const inputs = loadInputs(specDir, sink, { probe: probe !== undefined });
   const acks = loadAcks(specDir, sink);
@@ -191,9 +195,13 @@ export function lintSpecDir(
   }
   if (mode === "final" && findRule(rules, "rule-skipped") !== undefined) {
     for (const skip of plan.skipped) {
+      const skippedDef = findRule(rules, skip.rule);
+      // A final run has the gate open: a rule raised at the gate counts as
+      // an error rule here.
       if (
         (skip.reason === "no-git" || skip.reason === "input-absent") &&
-        findRule(rules, skip.rule)?.level === "error"
+        skippedDef !== undefined &&
+        levelOf(skippedDef, ctx) === "error"
       ) {
         sink.add("rule-skipped", {
           file: "$",
@@ -206,6 +214,9 @@ export function lintSpecDir(
     }
   }
 
+  const found = pending.map(({ rule, finding }) =>
+    stamp(rules, rule, finding, ctx),
+  );
   const errors = found.filter((f) => f.level === "error");
   const outcome = applyAcks(
     acks,
@@ -214,7 +225,7 @@ export function lintSpecDir(
     new Set(plan.evaluated.map((rule) => rule.id)),
   );
   const ackFindings = outcome.findings.map(({ rule, finding }) =>
-    stamp(rules, rule, finding),
+    stamp(rules, rule, finding, ctx),
   );
 
   const report = buildReport({

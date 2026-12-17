@@ -7,14 +7,14 @@
 import path from "node:path";
 import { CONFIG, keep, type Built } from "../approve/helpers.js";
 import {
-  COMMANDS_OK,
+  COMMANDS_WITH_SELECTOR,
   REMOTE_MAIN,
   Repo,
   SPEC_REL,
   specFiles,
 } from "../lint/git-helpers.js";
 import { proposeSpecDir } from "../../src/state/index.js";
-import { BIND_BINDINGS, BIND_PLAN } from "../state/helpers.js";
+import { BIND_BINDINGS, BIND_PLAN, tp2Baseline } from "../state/helpers.js";
 
 /** The id and directory name of the spec every scenario holds. */
 export const ID = "s1";
@@ -68,7 +68,7 @@ export async function rooted(
   await repo.commit({ "README.md": "one\n" }, "init");
   const c1 = await repo.commit(
     {
-      ".spec-gate/commands.yaml": COMMANDS_OK,
+      ".spec-gate/commands.yaml": COMMANDS_WITH_SELECTOR,
       ".spec-gate/config.yaml": options.config ?? configWith(root),
     },
     "settings",
@@ -86,6 +86,7 @@ export async function rooted(
     specPath,
   );
   files[`${specPath}/bindings.yaml`] = BIND_BINDINGS;
+  files[`${specPath}/evidence/TP-2.jsonl`] = tp2Baseline(c1);
   const draft = await repo.commit(files, "spec");
   const spec = path.join(repo.dir, ...specPath.split("/"));
   const built: Rooted = {

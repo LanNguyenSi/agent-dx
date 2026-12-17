@@ -15,8 +15,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment is not given it; configure it with its own credential source.
   Other variables, such as `GH_TOKEN`, are passed on unchanged.
 
+### Added
+
+- `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
+  --default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`) that
+  tells a runner outside spec-gate which command to run for which test-plan
+  row: the command name, the argv template with `{selector}` still in it, the
+  selector, the `commands_digest` an envelope must carry and the evidence file,
+  plus `base_commit`, `commands_ref` and the discovery argv. A row that cannot
+  be planned is listed under `blocked` and the exit code is 1; a
+  `commands_ref` that is not on `--default-ref` is refused. It runs no command
+  and writes nothing. The skill step [4b], `docs/commands.md` and the example
+  describe it as the input of the host runner.
+- `spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>` takes several
+  IDs of one rule and writes one entry per ID in one replace of `acks.yaml`. An
+  ID that is refused (blank, already acknowledged, given twice) refuses the
+  whole call and leaves the file byte for byte as it was. The format of
+  `acks.yaml` is unchanged and a call with one ID behaves as before.
+- `SPEC_GATE_GITHUB_TIMEOUT` sets the time one GitHub request may take, in whole
+  seconds from 1 to 3600 by the rule of `SPEC_GATE_GIT_TIMEOUT` (default 10
+  seconds), for `approve-check`, `closure --github-repo`, `init --github-repo`
+  and `intake github`. A value that is set but empty or out of range is refused
+  with exit 2, naming the variable and not the value. `init` and `intake
+  github` print the error of a request that ran out of time and name the
+  variable in it; `approve-check` and `closure` still show `host-failed`. The
+  timers of the built-in `fetch` of Node (connect, response headers, a body
+  that stops coming) are not affected by the variable, and an error from one of
+  them says so. A request is still not repeated.
+
 ### Changed
 
+- **BREAKING:** `unproven` and `stale-evidence` are errors, not warnings, when
+  the status gate is open (status `proposed`, or `--final`); in a plain lint of
+  a draft they stay warnings. `propose`, `approve-check` and the final lint
+  refuse a full spec with a stays-green row that has no fresh passing baseline
+  envelope, and `stale-evidence` without git inputs gives a `rule-skipped`
+  error under `--final` like the other error rules. Neither rule can be
+  acknowledged any more, in any mode: `lint-ack` refuses them, and an entry for
+  them in an existing `acks.yaml` is an `ack-invalid` error; delete the entry
+  and gather the baseline instead. After a `bind` that changes the selector of
+  a stays-green row, gather the baseline again for the new selector (in a
+  clean checkout at `base_commit`); the old envelope carries the old selector
+  and is stale. The rule table in `docs/lint.md` shows both levels.
+- `stale-evidence` reports a row only when none of its baseline envelopes is
+  free of every stale cause: a file with a dirty first line and a later clean,
+  matching line passes, in either order of the lines. The finding about an
+  unreadable command set stays.
+- Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
+  pasted with its newline works; a value of whitespace only reads as no token.
+  A token that is still not usable (a space, a control or non-ASCII character
+  inside it) is refused with a message that names `GITHUB_TOKEN` and never
+  shows the value. The output guard looks for the trimmed token that is sent.
 - Closure with `--github-repo` marks a counted `producer: ci` envelope
   `verified` only when the conclusion of the run it names fits its `result`:
   `pass` needs `success`; `fail` accepts `success` or `failure`; every other
@@ -32,37 +81,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `producer: host` envelopes set `self_reported` in closure and raise the
   `self-reported` lint warning, like `local`; the warning message names the
   producer found.
-
-### Added
-
-- `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
-  --default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`) that
-  tells a runner outside spec-gate which command to run for which test-plan
-  row: the command name, the argv template with `{selector}` still in it, the
-  selector, the `commands_digest` an envelope must carry and the evidence file,
-  plus `base_commit`, `commands_ref` and the discovery argv. A row that cannot
-  be planned is listed under `blocked` and the exit code is 1; a
-  `commands_ref` that is not on `--default-ref` is refused. It runs no command
-  and writes nothing. The skill step [4b], `docs/commands.md` and the example
-  describe it as the input of the host runner.
-- `SPEC_GATE_GITHUB_TIMEOUT` sets the time one GitHub request may take, in whole
-  seconds from 1 to 3600 by the rule of `SPEC_GATE_GIT_TIMEOUT` (default 10
-  seconds), for `approve-check`, `closure --github-repo`, `init --github-repo`
-  and `intake github`. A value that is set but empty or out of range is refused
-  with exit 2, naming the variable and not the value. `init` and `intake
-  github` print the error of a request that ran out of time and name the
-  variable in it; `approve-check` and `closure` still show `host-failed`. The
-  timers of the built-in `fetch` of Node (connect, response headers, a body
-  that stops coming) are not affected by the variable, and an error from one of
-  them says so. A request is still not repeated.
-
-### Changed
-
-- Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
-  pasted with its newline works; a value of whitespace only reads as no token.
-  A token that is still not usable (a space, a control or non-ASCII character
-  inside it) is refused with a message that names `GITHUB_TOKEN` and never
-  shows the value. The output guard looks for the trimmed token that is sent.
 
 ## [0.7.0] - 2026-12-16
 

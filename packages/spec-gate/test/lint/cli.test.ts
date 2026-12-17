@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { GATE_VERSION } from "../gate-version.js";
+import { EVIDENCE_BINDINGS, EVIDENCE_PLAN } from "./git-helpers.js";
 import { runCli, scratch, specDir, edited } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -21,7 +22,9 @@ describe("spec-gate lint", () => {
     const run = await runCli(["--help"]);
     expect(run.code).toBe(0);
     expect(run.stdout).toContain("lint [options] <spec-dir>");
-    expect(run.stdout).toContain("lint-ack [options] <spec-dir> <rule> <id>");
+    expect(run.stdout).toContain(
+      "lint-ack [options] <spec-dir> <rule> <id...>",
+    );
     const help = await runCli(["lint", "--help"]);
     expect(help.code).toBe(0);
     for (const flag of [
@@ -163,6 +166,7 @@ describe("spec-gate lint", () => {
       ["rule-skipped", "commands-ref-not-ancestor", "no-git"],
       ["rule-skipped", "selector-command-trap", "no-git"],
       ["rule-skipped", "spec-changes-config", "no-git"],
+      ["rule-skipped", "stale-evidence", "no-git"],
       ["rule-skipped", "static-command-unknown", "no-git"],
     ]);
   });
@@ -262,6 +266,102 @@ describe("spec-gate lint with an empty acks.yaml", () => {
       counts: { errors: 0, warnings: 0, acked: 1 },
     });
   });
+});
+
+describe("spec-gate lint-ack: several ids and the refused rules", () => {
+  const localEnvelope = `${JSON.stringify({
+    schema_version: 1,
+    phase: "baseline",
+    producer: "local",
+    time: "2000-01-31T12:00:00Z",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    dirty: false,
+    commands_digest: "a".repeat(64),
+    selector: null,
+    command: ["npm", "test"],
+    exit: 0,
+    result: "pass",
+  })}\n`;
+  const twoSelfReported = () =>
+    specDir({
+      ...NO_TRIAGE,
+      "testplan.yaml": EVIDENCE_PLAN,
+      "bindings.yaml": EVIDENCE_BINDINGS,
+      "evidence/TP-1.jsonl": localEnvelope,
+      "evidence/TP-3.jsonl": localEnvelope,
+    });
+
+  it("one call acknowledges every id, prints one line per id and the lint then passes --strict on those warnings", async () => {
+    const dir = twoSelfReported();
+    const before = report((await runCli(["lint", dir])).stdout);
+    expect(
+      (before["warnings"] as { rule: string; id: string }[])
+        .filter((f) => f.rule === "self-reported")
+        .map((f) => f.id),
+    ).toEqual(["TP-1", "TP-3"]);
+    const run = await runCli([
+      "lint-ack",
+      dir,
+      "self-reported",
+      "TP-1",
+      "TP-3",
+      "--reason",
+      "local run, closure comes from CI",
+    ]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toBe(
+      "acknowledged self-reported TP-1\nacknowledged self-reported TP-3\n",
+    );
+    const after = report((await runCli(["lint", dir])).stdout);
+    expect(
+      (after["acked"] as { rule: string; id: string }[]).map((f) => [
+        f.rule,
+        f.id,
+      ]),
+    ).toEqual([
+      ["self-reported", "TP-1"],
+      ["self-reported", "TP-3"],
+    ]);
+  });
+
+  it("a refused id refuses the call: exit 2, one stderr line, nothing written", async () => {
+    const dir = twoSelfReported();
+    const run = await runCli([
+      "lint-ack",
+      dir,
+      "self-reported",
+      "TP-1",
+      "TP-1",
+      "--reason",
+      "twice",
+    ]);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      'spec-gate: lint-ack: self-reported for "TP-1" is given twice\n',
+    );
+    expect(fs.existsSync(path.join(dir, "acks.yaml"))).toBe(false);
+  });
+
+  it.each(["unproven", "stale-evidence"])(
+    "%s cannot be acknowledged: exit 2 and nothing written",
+    async (rule) => {
+      const dir = twoSelfReported();
+      const run = await runCli([
+        "lint-ack",
+        dir,
+        rule,
+        "TP-2",
+        "--reason",
+        "later",
+      ]);
+      expect(run.code).toBe(2);
+      expect(run.stderr).toBe(
+        `spec-gate: lint-ack: ${rule} cannot be acknowledged\n`,
+      );
+      expect(fs.existsSync(path.join(dir, "acks.yaml"))).toBe(false);
+    },
+  );
 });
 
 describe("spec-gate lint --config", () => {

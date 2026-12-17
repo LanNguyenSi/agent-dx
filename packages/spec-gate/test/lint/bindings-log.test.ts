@@ -32,6 +32,7 @@ import {
   lintGit,
   ofLogRule,
   proposedRepo,
+  regather,
   readSpec,
   writeSpec,
 } from "../state/helpers.js";
@@ -651,13 +652,20 @@ const BINDINGS_4 = `${BIND_BINDINGS}TP-4:\n  status: existing\n  selector: logou
  * middle, TP-1 last; squash-merged, with `main` checked out.
  */
 async function threeBoundSquashed(): Promise<Repo> {
-  const { repo } = await proposedRepo({
-    "testplan.yaml": PLAN_4,
-    "bindings.yaml": BINDINGS_4,
-  });
+  const { repo } = await proposedRepo(
+    {
+      "testplan.yaml": PLAN_4,
+      "bindings.yaml": BINDINGS_4,
+    },
+    { baselines: { "TP-4": "logout works" } },
+  );
   bindOk(repo, "TP-2", { status: "existing", selector: "login first" });
   bindOk(repo, "TP-4", { status: "existing", selector: "logout middle" });
   bindOk(repo, "TP-1", { status: "new", selector: "token last" });
+  // The binds changed the selectors of the two stays-green rows: their
+  // baselines are gathered again for the new selectors.
+  regather(repo, "TP-2", "login first");
+  regather(repo, "TP-4", "logout middle");
   await commitSpec(repo, "three binds");
   expect(lintGit(repo).errors).toEqual([]);
   await squashMerge(repo, "pr");

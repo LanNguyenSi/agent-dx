@@ -16,6 +16,7 @@ import { REF_RULES } from "./rules/refs.js";
 import { SELECTOR_TRAP_RULES } from "./rules/selector-trap.js";
 import type {
   InputName,
+  Level,
   RuleContext,
   RuleDef,
   SkipReason,
@@ -96,7 +97,7 @@ const ENGINE_RULES: readonly RuleDef[] = [
     gated: false,
     ackable: false,
     summary:
-      "Under --final, an error rule was skipped with reason no-git or input-absent: one error per rule, id the skipped rule's id, code the reason; a final run that did not look is not a pass.",
+      "Under --final, an error rule (stale-evidence and unproven count as one) was skipped with reason no-git or input-absent: one error per rule, id the skipped rule's id, code the reason; a final run that did not look is not a pass.",
     needs: [],
   },
   {
@@ -133,6 +134,17 @@ export function findRule(
 /** Whether the status gate lets a gated rule run. */
 export function gateOpen(ctx: Pick<RuleContext, "status" | "mode">): boolean {
   return ctx.status === "proposed" || ctx.mode === "final";
+}
+
+/**
+ * The level a finding of `rule` has in this run: `gateLevel` while the
+ * status gate is open, else `level`.
+ */
+export function levelOf(
+  rule: Pick<RuleDef, "level" | "gateLevel">,
+  ctx: Pick<RuleContext, "status" | "mode">,
+): Level {
+  return gateOpen(ctx) ? (rule.gateLevel ?? rule.level) : rule.level;
 }
 
 /**
@@ -184,6 +196,14 @@ export function activeRules(
   );
 }
 
+/** The level cell of the rule table: both levels when the gate changes it. */
+function levelCell(rule: RuleDef): string {
+  if (rule.gateLevel === undefined || rule.gateLevel === rule.level) {
+    return rule.level;
+  }
+  return `${rule.level}, ${rule.gateLevel} when the gate is open`;
+}
+
 /** The rule table embedded in `docs/lint.md`. */
 export function renderRuleTable(rules: readonly RuleDef[] = RULES): string {
   const rows = [
@@ -192,7 +212,7 @@ export function renderRuleTable(rules: readonly RuleDef[] = RULES): string {
   ];
   for (const rule of rules) {
     rows.push(
-      `| \`${rule.id}\` | ${rule.level} | ${rule.profiles.join(", ")} | ${
+      `| \`${rule.id}\` | ${levelCell(rule)} | ${rule.profiles.join(", ")} | ${
         rule.gated ? "yes" : "no"
       } | ${rule.ackable ? "yes" : "no"} | ${markdownCell(rule.summary)} |`,
     );

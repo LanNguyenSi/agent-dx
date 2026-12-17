@@ -15,7 +15,7 @@ import {
   type LintReport,
 } from "../../src/lint/index.js";
 import { EVIDENCE_BINDINGS, EVIDENCE_PLAN } from "./git-helpers.js";
-import { specDir } from "./helpers.js";
+import { specDir, validFiles } from "./helpers.js";
 
 /** The frontmatter base_commit of the valid fixture spec. */
 const BASE = "0123456789abcdef0123456789abcdef01234567";
@@ -141,6 +141,60 @@ describe("unproven: a stays-green row needs a fresh passing baseline", () => {
       ),
     ).toEqual([expected]);
   });
+});
+
+describe("unproven and stale-evidence: a warning in a draft, an error at the gate, never acknowledged", () => {
+  const proposedSpec = validFiles()["spec.md"]!.replace(
+    /^status: .*$/m,
+    "status: proposed",
+  );
+
+  // One row per way the gate opens: nothing (a plain lint of a draft), the
+  // spec's own status, and --final. The level is the registry's gateLevel.
+  for (const [name, files, options, level] of [
+    ["a plain lint of a draft", {}, {}, "warning"],
+    ["status proposed", { "spec.md": proposedSpec }, {}, "error"],
+    ["--final", {}, { final: true }, "error"],
+  ] as const) {
+    it(`${name}: unproven is a ${level}`, () => {
+      const report = run({ ...PLAN_FILES, ...files }, options);
+      const found = ofRule(report, "unproven");
+      expect(found).toEqual([expect.objectContaining({ id: "TP-2", level })]);
+      const list = level === "error" ? report.errors : report.warnings;
+      expect(list.filter((f) => f.rule === "unproven")).toEqual(found);
+    });
+  }
+
+  // lint-ack refuses these two, and an entry already in acks.yaml is
+  // ack-invalid and acknowledges nothing, in a draft and at the gate.
+  for (const rule of ["unproven", "stale-evidence"]) {
+    for (const [name, options] of [
+      ["a draft", {}],
+      ["--final", { final: true }],
+    ] as const) {
+      it(`an entry for ${rule} in ${name} is ack-invalid and acknowledges nothing`, () => {
+        const report = run(
+          {
+            ...PLAN_FILES,
+            "acks.yaml": `- rule: ${rule}\n  id: TP-2\n  reason: gathered later\n`,
+          },
+          options,
+        );
+        expect(ofRule(report, "ack-invalid")).toEqual([
+          expect.objectContaining({
+            level: "error",
+            file: "acks.yaml",
+            path: "[0]",
+            message: `ack [0]: rule ${rule} cannot be acknowledged`,
+          }),
+        ]);
+        expect(report.acked).toEqual([]);
+        if (rule === "unproven") {
+          expect(ofRule(report, "unproven")).toHaveLength(1);
+        }
+      });
+    }
+  }
 });
 
 describe("self-reported: a local or host envelope is judged, ci is not", () => {
@@ -344,13 +398,28 @@ describe("the loader's evidence/ scan", () => {
 });
 
 describe("stale-evidence without git inputs", () => {
-  it("is skipped no-git, and under --final that adds no rule-skipped error", () => {
+  it("is skipped no-git in a plain lint of a draft, and that adds no rule-skipped error", () => {
+    const report = run();
+    expect(skipReason(report, "stale-evidence")).toBe("no-git");
+    expect(ofRule(report, "rule-skipped")).toEqual([]);
+  });
+
+  it("is skipped no-git under --final and that is a rule-skipped error like the other error rules", () => {
     const report = run({}, { final: true });
     expect(skipReason(report, "stale-evidence")).toBe("no-git");
-    const ruleSkipped = ofRule(report, "rule-skipped").map((f) => f.id);
-    expect(ruleSkipped).not.toContain("stale-evidence");
-    // the four error rules that need git are still reported as skipped
-    expect(ruleSkipped).toContain("spec-changes-config");
+    expect(ofRule(report, "rule-skipped")).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        file: "$",
+        path: "$",
+        id: "stale-evidence",
+        code: "no-git",
+      }),
+    );
+    // another error rule that needs git is reported the same way
+    expect(ofRule(report, "rule-skipped").map((f) => f.id)).toContain(
+      "spec-changes-config",
+    );
   });
 });
 

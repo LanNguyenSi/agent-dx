@@ -690,6 +690,7 @@ describe("rule-skipped under --final", SUITE, () => {
       ["commands-ref-not-ancestor", "no-git"],
       ["selector-command-trap", "no-git"],
       ["spec-changes-config", "no-git"],
+      ["stale-evidence", "no-git"],
       ["static-command-unknown", "no-git"],
     ]);
     expect(final.ok).toBe(false);
