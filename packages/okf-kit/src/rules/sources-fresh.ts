@@ -1,5 +1,5 @@
 import path from "node:path";
-import { makeBound, reachWithin } from "../bounded-walk.js";
+import { makeBound, physicalDir, reachWithin } from "../bounded-walk.js";
 import { parseFrontmatter } from "../bundle.js";
 import { runGit as defaultRunGit } from "../git.js";
 import {
@@ -67,6 +67,13 @@ export const sourcesFreshRule: Rule = {
     }
     const repoRoot = ctx.repoRoot;
     const git = ctx.runGit ?? defaultRunGit;
+    // Resolved once per run for the doc-path pathspec (see `toRepoRelDocPath`):
+    // the bundle directory and `--repo-root` reach this rule independently and
+    // an alias of either must not push the doc's pathspec outside the
+    // repository. Only these two caller-given roots are resolved; nothing a
+    // `sources` entry points at is.
+    const realRepoRoot = physicalDir(repoRoot);
+    const realBundleDir = physicalDir(ctx.bundleDir);
 
     // `--dirty-as-now` asked for, but git could not tell us what is dirty
     // (a `status` past RunGit's output cap, a `rev-parse` failure, git
@@ -154,7 +161,7 @@ export const sourcesFreshRule: Rule = {
       // show-prefix read above is shared with it, see readDirtyState) plus,
       // PER DOC, at most one `git ls-tree` and one `git show`, spent only
       // when that doc is itself dirty AND some source of its reads stale.
-      const repoRelDocPath = toRepoRelDocPath(repoRoot, ctx.bundleDir, doc);
+      const repoRelDocPath = toRepoRelDocPath(realRepoRoot, realBundleDir, doc);
       const docCommitEpochFor = (): number | null =>
         getDocCommitEpochShared(ctx, git, repoRoot, repoRelDocPath);
       const showPrefixFor = (): string | null =>
@@ -358,6 +365,11 @@ export const sourcesFreshFutureRule: Rule = {
 
     const repoRoot = ctx.repoRoot;
     const git = ctx.runGit ?? defaultRunGit;
+    // Same alias guard as `sourcesFreshRule` above (see `toRepoRelDocPath`):
+    // the doc's own path is cut for `git log` here too, so both roots are
+    // resolved to one frame before the cut.
+    const realRepoRoot = physicalDir(repoRoot);
+    const realBundleDir = physicalDir(ctx.bundleDir);
     const skewSeconds =
       ctx.freshnessFutureSkewSeconds ?? DEFAULT_FUTURE_SKEW_SECONDS;
 
@@ -441,7 +453,7 @@ export const sourcesFreshFutureRule: Rule = {
         continue;
       }
 
-      const repoRelDocPath = toRepoRelDocPath(repoRoot, ctx.bundleDir, doc);
+      const repoRelDocPath = toRepoRelDocPath(realRepoRoot, realBundleDir, doc);
       const docCommitEpoch = getDocCommitEpochShared(
         ctx,
         git,
@@ -544,14 +556,26 @@ export function getDocsWithSources(
     );
 }
 
-/** `doc`'s own path, relative to `repoRoot`, forward-slash separated -- the pathspec `git log` needs. */
+/**
+ * `doc`'s own path, relative to the repository root, forward-slash separated
+ * -- the pathspec `git log` needs. BOTH roots are resolved to their real
+ * locations first (`physicalDir`), because the bundle directory and `--repo-root`
+ * arrive independently and git always speaks from the repository's REAL
+ * location: when either is given through a symlinked alias (for example `/tmp`
+ * against `/private/tmp`), cutting an alias-spelled bundle path against a
+ * real-spelled root (or the other way round) produces a `..`-laden path that
+ * leaves the repository, the pathspec matches no commit, and the doc reads as
+ * having no git history -- silently dropping the FUTURE-DATED and
+ * re-stamp-moved-backwards verdicts. Resolving both roots to the same frame is
+ * what `analyzeCitationDrift` and `runRestamp` already do for the same reason.
+ */
 function toRepoRelDocPath(
-  repoRoot: string,
-  bundleDir: string,
+  realRepoRoot: string,
+  realBundleDir: string,
   doc: BundleDoc,
 ): string {
   return path
-    .relative(repoRoot, path.join(bundleDir, doc.relPath))
+    .relative(realRepoRoot, path.join(realBundleDir, doc.relPath))
     .split(path.sep)
     .join("/");
 }

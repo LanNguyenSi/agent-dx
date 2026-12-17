@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `citation-drift` (with `check`/`repoint --base`) names the right reason when
+  a cited source, or the doc itself at the ref, cannot be read at the base
+  commit: a blob over the 16 MiB file size limit is skipped as over the named
+  limit instead of "did not exist at <ref>", a path that really does not exist
+  keeps that wording, and any other git failure is reported as neither.
+  `restamp` also excludes the bundle's own documents from the dirty-source
+  check when the bundle path or the repository root is given through a
+  symlinked alias (for example `/tmp` against `/private/tmp`), as it already
+  did for the real paths. `sources-fresh` and `sources-fresh-future` now cut
+  the doc's own path relative to the repository root in its real location too,
+  so the `FUTURE-DATED` and `re-stamp moved backwards` verdicts no longer
+  silently vanish when the bundle path or `--repo-root` names the location
+  through such an alias, and the two commands share one root-resolution helper.
+
 ## [0.30.0] - 2026-12-16
 
 ### Security

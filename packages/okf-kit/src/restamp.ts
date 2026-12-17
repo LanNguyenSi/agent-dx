@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML, { isScalar } from "yaml";
+import { physicalDir } from "./bounded-walk.js";
 import { loadBundle, scopeBundleDocs, unknownSpecReason } from "./bundle.js";
 import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
@@ -197,10 +198,17 @@ export function runRestamp(
   // stamp does not clear. Every source of the doc counts, not only the one
   // found stale. The bundle's own docs (and its log) do not count as dirty
   // content of a directory source that contains the bundle: they are what
-  // this command writes.
+  // this command writes. git resolves the two roots it is given, so the paths
+  // it reports are spelled from their REAL locations: when the bundle path or
+  // `--repo-root` names them through a symlinked alias (for example /tmp
+  // against /private/tmp), the exclusion has to spell them the same way, so
+  // both roots are resolved before the paths are cut relative to them
+  // (`physicalDir`, the same shared resolution the freshness rules use).
+  const realRepoRoot = physicalDir(repoRoot);
+  const realBundleDir = physicalDir(resolvedBundleDir);
   const bundleFiles = [...ctx.docs, ...ctx.oversizedDocs].map((d) =>
     path
-      .relative(repoRoot, path.join(resolvedBundleDir, d.relPath))
+      .relative(realRepoRoot, path.join(realBundleDir, d.relPath))
       .split(path.sep)
       .join("/"),
   );

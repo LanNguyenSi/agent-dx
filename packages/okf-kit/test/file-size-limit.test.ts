@@ -3,6 +3,7 @@
 // react to the same oversized file. Large files are sparse (truncate), so no
 // case writes 16 MiB of text.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,7 +13,12 @@ import {
 } from "../src/bounded-read.js";
 import { loadBundle } from "../src/bundle.js";
 import { resolveBaseCommit } from "../src/citation-drift.js";
-import { MAX_GIT_OUTPUT_BYTES } from "../src/git.js";
+import {
+  MAX_GIT_OUTPUT_BYTES,
+  readBlob,
+  runGit,
+  runGitRaw,
+} from "../src/git.js";
 import {
   citationDriftRule,
   citationsResolveRule,
@@ -856,5 +862,195 @@ describe("an oversized bundle-root index.md leaves the spec version unknown", ()
     const restamp = runCli(["restamp", bundle, "--write"]);
     expect(restamp.stdout).not.toContain("nothing changed");
     expect(read(r, "docs/okf/doc.md")).not.toBe(stale(T0));
+  });
+});
+
+/**
+ * The file size limit met at the BASE COMMIT: `citation-drift` reads the base
+ * blob (`git cat-file blob <base>:<path>`) and must say which of the three
+ * reasons a blob read came back empty. One line why these tests live here:
+ * the committed oversized sparse blob fixture lives in this file, and the
+ * "did not exist at <ref>" wording they must not disturb is already pinned
+ * by "does not judge a citation whose cited file did not exist at the ref"
+ * in test/citation-drift.test.ts.
+ */
+describe("a blob over the limit at the base commit", () => {
+  const T1 = "2026-01-02T00:00:00Z";
+  const SOURCE = "export const a = 1;\nexport const b = 2;\n";
+  const DOC = "---\ntype: concept\n---\n\n# Doc\n\nCited: `src/big.ts:1-2`.\n";
+
+  const skippedOf = (
+    base: string,
+    bundle: string,
+  ): Array<{ reason: string; count: number }> => {
+    const result = runCli(["repoint", bundle, "--base", base, "--json"]);
+    expect(result.status).toBe(0);
+    return (
+      JSON.parse(result.stdout) as {
+        skipped: Array<{ reason: string; count: number }>;
+      }
+    ).skipped;
+  };
+
+  /**
+   * A repo whose `base`-tagged commit holds an over-the-limit `src/big.ts`
+   * (sparse) and this doc citing it; at the tip `src/big.ts` is small again
+   * and the doc is unchanged, so only the base blob is over the limit.
+   */
+  function overAtBase(): TmpGitRepo {
+    const r = createTmpGitRepo();
+    repo = r;
+    r.commitFiles(
+      [
+        { relPath: "docs/okf/doc.md", content: DOC },
+        { relPath: "src/big.ts", content: SOURCE },
+      ],
+      T0,
+    );
+    fs.truncateSync(path.join(r.dir, "src/big.ts"), OVER);
+    r.git(["add", "src/big.ts"]);
+    r.gitAt(["commit", "--quiet", "-m", "big"], T1);
+    r.git(["tag", "base"]);
+    r.commitFile("src/big.ts", SOURCE, T1);
+    return r;
+  }
+
+  it("repoint skips the source as over the named limit, not as missing, and check says nothing", () => {
+    const r = overAtBase();
+    const bundle = path.join(r.dir, "docs/okf");
+    expect(skippedOf("base", bundle)).toEqual([
+      {
+        reason: "src/big.ts is over the 16 MiB file size limit at base",
+        count: 1,
+      },
+    ]);
+    const check = runCli(["check", bundle, "--base", "base", "--json"]);
+    expect(check.status).toBe(0);
+    const findings = (
+      JSON.parse(check.stdout) as {
+        findings: Array<{ ruleId: string; message: string }>;
+      }
+    ).findings;
+    expect(findings.filter((f) => f.message.includes("big.ts"))).toEqual([]);
+  });
+
+  const docAtBaseRows: Array<
+    [name: string, atBase: (r: TmpGitRepo) => void, reason: string]
+  > = [
+    [
+      "over the limit there",
+      (r) => {
+        const doc = path.join(r.dir, "docs/okf/doc.md");
+        fs.mkdirSync(path.dirname(doc), { recursive: true });
+        fs.writeFileSync(doc, "# Huge\n");
+        fs.truncateSync(doc, OVER);
+        r.git(["add", "docs/okf/doc.md"]);
+        r.gitAt(["commit", "--quiet", "-m", "huge doc"], T1);
+        r.git(["tag", "base"]);
+        r.commitFile("docs/okf/doc.md", DOC, T1);
+      },
+      "the doc is over the 16 MiB file size limit at base",
+    ],
+    [
+      "unreadable there (a corrupt object, not a missing path)",
+      (r) => {
+        r.commitFiles([{ relPath: "docs/okf/doc.md", content: DOC }], T1);
+        r.git(["tag", "base"]);
+        const oid = r.git(["rev-parse", "base:./docs/okf/doc.md"]);
+        const object = path.join(
+          r.dir,
+          ".git/objects",
+          oid.slice(0, 2),
+          oid.slice(2),
+        );
+        fs.chmodSync(object, 0o644);
+        fs.writeFileSync(object, "garbage that is not a git object at all\n");
+      },
+      "the doc could not be read at base",
+    ],
+  ];
+  it.each(docAtBaseRows)(
+    "a doc whose own base blob is %s is skipped by that reason, not as missing",
+    (_name, atBase, reason) => {
+      const r = createTmpGitRepo();
+      repo = r;
+      r.commitFiles([{ relPath: "src/big.ts", content: SOURCE }], T0);
+      atBase(r);
+      expect(skippedOf("base", path.join(r.dir, "docs/okf"))).toEqual([
+        { reason, count: 1 },
+      ]);
+    },
+  );
+
+  it("a base blob git cannot read for another reason is skipped as unreadable, neither of the other two", () => {
+    const r = createTmpGitRepo();
+    repo = r;
+    r.commitFiles(
+      [
+        { relPath: "docs/okf/doc.md", content: DOC },
+        { relPath: "src/big.ts", content: SOURCE },
+      ],
+      T0,
+    );
+    r.git(["tag", "base"]);
+    const oid = r.git(["rev-parse", "base:./src/big.ts"]);
+    const object = path.join(
+      r.dir,
+      ".git/objects",
+      oid.slice(0, 2),
+      oid.slice(2),
+    );
+    fs.chmodSync(object, 0o644);
+    fs.writeFileSync(object, "garbage that is not a git object at all\n");
+    expect(skippedOf("base", path.join(r.dir, "docs/okf"))).toEqual([
+      {
+        reason: "src/big.ts could not be read at base",
+        count: 1,
+      },
+    ]);
+  });
+
+  it("runGit and runGitRaw keep resolving an over-the-limit blob to null (every other caller unchanged)", () => {
+    // Direct on the helpers (one table's worth): no other entry lets a blob
+    // over the cap reach `runGitRaw` observably, so the unchanged contract has
+    // no other way to be pinned.
+    const r = overAtBase();
+    const spec = `${r.git(["rev-parse", "base"])}:./src/big.ts`;
+    for (const read of [runGit, runGitRaw]) {
+      expect(read(["cat-file", "blob", spec], r.dir)).toBeNull();
+    }
+  });
+
+  it("git that cannot be consulted is failed for readBlob, and still null for runGit and runGitRaw", () => {
+    // Direct too: through any entry the run dies on the base-ref lookup
+    // before a blob read, so "git was not there" has no other driver.
+    const r = createTmpGitRepo();
+    repo = r;
+    r.commitFiles([{ relPath: "src/big.ts", content: SOURCE }], T0);
+    vi.stubEnv("PATH", path.join(r.dir, "not-on-the-path"));
+    try {
+      for (const read of [runGit, runGitRaw]) {
+        expect(
+          read(["cat-file", "blob", "HEAD:./src/big.ts"], r.dir),
+        ).toBeNull();
+      }
+      expect(readBlob(r.dir, "HEAD:./src/big.ts")).toEqual({ kind: "failed" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("git that refuses for a reason other than absent or oversized is failed, not missing", () => {
+    // Real git, no stub: a directory that is no repository makes BOTH the
+    // `cat-file blob` read and the `rev-parse --verify --quiet` probe exit 128
+    // -- neither exit 0 (the object is there) nor exit 1 (the name resolves to
+    // nothing). So readBlob must answer "failed", never the "missing" that a
+    // genuine path-absence at a real rev gets, and never "over-limit".
+    const nonRepo = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-nonrepo-"));
+    try {
+      expect(readBlob(nonRepo, "HEAD:./doc.md")).toEqual({ kind: "failed" });
+    } finally {
+      fs.rmSync(nonRepo, { recursive: true, force: true });
+    }
   });
 });

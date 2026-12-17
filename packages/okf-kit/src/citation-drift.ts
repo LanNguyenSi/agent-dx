@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./bundle.js";
-import { readFileBounded } from "./bounded-read.js";
+import { describeLimit, readFileBounded } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
-import { runGitRaw } from "./git.js";
+import { readBlob, runGitRaw } from "./git.js";
 import {
   collectResolvedCitations,
   splitLines,
@@ -39,8 +39,11 @@ import type { BundleDoc, OversizedTarget } from "./types.js";
  *     shifted lines do not hold the cited text; the new position cannot be
  *     derived, so it is reported and never rewritten
  *   - `skipped`: no verdict is possible (the cited file did not exist at the
- *     ref, the doc or the citation was not in the doc at the ref, the cited
- *     range was not valid at the ref)
+ *     ref, was over the file size limit there, or could not be read there
+ *     because git failed for another reason; the doc or the citation was not
+ *     in the doc at the ref, the cited range was not valid at the ref). The
+ *     three read-side reasons (cited file and doc alike) are told apart and
+ *     each named as such.
  *
  * A cited file that was renamed since the ref is followed in one direction:
  * a citation that names the NEW path is compared against the old path's
@@ -213,13 +216,23 @@ function loadFileInfo(
 ): FileInfo {
   const empty = { oldLines: [], newLines: [], hunks: [] };
   const oldPath = renames.get(rel) ?? rel;
-  const oldRaw = runGitRaw(
-    ["cat-file", "blob", blobSpec(base.sha, oldPath)],
-    root,
-  );
-  if (oldRaw === null) {
-    return { ...empty, skip: `${rel} did not exist at ${base.ref}` };
+  const oldBlob = readBlob(root, blobSpec(base.sha, oldPath));
+  if (oldBlob.kind === "over-limit") {
+    return {
+      ...empty,
+      skip: `${rel} is over the ${describeLimit()} file size limit at ${base.ref}`,
+    };
   }
+  if (oldBlob.kind !== "ok") {
+    return {
+      ...empty,
+      skip:
+        oldBlob.kind === "missing"
+          ? `${rel} did not exist at ${base.ref}`
+          : `${rel} could not be read at ${base.ref}`,
+    };
+  }
+  const oldRaw = oldBlob.content;
   let newRaw: string;
   try {
     newRaw = readFileBounded(path.join(root, rel));
@@ -484,13 +497,14 @@ export function analyzeCitationDrift(
       .relative(root, path.join(realBundleDir, doc.relPath))
       .split(path.sep)
       .join("/");
-    const refRaw = runGitRaw(
-      ["cat-file", "blob", blobSpec(base.sha, docRel)],
-      root,
-    );
+    const refBlob = readBlob(root, blobSpec(base.sha, docRel));
     const now = docCitations(root, doc.raw, citations);
-    let carried: Map<DocCitation, Carry> | null = null;
-    if (refRaw !== null) {
+    // `carried` is consulted only when the doc's blob at the ref was read;
+    // `docAtRef` holds the skip reason for the three ways it can be missing.
+    let carried: Map<DocCitation, Carry>;
+    let docAtRef: string | null = null;
+    if (refBlob.kind === "ok") {
+      const refRaw = refBlob.content;
       const { frontmatter, body } = parseFrontmatter(refRaw);
       const refDoc: BundleDoc = { ...doc, raw: refRaw, frontmatter, body };
       // The doc's text at the ref is scanned only to pair its citations with
@@ -508,6 +522,14 @@ export function analyzeCitationDrift(
         ),
       );
       carried = carriedAtRef(now, atRef);
+    } else {
+      carried = new Map();
+      docAtRef =
+        refBlob.kind === "over-limit"
+          ? `the doc is over the ${describeLimit()} file size limit at ${base.ref}`
+          : refBlob.kind === "missing"
+            ? `the doc did not exist at ${base.ref}`
+            : `the doc could not be read at ${base.ref}`;
     }
 
     const narrated = logIncluded
@@ -521,8 +543,8 @@ export function analyzeCitationDrift(
         status: "skipped",
         reason,
       });
-      if (carried === null) {
-        verdicts.push(skipped(`the doc did not exist at ${base.ref}`));
+      if (docAtRef !== null) {
+        verdicts.push(skipped(docAtRef));
         continue;
       }
       if (narrated.has(citation)) {
