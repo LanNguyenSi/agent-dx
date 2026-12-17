@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-12-17
+
 ### Docs
 
 - The spec handover calls the check that closes a bound spec the closing check, not the final approval check, and tells it apart from the approval check and the drift check of the spec tool and from the kit's `run check --close`. It also says that a red-first row which needs a selector of its own is a valid reason for a new test file under T3 of the test rules.
