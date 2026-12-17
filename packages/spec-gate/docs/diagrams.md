@@ -20,7 +20,7 @@ flowchart TD
   TR -->|"actionable (full profile)<br/>or no-spec-needed (light profile)"| TL["[3] translator<br/>(agent role)<br/>spec.md, testplan.yaml,<br/>bindings.yaml, questions.json"]
   TL --> Q["[4] questions, answer<br/>(CLI) and the people<br/>who answer"]
   Q -->|"answers in"| TL2["[3] translator, decision pass<br/>(agent role)"]
-  TL2 --> EV["[4b] baseline evidence<br/>(host runner, no verb)"]
+  TL2 --> EV["[4b] baseline evidence<br/>(host runner; plan-evidence lists what it runs)"]
   TL2 -->|"light profile: no baseline evidence"| L
   EV --> L["[5] lint, lint-ack<br/>(CLI)"]
   L -->|"errors go back"| TL2
@@ -53,7 +53,8 @@ The same chain as a list. Who acts is in brackets.
 6. [4] [CLI, people] `questions` lists the open ones, `answer` records what a
    person said. [translator] runs again and turns each answer into a decision.
 7. [4b] [host runner] gathers baseline evidence under `evidence/`. No model
-   writes it and the CLI has no verb for it.
+   writes it and the CLI has no verb that writes it; `plan-evidence` only
+   prints what the runner runs.
 8. [5] [CLI] `lint` (and `lint-ack` for a warning with a real reason). Errors
    go back to the translator.
 9. [6] [CLI, cold-reader, main agent] `digest`, the blind read (it never opens

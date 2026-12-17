@@ -368,10 +368,10 @@ describe("the skill routes the pipeline", () => {
     );
   });
 
-  it("step [4b] is the host runner's: no role, no verb, not the main agent", () => {
+  it("step [4b] is the host runner's: no role, not the main agent, and its one verb only plans", () => {
     const step = stepText("4b");
     expect(
-      step.startsWith("[4b] Baseline evidence (host runner; no role, no verb)"),
+      step.startsWith("[4b] Baseline evidence (host runner; no role)"),
     ).toBe(true);
     expect(step).toContain(
       "The host runner fills `evidence/` from the command set at `commands_ref`.",
@@ -379,7 +379,8 @@ describe("the skill routes the pipeline", () => {
     expect(step).toContain(
       "No model role and not the main agent writes an envelope there",
     );
-    expect(verbTokens(step)).toEqual([]);
+    expect(verbTokens(step)).toEqual(["plan-evidence"]);
+    expect(step).toContain("It runs no command and writes no file");
   });
 
   it("step [5] leaves unproven and stale-evidence to the runner", () => {

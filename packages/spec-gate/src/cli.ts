@@ -18,6 +18,7 @@ import {
 import { GitTimeoutSettingError, defaultGitTimeoutMs } from "./git/timeout.js";
 import { IntakeError } from "./intake/index.js";
 import { runInitCommand } from "./init/verb.js";
+import { runPlanEvidence } from "./plan-evidence/index.js";
 import { ACKS_FILE, lintSpecDir, writeAck } from "./lint/index.js";
 import { repoCheck } from "./repo/index.js";
 import {
@@ -76,6 +77,7 @@ const GIT_VERBS: ReadonlySet<string> = new Set([
   "export",
   "closure",
   "drift",
+  "plan-evidence",
   "approve-check",
 ]);
 
@@ -1139,6 +1141,66 @@ program
     },
   );
 
+// `plan-evidence` exits 0 when every row of the phase is planned, 1 when a row
+// that should be planned has no determinable command or selector (it is listed
+// under `blocked`, and the report is still printed), and 2 for a usage error
+// or a refusal (no plan is printed then). It runs no command of the repository
+// and writes nothing: the runner stays outside spec-gate. The command set is
+// read only at `commands_ref`, which must be on --default-ref. Like `closure`
+// the verb has no help option of its own and refuses an argument or option it
+// does not know without repeating it: `spec-gate help plan-evidence` prints
+// the help.
+program
+  .command("plan-evidence")
+  .description(
+    "print one JSON line (spec-gate-evidence-plan/1) that names, per test-plan row of the phase, the command a runner outside spec-gate runs, " +
+      "the selector, the commands_digest an envelope must carry and the evidence file; read-only and offline, it runs no command and writes nothing. " +
+      "The command set is read only at commands_ref, which must be on --default-ref; spec.md, testplan.yaml and bindings.yaml are read from the spec directory, a draft included. " +
+      "Phase baseline plans the stays-green rows, phase closure the rows the closing check judges from envelopes; exits 0 when every row is planned, 1 when a row is listed under blocked, 2 on a usage error or refusal",
+  )
+  .argument("<spec-dir>", "the spec directory inside --repo")
+  .requiredOption(
+    "--phase <phase>",
+    "baseline or closure: which rows are planned",
+  )
+  .requiredOption(
+    "--repo <dir>",
+    "the trusted checkout root, as for lint; never discovered",
+  )
+  .requiredOption(
+    "--default-ref <ref>",
+    "full ref name of the fetched default branch, as for lint; commands_ref must be on it",
+  )
+  .helpOption(false)
+  .allowUnknownOption()
+  .allowExcessArguments(true)
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action(
+    (
+      specDir: string,
+      options: { phase: string; repo: string; defaultRef: string },
+      command: Command,
+    ) => {
+      const result = runPlanEvidence(specDir, {
+        phase: options.phase,
+        repo: options.repo,
+        defaultRef: options.defaultRef,
+        unknownArguments: command.args.length - 1,
+      });
+      if (!result.ok) {
+        process.stderr.write(
+          `spec-gate: plan-evidence: ${result.code}: ${result.message}\n`,
+        );
+        process.exitCode = 2;
+        return;
+      }
+      process.stdout.write(reportLine(result.plan));
+      process.exitCode = result.plan.blocked.length > 0 ? 1 : 0;
+    },
+  );
+
 // `init` exits 0 when every file is written or already as it should be, 1 when
 // a file differs and --force was not given, and 2 for a usage error or a
 // refusal (a link, a path outside the target, an unknown harness), with
@@ -1305,7 +1367,7 @@ try {
   await program.parseAsync();
 } catch (err) {
   // Only `intake file`, `intake github`, `digest`, `triage`, `lint`, `lint-ack`, `propose`, `bind`,
-  // `repo-check`, `export`, `questions`, `answer`, `coldread archive`, `status`, `approve-check`, `closure` and
+  // `repo-check`, `export`, `questions`, `answer`, `coldread archive`, `status`, `approve-check`, `closure`, `drift`, `plan-evidence` and
   // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.

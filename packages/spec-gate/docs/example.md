@@ -9,8 +9,8 @@ The files of the example are committed in the repository under
 package, so read them on GitHub or in a clone. A test
 (`test/example.test.ts`) rebuilds the target repository, runs the CLI on those
 files, and fails when the example files stop passing the CLI or when the digest
-and the report lines of `triage`, `status`, `repo-check` and `drift` printed by
-the CLI are no longer the ones pasted on this page.
+and the report lines of `triage`, `status`, `repo-check`, `drift` and
+`plan-evidence` printed by the CLI are no longer the ones pasted on this page.
 
 ## The request
 
@@ -407,8 +407,23 @@ the spec is. The remedy for the warning comes first.
 ## Step 4b: baseline evidence (host runner)
 
 Baseline evidence is gathered by a runner, never by a model and never by the
-main agent, and spec-gate has no verb for it. The runner runs the row's command
-in a clean checkout at `base_commit` and writes one envelope. Here the runner is
+main agent. spec-gate has no verb that runs or writes it, but one that says what
+to run: `plan-evidence` is read-only and prints, per row, the command, the
+selector, the digest an envelope must carry and the evidence file, so nobody
+copies them by hand. From the root of the toy repository:
+
+```sh
+spec-gate plan-evidence specs/truncate-ellipsis --phase baseline --repo . --default-ref refs/remotes/origin/main
+```
+
+```json
+{"format":"spec-gate-evidence-plan/1","spec":"truncate-ellipsis","phase":"baseline","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","commands_ref":"314c29eb47640fada5ea245c5a94b40f905103c9","discovery_argv":["git","ls-files","test"],"rows":[{"id":"TP-2","kind":"stays-green","command":"unit","argv":["node","--test","{selector}"],"selector":"test/truncate.test.js","commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","evidence_file":"evidence/TP-2.jsonl"}],"blocked":[],"gate_version":"<version>"}
+```
+
+The runner reads that line: it runs `argv` with `{selector}` replaced by
+`selector` in a clean checkout at `base_commit`, and writes one envelope whose
+`commands_digest` is the one printed, to `evidence_file` in the spec directory.
+The runner itself stays outside spec-gate. Here the runner is
 `agent-primitives verify`, a separate package (`npm i -g agent-primitives`, see
 its README); any runner that writes the same envelope, described in
 [formats.md](formats.md) under "Evidence", will do. It runs in a clean work tree

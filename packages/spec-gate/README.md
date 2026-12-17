@@ -21,7 +21,7 @@ need judgement; people answer questions and approve.
  [3] translate ....... translator    spec.md, testplan.yaml, bindings.yaml,
         |                            questions.json                     (agent role)
  [4] questions ....... CLI + people  answers recorded, translator turns them into decisions
- [4b] evidence ....... host runner   baseline envelopes (never a model, no verb)
+ [4b] evidence ....... host runner   baseline envelopes (never a model; plan-evidence says what to run)
  [5] lint ............ CLI           errors go back to the translator
  [6] cold read ....... cold-reader   blind read each round, then the main agent saves it;
         |                            from round 2 a delta step, after coldread archive
@@ -123,6 +123,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `approve-check` | says whether the proposed spec of a GitHub pull request is approved; `--merged` checks after the merge | [approve.md](docs/approve.md) |
 | `export` | prints the slicer briefing of a merged spec; `--check` verifies a slicer return | [export.md](docs/export.md) |
 | `drift` | lists paths changed since the base commit that a binding or non-goal covers | [drift.md](docs/drift.md) |
+| `plan-evidence` | read-only plan of the evidence runs: per row the command, selector, digest and evidence file, the input of the host runner | [commands.md](docs/commands.md) |
 | `closure` | says per test-plan row whether the evidence proves it | [closure.md](docs/closure.md) |
 | `init` | installs the skill and the three role files | [init.md](docs/init.md) |
 
@@ -137,6 +138,7 @@ spec-gate repo-check --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
                         --github-repo <owner/name> --pr <number> [--api-url <url>] [--merged]
 spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
+spec-gate plan-evidence <spec-dir> --phase <baseline|closure> --repo <dir> --default-ref <ref>
 spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
 spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit>
 spec-gate init [--harness <list>] [--target-dir <dir>] [--force]

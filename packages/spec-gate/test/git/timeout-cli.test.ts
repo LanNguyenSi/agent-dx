@@ -100,6 +100,16 @@ const GIT_VERBS: Record<string, string[]> = {
     "--to",
     SHA,
   ],
+  "plan-evidence": [
+    "plan-evidence",
+    "specs/s1",
+    "--phase",
+    "baseline",
+    "--repo",
+    ".",
+    "--default-ref",
+    "refs/remotes/origin/main",
+  ],
   "approve-check": [
     "approve-check",
     "specs/s1",
