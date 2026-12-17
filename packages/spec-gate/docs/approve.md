@@ -1262,8 +1262,8 @@ The token is not printed:
   that takes its password from `GITHUB_TOKEN` is not given it, and the two
   git calls of `intake` that talk to a remote (`ls-remote` and `fetch`) then
   go without it. Every other variable of the environment, such as `GH_TOKEN`,
-  is passed on unchanged apart from the `GIT_*` variables the runner already
-  removes.
+  is passed on unchanged, apart from the `GIT_*` variables and the `PATH`
+  entries the runner already removes.
 
 The permissions the token needs are listed under "Token and permissions".
 
