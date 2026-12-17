@@ -76,11 +76,12 @@ guard and lint jobs of `ci.yml`, without requiring the branch to be up to
 date); repository admins can bypass it. The warn-only `okf-staleness` check
 is deliberately not required. A tag ruleset restricts creating, moving and
 deleting tags that match a published package's tag pattern,
-`slop-detector/v*` and the moving action tag `v1`, to repository admins, so a push from an account or
-token without the admin role cannot start a publish run. The publish job of
-`publish-npm.yml` has no protected environment, so anyone with write access
-can still start a publish run by dispatching the workflow for an existing
-tag, from a branch whose copy of the workflow they may have edited; the
+`slop-detector/v*` and the moving action tag `v1`, to repository admins, so
+a push from an account or token without the admin role cannot start a
+publish run. The publish job of `publish-npm.yml` has no protected
+environment, so anyone with write access can still start a publish run by
+dispatching the workflow for an existing tag, from a branch whose copy of the
+workflow they may have edited; the
 "Verify tagged commit is on master" step stops a side-branch tag only while
 the workflow on that ref is unmodified. An environment with protection
 rules (required reviewers or a deployment ref policy), declared by the
@@ -158,8 +159,9 @@ git push --force-with-lease=refs/tags/v1:"$OLD" origin refs/tags/v1
 node .github/scripts/check-v1-tag.mjs
 ```
 
-The last command must print that `v1` and the release tag point at the same
-commit. The scheduled "v1 tag check" workflow
+The lease protects only the time between reading `OLD` and the push; a
+move made before `OLD` is read is not noticed. The last command must print
+that `v1` and the release tag point at the same commit. The scheduled "v1 tag check" workflow
 (`.github/workflows/v1-tag-check.yml`) runs the same script weekly and fails
 when a release forgot the move.
 

@@ -64,6 +64,8 @@ const cases = [
   ['patch decides when major and minor are equal', [['slop-detector/v0.11.2', 'annotated', 2], ['slop-detector/v0.11.10', 'annotated', 1], ['v1', 'annotated', 1]], OK, /v0\.11\.10/],
   ['patch decides, v1 on the lower patch', [['slop-detector/v0.11.2', 'annotated', 2], ['slop-detector/v0.11.10', 'annotated', 1], ['v1', 'annotated', 2]], FAIL, /v0\.11\.10/],
   ['major decides over a higher minor', [['slop-detector/v0.20.0', 'annotated', 2], ['slop-detector/v1.0.0', 'annotated', 1], ['v1', 'annotated', 1]], OK, /v1\.0\.0/],
+  ['lower minor with higher patch does not win', [['slop-detector/v0.9.5', 'annotated', 2], ['slop-detector/v0.11.0', 'annotated', 1], ['v1', 'annotated', 1]], OK, /v0\.11\.0/],
+  ['lower major with higher minor does not win', [['slop-detector/v2.5.0', 'annotated', 2], ['slop-detector/v10.0.0', 'annotated', 1], ['v1', 'annotated', 1]], OK, /v10\.0\.0/],
   ['other packages tags are ignored', [['slop-detector/v0.11.0', 'annotated', 1], ['okf-kit/v9.0.0', 'annotated', 2], ['v1', 'annotated', 1]], OK, /v0\.11\.0/],
 ];
 
