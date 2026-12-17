@@ -556,10 +556,14 @@ not parse there give `approval: "unreadable"` and the line `spec-gate:
 closure: approval level not readable (...)`. Neither changes a row, `ok` or
 the exit code, and with `required` or without the key there is no field and
 no line. With `--at-head` the run also refuses unless the spec directory
-equals the one of the evaluated head byte for byte (`worktree-not-head`) and
-unless the `bindings-log` check, run with that head and `--start` as the diff
-base, has no finding (`bindings-log-failed`, naming the finding codes only;
-`bindings-log-not-checked` when it could not run); without it nothing changes.
+equals the one of the evaluated head byte for byte (`worktree-not-head`),
+`spec.md` and `testplan.yaml` at the head are the copies the merged spec commit
+holds (`spec-changed-on-branch`: a branch that changes its own spec needs it
+merged first), and the `bindings-log` check, run with that head from the merged
+spec commit and from `--start`, has no finding (`bindings-log-failed`, naming
+the finding codes only; `bindings-log-not-checked` when it could not run);
+without it nothing changes. A hand edit inside a squash-merged spec's own pull
+request is not found; see "At the head" in [closure.md](closure.md).
 It is described in [closure.md](closure.md); the code lives in `src/closure/`.
 
 ## drift
@@ -579,8 +583,9 @@ exits 0 with no hit, 1 with a hit, and 2 on a usage error or a refusal. With
 `--allow-unmerged` a `--to` that is not on the default branch is accepted, the
 spec, test plan and bindings are read at the `--default-ref` commit alone (the
 work tree copies are not compared) and the report carries `allow_unmerged:
-true`; every other refusal stays. It is read-only and offline, and `discovery.md` (free text, no path grammar) is never
-matched. It is described in [drift.md](drift.md); the code lives in
+true`; every other refusal stays, and the spec directory is still located by
+name in the work tree (a link among its parents is refused). It is read-only
+and offline, and `discovery.md` (free text, no path grammar) is never matched. It is described in [drift.md](drift.md); the code lives in
 `src/drift/`.
 
 ## plan-evidence

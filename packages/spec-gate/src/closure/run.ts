@@ -235,18 +235,55 @@ interface Judged {
   ci: CiTarget[];
 }
 
+/** The merged copies of the two spec files, which closure judges. */
+interface MergedSpecFiles {
+  commit: string;
+  specText: string;
+  planText: string;
+}
+
+/**
+ * Whether `file` of the spec directory at `head` holds the text `merged`.
+ * Both sides are read from commits, never from the work tree. A file that is
+ * missing, not regular or not UTF-8 at the head is not the merged copy.
+ */
+function sameAtHead(
+  repo: string,
+  head: string,
+  specRel: string,
+  file: string,
+  merged: string,
+): boolean {
+  try {
+    return readBlobAtCommit(repo, head, `${specRel}/${file}`) === merged;
+  } catch (err) {
+    if (!(err instanceof LintGitError)) throw err;
+    if (
+      err.code === "git-failed" ||
+      err.code === "output-too-large" ||
+      err.code === "object-unreadable"
+    ) {
+      throw err;
+    }
+    return false;
+  }
+}
+
 /**
  * The checks of `--at-head`, as refusals: the spec directory of the work
- * tree equals the one `git.head` holds, and the `bindings-log` rule, run
- * alone from `git.diffBase`, has no finding. A rule that could not run for
- * an input that did not load is a refusal too, never a pass. Only the
- * finding codes are named: the findings themselves carry text from the spec
- * author.
+ * tree equals the one `git.head` holds, `spec.md` and `testplan.yaml` at
+ * `git.head` are the copies of the merged spec commit that closure judges,
+ * and the `bindings-log` rule, run alone, has no finding from the merged
+ * spec commit and, when `git.diffBase` is another commit, from it as well.
+ * A rule that could not run for an input that did not load is a refusal too,
+ * never a pass. Only the finding codes are named: the findings themselves
+ * carry text from the spec author.
  */
 function refuseUnlessAtHead(
   repo: string,
   specRel: string,
   specDir: string,
+  merged: MergedSpecFiles,
   git: { reference: string; diffBase: string; head: string },
 ): void {
   if (!specDirMatchesCommit(repo, git.head, specRel, specDir)) {
@@ -255,18 +292,51 @@ function refuseUnlessAtHead(
       "the spec directory of the work tree is not, byte for byte, the one the evaluated head commit holds; --at-head judges what that commit holds",
     );
   }
-  const run = checkBindingsLogAt(specDir, { repo, ...git });
-  if (!run.ran) {
-    refuse(
-      "bindings-log-not-checked",
-      `the bindings log is not checked: the input ${run.input} of the spec directory did not load`,
-    );
+  for (const [file, text] of [
+    [SPEC_FILE, merged.specText],
+    [TESTPLAN_FILE, merged.planText],
+  ] as const) {
+    if (!sameAtHead(repo, git.head, specRel, file, text)) {
+      refuse(
+        "spec-changed-on-branch",
+        `${file} at the evaluated head is not, byte for byte, the copy the merged spec commit ${merged.commit} holds, which is the one closure judges; a branch that changes its own spec needs the spec merged first`,
+      );
+    }
   }
-  if (run.findings.length > 0) {
-    const codes = [...new Set(run.findings.map((f) => f.code))].sort();
+  // The merged spec commit anchors the log the spec was merged with; --start
+  // anchors the log a later merge extended. Either finding refuses.
+  const bases: { label: string; diffBase: string }[] = [
+    { label: "--start", diffBase: git.diffBase },
+  ];
+  if (git.diffBase !== merged.commit) {
+    bases.unshift({
+      label: "the merged spec commit",
+      diffBase: merged.commit,
+    });
+  }
+  const measured: string[] = [];
+  for (const base of bases) {
+    const run = checkBindingsLogAt(specDir, {
+      repo,
+      reference: git.reference,
+      diffBase: base.diffBase,
+      head: git.head,
+    });
+    if (!run.ran) {
+      refuse(
+        "bindings-log-not-checked",
+        `the bindings log is not checked: the input ${run.input} of the spec directory did not load`,
+      );
+    }
+    if (run.findings.length > 0) {
+      const codes = [...new Set(run.findings.map((f) => f.code))].sort();
+      measured.push(`measured from ${base.label} (${codes.join(", ")})`);
+    }
+  }
+  if (measured.length > 0) {
     refuse(
       "bindings-log-failed",
-      `the bindings at the evaluated head are not the ones the bindings log records, measured from --start (${codes.join(", ")}); change bindings through spec-gate bind`,
+      `the bindings at the evaluated head are not the ones the bindings log records, ${measured.join("; ")}; change bindings through spec-gate bind`,
     );
   }
 }
@@ -420,15 +490,20 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   }
 
   // `--at-head`: the spec directory is what the evaluated head commit holds,
-  // byte for byte, and its bindings are what the bindings log says they are.
-  // The diff base is `--start`: after the merge the lint's own base is the
-  // tip itself, which would pass a binding changed by hand.
+  // byte for byte, the two spec files are the merged copies that are judged,
+  // and the bindings are what the bindings log says they are. The log is
+  // checked from the merged spec commit and from `--start`: after the merge
+  // the lint's own base is the tip itself, which would pass a binding changed
+  // by hand, and after a squash of the spec `--start` alone would take
+  // whatever `bindings.yaml` held there as the anchor.
   if (request.atHead === true) {
-    refuseUnlessAtHead(repo, specRel, specDir, {
-      reference: defaultCommit,
-      diffBase: start,
-      head,
-    });
+    refuseUnlessAtHead(
+      repo,
+      specRel,
+      specDir,
+      { commit: specCommit, specText: specText!, planText: planText! },
+      { reference: defaultCommit, diffBase: start, head },
+    );
   }
 
   // The command set at commands_ref, trusted only on the default branch.

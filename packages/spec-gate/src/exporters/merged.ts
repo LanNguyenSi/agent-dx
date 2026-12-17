@@ -93,6 +93,47 @@ function parseInput<T>(
   );
 }
 
+/** The refusal of a spec directory path that git reads do not accept. */
+function pathInvalid(specRel: string): ExportError {
+  return new ExportError(
+    "path-invalid",
+    `${specRel} is not a path this command can read from a commit (names must use letters, digits, '.', '_' and '-' in '/'-separated segments)`,
+  );
+}
+
+/**
+ * With `commitOnly` the spec directory is located in the work tree by name
+ * and everything is read at the commit, so a link among its parents would
+ * move that place to another directory of the repository whose copy at the
+ * commit is read instead. The parents below the repository root are walked
+ * as the caller spelled them; a link among them is refused. A spec
+ * directory that is itself a link is refused before this.
+ */
+function refuseLinkedParent(root: string, specDir: string): void {
+  let current = path.dirname(path.resolve(specDir));
+  for (;;) {
+    let real: string;
+    try {
+      real = fs.realpathSync.native(current);
+    } catch {
+      throw new ExportError(
+        "spec-dir-invalid",
+        "a parent of the spec directory could not be resolved",
+      );
+    }
+    if (real === root) return;
+    if (specDirState(current) === "symlink") {
+      throw new ExportError(
+        "spec-dir-invalid",
+        "a parent of the spec directory below the repository root is a symlink; with --allow-unmerged the directory is located by name and must not be reached through a link",
+      );
+    }
+    const up = path.dirname(current);
+    if (up === current) return;
+    current = up;
+  }
+}
+
 /**
  * Resolve `--repo` and `--default-ref`, refuse anything that is not a
  * proposed spec of the repository, and require every spec file to be equal
@@ -186,10 +227,12 @@ export function loadMergedSpecDir(
   const commitOnly = request.commitOnly === true;
   let probed: boolean;
   if (commitOnly) {
+    refuseLinkedParent(root, specDir);
     try {
       probed = probeArtefactAtCommit(toplevel, commit, specRel);
     } catch (err) {
       if (!(err instanceof LintGitError)) throw err;
+      if (err.code === "path-invalid") throw pathInvalid(specRel);
       throw new ExportError(
         "git-failed",
         `whether ${specRel} holds a probe artefact at ${request.defaultRef} (${commit}) could not be read`,
@@ -253,12 +296,7 @@ export function loadMergedSpecDir(
           `${rel} ${at} is larger than ${MAX_OUTPUT_BYTES} bytes, the limit of a spec file`,
         );
       }
-      if (err.code === "path-invalid") {
-        throw new ExportError(
-          "path-invalid",
-          `${specRel} is not a path this command can read from a commit (names must use letters, digits, '.', '_' and '-' in '/'-separated segments)`,
-        );
-      }
+      if (err.code === "path-invalid") throw pathInvalid(specRel);
       throw new ExportError(
         "git-failed",
         `${rel} could not be read from ${at}`,

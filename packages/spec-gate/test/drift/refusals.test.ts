@@ -3,11 +3,10 @@
  * or a path the check cannot judge is `{ ok: false, code }` with no report.
  * The CLI exit 2 and the stderr line are checked in `cli.test.ts`.
  *
- * Two codes of the git layer are not reproducible here offline: `git-failed`
- * and `output-too-large` are exercised by the shared git runner tests
- * (`test/lint/git`), which inject a failing git and an oversized output
- * directly; nothing an offline repository can produce drives the drift
- * runner to them.
+ * `output-too-large` is exercised by the shared git runner tests
+ * (`test/lint/git`), which inject an oversized output directly; nothing an
+ * offline repository can produce drives the drift runner to it. `git-failed`
+ * is reached below by removing an object the default commit's tree needs.
  */
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -313,5 +312,60 @@ describe("drift refusals with --allow-unmerged", () => {
       allowUnmerged: true,
     });
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("drift refusals that read the repository at the default commit", () => {
+  /** Another copy of the spec directory on the default branch, at `rel`; returns the new tip. */
+  async function copySpecTo(r: DriftRepo, rel: string): Promise<string> {
+    fs.cpSync(r.spec, `${r.dir}/${rel}`, { recursive: true });
+    await git(r.dir, ["add", "-A"], 30);
+    await git(r.dir, ["commit", "-q", "-m", "a copy of the spec"], 30);
+    const tip = await git(r.dir, ["rev-parse", "HEAD"], 30);
+    await git(r.dir, ["update-ref", REMOTE_MAIN, tip], 30);
+    return tip;
+  }
+
+  function run(r: DriftRepo, to: string, allowUnmerged: boolean) {
+    return runDrift(r.spec, {
+      ...driftRequest(r, to),
+      ...(allowUnmerged ? { allowUnmerged: true } : {}),
+    });
+  }
+
+  it("a parent of the spec directory that is a symlink is refused with the flag, whatever it points at", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    const to = await copySpecTo(r, "archive/s1");
+    // The control: the same repository, no link, is read.
+    expect(run(r, to, true).ok).toBe(true);
+    // A branch that makes `specs` a link to the directory that holds a
+    // merged copy of the same name would have that copy read instead.
+    fs.rmSync(`${r.dir}/specs`, { recursive: true });
+    fs.symlinkSync(`${r.dir}/archive`, `${r.dir}/specs`);
+    const result = run(r, to, true);
+    expect(result.ok ? "a report" : result.code).toBe("spec-dir-invalid");
+  });
+
+  it.each([false, true])(
+    "a spec directory name git reads do not accept is path-invalid, with the flag %s",
+    async (allowUnmerged) => {
+      const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+      const to = await copySpecTo(r, "specs/s 1");
+      const result = runDrift(`${r.dir}/specs/s 1`, {
+        ...driftRequest(r, to),
+        ...(allowUnmerged ? { allowUnmerged: true } : {}),
+      });
+      expect(result.ok ? "a report" : result.code).toBe("path-invalid");
+    },
+  );
+
+  it("a tree of the default commit that git cannot read is git-failed with the flag", async () => {
+    const r = await repo({ steps: [{ "docs/a.md": "x\n" }] });
+    // The spec directory's own tree object goes missing: reading whether it
+    // holds a probe artefact fails in git, and the run is refused.
+    const tree = await git(r.dir, ["rev-parse", `${r.default}:${SPEC_REL}`]);
+    fs.rmSync(`${r.dir}/.git/objects/${tree.slice(0, 2)}/${tree.slice(2)}`);
+    const result = run(r, r.default, true);
+    expect(result.ok ? "a report" : result.code).toBe("git-failed");
   });
 });

@@ -9,7 +9,8 @@ touched, or a bound test's file or fixtures moved. It is read-only and
 offline: the spec, the test plan and the bindings are read from the
 `--default-ref` tree through the same merged check `export` runs (see
 [export.md](export.md)), never from the work tree beyond that check's
-byte-equality test, and the changed paths come from one `git diff-tree` of
+byte-equality test (without `--allow-unmerged`; with it the work tree copies
+are not compared, see "Before the merge"), and the changed paths come from one `git diff-tree` of
 `base_commit` with `--to` through the hardened git layer (see "Git inputs" in
 [lint.md](lint.md)). It never writes and fetches nothing.
 
@@ -26,7 +27,7 @@ spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit> [--all
 
 | Flag | Meaning |
 |---|---|
-| `<spec-dir>` | the spec directory inside `--repo`; its `spec.md`, `testplan.yaml` and `bindings.yaml` are read at the `--default-ref` commit and must be unchanged in the work tree |
+| `<spec-dir>` | the spec directory inside `--repo`; its `spec.md`, `testplan.yaml` and `bindings.yaml` are read at the `--default-ref` commit and must be unchanged in the work tree (without `--allow-unmerged`; the directory is located by name in the work tree in either case) |
 | `--repo <dir>` | the trusted checkout root, as for `lint`; never discovered from the spec directory |
 | `--default-ref <ref>` | the full ref name of the fetched default branch (for example `refs/remotes/origin/main`), resolved offline; the spec, test plan and bindings are read there |
 | `--to <commit>` | the full id of the commit changes are measured to: `base_commit` or a descendant of it, on `--default-ref` (without `--allow-unmerged`) |
@@ -54,7 +55,7 @@ Each of these is a refusal: one line on stderr, `spec-gate: drift: <code>:
 | `unknown-argument` | the command line held an argument or option the verb does not know (the verb knows `--repo`, `--default-ref`, `--to` and `--allow-unmerged`), including a `<spec-dir>` that starts with `-` (a value so given is not repeated) |
 | `to-invalid` | `--to` is not a full commit id (40 or 64 lower-case hex digits) |
 | `git-input-invalid` | `--repo` or `--default-ref` does not resolve, validated as for `lint`; as for `closure`, a shallow repository and several merge bases are not refused, since the range is given by `--to` |
-| the export merged-check codes (`spec-dir-invalid`, `not-merged`, `not-proposed`, `spec-invalid`, `testplan-invalid`, `bindings-invalid`, `not-utf8`, ...) | the three spec files are not byte-equal in the work tree and at `--default-ref`, or the spec there is not a proposed spec that parses |
+| the export merged-check codes (`spec-dir-invalid`, `not-merged`, `not-proposed`, `spec-invalid`, `testplan-invalid`, `bindings-invalid`, `not-utf8`, ...) | the three spec files are not byte-equal in the work tree and at `--default-ref` (with `--allow-unmerged` that comparison is not made), or the spec there is not a proposed spec that parses; with `--allow-unmerged` a spec directory that is, or is reached through, a symbolic link is `spec-dir-invalid` and a directory name the git reads do not accept is `path-invalid`, as without it |
 | `binding-path-not-canonical`, `binding-path-glob` | a binding `file` or `fixtures` entry export cannot judge; checked by the merged check, before any path is compared |
 | `to-not-a-commit` | `--to` is a well-formed id but no commit of the repository |
 | `base-untrusted` | the spec's `base_commit` is not the full id of a commit on `--default-ref`: it must be an ancestor of the `--default-ref` commit |
@@ -82,6 +83,11 @@ such as the tip of a work branch. The spec is still the merged one:
   there, for example), changes nothing in the report; the same goes for a
   `review/coldread.probe.md` that only the work tree holds (the probe artefact
   is looked for at the `--default-ref` commit).
+- The directory is still located by name in the work tree: a spec directory
+  that a branch removed or moved is refused (`git-input-invalid`, the spec
+  directory is not inside the repository), and a parent of the directory below
+  the repository root that is a symbolic link is `spec-dir-invalid`, so that
+  no edit on the branch makes the run read another merged directory.
 - The `to-not-on-default` refusal is the only one the flag lifts. Every other
   refusal stays: `base_commit` must be an ancestor of the `--default-ref`
   commit, `--to` must be `base_commit` or a descendant of it, the spec at the
@@ -160,7 +166,9 @@ One JSON line, `spec-gate-drift/1`, fields in this order:
   matched against nothing. It is listed under `review_only` for a reader.
 - The spec files themselves as drift: the merged check requires them byte-equal
   in the work tree and at `--default-ref`, so a change to them is a refusal,
-  not a hit.
+  not a hit. With `--allow-unmerged` that comparison is not made: a change to
+  them on the branch is neither a refusal nor a hit, and the report is about
+  the spec as the default branch holds it.
 - Whether a change was a good one: the check reports which named paths moved,
   not whether the change is acceptable. A Non-goal path hit is a
   `interrupt_candidates` entry for a human, not a verdict.

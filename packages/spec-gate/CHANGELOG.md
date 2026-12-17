@@ -22,18 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plan and bindings are then read from the `--default-ref` commit alone and the
   work tree copies are not compared, so a `bindings.yaml` that `spec-gate bind`
   changed on the branch does not refuse, and no edit in the work tree or on the
-  branch changes the result. Every other refusal stays, and the report says
+  branch changes the result; the spec directory is still located by name in the
+  work tree, and a symbolic link among its parents is refused
+  (`spec-dir-invalid`). Every other refusal stays, and the report says
   `allow_unmerged: true` so that it is not read as a check of merged work.
   Without the flag the command and its report are unchanged.
 - `spec-gate closure --at-head` judges exactly what the evaluated head commit
   holds: it refuses (`worktree-not-head`) unless the spec directory equals the
-  head's byte for byte, and then runs the `bindings-log` check with that head
-  and `--start` as the diff base. A binding changed by hand instead of through
-  `spec-gate bind` is refused (`bindings-log-failed`, naming finding codes
-  only; `bindings-log-not-checked` when the check could not run) before the
-  work is merged and after a merge commit, a squash merge of the work and a
-  squash merge of the spec. Without the flag the report and the exit code are
-  unchanged.
+  head's byte for byte, refuses (`spec-changed-on-branch`) unless `spec.md` and
+  `testplan.yaml` at the head are the copies the merged spec commit holds (a
+  branch that changes its own spec needs it merged first), and then runs the
+  `bindings-log` check with that head from the merged spec commit and, when
+  `--start` is another commit, from `--start` as well. A binding changed by
+  hand instead of through `spec-gate bind` is refused (`bindings-log-failed`,
+  naming finding codes only; `bindings-log-not-checked` when the check could
+  not run) before the work is merged and after a merge commit, a squash merge
+  of the work and a squash merge of the spec. Not found: a hand-written bind
+  entry with a valid hash chain, and, when the spec was squash merged, a hand
+  edit made inside the spec's own pull request after `propose` or squashed
+  together with a change of `spec.md` or `testplan.yaml`; `docs/closure.md`
+  says why. Without the flag the report and the exit code are unchanged.
 - `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
   --default-ref <ref>` prints one JSON line (`spec-gate-evidence-plan/1`) that
   tells a runner outside spec-gate which command to run for which test-plan

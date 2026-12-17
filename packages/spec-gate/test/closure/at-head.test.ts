@@ -14,14 +14,21 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runClosure } from "../../src/closure/index.js";
 import type { ClosureResult } from "../../src/closure/index.js";
-import { build, land, type MergeHow } from "../approve/helpers.js";
-import { REMOTE_MAIN, type Repo } from "../lint/git-helpers.js";
-import { bindOk, commitSpec } from "../state/helpers.js";
+import { build, land, propose, type MergeHow } from "../approve/helpers.js";
+import {
+  REMOTE_MAIN,
+  refreshColdread,
+  type Repo,
+} from "../lint/git-helpers.js";
+import { bindOk, commitSpec, readSpec, writeSpec } from "../state/helpers.js";
 import { writeEvidence } from "./helpers.js";
 
 type Landing = "merge-commit" | "squash";
 type WorkState = "before-merge" | "after-merge-commit" | "after-squash";
 type Change = "bind" | "hand";
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type RepoStep = (repo: Repo) => Promise<void> | void;
 
 interface Scene {
   repo: Repo;
@@ -120,6 +127,191 @@ describe("spec-gate closure --at-head", { timeout: 120_000 }, () => {
     );
   });
 
+  describe.each(SPEC_LANDINGS)(
+    "the spec landed by a %s, the spec files of the branch",
+    (specLanding) => {
+      /** A branch off the merged spec commit; `edit` runs in its work tree, the result is committed. */
+      async function branch(edit: RepoStep) {
+        const built = await build();
+        const landed = await land(built, specLanding as MergeHow);
+        const { repo } = built;
+        await repo.checkout("work", landed.landed);
+        await edit(repo);
+        await commitSpec(repo, "the work");
+        return { repo, start: landed.landed } satisfies Scene;
+      }
+      const handEdit = (repo: Repo) => {
+        writeSpec(
+          repo,
+          "bindings.yaml",
+          readSpec(repo, "bindings.yaml").replace(
+            "rejects old token",
+            "a name nobody bound",
+          ),
+        );
+      };
+
+      it.each([
+        [
+          "spec.md changed",
+          (repo: Repo) => {
+            writeSpec(
+              repo,
+              "spec.md",
+              `${readSpec(repo, "spec.md")}\nA sentence added on the branch.\n`,
+            );
+          },
+        ],
+        [
+          "testplan.yaml changed",
+          (repo: Repo) => {
+            writeSpec(
+              repo,
+              "testplan.yaml",
+              readSpec(repo, "testplan.yaml").replace(
+                "the message reads well",
+                "the message reads differently",
+              ),
+            );
+          },
+        ],
+        [
+          "a hand-changed selector, the id of spec.md changed, status draft, bindings.log dropped",
+          (repo: Repo) => {
+            handEdit(repo);
+            writeSpec(
+              repo,
+              "spec.md",
+              readSpec(repo, "spec.md")
+                .replace(/^id: .*$/m, "id: another-spec")
+                .replace(/^status: .*$/m, "status: draft"),
+            );
+            fs.rmSync(path.join(repo.spec, "bindings.log"));
+          },
+        ],
+        [
+          "a hand-changed selector, the id changed and the spec proposed again with a fresh log",
+          async (repo: Repo) => {
+            handEdit(repo);
+            writeSpec(
+              repo,
+              "spec.md",
+              readSpec(repo, "spec.md")
+                .replace(/^id: .*$/m, "id: another-spec")
+                .replace(/^status: .*$/m, "status: draft"),
+            );
+            fs.rmSync(path.join(repo.spec, "bindings.log"));
+            refreshColdread(repo);
+            await commitSpec(repo, "back to a draft");
+            await propose(repo);
+          },
+        ],
+      ])(
+        "%s: refused as changed, even when a bind was made",
+        async (_name, edit) => {
+          const s = await branch(async (repo) => {
+            await edit(repo);
+          });
+          const result = await closure(s, { atHead: true });
+          expect(result.ok).toBe(false);
+          if (result.ok) return;
+          expect(result.code).toBe("spec-changed-on-branch");
+          expect(result.message).toContain("needs the spec merged first");
+          // Without the flag the work tree is judged as before.
+          expect((await closure(s)).ok).toBe(true);
+        },
+      );
+    },
+  );
+
+  describe.each(SPEC_LANDINGS)(
+    "the spec landed by a %s, a later --start",
+    (specLanding) => {
+      /** Main moves on by `onMain` (committed there), and `work` leaves the commit that did. */
+      async function later(onMain: RepoStep): Promise<Scene> {
+        const built = await build();
+        const landed = await land(built, specLanding as MergeHow);
+        const { repo } = built;
+        await repo.checkout("main");
+        await onMain(repo);
+        await repo.sh("add", "-A");
+        const start = await repo.commit({}, "after the spec");
+        await repo.setRef(REMOTE_MAIN, start);
+        await repo.checkout("work", start);
+        expect(landed.landed).not.toBe(start);
+        return { repo, start };
+      }
+
+      it("a hand edit that landed between the spec and --start is refused", async () => {
+        const s = await later((repo) => {
+          writeSpec(
+            repo,
+            "bindings.yaml",
+            readSpec(repo, "bindings.yaml").replace(
+              "rejects old token",
+              "a name nobody bound",
+            ),
+          );
+        });
+        const result = await closure(s, { atHead: true });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe("bindings-log-failed");
+        expect(result.message).toContain(
+          "measured from the merged spec commit (replay-mismatch)",
+        );
+      });
+
+      it("a bind entry merged after the spec and rewritten on the branch is refused", async () => {
+        const s = await later((repo) => {
+          bindOk(repo, "TP-1", { status: "new", selector: "a new name" });
+        });
+        const log = path.join(s.repo.spec, "bindings.log");
+        fs.writeFileSync(
+          log,
+          fs.readFileSync(log, "utf8").replace("a new name", "another name"),
+        );
+        writeSpec(
+          s.repo,
+          "bindings.yaml",
+          readSpec(s.repo, "bindings.yaml").replace(
+            "a new name",
+            "another name",
+          ),
+        );
+        await commitSpec(s.repo, "rewrite the merged entry");
+        const result = await closure(s, { atHead: true });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe("bindings-log-failed");
+        expect(result.message).toContain("measured from --start (");
+        expect(result.message).toContain("log-rewritten");
+      });
+
+      it("honest binds before and after --start pass", async () => {
+        const s = await later((repo) => {
+          bindOk(repo, "TP-1", { status: "new", selector: "a new name" });
+        });
+        bindOk(s.repo, "TP-2", { status: "existing", selector: "login again" });
+        await commitSpec(s.repo, "bind after the start");
+        const result = await closure(s, { atHead: true });
+        expect(result.ok, JSON.stringify(result)).toBe(true);
+      });
+    },
+  );
+
+  it("a branch that changes specs_root in the settings does not change the result", async () => {
+    const s = await scene("merge-commit", "bind", "before-merge");
+    fs.writeFileSync(
+      path.join(s.repo.dir, ".spec-gate", "config.yaml"),
+      "approvers: [Alice, bob, dev]\nagent_identities: [Spec-Bot]\nspecs_root: elsewhere\n",
+    );
+    await s.repo.sh("add", "-A");
+    await s.repo.commit({}, "move the spec root");
+    const result = await closure(s, { atHead: true });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+  });
+
   it("without the flag a binding changed by hand gives a report and no refusal, as before", async () => {
     const s = await scene("squash", "hand", "after-merge-commit");
     const result = await closure(s);
@@ -150,15 +342,16 @@ describe("spec-gate closure --at-head", { timeout: 120_000 }, () => {
     expect(!result.ok && result.code).toBe("worktree-not-head");
   });
 
-  it("a bindings log that cannot be checked is a refusal, not a pass", async () => {
-    // The head's test plan does not parse: the rule has no input to run on.
-    // The closing check itself reads the plan at the merged spec commit.
+  it("a test plan that does not parse at the head is a refusal, not a pass", async () => {
+    // The closing check itself reads the plan at the merged spec commit, so
+    // it is the copy comparison that refuses a head the log rule could not
+    // read either.
     const s = await scene("merge-commit", "bind", "before-merge");
     const file = path.join(s.repo.spec, "testplan.yaml");
     fs.writeFileSync(file, "- id: [unclosed\n");
     await commitSpec(s.repo, "a broken test plan");
     const result = await closure(s, { atHead: true });
-    expect(!result.ok && result.code).toBe("bindings-log-not-checked");
+    expect(!result.ok && result.code).toBe("spec-changed-on-branch");
     expect((await closure(s)).ok).toBe(true);
   });
 });
