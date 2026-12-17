@@ -501,6 +501,7 @@ describe(
           repository: REPOSITORY,
           pullRequest: NO_PULL_REQUEST,
           token: TOKEN,
+          timeoutMs: 10_000,
         },
       ]);
     });
@@ -523,6 +524,96 @@ describe(
       if (run.result.ok) return;
       expect(run.result.code).toBe("token-missing");
     });
+
+    it.each([
+      ["leading spaces", `  ${TOKEN}`],
+      ["a trailing line break", `${TOKEN}\n`],
+      ["a trailing CRLF", `${TOKEN}\r\n`],
+    ])(
+      "%s around GITHUB_TOKEN: the adapter gets the token as if it had none",
+      async (_what, raw) => {
+        const s = await scenario();
+        writeEvidence(s.repo, "TP-2", [ci(s.spec)]);
+        const run = await closureWithHost(s, fakeHost().host, {
+          env: { GITHUB_TOKEN: raw },
+        });
+        expect(run.result.ok).toBe(true);
+        expect(run.hostOptions.map((o) => o.token)).toEqual([TOKEN]);
+      },
+    );
+
+    it.each([["  "], ["\n"], [" \t\r\n"]])(
+      "a GITHUB_TOKEN of whitespace only (%j) reads as no token",
+      async (raw) => {
+        const s = await scenario();
+        const run = await closureWithHost(s, fakeHost().host, {
+          env: { GITHUB_TOKEN: raw },
+        });
+        expect(run.result.ok).toBe(false);
+        if (run.result.ok) return;
+        expect(run.result.code).toBe("token-missing");
+        expect(run.hostOptions).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["a b"],
+      ["tok\tab"],
+      ["tö"],
+      ["to\u0000ken"],
+      ["x".repeat(4097)],
+    ])(
+      "refuses a GITHUB_TOKEN the real adapter cannot send (%j), naming the variable and not the value",
+      async (raw) => {
+        const s = await scenario();
+        const run = await closureWithHost(s, null, {
+          real: true,
+          env: { GITHUB_TOKEN: raw },
+        });
+        expect(run.result.ok).toBe(false);
+        if (run.result.ok) return;
+        expect(run.result.code).toBe("host-input-invalid");
+        expect(run.result.message).toBe(
+          "github: GITHUB_TOKEN must be printable ASCII without a space, 1 to 4096 characters",
+        );
+        expect(run.result.message).not.toContain(raw);
+      },
+    );
+
+    it.each([
+      ["unset: 10 seconds", {}, 10_000],
+      ["a value", { SPEC_GATE_GITHUB_TIMEOUT: "25" }, 25_000],
+      [
+        "the git setting does not set it",
+        { SPEC_GATE_GIT_TIMEOUT: "99" },
+        10_000,
+      ],
+    ])("the time limit of a request, %s", async (_what, extra, timeoutMs) => {
+      const s = await scenario();
+      writeEvidence(s.repo, "TP-2", [ci(s.spec)]);
+      const run = await closureWithHost(s, fakeHost().host, {
+        env: { GITHUB_TOKEN: TOKEN, ...extra },
+      });
+      expect(run.result.ok).toBe(true);
+      expect(run.hostOptions.map((o) => o.timeoutMs)).toEqual([timeoutMs]);
+    });
+
+    it.each([[""], ["0"], ["3601"], ["abc"], ["1.5"]])(
+      "refuses SPEC_GATE_GITHUB_TIMEOUT=%j, naming the variable and not the value, before any host is made",
+      async (raw) => {
+        const s = await scenario();
+        const run = await closureWithHost(s, fakeHost().host, {
+          env: { GITHUB_TOKEN: TOKEN, SPEC_GATE_GITHUB_TIMEOUT: raw },
+        });
+        expect(run.result.ok).toBe(false);
+        if (run.result.ok) return;
+        expect(run.result.code).toBe("host-input-invalid");
+        expect(run.result.message).toBe(
+          "SPEC_GATE_GITHUB_TIMEOUT must be a whole number of seconds from 1 to 3600, written in plain decimal digits",
+        );
+        expect(run.hostOptions).toEqual([]);
+      },
+    );
 
     it("refuses an unknown argument or option without repeating it", async () => {
       const s = await scenario();

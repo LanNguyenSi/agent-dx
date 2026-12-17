@@ -57,6 +57,8 @@ afterEach(() => {
 });
 
 const AT = `github: GET ${PULL_PATH}`;
+/** What a request that ran out of time says, and where its limit is set. */
+const TIMED_OUT = "timed out; the limit is set with SPEC_GATE_GITHUB_TIMEOUT";
 
 describe("errors: statuses", () => {
   it.each([
@@ -197,7 +199,7 @@ describe("errors: time", () => {
       const spy = shortTimeouts();
       stub.on(PULL_PATH, { hang: "before-headers" });
       const error = await failing(hostAt(stub).pullRequest());
-      expect(error.message).toBe(`${AT} failed (timed out)`);
+      expect(error.message).toBe(`${AT} failed (${TIMED_OUT})`);
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith(GITHUB_TIMEOUT_MS);
     },
@@ -210,7 +212,7 @@ describe("errors: time", () => {
       const spy = shortTimeouts();
       stub.on(PULL_PATH, { hang: "mid-body" });
       const error = await failing(hostAt(stub).pullRequest());
-      expect(error.message).toBe(`${AT} answered 200 (timed out)`);
+      expect(error.message).toBe(`${AT} answered 200 (${TIMED_OUT})`);
       expect(spy).toHaveBeenCalledTimes(1);
     },
   );
@@ -520,7 +522,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "before-headers" },
       shortLimits: true,
-      expect: { error: `${AT} failed (timed out)` },
+      expect: { error: `${AT} failed (${TIMED_OUT})` },
     },
   },
   {
@@ -547,7 +549,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "before-headers" },
       shortLimits: true,
-      expect: { error: `${AT} failed (timed out)` },
+      expect: { error: `${AT} failed (${TIMED_OUT})` },
     },
   },
   {
@@ -732,7 +734,7 @@ const CONJUNCTS: {
     row: {
       reply: { hang: "mid-body" },
       shortLimits: true,
-      expect: { error: `${AT} answered 200 (timed out)` },
+      expect: { error: `${AT} answered 200 (${TIMED_OUT})` },
     },
   },
   {

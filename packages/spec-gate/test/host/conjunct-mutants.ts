@@ -2208,7 +2208,7 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   { id: "C-GET-05", match: 'redirect: "manual",', with: 'redirect: "follow",' },
   {
     id: "C-GET-06",
-    match: "signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),",
+    match: "signal: AbortSignal.timeout(timeoutMs),",
     with: "",
   },
   {
@@ -2329,8 +2329,8 @@ const errors: Omit<ConjunctMutant, "table">[] = [
   },
   {
     id: "C-FAL-02",
-    match: "reason === undefined ? head : `${head} (${reason})`",
-    with: "`${head} (${reason})`",
+    match: "reason === undefined ? head : `${head} (${reasonPhrase(reason)})`",
+    with: "`${head} (${reasonPhrase(reason)})`",
   },
   {
     id: "C-FAL-03",

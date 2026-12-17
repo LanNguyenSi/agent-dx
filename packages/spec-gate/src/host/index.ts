@@ -12,3 +12,4 @@ export {
   type GitHubBranchOptions,
   type GitHubHostOptions,
 } from "./github.js";
+export { GITHUB_TIMEOUT_ENV } from "./request-limits.js";

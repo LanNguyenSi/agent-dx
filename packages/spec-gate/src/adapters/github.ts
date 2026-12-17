@@ -58,7 +58,12 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { isLogin } from "../approve/logins.js";
-import { holdsToken, readToken, TOKEN_VARIABLE } from "../cli-host.js";
+import {
+  holdsToken,
+  readHostTimeout,
+  readToken,
+  TOKEN_VARIABLE,
+} from "../cli-host.js";
 import {
   fenceCloser,
   fenceOpener,
@@ -565,7 +570,10 @@ export interface GitHubIntakeOptions {
   gitTimeout?: string | undefined;
   /** `--api-url`: the API root of the host. */
   apiUrl?: string | undefined;
-  /** Where `GITHUB_TOKEN` and `SPEC_GATE_GIT_TIMEOUT` are read from. */
+  /**
+   * Where `GITHUB_TOKEN`, `SPEC_GATE_GITHUB_TIMEOUT` and
+   * `SPEC_GATE_GIT_TIMEOUT` are read from.
+   */
   env?: NodeJS.ProcessEnv | undefined;
   /** A replacement for the global `fetch`. A seam for tests only. */
   fetch?: typeof globalThis.fetch | undefined;
@@ -604,12 +612,16 @@ async function runIntakeGithub(
     );
   }
   const { repository, number } = parseIssue(options.issue, options.githubRepo);
-  const token = readToken(options.env ?? process.env);
+  const env = options.env ?? process.env;
+  const token = readToken(env);
+  const timeout = readHostTimeout(env);
+  if (!timeout.ok) throw new IntakeError("bad-github-input", timeout.message);
   let reader;
   try {
     reader = createGitHubReader({
       repository,
       token,
+      timeoutMs: timeout.timeoutMs,
       ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
       fetch: options.fetch ?? globalThis.fetch,
     });

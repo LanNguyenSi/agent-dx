@@ -87,7 +87,9 @@ describe("init: the proposal per answer of the host", () => {
       review_enforcement: "require",
       reason: expect.stringContaining("the host enforces a review"),
     });
-    expect(asked).toEqual([{ repository: REPO, branch: "main", token: TOKEN }]);
+    expect(asked).toEqual([
+      { repository: REPO, branch: "main", token: TOKEN, timeoutMs: 10_000 },
+    ]);
   });
 
   it("a host that cannot be read: report, and the reason says what an approval no longer says", async () => {
@@ -146,6 +148,7 @@ describe("init: the proposal per answer of the host", () => {
         repository: REPO,
         branch: "release/1.x",
         token: TOKEN,
+        timeoutMs: 10_000,
         apiUrl: "https://ghe.test",
       },
     ]);
@@ -254,6 +257,7 @@ describe("init: host flags that do not fit", () => {
     ["no variable", {}],
     ["an empty variable", { GITHUB_TOKEN: "" }],
     ["a token under another name", { GH_TOKEN: TOKEN }],
+    ["whitespace only", { GITHUB_TOKEN: " \t\r\n" }],
   ])(
     "no token (%s): refused, the host is not asked and nothing is written",
     async (_what, env) => {
@@ -263,6 +267,56 @@ describe("init: host flags that do not fit", () => {
       expect(result.stderr).toMatch(
         /^spec-gate: init: token_missing: --github-repo needs a token in the environment variable GITHUB_TOKEN/,
       );
+      expect(asked).toEqual([]);
+      expect(installs()).toBe(0);
+      expect(tree(dir)).toEqual([]);
+    },
+  );
+});
+
+describe("init: the token and the time limit as the environment holds them", () => {
+  it.each([
+    ["leading spaces", `  ${TOKEN}`],
+    ["a trailing line break", `${TOKEN}\n`],
+    ["a trailing CRLF", `${TOKEN}\r\n`],
+  ])(
+    "%s around GITHUB_TOKEN: the host gets the token as if it had none",
+    async (_what, raw) => {
+      const { result, asked } = await run(HOST, "enforced", {
+        GITHUB_TOKEN: raw,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(asked.map((o) => o.token)).toEqual([TOKEN]);
+    },
+  );
+
+  it.each([
+    ["unset: 10 seconds", {}, 10_000],
+    ["a value", { SPEC_GATE_GITHUB_TIMEOUT: "25" }, 25_000],
+    [
+      "the git setting does not set it",
+      { SPEC_GATE_GIT_TIMEOUT: "99" },
+      10_000,
+    ],
+  ])("the time limit of a request, %s", async (_what, extra, timeoutMs) => {
+    const { result, asked } = await run(HOST, "enforced", { ...ENV, ...extra });
+    expect(result.exitCode).toBe(0);
+    expect(asked.map((o) => o.timeoutMs)).toEqual([timeoutMs]);
+  });
+
+  it.each([[""], ["0"], ["3601"], ["abc"], ["1.5"]])(
+    "refuses SPEC_GATE_GITHUB_TIMEOUT=%j, naming the variable and not the value; the host is not asked and nothing is written",
+    async (raw) => {
+      const { result, asked, installs, dir } = await run(HOST, "enforced", {
+        ...ENV,
+        SPEC_GATE_GITHUB_TIMEOUT: raw,
+      });
+      expect(result).toEqual({
+        exitCode: 2,
+        stdout: "",
+        stderr:
+          "spec-gate: init: host_failed: SPEC_GATE_GITHUB_TIMEOUT must be a whole number of seconds from 1 to 3600, written in plain decimal digits; nothing was written\n",
+      });
       expect(asked).toEqual([]);
       expect(installs()).toBe(0);
       expect(tree(dir)).toEqual([]);

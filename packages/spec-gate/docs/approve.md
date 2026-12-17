@@ -1231,8 +1231,15 @@ the exit code is 1.
 ### Token
 
 The token is read from the environment variable `GITHUB_TOKEN` and from
-nowhere else. There is no option for it. Without the variable, or with an
-empty one, the verb exits 2 and names the variable.
+nowhere else. There is no option for it. Whitespace and line breaks around it
+are dropped, so a token pasted with its newline works. Without the variable,
+with an empty one, or with one that holds only whitespace, the verb exits 2 and
+names the variable. A token that is still not usable (a space, a control
+character or a non-ASCII character inside it, or more than 4096 characters) is
+refused before any request, with a message that names `GITHUB_TOKEN` and never
+shows the value or a part of it. Every verb that reads the token (`approve-check`,
+`closure --github-repo`, `init --github-repo`, `intake github`) reads it the same
+way.
 
 The token is not printed:
 
@@ -1245,8 +1252,14 @@ The token is not printed:
   the argument and repeats it on stderr (see "Exit codes"): a token put
   there by mistake is printed;
 - before anything is written, both outputs are searched for the token, as it
-  is and as a JSON text holds it. An output that holds it is withheld as a
-  whole and the verb exits 2.
+  is and as a JSON text holds it: the token that is sent, with the whitespace
+  around it dropped. An output that holds it is withheld as a whole and the
+  verb exits 2;
+- no `git` process of spec-gate gets `GITHUB_TOKEN` in its environment, on
+  any path that starts git (the reads of the lint and the digest, and the
+  fetch of intake). A credential helper or a hook that git starts cannot read
+  the token from there. No git call of the package needs it: a helper that
+  takes its password from `GITHUB_TOKEN` is not given it by spec-gate.
 
 The permissions the token needs are listed under "Token and permissions".
 
@@ -1384,7 +1397,8 @@ const host = createGitHubHost({
 |---|---|
 | `repository` | `<owner>/<name>`, the repository the pull request targets: letters, digits, `-` and `_`, and `.` in the name |
 | `pullRequest` | the number of the pull request, a positive integer |
-| `token` | a token that may read the repository: printable ASCII without a space |
+| `token` | a token that may read the repository: printable ASCII without a space, 1 to 4096 characters. The verbs read it from `GITHUB_TOKEN`, and a refusal names that variable |
+| `timeoutMs` | the time one request may take, headers and body together, in milliseconds from 1 to 3600000; 10000 when left out. A value that is not a whole number in that range, `null` included, is refused. The verbs set it from `SPEC_GATE_GITHUB_TIMEOUT` |
 | `apiUrl` | the API root, `https://api.github.com` when left out. It must be `https:`; `http:` is accepted only for the loopback hosts `127.0.0.1`, `[::1]` and `localhost`. It carries no credentials, query or fragment. A value that is not a text, `null` included, is refused and not read as left out |
 | `specsRoot` | the spec root the review is asked about, `specs` when left out: a valid `specs_root` (see [formats.md](formats.md), "config.yaml"). `reviewEnforcement(path)` answers for `<specsRoot>/` and `.spec-gate/` only; `approve-check` sets it from the settings at the tip of the default branch |
 | `fetch` | a replacement for the global `fetch`: a seam for tests |
@@ -1651,7 +1665,14 @@ of the target, into `review-order-unknown`):
   neither is known only by the text of its message, which the adapter does
   not read: on a source of the enforcement it counts as not readable, which
   fails condition 6 as well;
-- a request that takes longer than 10 seconds, headers and body together;
+- a request that takes longer than 10 seconds, headers and body together. The
+  limit is set with the environment variable `SPEC_GATE_GITHUB_TIMEOUT`, in
+  whole seconds from 1 to 3600 in plain decimal digits, by the rule of
+  `SPEC_GATE_GIT_TIMEOUT`: unset means 10 seconds, a value that is set but
+  empty or out of range is refused (exit 2, the message names the variable
+  and not the value). The error of a request that ran out of time names the
+  variable: `github: GET <path> failed (timed out; the limit is set with
+  SPEC_GATE_GITHUB_TIMEOUT)`. A request is not repeated;
 - a body over 4 MiB, a body that is not UTF-8 or not JSON, and a field that
   is missing or of another type;
 - a body that holds the token in any text or key.

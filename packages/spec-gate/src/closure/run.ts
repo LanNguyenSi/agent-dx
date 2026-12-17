@@ -24,6 +24,7 @@ import path from "node:path";
 import {
   buildHost,
   holdsToken,
+  readHostTimeout,
   readToken,
   TOKEN_VARIABLE,
 } from "../cli-host.js";
@@ -594,6 +595,7 @@ async function verifyCi(judged: Judged, host: HostAdapter): Promise<void> {
 function makeHost(
   request: ClosureRequest,
   token: string,
+  timeoutMs: number,
   // The base no-unused-vars rule reads the names in a signature as variables.
   // eslint-disable-next-line no-unused-vars
   createHost: (options: GitHubHostOptions) => HostAdapter,
@@ -603,6 +605,7 @@ function makeHost(
     {
       githubRepo: request.githubRepo!,
       ...(request.apiUrl !== undefined ? { apiUrl: request.apiUrl } : {}),
+      timeoutMs,
     },
     token,
   );
@@ -654,7 +657,9 @@ export async function runClosure(
             "; it is read from there only, never from an option",
         );
       }
-      host = makeHost(request, token, seams.createHost);
+      const timeout = readHostTimeout(env);
+      if (!timeout.ok) refuse("host-input-invalid", timeout.message);
+      host = makeHost(request, token, timeout.timeoutMs, seams.createHost);
     } else if (request.apiUrl !== undefined) {
       refuse(
         "host-input-invalid",

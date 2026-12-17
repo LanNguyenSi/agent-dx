@@ -14,7 +14,8 @@
  *   here, against this process's directory, because the child no longer
  *   shares it.
  * - The environment has no `GIT_*` variable of the caller (a leaked `GIT_DIR`
- *   would point the call at another repository) and carries the switches of
+ *   would point the call at another repository), no `GITHUB_TOKEN`, and
+ *   carries the switches of
  *   `git-hardening.ts`; the `-c` overrides of that file go before the
  *   subcommand.
  * - stdin is ignored, the output is capped, and a time limit ends the call.
@@ -36,6 +37,7 @@ import {
   resolveGitExecutable,
   usablePathEntries,
 } from "./resolve-git.js";
+import { TOKEN_VARIABLE } from "../token-variable.js";
 
 export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
@@ -56,7 +58,10 @@ export class ProcessFailure extends Error {
 
 /**
  * The environment of a git call: `base` (the caller's by default) without any
- * `GIT_*` variable, plus the switches that keep the call non-interactive and
+ * `GIT_*` variable and without `GITHUB_TOKEN` (no git call of the package
+ * needs it: the token is for the host API only, so a credential helper, a
+ * hook or a transport git starts cannot read it from the environment), plus
+ * the switches that keep the call non-interactive and
  * exact (no replace refs, no lazy fetch, no grafts). `fetching` leaves the
  * transports to the configuration; it is the intake step only.
  *
@@ -85,9 +90,14 @@ export function gitEnv(
   const separator = pathListSeparator(platform);
   const isPathKey = (key: string): boolean =>
     platform === "win32" ? key.toLowerCase() === "path" : key === "PATH";
+  // Environment names are case-insensitive on win32 only.
+  const isTokenKey = (key: string): boolean =>
+    platform === "win32"
+      ? key.toUpperCase() === TOKEN_VARIABLE
+      : key === TOKEN_VARIABLE;
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(options.base ?? process.env)) {
-    if (key.startsWith("GIT_")) continue;
+    if (key.startsWith("GIT_") || isTokenKey(key)) continue;
     if (isPathKey(key)) {
       if (value !== undefined) {
         const usable = usablePathEntries(value, platform);

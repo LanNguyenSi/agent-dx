@@ -146,7 +146,9 @@ spec-gate init [--harness <list>] [--target-dir <dir>] [--force]
 `--default-ref` takes the full name of the remote-tracking ref, for example
 `refs/remotes/origin/main`. The token for `approve-check`, `closure` and
 `init` with its host flags is read
-from the environment variable `GITHUB_TOKEN` only; no option takes it. After
+from the environment variable `GITHUB_TOKEN` only; no option takes it. The
+time one request to the host may take is 10 seconds, set with
+`SPEC_GATE_GITHUB_TIMEOUT`. After
 the merge, `spec-gate approve-check --merged` checks that the spec on the
 default branch is the one that was approved.
 

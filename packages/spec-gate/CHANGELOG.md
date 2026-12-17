@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- No `git` process of spec-gate gets `GITHUB_TOKEN` in its environment any
+  more, on every path that starts git (the lint and digest reads, the intake
+  fetch). A credential helper that read the token from the environment is not
+  given it; configure it with its own credential source.
+
+### Added
+
+- `SPEC_GATE_GITHUB_TIMEOUT` sets the time one GitHub request may take, in whole
+  seconds from 1 to 3600 by the rule of `SPEC_GATE_GIT_TIMEOUT` (default 10
+  seconds), for `approve-check`, `closure --github-repo`, `init --github-repo`
+  and `intake github`. A value that is set but empty or out of range is refused
+  with exit 2, naming the variable and not the value; the error of a request
+  that ran out of time names the variable. A request is still not repeated.
+
+### Changed
+
+- Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
+  pasted with its newline works; a value of whitespace only reads as no token.
+  A token that is still not usable (a space, a control or non-ASCII character
+  inside it) is refused with a message that names `GITHUB_TOKEN` and never
+  shows the value. The output guard looks for the trimmed token that is sent.
+
 ## [0.7.0] - 2026-12-16
 
 ### Security

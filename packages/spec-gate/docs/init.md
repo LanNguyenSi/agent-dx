@@ -199,7 +199,8 @@ It is a proposal and nothing more:
   keeps `require`.
 
 The token is read from the environment variable `GITHUB_TOKEN` only, as for
-`approve-check`: no option takes it, and a run whose output would hold it
+`approve-check` (whitespace around it is dropped, and the time one request may
+take is 10 seconds or `SPEC_GATE_GITHUB_TIMEOUT`): no option takes it, and a run whose output would hold it
 prints nothing of that output (`output_withheld`). The read needs what
 condition 6 needs (see "Token and permissions" in [approve.md](approve.md)),
 is read-only and asks for two things at most: the rules of the branch and,
@@ -223,8 +224,8 @@ line `spec-gate: init: <code>: <message>` on stderr, and no file written:
 | Code | When |
 |---|---|
 | `host_flags_incomplete` | `--github-repo` without `--branch`, `--branch` without `--github-repo`, or `--api-url` without both |
-| `token_missing` | `GITHUB_TOKEN` is not set or empty |
-| `host_failed` | the adapter refuses the repository, the branch or the API root, or a request fails; the line carries the adapter's message, which names the request and so the repository and branch that were asked about |
+| `token_missing` | `GITHUB_TOKEN` is not set, empty or only whitespace |
+| `host_failed` | the adapter refuses the repository, the branch, the API root or the token (the line names `GITHUB_TOKEN`, never its value), `SPEC_GATE_GITHUB_TIMEOUT` is set to a value that is not a whole number of seconds from 1 to 3600, or a request fails; the line carries the adapter's message, which names the request and so the repository and branch that were asked about |
 
 One more code, `output_withheld` (exit 2, nothing on stdout), stands for an
 output that would have held the token. Its line says what can have happened
