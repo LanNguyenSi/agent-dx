@@ -101,36 +101,45 @@ Where a verb reports a git failure, its one stderr line carries git's own
 reason beside the fixed text: the first meaningful line of the call's stderr,
 which is its first `fatal:` line, or its first `error:` line when there is no
 `fatal:` one, or its first `warning:` line, or, when git printed none of those,
-its first line that is not blank. Nothing else of
-the output is shown. The line is taken from the complete lines in the first
-8 KiB of stderr; a line that bound cuts is left out, so a `fatal:` line that
-comes only after more than 8 KiB of earlier output is never reached, and an
-earlier line stands in for it. At most 400 characters are shown (the three dots
-mark a cut, which never leaves half of a multi-byte character), control
-characters and format marks (the zero-width and direction marks) become `?`, and
-the secrets a URL carries are removed, piece by piece, where a piece is a quoted
-text or a run of characters without white space:
+its first line that is not blank. Nothing else of the output is shown. The line
+is taken from the complete lines in the first 8 KiB of stderr; a line that bound
+cuts is left out, so a `fatal:` line that comes only after more than 8 KiB of
+earlier output is never reached, and an earlier line stands in for it. At most
+400 characters are shown (the three dots mark a cut, which never leaves half of
+a multi-byte character), and control characters and format marks (the
+zero-width and direction marks) become `?`.
 
-- Everything up to and including the last `@` of a piece goes, so `user:password@`
-  and `user@` go. The scheme (`https://`) stays in front. A path that holds an `@`
-  loses its part before it.
-- Of a URL or a `//` path, everything from the first `?` or `#` becomes `?...`.
-  When the piece holds an `@` as well, only the scheme and `...` are left.
-- A quote that opens in front of a URL and is not closed on the line cuts the line
-  there, because the rest of the URL stood on another line.
+A line is shown as git wrote it or not at all; nothing is cut out of it. It is
+withheld whole, and the message says no more than it did before, when it:
 
-A secret that stands elsewhere in a path, or a part of a password in front of
-white space in a URL that git prints without quotes, is not recognised.
-A line that holds `GITHUB_TOKEN` is withheld
-whole and the message says no more than it did before. A git call whose exit
-status is the answer the verb asked for (a name that is not a branch, a ref that
-is not there, a path that is ignored) prints nothing of its stderr, and a lint
-finding never carries any of it: the messages of the lint rules are fixed text per
-code, because they go into the report, and the reads of the lint do not ask for
-stderr at all, which is what keeps a git that writes a great deal of it from
-failing a read that succeeds today. git prints the same line for a corrupt
-commit object and for a commit that is not there, so `digest` reports both as not
-available, without a reason.
+- holds `GITHUB_TOKEN`,
+- holds an `@`, the end of the user information of a URL (one `git@` that is the
+  user of an ssh remote, in a line with no other URL, is no `@` for this
+  purpose), or
+- holds `://` together with a `?` or a `#`.
+
+The two calls of `intake` that talk to a remote (`ls-remote` and `fetch`) show
+git's line under one more condition: the URL git will use for the remote, with
+its `insteadOf` rules applied, must be plain. After one leading `git@` or
+`ssh://git@` is taken off, a plain URL holds no `@`, no `?`, no `#`, no white
+space, control or format character and at most one `://`. For any other URL, and
+when the URL cannot be looked up, the message carries the fixed clause
+`git's own message is not shown because the URL of the remote may hold
+credentials` after its usual text, for a non-zero exit, a timeout, too much
+output and a signal alike; no text of git reaches the message. The URL is looked
+up only after a call has failed and git had written something, with a limit of
+5 seconds, and is shown nowhere. A call that succeeds is not slowed down.
+
+What remains is a secret in the path of a plain URL, which is shown with the
+rest of the line. A git call whose exit status is the answer the verb asked for
+(a name that is not a branch, a ref that is not there, a path that is ignored)
+prints nothing of its stderr, and a lint finding never carries any of it: the
+messages of the lint rules are fixed text per code, because they go into the
+report, and the reads of the lint do not ask for stderr at all, which is what
+keeps a git that writes a great deal of it from failing a read that succeeds
+today. For a corrupt commit object and a commit that is not there git prints the
+same `fatal:` line, and the corrupt one has an `error:` line in front of it; the
+digest shows neither, so it reports both as not available, without a reason.
 
 ## Integration branch other than main
 

@@ -423,10 +423,12 @@ describe("the repository and commands_ref", () => {
     const err = failure(() => readCommandsFile(made.dir, made.shas[0]!));
     expect(err.code).toBe("git-failed");
     expect(err.message).toContain("could not read");
+    // git's own line, not the fixed stand-in or a byte count.
+    expect(err.message).toContain("bad file");
     expect(err.message).not.toContain("git refused it");
   });
 
-  it("says a corrupt commit object is not a commit, with no reason git cannot give", async () => {
+  it("says a corrupt commit object is not a commit, in the words of a missing one", async () => {
     const made = await makeRepo(scratch, [
       [{ path: COMMANDS_FILE, content: baseCommands }],
     ]);
@@ -440,22 +442,15 @@ describe("the repository and commands_ref", () => {
     );
     expect(fs.existsSync(loose)).toBe(true);
     fs.chmodSync(loose, 0o600);
-    fs.rmSync(loose, { force: true });
-    // The same message an absent commit gets: git prints one line for a corrupt
-    // object and the very same line for a missing one, so a corrupt commit is
-    // no more explained than an absent one.
+    fs.writeFileSync(loose, "this is not a zlib stream");
+    // git prints an `error:` line that names the corruption in front of the
+    // `fatal:` line it prints for an absent commit; the digest shows neither,
+    // so a corrupt commit is worded exactly as an absent one.
     const corrupt = failure(() => assertCommit(made.dir, commit));
-    const absent = failure(() =>
-      assertCommit(made.dir, "1".repeat(commit.length)),
-    );
     expect(corrupt.code).toBe("commands-ref-unresolvable");
     expect(corrupt.message).toBe(
       `commands_ref ${commit} is not a commit available in ${made.dir}`,
     );
-    expect(absent.message).toBe(
-      `commands_ref ${"1".repeat(commit.length)} is not a commit available in ${made.dir}`,
-    );
-    expect(corrupt.message).not.toMatch(/corrupt|object info|does not exist/);
   });
 
   it("names the size when git writes more than the digest reads", async () => {

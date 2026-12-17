@@ -8,10 +8,10 @@
  *
  * A refusal that quotes git's own reason quotes the one line of
  * {@link gitStderrLine}: the first meaningful line, with control characters
- * escaped, its length capped, the credentials of a URL removed and the host
- * token withheld. The digest reads stderr for no other reason than that line,
- * and a git call whose exit status is the answer the digest asked for leaves it
- * unread.
+ * escaped and its length capped, or nothing when the line may hold a credential
+ * or the host token. The digest reads stderr for no other reason than that
+ * line, and a git call whose exit status is the answer the digest asked for
+ * leaves it unread.
  */
 import type { CommandSet, FormatError } from "../formats/index.js";
 import { parseCommandSet } from "../formats/index.js";

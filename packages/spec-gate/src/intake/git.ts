@@ -5,11 +5,12 @@
  * runner (`../git/runner.ts`), which finds an absolute git on `PATH` and
  * starts it outside the repository. No message built here carries an argv or a
  * path. What git wrote to its stderr reaches a message only where the caller
- * reports a failure, and only as the one bounded, cleaned line of
- * {@link gitSaid}; a call whose exit status is the answer the caller asked for
- * (a name that is not a branch, a ref that is not there) prints nothing of it.
- * The line of a remote that is unreachable repeats the remote URL, so the
- * credentials of that URL are stripped from it.
+ * reports a failure, and only as the one bounded line of {@link gitSaidOf}; a
+ * call whose exit status is the answer the caller asked for (a name that is
+ * not a branch, a ref that is not there) prints nothing of it. The two calls
+ * that talk to a remote name it (`remote`), and their line is shown only when
+ * the URL of the remote is plain: git repeats that URL in its text, and no
+ * rule on the text can tell a credential from the rest of it.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +19,7 @@ import {
   INTAKE_TIMEOUT_HINT,
   ProcessFailure,
   gitEnv as runnerGitEnv,
-  gitSaid,
+  gitSaidOf,
   gitStderrLine,
   runGitAsync,
   runProcess,
@@ -69,11 +70,13 @@ function runGitWithin(
   repoDir: string,
   args: readonly string[],
   timeoutMs: number,
+  remote?: string,
 ): Promise<ProcessRun> {
   return runGitAsync(repoDir, args, {
     timeoutMs,
     fetching: true,
     timeoutHint: INTAKE_TIMEOUT_HINT,
+    ...(remote === undefined ? {} : { remote }),
   });
 }
 
@@ -119,7 +122,7 @@ type LayoutResult = { toplevel: string } | { toplevel: null; reason: string };
  * `dir`, so a git directory found by walking up is the one that is checked.
  * `toplevel` is null, with a reason that holds no argv, path or URL of its own,
  * when `dir` is not inside a work tree, git timed out, or git printed no
- * layout; the reason is git's own cleaned line where it said why it refused
+ * layout; the reason is git's own line where it said why it refused
  * (see {@link gitStderrLine}), and a fixed text where it said nothing. Needs a
  * git that knows `--path-format=absolute` (2.31 or newer).
  */
@@ -298,11 +301,12 @@ export async function remoteDefaultBranch(
       repoDir,
       ["ls-remote", "--symref", "--end-of-options", remote, "HEAD"],
       timeoutMs,
+      remote,
     );
     if (run.status !== 0) {
       throw new ProcessFailure(
         "spawn",
-        `git ls-remote exited with status ${run.status}${gitSaid(run.stderr)}`,
+        `git ls-remote exited with status ${run.status}${gitSaidOf(run)}`,
         run.stderr,
       );
     }
@@ -402,10 +406,11 @@ export async function remoteHeadCommit(
         `${HEADS}${branch}`,
       ],
       timeoutMs,
+      remote,
     );
     if (fetched.status !== 0) {
       throw failed(
-        `git fetch exited with status ${fetched.status}${gitSaid(fetched.stderr)}`,
+        `git fetch exited with status ${fetched.status}${gitSaidOf(fetched)}`,
       );
     }
     const where = await runGitWithin(
