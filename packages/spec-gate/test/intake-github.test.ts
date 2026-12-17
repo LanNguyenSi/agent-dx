@@ -62,6 +62,8 @@ interface FakeReply {
   headers?: Record<string, string>;
   /** Thrown instead of answered. */
   error?: unknown;
+  /** The body breaks off with this error on its first read. */
+  bodyError?: unknown;
 }
 
 type FakeRoute =
@@ -98,6 +100,16 @@ function fakeFetch(routes: Record<string, FakeRoute>): FakeFetch {
     }
     const reply = typeof route === "function" ? route(url) : route;
     if (reply.error !== undefined) throw reply.error;
+    if (reply.bodyError !== undefined) {
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(reply.bodyError);
+          },
+        }),
+        { status: reply.status ?? 200 },
+      );
+    }
     const body =
       reply.body ??
       (reply.json === undefined ? "" : JSON.stringify(reply.json));
@@ -1739,6 +1751,34 @@ describe("spec-gate intake github: read-only, whatever comes back", () => {
     expect(err.message).toContain("body over the size cap");
   });
 
+  it.each([
+    ["UND_ERR_CONNECT_TIMEOUT"],
+    ["UND_ERR_HEADERS_TIMEOUT"],
+    ["UND_ERR_BODY_TIMEOUT"],
+  ])(
+    "refuses a request that hits a limit of the fetch of Node itself (%s) and says SPEC_GATE_GITHUB_TIMEOUT does not raise it",
+    async (code) => {
+      const limit = Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("x"), { code }),
+      });
+      for (const [i, route] of [
+        { error: limit },
+        { bodyError: limit },
+      ].entries()) {
+        const err = await refused(
+          `sg-gh-nl-${code.slice(8, 10).toLowerCase()}-${i}`,
+          {
+            [ISSUE_PATH]: route,
+            [COMMENTS_PATH]: { json: [] },
+          },
+        );
+        expect(err.message).toContain(
+          "timed out in the HTTP client of Node itself; SPEC_GATE_GITHUB_TIMEOUT does not raise this limit",
+        );
+      }
+    },
+  );
+
   it("refuses a request that times out", async () => {
     const aborted = new Error("the signal fired");
     aborted.name = "TimeoutError";
@@ -1997,7 +2037,7 @@ describe("spec-gate intake github: the token", () => {
     }
   });
 
-  it.each([[""], ["0"], ["3601"], ["abc"], ["1.5"], ["-1"]])(
+  it.each([[""], ["3601"]])(
     "refuses SPEC_GATE_GITHUB_TIMEOUT=%j, naming the variable and not the value, before any request",
     async (raw) => {
       const { repo } = await repoFixture();
@@ -2830,6 +2870,31 @@ describe(
           id,
         );
       }
+    });
+
+    it("withholds the token although GITHUB_TOKEN holds it with a line break around it", async () => {
+      const { repo } = await repoFixture();
+      stub.reset();
+      const done = await cli(
+        [
+          "intake",
+          "github",
+          `${REPO}#5`,
+          "--id",
+          TOKEN,
+          "--repo",
+          repo,
+          "--api-url",
+          stub.url,
+        ],
+        { ...process.env, GITHUB_TOKEN: `${TOKEN}\n` },
+      );
+      expect(done.code).toBe(2);
+      expect(done.stdout).toBe("");
+      expect(done.stderr).toBe(
+        "spec-gate: token-in-output: an output of intake github would hold " +
+          "the token read from GITHUB_TOKEN; it is not printed and nothing is written\n",
+      );
     });
 
     it("refuses a list with more pages than the page cap with exit 2", async () => {

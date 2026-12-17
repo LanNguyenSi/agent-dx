@@ -249,6 +249,96 @@ describe("errors: time", () => {
   });
 });
 
+describe("errors: the limits of the fetch of Node itself", () => {
+  const NODE_LIMIT =
+    "timed out in the HTTP client of Node itself; SPEC_GATE_GITHUB_TIMEOUT does not raise this limit";
+
+  /** The error `fetch` delivers: `fetch failed`, with the code on its cause. */
+  const fetchFailed = (cause: unknown): Error =>
+    Object.assign(new TypeError("fetch failed"), { cause });
+  const coded = (code: string): Error =>
+    Object.assign(new Error("x"), { code });
+  const CODES = [
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_BODY_TIMEOUT",
+  ];
+
+  it.each([
+    ...CODES.map((code) => [`${code} on the cause`, fetchFailed(coded(code))]),
+    [
+      "a code inside an AggregateError (several addresses tried)",
+      fetchFailed(
+        new AggregateError([coded("ECONNREFUSED"), coded(CODES[0]!)]),
+      ),
+    ],
+    [
+      "a code two causes down",
+      fetchFailed(Object.assign(new Error("y"), { cause: coded(CODES[1]!) })),
+    ],
+  ] as [string, Error][])(
+    "a request that hits a limit of Node's fetch says so and names the variable: %s",
+    async (_what, thrown) => {
+      const fetch = (async () => {
+        throw thrown;
+      }) as typeof globalThis.fetch;
+      const error = await failing(hostAt(stub, { fetch }).pullRequest());
+      expect(error.message).toBe(`${AT} failed (${NODE_LIMIT})`);
+    },
+  );
+
+  it.each([
+    ["no cause", fetchFailed(undefined)],
+    ["another code", fetchFailed(coded("UND_ERR_SOCKET"))],
+    [
+      "a code that only looks alike",
+      fetchFailed(coded("UND_ERR_BODY_TIMEOUT_X")),
+    ],
+    [
+      "a cycle of causes",
+      (() => {
+        const a: Error & { cause?: unknown } = new Error("a");
+        a.cause = a;
+        return a;
+      })(),
+    ],
+  ] as [string, Error][])(
+    "an error without a limit of Node's fetch stays 'no answer': %s",
+    async (_what, thrown) => {
+      const fetch = (async () => {
+        throw thrown;
+      }) as typeof globalThis.fetch;
+      const error = await failing(hostAt(stub, { fetch }).pullRequest());
+      expect(error.message).toBe(`${AT} failed (no answer)`);
+    },
+  );
+
+  /** A 200 answer whose body breaks off with `thrown` on the first read. */
+  const breaking = (thrown: unknown) =>
+    (async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(thrown);
+          },
+        }),
+        { status: 200 },
+      )) as typeof globalThis.fetch;
+
+  it.each([...CODES.map((code) => [code, fetchFailed(coded(code))])] as [
+    string,
+    Error,
+  ][])(
+    "a body that hits a limit of Node's fetch says so: %s",
+    async (_what, thrown) => {
+      const error = await failing(
+        hostAt(stub, { fetch: breaking(thrown) }).pullRequest(),
+      );
+      expect(error.message).toBe(`${AT} answered 200 (${NODE_LIMIT})`);
+    },
+  );
+});
+
 describe("errors: bodies", () => {
   /** A JSON list padded with spaces to exactly `size` bytes. */
   const padded = (size: number): Uint8Array => {

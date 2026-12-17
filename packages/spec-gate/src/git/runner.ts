@@ -58,9 +58,11 @@ export class ProcessFailure extends Error {
 
 /**
  * The environment of a git call: `base` (the caller's by default) without any
- * `GIT_*` variable and without `GITHUB_TOKEN` (no git call of the package
- * needs it: the token is for the host API only, so a credential helper, a
- * hook or a transport git starts cannot read it from the environment), plus
+ * `GIT_*` variable and without `GITHUB_TOKEN` (the token is for the host
+ * API only and is passed to git nowhere, so a credential helper, a hook or a
+ * transport git starts cannot read it from the environment; the `ls-remote`
+ * and `fetch` of intake, the calls that talk to a remote, go without it),
+ * plus
  * the switches that keep the call non-interactive and
  * exact (no replace refs, no lazy fetch, no grafts). `fetching` leaves the
  * transports to the configuration; it is the intake step only.

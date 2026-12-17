@@ -44,6 +44,7 @@ import {
 } from "../host/github.js";
 import {
   GITHUB_TOKEN_REFUSAL,
+  cause,
   reasonPhrase,
   requestTimeoutMs,
 } from "../host/request-limits.js";
@@ -340,7 +341,7 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
           throw readFailed(
             path,
             response.status,
-            isTimeout(error) ? "timed out" : "body not readable",
+            isTimeout(error) ? "timed out" : cause(error, "body not readable"),
           );
         }
         if (step.done || step.value === undefined) break;
@@ -399,7 +400,7 @@ export function createGitHubReader(options: GitHubReadOptions): GitHubReader {
       throw readFailed(
         path,
         null,
-        isTimeout(error) ? "timed out" : "no answer",
+        isTimeout(error) ? "timed out" : cause(error, "no answer"),
       );
     }
     const status = response.status;

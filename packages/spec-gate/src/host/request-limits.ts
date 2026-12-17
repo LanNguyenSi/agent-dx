@@ -24,6 +24,52 @@ export const GITHUB_TIMEOUT_REFUSAL =
 export const GITHUB_TIMED_OUT = "timed out";
 
 /**
+ * The reason of a request that ran into a limit of the built-in HTTP
+ * client of Node itself (its connect, headers and body timers), which
+ * `SPEC_GATE_GITHUB_TIMEOUT` neither lowers nor raises. Letters, spaces and
+ * a semicolon only, as every phrase of a message here.
+ */
+export const GITHUB_FETCH_LIMIT = `timed out in the HTTP client of Node itself; ${GITHUB_TIMEOUT_ENV} does not raise this limit`;
+
+/** The causes the HTTP client of Node gives for its own timers: connect, headers and body. */
+const NODE_FETCH_LIMIT_CODES: readonly string[] = [
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+];
+
+/**
+ * Whether `error`, or something it was caused by, carries a code of
+ * `NODE_FETCH_LIMIT_CODES`. the HTTP client of Node delivers a `TypeError` with
+ * the code on its `cause`, and on an entry of an `AggregateError` when it
+ * tried more than one address; both are followed, a few levels deep.
+ */
+function hitsNodeFetchLimit(error: unknown): boolean {
+  const open: unknown[] = [error];
+  for (let seen = 0; open.length > 0 && seen < 32; seen += 1) {
+    const item = open.pop();
+    if (typeof item !== "object" || item === null) continue;
+    const { code, errors } = item as { code?: unknown; errors?: unknown };
+    if (typeof code === "string" && NODE_FETCH_LIMIT_CODES.includes(code)) {
+      return true;
+    }
+    open.push((item as { cause?: unknown }).cause);
+    if (Array.isArray(errors)) open.push(...errors);
+  }
+  return false;
+}
+
+/**
+ * The reason of a failed request: the fixed phrase of Node's own HTTP client
+ * limits when the error names one of them, `otherwise` for any other error.
+ * Nothing of the error itself reaches the text.
+ */
+// Short on purpose: the pinned lines of `github.ts` that call it fit one line.
+export function cause(error: unknown, otherwise: string): string {
+  return hitsNodeFetchLimit(error) ? GITHUB_FETCH_LIMIT : otherwise;
+}
+
+/**
  * The phrase a failure message carries for `reason`: a request that ran out
  * of time says where its limit is set, any other reason is its own phrase.
  */

@@ -1258,8 +1258,12 @@ The token is not printed:
 - no `git` process of spec-gate gets `GITHUB_TOKEN` in its environment, on
   any path that starts git (the reads of the lint and the digest, and the
   fetch of intake). A credential helper or a hook that git starts cannot read
-  the token from there. No git call of the package needs it: a helper that
-  takes its password from `GITHUB_TOKEN` is not given it by spec-gate.
+  the token from there. spec-gate passes the token to git nowhere: a helper
+  that takes its password from `GITHUB_TOKEN` is not given it, and the two
+  git calls of `intake` that talk to a remote (`ls-remote` and `fetch`) then
+  go without it. Every other variable of the environment, such as `GH_TOKEN`,
+  is passed on unchanged apart from the `GIT_*` variables the runner already
+  removes.
 
 The permissions the token needs are listed under "Token and permissions".
 
@@ -1672,7 +1676,18 @@ of the target, into `review-order-unknown`):
   empty or out of range is refused (exit 2, the message names the variable
   and not the value). The error of a request that ran out of time names the
   variable: `github: GET <path> failed (timed out; the limit is set with
-  SPEC_GATE_GITHUB_TIMEOUT)`. A request is not repeated;
+  SPEC_GATE_GITHUB_TIMEOUT)`. `approve-check` and `closure` show only
+  `host-failed` for a failed request, not this message (a slow host is one
+  possible cause; the variable raises the limit), and `init` and `intake
+  github` print it. The built-in `fetch` of Node has timers of its own that
+  `SPEC_GATE_GITHUB_TIMEOUT` neither lowers nor raises: a connect limit
+  (10 seconds observed on Node 26.15), a limit for the response headers and a
+  limit for a body that stops coming (both 300 seconds, the defaults of the
+  `fetch` Node ships). They are values of the Node in use, with no promise for
+  every Node version. A request that ends in one of them fails with `failed
+  (timed out in the HTTP client of Node itself; SPEC_GATE_GITHUB_TIMEOUT does not
+  raise this limit)`, or `answered 200 (...)` with the same phrase for a body.
+  A request is not repeated;
 - a body over 4 MiB, a body that is not UTF-8 or not JSON, and a field that
   is missing or of another type;
 - a body that holds the token in any text or key.

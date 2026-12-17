@@ -20,6 +20,7 @@ import { isLogin } from "../approve/logins.js";
 import { standingApprovals } from "../approve/reviews.js";
 import {
   GITHUB_TOKEN_REFUSAL,
+  cause,
   reasonPhrase,
   requestTimeoutMs,
 } from "./request-limits.js";
@@ -370,7 +371,7 @@ function connect(options: GitHubHostOptions): Connection {
           throw failure(
             path,
             response.status,
-            isTimeout(error) ? "timed out" : "body not readable",
+            isTimeout(error) ? "timed out" : cause(error, "body not readable"),
           );
         }
         if (step.done || step.value === undefined) break;
@@ -429,7 +430,11 @@ function connect(options: GitHubHostOptions): Connection {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      throw failure(path, null, isTimeout(error) ? "timed out" : "no answer");
+      throw failure(
+        path,
+        null,
+        isTimeout(error) ? "timed out" : cause(error, "no answer"),
+      );
     }
     const status = response.status;
     if (status === 200) {

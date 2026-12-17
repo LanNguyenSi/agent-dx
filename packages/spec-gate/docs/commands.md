@@ -59,9 +59,15 @@ and its message names the limit and the setting.
 
 The environment of every git call has no `GITHUB_TOKEN`, on every path that
 starts git (the lint and digest reads and the fetch of `intake`): the token is
-for the host API only. A credential helper that takes its password from
+for the host API only. Other variables, such as `GH_TOKEN`, are passed on
+unchanged. Upgrade note: a credential helper that takes its password from
 `GITHUB_TOKEN` in the environment is not given it by spec-gate; configure the
-helper with its own credential source.
+helper with its own credential source. A private remote that only such a
+helper could open fails in the two `intake` calls that talk to a remote, with
+`spec-gate: no-remote: remote "origin" cannot be read: git ls-remote exited
+with status 128` or `spec-gate: fetch-failed: cannot fetch "main" from
+"origin": git fetch exited with status 128`; the message does not say that git
+was not given `GITHUB_TOKEN`.
 
 Before its first fetch, `intake file` and `intake github` check the layout of
 the repository, as `digest` and `lint` do: from the current directory, or from
@@ -194,7 +200,9 @@ that is not is refused before it leaves. It follows no redirect, reads at most
 4 MiB per response and 100 comments per page up to 30 pages, and stops at its
 own request timeout: 10 seconds, or `SPEC_GATE_GITHUB_TIMEOUT` (whole seconds
 from 1 to 3600, by the rule of `SPEC_GATE_GIT_TIMEOUT`; a request is not
-repeated). The token is read from the environment variable
+repeated; the connect, response header and body timers of Node's own
+`fetch` are not changed by it, see [approve.md](approve.md), "Errors and
+limits"). The token is read from the environment variable
 `GITHUB_TOKEN` only: no option takes it, whitespace and line breaks around it
 are dropped, an empty value or one of whitespace only reads unauthenticated
 with no `Authorization` header at all, a value that is still not a header value
