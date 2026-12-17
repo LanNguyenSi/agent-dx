@@ -112,7 +112,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `triage` | derives the triage class from `triage.json` and writes it back | [triage.md](docs/triage.md) |
 | `digest` | prints the digest of the normative layer of a spec | [digest.md](docs/digest.md) |
 | `lint` | checks a spec directory, one JSON report line | [lint.md](docs/lint.md) |
-| `lint-ack` | acknowledges one warning, with a reason | [lint.md](docs/lint.md) |
+| `lint-ack` | acknowledges warnings of one rule, one or more IDs in one call, with a reason | [lint.md](docs/lint.md) |
 | `propose` | refuses unless the judged files are committed, runs the final lint, sets `status: proposed`, creates `bindings.log` | [lint.md](docs/lint.md) |
 | `bind` | changes one binding of a proposed spec, logged | [lint.md](docs/lint.md) |
 | `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |

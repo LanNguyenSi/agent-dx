@@ -17,6 +17,7 @@ import { GATE_VERSION } from "../gate-version.js";
 import { runCli } from "../lint/helpers.js";
 import {
   BIND_BINDINGS,
+  baselineEnvelope,
   commitSpec,
   draftRepo,
   gitOf,
@@ -175,6 +176,39 @@ describe("spec-gate propose", { timeout: 60_000 }, () => {
     expect(snapshot(repo.spec)).toEqual(before);
     expect(specExists(repo, "bindings.log")).toBe(false);
   });
+
+  // A stale passing line must not hide behind a clean failing line: the gate
+  // reads one line that is clean and proves the row green.
+  for (const order of ["pass first", "fail first"] as const) {
+    it(`a stale-digest passing baseline next to a clean failing one (${order}) is refused and nothing is written`, async () => {
+      const { repo } = await draftRepo();
+      const base = /^base_commit: (.*)$/m.exec(readSpec(repo, "spec.md"))![1]!;
+      const stale = baselineEnvelope(base, "login works").replace(
+        /"commands_digest":"[0-9a-f]{64}"/,
+        `"commands_digest":"${"a".repeat(64)}"`,
+      );
+      const failing = baselineEnvelope(base, "login works")
+        .replace('"result":"pass"', '"result":"fail"')
+        .replace('"exit":0', '"exit":1');
+      await repo.commit(
+        {
+          "specs/s1/evidence/TP-2.jsonl":
+            order === "pass first" ? stale + failing : failing + stale,
+        },
+        "evidence",
+      );
+      const before = snapshot(repo.spec);
+      const result = proposeSpecDir(repo.spec, gitOf(repo));
+      expect(result.kind).toBe("findings");
+      if (result.kind === "findings") {
+        expect(
+          result.report.errors.map((f) => [f.rule, f.code]),
+        ).toContainEqual(["stale-evidence", "digest-mismatch"]);
+      }
+      expect(snapshot(repo.spec)).toEqual(before);
+      expect(specExists(repo, "bindings.log")).toBe(false);
+    });
+  }
 
   describe("the cold read", () => {
     const ZEROS = `sha256:${"0".repeat(64)}`;

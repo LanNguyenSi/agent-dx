@@ -21,11 +21,15 @@ import {
   twoBases,
   type Files,
 } from "../lint/measuring-helpers.js";
-import { BIND_BINDINGS, BIND_PLAN, commitSpec, gitOf } from "./helpers.js";
+import { BIND_BINDINGS, commitSpec, gitOf } from "./helpers.js";
+
+// The plan has no stays-green row: such a row needs a baseline envelope, and
+// these repositories hold a command set without the selector command it names.
+const TP1_BINDINGS = BIND_BINDINGS.split("TP-2:")[0]!;
 
 const DRAFT: Files = (c1) => ({
-  ...specFiles({ base: c1, ref: c1, plan: BIND_PLAN }),
-  [`${SPEC_REL}/bindings.yaml`]: BIND_BINDINGS,
+  ...specFiles({ base: c1, ref: c1 }),
+  [`${SPEC_REL}/bindings.yaml`]: TP1_BINDINGS,
 });
 
 function specDirOf(dir: string): string {
@@ -108,9 +112,9 @@ describe("the measuring base of propose", { timeout: 60_000 }, () => {
     await s.repo.commit(
       {
         [`${SPEC_REL}/bindings.log`]: null,
-        [`${SPEC_REL}/bindings.yaml`]: BIND_BINDINGS.replace(
-          "selector: login works",
-          "selector: login still works",
+        [`${SPEC_REL}/bindings.yaml`]: TP1_BINDINGS.replace(
+          "selector: rejects old token",
+          "selector: rejects older token",
         ),
       },
       "back to draft, without the log",

@@ -244,8 +244,8 @@ describe("specDirMatchesCommit", { timeout: 60_000 }, () => {
       [
         "an untracked file in a new directory",
         (spec) => {
-          fs.mkdirSync(path.join(spec, "evidence"));
-          fs.writeFileSync(path.join(spec, "evidence/e.json"), "{}\n");
+          fs.mkdirSync(path.join(spec, "attachments"));
+          fs.writeFileSync(path.join(spec, "attachments/e.json"), "{}\n");
         },
       ],
       [

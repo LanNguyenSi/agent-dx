@@ -5,7 +5,11 @@
 `spec-gate lint <spec-dir>` reads a spec directory, runs a fixed list of rules
 and prints one JSON line. An error means the spec is not ready and gives exit 1;
 a warning is visible but does not fail the run (unless `--strict`), and a
-warning that can be acknowledged takes a reason through `lint-ack`. Three modes
+warning that can be acknowledged takes a reason through `lint-ack`. Two
+warnings, `unproven` and `stale-evidence`, are errors once the status is
+`proposed` or the run is `--final`, and cannot be acknowledged at all: a
+stays-green row needs a fresh passing baseline envelope before the spec can be
+proposed. Three modes
 matter in practice. A plain `lint` reads the files only, and lists the rules that
 need git under `skipped`. With `--repo` and `--default-ref` the git rules run
 too. With `--final` the spec is judged as if it were `proposed`, and a skipped
@@ -27,7 +31,7 @@ read-only: it never fetches and never writes.
 spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>]
                           [--repo <dir>] [--default-ref <ref>] [--base <commit>]
                           [--probe-commands <path>]
-spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>
+spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>
 spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--file <path>]
                [--fixtures <path>]... [--notes <text>]
@@ -106,7 +110,10 @@ A finding is `{ rule, level, file, path, id?, line?, code?, message }`:
 - `line` is the 1-based line where the file is line oriented.
 - `code` is the stable code of the underlying problem for `file` and `format`
   findings.
-- `level` comes from the rule registry, never from the rule.
+- `level` comes from the rule registry, never from the rule. A rule that is
+  raised at the gate (`unproven`, `stale-evidence`) has two levels there, and
+  the finding carries the one that holds in this run: `warning` in a plain lint
+  of a draft, `error` when the status is `proposed` or the run is `--final`.
 
 `skipped` names every rule that was not evaluated, with one reason: `profile`
 (the rule does not run in the active profile), `gate` (a gated rule while the
@@ -126,7 +133,9 @@ skipped rule's id, `code` is the reason, and the finding cannot be
 acknowledged. The reasons `profile` and `gate` are legitimate (the rule does
 not apply, and no gate is closed under `--final`), and `input-failed` already
 failed the run with the `file` or `format` error of the broken input, so none
-of them adds a finding. Warning rules never add one. The `skipped` list stays
+of them adds a finding. A rule raised at the gate (`stale-evidence`) counts as
+an error rule under `--final`, so a final run without git inputs gives
+`rule-skipped` for it. Warning rules never add one. The `skipped` list stays
 as it is. Without `--final` nothing changes. In practice a final run needs
 git inputs, and every optional file that an error rule needs, such as
 `triage.json` for `triage-stale` or `source/meta.json` for
@@ -144,13 +153,13 @@ unit. Usage errors go to stderr as text, never into the report.
 | 1 | the report has an error, or with `--strict` an unacknowledged warning |
 | 2 | a usage error (unknown option, missing argument, a bad `--profile` value, a `--config` value with no file name or together with git inputs, a git input without `--repo` or that is refused, see "Git inputs", a `--probe-commands` file that cannot be read or a probe run without git inputs, see "Probe mode"), a spec directory that is missing or not a directory, or an unexpected exception |
 
-Help and version exit 0. `lint-ack` exits 0 when it wrote an entry and 2 on any
-refusal. The two state verbs follow the same convention:
+Help and version exit 0. `lint-ack` exits 0 when it wrote its entries and 2 on
+any refusal. The two state verbs follow the same convention:
 
 | Verb | 0 | 1 | 2 |
 |---|---|---|---|
 | `lint` | no error finding | findings | usage error, not a spec directory, unexpected exception |
-| `lint-ack` | entry written | never | usage error, any refusal, unexpected exception |
+| `lint-ack` | entries written | never | usage error, any refusal, unexpected exception |
 | `propose` | `status: proposed` and `bindings.log` written | the final lint has an error finding (its report on stdout, nothing written) | usage error, any refusal (nothing written, except when the second write fails after the first: then `spec.md` is already proposed, see below), unexpected exception |
 | `bind` | entry appended and `bindings.yaml` written | never | usage error, any refusal (nothing written, except when the second write fails after the first: then `bindings.log` already holds the entry, see below), unexpected exception |
 
@@ -606,7 +615,10 @@ runs every rule.
 
 A rule marked gated applies only when the frontmatter `status` is `proposed`
 or the run is `--final`; `--final` rates a spec as if it were proposed. Every
-other rule always applies. The gated rules are `binding-status`,
+other rule always applies. A rule that applies always can still change its
+level at the gate: `unproven` and `stale-evidence` give a warning in a plain
+lint of a draft and an error while the gate is open, and the Level column of
+the table below names both. The gated rules are `binding-status`,
 `residual-open`, `bindings-log`, `coldread`, `coldread-not-independent` and
 `coldread-outcome`: they state what must hold at approval, not while a spec
 is a draft.
@@ -629,7 +641,7 @@ that they exist; the rules that need git are covered as described under
 | `profile-mismatch` | error | light, full | no | no | `--profile` disagrees with the profile the triage class gives. |
 | `profile-default` | warning | light, full | no | yes | No `triage.json` and no `--profile`: the full profile is used. Acknowledge with id `triage`. |
 | `ack-invalid` | error | light, full | no | no | An ack names an unknown rule, an error rule or a rule that cannot be acknowledged, or repeats an earlier ack. |
-| `rule-skipped` | error | light, full | no | no | Under --final, an error rule was skipped with reason no-git or input-absent: one error per rule, id the skipped rule's id, code the reason; a final run that did not look is not a pass. |
+| `rule-skipped` | error | light, full | no | no | Under --final, an error rule (stale-evidence and unproven count as one) was skipped with reason no-git or input-absent: one error per rule, id the skipped rule's id, code the reason; a final run that did not look is not a pass. |
 | `ack-unused` | warning | light, full | no | no | A valid ack for a rule that ran in this run matches no current warning. |
 | `goal-count` | error | light, full | no | no | Exactly one GOAL line (form rule 1). |
 | `ac-coverage` | error | light, full | no | no | Every AC is covered by at least one test-plan row; required fields per kind are checked by the format layer (form rule 2). |
@@ -659,8 +671,8 @@ that they exist; the rules that need git are covered as described under
 | `static-command-unknown` | error | light, full | no | no | Every static test-plan row's check_command_ref names a command of .spec-gate/commands.yaml at commands_ref; a missing or invalid command set there is an error, and the set is not read at a commands_ref that failed its ancestry check. |
 | `selector-command-trap` | error | light, full | no | no | A command of .spec-gate/commands.yaml at commands_ref passes {selector} as the value of a test-name option (-t, --testNamePattern) while the discovery command is a list form whose lines are not name patterns: vitest list (any flags), jest --listTests. A selector taken from such a line matches no test and the runner records a pass with every test skipped. A known-trap list, not a proof: a pair not in the list gets no finding. |
 | `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind at the anchor and at the head, so that it is allowed only if both kinds allow it: the anchor kinds are read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor), the head kinds from testplan.yaml of the spec directory; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git. |
-| `stale-evidence` | warning | full | no | yes | A baseline envelope is stale: its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale. Acknowledge with the row ID; an unreadable command set is acknowledged with ID commands. |
-| `unproven` | warning | full | no | yes | A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID. |
+| `stale-evidence` | warning, error when the gate is open | full | no | no | A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again. |
+| `unproven` | warning, error when the gate is open | full | no | no | A stays-green row has no baseline envelope with result pass and exit 0 that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline. A row whose command set has no command with {selector} can never be proven: plan-evidence names the missing command. |
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local or host. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run and the run ended in a way that fits the envelope's result (closure --github-repo). Acknowledge with the row ID. |
 | `evidence-unknown-row` | error | full | no | no | Every well-named evidence/TP-<n>.jsonl names a test-plan row: the file name is the mapping from an envelope to its row, and a file for an unknown TP ID is an error. |
 | `coldread` | error | full | yes | no | review/coldread.md exists and its digest is the digest of the normative layer now, computed from spec.md, testplan.yaml and the argv at commands_ref (coldread-missing, coldread-stale, coldread-digest-failed). The check proves the cold read was written for the current layer, not that a reading took place. |
@@ -990,12 +1002,16 @@ finding. Any of these fails the input and the four rules skip `input-failed`.
 All four run in the full profile only. `evidence-unknown-row` (error, not
 acknowledgeable): every well-named file must name a TP ID of `testplan.yaml`;
 a file for an unknown ID is one error on that file, because evidence for a
-row that is not there is evidence nobody asked for. `unproven` (warning):
-every `stays-green` row must have, in its own file, a `baseline` envelope
+row that is not there is evidence nobody asked for. `unproven` (warning in a
+plain lint of a draft, error when the status is `proposed` or the run is
+`--final`, not acknowledgeable): every `stays-green` row must have, in its own file, a `baseline` envelope
 with `result: pass` whose `commit` is the frontmatter `base_commit`, whose
 `dirty` is false and whose `selector` is the row's binding selector (or
-null with no selector); `fail`, `skip` and `error` results, `closure`
-envelopes and envelopes stale by those fields prove nothing. The digest
+null with no selector); `fail`, `skip` and `error` results, a `pass` with an exit other than 0,
+`closure` envelopes and envelopes stale by those fields prove nothing. A
+stays-green row needs a command with `{selector}` in the command set at
+`commands_ref`; without one the row can never be proven, and `plan-evidence`
+names the missing command (`selector-command-missing`). The digest
 cause is not judged here: `stale-evidence` owns it, being the only evidence
 rule that reads the repository. `self-reported` (warning): a file holding a
 `baseline` or `closure` envelope of `producer: local` or `producer: host`
@@ -1004,8 +1020,11 @@ is one warning for that row, and its message names the producer found
 by lint at all, because `closure` asks the host to vouch for a CI run and
 marks the row verified only when the host does and the run ended in a way
 that fits the envelope's result, with `--github-repo` (see
-[closure.md](closure.md)). `stale-evidence` (warning, needs git inputs, skipped `no-git`
-without; a skipped warning never becomes a `rule-skipped` error): every
+[closure.md](closure.md)). `stale-evidence` (warning in a plain lint of a draft, error when the status
+is `proposed` or the run is `--final`, not acknowledgeable; needs git inputs,
+skipped `no-git` without: a plain lint of a draft only lists it under
+`skipped`, and `--final` turns the skip into a `rule-skipped` error like any
+error rule): every
 `baseline` envelope (closure envelopes are never stale, see
 `staleEvidenceApplies` in [formats.md](formats.md)) is judged on five
 causes, once per cause: its `commit` must equal `base_commit`
@@ -1028,8 +1047,15 @@ only, like `static-command-unknown` reads it, never from the working tree
 or the default tip, and only when some row needs it: when the set cannot be
 read (`commands-ref-untrusted`, `commands-file-missing`,
 `commands-file-invalid`, or a git read that failed with its code) the rule
-reports one warning with id `commands` on `repo:.spec-gate/commands.yaml`
-and judges no digest. Findings carry the file `evidence/TP-<n>.jsonl`, the
+reports one finding with id `commands` on `repo:.spec-gate/commands.yaml`
+and judges no digest; it has the level of the rule and is not acknowledgeable
+either. A row is stale only when none of its baseline envelopes is free of
+every cause: a file with a dirty first line and a later clean, matching line
+passes, in either order of the lines, and the same file without the clean line
+fails. For a `stays-green` row the clean line must also have `result: pass` and
+exit 0; a clean failing or skipped line clears nothing. When no line clears the
+row, every cause of every
+baseline envelope of the row is reported. Findings carry the file `evidence/TP-<n>.jsonl`, the
 line of the envelope and the row ID.
 
 Cold read. `coldread`, `coldread-not-independent` and `coldread-outcome` read
@@ -1095,8 +1121,11 @@ An ack matches a warning by `(rule, id)`. A matched warning moves from
 warning does not fail `--strict`.
 
 - An ack for an error rule, an unknown rule, a warning that cannot be
-  acknowledged, or a repeat of an earlier `(rule, id)` is an `ack-invalid`
-  error. It acknowledges nothing.
+  acknowledged (`unproven` and `stale-evidence` among them, in every mode), or
+  a repeat of an earlier `(rule, id)` is an `ack-invalid` error. It
+  acknowledges nothing. An `acks.yaml` that holds an entry for `unproven` or
+  `stale-evidence` must lose it: the finding is fixed by gathering the baseline
+  again, not by an acknowledgement.
 - A valid ack that matches no current warning is an `ack-unused` warning, but
   only when its rule was evaluated in this run. An ack for a rule listed in
   `skipped` (inactive profile, closed gate, a missing or failed input, no
@@ -1107,19 +1136,23 @@ warning does not fail `--strict`.
   run, without acks. An empty or comment-only file holds zero acks and is not
   an error.
 
-`spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>` appends one entry,
-and creates the file when it is absent. It accepts only a registered warning
-that can be acknowledged, refuses a duplicate `(rule, id)`, and refuses a
-reason or id that is empty, has a line break or has a control character. It
+`spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>` appends one
+entry per id, all with the same reason, and creates the file when it is absent.
+It accepts only a registered warning that can be acknowledged, refuses a
+duplicate `(rule, id)` and an id given twice in one call, and refuses a reason
+or id that is empty, has a line break or has a control character. The call
+writes once: one refused id refuses the whole call and leaves the file byte
+for byte as it was. The format of `acks.yaml` is the same whatever the number
+of ids, and one id behaves as it always did. It
 does not need the warning to be present now. The existing text is kept byte for
 byte (a leading byte-order mark is the one exception: the reader decodes it
-away, so it is dropped) and the entry is added after it, with a line feed first when the file did
+away, so it is dropped) and the entries are added after it, with a line feed first when the file did
 not end in one. The result is parsed again. A file that cannot take an item
 that way, such as a list written in flow style (`[]`) or a document closed by
 an end marker, is rewritten as a block list, which drops its comments, and
 the verb then prints one line on stderr saying so; that result is parsed again
 too, and nothing is written when it does not hold exactly the old entries plus
-the new one. An empty or comment-only file takes the entry after its text.
+the new ones. An empty or comment-only file takes the entries after its text.
 
 The write is atomic: a temporary file next to `acks.yaml`, created exclusively
 and renamed over it, so a reader sees the old or the new file whole. The
@@ -1137,6 +1170,10 @@ A rule is a registry entry with a `check` that returns `RuleFinding`s; the
 engine adds `rule` and `level` from the registry, last, so a rule cannot
 change either. A finding of an ackable rule must carry an `id`, because an ack
 matches on it; the engine throws an internal error (exit 2) when it is missing.
+A rule whose findings are an error while the status gate is open and a warning
+in a plain lint of a draft sets `gateLevel: "error"` next to `level:
+"warning"`; the engine stamps the one that holds in the run, and the rule table
+shows both. Such a rule is not ackable.
 
 Declare the inputs the check reads:
 
@@ -1147,8 +1184,8 @@ Declare the inputs the check reads:
   is absent and is skipped only when one failed.
 
 A skip is not a pass and not a finding: the rule did not look (under
-`--final` an error rule skipped for `no-git` or `input-absent` becomes a
-`rule-skipped` error). It shows in `skipped` with its reason, and acks for it
+`--final` an error rule, or a rule with an error `gateLevel`, skipped for
+`no-git` or `input-absent` becomes a `rule-skipped` error). It shows in `skipped` with its reason, and acks for it
 stay quiet. A rule that reads the repository sets `needsGit` and is skipped
 with `no-git` when the run has no git inputs; it reads them from `ctx.git`
 (resolved full commit ids, see "Git inputs") and calls the primitives in

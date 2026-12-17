@@ -21,6 +21,7 @@ import {
   lintGit,
   proposedRepo,
   readSpec,
+  regather,
   writeSpec,
 } from "./helpers.js";
 
@@ -131,6 +132,17 @@ describe("spec-gate bind", { timeout: 60_000 }, () => {
       },
     });
     await commitSpec(repo, "bind");
+    // The baseline envelope of TP-2 still carries the old selector: the row
+    // is stale and unproven, errors now that the spec is proposed, until the
+    // baseline is gathered again for the new selector.
+    expect(
+      lintGit(repo).errors.map((f) => [f.rule, f.id, f.code ?? null]),
+    ).toEqual([
+      ["stale-evidence", "TP-2", "selector-mismatch"],
+      ["unproven", "TP-2", null],
+    ]);
+    regather(repo, "TP-2", "login still works");
+    await commitSpec(repo, "baseline gathered again");
     expect(lintGit(repo).errors).toEqual([]);
   });
 

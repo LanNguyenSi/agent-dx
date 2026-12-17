@@ -132,6 +132,81 @@ describe("lint-ack writer: what it writes", () => {
   });
 });
 
+describe("lint-ack writer: several ids", () => {
+  const OTHER = ENTRY.replace("triage", "other");
+  const tmpFiles = (dir: string) =>
+    fs.readdirSync(dir).filter((n) => n.includes(".tmp-"));
+
+  it("writes one entry per id, in the order given, in one replace of the file", () => {
+    const dir = specDir({ ...NO_TRIAGE, "acks.yaml": OTHER });
+    const spy = vi.spyOn(fs, "renameSync");
+    let renames: unknown[][];
+    try {
+      expect(
+        writeAck(dir, "profile-default", ["triage", "b", "c"], "same reason"),
+      ).toMatchObject({ ok: true, entries: 4, normalised: false });
+      renames = spy.mock.calls.filter(([, to]) => to === acksPath(dir));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(renames).toHaveLength(1);
+    expect(read(dir)).toBe(
+      OTHER +
+        ["triage", "b", "c"]
+          .map(
+            (id) =>
+              `- rule: "profile-default"\n  id: "${id}"\n  reason: "same reason"\n`,
+          )
+          .join(""),
+    );
+    expect(tmpFiles(dir)).toEqual([]);
+  });
+
+  it("an array of one id writes what the plain id writes", () => {
+    const a = specDir(NO_TRIAGE);
+    const b = specDir(NO_TRIAGE);
+    writeAck(a, "profile-default", "triage", "triage runs later");
+    writeAck(b, "profile-default", ["triage"], "triage runs later");
+    expect(read(b)).toBe(read(a));
+    expect(read(b)).toBe(ENTRY);
+  });
+
+  // Each row is one way a single id of the call is refused; the whole call is
+  // refused with it and acks.yaml stays as it was, byte for byte.
+  it.each([
+    ["a blank id after valid ones", ["a", "b", "  "], /^lint-ack: id 3 /],
+    ["a multi-line id", ["a", "b\nc"], /^lint-ack: id 2 /],
+    ["an id that is already acknowledged", ["a", "other"], /already ackn/],
+    ["an id given twice", ["a", "b", "a"], /"a" is given twice/],
+    ["no id at all", [], /at least one id/],
+  ])("%s refuses the whole call and keeps the file", (_name, ids, message) => {
+    const dir = specDir({ ...NO_TRIAGE, "acks.yaml": OTHER });
+    expect(refused(writeAck(dir, "profile-default", ids, "r"))).toMatch(
+      message,
+    );
+    expect(read(dir)).toBe(OTHER);
+    expect(tmpFiles(dir)).toEqual([]);
+  });
+
+  it("a refused call on a spec directory without acks.yaml creates none", () => {
+    const dir = specDir(NO_TRIAGE);
+    expect(refused(writeAck(dir, "profile-default", ["a", ""], "r"))).toMatch(
+      /^lint-ack: id 2 /,
+    );
+    expect(fs.existsSync(acksPath(dir))).toBe(false);
+  });
+
+  it("one id keeps its plain wording, several name the position", () => {
+    const dir = specDir(NO_TRIAGE);
+    expect(refused(writeAck(dir, "profile-default", "", "r"))).toMatch(
+      /^lint-ack: id must not be empty$/,
+    );
+    expect(refused(writeAck(dir, "profile-default", [""], "r"))).toMatch(
+      /^lint-ack: id must not be empty$/,
+    );
+  });
+});
+
 describe("lint-ack writer: what it refuses", () => {
   const dir = () => specDir(NO_TRIAGE);
 
@@ -151,6 +226,16 @@ describe("lint-ack writer: what it refuses", () => {
     expect(refused(writeAck(d, "ack-unused", "x", "r"))).toContain(
       "cannot be acknowledged",
     );
+    expect(fs.existsSync(acksPath(d))).toBe(false);
+  });
+
+  it("unproven and stale-evidence: warnings in a draft, errors at the gate, never acknowledged", () => {
+    const d = dir();
+    for (const rule of ["unproven", "stale-evidence"]) {
+      expect(refused(writeAck(d, rule, "TP-2", "gathered later"))).toBe(
+        `lint-ack: ${rule} cannot be acknowledged`,
+      );
+    }
     expect(fs.existsSync(acksPath(d))).toBe(false);
   });
 

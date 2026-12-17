@@ -297,8 +297,14 @@ Without git inputs those rules are skipped, and under `--final` a skipped error
 rule fails the run. A full spec also needs `review/coldread.md`, written for
 the digest of its normative layer, once it is `proposed` or under `--final`.
 
-`spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>` acknowledges one
-warning in `acks.yaml`. The rules, the report, profiles and exit codes are
+`spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>` acknowledges the
+warnings of one rule for one or more IDs in `acks.yaml`, one entry per ID with
+the same reason, in one write: an ID that is refused (blank, already
+acknowledged, given twice) refuses the whole call and leaves the file as it
+was. `unproven` and `stale-evidence` are refused, whatever the mode: they are
+warnings in a draft and errors from `proposed` on, and a missing or stale
+baseline is fixed by gathering it again (a `stays-green` row also needs a
+command with `{selector}` in the command set; `plan-evidence` names a missing one). The rules, the report, profiles and exit codes are
 described in [lint.md](lint.md); the code lives in `src/lint/`.
 
 ## propose and bind
@@ -329,7 +335,11 @@ otherwise).
 new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
 written and 2 on any refusal. The spec directory must be `<root>/<name>`, as
 for `answer`: the root is the `specs_root` of `.spec-gate/config.yaml` in the
-work tree (default `specs`), read for the place only. Both are described in
+work tree (default `specs`), read for the place only. A `bind` that changes the
+selector leaves the baseline envelopes of that row with the old selector (any
+row kind that has baseline envelopes, not only `stays-green`): the final lint
+then reports `stale-evidence`, and `unproven` for a `stays-green` row, as
+errors until the baseline is gathered again for the new selector. Both are described in
 [lint.md](lint.md), the log format in
 [formats.md](formats.md); the code lives in `src/state/`.
 

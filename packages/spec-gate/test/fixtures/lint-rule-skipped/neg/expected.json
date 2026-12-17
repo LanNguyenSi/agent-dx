@@ -49,6 +49,13 @@
       "rule": "rule-skipped",
       "file": "$",
       "path": "$",
+      "id": "stale-evidence",
+      "code": "no-git"
+    },
+    {
+      "rule": "rule-skipped",
+      "file": "$",
+      "path": "$",
       "id": "static-command-unknown",
       "code": "no-git"
     }

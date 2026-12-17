@@ -192,7 +192,14 @@ export interface RuleContext {
 export interface RuleDef {
   /** Stable, lower-kebab-case, English. */
   id: string;
+  /** The level in a plain lint of a draft; the one the table shows first. */
   level: Level;
+  /**
+   * The level while the status gate is open (status `proposed`, or a final
+   * run), when it differs from `level`. Absent: `level` holds in both
+   * states. The gate does not skip such a rule; it raises its findings.
+   */
+  gateLevel?: Level;
   /** The profiles the rule runs in. */
   profiles: readonly Profile[];
   /** True: applies only when the status is `proposed` or the run is final. */

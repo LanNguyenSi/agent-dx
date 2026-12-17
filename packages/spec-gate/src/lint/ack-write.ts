@@ -1,7 +1,10 @@
 /**
- * `spec-gate lint-ack`: append one entry to `<spec-dir>/acks.yaml`.
+ * `spec-gate lint-ack`: append one entry per ID to `<spec-dir>/acks.yaml`, in
+ * one replace of the file.
  *
- * Every refusal is a returned message, never a partial write. The file is
+ * Every refusal is a returned message, never a partial write: one refused ID
+ * (blank, already acknowledged, given twice) refuses the whole call and
+ * leaves the file as it was. The file is
  * replaced through a temporary file in the same directory, created
  * exclusively and renamed over `acks.yaml`, so a reader sees the old or the
  * new file whole. A link at `acks.yaml` or at the spec directory is refused,
@@ -9,13 +12,13 @@
  * setgid or sticky).
  *
  * The existing text is kept byte for byte, except that a leading byte-order
- * mark is dropped (the reader decodes it away), and the entry is appended
+ * mark is dropped (the reader decodes it away), and the entries are appended
  * after it (with a line feed first when the file does not end in one). The result is
  * parsed again. A file that cannot take another item that way, such as a list
  * written in flow style (`[]`) or a document closed by an end marker, is
  * rewritten as a block list of its entries, which drops its comments. The
  * rewrite is parsed again as well, and nothing is written when either result
- * does not hold exactly the old entries plus the new one.
+ * does not hold exactly the old entries plus the new ones.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -48,10 +51,11 @@ function sameAcks(a: readonly Ack[], b: readonly Ack[]): boolean {
 export function writeAck(
   specDir: string,
   rule: string,
-  id: string,
+  idOrIds: string | readonly string[],
   reason: string,
   rules: readonly RuleDef[] = RULES,
 ): AckWriteResult {
+  const ids = typeof idOrIds === "string" ? [idOrIds] : idOrIds;
   const dir = path.resolve(specDir);
   let dirStat: fs.Stats;
   try {
@@ -73,10 +77,22 @@ export function writeAck(
     );
   }
   if (!def.ackable) return refuse(`${rule} cannot be acknowledged`);
-  const idProblem = ackTextProblem(id);
-  if (idProblem !== null) return refuse(`id ${idProblem.text}`);
+  if (ids.length === 0) return refuse("at least one id is needed");
+  // One id keeps the plain wording; several name the position of the one refused.
+  for (const [i, id] of ids.entries()) {
+    const idProblem = ackTextProblem(id);
+    if (idProblem !== null) {
+      return refuse(
+        `${ids.length === 1 ? "id" : `id ${i + 1}`} ${idProblem.text}`,
+      );
+    }
+  }
   const reasonProblem = ackTextProblem(reason);
   if (reasonProblem !== null) return refuse(`reason ${reasonProblem.text}`);
+  const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (repeated !== undefined) {
+    return refuse(`${rule} for ${JSON.stringify(repeated)} is given twice`);
+  }
 
   const file = path.join(dir, ACKS_FILE);
   let existingMode: number | undefined;
@@ -106,18 +122,22 @@ export function writeAck(
     existingText = read.text;
     existing = parsed.value;
   }
-  if (existing.some((a) => a.rule === rule && a.id === id)) {
-    return refuse(`${rule} for ${JSON.stringify(id)} is already acknowledged`);
+  for (const id of ids) {
+    if (existing.some((a) => a.rule === rule && a.id === id)) {
+      return refuse(
+        `${rule} for ${JSON.stringify(id)} is already acknowledged`,
+      );
+    }
   }
 
-  const entry: Ack = { rule, id, reason };
-  const expected = [...existing, entry];
+  const entries: Ack[] = ids.map((id) => ({ rule, id, reason }));
+  const expected = [...existing, ...entries];
   const holds = (candidate: string): boolean => {
     const parsed = parseAcks(candidate);
     return parsed.ok && sameAcks(parsed.value, expected);
   };
   const glue = existingText === "" || existingText.endsWith("\n") ? "" : "\n";
-  let text = existingText + glue + serializeAck(entry);
+  let text = existingText + glue + entries.map(serializeAck).join("");
   let normalised = false;
   if (!holds(text)) {
     text = expected.map(serializeAck).join("");

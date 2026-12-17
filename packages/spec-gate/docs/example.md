@@ -399,7 +399,10 @@ spec-gate lint .
 ```
 
 Exit 0: no error. Two things in the line matter. The warning `unproven` says that
-`TP-2` claims to stay green and nothing yet shows it is green today. And the
+`TP-2` claims to stay green and nothing yet shows it is green today. In a draft
+it is a warning; it is an error once the spec is `proposed` or under `--final`,
+so `propose` refuses until the baseline exists, and no acknowledgement can take
+it away. And the
 list `skipped` shows the rules that did not run: without git inputs the rules
 that read the repository are skipped, so a plain `lint` can look cleaner than
 the spec is. The remedy for the warning comes first.
@@ -471,9 +474,14 @@ spec-gate lint specs/truncate-ellipsis --repo . --default-ref refs/remotes/origi
 {"format":"spec-gate-lint/1","spec":"truncate-ellipsis","mode":"lint","profile":"full","profile_source":"triage","status":"draft","ok":true,"errors":[],"warnings":[{"rule":"self-reported","level":"warning","file":"evidence/TP-2.jsonl","path":"$","id":"TP-2","message":"TP-2 has an envelope of producer local: ..."}],"acked":[],"skipped":[{"rule":"binding-status","reason":"gate"},{"rule":"bindings-log","reason":"gate"},{"rule":"coldread","reason":"gate"},{"rule":"coldread-not-independent","reason":"gate"},{"rule":"coldread-outcome","reason":"gate"},{"rule":"residual-open","reason":"gate"}],"counts":{"errors":0,"warnings":1,"acked":0},"gate_version":"<version>"}
 ```
 
-Exit 0. `unproven` is gone and the git rules ran. The new warning,
-`self-reported`, says that an envelope made by a local run (or
-one of `producer: host`) is the spec directory vouching for itself. The five rules still skipped are the ones that
+Exit 0. `unproven` is gone and the git rules ran. `stale-evidence` is one of
+them: like `unproven` it is an error at the gate, and it fails only when no
+baseline envelope of the row is clean (for a stays-green row, clean and
+passing), so gathering the baseline again in a clean work tree clears it, as
+long as the command set has a command for the row: an unknown command or an
+unreadable command set stays a finding. The new warning,
+`self-reported`, says that an envelope made by a local run (or one of
+`producer: host`) is the spec directory vouching for itself. The five rules still skipped are the ones that
 apply only once a spec is `proposed` or under `--final` (`reason: gate`).
 
 `--default-ref` takes the full name of the remote-tracking ref; a short name
