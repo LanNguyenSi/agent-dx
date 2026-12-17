@@ -1300,3 +1300,285 @@ describe("ui-slop: hsl() colour and `!important` in value reads", () => {
     }
   }, 60000);
 });
+
+describe("ui-slop: declarations, gradients, tags and keyframes are read in one pass", () => {
+  const cpuMs = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1000;
+
+  // The smallest of three flat font sizes is where flat-type-hierarchy
+  // reports, so its position and text show how the first declaration was read:
+  // its name, its value without the whitespace around it, and where it ends.
+  // The last row is a declaration that is not read: a value that ends at a
+  // line break is a declaration only when a `;` or the end of the block
+  // follows.
+  it.each([
+    [
+      "ended by a semicolon",
+      " font-size: 16px; ",
+      [1, 6, 22, "font-size: 16px"],
+    ],
+    [
+      "not ended at the end of the block",
+      " font-size: 16px ",
+      [1, 6, 22, "font-size: 16px"],
+    ],
+    [
+      "a space before the colon",
+      " font-size : 16px; ",
+      [1, 6, 23, "font-size: 16px"],
+    ],
+    [
+      "a value on the next line",
+      " font-size:\n    16px;",
+      [1, 6, 10, "font-size: 16px"],
+    ],
+    [
+      "a semicolon on its own line",
+      " font-size: 16px\n  ;",
+      [1, 6, 4, "font-size: 16px"],
+    ],
+    [
+      "a line break before the end of the block",
+      " font-size: 16px\n",
+      [1, 6, 1, "font-size: 16px"],
+    ],
+    [
+      "tabs around the value",
+      " font-size:\t16px\t;",
+      [1, 6, 23, "font-size: 16px"],
+    ],
+    ["an upper case name", " FONT-SIZE: 16px;", [1, 6, 22, "font-size: 16px"]],
+    [
+      "names before a brace do not start a declaration",
+      " a:b:c { } font-size: 16px;",
+      [1, 16, 32, "font-size: 16px"],
+    ],
+    [
+      "a line break and then another declaration without a semicolon",
+      " font-size: 16px\n  color: red;",
+      null,
+    ],
+  ])("reads a declaration: %s", (_name, first, expected) => {
+    const v = run(
+      "ui-slop/flat-type-hierarchy",
+      css(`.a {${first}}\n.b { font-size: 17px; }\n.c { font-size: 18px; }`),
+    );
+    expect(v.map((x) => [x.line, x.column, x.endColumn, x.matched])).toEqual(
+      expected === null ? [] : [expected],
+    );
+  });
+
+  // `background-clip: text` is there in every row: what differs is whether a
+  // `background` declaration carries a linear-gradient call.
+  it.each([
+    [
+      "in the background declaration",
+      "-webkit-background-clip: text; background: linear-gradient(red, blue);",
+      1,
+    ],
+    [
+      "in background-image",
+      "background-clip: text; background-image: linear-gradient(red, blue);",
+      1,
+    ],
+    [
+      "in a later background declaration",
+      "-webkit-background-clip: text; background: red; background: linear-gradient(a);",
+      1,
+    ],
+    [
+      "after a space before the colon and a line break before the call",
+      "-webkit-background-clip: text; background : \n linear-gradient (a);",
+      1,
+    ],
+    [
+      "in another property, then a later background",
+      "-webkit-background-clip: text; background: red; x: linear-gradient(a); background: blue;",
+      0,
+    ],
+    [
+      "in another property, before the background",
+      "-webkit-background-clip: text; x: linear-gradient(a); background: red;",
+      0,
+    ],
+    [
+      "in the background of another rule",
+      "-webkit-background-clip: text; background: red; } .y { background: linear-gradient(a);",
+      0,
+    ],
+    [
+      "a url background",
+      "-webkit-background-clip: text; background: url(a.png);",
+      0,
+    ],
+    [
+      "a conic gradient",
+      "-webkit-background-clip: text; background: conic-gradient(a);",
+      0,
+    ],
+  ])("gradient-text, a linear-gradient %s", (_name, body, expected) => {
+    expect(run("ui-slop/gradient-text", css(`.x { ${body} }`))).toHaveLength(
+      expected,
+    );
+  });
+
+  // A comment ends where the HTML parser ends it, and what it covers is not
+  // read as a tag: the `>` of `<!--->` and of `<!-->` is part of the comment.
+  it.each([
+    ["a comment that covers the end of a tag", `<img src="a.png"<!--->`, []],
+    [
+      "an empty comment that covers the end of a tag",
+      `<img src="a.png"<!-->`,
+      [],
+    ],
+    ["a comment closed by --!>", `<!-- a --!><img src="a.png">`, [[1, 12]]],
+    [
+      "an img named in a comment, and one after it",
+      `<!-- a <img src="a.png"> -->\n<img src="b.png">`,
+      [[2, 1]],
+    ],
+    [
+      "a second opener inside a comment",
+      `<!-- a\n<!-- b --> <img src="c.png">`,
+      [[2, 12]],
+    ],
+    ["a stray brace before the tag", `}<img {a} src="b.png">`, [[1, 2]]],
+  ])("img-missing-alt, %s", (_name, text, expected) => {
+    expect(
+      run("ui-slop/img-missing-alt", markup(text)).map((x) => [
+        x.line,
+        x.column,
+      ]),
+    ).toEqual(expected);
+  });
+
+  // A tag whose end is never found is not read again to the end of the text
+  // for every `<img` behind it, and a later tag is still found: the quote or
+  // brace that kept the first one open is closed by the second.
+  it.each([
+    ["a double quote", `<img "a <img src="b.png">`, 1],
+    ["a single quote", `<img 'a <img src='b.png'>`, 1],
+    ["a brace", `<img {a <img src="b.png">`, 1],
+    ["a second unclosed tag", `<img "a <img "b <img src="c.png">`, 1],
+    ["a closed tag after an open brace", `<img {a <img src={b} alt="c">`, 0],
+    ["nothing that closes", `<img "a <img "b <img "c`, 0],
+  ])(
+    "img-missing-alt: finds the end of a tag after %s",
+    (_name, text, expected) => {
+      expect(run("ui-slop/img-missing-alt", markup(text))).toHaveLength(
+        expected,
+      );
+    },
+  );
+
+  // An @keyframes rule that is never closed does not hide a later one, and the
+  // layout properties inside a closed one are reported.
+  it.each([
+    [
+      "an unclosed rule before a closed one",
+      "@keyframes a{ @keyframes b{ from { width: 0 } to { width: 9px } }",
+      ["width: 0", "width: 9px"],
+    ],
+    [
+      "a closed rule",
+      "@keyframes a { from { width: 0 } to { width: 9px } }",
+      ["width: 0", "width: 9px"],
+    ],
+    [
+      "two rules, one with a layout property",
+      "@keyframes a { from { color: red } }\n@keyframes b { to { height: 9px } }",
+      ["height: 9px"],
+    ],
+    [
+      "a rule without a body and a head without a brace",
+      "@keyframes a {\n} @keyframes b",
+      [],
+    ],
+  ])("animate-layout-properties, keyframes: %s", (_name, text, expected) => {
+    expect(
+      run("ui-slop/animate-layout-properties", css(text)).map((x) => x.matched),
+    ).toEqual(expected);
+  });
+
+  // Each shape is quadratic in its length with the former reading (several
+  // seconds at these sizes) and takes milliseconds when read in one pass. The
+  // CPU bound is far above the linear cost; none of them has a finding.
+  it.each([
+    [
+      "a name of 100000 characters",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a".repeat(100000)}}`),
+    ],
+    [
+      "100000 characters of colons before a brace",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a:".repeat(50000)}{}}`),
+    ],
+    [
+      "a value of 100000 spaces",
+      "ui-slop/monospace-everywhere",
+      () => css(`body{font-family: x${" ".repeat(100000)}y;}`),
+    ],
+    [
+      "5000 declarations that end at one line break before 200000 spaces",
+      "ui-slop/flat-type-hierarchy",
+      () => css(`.x{${"a:".repeat(5000)}\n${" ".repeat(200000)}{}}`),
+    ],
+    [
+      "400000 characters of background: without a gradient",
+      "ui-slop/gradient-text",
+      () =>
+        css(`.x{-webkit-background-clip:text;${"background:".repeat(36000)}}`),
+    ],
+    [
+      "200000 characters of unclosed heading openers",
+      "ui-slop/skipped-heading-levels",
+      () => markup("<h1".repeat(66000)),
+    ],
+    [
+      "200000 characters of unclosed meta openers",
+      "ui-slop/viewport-zoom-disabled",
+      () => markup("<meta ".repeat(33000)),
+    ],
+    [
+      "400000 characters of unclosed comment openers",
+      "ui-slop/img-missing-alt",
+      () => markup(`${"<!-- ".repeat(66000)}>`),
+    ],
+    [
+      "200000 characters of img tags with an open quote",
+      "ui-slop/img-missing-alt",
+      () => markup(`<img "`.repeat(33000)),
+    ],
+    [
+      "200000 characters of img tags with an open brace",
+      "ui-slop/img-missing-alt",
+      () => markup(`<img {`.repeat(33000)),
+    ],
+    [
+      "300000 characters of unclosed @keyframes rules",
+      "ui-slop/animate-layout-properties",
+      () => css("@keyframes a{".repeat(23000)),
+    ],
+    [
+      "2000000 characters of @keyframes heads with no brace",
+      "ui-slop/animate-layout-properties",
+      () => css("@keyframes a ".repeat(150000)),
+    ],
+    [
+      "2000000 characters of @keyframes heads before one open brace",
+      "ui-slop/animate-layout-properties",
+      () => css(`${"@keyframes a ".repeat(150000)}{`),
+    ],
+  ] as Array<[string, string, () => FileTarget]>)(
+    "checks %s in linear time",
+    (_name, ruleId, build) => {
+      const file = build();
+      const started = process.cpuUsage();
+      const v = run(ruleId, file);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(0);
+      expect(cpuMs(usage)).toBeLessThan(2000);
+    },
+    60000,
+  );
+});

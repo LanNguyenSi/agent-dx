@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Docs now say what the code does. `docs/rule-packs.md` names the off-by-default rules of the two default-on packs (`agent-tics/coauthored-by-claude`, `agent-tics/ellipsis-promise`, `prose-slop/redundant-note`, `prose-slop/tldr-at-end`, `prose-slop/triple-adjective`) and how to switch them on; the config example in `docs/configuration.md` says that `prose-slop/redundant-note` is off by default; the M3 roadmap line in `docs/integration.md` no longer reads as the current `ui-slop` rule count and points at `docs/rule-packs.md` instead; and the `placement.allow` JSDoc states the real semantics: patterns are matched per line and only the matched span is excused.
 
+### Security
+
+- **Crafted input no longer costs time quadratic in its length in these rules.** In `ui-slop`: the declaration read (a long name, a long run of spaces in a value, or many colons in front of a `{`), the `background:` read of `gradient-text`, repeated unclosed `<h1`, `<meta` and `<!--` openers, `<img` tags whose quote or brace is never closed, and repeated `@keyframes` rules that are never closed. In `prose-slop`: `redundant-note` and `tldr-at-end` on blank lines or long runs of spaces. In `comment-slop`: `comment-restates-next-line` on many comment lines in a row. In `placement-slop` and `review-slop`: the check that a match lies inside an allow, URL or link span, with many matches and many spans. Each of them now takes linear or near linear time with the same findings, positions and messages.
+
 ## [0.11.0] - 2026-12-16
 
 ### Security

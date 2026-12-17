@@ -1209,3 +1209,67 @@ describe("placement-slop: markdown link targets as excluded spans", () => {
     }
   }, 60000);
 });
+
+describe("placement-slop: spans that excuse a match", () => {
+  const homePathHits = (text: string, allow: string[] = []) =>
+    checkText(text, "x/SKILL.md", {
+      packs: allPacks,
+      config: mergeConfig({ placement: { allow } }),
+      packFilter: ["placement-slop"],
+    }).filter((x) => x.ruleId === "placement-slop/home-path");
+
+  // A match is excused by one span that holds all of it. Spans that overlap
+  // each other and together cover the match do not excuse it, and a span that
+  // starts before the match and ends inside it does not either.
+  it.each([
+    ["one span holds the match", ["/home/bob/x"], 0],
+    ["a wider span holds the match", ["bob/x", "/home/bob/x/y"], 0],
+    ["two overlapping spans cover it between them", ["/home/bo", "ob/x"], 1],
+    ["a span equal to the match", ["/home/bob/"], 0],
+    [
+      "a wide span and a narrow one that starts later",
+      ["see /home/bob/x/y", "e /"],
+      0,
+    ],
+    ["a span after the match", ["here"], 1],
+    ["a span ends inside the match", ["/home/bo"], 1],
+    ["a span begins inside the match", ["ob/x"], 1],
+    ["a span elsewhere in the text", ["z/y"], 1],
+  ])(
+    "a path in /home/bob/x/y with allow spans: %s",
+    (_name, allow, expected) => {
+      expect(homePathHits("see /home/bob/x/y here", allow)).toHaveLength(
+        expected,
+      );
+    },
+  );
+
+  // Each match was compared with every span, so many matches and many spans
+  // cost the product of the two (about 8 s for 40000 of each with the former
+  // check). The CPU bound is far above the linear cost.
+  it.each([
+    [
+      "URLs that do not hold the paths",
+      `${"http://a ".repeat(40000)}${"~/ ".repeat(40000)}`,
+      [],
+      40000,
+    ],
+    [
+      "allow spans that do not hold the paths",
+      `${"zz ".repeat(40000)}${"~/ ".repeat(40000)}`,
+      ["zz"],
+      40000,
+    ],
+    ["allow spans that hold every path", "~/ok ".repeat(40000), ["~/ok"], 0],
+  ])(
+    "checks 40000 matches against %s in linear time",
+    (_name, text, allow, expected) => {
+      const started = process.cpuUsage();
+      const v = homePathHits(text, allow);
+      const usage = process.cpuUsage(started);
+      expect(v).toHaveLength(expected);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    },
+    60000,
+  );
+});

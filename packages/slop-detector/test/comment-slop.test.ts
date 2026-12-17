@@ -123,6 +123,45 @@ function f() {
   });
 });
 
+describe("comment-slop/comment-restates-next-line: the line a comment is read against", () => {
+  const id = "comment-slop/comment-restates-next-line";
+
+  // The next non-blank line that does not open a comment is the one a comment
+  // is compared with, however many blank and comment lines lie between.
+  it.each([
+    ["the next line", "// item\nlet item = 1;\n", 1],
+    ["after blank lines", "// item\n\n  \nlet item = 1;\n", 1],
+    [
+      "after a run of comment lines",
+      "// item\n// other\n/*\n * text\n */\nlet item = 1;\n",
+      1,
+    ],
+    [
+      "two comments above two different lines",
+      "// item\nlet item = 1;\n// other\nlet other = 1;\n",
+      2,
+    ],
+    ["a line that does not name the word", "// item\nlet other = 1;\n", 0],
+    ["no code line follows", "// item\n// other\n", 0],
+    ["the comment is on the last line", "let other = 1;\n// item", 0],
+  ])("%s", (_name, source, expected) => {
+    expect(run(id, code(source))).toHaveLength(expected);
+  });
+
+  // The text was split into lines again for every comment, and each comment of
+  // a run looked through the comment lines behind it (several seconds for 25000
+  // comments with the former search). The CPU bound is far above the linear
+  // cost.
+  it("checks 25000 comment lines above one code line in linear time", () => {
+    const file = code(`${"// item\n".repeat(25000)}item();\n`);
+    const started = process.cpuUsage();
+    const v = run(id, file);
+    const usage = process.cpuUsage(started);
+    expect(v).toHaveLength(25000);
+    expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+  }, 60000);
+});
+
 describe("comment-slop/orphan-markers", () => {
   it("flags `// removed`", () => {
     const v = run(

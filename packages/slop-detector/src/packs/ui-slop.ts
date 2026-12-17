@@ -6,7 +6,7 @@ import type {
   RuleContext,
   Violation,
 } from "../types.js";
-import { offsetToLineCol } from "../util/text.js";
+import { findAllRegexClosedBy, offsetToLineCol } from "../util/text.js";
 
 // ─────────────────────────── shared helpers ───────────────────────────
 
@@ -150,6 +150,22 @@ function iterateBlocks(text: string): BlockSpan[] {
   return out;
 }
 
+// For each `{` of `text`, the offset of the `}` that closes it, or -1 when it
+// is never closed (the other offsets hold -1 too). A `}` with nothing open is
+// skipped. Every brace counts, quoted or not, as in a walk that counts depth
+// from the opening brace, but each answer costs one step of a single pass
+// instead of a walk to the end of the text for every unclosed brace.
+function matchBraces(text: string): Int32Array {
+  const close = new Int32Array(text.length).fill(-1);
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 123) open.push(i);
+    else if (c === 125 && open.length > 0) close[open.pop()!] = i;
+  }
+  return close;
+}
+
 // Walks every `prop: value;` declaration in a CSS body. Returns absolute
 // offset (relative to the original file) of the property name start. Comments
 // must already be stripped from `bodyText`.
@@ -162,24 +178,91 @@ interface Decl {
   valueEnd: number;
 }
 
+const WHITESPACE = /\s/;
+const DECLARATION_NAME = /[\w-]+/g;
+
+function skipWhitespace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && WHITESPACE.test(text[i])) i++;
+  return i;
+}
+
+// Reads the declarations the pattern
+//   /([\w-]+)\s*:\s*([^;{}\n]*?)\s*(?:;|$)/g
+// would find, in time linear in the text. The pattern retries a run of name
+// characters at every split and a value at every start, so a long name, a
+// long run of spaces in a value or many colons in front of a `{` cost the
+// square of the text. A match is: a name (a whole run of `[\w-]`, since a
+// shorter one cannot be followed by `:`), optional whitespace, a colon,
+// whitespace, then the value up to the first `;`, `{`, `}` or line break.
+// A `;` or the end of the text ends the declaration there; a `{` or `}` means
+// the name does not start one; a line break ends it only when whitespace and
+// then a `;` or the end of the text follow. The value is the text between the
+// colon's whitespace and the end, without its trailing whitespace.
 function iterateDeclarations(bodyText: string, bodyStart: number): Decl[] {
   const out: Decl[] = [];
-  const re = /([\w-]+)\s*:\s*([^;{}\n]*?)\s*(?:;|$)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(bodyText)) !== null) {
-    // Skip pseudo-selector-like matches: a `:hover` inside the body has no
-    // property name, but our regex would still match if preceded by an
-    // identifier. The guard below filters out matches inside a nested rule
-    // (treat as belonging to the inner block, handled when iterateBlocks
-    // recurses).
-    const prop = m[1];
-    const value = m[2];
-    if (!value || value.length === 0) continue;
+  const size = bodyText.length;
+  // The first `;`, `{`, `}` or line break at or after an offset, kept for the
+  // range of offsets it holds for: names that fail share one stop.
+  let stopFrom = 0;
+  let stopAt = -1;
+  const stopAfter = (from: number): number => {
+    if (stopAt !== -1 && from >= stopFrom && from <= stopAt) return stopAt;
+    let i = from;
+    while (i < size) {
+      const c = bodyText[i];
+      if (c === ";" || c === "{" || c === "}" || c === "\n") break;
+      i++;
+    }
+    stopFrom = from;
+    stopAt = i;
+    return i;
+  };
+  // The whitespace behind a line break, kept for the same reason.
+  let breakAt = -1;
+  let breakEnd = -1;
+  const skipBehind = (at: number): number => {
+    if (at !== breakAt) {
+      breakAt = at;
+      breakEnd = skipWhitespace(bodyText, at);
+    }
+    return breakEnd;
+  };
+
+  let pos = 0;
+  while (pos < size) {
+    DECLARATION_NAME.lastIndex = pos;
+    const name = DECLARATION_NAME.exec(bodyText);
+    if (!name) break;
+    const nameEnd = name.index + name[0].length;
+    pos = nameEnd;
+    const colon = skipWhitespace(bodyText, nameEnd);
+    if (bodyText[colon] !== ":") continue;
+    const valueStart = skipWhitespace(bodyText, colon + 1);
+    const stop = stopAfter(valueStart);
+    let end: number;
+    if (stop === size) {
+      end = size;
+    } else if (bodyText[stop] === ";") {
+      end = stop + 1;
+    } else if (bodyText[stop] === "\n") {
+      const behind = skipBehind(stop);
+      if (behind === size) end = size;
+      else if (bodyText[behind] === ";") end = behind + 1;
+      else continue;
+    } else {
+      continue;
+    }
+    pos = end;
+    // Comments must already be stripped from `bodyText`. A `:hover` inside
+    // the body has no value before the next `{`, so it never gets here.
+    const value = bodyText.slice(valueStart, stop).trimEnd();
+    if (value.length === 0) continue;
     out.push({
-      prop: prop.toLowerCase(),
+      prop: name[0].toLowerCase(),
       value,
-      propOffset: bodyStart + m.index,
-      valueEnd: bodyStart + m.index + m[0].length,
+      propOffset: bodyStart + name.index,
+      valueEnd: bodyStart + end,
     });
   }
   return out;
@@ -188,8 +271,39 @@ function iterateDeclarations(bodyText: string, bodyStart: number): Decl[] {
 // ─────────────────────────── Rule 1: gradient-text ───
 
 const GRADIENT_TEXT_BG_CLIP = /(?:-webkit-)?background-clip\s*:\s*text\b/i;
-const GRADIENT_TEXT_GRADIENT =
-  /background(?:-image)?\s*:[^;}]*\blinear-gradient\s*\(/i;
+const BACKGROUND_COLON = /background(?:-image)?\s*:/gi;
+const LINEAR_GRADIENT_CALL = /\blinear-gradient\s*\(/gi;
+
+// True when `body` matches
+//   /background(?:-image)?\s*:[^;}]*\blinear-gradient\s*\(/i
+// The pattern scans to the next `;` or `}` for every `background:` that has no
+// gradient after it, which costs the square of the text on a body of
+// `background:` repeated. Here the end of the `;` / `}` delimited run and the
+// next gradient call are each looked up once for a stretch of
+// `background:` openers, and a call counts when it starts before the run ends.
+function hasBackgroundGradient(body: string): boolean {
+  let call: RegExpExecArray | null | undefined;
+  let runFrom = 0;
+  let runEnd = -1;
+  BACKGROUND_COLON.lastIndex = 0;
+  let background: RegExpExecArray | null;
+  while ((background = BACKGROUND_COLON.exec(body)) !== null) {
+    const afterColon = background.index + background[0].length;
+    if (call === undefined || (call !== null && call.index < afterColon)) {
+      LINEAR_GRADIENT_CALL.lastIndex = afterColon;
+      call = LINEAR_GRADIENT_CALL.exec(body);
+    }
+    if (call === null) return false;
+    if (runEnd === -1 || afterColon < runFrom || afterColon > runEnd) {
+      let i = afterColon;
+      while (i < body.length && body[i] !== ";" && body[i] !== "}") i++;
+      runFrom = afterColon;
+      runEnd = i;
+    }
+    if (call.index < runEnd) return true;
+  }
+  return false;
+}
 
 const gradientText: Rule = {
   id: "ui-slop/gradient-text",
@@ -205,8 +319,7 @@ const gradientText: Rule = {
     for (const block of iterateBlocks(text)) {
       const clipMatch = GRADIENT_TEXT_BG_CLIP.exec(block.body);
       if (!clipMatch) continue;
-      const gradMatch = GRADIENT_TEXT_GRADIENT.exec(block.body);
-      if (!gradMatch) continue;
+      if (!hasBackgroundGradient(block.body)) continue;
       const startOffset = block.bodyStart + clipMatch.index;
       const endOffset = startOffset + clipMatch[0].length;
       violations.push(
@@ -477,20 +590,26 @@ const animateLayoutProperties: Rule = {
     // (a) `@keyframes` blocks containing animated layout props.
     const keyframesHead = /@(?:-webkit-)?keyframes\s+[\w-]+\s*/g;
     let m: RegExpExecArray | null;
+    // The `{` after a head and the `}` closing it are looked up once for a
+    // run of heads, not by a walk to the end of the text for each of them.
+    let braceClose: Int32Array | undefined;
+    let braceFrom = 0;
+    let braceAt = -1;
     while ((m = keyframesHead.exec(text)) !== null) {
       // find the brace immediately after
-      const braceIdx = text.indexOf("{", m.index + m[0].length);
-      if (braceIdx === -1) continue;
-      // walk balanced
-      let depth = 1;
-      let j = braceIdx + 1;
-      while (j < text.length && depth > 0) {
-        const c = text[j];
-        if (c === "{") depth++;
-        else if (c === "}") depth--;
-        j++;
-      }
-      if (depth !== 0) continue;
+      const from = m.index + m[0].length;
+      const braceIdx =
+        braceAt >= from && from >= braceFrom
+          ? braceAt
+          : text.indexOf("{", from);
+      // No `{` follows this head, so none follows a later one.
+      if (braceIdx === -1) break;
+      braceFrom = from;
+      braceAt = braceIdx;
+      // find the matching brace
+      braceClose ??= matchBraces(text);
+      if (braceClose[braceIdx] === -1) continue;
+      const j = braceClose[braceIdx] + 1;
       const outerBody = text.slice(braceIdx + 1, j - 1);
       const outerBodyStart = braceIdx + 1;
 
@@ -574,17 +693,18 @@ const skippedHeadingLevels: Rule = {
     const headingRe = /<h([1-6])\b[^>]*>/g;
     const violations: Violation[] = [];
     let prevLevel = 0;
-    let m: RegExpExecArray | null;
-    while ((m = headingRe.exec(file.text)) !== null) {
-      const level = Number(m[1]);
+    // An opener without a `>` after it matches nothing, and retried it would
+    // read the rest of the text: only the text up to the last `>` is read.
+    for (const m of findAllRegexClosedBy(file.text, headingRe, ">")) {
+      const level = Number(m.groups[1]);
       if (prevLevel > 0 && level > prevLevel + 1) {
         violations.push(
           makeViolation(
             skippedHeadingLevels,
             file,
             m.index,
-            m.index + m[0].length,
-            m[0],
+            m.index + m.match.length,
+            m.match,
             `Heading jumps from h${prevLevel} to h${level} — skipped level h${prevLevel + 1}.`,
           ),
         );
@@ -959,11 +1079,9 @@ const viewportZoomDisabled: Rule = {
   appliesTo: appliesToHeadingHosts,
   check({ file }: RuleContext): Violation[] {
     const violations: Violation[] = [];
-    VIEWPORT_META.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = VIEWPORT_META.exec(file.text)) !== null) {
-      if (!VIEWPORT_NAME.test(m[0])) continue;
-      const zoom = ZOOM_DISABLED.exec(m[0]);
+    for (const m of findAllRegexClosedBy(file.text, VIEWPORT_META, ">")) {
+      if (!VIEWPORT_NAME.test(m.match)) continue;
+      const zoom = ZOOM_DISABLED.exec(m.match);
       if (!zoom) continue;
       const start = m.index + zoom.index;
       violations.push(
@@ -983,28 +1101,42 @@ const viewportZoomDisabled: Rule = {
 
 // ─────────────────────────── Rule 9: img-missing-alt ───
 
-// Returns the offset just past the `>` closing the tag that starts at
-// `from`, skipping quoted attribute values and `{...}` JSX expressions so an
-// arrow function or `>` inside an attribute does not end the tag early.
-function findTagEnd(text: string, from: number): number {
-  let quote: '"' | "'" | null = null;
-  let braces = 0;
-  for (let i = from; i < text.length; i++) {
-    const c = text[i];
-    if (quote) {
-      if (c === quote) quote = null;
-    } else if (braces > 0) {
-      if (c === "{") braces++;
-      else if (c === "}") braces--;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === "{") {
-      braces++;
-    } else if (c === ">") {
-      return i + 1;
+// Returns, for the tag that starts at `from`, the offset just past the `>`
+// that closes it, skipping quoted attribute values and `{...}` JSX
+// expressions so an arrow function or `>` inside an attribute does not end
+// the tag early, or -1 when nothing closes it. The finder is made for one
+// text: a tag that is never closed would otherwise be read to the end of the
+// text again for every `<img` behind it. The reading is a walk outside quotes
+// and braces: a quote runs to the next one of its kind, a `{` to the `}` that
+// closes it. An offset the walk reached outside both is marked, and a walk
+// that comes to a marked offset again is known to end the same way. Tags that
+// are closed are consumed by the caller, so a mark never meets a later walk
+// whose answer differs.
+function createTagEndFinder(text: string): (from: number) => number {
+  let reached: Uint8Array | undefined;
+  let braceClose: Int32Array | undefined;
+  return (from) => {
+    reached ??= new Uint8Array(text.length);
+    let i = from;
+    while (i < text.length) {
+      if (reached[i]) return -1;
+      reached[i] = 1;
+      const c = text[i];
+      if (c === ">") return i + 1;
+      if (c === '"' || c === "'") {
+        const close = text.indexOf(c, i + 1);
+        if (close === -1) return -1;
+        i = close + 1;
+      } else if (c === "{") {
+        braceClose ??= matchBraces(text);
+        if (braceClose[i] === -1) return -1;
+        i = braceClose[i] + 1;
+      } else {
+        i++;
+      }
     }
-  }
-  return -1;
+    return -1;
+  };
 }
 
 const IMG_OPEN = /<img(?=[\s/>])/g;
@@ -1013,6 +1145,7 @@ const IMG_OPEN = /<img(?=[\s/>])/g;
 const ALT_NAME = /^(?:(?:v-bind:|bind:|:)?alt|\[(?:attr\.)?alt\])$/i;
 
 const blankOut = (m: string): string => m.replace(/[^\n]/g, " ");
+const HTML_COMMENT_END = /--!?>/g;
 
 // Blanks each terminated `<!-- ... -->` comment in markup (same length,
 // newlines kept) so an `<img` inside one is not scanned. As in the HTML
@@ -1025,7 +1158,32 @@ const blankOut = (m: string): string => m.replace(/[^\n]/g, " ");
 // `<script>` or `<style>` body, or a `<textarea>`) and a later comment end.
 function maskHtmlComments(text: string, kind: FileKind): string {
   if (kind !== "markup") return text;
-  return text.replace(/<!--(?:-?>|[\s\S]*?--!?>)/g, blankOut);
+  // Each opener is read once: `<!-->` and `<!--->` end at once, any other ends
+  // at the first `-->` or `--!>`, and when there is none no later opener has
+  // one either. A pattern that looks for the end of every opener reads the
+  // rest of the text for each `<!--` that never closes.
+  let masked = "";
+  let copied = 0;
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    if (open === -1) break;
+    let end: number;
+    if (text[open + 4] === ">") {
+      end = open + 5;
+    } else if (text[open + 4] === "-" && text[open + 5] === ">") {
+      end = open + 6;
+    } else {
+      HTML_COMMENT_END.lastIndex = open + 4;
+      const close = HTML_COMMENT_END.exec(text);
+      if (!close) break;
+      end = close.index + close[0].length;
+    }
+    masked += text.slice(copied, open) + blankOut(text.slice(open, end));
+    copied = end;
+    from = end;
+  }
+  return copied === 0 ? text : masked + text.slice(copied);
 }
 
 // Attribute-name based check over the text after `<img`: skips quoted and
@@ -1097,10 +1255,11 @@ const imgMissingAlt: Rule = {
   check({ file }: RuleContext): Violation[] {
     const violations: Violation[] = [];
     const masked = maskHtmlComments(file.text, file.kind);
+    const findTagEnd = createTagEndFinder(masked);
     IMG_OPEN.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = IMG_OPEN.exec(masked)) !== null) {
-      const end = findTagEnd(masked, m.index + m[0].length);
+      const end = findTagEnd(m.index + m[0].length);
       if (end === -1) continue;
       const tag = file.text.slice(m.index, end);
       IMG_OPEN.lastIndex = end;

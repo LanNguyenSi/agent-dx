@@ -913,6 +913,46 @@ describe("review-slop", () => {
       expect(vBlocked.find((x) => x.matched === "F1")).toBeDefined();
     });
 
+    // A match is excused by one span that holds all of it; spans that only
+    // cover it between them do not excuse it.
+    it.each([
+      ["one span holds the match", ["F1"], 0],
+      [
+        "a wide span and a narrow one that starts later",
+        ["see F1 ok", "e F"],
+        0,
+      ],
+      ["two spans cover it between them", ["see F", "1 ok"], 1],
+      ["a span after the match", ["ok"], 1],
+      ["a span ends inside the match", ["see F"], 1],
+    ])("allow spans around F1: %s", (_name, allow, expected) => {
+      const v = checkText("see F1 ok", "docs/NOTES.md", {
+        packs: allPacks,
+        config: mergeConfig({ review: { allow } }),
+        packFilter: ["review-slop"],
+      });
+      expect(
+        v.filter((x) => x.ruleId === "review-slop/finding-id"),
+      ).toHaveLength(expected);
+    });
+
+    // Each match was compared with every span, so many of both cost their
+    // product. The CPU bound is far above the linear cost.
+    it("checks 40000 matches against 40000 spans in linear time", () => {
+      const text = `${"zz ".repeat(40000)}${"F1 ".repeat(40000)}`;
+      const started = process.cpuUsage();
+      const v = checkText(text, "docs/NOTES.md", {
+        packs: allPacks,
+        config: mergeConfig({ review: { allow: ["zz"] } }),
+        packFilter: ["review-slop"],
+      });
+      const usage = process.cpuUsage(started);
+      expect(
+        v.filter((x) => x.ruleId === "review-slop/finding-id"),
+      ).toHaveLength(40000);
+      expect((usage.user + usage.system) / 1000).toBeLessThan(2000);
+    }, 60000);
+
     it("an allow pattern can excuse a match that spans a line break", () => {
       // `\bround\s+\d+\b` matches across a line break (`\s+` includes
       // `\n`); the allow-span computation used to run per line, so it

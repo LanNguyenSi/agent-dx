@@ -15,6 +15,7 @@ import {
   testEachBounded,
 } from "../util/bounded-match.js";
 import { globsMatchBounded } from "../util/file-kind.js";
+import { insideAnySpan } from "../util/spans.js";
 import {
   findAllRegex,
   offsetToLineCol,
@@ -190,16 +191,6 @@ const allowedTextMemo = new WeakMap<
   FileTarget,
   { config: ResolvedConfig; verdicts: Map<string, boolean> }
 >();
-
-function insideAnySpan(
-  offset: number,
-  matchLength: number,
-  spans: Array<{ start: number; end: number }>,
-): boolean {
-  return spans.some(
-    (span) => offset >= span.start && offset + matchLength <= span.end,
-  );
-}
 
 function isAllowedByReviewAllow(
   file: FileTarget,

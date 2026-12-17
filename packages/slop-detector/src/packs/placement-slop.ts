@@ -9,6 +9,7 @@ import type {
 } from "../types.js";
 import { execAllBounded, regexPattern } from "../util/bounded-match.js";
 import { globToRegex, globsMatchBounded } from "../util/file-kind.js";
+import { insideAnySpan } from "../util/spans.js";
 import { findAllRegex, offsetToLineCol } from "../util/text.js";
 
 // ─────────────────────────── shared helpers ───────────────────────────
@@ -185,16 +186,6 @@ function computeExcludedSpans(
     spans.push({ start: m.index, end: m.index + m.match.length });
   }
   return spans;
-}
-
-function insideAnySpan(
-  offset: number,
-  matchLength: number,
-  spans: Array<{ start: number; end: number }>,
-): boolean {
-  return spans.some(
-    (span) => offset >= span.start && offset + matchLength <= span.end,
-  );
 }
 
 function makeViolation(
