@@ -6242,13 +6242,17 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
       ].join("\n"),
       ["workflow-slop/audit-gate-missing", "workflow-slop/run-expression"],
     ],
-  ])("reports findings for %s", (_name, filePath, text, expected) => {
-    expect(
-      runViolations(text, filePath)
-        .map((v) => v.ruleId)
-        .sort(),
-    ).toEqual(expected);
-  }, 60000);
+  ])(
+    "reports findings for %s",
+    (_name, filePath, text, expected) => {
+      expect(
+        runViolations(text, filePath)
+          .map((v) => v.ruleId)
+          .sort(),
+      ).toEqual(expected);
+    },
+    60000,
+  );
 
   // The version comment is the first `# vN` after a `#` on the line of the
   // `uses:` value.
