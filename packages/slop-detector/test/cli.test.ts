@@ -14,6 +14,7 @@ import path from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBuilt } from "./built-cli.js";
+import { MAX_FILE_BYTES } from "../src/util/bounded-read.js";
 
 // Exercises the real CLI end to end: `node --import tsx src/cli.ts`,
 // not the built `dist/cli.js`, so most of the suite doesn't depend on a
@@ -386,6 +387,60 @@ describe("cli check with nothing piped in on stdin", () => {
     expect(stdout).toContain("F5");
     expect(status).toBe(1);
   });
+});
+
+// Piped content is size-capped like a scanned file: the same
+// `MAX_FILE_BYTES`, counted in BYTES, and the same usage-error path and
+// exit code as the "nothing piped in" cases above. Through a real pipe the
+// stream decoder reassembles each `€` that a 64 KiB pipe boundary split
+// across reads, so the multi-byte rows below pin the byte counting
+// end-to-end, at the size a character count would pass.
+describe("cli check with an over-limit stdin", () => {
+  // floor(MAX/3) `€` are 3 bytes each; 2 `a` complete exactly the limit.
+  const EXACT_MULTIBYTE = "€".repeat(Math.floor(MAX_FILE_BYTES / 3)) + "aa";
+  // Over the limit in bytes (3 bytes per character), far under it counted
+  // as characters: a reader that counted characters would scan this.
+  const OVER_MULTIBYTE = "€".repeat(Math.floor(MAX_FILE_BYTES / 3) + 1);
+
+  for (const [label, input] of [
+    ["ASCII one byte over the limit", "x".repeat(MAX_FILE_BYTES + 1)],
+    [
+      "multi-byte over the limit in bytes, under it in characters",
+      OVER_MULTIBYTE,
+    ],
+  ] as const) {
+    it(`${label} is a usage error (exit 2) naming the limit, and nothing is scanned`, () => {
+      const { stdout, stderr, status } = runCli(
+        ["check", "--stdin-path", "COMMIT_MSG", "--pack", "review-slop"],
+        { input },
+      );
+      expect(status).toBe(2);
+      expect(stderr).toContain(`${MAX_FILE_BYTES}-byte`);
+      expect(stderr).toContain("(5 MiB) read limit");
+      expect(stderr).toMatch(/nothing was scanned/);
+      // Its own advice: passing the same content as a path does not lift
+      // the limit (an oversized file is skipped by the same rule), so the
+      // "pipe it in or pass a path" advice of the empty-stdin error must
+      // not appear here.
+      expect(stderr).toMatch(/same limit/);
+      expect(stderr).not.toContain("Pipe content in");
+      expect(stdout).not.toMatch(/files scanned/);
+    }, 60_000);
+  }
+
+  for (const [label, input] of [
+    ["ASCII", "x".repeat(MAX_FILE_BYTES)],
+    ["multi-byte, exactly the limit in bytes", EXACT_MULTIBYTE],
+  ] as const) {
+    it(`stdin of exactly the limit (${label}) is scanned`, () => {
+      const { stdout, status } = runCli(
+        ["check", "--stdin-path", "COMMIT_MSG", "--pack", "review-slop"],
+        { input },
+      );
+      expect(stdout).toMatch(/1 files scanned/);
+      expect(status).toBe(0);
+    }, 60_000);
+  }
 });
 
 // The argv shapes `orchestrator-workflow`'s installed implementer prompt
