@@ -168,8 +168,8 @@ jobs:
         with:
           node-version: 24
 
-      - name: Run the audit-diff tests
-        run: node --test .github/scripts/audit-diff.test.mjs
+      - name: Run the script tests
+        run: node --test .github/scripts/audit-diff.test.mjs .github/scripts/check-v1-tag.test.mjs
 
   # Fails the build (not just a warning) on anchor-check drift in
   # packages/orchestrator-workflow/docs/okf -- the warn-only
