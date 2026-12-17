@@ -645,8 +645,92 @@ describe("the one line a message carries of git's stderr", () => {
     [
       "a URL whose password holds an at sign, and an at sign in a path",
       "fatal: unable to access 'https://user:s3cr3t@passw0rd@example.invalid/a@b.git/': refused\n",
-      "'https://example.invalid/a@b.git/'",
+      "'https://b.git/'",
       "passw0rd",
+    ],
+    [
+      "a password that holds a slash, and the host still there",
+      "fatal: unable to access 'http://user:pa/SSWORD@127.0.0.1:1/r.git/': refused\n",
+      "http://127.0.0.1:1/r.git/",
+      "SSWORD",
+    ],
+    [
+      "a bare user at host from a git:// lookup (no scheme in the line)",
+      "fatal: unable to look up user:SECRET@git.invalid (port 9418)\n",
+      "git.invalid",
+      "SECRET",
+    ],
+    [
+      "a double-slash path quoted by git",
+      "fatal: '//user:SECRET@host.invalid/r.git' does not appear to be a git repository\n",
+      "'host.invalid/r.git'",
+      "SECRET",
+    ],
+    [
+      "a bare secret at host quoted by git",
+      "fatal: 'SECRET@host.invalid/r.git' does not appear to be a git repository\n",
+      "'host.invalid/r.git'",
+      "SECRET",
+    ],
+    [
+      "a password that holds a question mark",
+      "fatal: unable to access 'http://user:SECRET?x@host.invalid/r.git/': refused\n",
+      "fatal: unable to access 'http://...': refused",
+      "SECRET",
+    ],
+    [
+      "a password that holds a number sign",
+      "fatal: unable to access 'http://user:SECRET#x@host.invalid/r.git/': refused\n",
+      "fatal: unable to access 'http://...': refused",
+      "SECRET",
+    ],
+    [
+      "a secret in front of an at sign that stands before the scheme mark",
+      "fatal: 'SECRET@host.invalid://r.git' does not appear to be a git repository\n",
+      "fatal: 'host.invalid://r.git' does not appear",
+      "SECRET",
+    ],
+    [
+      "a query whose secret holds an at sign",
+      "fatal: unable to access 'http://host.invalid/r.git?token=a@SECRET': refused\n",
+      "fatal: unable to access 'http://...': refused",
+      "SECRET",
+    ],
+    [
+      "a password that holds the quote git puts around the URL",
+      "fatal: unable to access 'http://user:SECRET' x@host.invalid/r.git/': refused\n",
+      "fatal: unable to access 'http://host.invalid/r.git/': refused",
+      "SECRET",
+    ],
+    [
+      "a credential carried in the query string",
+      "fatal: unable to access 'http://127.0.0.1:1/r.git?private_token=QUESECRET': Failed\n",
+      "http://127.0.0.1:1/r.git?...",
+      "QUESECRET",
+    ],
+    [
+      "a word with an apostrophe before an unquoted URL",
+      "fatal: Couldn't reach https://user:SECRET@host.invalid/r.git\n",
+      "https://host.invalid/r.git",
+      "SECRET",
+    ],
+    [
+      "a URL the quote opens but never closes on the line",
+      "fatal: unable to access 'https://user:SECRET@host.invalid/r.git",
+      "fatal: unable to access ...",
+      "SECRET",
+    ],
+    [
+      "a line with format-control characters (zero width, bidi marks, isolates)",
+      "fatal: a \u200bb \u061cc \uFEFFd \u2066e\u2069f\n",
+      "fatal: a ?b ?c ?d ?e?f",
+      "\u2066",
+    ],
+    [
+      "the token that straddles the length cap is still withheld whole",
+      `fatal: ${"z".repeat(385)}${TOKEN_TEXT}tail\n`,
+      null,
+      TOKEN_TEXT,
     ],
     [
       "the last complete line, when the bound cuts the fatal line inside a password",
@@ -720,6 +804,11 @@ describe("the one line a message carries of git's stderr", () => {
       "; git said: warning: still trying",
     ],
     ["a git that says nothing before it hangs", "", null],
+    [
+      "a git whose only line is cut in half by the bound",
+      `fatal: ${"y".repeat(STDERR_CAPTURE_BYTES)}`,
+      null,
+    ],
   ];
 
   for (const [name, written, clause] of failures) {
@@ -820,5 +909,93 @@ describe("the one line a message carries of git's stderr", () => {
     // Only the bound of it was kept, whatever the child wrote.
     expect(run.stderr.length).toBe(STDERR_CAPTURE_BYTES);
     expect(gitStderrLine(run.stderr)).toBe("fatal: the reason");
+  }, 30_000);
+
+  it("a synchronous timeout carries the line the child wrote before it hung", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(writingShim({ err: "warning: still trying\n", hang: true }));
+    let caught: unknown;
+    try {
+      runGitSync(repo.dir, ["rev-parse", "HEAD"], {
+        timeoutMs: 400,
+        stderr: "pipe",
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("timeout");
+    expect((caught as ProcessFailure).message).toContain(
+      "; git said: warning: still trying",
+    );
+  });
+
+  it("a git that prints too much output carries the line it wrote to stderr", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(
+      writingShim({
+        err: "fatal: the reason\n",
+        out: "x".repeat(4 * 1024 * 1024 + 4096),
+        status: 0,
+      }),
+    );
+    let caught: unknown;
+    try {
+      await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 30_000);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("output");
+    expect((caught as ProcessFailure).message).toContain(
+      "printed too much output; git said: fatal: the reason",
+    );
+  }, 30_000);
+
+  it("an asynchronous git stopped by a signal carries the line it wrote", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(writingShim({ err: "fatal: the reason\n", stop: true }));
+    let caught: unknown;
+    try {
+      await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 30_000);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("signal");
+    expect((caught as ProcessFailure).message).toBe(
+      "git was stopped before it finished; git said: fatal: the reason",
+    );
+  });
+
+  it("the length cap never leaves half of a surrogate pair", () => {
+    const astral = "\u{1F600}";
+    const message = digestReason(`fatal: ${"x".repeat(389)}${astral}tail\n`);
+    expect(message).toContain("fatal:");
+    // A cut through the astral character would leave a lone surrogate, which is
+    // not a character: the whole message must be valid UTF-16.
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+        message,
+      ),
+    ).toBe(false);
+  });
+
+  it("a digest read that outgrows the bound keeps git's line in its own message", async () => {
+    const { repo, c1 } = await plainHistory();
+    pathFirst(
+      writingShim({ err: "fatal: the reason\n", floodBytes: 5 * 1024 * 1024 }),
+    );
+    let caught: unknown;
+    try {
+      assertCommit(repo.dir, c1);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DigestError);
+    expect((caught as DigestError).code).toBe("git-failed");
+    const message = (caught as DigestError).message;
+    expect(message).toContain("which is more than the digest reads");
+    expect(message).toContain("; git said: fatal: the reason");
   }, 30_000);
 });

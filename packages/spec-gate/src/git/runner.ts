@@ -60,9 +60,17 @@ export type ProcessFailureKind = "spawn" | "timeout" | "output" | "signal";
 /** A process that could not run to completion; `kind` says why. */
 export class ProcessFailure extends Error {
   readonly kind: ProcessFailureKind;
-  constructor(kind: ProcessFailureKind, message: string) {
+  /**
+   * The kept stderr the failure was made from, empty when none was read. The
+   * message already carries {@link gitSaid} of it; a caller that words the
+   * failure its own way reuses it through {@link gitSaid} rather than losing
+   * what the child said.
+   */
+  readonly stderr: Buffer;
+  constructor(kind: ProcessFailureKind, message: string, stderr?: Buffer) {
     super(message);
     this.kind = kind;
+    this.stderr = stderr ?? Buffer.alloc(0);
     this.name = "ProcessFailure";
   }
 }
@@ -182,42 +190,130 @@ function completeLines(stderr: Buffer): string[] {
 }
 
 /**
- * The user information of a URL: what stands between `//` and the last `@`
- * before the path. A remote URL that holds a password is the one way a secret
- * reaches git's stderr (the child is given no token, but the URL is in the
- * repository configuration and git repeats it), and the password may be any
- * text the caller chose, also one that holds an `@`. A username is stripped
- * with it: no diagnostic needs it. A path that holds an `@`
- * (`https://host/a@b`) is kept.
+ * Whether `ch` lets a quote that stands at it open a piece. A quote opens a
+ * piece only at the very start of the line or behind white space, `(` or `=`;
+ * an apostrophe inside a word (`Couldn't`) is just a character of that word,
+ * so it opens nothing.
  */
-const URL_USER_INFO = /:\/\/[^\s/]*@/g;
+function opensQuote(line: string, index: number): boolean {
+  const ch = line[index]!;
+  if (ch !== "'" && ch !== '"') return false;
+  if (index === 0) return true;
+  const before = line[index - 1]!;
+  return /\s/.test(before) || before === "(" || before === "=";
+}
+
+/** Whether `text` is a URL, a double-slash path or a bare `user@host`. */
+function isUrlish(text: string): boolean {
+  return text.includes("://") || text.startsWith("//") || text.includes("@");
+}
+
+/**
+ * One piece without its user information and its query; a piece is a quoted
+ * text or a run of characters without white space. Everything up to and
+ * including the LAST `@` goes (the password may itself hold an `@` or a `/`),
+ * and the scheme and `://` stay in front when they were part of it; a path that
+ * holds an `@` loses its part before that `@`. Of a piece that holds `://` or
+ * starts with `//`, everything from the first `?` or `#` becomes `?...`. When
+ * such a piece holds an `@` as well, the `?` can stand in the password or the
+ * `@` in the query, so only the scheme is kept. A secret elsewhere in a path is
+ * not recognised.
+ */
+function maskPiece(text: string): string {
+  const slashes = text.indexOf("://");
+  const scheme = slashes === -1 ? "" : text.slice(0, slashes + 3);
+  const at = text.lastIndexOf("@");
+  const query =
+    slashes !== -1 || text.startsWith("//") ? text.search(/[?#]/) : -1;
+  if (query !== -1) {
+    return at === -1 ? `${text.slice(0, query)}?...` : `${scheme}...`;
+  }
+  if (at === -1) return text;
+  return (slashes < at ? scheme : "") + text.slice(at + 1);
+}
+
+/**
+ * The chosen line with the secrets of its URLs removed (see {@link maskPiece}),
+ * read as pieces: a text in single or double quotes is one piece (git quotes a
+ * remote URL with `'...'`), otherwise a run of characters without white space
+ * is one piece. A quote that opens in front of a URL (a piece that holds
+ * `://`, starts with `//` or holds `@`) but is never closed on the line means
+ * the rest of the URL stood on another line: the line is cut in front of that
+ * quote and `...` put there. A password can hold the quote character itself, so
+ * a quote in front of the last `@` of the line closes nothing.
+ */
+function maskSecrets(line: string): string {
+  let out = "";
+  let i = 0;
+  const n = line.length;
+  const lastAt = line.lastIndexOf("@");
+  while (i < n) {
+    const ch = line[i]!;
+    if (/\s/.test(ch)) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (opensQuote(line, i)) {
+      const close = line.indexOf(ch, Math.max(i, lastAt) + 1);
+      if (close === -1) {
+        const rest = line.slice(i + 1);
+        return isUrlish(rest) ? `${out}...` : `${out}${ch}${maskPiece(rest)}`;
+      }
+      out += `${ch}${maskPiece(line.slice(i + 1, close))}${ch}`;
+      i = close + 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < n && !/\s/.test(line[j]!) && !opensQuote(line, j)) j += 1;
+    out += maskPiece(line.slice(i, j));
+    i = j;
+  }
+  return out;
+}
 
 // Characters that are never shown: the C0 and C1 controls (a terminal acts on
-// both), the line and paragraph separators, and the marks that reverse the
-// direction of the text after them. A message is one line, and what git chose
-// to print must not format the caller's screen.
+// both), the line and paragraph separators, and every format character of
+// Unicode (`\p{Cf}`): the zero-width marks (U+200B, the word joiner, the BOM),
+// the direction overrides and isolates (U+202A to U+202E, U+2066 to U+2069),
+// the Arabic letter mark and its like. A message is one line, and what git chose
+// to print must not format the caller's screen or hide what follows.
 const CONTROL =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|\p{Cf}/gu;
+
+/**
+ * `shown` capped to {@link STDERR_LINE_MAX} characters, three of them the dots
+ * that mark the cut, never leaving half of a surrogate pair: a cut in the middle
+ * of an astral character would put a lone surrogate at the end, which is not a
+ * character at all.
+ */
+function capLine(shown: string): string {
+  if (shown.length <= STDERR_LINE_MAX) return shown;
+  let cut = shown.slice(0, STDERR_LINE_MAX - 3);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return `${cut}...`;
+}
 
 /**
  * The one line of a child's stderr a message may carry: {@link
- * firstMeaningfulLine} of it, cleaned. The user information of a URL goes,
- * control characters become `?`, and the result is at most
- * {@link STDERR_LINE_MAX} characters (three of them the dots that mark a cut).
- * It is `""` when there is nothing to show or the cleaned line holds the token
- * of the environment: such a line is withheld whole, and it is checked before
- * the cut, so a cut cannot leave a part of the token. Bytes that are not UTF-8
- * read as replacement characters.
+ * firstMeaningfulLine} of it, cleaned. The user information and the query
+ * string of a URL go (see {@link maskSecrets}); control characters become `?`;
+ * and the result is at most {@link STDERR_LINE_MAX} characters (three of them
+ * the dots that mark a cut). It is `""` when there is nothing to show or the
+ * cleaned line holds the token of the environment: such a line is withheld
+ * whole, and it is checked before the cut, so a token that straddles the cut
+ * still withholds the line. Bytes that are not UTF-8 read as replacement
+ * characters.
  */
 export function gitStderrLine(stderr: Buffer): string {
-  const shown = firstMeaningfulLine(completeLines(stderr))
-    .replace(URL_USER_INFO, "://")
-    .replace(CONTROL, "?");
+  const shown = maskSecrets(firstMeaningfulLine(completeLines(stderr))).replace(
+    CONTROL,
+    "?",
+  );
   if (holdsToken(shown, readToken(process.env))) return "";
-  return shown.length > STDERR_LINE_MAX
-    ? `${shown.slice(0, STDERR_LINE_MAX - 3)}...`
-    : shown;
+  return capLine(shown);
 }
 
 /**
@@ -291,17 +387,20 @@ export function runGitSync(
   );
   if (run.error) {
     const code = (run.error as NodeJS.ErrnoException).code;
-    const said = gitSaid(run.stderr ?? Buffer.alloc(0));
+    const stderr = run.stderr ?? Buffer.alloc(0);
+    const said = gitSaid(stderr);
     if (code === "ENOBUFS") {
       throw new ProcessFailure(
         "output",
         `git wrote more than ${maxBuffer} bytes${said}`,
+        stderr,
       );
     }
     if (code === "ETIMEDOUT") {
       throw new ProcessFailure(
         "timeout",
         `git did not finish within ${describeLimit(options.timeoutMs)}; ${TIMEOUT_HINT}${said}`,
+        stderr,
       );
     }
     throw new ProcessFailure(
@@ -309,6 +408,7 @@ export function runGitSync(
       code === "ENOENT"
         ? GIT_MISSING_MESSAGE
         : `git could not be started (${code ?? "unknown error"})`,
+      stderr,
     );
   }
   if (run.status === null) {
@@ -316,6 +416,7 @@ export function runGitSync(
     throw new ProcessFailure(
       "signal",
       `git was stopped before it finished${gitSaid(run.stderr ?? Buffer.alloc(0))}`,
+      run.stderr ?? Buffer.alloc(0),
     );
   }
   return {
@@ -420,6 +521,7 @@ export function runProcess(
                 ? ""
                 : `; ${options.timeoutHint}`) +
               said(),
+            keptStderr(),
           ),
         ),
       );
@@ -433,6 +535,7 @@ export function runProcess(
             new ProcessFailure(
               "output",
               `${name} printed too much output` + said(),
+              keptStderr(),
             ),
           ),
         );
@@ -463,6 +566,7 @@ export function runProcess(
             new ProcessFailure(
               "signal",
               `${name} was stopped before it finished` + said(),
+              keptStderr(),
             ),
           );
           return;

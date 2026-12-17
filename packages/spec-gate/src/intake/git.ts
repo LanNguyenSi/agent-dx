@@ -19,6 +19,7 @@ import {
   ProcessFailure,
   gitEnv as runnerGitEnv,
   gitSaid,
+  gitStderrLine,
   runGitAsync,
   runProcess,
   type ProcessRun,
@@ -116,9 +117,11 @@ type LayoutResult = { toplevel: string } | { toplevel: null; reason: string };
  * found there passed the layout check of `gitDirProblem` (the check the
  * digest and the lint make). The paths come from one lookup that starts at
  * `dir`, so a git directory found by walking up is the one that is checked.
- * `toplevel` is null, with a reason that holds no argv, stderr or URL, when
- * `dir` is not inside a work tree, git timed out, or git printed no layout.
- * Needs a git that knows `--path-format=absolute` (2.31 or newer).
+ * `toplevel` is null, with a reason that holds no argv, path or URL of its own,
+ * when `dir` is not inside a work tree, git timed out, or git printed no
+ * layout; the reason is git's own cleaned line where it said why it refused
+ * (see {@link gitStderrLine}), and a fixed text where it said nothing. Needs a
+ * git that knows `--path-format=absolute` (2.31 or newer).
  */
 async function checkedLayout(
   dir: string,
@@ -128,7 +131,10 @@ async function checkedLayout(
   try {
     const run = await runGitWithin(dir, [...REPO_LAYOUT_ARGS], timeoutMs);
     if (run.status !== 0) {
-      return { toplevel: null, reason: "git refused it" };
+      return {
+        toplevel: null,
+        reason: gitStderrLine(run.stderr) || "git refused it",
+      };
     }
     out = run.stdout;
   } catch (err) {
@@ -297,6 +303,7 @@ export async function remoteDefaultBranch(
       throw new ProcessFailure(
         "spawn",
         `git ls-remote exited with status ${run.status}${gitSaid(run.stderr)}`,
+        run.stderr,
       );
     }
     out = run.stdout;

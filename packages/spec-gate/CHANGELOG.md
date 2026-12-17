@@ -62,10 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason beside the fixed text: the first `fatal:` line of the call's stderr, or
   its first `error:` or `warning:` line, or its first line that is not blank. The
   line is taken from the complete lines in the first 8 KiB of stderr, at most
-  400 characters are shown, control characters and marks that change the text
-  direction become `?`, the user information of a URL (`//user:secret@`) is
-  removed whatever the secret is, and a line that holds `GITHUB_TOKEN` is
-  withheld whole. A call whose exit status is the answer the verb asked for
+  400 characters are shown, control characters and format marks become `?`, the
+  user information and the query of a URL are removed (`docs/commands.md` has the
+  rules and their limits), and a line that holds `GITHUB_TOKEN` is withheld
+  whole. A call whose exit status is the answer the verb asked for
   prints nothing of its stderr, the reads of the lint do not ask for it at all,
   and report shapes, error codes and exit codes are unchanged. A
   `--probe-commands` path is compared with the case the file system reports, so

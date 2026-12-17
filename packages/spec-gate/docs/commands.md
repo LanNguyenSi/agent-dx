@@ -103,17 +103,34 @@ which is its first `fatal:` line, or its first `error:` line when there is no
 `fatal:` one, or its first `warning:` line, or, when git printed none of those,
 its first line that is not blank. Nothing else of
 the output is shown. The line is taken from the complete lines in the first
-8 KiB of stderr (a line that bound cuts is left out), at most 400 characters
-are shown (the three dots mark a cut), control characters and marks that change
-the text direction become `?`, and the user information of a URL
-(`//user:secret@`) is removed whatever the secret is. A line that holds `GITHUB_TOKEN` is withheld whole and the
-message says no more than it did before. A git call whose exit status is the
-answer the verb asked for (a name that is not a branch, a ref that is not
-there, a path that is ignored) prints nothing of its stderr, and a lint finding
-never carries any of it: the messages of the lint rules are fixed text per code,
-because they go into the report, and the reads of the lint do not ask for stderr
-at all, which is what keeps a git that writes a great deal of it from failing a
-read that succeeds today.
+8 KiB of stderr; a line that bound cuts is left out, so a `fatal:` line that
+comes only after more than 8 KiB of earlier output is never reached, and an
+earlier line stands in for it. At most 400 characters are shown (the three dots
+mark a cut, which never leaves half of a multi-byte character), control
+characters and format marks (the zero-width and direction marks) become `?`, and
+the secrets a URL carries are removed, piece by piece, where a piece is a quoted
+text or a run of characters without white space:
+
+- Everything up to and including the last `@` of a piece goes, so `user:password@`
+  and `user@` go. The scheme (`https://`) stays in front. A path that holds an `@`
+  loses its part before it.
+- Of a URL or a `//` path, everything from the first `?` or `#` becomes `?...`.
+  When the piece holds an `@` as well, only the scheme and `...` are left.
+- A quote that opens in front of a URL and is not closed on the line cuts the line
+  there, because the rest of the URL stood on another line.
+
+A secret that stands elsewhere in a path, or a part of a password in front of
+white space in a URL that git prints without quotes, is not recognised.
+A line that holds `GITHUB_TOKEN` is withheld
+whole and the message says no more than it did before. A git call whose exit
+status is the answer the verb asked for (a name that is not a branch, a ref that
+is not there, a path that is ignored) prints nothing of its stderr, and a lint
+finding never carries any of it: the messages of the lint rules are fixed text per
+code, because they go into the report, and the reads of the lint do not ask for
+stderr at all, which is what keeps a git that writes a great deal of it from
+failing a read that succeeds today. git prints the same line for a corrupt
+commit object and for a commit that is not there, so `digest` reports both as not
+available, without a reason.
 
 ## Integration branch other than main
 

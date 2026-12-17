@@ -19,6 +19,7 @@ import { COMMIT_RE } from "../formats/validate.js";
 import {
   MAX_OUTPUT_BYTES,
   ProcessFailure,
+  gitSaid,
   gitStderrLine,
   runGitSync,
 } from "../git/runner.js";
@@ -69,7 +70,7 @@ function git(cwd: string, args: string[]): GitRun {
     if (!(err instanceof ProcessFailure)) throw err;
     const why =
       err.kind === "output"
-        ? `git wrote more than ${MAX_OUTPUT_BYTES} bytes, which is more than the digest reads`
+        ? `git wrote more than ${MAX_OUTPUT_BYTES} bytes, which is more than the digest reads${gitSaid(err.stderr)}`
         : err.message;
     throw new DigestError("git-failed", why);
   }

@@ -1547,6 +1547,7 @@ const unreadableRemotes: [
   string[],
   "no-remote" | "fetch-failed",
   string,
+  string | null,
 ][] = [
   [
     "an unreachable http URL that holds a password",
@@ -1554,6 +1555,47 @@ const unreadableRemotes: [
     [],
     "no-remote",
     "unable to access 'http://127.0.0.1:1/r.git/'",
+    "s3cr3tpassw0rd",
+  ],
+  [
+    "a password that holds a slash",
+    () => "http://user:pa/SSWORD@127.0.0.1:1/r.git",
+    [],
+    "no-remote",
+    "unable to access 'http://127.0.0.1:1/r.git/'",
+    "SSWORD",
+  ],
+  [
+    "a git:// URL whose user the remote cannot resolve",
+    () => "git://user:SECRET@git.invalid/r.git",
+    [],
+    "no-remote",
+    "unable to look up git.invalid",
+    "SECRET",
+  ],
+  [
+    "a double-slash path that holds a password",
+    () => "//user:SECRET@host.invalid/r.git",
+    [],
+    "no-remote",
+    "'host.invalid/r.git' does not appear to be a git repository",
+    "SECRET",
+  ],
+  [
+    "a bare secret at host",
+    () => "SECRET@host.invalid/r.git",
+    [],
+    "no-remote",
+    "'host.invalid/r.git' does not appear to be a git repository",
+    "SECRET",
+  ],
+  [
+    "a credential carried in the query string",
+    () => "http://127.0.0.1:1/r.git?private_token=QUESECRET",
+    [],
+    "no-remote",
+    "unable to access 'http://127.0.0.1:1/r.git?...",
+    "QUESECRET",
   ],
   [
     "a path that is no repository",
@@ -1561,6 +1603,7 @@ const unreadableRemotes: [
     [],
     "no-remote",
     "does not appear to be a git repository",
+    null,
   ],
   [
     "the same path, asked for the branch main",
@@ -1568,10 +1611,11 @@ const unreadableRemotes: [
     ["--branch", "main"],
     "fetch-failed",
     "does not appear to be a git repository",
+    null,
   ],
 ];
 
-for (const [name, urlOf, extra, code, reason] of unreadableRemotes) {
+for (const [name, urlOf, extra, code, reason, secret] of unreadableRemotes) {
   it(`a remote that cannot be read (${name}) says so with git's own line and no credentials`, async () => {
     const fx = await makeFixture();
     const ticket = writeTicket(fx.repo);
@@ -1593,7 +1637,7 @@ for (const [name, urlOf, extra, code, reason] of unreadableRemotes) {
     expect(run.stderr).toContain(`spec-gate: ${code}:`);
     expect(run.stderr).toContain("git said: fatal: ");
     expect(run.stderr).toContain(reason);
-    expect(run.stderr).not.toContain("s3cr3tpassw0rd");
+    if (secret !== null) expect(run.stderr).not.toContain(secret);
     expect(run.stderr).not.toContain("user:");
     expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
   });
@@ -1625,6 +1669,27 @@ it("outside a git repository and without --repo the error is no-git-toplevel", a
   expect(run.code).toBe(2);
   expect(run.stderr).toContain("no-git-toplevel");
   expect(fs.existsSync(path.join(fx.root, "specs"))).toBe(false);
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+it("a repository with an unreadable config is repo-invalid and says what git said", async () => {
+  const fx = await makeFixture();
+  writeTicket(fx.repo);
+  // A .git/config git refuses: the layout lookup exits non-zero and says why,
+  // and that reason is what intake carries, not the fixed text it would use
+  // for a refusal that said nothing.
+  fs.writeFileSync(
+    path.join(fx.repo, ".git", "config"),
+    "[core\n  bogus = x\n",
+  );
+  const run = await runCli(
+    ["intake", "file", path.join(fx.repo, "ticket.txt"), "--id", "sg-badcfg"],
+    fx.repo,
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toContain("repo-invalid");
+  expect(run.stderr).toContain("bad config");
+  expect(run.stderr).not.toContain("git refused it");
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
