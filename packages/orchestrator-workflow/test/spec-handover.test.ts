@@ -230,7 +230,7 @@ describe("the definition site repeats the reviewer and closure rules", () => {
 
   it("names the orchestrator as the closure actor recording into the handoff", () => {
     expect(specHandover).toContain(
-      "the orchestrator runs that tool's final approval check at the head and records its output in `06-handoff.md` as recorded evidence",
+      "the orchestrator runs that tool's closing check at the head and records its output in `06-handoff.md` as recorded evidence",
     );
   });
 });

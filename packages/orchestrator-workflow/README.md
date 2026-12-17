@@ -241,7 +241,7 @@ the delta instead of trusting the implementer's account: it runs the spec
 tool's final lint and its digest at the head, and a final-lint error, a digest
 other than the marker's, or a spec check that could not run is a high finding
 that blocks acceptance. Closing the bound spec stays the spec tool's: the
-orchestrator runs that tool's final approval check at the head and records its
+orchestrator runs that tool's closing check at the head and records its
 output in `06-handoff.md` as recorded evidence. The marker grammar, the
 `interrupt_reason` vocabulary, and the reviewer's spec duty are defined once,
 in the installed skill reference

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 
+- The spec handover calls the check that closes a bound spec the closing check, not the final approval check, and tells it apart from the approval check and the drift check of the spec tool and from the kit's `run check --close`. It also says that a red-first row which needs a selector of its own is a valid reason for a new test file under T3 of the test rules.
 - The `resolveOperatorHome` JSDoc is whole sentences again: the precedence is stated once, and the lookup says it performs no filesystem access, creates no directory and reads no environment variable beyond the one named in the precedence. The README's Documentation link to `agentic-coding-playbook` is a full GitHub URL now, like its neighbour, so it also resolves outside a source checkout.
 
 ## [0.64.0] - 2026-12-16
