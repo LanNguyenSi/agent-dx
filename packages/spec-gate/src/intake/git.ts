@@ -3,8 +3,16 @@
  * stdin ignored, `-C <repoDir>`, each call in its own process group with a
  * timeout that kills the whole group. The calls go through the shared git
  * runner (`../git/runner.ts`), which finds an absolute git on `PATH` and
- * starts it outside the repository. No message built here carries an argv,
- * git's own stderr or a URL: a configured remote URL can hold credentials.
+ * starts it outside the repository. No message built here carries an argv or a
+ * path. What git wrote to its stderr reaches a message only where the caller
+ * reports a failure, and only as the one bounded line of
+ * {@link gitStderrLine}; a call whose exit status is the answer the caller
+ * asked for (a name that is not a branch, a ref that is not there) prints
+ * nothing of it. The two calls that talk to a remote (`ls-remote`, `fetch`) go
+ * through {@link runGitRemote} and show no text of git at all: git, a
+ * credential helper, ssh and the server write to that stderr, and no rule on
+ * the text can tell a credential from the rest of it. Their messages name a
+ * recognised reason in fixed words instead.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,9 +21,12 @@ import {
   INTAKE_TIMEOUT_HINT,
   ProcessFailure,
   gitEnv as runnerGitEnv,
+  gitStderrLine,
   runGitAsync,
+  runGitRemote,
   runProcess,
   type ProcessRun,
+  type RemoteRun,
 } from "../git/runner.js";
 import {
   REPO_LAYOUT_ARGS,
@@ -70,6 +81,22 @@ function runGitWithin(
   });
 }
 
+/**
+ * {@link runGitWithin} for a call that talks to a remote: the result holds
+ * no stderr, and a message about it carries no text of git (see
+ * {@link runGitRemote}).
+ */
+function runRemoteWithin(
+  repoDir: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<RemoteRun> {
+  return runGitRemote(repoDir, args, {
+    timeoutMs,
+    timeoutHint: INTAKE_TIMEOUT_HINT,
+  });
+}
+
 /** `runGitWithin` with the default timeout, for callers outside intake. */
 export function runGit(
   repoDir: string,
@@ -93,7 +120,12 @@ async function gitOrNull(
   }
 }
 
-/** Why a git call failed, without argv, stderr or any URL. */
+/**
+ * Why a git call could not be run to completion: the message of the
+ * `ProcessFailure`, which already carries what the runner lets a message say
+ * about the call (git's own line, or for a call to a remote the reason in
+ * fixed words).
+ */
 function failureReason(err: unknown): string {
   return err instanceof ProcessFailure ? err.message : "git did not run";
 }
@@ -106,9 +138,11 @@ type LayoutResult = { toplevel: string } | { toplevel: null; reason: string };
  * found there passed the layout check of `gitDirProblem` (the check the
  * digest and the lint make). The paths come from one lookup that starts at
  * `dir`, so a git directory found by walking up is the one that is checked.
- * `toplevel` is null, with a reason that holds no argv, stderr or URL, when
- * `dir` is not inside a work tree, git timed out, or git printed no layout.
- * Needs a git that knows `--path-format=absolute` (2.31 or newer).
+ * `toplevel` is null, with a reason that holds no argv, path or URL of its own,
+ * when `dir` is not inside a work tree, git timed out, or git printed no
+ * layout; the reason is git's own line where it said why it refused
+ * (see {@link gitStderrLine}), and a fixed text where it said nothing. Needs a
+ * git that knows `--path-format=absolute` (2.31 or newer).
  */
 async function checkedLayout(
   dir: string,
@@ -118,7 +152,10 @@ async function checkedLayout(
   try {
     const run = await runGitWithin(dir, [...REPO_LAYOUT_ARGS], timeoutMs);
     if (run.status !== 0) {
-      return { toplevel: null, reason: "git refused it" };
+      return {
+        toplevel: null,
+        reason: gitStderrLine(run.stderr) || "git refused it",
+      };
     }
     out = run.stdout;
   } catch (err) {
@@ -278,7 +315,7 @@ export async function remoteDefaultBranch(
 ): Promise<string> {
   let out: string;
   try {
-    const run = await runGitWithin(
+    const run = await runRemoteWithin(
       repoDir,
       ["ls-remote", "--symref", "--end-of-options", remote, "HEAD"],
       timeoutMs,
@@ -286,7 +323,7 @@ export async function remoteDefaultBranch(
     if (run.status !== 0) {
       throw new ProcessFailure(
         "spawn",
-        `git ls-remote exited with status ${run.status}`,
+        `git ls-remote exited with status ${run.status}${run.why}`,
       );
     }
     out = run.stdout;
@@ -367,7 +404,7 @@ export async function remoteHeadCommit(
     );
   let fetchHead: string;
   try {
-    const fetched = await runGitWithin(
+    const fetched = await runRemoteWithin(
       repoDir,
       [
         "-c",
@@ -387,7 +424,9 @@ export async function remoteHeadCommit(
       timeoutMs,
     );
     if (fetched.status !== 0) {
-      throw failed(`git fetch exited with status ${fetched.status}`);
+      throw failed(
+        `git fetch exited with status ${fetched.status}${fetched.why}`,
+      );
     }
     const where = await runGitWithin(
       repoDir,

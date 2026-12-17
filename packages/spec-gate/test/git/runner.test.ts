@@ -19,7 +19,11 @@ import {
 } from "../../src/canonical/git-hardening.js";
 import {
   ProcessFailure,
+  STDERR_CAPTURE_BYTES,
+  STDERR_LINE_MAX,
+  gitStderrLine,
   runGitAsync,
+  runGitRemote,
   runGitSync,
 } from "../../src/git/runner.js";
 import { runGit as intakeRunGit } from "../../src/intake/git.js";
@@ -36,6 +40,9 @@ const REAL_GIT = fs.realpathSync(
 
 const saved = { ...process.env };
 const savedCwd = process.cwd();
+
+/** Not a real token: what the tests put in `GITHUB_TOKEN`. */
+const TOKEN_TEXT = "ghp_spec-gate-not-a-real-token-4f9c";
 
 beforeEach(() => {
   process.chdir(savedCwd);
@@ -503,4 +510,586 @@ describe("git's stderr", () => {
     expect((caught as DigestError).code).toBe("repo-not-found");
     expect((caught as DigestError).message).toContain("not a git repository");
   });
+});
+
+/**
+ * What a message makes of git's stderr: the first line with a diagnostic
+ * prefix, of a child that writes whatever the shim puts there. Every row goes
+ * through an entry a verb uses (the digest's `repoToplevel`, the intake's
+ * `runGit`, the lint's `runGit`, the runner's entry for a call to a remote),
+ * because the line exists to be read by whoever reads the message.
+ */
+describe("the one line a message carries of git's stderr", () => {
+  /**
+   * A `git` that writes `err` to stderr and `out` to stdout, optionally after
+   * flooding stderr with `floodBytes` bytes and instead of exiting (with
+   * `hang`) sleeping; then it exits with `status`. It never runs the real git.
+   */
+  function writingShim(options: {
+    err?: string;
+    out?: string;
+    floodBytes?: number;
+    status?: number;
+    hang?: boolean;
+    stop?: boolean;
+  }): string {
+    const dir = fs.mkdtempSync(path.join(scratch(), "errshim-"));
+    const files: Record<string, string> = {};
+    if (options.err !== undefined) {
+      files["err"] = path.join(dir, "err.bin");
+      fs.writeFileSync(files["err"]!, Buffer.from(options.err, "utf8"));
+    }
+    if (options.out !== undefined) {
+      files["out"] = path.join(dir, "out.bin");
+      fs.writeFileSync(files["out"]!, Buffer.from(options.out, "utf8"));
+    }
+    fs.writeFileSync(
+      path.join(dir, "git"),
+      [
+        "#!/bin/sh",
+        ...(files.err === undefined ? [] : [`cat "${files.err}" 1>&2`]),
+        ...(options.floodBytes === undefined
+          ? []
+          : [`head -c ${options.floodBytes} /dev/zero | tr "\\0" "x" 1>&2`]),
+        ...(files.out === undefined ? [] : [`cat "${files.out}"`]),
+        ...(options.hang === true ? ["sleep 30"] : []),
+        ...(options.stop === true ? ["kill -9 $$"] : []),
+        `exit ${options.status ?? 3}`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    return dir;
+  }
+
+  /** The message of the `DigestError` of `repoToplevel` on a directory. */
+  function digestReason(err: string): string {
+    const dir = scratch();
+    pathFirst(writingShim({ err }));
+    process.env["LC_ALL"] = "C";
+    let caught: unknown;
+    try {
+      repoToplevel(dir);
+    } catch (err2) {
+      caught = err2;
+    }
+    expect(caught).toBeInstanceOf(DigestError);
+    expect((caught as DigestError).code).toBe("repo-not-found");
+    return (caught as DigestError).message;
+  }
+
+  /** `start` behind filler lines, so that it ends where the kept bytes end. */
+  function cutInside(start: string): string {
+    const room = STDERR_CAPTURE_BYTES - start.length - 1;
+    return `${"remote: filler\n".repeat(600).slice(0, room)}\n${start}`;
+  }
+
+  // Each row: the stderr of the child, and what the one line of the refusal
+  // must and must not carry. The first rows are the precedence of the rule:
+  // `fatal:` beats `error:` beats `warning:`, in whatever case the prefix is
+  // written, and a line without one of the three is never shown: progress does
+  // not stand in for a reason, and neither does what another program wrote. The
+  // last row is a child that says nothing, which is what a refusal looked like
+  // before the line existed.
+  const lines: [string, string, string | null, string | null][] = [
+    [
+      "the fatal line, when progress, a warning and an error come first",
+      "remote: Counting objects: 3, done.\nwarning: an old form\nerror: a side failure\nfatal: the real reason\n",
+      "fatal: the real reason",
+      "error: a side failure",
+    ],
+    [
+      "the error line, when no fatal line follows it",
+      "remote: done.\nwarning: an old form\nerror: the failing part\n",
+      "error: the failing part",
+      "warning: an old form",
+    ],
+    [
+      "the warning line, when nothing worse is printed",
+      "Receiving objects: 40% (2/5)\nwarning: an old form\n",
+      "warning: an old form",
+      "Receiving objects",
+    ],
+    [
+      "a warning whose prefix is written in another case",
+      "Receiving objects: 40% (2/5)\nWarning: an old form\n",
+      "Warning: an old form",
+      "Receiving objects",
+    ],
+    [
+      "nothing, when no line carries a diagnostic prefix",
+      "\nsome-helper get: some-helper: command not found\nand another line\n",
+      null,
+      "some-helper",
+    ],
+    [
+      "the fatal line that follows progress closed only by a carriage return",
+      "Receiving objects: 10%\rReceiving objects: 90%\rfatal: the real reason\n",
+      "fatal: the real reason",
+      "Receiving objects",
+    ],
+    [
+      "a line with escape sequences and control characters",
+      "fatal: red \u001b[31mdye\u001b[0m and a bell \u0007\n",
+      "fatal: red ?[31mdye?[0m and a bell ?",
+      "\u001b",
+    ],
+    [
+      "a line with a C1 control, a line separator and a direction override",
+      "fatal: a \u009b31m b \u2028 c \u202e d\n",
+      "fatal: a ?31m b ? c ? d",
+      "\u009b",
+    ],
+    [
+      "a line longer than the cap",
+      `fatal: ${"x".repeat(STDERR_LINE_MAX + 400)}\n`,
+      `${"x".repeat(STDERR_LINE_MAX - "fatal: ".length - 3)}...`,
+      `${"x".repeat(STDERR_LINE_MAX - "fatal: ".length - 2)}`,
+    ],
+    [
+      "a line of exactly the cap, whole and without the dots",
+      `fatal: ${"x".repeat(STDERR_LINE_MAX - "fatal: ".length)}\n`,
+      `(fatal: ${"x".repeat(STDERR_LINE_MAX - "fatal: ".length)})`,
+      "x...",
+    ],
+    // The coarse guard: a line that holds an at sign, or a `://` together with
+    // a `?` or a `#`, is withheld whole, whatever the spelling of the URL or
+    // the secret. Nothing is cut out of a line, so each of these rows shows
+    // nothing and the digest falls back to its own reason.
+    [
+      "a URL whose user information is a password",
+      "fatal: unable to access 'https://user:s3cr3tpassw0rd@example.invalid/r.git/': refused\n",
+      null,
+      "s3cr3tpassw0rd",
+    ],
+    [
+      "a password that holds a slash",
+      "fatal: unable to access 'http://user:pa/SSWORD@127.0.0.1:1/r.git/': refused\n",
+      null,
+      "SSWORD",
+    ],
+    [
+      "a bare user at host from a git:// lookup",
+      "fatal: unable to look up user:SECRET@git.invalid (port 9418)\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "a double-slash path quoted by git",
+      "fatal: '//user:SECRET@host.invalid/r.git' does not appear to be a git repository\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "a bare secret at host quoted by git",
+      "fatal: 'SECRET@host.invalid/r.git' does not appear to be a git repository\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "a query string on a URL",
+      "fatal: unable to access 'http://127.0.0.1:1/r.git?private_token=QUESECRET': Failed\n",
+      null,
+      "QUESECRET",
+    ],
+    [
+      "a fragment on a URL",
+      "fatal: unable to access 'http://127.0.0.1:1/r.git#FRAGSECRET': Failed\n",
+      null,
+      "FRAGSECRET",
+    ],
+    [
+      "a secret that holds the quote git puts around the URL",
+      "fatal: unable to access 'http://user:SECRET' x@host.invalid/r.git/': refused\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "an at sign that stands for no URL",
+      "fatal: log for 'HEAD' only has 1 entries: HEAD@{5}\n",
+      null,
+      "only has 1",
+    ],
+    [
+      "a URL without user information or query, which git quotes",
+      "fatal: unable to access 'https://example.invalid/r.git/': refused\n",
+      "fatal: unable to access 'https://example.invalid/r.git/': refused",
+      null,
+    ],
+    // The one at sign that is no secret: the `git` user of an ssh remote.
+    [
+      "git at a host, the user of an ssh remote, in a line with no other at sign",
+      "fatal: git@host.invalid: Permission denied (publickey).\n",
+      "fatal: git@host.invalid: Permission denied (publickey).",
+      null,
+    ],
+    [
+      "git at a host behind ssh://, quoted",
+      "fatal: 'ssh://git@host.invalid/r.git' does not appear to be a git repository\n",
+      "fatal: 'ssh://git@host.invalid/r.git' does not appear",
+      null,
+    ],
+    [
+      "a user whose name ends in git",
+      "fatal: unable to look up xgit@host.invalid\n",
+      null,
+      "xgit",
+    ],
+    [
+      "a password that holds a git at sign behind a slash",
+      "fatal: unable to access 'http://user:SECRET//git@host.invalid/r.git/': refused\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "git at a host in a line that holds a second at sign",
+      "fatal: git@host.invalid and SECRET@other.invalid\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "git at a host in a line that holds another URL",
+      "fatal: http://user:SECRET git@host.invalid/r.git\n",
+      null,
+      "SECRET",
+    ],
+    [
+      "a line with format-control characters (zero width, bidi marks, isolates)",
+      "fatal: a \u200bb \u061cc \uFEFFd \u2066e\u2069f\n",
+      "fatal: a ?b ?c ?d ?e?f",
+      "\u2066",
+    ],
+    [
+      "the token that straddles the length cap is still withheld whole",
+      `fatal: ${"z".repeat(385)}${TOKEN_TEXT}tail\n`,
+      null,
+      TOKEN_TEXT,
+    ],
+    [
+      "nothing, when the bound cuts the fatal line inside a password",
+      `${cutInside("fatal: unable to access 'https://user:s3cr3t")}passw0rd@example.invalid/r.git/': refused\n`,
+      null,
+      "s3cr3t",
+    ],
+    [
+      "nothing, when the bound cuts the fatal line inside the token",
+      `${cutInside(`fatal: the credential ${TOKEN_TEXT.slice(0, -4)}`)}${TOKEN_TEXT.slice(-4)} was refused\n`,
+      null,
+      TOKEN_TEXT.slice(0, -4),
+    ],
+    [
+      "a URL whose user information is the token",
+      `fatal: unable to access 'https://user:${TOKEN_TEXT}@example.invalid/r.git/': refused\n`,
+      null,
+      TOKEN_TEXT,
+    ],
+    [
+      "the token standing where no URL is",
+      `fatal: the credential ${TOKEN_TEXT} was refused\n`,
+      null,
+      TOKEN_TEXT,
+    ],
+    ["nothing at all", "", null, "git said"],
+  ];
+
+  for (const [name, written, shown, absent] of lines) {
+    it(`a digest refusal shows ${name}`, () => {
+      process.env["GITHUB_TOKEN"] = TOKEN_TEXT;
+      const message = digestReason(written);
+      if (shown === null) {
+        // Nothing to show: the reason the digest falls back to, and no clause.
+        expect(message).toContain("(no top level)");
+        expect(message).not.toContain("git said");
+      } else {
+        expect(message).toContain(shown);
+      }
+      if (absent !== null) expect(message).not.toContain(absent);
+    });
+  }
+
+  it("the token of the environment is what is withheld, and without a token the same line is shown", () => {
+    delete process.env["GITHUB_TOKEN"];
+    const written = `fatal: the credential ${TOKEN_TEXT} was refused\n`;
+    expect(digestReason(written)).toContain(
+      `(fatal: the credential ${TOKEN_TEXT} was refused)`,
+    );
+  });
+
+  it("a token is looked for in the line that will be shown, which is the cleaned one", () => {
+    // `?` is a character a token may hold, so a control character of the child
+    // can produce a line that holds the token where its bytes did not. That
+    // line is the one that would be shown, so the whole of it is withheld; a
+    // line that merely looks like the token is shown.
+    process.env["GITHUB_TOKEN"] = "ghp_a?b";
+    expect(digestReason("fatal: ghp_a\u001fb was refused\n")).toContain(
+      "(no top level)",
+    );
+    expect(digestReason("fatal: ghp_axb was refused\n")).toContain("ghp_axb");
+  });
+
+  // The same line where the runner reports the call itself as the failure: the
+  // clause is there when the child said something and absent when it did not,
+  // so a call that fails in silence reads exactly as it did before.
+  const failures: [string, string, string | null][] = [
+    [
+      "a git that says why it is still running",
+      "warning: still trying\n",
+      "; git said: warning: still trying",
+    ],
+    ["a git that says nothing before it hangs", "", null],
+    [
+      "a git whose only line is cut in half by the bound",
+      `fatal: ${"y".repeat(STDERR_CAPTURE_BYTES)}`,
+      null,
+    ],
+  ];
+
+  for (const [name, written, clause] of failures) {
+    it(`${name}: the intake timeout message of the call carries ${clause === null ? "no clause at all" : `the clause ${JSON.stringify(clause)}`}`, async () => {
+      const { repo } = await plainHistory();
+      pathFirst(writingShim({ err: written, hang: true }));
+      let caught: unknown;
+      try {
+        await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 400);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ProcessFailure);
+      expect((caught as ProcessFailure).kind).toBe("timeout");
+      const message = (caught as ProcessFailure).message;
+      expect(message).toContain("0.4 seconds");
+      if (clause === null) expect(message).not.toContain("; git said");
+      else expect(message).toContain(clause);
+    });
+  }
+
+  it("a synchronous read that asks for stderr carries the line past the output cap", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(
+      writingShim({
+        err: "fatal: the reason\n",
+        floodBytes: 200_000,
+        status: 0,
+      }),
+    );
+    let caught: unknown;
+    try {
+      runGitSync(repo.dir, ["rev-parse", "HEAD"], {
+        timeoutMs: 20_000,
+        stderr: "pipe",
+        maxOutputBytes: 4096,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("output");
+    expect((caught as ProcessFailure).message).toContain(
+      "git wrote more than 4096 bytes; git said: fatal: the reason",
+    );
+  });
+
+  it("a synchronous read whose git is stopped by a signal carries the line it wrote", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(writingShim({ err: "fatal: the reason\n", stop: true }));
+    let caught: unknown;
+    try {
+      runGitSync(repo.dir, ["rev-parse", "HEAD"], {
+        timeoutMs: 20_000,
+        stderr: "pipe",
+      });
+    } catch (err) {
+      caught = err;
+    }
+    // A signal is not an exit status, and what the child wrote before it was
+    // stopped is what the caller is told.
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("signal");
+    expect((caught as ProcessFailure).message).toBe(
+      "git was stopped before it finished; git said: fatal: the reason",
+    );
+  });
+
+  it("a read that does not ask for stderr still succeeds behind a git that floods it", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(
+      writingShim({
+        err: "fatal: not shown anywhere\n",
+        floodBytes: 6 * 1024 * 1024,
+        out: "ok\n",
+        status: 0,
+      }),
+    );
+    // The lint read drops stderr: reading it there would bound it by killing
+    // the child, and this call succeeds today and must go on succeeding.
+    const run = lintRunGit(repo.dir, ["rev-parse", "HEAD"]);
+    expect([run.status, run.stdout.toString("utf8")]).toEqual([0, "ok\n"]);
+  }, 30_000);
+
+  it("a git that floods stderr neither blocks the asynchronous call nor grows it past the bound", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(
+      writingShim({
+        err: "fatal: the reason\n",
+        floodBytes: 16 * 1024 * 1024,
+        out: "ok\n",
+        status: 0,
+      }),
+    );
+    const run = await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 30_000);
+    // The child ran to its end: the pipe was drained the whole way.
+    expect([run.status, run.stdout]).toEqual([0, "ok\n"]);
+    // Only the bound of it was kept, whatever the child wrote.
+    expect(run.stderr.length).toBe(STDERR_CAPTURE_BYTES);
+    expect(gitStderrLine(run.stderr)).toBe("fatal: the reason");
+  }, 30_000);
+
+  it("a synchronous timeout carries the line the child wrote before it hung", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(writingShim({ err: "warning: still trying\n", hang: true }));
+    let caught: unknown;
+    try {
+      runGitSync(repo.dir, ["rev-parse", "HEAD"], {
+        timeoutMs: 400,
+        stderr: "pipe",
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("timeout");
+    expect((caught as ProcessFailure).message).toContain(
+      "; git said: warning: still trying",
+    );
+  });
+
+  it("a git that prints too much output carries the line it wrote to stderr", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(
+      writingShim({
+        err: "fatal: the reason\n",
+        out: "x".repeat(4 * 1024 * 1024 + 4096),
+        status: 0,
+      }),
+    );
+    let caught: unknown;
+    try {
+      await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 30_000);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("output");
+    expect((caught as ProcessFailure).message).toContain(
+      "printed too much output; git said: fatal: the reason",
+    );
+  }, 30_000);
+
+  it("an asynchronous git stopped by a signal carries the line it wrote", async () => {
+    const { repo } = await plainHistory();
+    pathFirst(writingShim({ err: "fatal: the reason\n", stop: true }));
+    let caught: unknown;
+    try {
+      await intakeRunGit(repo.dir, ["rev-parse", "HEAD"], 30_000);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ProcessFailure);
+    expect((caught as ProcessFailure).kind).toBe("signal");
+    expect((caught as ProcessFailure).message).toBe(
+      "git was stopped before it finished; git said: fatal: the reason",
+    );
+  });
+
+  // A call that talks to a remote hands out nothing its child wrote, however
+  // the call ends: the message ends with fixed words, the failure holds no
+  // stderr and the result has no place for one. The child writes a line git's
+  // own rule would show, so a runner that treated the call like any other
+  // would print the marker.
+  const HINT =
+    "; git's own text is not shown because it can hold credentials: run the same git ls-remote or git fetch by hand to read it";
+  const remoteEnds: [
+    string,
+    Parameters<typeof writingShim>[0],
+    number,
+    "timeout" | "output" | "signal" | null,
+    string,
+  ][] = [
+    ["exits with a status", { status: 3 }, 30_000, null, ""],
+    [
+      "does not finish in time",
+      { hang: true },
+      400,
+      "timeout",
+      "git did not finish within 0.4 seconds; the limit is set with SPEC_GATE_GIT_TIMEOUT",
+    ],
+    [
+      "prints too much output",
+      { out: "x".repeat(4 * 1024 * 1024 + 4096), status: 0 },
+      30_000,
+      "output",
+      "git printed too much output",
+    ],
+    [
+      "is stopped by a signal",
+      { stop: true },
+      30_000,
+      "signal",
+      "git was stopped before it finished",
+    ],
+  ];
+
+  for (const [name, shim, timeoutMs, kind, lead] of remoteEnds) {
+    it(`a call to a remote whose git ${name} hands out fixed words and nothing the child wrote`, async () => {
+      const { repo } = await plainHistory();
+      pathFirst(writingShim({ err: "fatal: QXZVKMWP stands here\n", ...shim }));
+      let outcome: unknown;
+      try {
+        outcome = await runGitRemote(repo.dir, ["ls-remote", "origin"], {
+          timeoutMs,
+        });
+      } catch (err) {
+        outcome = err;
+      }
+      if (kind === null) {
+        expect(outcome).toEqual({ status: 3, stdout: "", why: HINT });
+      } else {
+        expect(outcome).toBeInstanceOf(ProcessFailure);
+        const failure = outcome as ProcessFailure;
+        expect([failure.kind, failure.message]).toEqual([kind, lead + HINT]);
+        expect(failure.stderr.length).toBe(0);
+      }
+    }, 30_000);
+  }
+
+  it("the length cap never leaves half of a surrogate pair", () => {
+    const astral = "\u{1F600}";
+    const message = digestReason(`fatal: ${"x".repeat(389)}${astral}tail\n`);
+    expect(message).toContain("fatal:");
+    // A cut through the astral character would leave a lone surrogate, which is
+    // not a character: the whole message must be valid UTF-16.
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+        message,
+      ),
+    ).toBe(false);
+  });
+
+  it("a digest read that outgrows the bound keeps git's line in its own message", async () => {
+    const { repo, c1 } = await plainHistory();
+    pathFirst(
+      writingShim({ err: "fatal: the reason\n", floodBytes: 5 * 1024 * 1024 }),
+    );
+    let caught: unknown;
+    try {
+      assertCommit(repo.dir, c1);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DigestError);
+    expect((caught as DigestError).code).toBe("git-failed");
+    const message = (caught as DigestError).message;
+    expect(message).toContain("which is more than the digest reads");
+    expect(message).toContain("; git said: fatal: the reason");
+  }, 30_000);
 });

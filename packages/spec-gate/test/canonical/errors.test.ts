@@ -396,6 +396,61 @@ describe("the repository and commands_ref", () => {
     const err = failure(() => computeSpecDigest(dir, { repo: made.dir }));
     expect(err.code).toBe("git-failed");
     expect(err.message).toContain("could not read the tree");
+    // git's own reason is quoted, not a fixed stand-in.
+    expect(err.message).toContain("not a tree object");
+  });
+
+  it("quotes git's line when the commands blob cannot be read", async () => {
+    const made = await makeRepo(scratch, [
+      [{ path: COMMANDS_FILE, content: baseCommands }],
+    ]);
+    const blob = await git(made.dir, [
+      "rev-parse",
+      `${made.shas[0]}:${COMMANDS_FILE}`,
+    ]);
+    const loose = path.join(
+      made.dir,
+      ".git",
+      "objects",
+      blob.slice(0, 2),
+      blob.slice(2),
+    );
+    expect(fs.existsSync(loose)).toBe(true);
+    fs.chmodSync(loose, 0o600);
+    fs.rmSync(loose, { force: true });
+    // The commit and its tree are intact, so only the blob read can fail.
+    expect(() => assertCommit(made.dir, made.shas[0]!)).not.toThrow();
+    const err = failure(() => readCommandsFile(made.dir, made.shas[0]!));
+    expect(err.code).toBe("git-failed");
+    expect(err.message).toContain("could not read");
+    // git's own line, not the fixed stand-in or a byte count.
+    expect(err.message).toContain("bad file");
+    expect(err.message).not.toContain("git refused it");
+  });
+
+  it("says a corrupt commit object is not a commit, in the words of a missing one", async () => {
+    const made = await makeRepo(scratch, [
+      [{ path: COMMANDS_FILE, content: baseCommands }],
+    ]);
+    const commit = made.shas[0]!;
+    const loose = path.join(
+      made.dir,
+      ".git",
+      "objects",
+      commit.slice(0, 2),
+      commit.slice(2),
+    );
+    expect(fs.existsSync(loose)).toBe(true);
+    fs.chmodSync(loose, 0o600);
+    fs.writeFileSync(loose, "this is not a zlib stream");
+    // git prints an `error:` line that names the corruption in front of the
+    // `fatal:` line it prints for an absent commit; the digest shows neither,
+    // so a corrupt commit is worded exactly as an absent one.
+    const corrupt = failure(() => assertCommit(made.dir, commit));
+    expect(corrupt.code).toBe("commands-ref-unresolvable");
+    expect(corrupt.message).toBe(
+      `commands_ref ${commit} is not a commit available in ${made.dir}`,
+    );
   });
 
   it("names the size when git writes more than the digest reads", async () => {

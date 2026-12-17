@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -1289,10 +1291,12 @@ function pidAlive(pid: number): boolean {
  * A remote whose upload-pack answers its first `answered` calls through the
  * real git and then never answers; the pid of the sleeping child is written
  * to a file. `answered: 0` hangs `ls-remote`, `answered: 1` lets `ls-remote`
- * through and hangs the fetch.
+ * through and hangs the fetch. With `say`, the hanging call first writes that
+ * line to stderr, as a remote that complains before it stops answering does.
  */
 async function makeHangingRemote(
   answered = 0,
+  say?: string,
 ): Promise<{ fx: Fixture; pidFile: string }> {
   const fx = await makeFixture();
   const pidFile = path.join(fx.root, "hang.pid");
@@ -1302,6 +1306,7 @@ async function makeHangingRemote(
     script,
     `#!/bin/sh\nn=$(cat "${counter}" 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > "${counter}"\n` +
       `if [ $n -le ${answered} ]; then exec git upload-pack "$@"; fi\n` +
+      (say === undefined ? "" : `echo '${say}' >&2\n`) +
       `sleep 20 &\necho $! > "${pidFile}"\nwait\n`,
     { mode: 0o755 },
   );
@@ -1348,8 +1353,100 @@ it("--git-timeout 1 stops a hanging remote after one second and kills its proces
     fx.repo,
   );
   await expectHangTimedOut(run, pidFile, started);
+  // The remote hung in silence, so the message has nothing to add.
+  expect(run.stderr).toBe(
+    `spec-gate: no-remote: remote "origin" cannot be read: git${TIMED_OUT}\n`,
+  );
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 }, 60_000);
+
+/**
+ * The fixed words a failed call to a remote may end its message with. They
+ * are written out here, not read from the source: these are the only texts a
+ * message about a remote may hold behind its own lead, so a row that compares
+ * a whole line with them also proves that nothing git wrote is in it.
+ */
+const HINT =
+  "; git's own text is not shown because it can hold credentials: run the same git ls-remote or git fetch by hand to read it";
+const REASON = {
+  timedOut: "; reason: the connection to the remote timed out",
+  host: "; reason: the host name of the remote could not be resolved",
+  hostKey: "; reason: ssh did not accept the host key of the remote",
+  certificate: "; reason: the certificate of the remote was not accepted",
+  access:
+    "; reason: the remote asked for credentials or refused the ones it was given",
+  repository: "; reason: the repository was not found at the remote",
+  branch: "; reason: the branch was not found at the remote",
+  url: "; reason: the URL of the remote or of its proxy is malformed, or its protocol is not supported",
+  connection: "; reason: no connection to the remote could be made",
+} as const;
+
+const TIMED_OUT =
+  " did not finish within 1 seconds; the limit is set with --git-timeout or SPEC_GATE_GIT_TIMEOUT";
+
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The one stderr line of a failed read of `remote`, as a pattern: the lead of
+ * the verb, how the call ended, and `ending`. With `branch` the call is the
+ * fetch of that branch, without it the HEAD read. Without `ending` any of the
+ * fixed endings is accepted, and nothing else.
+ */
+function remoteFailureLine(
+  remote: string,
+  branch?: string,
+  ending?: string,
+): RegExp {
+  const lead =
+    branch === undefined
+      ? `spec-gate: no-remote: remote "${remote}" cannot be read: git`
+      : `spec-gate: fetch-failed: cannot fetch "${branch}" from "${remote}": git`;
+  const call = branch === undefined ? "ls-remote" : "fetch";
+  const endings =
+    ending === undefined ? ["", HINT, ...Object.values(REASON)] : [ending];
+  return new RegExp(
+    `^${literal(lead)}(?: ${call} exited with status \\d+|${literal(TIMED_OUT)})` +
+      `(?:${endings.map(literal).join("|")})\n$`,
+  );
+}
+
+// A remote that writes a line and then never answers: the timeout message ends
+// with fixed words, the reason when the line names one and the hint when it
+// does not, and with nothing when the remote hung in silence (the row above).
+for (const [name, say, ending] of [
+  ["a line that names no known reason", "fatal: waiting for QXZVKMWP", HINT],
+  [
+    "a line that names a known reason",
+    "fatal: unable to access it: Could not resolve host: QXZVKMWP.invalid",
+    REASON.host,
+  ],
+] as const) {
+  it(`--git-timeout 1 on a remote that writes ${name} before it hangs: the message ends with fixed words`, async () => {
+    const { fx, pidFile } = await makeHangingRemote(0, say);
+    const ticket = writeTicket(fx.repo);
+    const started = Date.now();
+    const run = await runCli(
+      [
+        "intake",
+        "file",
+        ticket,
+        "--id",
+        "sg-hang-line",
+        "--repo",
+        fx.repo,
+        "--git-timeout",
+        "1",
+      ],
+      fx.repo,
+    );
+    await expectHangTimedOut(run, pidFile, started);
+    expect(run.stderr).toBe(
+      `spec-gate: no-remote: remote "origin" cannot be read: git${TIMED_OUT}${ending}\n`,
+    );
+  }, 60_000);
+}
 
 it("--git-timeout 1 stops a fetch that hangs after ls-remote answered", async () => {
   const { fx, pidFile } = await makeHangingRemote(1);
@@ -1533,26 +1630,634 @@ it("--remote naming a remote that is not configured is refused", async () => {
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
-it("an unreachable remote does not leak the URL or its credentials", async () => {
-  const fx = await makeFixture();
+/** Whether any three characters in a row of `secret` stand in `text`. */
+function showsPartOf(text: string, secret: string): boolean {
+  for (let i = 0; i + 3 <= secret.length; i++) {
+    if (text.includes(secret.slice(i, i + 3))) return true;
+  }
+  return false;
+}
+
+/**
+ * A remote `unreadable` that cannot be read, and how it is made to fail. The
+ * call that fails is the HEAD read (`ls-remote`) unless the row names a
+ * branch.
+ */
+interface Unreadable {
+  /** The row rests on a file mode that root ignores. */
+  needsNoRoot?: boolean;
+  name: string;
+  /** The URL of the remote; `port` is the one of the `http` server, if any. */
+  // eslint-disable-next-line no-unused-vars
+  url: (fx: Fixture, port: number) => string;
+  /** More git configuration, added as `key value` pairs before the run. */
+  config?: [string, string][];
+  /** `--branch <name>`: the call that fails is then the fetch of it. */
+  branch?: string;
+  /** A fake `ssh` first on PATH that writes this line and fails at once. */
+  ssh?: string;
+  /**
+   * A fake `git` first on PATH whose `ls-remote` writes this to stderr and
+   * exits with 128; every other call goes to the real git.
+   */
+  git?: string;
+  /**
+   * A server on loopback that answers every request with this status (a 401
+   * asks for Basic credentials). `"hang"` answers 401 until a request brings
+   * credentials and then never answers.
+   */
+  http?: number | "hang";
+}
+
+/**
+ * Runs `use` with the port of a loopback HTTP server that behaves as
+ * `mode` says (see {@link Unreadable.http}), and closes the server after it.
+ */
+async function withServer<T>(
+  mode: number | "hang",
+  // eslint-disable-next-line no-unused-vars
+  use: (port: number) => Promise<T>,
+): Promise<T> {
+  const server = http.createServer((req, res) => {
+    if (mode === "hang" && req.headers.authorization !== undefined) return;
+    const status = mode === "hang" ? 401 : mode;
+    if (status === 401) {
+      res.setHeader("WWW-Authenticate", 'Basic realm="spec-gate test"');
+    }
+    res.statusCode = status;
+    res.end();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    return await use((server.address() as AddressInfo).port);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+}
+
+/** The real git, for a fake one that hands most calls on to it. */
+async function realGit(): Promise<string> {
+  return (await execFileAsync("sh", ["-c", "command -v git"])).stdout.trim();
+}
+
+/** `dir` in front of the PATH of this process, as the environment of a run. */
+function pathFirst(dir: string, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const base = env ?? process.env;
+  return { ...base, PATH: `${dir}${path.delimiter}${base["PATH"] ?? ""}` };
+}
+
+async function intakeFrom(
+  fx: Fixture,
+  row: Unreadable,
+  port = 0,
+): Promise<CliRun> {
   const ticket = writeTicket(fx.repo);
-  await git(
+  await git(fx.repo, "remote", "add", "unreadable", row.url(fx, port));
+  for (const [key, value] of row.config ?? []) {
+    await git(fx.repo, "config", "--add", key, value);
+  }
+  let env: NodeJS.ProcessEnv | undefined;
+  if (row.ssh !== undefined || row.git !== undefined) {
+    const bin = path.join(fx.root, "bin");
+    const said = path.join(fx.root, "said.txt");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(said, row.ssh ?? row.git ?? "");
+    fs.writeFileSync(
+      path.join(bin, row.ssh !== undefined ? "ssh" : "git"),
+      row.ssh !== undefined
+        ? `#!/bin/sh\ncat "${said}" >&2\nexit 255\n`
+        : `#!/bin/sh\ncase " $* " in *" ls-remote "*) cat "${said}" >&2; exit 128;; esac\nexec "${await realGit()}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    env = pathFirst(bin);
+  }
+  return runCli(
+    [
+      "intake",
+      "file",
+      ticket,
+      "--id",
+      "sg-unreadable",
+      "--remote",
+      "unreadable",
+      ...(row.http === "hang" ? ["--git-timeout", "1"] : []),
+      ...(row.branch === undefined ? [] : ["--branch", row.branch]),
+    ],
     fx.repo,
-    "remote",
-    "add",
-    "leaky",
-    "http://user:s3cr3tpassw0rd@127.0.0.1:1/r.git",
+    env,
   );
-  const run = await runCli(
-    ["intake", "file", ticket, "--id", "sg-leak", "--remote", "leaky"],
-    fx.repo,
+}
+
+/** The run of `intake` against the remote of `row`, with its server if any. */
+async function intakeOf(fx: Fixture, row: Unreadable): Promise<CliRun> {
+  return row.http === undefined
+    ? intakeFrom(fx, row)
+    : withServer(row.http, (port) => intakeFrom(fx, row, port));
+}
+
+const SECRET = "QXZVKMWP";
+
+// No helper of the machine is asked for the credentials of a loopback server.
+const NO_HELPER: [string, string] = ["credential.helper", ""];
+
+/**
+ * Remotes whose URL, proxy or credential helper holds a secret, read by the
+ * real git: whatever git, curl or the shell of the helper write about it, the
+ * one stderr line is the lead of the verb and one of the fixed endings, and
+ * no three characters in a row of the secret stand in it.
+ */
+const secretRemotes: Unreadable[] = [
+  { name: "a password", url: () => `http://user:${SECRET}@127.0.0.1:1/r.git` },
+  {
+    name: "a password that holds a slash",
+    url: () => `http://user:pa/${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds a question mark",
+    url: () => `http://user:pa?${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds a number sign",
+    url: () => `http://user:pa#${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds a quote",
+    url: () => `http://user:pa'${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds an equals sign",
+    url: () => `http://user:pa=${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds a scheme mark",
+    url: () => `http://user:pa://${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a password that holds white space",
+    url: () => `http://user:pa ${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a token as the user name",
+    url: () => `http://${SECRET}@127.0.0.1:1/r.git`,
+  },
+  {
+    name: "a token as the user name that holds a slash, which git repeats as a host",
+    url: () => `http://${SECRET}/TYUIOPAS@host.invalid/r.git`,
+  },
+  {
+    name: "a secret where the port stands",
+    url: () => `http://u:${SECRET}/r.git`,
+  },
+  {
+    name: "a secret in the host, in front of an escaped at sign",
+    url: () => `http://u:${SECRET}%40host/r.git`,
+  },
+  {
+    name: "a git:// URL with a password",
+    url: () => `git://user:${SECRET}@git.invalid/r.git`,
+  },
+  {
+    name: "a git:// URL with a password that holds a slash",
+    url: () => `git://user:${SECRET}/TYUIOPAS@git.invalid/r.git`,
+  },
+  {
+    name: "a git:// URL whose host is a secret and whose path holds git@",
+    url: () => `git://u:${SECRET}/git@h.invalid/r.git`,
+  },
+  {
+    name: "a double-slash path with user information",
+    url: () => `//user:${SECRET}@host.invalid/r.git`,
+  },
+  {
+    name: "a user at host with a path",
+    url: () => `${SECRET}@host.invalid/r.git`,
+  },
+  {
+    name: "a query string on an http URL",
+    url: () => `http://127.0.0.1:1/r.git?private_token=${SECRET}`,
+  },
+  {
+    name: "a query string that holds a quote",
+    url: () =>
+      `http://127.0.0.1:1/r.git?private_token=${SECRET.slice(0, 4)}'${SECRET.slice(4)}`,
+  },
+  {
+    name: "a query string on a double-slash path",
+    url: () => `//host.invalid/r.git?token=${SECRET}`,
+  },
+  {
+    name: "a secret in the path",
+    url: () => `http://127.0.0.1:1/${SECRET}/r.git`,
+  },
+  {
+    name: "a second scheme mark in the path",
+    url: () => `http://127.0.0.1:1/${SECRET}://r.git`,
+  },
+  {
+    name: "white space in the path",
+    url: () => `http://127.0.0.1:1/${SECRET} r.git`,
+  },
+  {
+    name: "a format character in the path",
+    url: () => `http://127.0.0.1:1/${SECRET}\u200b.git`,
+  },
+  {
+    name: "a fragment on an http URL",
+    url: () => `http://127.0.0.1:1/r.git#${SECRET}`,
+  },
+  {
+    name: "a plain URL that an insteadOf rule turns into one with a password",
+    url: () => "http://127.0.0.1:1/r.git",
+    config: [
+      [
+        `url.http://user:${SECRET}@127.0.0.1:1/.insteadOf`,
+        "http://127.0.0.1:1/",
+      ],
+    ],
+  },
+  {
+    name: "a password, asked for the branch main",
+    url: () => `http://user:${SECRET}@127.0.0.1:1/r.git`,
+    branch: "main",
+  },
+  {
+    name: "a malformed proxy that holds a secret",
+    url: () => "http://127.0.0.1:1/r.git",
+    config: [["http.proxy", `http://u:${SECRET}`]],
+  },
+  {
+    name: "a credential helper whose shell error names a secret, in front of a remote that refuses",
+    url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+    http: 401,
+    config: [NO_HELPER, ["credential.helper", `!no-such-helper-${SECRET}`]],
+  },
+  {
+    name: "a credential helper whose shell error names a secret, in front of a remote that hangs",
+    url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+    http: "hang",
+    config: [
+      NO_HELPER,
+      [
+        "credential.helper",
+        `!f() { no-such-helper; echo username=u; echo password=${SECRET}; }; f`,
+      ],
+    ],
+  },
+];
+
+for (const row of secretRemotes) {
+  it(`a remote that cannot be read (${row.name}) shows fixed words only and no part of the secret`, async () => {
+    const fx = await makeFixture();
+    const run = await intakeOf(fx, row);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toMatch(remoteFailureLine("unreadable", row.branch));
+    expect(showsPartOf(run.stderr, SECRET)).toBe(false);
+    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+  });
+}
+
+/**
+ * The failures a call to a remote recognises, one row per phrase: the message
+ * names the reason in fixed words. The real git fails the real way wherever
+ * loopback, a name under `.invalid` or a fake ssh can make it; a fake git
+ * writes the line where the failure needs a server this suite does not have
+ * (a certificate) or where its wording belongs to the curl of the machine.
+ * Text that is not recognised gives the hint, and a failure in silence gives
+ * no clause at all.
+ */
+const reasons: [Unreadable, string][] = [
+  [
+    {
+      name: "a connection that timed out, as ssh words it",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "ssh: connect to host host.invalid port 22: Operation timed out\n",
+    },
+    REASON.timedOut,
+  ],
+  [
+    {
+      name: "a connection that timed out, which is also one that failed",
+      url: () => "http://host.invalid/r.git",
+      git: "fatal: unable to access 'http://host.invalid/r.git/': Failed to connect to host.invalid port 80: Connection timed out\n",
+    },
+    REASON.timedOut,
+  ],
+  [
+    {
+      name: "a host name curl cannot resolve",
+      url: () => "http://host.invalid/r.git",
+    },
+    REASON.host,
+  ],
+  [
+    {
+      name: "a host name git cannot look up",
+      url: () => "git://host.invalid/r.git",
+    },
+    REASON.host,
+  ],
+  [
+    {
+      name: "a host key ssh does not accept",
+      url: () => "ssh://git@host.invalid/p/r.git",
+      ssh: "Host key verification failed.\n",
+    },
+    REASON.hostKey,
+  ],
+  [
+    {
+      name: "a certificate that is not accepted",
+      url: () => "https://host.invalid/r.git",
+      git: "fatal: unable to access 'https://host.invalid/r.git/': SSL certificate problem: self signed certificate\n",
+    },
+    REASON.certificate,
+  ],
+  [
+    {
+      name: "a server that asks for credentials nobody can type",
+      url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+      http: 401,
+      config: [NO_HELPER],
+    },
+    REASON.access,
+  ],
+  [
+    {
+      name: "a server that refuses the credentials of a helper",
+      url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+      http: 401,
+      config: [
+        NO_HELPER,
+        ["credential.helper", "!f() { echo username=u; echo password=p; }; f"],
+      ],
+    },
+    REASON.access,
+  ],
+  [
+    {
+      name: "a server that answers 403",
+      url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+      http: 403,
+    },
+    REASON.access,
+  ],
+  [
+    {
+      name: "an ssh server that refuses the key",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "git@host.invalid: Permission denied (publickey).\n",
+    },
+    REASON.access,
+  ],
+  [
+    {
+      name: "a server that answers 404",
+      url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+      http: 404,
+    },
+    REASON.repository,
+  ],
+  [
+    {
+      name: "a path that is no repository",
+      url: (fx) => path.join(fx.root, "no-such-store"),
+    },
+    REASON.repository,
+  ],
+  [
+    {
+      name: "a branch the remote does not have",
+      url: (fx) => fx.remote,
+      branch: "no-such-branch",
+    },
+    REASON.branch,
+  ],
+  [
+    {
+      name: "a URL curl rejects",
+      url: () => "http://host.invalid/r.git",
+      git: "fatal: unable to access 'http://host.invalid:x/r.git/': URL rejected: Port number was not a decimal number between 0 and 65535\n",
+    },
+    REASON.url,
+  ],
+  [
+    {
+      name: "a proxy curl cannot read",
+      url: () => "http://host.invalid/r.git",
+      git: "fatal: unable to access 'http://host.invalid/r.git/': Unsupported proxy syntax in 'proxy.invalid:x'\n",
+    },
+    REASON.url,
+  ],
+  [
+    {
+      name: "a scheme git has no helper for",
+      url: () => "nosuchscheme://host.invalid/r.git",
+    },
+    REASON.url,
+  ],
+  [
+    {
+      name: "an http port nothing listens on",
+      url: () => "http://127.0.0.1:1/r.git",
+    },
+    REASON.connection,
+  ],
+  [
+    {
+      name: "a git port nothing listens on",
+      url: () => "git://127.0.0.1:1/r.git",
+    },
+    REASON.connection,
+  ],
+  [
+    {
+      name: "a server that answers 500, which is no known reason",
+      url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
+      http: 500,
+    },
+    HINT,
+  ],
+  [
+    {
+      name: "a repository named after certificates behind a closed port",
+      url: () => "http://127.0.0.1:1/certificates.git",
+    },
+    REASON.connection,
+  ],
+  [
+    {
+      name: "a missing branch named after a certificate",
+      url: (fx) => fx.remote,
+      branch: "renew-certificate",
+    },
+    REASON.branch,
+  ],
+  [
+    {
+      name: "a certificate another verifier words its own way",
+      url: () => "https://host.invalid/r.git",
+      git: "fatal: unable to access 'https://host.invalid/r.git/': server certificate verification failed. CAfile: none CRLfile: none\n",
+    },
+    REASON.certificate,
+  ],
+  [
+    {
+      name: "a certificate for another host",
+      url: () => "https://host.invalid/r.git",
+      git: "fatal: unable to access 'https://host.invalid/r.git/': SSL: no alternative certificate subject name matches target host name 'host.invalid'\n",
+    },
+    REASON.certificate,
+  ],
+  [
+    {
+      name: "a file of the local repository that cannot be written",
+      needsNoRoot: true,
+      url: (fx) => {
+        const file = path.join(fx.repo, ".git", "FETCH_HEAD");
+        fs.writeFileSync(file, "", { mode: 0o400 });
+        return fx.remote;
+      },
+      branch: "main",
+    },
+    HINT,
+  ],
+  [
+    {
+      name: "an ssh server that does not know the repository",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "ERROR: Repository not found.\n",
+    },
+    REASON.repository,
+  ],
+  [
+    {
+      name: "a command that is missing on the way to the repository",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "/srv/repository/bin/ssh-wrapper: command not found\n",
+    },
+    HINT,
+  ],
+  [
+    {
+      name: "a git that fails without a word",
+      url: () => "http://host.invalid/r.git",
+      git: "",
+    },
+    "",
+  ],
+];
+
+for (const [row, ending] of reasons) {
+  // Root writes a read-only file, so the row that needs one proves nothing.
+  const asRoot = row.needsNoRoot === true && process.getuid?.() === 0;
+  it.skipIf(asRoot)(
+    `a remote that cannot be read (${row.name}) ends its message with ${ending === "" ? "nothing" : JSON.stringify(ending)}`,
+    async () => {
+      const fx = await makeFixture();
+      const run = await intakeOf(fx, row);
+      expect(run.code).toBe(2);
+      expect(run.stderr).toMatch(
+        remoteFailureLine("unreadable", row.branch, ending),
+      );
+      expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+    },
   );
-  expect(run.code).toBe(2);
-  expect(run.stderr).toContain("no-remote");
-  expect(run.stderr).not.toContain("s3cr3tpassw0rd");
-  expect(run.stderr).not.toContain("127.0.0.1");
-  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
-});
+}
+
+// The reasons are recognised by the untranslated wording, so the two calls
+// that talk to a remote ask for it and leave the rest of the caller's locale
+// as it is; a call that stays local keeps the caller's locale whole. Each row
+// is the locale of the caller and what the three calls then run with.
+const locales: [
+  string,
+  Record<string, string>,
+  Record<string, string | undefined>,
+][] = [
+  [
+    "LC_ALL set: its value moves to the other categories",
+    { LC_ALL: "de_DE.UTF-8", LANG: "fr_FR.UTF-8" },
+    {
+      LC_ALL: undefined,
+      LC_MESSAGES: "C",
+      LC_CTYPE: "de_DE.UTF-8",
+      LC_COLLATE: "de_DE.UTF-8",
+      LANG: "fr_FR.UTF-8",
+    },
+  ],
+  [
+    "LC_ALL empty: the categories the caller set stay",
+    {
+      LC_ALL: "",
+      LC_MESSAGES: "de_DE.UTF-8",
+      LC_CTYPE: "fr_FR.UTF-8",
+      LANG: "de_DE.UTF-8",
+    },
+    {
+      LC_ALL: undefined,
+      LC_MESSAGES: "C",
+      LC_CTYPE: "fr_FR.UTF-8",
+      LC_COLLATE: undefined,
+      LANG: "de_DE.UTF-8",
+    },
+  ],
+  [
+    "no locale at all: only the messages are set",
+    {},
+    {
+      LC_ALL: undefined,
+      LC_MESSAGES: "C",
+      LC_CTYPE: undefined,
+      LANG: undefined,
+    },
+  ],
+];
+
+for (const [name, locale, remote] of locales) {
+  it(`the calls to a remote run with untranslated messages (${name})`, async () => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo);
+    const bin = path.join(fx.root, "bin");
+    fs.mkdirSync(bin);
+    // A git that writes the environment of three calls to a file each and
+    // then runs the real one.
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\nfor call in ls-remote fetch check-ref-format; do\n` +
+        `  case " $* " in *" $call "*) env > "${fx.root}/$call.env";; esac\ndone\n` +
+        `exec "${await realGit()}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const env: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (key !== "LANG" && key !== "LANGUAGE" && !key.startsWith("LC_")) {
+        env[key] = value;
+      }
+    }
+    const run = await runCli(
+      ["intake", "file", ticket, "--id", "sg-locale"],
+      fx.repo,
+      pathFirst(bin, { ...env, ...locale }),
+    );
+    expect(run.code).toBe(0);
+    const seen = (call: string): Record<string, string | undefined> => {
+      const set = new Map(
+        fs
+          .readFileSync(path.join(fx.root, `${call}.env`), "utf8")
+          .split("\n")
+          .map((line) => line.split("=", 2) as [string, string]),
+      );
+      return Object.fromEntries(
+        [...new Set([...Object.keys(remote), ...Object.keys(locale)])].map(
+          (key) => [key, set.get(key)],
+        ),
+      );
+    };
+    expect(seen("ls-remote")).toEqual({ ...locale, ...remote });
+    expect(seen("fetch")).toEqual({ ...locale, ...remote });
+    expect(seen("check-ref-format")).toEqual(locale);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Error paths of the repository, the attachments and meta.json
@@ -1580,6 +2285,27 @@ it("outside a git repository and without --repo the error is no-git-toplevel", a
   expect(run.code).toBe(2);
   expect(run.stderr).toContain("no-git-toplevel");
   expect(fs.existsSync(path.join(fx.root, "specs"))).toBe(false);
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+it("a repository with an unreadable config is repo-invalid and says what git said", async () => {
+  const fx = await makeFixture();
+  writeTicket(fx.repo);
+  // A .git/config git refuses: the layout lookup exits non-zero and says why,
+  // and that reason is what intake carries, not the fixed text it would use
+  // for a refusal that said nothing.
+  fs.writeFileSync(
+    path.join(fx.repo, ".git", "config"),
+    "[core\n  bogus = x\n",
+  );
+  const run = await runCli(
+    ["intake", "file", path.join(fx.repo, "ticket.txt"), "--id", "sg-badcfg"],
+    fx.repo,
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toContain("repo-invalid");
+  expect(run.stderr).toContain("bad config");
+  expect(run.stderr).not.toContain("git refused it");
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 

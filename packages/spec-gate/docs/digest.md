@@ -167,8 +167,13 @@ repository (`probe-outside-work-tree` otherwise), every component from the
 top level of the work tree down to the file must be a real directory and the
 file a regular file (a symbolic link anywhere below the top level is
 refused, `input-not-regular`), it must not be over 4 MiB and it must be valid
-UTF-8. It is read whether or not a row refers to a command, and parsed like
-the committed file (`commands-file-invalid`, `command-ref-unknown`).
+UTF-8. Whether two paths are the same directory is decided with the case the
+file system reports, as for the repository check: a spelling of a component in
+another case is that directory on a volume that folds case and no path at all
+on a volume that does not. The stamp below names the file as it was given,
+below the top level of the work tree. It is read whether or not a row refers to
+a command, and parsed like the committed file
+(`commands-file-invalid`, `command-ref-unknown`).
 
 stdout stays the bare digest line. stderr gets one line that says the run
 was in probe mode, names the file relative to the work tree and the

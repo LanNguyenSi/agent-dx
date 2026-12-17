@@ -41,7 +41,12 @@ export type ProbeRead =
 
 function realpath(p: string): string | null {
   try {
-    return fs.realpathSync(p);
+    // The native form, as the layout check of `git-hardening.ts` takes it, so
+    // a spelling in another case is compared with the case on disk: on a
+    // volume that folds case the two spellings of one directory are the one
+    // path, and on a volume that does not the spelling that is not on disk is
+    // no path at all.
+    return fs.realpathSync.native(p);
   } catch {
     return null;
   }
@@ -52,7 +57,11 @@ function realpath(p: string): string | null {
  * directory) inside the work tree whose top level is `top`. The top level is
  * found as the highest directory on the path of `file` that is the top
  * level, so a link below it that points back at it is still a component
- * the reader refuses. A message never holds an absolute path.
+ * the reader refuses. Two paths are the same directory when their real paths
+ * are, and a real path is the one the file system gives, so a spelling of the
+ * path in another case is inside the work tree on a volume that folds case and
+ * outside it on a volume that does not. A message never holds an absolute
+ * path, and the path the result and the stamp carry is the one that was given.
  */
 export function readProbeCommands(file: string, top: string): ProbeRead {
   const abs = path.resolve(file);

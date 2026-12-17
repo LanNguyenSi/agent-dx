@@ -72,6 +72,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passing line next to a clean failing or skipped one stays stale, in either
   order, and `unproven` no longer accepts a pass with a non-zero exit. The
   finding about an unreadable command set stays.
+- Where a verb reports a git failure, its one stderr line now ends with a
+  reason. A call that stays local shows git's own line: the first `fatal:`,
+  else `error:`, else `warning:` line from the first 8 KiB of stderr, at most
+  400 characters, control characters and format marks as `?`, withheld whole
+  when it holds `GITHUB_TOKEN`, an `@`, or `://` with a `?` or a `#`. The two
+  calls of `intake` that talk to a remote show no text of git: the message
+  names a recognised failure in fixed words (`; reason: the host name of the
+  remote could not be resolved`), or says that git's text is not shown and how
+  to read it by hand (`docs/commands.md`, "What a git failure message says").
+  A call whose exit status is the answer the verb asked for prints nothing of
+  its stderr, the reads of the lint do not ask for it at all, and report
+  shapes, error codes and exit codes are unchanged. A `--probe-commands` path
+  is compared with the case the file system reports, so a spelling of one of
+  its components in another case is read on a volume that folds case (it was
+  refused with `probe-outside-work-tree`); a file outside the work tree and one
+  below a link that leads out are still refused.
 - Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
   pasted with its newline works; a value of whitespace only reads as no token.
   A token that is still not usable (a space, a control or non-ASCII character

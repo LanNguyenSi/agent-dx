@@ -3,8 +3,12 @@
  * runner (`../../git/runner.ts`: an absolute git from `PATH`, a child that
  * starts outside the repository, a scrubbed environment, a timeout and an
  * output cap) and maps what comes back to `LintGitError`. The caller gets the
- * exit status and stdout; git's stderr, the argument list and every path stay
- * out of the messages built from a failure.
+ * exit status and stdout. git's stderr is asked for and read nowhere in this
+ * file: `spawnSync` bounds it only by killing the child, so a lint read behind
+ * a git that writes a great deal of stderr would fail where it succeeds now,
+ * and every message here is fixed text per code, because it goes into a
+ * finding of the report. The reason git itself gives is shown where a verb
+ * reports a git failure on its own (the digest, intake); the lint rules do not.
  */
 import {
   GIT_TIMEOUT_MS,
