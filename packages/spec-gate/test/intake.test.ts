@@ -1367,7 +1367,7 @@ it("--git-timeout 1 stops a hanging remote after one second and kills its proces
  * a whole line with them also proves that nothing git wrote is in it.
  */
 const HINT =
-  "; git's own text is not shown because it can hold credentials: run git ls-remote <remote> by hand to read it";
+  "; git's own text is not shown because it can hold credentials: run the same git ls-remote or git fetch by hand to read it";
 const REASON = {
   timedOut: "; reason: the connection to the remote timed out",
   host: "; reason: the host name of the remote could not be resolved",
@@ -2073,6 +2073,65 @@ const reasons: [Unreadable, string][] = [
       name: "a server that answers 500, which is no known reason",
       url: (_fx, port) => `http://127.0.0.1:${port}/r.git`,
       http: 500,
+    },
+    HINT,
+  ],
+  [
+    {
+      name: "a repository named after certificates behind a closed port",
+      url: () => "http://127.0.0.1:1/certificates.git",
+    },
+    REASON.connection,
+  ],
+  [
+    {
+      name: "a missing branch named after a certificate",
+      url: (fx) => fx.remote,
+      branch: "renew-certificate",
+    },
+    REASON.branch,
+  ],
+  [
+    {
+      name: "a certificate another verifier words its own way",
+      url: () => "https://host.invalid/r.git",
+      git: "fatal: unable to access 'https://host.invalid/r.git/': server certificate verification failed. CAfile: none CRLfile: none\n",
+    },
+    REASON.certificate,
+  ],
+  [
+    {
+      name: "a certificate for another host",
+      url: () => "https://host.invalid/r.git",
+      git: "fatal: unable to access 'https://host.invalid/r.git/': SSL: no alternative certificate subject name matches target host name 'host.invalid'\n",
+    },
+    REASON.certificate,
+  ],
+  [
+    {
+      name: "a file of the local repository that cannot be written",
+      url: (fx) => {
+        const file = path.join(fx.repo, ".git", "FETCH_HEAD");
+        fs.writeFileSync(file, "", { mode: 0o400 });
+        return fx.remote;
+      },
+      branch: "main",
+    },
+    HINT,
+  ],
+  [
+    {
+      name: "an ssh server that does not know the repository",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "ERROR: Repository not found.\n",
+    },
+    REASON.repository,
+  ],
+  [
+    {
+      name: "a command that is missing on the way to the repository",
+      url: () => "git@host.invalid:p/r.git",
+      ssh: "/srv/repository/bin/ssh-wrapper: command not found\n",
     },
     HINT,
   ],

@@ -1007,7 +1007,7 @@ describe("the one line a message carries of git's stderr", () => {
   // own rule would show, so a runner that treated the call like any other
   // would print the marker.
   const HINT =
-    "; git's own text is not shown because it can hold credentials: run git ls-remote <remote> by hand to read it";
+    "; git's own text is not shown because it can hold credentials: run the same git ls-remote or git fetch by hand to read it";
   const remoteEnds: [
     string,
     Parameters<typeof writingShim>[0],

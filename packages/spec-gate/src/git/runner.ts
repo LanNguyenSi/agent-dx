@@ -289,7 +289,9 @@ const URL_UNUSABLE =
  * The failures of a call to a remote that are recognised, as phrase and the
  * fixed words a message says for it. The first row whose phrase stands
  * anywhere in the kept stderr wins, so a narrower reason stands above a wider
- * one (a connection that timed out is also one that failed). The phrases are
+ * one (a connection that timed out is also one that failed). Each phrase is
+ * more than one word, because git repeats the names of repositories and
+ * branches, and a single word can stand in one of them. The phrases are
  * untranslated wording of git, curl and ssh for these failures; a program
  * that words a failure otherwise matches none of them.
  */
@@ -301,12 +303,15 @@ const REMOTE_REASONS: readonly (readonly [RegExp, string])[] = [
     /host key verification failed/i,
     "ssh did not accept the host key of the remote",
   ],
-  [/certificate/i, "the certificate of the remote was not accepted"],
+  [
+    /certificate (?:problem|verification|subject)/i,
+    "the certificate of the remote was not accepted",
+  ],
   [/terminal prompts disabled/i, ACCESS_REFUSED],
   [/authentication failed/i, ACCESS_REFUSED],
   [/returned error: 403/i, ACCESS_REFUSED],
-  [/permission denied/i, ACCESS_REFUSED],
-  [/repository\b.{0,300}\bnot found/i, NO_REPOSITORY],
+  [/permission denied \(/i, ACCESS_REFUSED],
+  [/repository (?:'.{0,300}' )?not found/i, NO_REPOSITORY],
   [/does not appear to be a git repository/i, NO_REPOSITORY],
   [/couldn't find remote ref/i, "the branch was not found at the remote"],
   [/url rejected/i, URL_UNUSABLE],
@@ -322,7 +327,7 @@ const REMOTE_REASONS: readonly (readonly [RegExp, string])[] = [
  * and names no remote: the message it is appended to already does.
  */
 const REMOTE_TEXT_WITHHELD =
-  "; git's own text is not shown because it can hold credentials: run git ls-remote <remote> by hand to read it";
+  "; git's own text is not shown because it can hold credentials: run the same git ls-remote or git fetch by hand to read it";
 
 /**
  * The clause a failed call to a remote appends to its message, made of fixed

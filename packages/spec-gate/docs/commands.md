@@ -124,16 +124,16 @@ remote could not be resolved`. The first row whose phrase stands in the first
 | `timed out` | the connection to the remote timed out |
 | `could not resolve host`, `unable to look up` | the host name of the remote could not be resolved |
 | `host key verification failed` | ssh did not accept the host key of the remote |
-| `certificate` | the certificate of the remote was not accepted |
-| `terminal prompts disabled`, `authentication failed`, `returned error: 403`, `permission denied` | the remote asked for credentials or refused the ones it was given |
-| `repository` followed by `not found` in the same line, `does not appear to be a git repository` | the repository was not found at the remote |
+| `certificate problem`, `certificate verification`, `certificate subject` | the certificate of the remote was not accepted |
+| `terminal prompts disabled`, `authentication failed`, `returned error: 403`, `permission denied (` | the remote asked for credentials or refused the ones it was given |
+| `repository not found` (also with the quoted URL in between), `does not appear to be a git repository` | the repository was not found at the remote |
 | `couldn't find remote ref` | the branch was not found at the remote |
 | `url rejected`, `unsupported proxy syntax`, `remote helper` | the URL of the remote or of its proxy is malformed, or its protocol is not supported |
 | `failed to connect`, `connection refused` | no connection to the remote could be made |
 
 When stderr holds something else, the message ends with `git's own text is not
-shown because it can hold credentials: run git ls-remote <remote> by hand to
-read it`; when it is empty, the message ends as it did before. The phrases are
+shown because it can hold credentials: run the same git ls-remote or git fetch
+by hand to read it`; when it is empty, the message ends as it did before. The phrases are
 the untranslated wording, so the two calls run with `LC_MESSAGES=C` (a set
 `LC_ALL` is moved to the other locale categories, which stay as they were). A
 git, curl or ssh that words a failure in another way gets the hint.
@@ -145,7 +145,6 @@ rules are fixed text per code, and the reads of the lint do not ask for stderr
 at all, which keeps a git that writes a great deal of it from failing a read
 that succeeds today. The digest reports a corrupt commit object in the words of
 a commit that is not there, without a reason.
-
 
 ## Integration branch other than main
 
