@@ -20,7 +20,7 @@ row's binding is listed and never counted.
 ## CLI
 
 ```
-spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--head <commit>] [--github-repo <owner/name> [--api-url <url>]]
+spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--head <commit>] [--at-head] [--github-repo <owner/name> [--api-url <url>]]
 ```
 
 | Flag | Meaning |
@@ -30,6 +30,7 @@ spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [
 | `--default-ref <ref>` | the full ref name of the fetched default branch (for example `refs/remotes/origin/main`), resolved offline |
 | `--start <commit>` | the full id of the start commit, given by the host: the commit the implementation work started from |
 | `--head <commit>` | the full id of the commit the work is evaluated at; default: `HEAD` of the checkout |
+| `--at-head` | judge exactly what the evaluated head commit holds: refuse unless the spec directory equals the head's byte for byte, `spec.md` and `testplan.yaml` at the head are the merged copies, and the bindings log check, run with that head from the merged spec commit and from `--start`, has no finding; see "At the head" |
 | `--github-repo <owner/name>` | check the run of every counted `producer: ci` envelope against this GitHub repository; needs a token in the environment variable `GITHUB_TOKEN`, read from there only, never from an option |
 | `--api-url <url>` | the API root of the host (default: `https://api.github.com`); `https:`, or `http:` for a loopback host; only read with `--github-repo` |
 
@@ -74,6 +75,10 @@ Each of these is a refusal: one line on stderr, `spec-gate: closure: <code>:
 | `start-before-spec` | `--start` is not the merged spec commit or a descendant of it |
 | `start-not-on-default` | `--start` is not an ancestor of (or equal to) the `--default-ref` commit |
 | `head-before-start` | `--head` is not `--start` or a descendant of it |
+| `worktree-not-head` | only with `--at-head`: the spec directory of the work tree is not, file for file and byte for byte, the one the evaluated head commit holds (a file more or less, an uncommitted edit, an ignored file, `evidence/` included; a checkout that rewrites line ends is refused too) |
+| `spec-changed-on-branch` | only with `--at-head`: `spec.md` or `testplan.yaml` at the evaluated head is not, byte for byte, the copy the merged spec commit holds, which is the one closure judges; a branch that changes its own spec needs the spec merged first |
+| `bindings-log-failed` | only with `--at-head`: the `bindings-log` check, run with the evaluated head from the merged spec commit and, when `--start` is another commit, from `--start` as well, has a finding in either run; the message names the finding codes only, never their text |
+| `bindings-log-not-checked` | only with `--at-head`: the `bindings-log` check could not run because an input of the spec directory did not load (`spec.md`, `bindings.yaml` or `testplan.yaml`); the loaders of both reads agree and the copies were compared before, so only a file that changed between the reads gets here; a check that did not run is no pass |
 | `commands-ref-untrusted` | `commands_ref` is not a commit or not an ancestor of the `--default-ref` commit |
 | `commands-file-missing`, `commands-file-invalid` | the command set at `commands_ref` is missing, not a regular file, not UTF-8 or does not parse |
 | a git code (`git-failed`, ...) | git could not be read |
@@ -83,6 +88,74 @@ The merged spec commit is the last commit along the first parents of the
 `<spec-dir>/testplan.yaml`: for a merge commit the merge, for a squash or
 rebase merge the commit that landed. A later change on the work branch does
 not move it.
+
+## At the head
+
+Without `--at-head` the check reads `bindings.yaml` and `evidence/` from the
+work tree and judges whatever they hold. With `--at-head` the run first
+requires that the spec directory of the work tree is the one the evaluated
+head holds, byte for byte (`specDirMatchesCommit`, the comparison
+`approve-check` makes before it runs the final lint), so the verdict is about
+that commit and not about a file somebody changed afterwards.
+
+It then requires that `spec.md` and `testplan.yaml` at the head are, byte for
+byte, the copies the merged spec commit holds (`spec-changed-on-branch`). The
+closing check judges those merged copies, so a head that holds other ones
+would be judged by files it does not carry, and a branch that changed the
+spec id, set the status back to draft and dropped or re-proposed the log
+would otherwise slip past the log check below. `--start` descends from the
+merged spec commit and the head from `--start`, so a branch that only does the
+work never trips on this; a branch that amends its own spec needs the spec
+merged first. Both sides are read as blobs of the two commits, never from the
+work tree, and compared as decoded text, so a byte order mark added on the
+branch is the one difference this check does not see.
+
+Last it runs the `bindings-log` check alone with that head, as
+`approve-check --merged` runs it from the start of a merged step: from the
+merged spec commit and, when `--start` is another commit, from `--start` as
+well, and a finding of either run is a refusal. The bindings at the head must
+be the replay of the bind entries of `bindings.log` over the bindings the spec
+was proposed with, and a log merged at either base must be extended by the one
+at the head. A binding changed by hand instead of through `spec-gate bind` is
+refused (`bindings-log-failed`) before the work is merged, after a merge
+commit, after a squash merge of the work, and when the spec itself was squash
+merged; a binding changed through `bind` passes in the same cases. Two bases
+are needed because neither stands for the other: `--start` alone passes a
+hand edit that landed on the default branch before it, and the merged spec
+commit alone misses a bind entry that was merged between the two and rewritten
+on the branch. The `lint --final` of the merged tip compares the tip with
+itself, so it passes a binding changed by hand.
+
+The anchor is the merged spec commit: the latest commit of the default branch
+that changed `spec.md` or `testplan.yaml`. When the spec came in by a squash
+or a rebase merge, the files that commit holds are taken as they are, because the commit
+the spec was proposed in is not in the history or not its ancestor. Any hand
+edit of the bindings that landed before that commit or with it is therefore not
+found. Examples:
+
+- a hand edit made inside the spec's own pull request after `propose`;
+- a hand edit that landed together with a change of `spec.md` or
+  `testplan.yaml`, by a squash or a merge commit; and
+- a hand edit that landed alone and was followed by a merged change of the spec.
+
+In the last two cases a `--start` before the new merged spec commit is refused
+as `start-before-spec`, and the refusal names that commit. A hand edit that
+landed after the merged spec commit is found, whatever `--start` is.
+
+One honest history is refused: a rebase-merged spec whose `spec.md` and
+`bindings.log` were committed separately after `propose`. Its merged spec commit
+holds no log yet, so the check from there has a finding
+(`propose-not-ancestor`). Commit the two files together.
+
+`--start` is the commit before any work landed.
+
+A hand-written bind entry with a valid hash chain, a TP ID the anchor has and
+a status its row's kind allows passes: the check replays the log, it does not
+know who wrote an entry (see [approve.md](approve.md)).
+
+The flag only refuses: a run that passes it prints the report a run without
+it prints, and a run without it is unchanged, its report and its exit code
+included.
 
 ## Counted envelopes
 
@@ -289,6 +362,11 @@ host is asked.
 - Measured values, manual and runtime evidence: those rows are for review.
 - `bindings.yaml`: it is read from the spec directory, as `lint` reads it;
   that a selector was changed only through `bind` is the `bindings-log` lint
-  rule's question.
+  rule's question, which `--at-head` asks (see "At the head"); without it the
+  question is not asked. With it, a hand-written bind entry with a valid hash
+  chain passes, a hand edit made inside a squash-merged spec's own pull request
+  after `propose` is not found, and neither is one squashed together with a
+  change of `spec.md` or `testplan.yaml`.
 - Whether the evidence files are the ones `--head` holds: they are read from
-  the spec directory on disk.
+  the spec directory on disk, unless `--at-head` requires the directory to
+  equal the head's.

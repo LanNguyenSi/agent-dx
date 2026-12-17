@@ -115,9 +115,11 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
   // same merged check `export` runs, so a work-tree-only change of any of
   // the three is refused before a report is built. A bad binding path is
   // refused here too, by the same rule as export.
+  const allowUnmerged = request.allowUnmerged === true;
   const inputs = loadMergedSpecDir(specDir, {
     repo: request.repo,
     defaultRef: request.defaultRef,
+    ...(allowUnmerged ? { commitOnly: true } : {}),
   });
   const { spec, bindings } = inputs;
   const defaultCommit = inputs.commit;
@@ -138,7 +140,10 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
   if (!isAncestor(repo, base, request.to)) {
     refuse("to-before-base", "--to is not base_commit or a descendant of it");
   }
-  if (!isAncestor(repo, request.to, defaultCommit)) {
+  // With `--allow-unmerged` the work is not on the default branch yet:
+  // `--to` is measured as it is, and the spec files were read from the
+  // default commit alone.
+  if (!allowUnmerged && !isAncestor(repo, request.to, defaultCommit)) {
     refuse(
       "to-not-on-default",
       "--to is not an ancestor of (or equal to) the --default-ref commit",
@@ -211,6 +216,7 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
     spec: spec.frontmatter.id,
     base_commit: base,
     to: request.to,
+    ...(allowUnmerged ? { allow_unmerged: true as const } : {}),
     hits,
     interrupt_candidates: [...interrupt].sort(),
     review_only: reviewOnly.sort(),
@@ -231,7 +237,7 @@ export function runDrift(specDir: string, request: DriftRequest): DriftResult {
       // an argument (an option given in its place), never a directory.
       refuse(
         "unknown-argument",
-        "takes one <spec-dir> and the options --repo, --default-ref and --to; an argument or option it does not know was given (it is not repeated here)",
+        "takes one <spec-dir> and the options --repo, --default-ref, --to and --allow-unmerged; an argument or option it does not know was given (it is not repeated here)",
       );
     }
     return { ok: true, report: judge(specDir, request) };

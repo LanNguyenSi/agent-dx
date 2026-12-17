@@ -115,6 +115,13 @@ export interface ClosureRequest {
   start: string;
   /** `--head`: the full id of the commit the work is evaluated at; default the checkout's `HEAD`. */
   head?: string;
+  /**
+   * `--at-head`: the spec directory must equal the evaluated head commit's
+   * byte for byte, and the `bindings-log` check must have no finding when
+   * run with that head and `--start` as the diff base. Without it neither is
+   * checked.
+   */
+  atHead?: boolean;
   /** `--github-repo`: `<owner>/<name>`. With it the run of every counted `producer: ci` envelope is checked with the host; without it nothing is asked and no request is made. */
   githubRepo?: string;
   /** `--api-url`: the API root of the host; only read with `--github-repo`. */

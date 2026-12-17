@@ -36,6 +36,12 @@ export interface DriftReport {
   base_commit: string;
   /** The `--to` commit the changes are measured to. */
   to: string;
+  /**
+   * Present, and `true`, only when the run was given `--allow-unmerged`:
+   * `to` need not be on the default branch, so the report is no check of
+   * merged work. A report without the flag does not carry the field.
+   */
+  allow_unmerged?: true;
   /** The covered changed paths, sorted by path. */
   hits: DriftHit[];
   /** The Non-goal IDs that cover at least one hit. */
@@ -53,6 +59,13 @@ export interface DriftRequest {
   defaultRef: string;
   /** `--to`: the full id of the commit changes are measured to. */
   to: string;
+  /**
+   * `--allow-unmerged`: accept a `--to` that is not on `--default-ref`. The
+   * spec, test plan and bindings are then read from the `--default-ref`
+   * commit alone and the work tree copies are not compared; every other
+   * refusal stays.
+   */
+  allowUnmerged?: boolean;
   /** How many arguments and options the command line held that the verb does not know. */
   unknownArguments?: number;
 }

@@ -41,6 +41,7 @@ import { MAX_OUTPUT_BYTES, runGit } from "../lint/git/exec.js";
 import {
   PROBE_ARTEFACT_CODE,
   PROBE_ARTEFACT_MESSAGE,
+  probeArtefactAtCommit,
   probeArtefactInWorkTree,
 } from "../probe-artefact.js";
 import { ExportError } from "./errors.js";
@@ -68,6 +69,15 @@ export interface MergedInputs {
 export interface MergedRequest {
   repo?: string;
   defaultRef?: string;
+  /**
+   * Read the three spec files, and the probe artefact, from the
+   * `--default-ref` commit alone: the work tree copies are neither read nor
+   * compared, so nothing in the work tree can change what is returned. The
+   * spec directory is still resolved in the work tree, by name, to find its
+   * place in the repository. Without it (the default, and what `export` uses)
+   * the three files must be byte-equal in the work tree.
+   */
+  commitOnly?: boolean;
 }
 
 function parseInput<T>(
@@ -81,6 +91,47 @@ function parseInput<T>(
     code,
     `${name} is not valid (${result.errors.length} error(s)): ${first?.message ?? "no detail"}`,
   );
+}
+
+/** The refusal of a spec directory path that git reads do not accept. */
+function pathInvalid(specRel: string): ExportError {
+  return new ExportError(
+    "path-invalid",
+    `${specRel} is not a path this command can read from a commit (names must use letters, digits, '.', '_' and '-' in '/'-separated segments)`,
+  );
+}
+
+/**
+ * With `commitOnly` the spec directory is located in the work tree by name
+ * and everything is read at the commit, so a link among its parents would
+ * move that place to another directory of the repository whose copy at the
+ * commit is read instead. The parents below the repository root are walked
+ * as the caller spelled them; a link among them is refused. A spec
+ * directory that is itself a link is refused before this.
+ */
+function refuseLinkedParent(root: string, specDir: string): void {
+  let current = path.dirname(path.resolve(specDir));
+  for (;;) {
+    let real: string;
+    try {
+      real = fs.realpathSync.native(current);
+    } catch {
+      throw new ExportError(
+        "spec-dir-invalid",
+        "a parent of the spec directory could not be resolved",
+      );
+    }
+    if (real === root) return;
+    if (specDirState(current) === "symlink") {
+      throw new ExportError(
+        "spec-dir-invalid",
+        "a parent of the spec directory below the repository root is a symlink; with --allow-unmerged the directory is located by name and must not be reached through a link",
+      );
+    }
+    const up = path.dirname(current);
+    if (up === current) return;
+    current = up;
+  }
 }
 
 /**
@@ -173,7 +224,24 @@ export function loadMergedSpecDir(
     );
   }
 
-  if (probeArtefactInWorkTree(specReal)) {
+  const commitOnly = request.commitOnly === true;
+  let probed: boolean;
+  if (commitOnly) {
+    refuseLinkedParent(root, specDir);
+    try {
+      probed = probeArtefactAtCommit(toplevel, commit, specRel);
+    } catch (err) {
+      if (!(err instanceof LintGitError)) throw err;
+      if (err.code === "path-invalid") throw pathInvalid(specRel);
+      throw new ExportError(
+        "git-failed",
+        `whether ${specRel} holds a probe artefact at ${request.defaultRef} (${commit}) could not be read`,
+      );
+    }
+  } else {
+    probed = probeArtefactInWorkTree(specReal);
+  }
+  if (probed) {
     throw new ExportError(
       PROBE_ARTEFACT_CODE,
       `${specRel}/${PROBE_ARTEFACT_MESSAGE}`,
@@ -228,16 +296,18 @@ export function loadMergedSpecDir(
           `${rel} ${at} is larger than ${MAX_OUTPUT_BYTES} bytes, the limit of a spec file`,
         );
       }
-      if (err.code === "path-invalid") {
-        throw new ExportError(
-          "path-invalid",
-          `${specRel} is not a path this command can read from a commit (names must use letters, digits, '.', '_' and '-' in '/'-separated segments)`,
-        );
-      }
+      if (err.code === "path-invalid") throw pathInvalid(specRel);
       throw new ExportError(
         "git-failed",
         `${rel} could not be read from ${at}`,
       );
+    }
+    if (commitOnly) {
+      workTexts[name] = decodeWorktreeText(
+        blobBytes,
+        `${rel} at ${request.defaultRef} (${commit})`,
+      );
+      continue;
     }
     const work = readWorktreeBytes(
       path.join(specReal, name),
