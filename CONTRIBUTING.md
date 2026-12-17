@@ -159,11 +159,11 @@ git push --force-with-lease=refs/tags/v1:"$OLD" origin refs/tags/v1
 node .github/scripts/check-v1-tag.mjs
 ```
 
-The lease protects only the time between reading `OLD` and the push; a
-move made before `OLD` is read is not noticed. The last command must print
-that `v1` and the release tag point at the same commit. The scheduled "v1 tag check" workflow
-(`.github/workflows/v1-tag-check.yml`) runs the same script weekly and fails
-when a release forgot the move.
+The lease protects only the time between reading `OLD` and the push; a move
+made before `OLD` is read is not noticed. The last command must print that
+`v1` and the release tag point at the same commit. The scheduled "v1 tag
+check" workflow (`.github/workflows/v1-tag-check.yml`) runs the same script
+weekly and fails when a release forgot the move.
 
 okf-kit and agent-primitives add the package-specific steps below;
 friction-log needs nothing beyond these steps. spec-gate adds one: the text
