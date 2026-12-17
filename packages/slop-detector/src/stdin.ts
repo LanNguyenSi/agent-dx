@@ -29,6 +29,18 @@
 // a heredoc), and SLOP_DETECTOR_STDIN_TIMEOUT_MS overrides it (it exists so
 // the bounded stdin shapes are cheap to pin in `test/cli.test.ts`; the
 // default must stand on its own without a caller setting anything).
+//
+// Piped content is also capped in SIZE, like every file a scan reads: once
+// the bytes seen exceed MAX_FILE_BYTES the reader stops (pause, reject) and
+// the run ends through the same usage-error path and exit code as the
+// "no content" stdin errors above, naming the limit. Bytes, not characters:
+// with `setEncoding("utf8")` Node's decoder reassembles a character split
+// across chunks before delivering it, so counting `Buffer.byteLength` of
+// each delivered chunk counts every byte of multi-byte input exactly once.
+// The limit is not configurable, same as the file limit, and input of
+// exactly the limit is scanned.
+
+import { MAX_FILE_BYTES } from "./util/bounded-read.js";
 
 export const DEFAULT_STDIN_FIRST_BYTE_TIMEOUT_MS = 10_000;
 
@@ -77,6 +89,11 @@ export function readStdin(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let data = "";
+    // Bytes of decoded content accumulated so far. A character split across
+    // chunk boundaries is delivered whole in the chunk that completes it
+    // (the stream's StringDecoder), so its bytes are counted exactly there.
+    let bytes = 0;
+    let overLimit = false;
     let firstByte: NodeJS.Timeout | undefined = setTimeout(() => {
       stdin.pause();
       reject(
@@ -98,8 +115,21 @@ export function readStdin(
     };
     stdin.setEncoding("utf8");
     stdin.on("data", (chunk: string) => {
+      if (overLimit) return; // the outcome is settled; stop accumulating
       disarm();
       data += chunk;
+      bytes += Buffer.byteLength(chunk, "utf8");
+      if (bytes > MAX_FILE_BYTES) {
+        overLimit = true;
+        stdin.pause();
+        settle(() =>
+          reject(
+            noStdinContentError(
+              `stdin was over the ${MAX_FILE_BYTES}-byte (5 MiB) read limit`,
+            ),
+          ),
+        );
+      }
     });
     stdin.on("end", () => settle(() => resolve(data)));
     stdin.on("error", (err: Error) => settle(() => reject(err)));

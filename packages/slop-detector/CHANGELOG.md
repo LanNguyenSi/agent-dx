@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Piped stdin is capped like a file, and a corpus run that builds the index without running a corpus rule now says so.** `check` reading stdin stops at the same fixed 5 MiB byte limit as a scanned file (multi-byte input counted in bytes, including a character split across reads), and stdin over the limit ends the run with the same usage error and exit code (2) as an empty one, naming the limit, with nothing scanned; input of exactly the limit is scanned. Separately, a file or directory scan whose corpus pre-pass is on while no cross-file rule runs (`code-slop/unused-export`, `code-slop/single-callsite-helper`), or that runs a cross-file rule with the pre-pass off, now carries one warning naming the switch that is missing, so such a run no longer reports nothing in a way indistinguishable from a clean codebase. The warning does not change the exit code.
+
 ### Docs
 
 - Docs now say what the code does. `docs/rule-packs.md` names the off-by-default rules of the two default-on packs (`agent-tics/coauthored-by-claude`, `agent-tics/ellipsis-promise`, `prose-slop/redundant-note`, `prose-slop/tldr-at-end`, `prose-slop/triple-adjective`) and how to switch them on; the config example in `docs/configuration.md` says that `prose-slop/redundant-note` is off by default; the M3 roadmap line in `docs/integration.md` no longer reads as the current `ui-slop` rule count and points at `docs/rule-packs.md` instead; and the `placement.allow` JSDoc states the real semantics: patterns are matched per line and only the matched span is excused.

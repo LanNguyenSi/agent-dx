@@ -7,6 +7,7 @@ import {
   stdinFirstByteTimeoutMs,
   type StdinLike,
 } from "../src/stdin.js";
+import { MAX_FILE_BYTES } from "../src/util/bounded-read.js";
 
 // A plain EventEmitter satisfies `StdinLike` (see its comment in
 // src/stdin.ts) without spinning up a real stream or a subprocess, so
@@ -183,13 +184,104 @@ describe("readStdin", () => {
       vi.useRealTimers();
     }
   });
+
+  // The size bound: piped content is capped by the same non-configurable
+  // MAX_FILE_BYTES as a scanned file (src/util/bounded-read.ts), counted in
+  // bytes. The `€` fixtures make the units observable: each character costs
+  // 3 bytes, so a text can be over the limit in bytes and far under it in
+  // characters at once, and a character-counting reader would scan it.
+  const emitInChunks = (stdin: FakeStdin, text: string): void => {
+    for (let i = 0; i < text.length; i += 100_000) {
+      stdin.emit("data", text.slice(i, i + 100_000));
+    }
+  };
+  const OVER_ASCII = "a".repeat(MAX_FILE_BYTES + 1);
+  const EXACT_ASCII = "a".repeat(MAX_FILE_BYTES);
+  // floor(MAX/3) `€` fill the limit 3 bytes at a time; 2 `a` complete it.
+  const EXACT_MULTIBYTE = "€".repeat(Math.floor(MAX_FILE_BYTES / 3)) + "aa";
+  // One byte over the limit in bytes, well under it in characters.
+  const OVER_MULTIBYTE = "€".repeat(Math.floor(MAX_FILE_BYTES / 3) + 1);
+
+  it("ASCII input of exactly the limit resolves (input at the limit is read, not refused)", async () => {
+    const stdin = new FakeStdin();
+    const promise = readStdin(1_000, stdin);
+    emitInChunks(stdin, EXACT_ASCII);
+    stdin.emit("end");
+    await expect(promise).resolves.toBe(EXACT_ASCII);
+    expect(stdin.pauseCallCount).toBe(0);
+  });
+
+  it("multi-byte input of exactly the limit in BYTES resolves (3-byte `€` counted as bytes, not characters)", async () => {
+    const stdin = new FakeStdin();
+    const promise = readStdin(1_000, stdin);
+    emitInChunks(stdin, EXACT_MULTIBYTE);
+    stdin.emit("end");
+    await expect(promise).resolves.toBe(EXACT_MULTIBYTE);
+    expect(stdin.pauseCallCount).toBe(0);
+  });
+
+  it("ASCII input one byte over the limit rejects with a usage error naming the limit", async () => {
+    const stdin = new FakeStdin();
+    const promise = readStdin(1_000, stdin);
+    emitInChunks(stdin, OVER_ASCII);
+    let err: Error | undefined;
+    await promise.then(
+      () => {
+        err = new Error(
+          "readStdin resolved; expected the over-limit rejection",
+        );
+      },
+      (e: unknown) => {
+        err = e as Error;
+      },
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err!.message).toContain(`${MAX_FILE_BYTES}-byte`);
+    expect(err!.message).toContain("(5 MiB) read limit");
+    expect(err!.message).toContain("nothing was scanned");
+    expect(stdin.pauseCallCount).toBe(1);
+  });
+
+  it("multi-byte input over the limit in BYTES rejects although it is under it in characters", async () => {
+    const stdin = new FakeStdin();
+    const promise = readStdin(1_000, stdin);
+    emitInChunks(stdin, OVER_MULTIBYTE);
+    let err: Error | undefined;
+    await promise.then(
+      () => {
+        err = new Error(
+          "readStdin resolved; expected the over-limit rejection",
+        );
+      },
+      (e: unknown) => {
+        err = e as Error;
+      },
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err!.message).toContain(`${MAX_FILE_BYTES}-byte`);
+    expect(stdin.pauseCallCount).toBe(1);
+  });
+
+  it("once over the limit the reader stops: later data and end do not change the rejection or pause again", async () => {
+    const stdin = new FakeStdin();
+    const promise = readStdin(1_000, stdin);
+    const assertion = expect(promise).rejects.toThrow(/read limit/);
+    emitInChunks(stdin, OVER_ASCII);
+    // More chunks after the verdict: the data handler must ignore them, so
+    // nothing re-fires the pause (pauseCallCount stays at the one from the
+    // rejection itself) and the rejection stands after `end`.
+    emitInChunks(stdin, OVER_ASCII);
+    stdin.emit("end");
+    await assertion;
+    expect(stdin.pauseCallCount).toBe(1);
+  });
 });
 
 describe("noStdinContentError", () => {
   it("names --stdin-path and the reason", () => {
     const err = noStdinContentError("stdin is a TTY, so nothing was piped in");
-    expect(err.message).toContain("stdin is a TTY");
-    expect(err.message).toContain("--stdin-path");
-    expect(err.message).toMatch(/nothing was scanned/);
+    expect(err!.message).toContain("stdin is a TTY");
+    expect(err!.message).toContain("--stdin-path");
+    expect(err!.message).toMatch(/nothing was scanned/);
   });
 });

@@ -179,6 +179,62 @@ function isPackSelected(packId: PackId, options: CheckOptions): boolean {
   return Boolean(options.config.packs[packId]);
 }
 
+/**
+ * The two corpus-aware (cross-file) rules: they `return []` when
+ * `RuleContext.corpus` is absent and are `enabledByDefault: false` inside a
+ * pack that is off by default, so pre-pass and rules can be switched
+ * independently and end up mismatched.
+ */
+const CROSS_FILE_RULE_IDS: readonly string[] = [
+  "code-slop/unused-export",
+  "code-slop/single-callsite-helper",
+];
+
+/**
+ * Whether at least one cross-file rule would actually run under this
+ * `CheckOptions`: the pack predicate is `isPackSelected` and the rule
+ * predicate is `isRuleEnabled`, the same pair the rule loop in
+ * `_checkTextWithCorpus` applies per rule, so the corpus-mismatch warnings
+ * below fire exactly when the loop would (not) run a cross-file rule.
+ */
+function anyCrossFileRuleRuns(options: CheckOptions): boolean {
+  for (const pack of options.packs) {
+    if (!isPackSelected(pack.id, options)) continue;
+    for (const rule of pack.rules) {
+      if (!CROSS_FILE_RULE_IDS.includes(rule.id)) continue;
+      if (
+        isRuleEnabled(rule.id, rule.pack, rule.enabledByDefault, options.config)
+      )
+        return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * One `CheckSummary.warnings` entry for a corpus run whose other switches
+ * do not match it (see docs/configuration.md, "Enabling the corpus
+ * pre-pass"): the pre-pass on with no cross-file rule to read the index,
+ * or a cross-file rule running with no corpus to read. Each names what is
+ * missing and how to supply it. A warning alone does not change the exit
+ * code; the point is that such a run no longer reads as a clean codebase.
+ * `checkText` (stdin, one document) builds no corpus at all, so neither
+ * mismatch is representable there and nothing warns.
+ */
+function corpusMismatchWarning(
+  wantCorpus: boolean,
+  options: CheckOptions,
+): string | null {
+  const rulesRun = anyCrossFileRuleRuns(options);
+  if (wantCorpus && !rulesRun) {
+    return `corpus pre-pass is on but no cross-file rule runs: the code-slop pack is off by default and code-slop/unused-export and code-slop/single-callsite-helper are each off by default, so the index is built and nothing reads it; enable the pack (packs: { "code-slop": true } or --pack code-slop) and at least one of the two rules (see docs/configuration.md, "Enabling the corpus pre-pass")`;
+  }
+  if (!wantCorpus && rulesRun) {
+    return `a cross-file rule is enabled but the corpus pre-pass is off, so it sees no cross-file data and reports nothing: enable the pre-pass with SLOP_CORPUS=1, corpus: true or corpusEnabled (see docs/configuration.md, "Enabling the corpus pre-pass")`;
+  }
+  return null;
+}
+
 function runRule(rule: Rule, ctx: RuleContext): Violation[] {
   try {
     return rule.check(ctx);
@@ -272,6 +328,13 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   const summary = summarize(violations, scanned);
 
   const warnings: string[] = [];
+  // Pre-pass and cross-file rules mismatched in either direction: say so
+  // once per scan, through the same warnings channel as the size and
+  // unmatched-glob warnings (the CLI de-duplicates identical warning texts
+  // when it merges one summary per target, so a multi-path run says it
+  // once).
+  const mismatch = corpusMismatchWarning(wantCorpus, options);
+  if (mismatch !== null) warnings.push(mismatch);
   // The corpus pass also reads the nearest package.json, which may lie
   // outside the scanned files.
   for (const [filePath, size] of corpus?.filesSkippedForSize ?? []) {
