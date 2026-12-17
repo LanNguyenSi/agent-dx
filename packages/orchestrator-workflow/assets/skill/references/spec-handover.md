@@ -119,8 +119,11 @@ added: every outcome lands as a finding.
 ### Closure
 
 Closing the bound spec stays the spec tool's: the orchestrator runs that
-tool's final approval check at the head and records its output in
-`06-handoff.md` as recorded evidence. The kit adds no fourth touch point
+tool's closing check at the head and records its output in
+`06-handoff.md` as recorded evidence. The closing check is not the approval
+check of the spec, which accepts the spec before implementation starts, and not
+the drift check, which compares the spec with the code; with the spec-gate tool
+the closing check is `spec-gate closure`. The kit adds no fourth touch point
 beside the three this file defines: the marker binds the spec, the
 interrupt reports a wrong spec, and the reviewer's spec duty proves the head;
 closure travels as evidence beside the rest. That holds for the bound form;
@@ -140,3 +143,8 @@ including the reason codes behind that symptom, is the spec tool's and is
 stated once in its closure docs (with the spec-gate tool, the `docs/closure.md`
 beside it); nothing here repeats them, and which role writes that test-only
 commit is not decided here.
+
+### Test file of a red-first row
+
+A red-first row that needs a selector of its own is a valid reason for a new
+test file under T3 of the test rules.
