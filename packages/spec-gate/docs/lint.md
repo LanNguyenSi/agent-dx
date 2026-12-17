@@ -1052,7 +1052,9 @@ and judges no digest; it has the level of the rule and is not acknowledgeable
 either. A row is stale only when none of its baseline envelopes is free of
 every cause: a file with a dirty first line and a later clean, matching line
 passes, in either order of the lines, and the same file without the clean line
-fails. When a row has no clean baseline envelope, every cause of every
+fails. For a `stays-green` row the clean line must also have `result: pass` and
+exit 0; a clean failing or skipped line clears nothing. When no line clears the
+row, every cause of every
 baseline envelope of the row is reported. Findings carry the file `evidence/TP-<n>.jsonl`, the
 line of the envelope and the row ID.
 
