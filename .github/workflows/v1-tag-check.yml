@@ -1,0 +1,47 @@
+name: v1 tag check
+
+# The slop-detector action is pinned by the moving tag `v1`, which a release
+# moves by hand to the commit of its `slop-detector/v<version>` tag (see
+# CONTRIBUTING.md, "Releasing a published package"). A release that forgets the
+# move leaves every `v1` consumer on the previous version with no visible
+# signal. .github/scripts/check-v1-tag.mjs compares the commit `v1` points at
+# with the commit of the highest stable slop-detector tag and fails when they
+# differ, when either tag is missing, or when git fails.
+#
+# Scheduled and by hand, never on pull requests: a forgotten move is not the
+# fault of an unrelated change, so nothing here blocks a merge. The failure
+# shows in the Actions run list. A scheduled workflow runs only the copy on
+# the default branch. The job is read-only (contents: read) and writes
+# nothing.
+
+on:
+  schedule:
+    # Weekly, Monday 06:30 UTC.
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  v1-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Tags are not fetched by default, and the check needs every
+      # slop-detector tag plus v1 with its commit.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: Check that v1 points at the latest slop-detector release
+        run: node .github/scripts/check-v1-tag.mjs

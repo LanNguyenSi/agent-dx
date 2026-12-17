@@ -75,8 +75,8 @@ checks to pass (every `ci (<package>)` matrix job and the repository-wide
 guard and lint jobs of `ci.yml`, without requiring the branch to be up to
 date); repository admins can bypass it. The warn-only `okf-staleness` check
 is deliberately not required. A tag ruleset restricts creating, moving and
-deleting tags that match a published package's tag pattern, and
-`slop-detector/v*`, to repository admins, so a push from an account or
+deleting tags that match a published package's tag pattern,
+`slop-detector/v*` and the moving action tag `v1`, to repository admins, so a push from an account or
 token without the admin role cannot start a publish run. The publish job of
 `publish-npm.yml` has no protected environment, so anyone with write access
 can still start a publish run by dispatching the workflow for an existing
@@ -145,6 +145,23 @@ Every package that `publish-npm.yml` publishes is released the same way:
    un-deprecate the version. Push tags for one package one at a time and wait
    for each run: a lower version published after a higher one cannot be
    re-dispatched onto `latest`.
+
+slop-detector adds one step after its tag: a repository admin moves the
+action tag `v1` to the same commit, with a lease against the old tag object
+so a concurrent move is not overwritten (replace `<new-version>`):
+
+```sh
+git fetch origin --tags --force
+OLD=$(git ls-remote origin refs/tags/v1 | cut -f1)
+git tag -f -a v1 -m "slop-detector v<new-version>" "slop-detector/v<new-version>^{commit}"
+git push --force-with-lease=refs/tags/v1:"$OLD" origin refs/tags/v1
+node .github/scripts/check-v1-tag.mjs
+```
+
+The last command must print that `v1` and the release tag point at the same
+commit. The scheduled "v1 tag check" workflow
+(`.github/workflows/v1-tag-check.yml`) runs the same script weekly and fails
+when a release forgot the move.
 
 okf-kit and agent-primitives add the package-specific steps below;
 friction-log needs nothing beyond these steps. spec-gate adds one: the text
