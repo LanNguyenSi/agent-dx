@@ -26,18 +26,24 @@
  * given. git's own stderr is a fourth kind of text, as untrusted as the
  * repository (git repeats a path, a ref name or a remote URL of that
  * repository in it), and it reaches a message in one shape only:
- * {@link gitStderrLine}, the first meaningful line, bounded while it is read,
- * with control characters escaped, its length capped, and withheld whole when
- * it holds the host token or looks like it could hold a credential. Nothing is
- * cut out of a line: a line is shown as git wrote it or not at all. A call that
- * talks to a remote shows even that only when the URL git will use is plain
- * (see {@link runGitAsync}). A caller that reads stderr (the digest) is given
+ * {@link gitStderrLine}, the first line git marked as its own diagnosis,
+ * bounded while it is read, with control characters escaped, its length
+ * capped, and withheld whole when it holds the host token or looks like it
+ * could hold a credential. Nothing is cut out of a line: a line is shown as
+ * git wrote it or not at all. A caller that reads stderr (the digest) is given
  * no other form of it. A caller that does not ask for it (every synchronous
  * read of the lint and of the approval checks) gets none of it: `spawnSync`
  * bounds stderr only by killing the child, so reading stderr there would turn
  * a call that succeeds today behind a git that writes a lot of it into a
  * failure. stderr is always drained to the end, so a child can never block on
  * it.
+ *
+ * A call that talks to a remote ({@link runGitRemote}) hands out none of that
+ * text at all, in no message, no failure and no result: git, a credential
+ * helper, ssh and the server all write to that stderr, and each can repeat a
+ * secret of the URL, of the configuration or of a helper's command line in a
+ * form no rule on the text recognises. Such a call names the reason in fixed
+ * words of its own ({@link remoteReason}).
  */
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
@@ -64,7 +70,8 @@ export type ProcessFailureKind = "spawn" | "timeout" | "output" | "signal";
 export class ProcessFailure extends Error {
   readonly kind: ProcessFailureKind;
   /**
-   * The kept stderr the failure was made from, empty when none was read. The
+   * The kept stderr the failure was made from; empty when none was read, and
+   * always empty for a call that talks to a remote ({@link runGitRemote}). The
    * message already carries {@link gitSaid} of it; a caller that words the
    * failure its own way reuses it through {@link gitSaid} rather than losing
    * what the child said.
@@ -165,15 +172,18 @@ const DIAGNOSTICS = ["fatal:", "error:", "warning:"] as const;
 
 /**
  * The first meaningful line of a stderr: by the order of {@link DIAGNOSTICS},
- * and failing all three the first line that is not blank.
+ * and `""` when no line starts with one of the three. A line without such a
+ * prefix is never shown: it can be the output of any program git started (a
+ * shell that names itself by its whole command line, a helper), which is not
+ * git's diagnosis and can hold what that program was given.
  */
 function firstMeaningfulLine(lines: readonly string[]): string {
-  const kept = lines.map((line) => line.trim()).filter((line) => line !== "");
+  const kept = lines.map((line) => line.trim());
   for (const prefix of DIAGNOSTICS) {
     const found = kept.find((line) => line.toLowerCase().startsWith(prefix));
     if (found !== undefined) return found;
   }
-  return kept[0] ?? "";
+  return "";
 }
 
 /**
@@ -267,13 +277,66 @@ export function gitSaid(stderr: Buffer, who = "git"): string {
   return line === "" ? "" : `; ${who} said: ${line}`;
 }
 
+const HOST_UNRESOLVED = "the host name of the remote could not be resolved";
+const NO_CONNECTION = "no connection to the remote could be made";
+const ACCESS_REFUSED =
+  "the remote asked for credentials or refused the ones it was given";
+const NO_REPOSITORY = "the repository was not found at the remote";
+const URL_UNUSABLE =
+  "the URL of the remote or of its proxy is malformed, or its protocol is not supported";
+
 /**
- * What a message says in place of git's line when the call talks to a remote
- * whose URL is not plain (see {@link runGitAsync}). It is fixed text: nothing
- * of what git wrote reaches the message.
+ * The failures of a call to a remote that are recognised, as phrase and the
+ * fixed words a message says for it. The first row whose phrase stands
+ * anywhere in the kept stderr wins, so a narrower reason stands above a wider
+ * one (a connection that timed out is also one that failed). The phrases are
+ * untranslated wording of git, curl and ssh for these failures; a program
+ * that words a failure otherwise matches none of them.
  */
-export const STDERR_WITHHELD_CLAUSE =
-  "; git's own message is not shown because the URL of the remote may hold credentials";
+const REMOTE_REASONS: readonly (readonly [RegExp, string])[] = [
+  [/timed out/i, "the connection to the remote timed out"],
+  [/could not resolve host/i, HOST_UNRESOLVED],
+  [/unable to look up/i, HOST_UNRESOLVED],
+  [
+    /host key verification failed/i,
+    "ssh did not accept the host key of the remote",
+  ],
+  [/certificate/i, "the certificate of the remote was not accepted"],
+  [/terminal prompts disabled/i, ACCESS_REFUSED],
+  [/authentication failed/i, ACCESS_REFUSED],
+  [/returned error: 403/i, ACCESS_REFUSED],
+  [/permission denied/i, ACCESS_REFUSED],
+  [/repository\b.{0,300}\bnot found/i, NO_REPOSITORY],
+  [/does not appear to be a git repository/i, NO_REPOSITORY],
+  [/couldn't find remote ref/i, "the branch was not found at the remote"],
+  [/url rejected/i, URL_UNUSABLE],
+  [/unsupported proxy syntax/i, URL_UNUSABLE],
+  [/remote helper/i, URL_UNUSABLE],
+  [/failed to connect/i, NO_CONNECTION],
+  [/connection refused/i, NO_CONNECTION],
+];
+
+/**
+ * What a message says in place of a reason when a call to a remote wrote
+ * something that {@link REMOTE_REASONS} does not recognise. It is fixed text
+ * and names no remote: the message it is appended to already does.
+ */
+const REMOTE_TEXT_WITHHELD =
+  "; git's own text is not shown because it can hold credentials: run git ls-remote <remote> by hand to read it";
+
+/**
+ * The clause a failed call to a remote appends to its message, made of fixed
+ * words only: `; reason: <words>` for the first row of {@link REMOTE_REASONS}
+ * that matches the kept stderr, {@link REMOTE_TEXT_WITHHELD} when the child
+ * wrote something else, and `""` when it wrote nothing. No byte of `kept` is
+ * part of what this returns.
+ */
+function remoteReason(kept: Buffer): string {
+  const text = kept.toString("utf8");
+  if (text.trim() === "") return "";
+  const known = REMOTE_REASONS.find(([phrase]) => phrase.test(text));
+  return known === undefined ? REMOTE_TEXT_WITHHELD : `; reason: ${known[1]}`;
+}
 
 /** `<seconds> seconds`, as the limit is written in a message. */
 function describeLimit(timeoutMs: number): string {
@@ -386,22 +449,20 @@ export interface ProcessRun {
    * of it.
    */
   stderr: Buffer;
-  /**
-   * True when the call asked for its stderr to be shown only if a check allows
-   * it, and the check did not (see `stderrMayShow`): `stderr` is then empty
-   * and the caller says {@link STDERR_WITHHELD_CLAUSE} where it would have
-   * quoted git.
-   */
-  stderrWithheld: boolean;
 }
 
 /**
- * `; git said: <line>` for the stderr of a finished call, or the fixed
- * {@link STDERR_WITHHELD_CLAUSE} when the call withheld it, or `""` when there
- * is nothing to show.
+ * The result of a call that talks to a remote. It has no stderr: what the
+ * child wrote stays inside the runner, and the caller gets `why` instead.
  */
-export function gitSaidOf(run: ProcessRun, who = "git"): string {
-  return run.stderrWithheld ? STDERR_WITHHELD_CLAUSE : gitSaid(run.stderr, who);
+export interface RemoteRun {
+  status: number;
+  stdout: string;
+  /**
+   * The clause for a message about a non-zero `status`, fixed words only (see
+   * {@link remoteReason}); `""` when the child wrote nothing.
+   */
+  why: string;
 }
 
 export interface ProcessOptions {
@@ -414,16 +475,15 @@ export interface ProcessOptions {
   name?: string;
   /** Appended to the message of a timeout, to say where the limit is set. */
   timeoutHint?: string;
-  /**
-   * Asked once, after a call failed (a timeout, too much output, a signal or a
-   * non-zero exit) and only when the child wrote something to stderr: whether
-   * that text may be shown. It must not reject.
-   * When it answers no, a message carries {@link STDERR_WITHHELD_CLAUSE}
-   * instead of the line, and neither the failure nor the result holds any of
-   * the text. Without it the text may always be shown. A call that succeeds
-   * never asks.
-   */
-  stderrMayShow?: () => Promise<boolean>;
+}
+
+/**
+ * What a call hands out of the stderr it kept: the clause a failure message
+ * ends with, and the bytes a failure or a result carries.
+ */
+interface Heard {
+  clause: string;
+  stderr: Buffer;
 }
 
 function killGroup(pid: number | undefined): void {
@@ -446,17 +506,17 @@ function killGroup(pid: number | undefined): void {
  *
  * stderr is drained to the end, so the child can never block on it, and the
  * first {@link STDERR_CAPTURE_BYTES} bytes of it are kept, so a child that
- * writes a great deal of it cannot grow this process by the same amount. On a
- * failure the message carries what {@link gitSaid} makes of those bytes, unless
- * `stderrMayShow` says they may not be shown; the kept bytes go on the result
- * as they are, for a caller that reports a failure of a non-zero exit itself.
- * A message built here names the program and no path or argument.
+ * writes a great deal of it cannot grow this process by the same amount.
+ * `hear` is the one place those bytes are read: what it returns is all of
+ * them that a failure or a result of this call holds.
  */
-export function runProcess(
+function startProcess(
   program: string,
   args: readonly string[],
   options: ProcessOptions,
-): Promise<ProcessRun> {
+  // eslint-disable-next-line no-unused-vars
+  hear: (kept: Buffer) => Heard,
+): Promise<{ status: number; stdout: string } & Heard> {
   const maxBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   const name = options.name ?? program;
   const kept: Buffer[] = [];
@@ -467,24 +527,11 @@ export function runProcess(
     kept.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
     keptSize += chunk.length;
   };
-  const keptStderr = (): Buffer => Buffer.concat(kept);
-  // Only a child that wrote something has anything to withhold, so a failure
-  // in silence never waits for the check.
-  const mayShow = async (): Promise<boolean> => {
-    if (options.stderrMayShow === undefined || keptSize === 0) return true;
-    return options.stderrMayShow();
+  const heard = (): Heard => hear(Buffer.concat(kept));
+  const failure = (kind: ProcessFailureKind, lead: string): ProcessFailure => {
+    const { clause, stderr } = heard();
+    return new ProcessFailure(kind, lead + clause, stderr);
   };
-  const failure = async (
-    kind: ProcessFailureKind,
-    lead: string,
-  ): Promise<ProcessFailure> =>
-    (await mayShow())
-      ? new ProcessFailure(
-          kind,
-          lead + gitSaid(keptStderr(), name),
-          keptStderr(),
-        )
-      : new ProcessFailure(kind, lead + STDERR_WITHHELD_CLAUSE);
   return new Promise((resolve, reject) => {
     const child = spawn(program, [...args], {
       env: options.env,
@@ -495,19 +542,17 @@ export function runProcess(
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
-    // The first outcome wins; the check of `stderrMayShow` runs after it, so
-    // a later event of the same child changes nothing.
-    const settle = (fn: () => Promise<void> | void): void => {
+    const settle = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void fn();
+      fn();
     };
     const timer = setTimeout(() => {
       killGroup(child.pid);
-      settle(async () =>
+      settle(() =>
         reject(
-          await failure(
+          failure(
             "timeout",
             `${name} did not finish within ${describeLimit(options.timeoutMs)}` +
               (options.timeoutHint === undefined
@@ -521,8 +566,8 @@ export function runProcess(
       size += chunk.length;
       if (size > maxBytes) {
         killGroup(child.pid);
-        settle(async () =>
-          reject(await failure("output", `${name} printed too much output`)),
+        settle(() =>
+          reject(failure("output", `${name} printed too much output`)),
         );
         return;
       }
@@ -544,24 +589,42 @@ export function runProcess(
       );
     });
     child.on("close", (code) => {
-      settle(async () => {
+      settle(() => {
         if (code === null) {
           // A signal is not an exit status: it must not read as a refusal.
-          reject(
-            await failure("signal", `${name} was stopped before it finished`),
-          );
+          reject(failure("signal", `${name} was stopped before it finished`));
           return;
         }
-        const shown = code === 0 || (await mayShow());
         resolve({
           status: code,
           stdout: Buffer.concat(chunks).toString("utf8"),
-          stderr: shown ? keptStderr() : Buffer.alloc(0),
-          stderrWithheld: !shown,
+          ...heard(),
         });
       });
     });
   });
+}
+
+/**
+ * {@link startProcess} for a child whose stderr a caller may read: on a
+ * failure the message carries what {@link gitSaid} makes of the kept bytes,
+ * and they go on the failure and on the result as they are, for a caller that
+ * reports a failure of a non-zero exit itself. A message built here names the
+ * program and no path or argument.
+ */
+export async function runProcess(
+  program: string,
+  args: readonly string[],
+  options: ProcessOptions,
+): Promise<ProcessRun> {
+  const name = options.name ?? program;
+  const { status, stdout, stderr } = await startProcess(
+    program,
+    args,
+    options,
+    (kept) => ({ clause: gitSaid(kept, name), stderr: kept }),
+  );
+  return { status, stdout, stderr };
 }
 
 export interface GitAsyncOptions {
@@ -571,109 +634,120 @@ export interface GitAsyncOptions {
   fetching?: boolean;
   /** Where a timeout message says the limit is set. */
   timeoutHint?: string;
-  /** The cap on stdout; the default is `MAX_OUTPUT_BYTES`. */
-  maxOutputBytes?: number;
-  /**
-   * The name of the configured remote this call talks to (`ls-remote`,
-   * `fetch`). git repeats the URL of the remote in its error text, and that
-   * URL can hold a password or a token in more spellings than text can be
-   * told apart by, so the line of such a call is shown only when the URL git
-   * will use is plain (see {@link isPlainRemoteUrl}); a call that fails and
-   * whose URL is not plain says {@link STDERR_WITHHELD_CLAUSE} and nothing of
-   * what git wrote.
-   */
-  remote?: string;
 }
 
-/**
- * The most a failed remote call waits for the lookup of its URL before it
- * reports the failure it already has. The lookup opens no connection, so it
- * is a local read of the configuration that ends at once; this is only the
- * limit for a git that does not.
- */
-export const REMOTE_LOOKUP_MS = 5_000;
-
-/**
- * Whether the URL of a remote is plain enough for git's own text about it to
- * be shown: a rule that allows a short list and treats everything else as not
- * plain. After one leading `git@` or `ssh://git@` (the user of an ssh remote,
- * which is no secret) is taken off, the URL holds no `@` (no user information
- * of any other form), no `?` or `#` (no query string, no fragment), no white
- * space, control or format character, and at most the one `://` of its scheme.
- * What this lets through is a host and a path: a secret that stands in the
- * path itself is not recognised.
- */
-function isPlainRemoteUrl(printed: string): boolean {
-  const rest = printed.replace(/\r?\n$/, "").replace(/^(?:ssh:\/\/)?git@/, "");
-  return /^[^@?#\p{Z}\p{C}]+$/u.test(rest) && rest.split("://").length <= 2;
-}
-
-/**
- * Whether the URL git will use for `remote` is plain. `git ls-remote
- * --get-url` prints it with every `insteadOf` rule applied and opens no
- * connection; for a remote with several URLs it prints the first, which is the
- * one a fetch and an `ls-remote` use. What it prints is read here and shown
- * nowhere. A lookup that fails or takes longer than {@link REMOTE_LOOKUP_MS}
- * answers no.
- */
-async function remoteUrlIsPlain(
-  repo: string,
-  remote: string,
-  fetching: boolean,
-): Promise<boolean> {
-  try {
-    const run = await runGitAsync(
-      repo,
-      ["ls-remote", "--get-url", "--end-of-options", remote],
-      {
-        timeoutMs: REMOTE_LOOKUP_MS,
-        fetching,
-        maxOutputBytes: 64 * 1024,
-      },
-    );
-    return run.status === 0 && isPlainRemoteUrl(run.stdout);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Runs `git -C <repo> <overrides> <args>` in a process group of its own (see
- * `runProcess`). Every failure to run is a `ProcessFailure`. With `remote`
- * set, git's text about a failure is shown only when the URL of that remote is
- * plain; the lookup runs after the failure, never on the way to a success.
- */
-export function runGitAsync(
+/** The program and the arguments in front of the subcommand of a git call. */
+function gitCommand(
   repo: string,
   args: readonly string[],
-  options: GitAsyncOptions,
-): Promise<ProcessRun> {
+  fetching: boolean,
+): { program: string; args: string[] } {
   const program = resolveGitExecutable();
-  if (program === null) {
-    return Promise.reject(new ProcessFailure("spawn", GIT_MISSING_MESSAGE));
-  }
-  const fetching = options.fetching === true;
-  const remote = options.remote;
-  return runProcess(
+  if (program === null) throw new ProcessFailure("spawn", GIT_MISSING_MESSAGE);
+  return {
     program,
-    [
+    args: [
       "-C",
       path.resolve(repo),
       ...gitConfigOverrides(fetching ? { fetching: true } : {}),
       ...args,
     ],
+  };
+}
+
+/**
+ * Runs `git -C <repo> <overrides> <args>` in a process group of its own (see
+ * `runProcess`). Every failure to run is a `ProcessFailure`. Not for a call
+ * that talks to a remote: that is {@link runGitRemote}.
+ */
+export async function runGitAsync(
+  repo: string,
+  args: readonly string[],
+  options: GitAsyncOptions,
+): Promise<ProcessRun> {
+  const fetching = options.fetching === true;
+  const command = gitCommand(repo, args, fetching);
+  return runProcess(command.program, command.args, {
+    cwd: gitChildCwd(),
+    env: gitEnv(fetching ? { fetching: true } : {}),
+    timeoutMs: options.timeoutMs,
+    name: "git",
+    timeoutHint: options.timeoutHint ?? TIMEOUT_HINT,
+  });
+}
+
+/**
+ * The names `LC_ALL` stands for, other than the one for messages: the
+ * categories of POSIX and the ones glibc adds.
+ */
+const LOCALE_CATEGORIES = [
+  "LC_ADDRESS",
+  "LC_COLLATE",
+  "LC_CTYPE",
+  "LC_IDENTIFICATION",
+  "LC_MEASUREMENT",
+  "LC_MONETARY",
+  "LC_NAME",
+  "LC_NUMERIC",
+  "LC_PAPER",
+  "LC_TELEPHONE",
+  "LC_TIME",
+] as const;
+
+/**
+ * `env` with the language of messages set to the untranslated one
+ * (`LC_MESSAGES=C`) and every other part of the locale as it was: `LC_ALL`
+ * would win over `LC_MESSAGES`, so a value of it is written to each of the
+ * other categories and the variable itself is removed. git, ssh and the C
+ * library word their messages by this category, and
+ * {@link REMOTE_REASONS} knows the untranslated wording only; the character
+ * set, which decides how a host name outside ASCII is read, is left alone.
+ */
+function withUntranslatedMessages(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next = { ...env };
+  const all = env["LC_ALL"];
+  if (all !== undefined && all !== "") {
+    for (const category of LOCALE_CATEGORIES) next[category] = all;
+  }
+  delete next["LC_ALL"];
+  next["LC_MESSAGES"] = "C";
+  return next;
+}
+
+export interface GitRemoteOptions {
+  /** The limit of the call, in milliseconds. */
+  timeoutMs: number;
+  /** Where a timeout message says the limit is set. */
+  timeoutHint?: string;
+}
+
+/**
+ * Runs a git call that talks to a remote (`ls-remote`, `fetch`), with the
+ * transports left to the configuration as for `fetching`. What the child
+ * writes to stderr is handed out nowhere: a failure message (a timeout, too
+ * much output, a signal) ends with the clause of {@link remoteReason}, the
+ * failure holds no stderr, and the result has `why`, the same clause, where
+ * another call has its stderr. git is asked for untranslated messages (see
+ * {@link withUntranslatedMessages}), because the reasons are recognised by
+ * their wording.
+ */
+export async function runGitRemote(
+  repo: string,
+  args: readonly string[],
+  options: GitRemoteOptions,
+): Promise<RemoteRun> {
+  const command = gitCommand(repo, args, true);
+  const { status, stdout, clause } = await startProcess(
+    command.program,
+    command.args,
     {
       cwd: gitChildCwd(),
-      env: gitEnv(fetching ? { fetching: true } : {}),
+      env: withUntranslatedMessages(gitEnv({ fetching: true })),
       timeoutMs: options.timeoutMs,
       name: "git",
       timeoutHint: options.timeoutHint ?? TIMEOUT_HINT,
-      ...(options.maxOutputBytes === undefined
-        ? {}
-        : { maxOutputBytes: options.maxOutputBytes }),
-      ...(remote === undefined
-        ? {}
-        : { stderrMayShow: () => remoteUrlIsPlain(repo, remote, fetching) }),
     },
+    (kept) => ({ clause: remoteReason(kept), stderr: Buffer.alloc(0) }),
   );
+  return { status, stdout, why: clause };
 }

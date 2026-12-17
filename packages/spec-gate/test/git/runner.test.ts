@@ -23,6 +23,7 @@ import {
   STDERR_LINE_MAX,
   gitStderrLine,
   runGitAsync,
+  runGitRemote,
   runGitSync,
 } from "../../src/git/runner.js";
 import { runGit as intakeRunGit } from "../../src/intake/git.js";
@@ -512,10 +513,11 @@ describe("git's stderr", () => {
 });
 
 /**
- * What a message makes of git's stderr: the first meaningful line, of a child
- * that writes whatever the shim puts there. Every row goes through an entry a
- * verb uses (the digest's `repoToplevel`, the intake's `runGit`, the lint's
- * `runGit`), because the line exists to be read by whoever reads the message.
+ * What a message makes of git's stderr: the first line with a diagnostic
+ * prefix, of a child that writes whatever the shim puts there. Every row goes
+ * through an entry a verb uses (the digest's `repoToplevel`, the intake's
+ * `runGit`, the lint's `runGit`, the runner's entry for a call to a remote),
+ * because the line exists to be read by whoever reads the message.
  */
 describe("the one line a message carries of git's stderr", () => {
   /**
@@ -583,10 +585,12 @@ describe("the one line a message carries of git's stderr", () => {
   }
 
   // Each row: the stderr of the child, and what the one line of the refusal
-  // must and must not carry. The first four rows are the precedence of the
-  // rule: `fatal:` beats `error:` beats `warning:` beats an unmarked line, and
-  // progress never stands in for any of them. The last row is a child that says
-  // nothing, which is what a refusal looked like before the line existed.
+  // must and must not carry. The first rows are the precedence of the rule:
+  // `fatal:` beats `error:` beats `warning:`, in whatever case the prefix is
+  // written, and a line without one of the three is never shown: progress does
+  // not stand in for a reason, and neither does what another program wrote. The
+  // last row is a child that says nothing, which is what a refusal looked like
+  // before the line existed.
   const lines: [string, string, string | null, string | null][] = [
     [
       "the fatal line, when progress, a warning and an error come first",
@@ -607,10 +611,16 @@ describe("the one line a message carries of git's stderr", () => {
       "Receiving objects",
     ],
     [
-      "the first line when none carries a diagnostic prefix",
-      "\nReceiving objects: 40% (2/5)\nand another line\n",
-      "Receiving objects: 40% (2/5)",
-      "another line",
+      "a warning whose prefix is written in another case",
+      "Receiving objects: 40% (2/5)\nWarning: an old form\n",
+      "Warning: an old form",
+      "Receiving objects",
+    ],
+    [
+      "nothing, when no line carries a diagnostic prefix",
+      "\nsome-helper get: some-helper: command not found\nand another line\n",
+      null,
+      "some-helper",
     ],
     [
       "the fatal line that follows progress closed only by a carriage return",
@@ -635,6 +645,12 @@ describe("the one line a message carries of git's stderr", () => {
       `fatal: ${"x".repeat(STDERR_LINE_MAX + 400)}\n`,
       `${"x".repeat(STDERR_LINE_MAX - "fatal: ".length - 3)}...`,
       `${"x".repeat(STDERR_LINE_MAX - "fatal: ".length - 2)}`,
+    ],
+    [
+      "a line of exactly the cap, whole and without the dots",
+      `fatal: ${"x".repeat(STDERR_LINE_MAX - "fatal: ".length)}\n`,
+      `(fatal: ${"x".repeat(STDERR_LINE_MAX - "fatal: ".length)})`,
+      "x...",
     ],
     // The coarse guard: a line that holds an at sign, or a `://` together with
     // a `?` or a `#`, is withheld whole, whatever the spelling of the URL or
@@ -703,8 +719,8 @@ describe("the one line a message carries of git's stderr", () => {
     // The one at sign that is no secret: the `git` user of an ssh remote.
     [
       "git at a host, the user of an ssh remote, in a line with no other at sign",
-      "git@host.invalid: Permission denied (publickey).\n",
-      "git@host.invalid: Permission denied (publickey).",
+      "fatal: git@host.invalid: Permission denied (publickey).\n",
+      "fatal: git@host.invalid: Permission denied (publickey).",
       null,
     ],
     [
@@ -750,15 +766,15 @@ describe("the one line a message carries of git's stderr", () => {
       TOKEN_TEXT,
     ],
     [
-      "the last complete line, when the bound cuts the fatal line inside a password",
+      "nothing, when the bound cuts the fatal line inside a password",
       `${cutInside("fatal: unable to access 'https://user:s3cr3t")}passw0rd@example.invalid/r.git/': refused\n`,
-      "remote: filler",
+      null,
       "s3cr3t",
     ],
     [
-      "the last complete line, when the bound cuts the fatal line inside the token",
+      "nothing, when the bound cuts the fatal line inside the token",
       `${cutInside(`fatal: the credential ${TOKEN_TEXT.slice(0, -4)}`)}${TOKEN_TEXT.slice(-4)} was refused\n`,
-      "remote: filler",
+      null,
       TOKEN_TEXT.slice(0, -4),
     ],
     [
@@ -984,6 +1000,67 @@ describe("the one line a message carries of git's stderr", () => {
       "git was stopped before it finished; git said: fatal: the reason",
     );
   });
+
+  // A call that talks to a remote hands out nothing its child wrote, however
+  // the call ends: the message ends with fixed words, the failure holds no
+  // stderr and the result has no place for one. The child writes a line git's
+  // own rule would show, so a runner that treated the call like any other
+  // would print the marker.
+  const HINT =
+    "; git's own text is not shown because it can hold credentials: run git ls-remote <remote> by hand to read it";
+  const remoteEnds: [
+    string,
+    Parameters<typeof writingShim>[0],
+    number,
+    "timeout" | "output" | "signal" | null,
+    string,
+  ][] = [
+    ["exits with a status", { status: 3 }, 30_000, null, ""],
+    [
+      "does not finish in time",
+      { hang: true },
+      400,
+      "timeout",
+      "git did not finish within 0.4 seconds; the limit is set with SPEC_GATE_GIT_TIMEOUT",
+    ],
+    [
+      "prints too much output",
+      { out: "x".repeat(4 * 1024 * 1024 + 4096), status: 0 },
+      30_000,
+      "output",
+      "git printed too much output",
+    ],
+    [
+      "is stopped by a signal",
+      { stop: true },
+      30_000,
+      "signal",
+      "git was stopped before it finished",
+    ],
+  ];
+
+  for (const [name, shim, timeoutMs, kind, lead] of remoteEnds) {
+    it(`a call to a remote whose git ${name} hands out fixed words and nothing the child wrote`, async () => {
+      const { repo } = await plainHistory();
+      pathFirst(writingShim({ err: "fatal: QXZVKMWP stands here\n", ...shim }));
+      let outcome: unknown;
+      try {
+        outcome = await runGitRemote(repo.dir, ["ls-remote", "origin"], {
+          timeoutMs,
+        });
+      } catch (err) {
+        outcome = err;
+      }
+      if (kind === null) {
+        expect(outcome).toEqual({ status: 3, stdout: "", why: HINT });
+      } else {
+        expect(outcome).toBeInstanceOf(ProcessFailure);
+        const failure = outcome as ProcessFailure;
+        expect([failure.kind, failure.message]).toEqual([kind, lead + HINT]);
+        expect(failure.stderr.length).toBe(0);
+      }
+    }, 30_000);
+  }
 
   it("the length cap never leaves half of a surrogate pair", () => {
     const astral = "\u{1F600}";

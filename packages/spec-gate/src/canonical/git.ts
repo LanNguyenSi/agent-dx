@@ -7,9 +7,10 @@
  * anything the repository holds.
  *
  * A refusal that quotes git's own reason quotes the one line of
- * {@link gitStderrLine}: the first meaningful line, with control characters
- * escaped and its length capped, or nothing when the line may hold a credential
- * or the host token. The digest reads stderr for no other reason than that
+ * {@link gitStderrLine}: the first line git marked as `fatal:`, `error:` or
+ * `warning:`, with control characters escaped and its length capped, or
+ * nothing when there is no such line or it may hold a credential or the host
+ * token. The digest reads stderr for no other reason than that
  * line, and a git call whose exit status is the answer the digest asked for
  * leaves it unread.
  */

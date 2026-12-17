@@ -22,6 +22,7 @@ vi.mock("../../src/git/runner.js", async (importOriginal) => {
     ...real,
     runGitSync: vi.fn(real.runGitSync),
     runGitAsync: vi.fn(real.runGitAsync),
+    runGitRemote: vi.fn(real.runGitRemote),
   };
 });
 
@@ -29,7 +30,7 @@ import { assertCommit, readCommandsFile } from "../../src/canonical/git.js";
 import { DigestError } from "../../src/canonical/errors.js";
 import { intakeFile } from "../../src/adapters/file.js";
 import { intakeGithub } from "../../src/adapters/github.js";
-import { runGitAsync, runGitSync } from "../../src/git/runner.js";
+import { runGitAsync, runGitRemote, runGitSync } from "../../src/git/runner.js";
 import { IntakeError } from "../../src/intake/index.js";
 import { LintGitError, runGit } from "../../src/lint/git/exec.js";
 import { resolveHead } from "../../src/lint/git/index.js";
@@ -38,9 +39,23 @@ import { plainHistory } from "../lint/git-helpers.js";
 
 const saved = { ...process.env };
 
+/**
+ * The asynchronous calls of a run: the local ones and the two that talk to a
+ * remote, which have an entry point of their own.
+ */
+const asyncCalls = () => [
+  ...vi.mocked(runGitAsync).mock.calls,
+  ...vi.mocked(runGitRemote).mock.calls,
+];
+
+function clearAsync(): void {
+  vi.mocked(runGitAsync).mockClear();
+  vi.mocked(runGitRemote).mockClear();
+}
+
 beforeEach(() => {
   vi.mocked(runGitSync).mockClear();
-  vi.mocked(runGitAsync).mockClear();
+  clearAsync();
   delete process.env["SPEC_GATE_GIT_TIMEOUT"];
 });
 
@@ -54,7 +69,7 @@ afterEach(() => {
 const syncLimits = (): number[] =>
   vi.mocked(runGitSync).mock.calls.map((call) => call[2].timeoutMs);
 const asyncLimits = (): number[] =>
-  vi.mocked(runGitAsync).mock.calls.map((call) => call[2].timeoutMs);
+  asyncCalls().map((call) => call[2].timeoutMs);
 
 /** The subcommand of a call: the first argument that is not a `-c <pair>`. */
 function subcommand(args: readonly string[]): string {
@@ -165,7 +180,7 @@ describe("intake: every git call of one run gets the same limit", () => {
   ): Promise<void> {
     const { repo, ticket } = await fixture();
     vi.mocked(runGitSync).mockClear();
-    vi.mocked(runGitAsync).mockClear();
+    clearAsync();
     await intakeFile({
       sourcePath: ticket,
       id,
@@ -181,8 +196,8 @@ describe("intake: every git call of one run gets the same limit", () => {
 
   /** Every call, the async intake calls and the sync lint reads, got `ms`. */
   function expectEveryCall(ms: number): void {
-    const asyncCalls = vi.mocked(runGitAsync).mock.calls;
-    const names = asyncCalls.map((call) => subcommand(call[1]));
+    const calls = asyncCalls();
+    const names = calls.map((call) => subcommand(call[1]));
     // the three local calls the debt named, and the remote ones
     for (const name of [
       "config",
@@ -196,16 +211,16 @@ describe("intake: every git call of one run gets the same limit", () => {
     // two rev-parse reads and the layout check of the repository, which gets
     // the limit like the rest
     expect(names.filter((n) => n === "rev-parse")).toHaveLength(3);
-    const layout = asyncCalls.filter((call) =>
+    const layout = calls.filter((call) =>
       call[1].includes("--absolute-git-dir"),
     );
     expect(layout).toHaveLength(1);
     expect(layout[0]![1]).toContain("--show-toplevel");
     expect(layout[0]![2].timeoutMs).toBe(ms);
-    expect(asyncCalls.map((call) => call[1].join(" ")).join("\n")).toContain(
+    expect(calls.map((call) => call[1].join(" ")).join("\n")).toContain(
       "--git-path",
     );
-    expect(asyncCalls.map((call) => call[1].join(" ")).join("\n")).toContain(
+    expect(calls.map((call) => call[1].join(" ")).join("\n")).toContain(
       "--verify",
     );
     expect(new Set(asyncLimits())).toEqual(new Set([ms]));
@@ -257,7 +272,7 @@ describe("intake: every git call of one run gets the same limit", () => {
   ): Promise<void> {
     const { repo, ticket } = await fixture();
     vi.mocked(runGitSync).mockClear();
-    vi.mocked(runGitAsync).mockClear();
+    clearAsync();
     let caught: unknown;
     try {
       await intakeFile({
@@ -283,7 +298,7 @@ describe("intake: every git call of one run gets the same limit", () => {
     );
     if (echoed.trim() !== "") expect(withoutRange).not.toContain(echoed);
     expect(vi.mocked(runGitSync)).not.toHaveBeenCalled();
-    expect(vi.mocked(runGitAsync)).not.toHaveBeenCalled();
+    expect(asyncCalls()).toEqual([]);
     expect(fs.existsSync(path.join(repo, "specs"))).toBe(false);
   }
 
@@ -310,7 +325,7 @@ describe("intake: every git call of one run gets the same limit", () => {
   it("intake github: the flag reaches every git call that runs before the host is asked", async () => {
     const { repo } = await fixture();
     vi.mocked(runGitSync).mockClear();
-    vi.mocked(runGitAsync).mockClear();
+    clearAsync();
     let caught: unknown;
     try {
       await intakeGithub({
@@ -340,7 +355,7 @@ describe("intake: every git call of one run gets the same limit", () => {
     ] as const) {
       const { repo } = await fixture();
       vi.mocked(runGitSync).mockClear();
-      vi.mocked(runGitAsync).mockClear();
+      clearAsync();
       try {
         await intakeGithub({
           issue: "owner/name#1",
@@ -361,7 +376,7 @@ describe("intake: every git call of one run gets the same limit", () => {
 
   it("intake github: a refused value stops before any git call", async () => {
     const { repo } = await fixture();
-    vi.mocked(runGitAsync).mockClear();
+    clearAsync();
     let caught: unknown;
     try {
       await intakeGithub({
@@ -378,6 +393,6 @@ describe("intake: every git call of one run gets the same limit", () => {
     }
     expect(caught).toBeInstanceOf(IntakeError);
     expect((caught as IntakeError).code).toBe("bad-git-timeout");
-    expect(vi.mocked(runGitAsync)).not.toHaveBeenCalled();
+    expect(asyncCalls()).toEqual([]);
   });
 });

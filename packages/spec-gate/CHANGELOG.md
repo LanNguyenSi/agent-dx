@@ -58,23 +58,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Where a verb reports a git failure, its one stderr line now carries git's own
-  reason beside the fixed text: the first `fatal:` line of the call's stderr, or
-  its first `error:` or `warning:` line, or its first line that is not blank,
-  from the first 8 KiB, at most 400 characters, with control characters and
-  format marks as `?`. The line is shown as git wrote it or withheld whole: it
-  is withheld when it holds `GITHUB_TOKEN`, an `@`, or `://` with a `?` or a
-  `#`. The two calls of `intake` that talk to a remote show it only when the URL
-  git will use for the remote is plain (no user information but `git@`, no
-  query, no fragment, no white space); otherwise the message says why git's own
-  message is missing. A secret in the path of a plain URL is the limit that
-  remains (`docs/commands.md`). A call whose exit status is the answer the verb
-  asked for prints nothing of its stderr, the reads of the lint do not ask for
-  it at all, and report shapes, error codes and exit codes are unchanged. A
-  `--probe-commands` path is compared with the case the file system reports, so
-  a spelling of one of its components in another case is read on a volume that
-  folds case (it was refused with `probe-outside-work-tree`); a file outside the
-  work tree and one below a link that leads out are still refused.
+- Where a verb reports a git failure, its one stderr line now ends with a
+  reason. A call that stays local shows git's own line: the first `fatal:`,
+  else `error:`, else `warning:` line from the first 8 KiB of stderr, at most
+  400 characters, control characters and format marks as `?`, withheld whole
+  when it holds `GITHUB_TOKEN`, an `@`, or `://` with a `?` or a `#`. The two
+  calls of `intake` that talk to a remote show no text of git: the message
+  names a recognised failure in fixed words (`; reason: the host name of the
+  remote could not be resolved`), or says that git's text is not shown and how
+  to read it by hand (`docs/commands.md`, "What a git failure message says").
+  A call whose exit status is the answer the verb asked for prints nothing of
+  its stderr, the reads of the lint do not ask for it at all, and report
+  shapes, error codes and exit codes are unchanged. A `--probe-commands` path
+  is compared with the case the file system reports, so a spelling of one of
+  its components in another case is read on a volume that folds case (it was
+  refused with `probe-outside-work-tree`); a file outside the work tree and one
+  below a link that leads out are still refused.
 - Whitespace and line breaks around `GITHUB_TOKEN` are dropped, so a token
   pasted with its newline works; a value of whitespace only reads as no token.
   A token that is still not usable (a space, a control or non-ASCII character

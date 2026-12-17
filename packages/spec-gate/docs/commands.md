@@ -55,8 +55,8 @@ the two intake verbs also take `--git-timeout <seconds>`, which wins over the
 variable. A value that is set but empty or out of range stops the verb with
 exit 2 before its first git call, and the message names the setting and not its
 value. A git call that runs past its limit fails as a git failure of the verb,
-and its message names the limit and the setting, and what git said before it was
-stopped if it said anything (see "What a git failure message says").
+and its message names the limit and the setting, and ends with a reason when
+there is one to give (see "What a git failure message says").
 
 The environment of every git call has no `GITHUB_TOKEN`, on every path that
 starts git (the lint and digest reads and the fetch of `intake`): the token is
@@ -66,13 +66,11 @@ unchanged. Upgrade note: a credential helper that takes its password from
 helper with its own credential source. A private remote that only such a
 helper could open fails in the two `intake` calls that talk to a remote, with
 `spec-gate: no-remote: remote "origin" cannot be read: git ls-remote exited
-with status 128; git said: fatal: unable to access
-'https://github.com/acme/widgets.git/': Failed to connect to github.com port
-443 after 21 ms: Couldn't connect to server` or `spec-gate: fetch-failed:
-cannot fetch "main" from "origin": git fetch exited with status 128; git said:
-fatal: could not read Username for 'https://github.com': terminal prompts
-disabled` (see "What a git failure message says"); the message does not say
-that git was not given `GITHUB_TOKEN`.
+with status 128; reason: the remote asked for credentials or refused the ones
+it was given` or `spec-gate: fetch-failed: cannot fetch "main" from "origin":
+git fetch exited with status 128; reason: the remote asked for credentials or
+refused the ones it was given` (see "What a git failure message says"); the
+message does not say that git was not given `GITHUB_TOKEN`.
 
 Before its first fetch, `intake file` and `intake github` check the layout of
 the repository, as `digest` and `lint` do: from the current directory, or from
@@ -97,49 +95,57 @@ issue, token, API URL) are reported before a directory error.
 
 ## What a git failure message says
 
-Where a verb reports a git failure, its one stderr line carries git's own
-reason beside the fixed text: the first meaningful line of the call's stderr,
-which is its first `fatal:` line, or its first `error:` line when there is no
-`fatal:` one, or its first `warning:` line, or, when git printed none of those,
-its first line that is not blank. Nothing else of the output is shown. The line
-is taken from the complete lines in the first 8 KiB of stderr; a line that bound
-cuts is left out, so a `fatal:` line that comes only after more than 8 KiB of
-earlier output is never reached, and an earlier line stands in for it. At most
-400 characters are shown (the three dots mark a cut, which never leaves half of
-a multi-byte character), and control characters and format marks (the
-zero-width and direction marks) become `?`.
+Where a verb reports a git failure, its one stderr line ends with a reason.
+Where that reason comes from depends on whether the call talks to a remote.
 
-A line is shown as git wrote it or not at all; nothing is cut out of it. It is
-withheld whole, and the message says no more than it did before, when it:
-
-- holds `GITHUB_TOKEN`,
-- holds an `@`, the end of the user information of a URL (one `git@` that is the
-  user of an ssh remote, in a line with no other URL, is no `@` for this
-  purpose), or
-- holds `://` together with a `?` or a `#`.
+A call that stays local (every call of `digest`, and the calls of `intake` that
+read the repository) shows one line of git's own stderr: the first that starts
+with `fatal:`, or with `error:` when there is no `fatal:` line, or with
+`warning:`, in any case of the prefix. A line without one of these prefixes is
+never shown; it can be the output of another program. The line is taken from
+the complete lines in the first 8 KiB of stderr, at most 400 characters of it
+are shown (three dots mark a cut), and control characters and format marks
+become `?`. It is shown as git wrote it or not at all: it is withheld whole
+when it holds `GITHUB_TOKEN`, an `@` (one `git@` that is the user of an ssh
+remote, in a line with no other URL, does not count), or `://` together with a
+`?` or a `#`. With no line to show, the message says what it said before.
 
 The two calls of `intake` that talk to a remote (`ls-remote` and `fetch`) show
-git's line under one more condition: the URL git will use for the remote, with
-its `insteadOf` rules applied, must be plain. After one leading `git@` or
-`ssh://git@` is taken off, a plain URL holds no `@`, no `?`, no `#`, no white
-space, control or format character and at most one `://`. For any other URL, and
-when the URL cannot be looked up, the message carries the fixed clause
-`git's own message is not shown because the URL of the remote may hold
-credentials` after its usual text, for a non-zero exit, a timeout, too much
-output and a signal alike; no text of git reaches the message. The URL is looked
-up only after a call has failed and git had written something, with a limit of
-5 seconds, and is shown nowhere. A call that succeeds is not slowed down.
+no text of git at all, for a non-zero exit, a timeout, too much output and a
+signal alike. git, a credential helper, ssh and the server all write to that
+stderr, and each can repeat a secret of the URL, of the proxy or of a helper's
+command line. The message names a failure it recognises in fixed words instead,
+for example `git ls-remote exited with status 128; reason: the host name of the
+remote could not be resolved`. The first row whose phrase stands in the first
+8 KiB of stderr, in any case, gives the reason:
 
-What remains is a secret in the path of a plain URL, which is shown with the
-rest of the line. A git call whose exit status is the answer the verb asked for
-(a name that is not a branch, a ref that is not there, a path that is ignored)
-prints nothing of its stderr, and a lint finding never carries any of it: the
-messages of the lint rules are fixed text per code, because they go into the
-report, and the reads of the lint do not ask for stderr at all, which is what
-keeps a git that writes a great deal of it from failing a read that succeeds
-today. For a corrupt commit object and a commit that is not there git prints the
-same `fatal:` line, and the corrupt one has an `error:` line in front of it; the
-digest shows neither, so it reports both as not available, without a reason.
+| Phrase in stderr | Reason in the message |
+| --- | --- |
+| `timed out` | the connection to the remote timed out |
+| `could not resolve host`, `unable to look up` | the host name of the remote could not be resolved |
+| `host key verification failed` | ssh did not accept the host key of the remote |
+| `certificate` | the certificate of the remote was not accepted |
+| `terminal prompts disabled`, `authentication failed`, `returned error: 403`, `permission denied` | the remote asked for credentials or refused the ones it was given |
+| `repository` followed by `not found` in the same line, `does not appear to be a git repository` | the repository was not found at the remote |
+| `couldn't find remote ref` | the branch was not found at the remote |
+| `url rejected`, `unsupported proxy syntax`, `remote helper` | the URL of the remote or of its proxy is malformed, or its protocol is not supported |
+| `failed to connect`, `connection refused` | no connection to the remote could be made |
+
+When stderr holds something else, the message ends with `git's own text is not
+shown because it can hold credentials: run git ls-remote <remote> by hand to
+read it`; when it is empty, the message ends as it did before. The phrases are
+the untranslated wording, so the two calls run with `LC_MESSAGES=C` (a set
+`LC_ALL` is moved to the other locale categories, which stay as they were). A
+git, curl or ssh that words a failure in another way gets the hint.
+
+A git call whose exit status is the answer the verb asked for (a name that is
+not a branch, a ref that is not there, a path that is ignored) prints nothing of
+its stderr, and a lint finding never carries any of it: the messages of the lint
+rules are fixed text per code, and the reads of the lint do not ask for stderr
+at all, which keeps a git that writes a great deal of it from failing a read
+that succeeds today. The digest reports a corrupt commit object in the words of
+a commit that is not there, without a reason.
+
 
 ## Integration branch other than main
 

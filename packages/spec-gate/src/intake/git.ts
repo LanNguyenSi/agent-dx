@@ -5,12 +5,14 @@
  * runner (`../git/runner.ts`), which finds an absolute git on `PATH` and
  * starts it outside the repository. No message built here carries an argv or a
  * path. What git wrote to its stderr reaches a message only where the caller
- * reports a failure, and only as the one bounded line of {@link gitSaidOf}; a
- * call whose exit status is the answer the caller asked for (a name that is
- * not a branch, a ref that is not there) prints nothing of it. The two calls
- * that talk to a remote name it (`remote`), and their line is shown only when
- * the URL of the remote is plain: git repeats that URL in its text, and no
- * rule on the text can tell a credential from the rest of it.
+ * reports a failure, and only as the one bounded line of
+ * {@link gitStderrLine}; a call whose exit status is the answer the caller
+ * asked for (a name that is not a branch, a ref that is not there) prints
+ * nothing of it. The two calls that talk to a remote (`ls-remote`, `fetch`) go
+ * through {@link runGitRemote} and show no text of git at all: git, a
+ * credential helper, ssh and the server write to that stderr, and no rule on
+ * the text can tell a credential from the rest of it. Their messages name a
+ * recognised reason in fixed words instead.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -19,11 +21,12 @@ import {
   INTAKE_TIMEOUT_HINT,
   ProcessFailure,
   gitEnv as runnerGitEnv,
-  gitSaidOf,
   gitStderrLine,
   runGitAsync,
+  runGitRemote,
   runProcess,
   type ProcessRun,
+  type RemoteRun,
 } from "../git/runner.js";
 import {
   REPO_LAYOUT_ARGS,
@@ -70,13 +73,27 @@ function runGitWithin(
   repoDir: string,
   args: readonly string[],
   timeoutMs: number,
-  remote?: string,
 ): Promise<ProcessRun> {
   return runGitAsync(repoDir, args, {
     timeoutMs,
     fetching: true,
     timeoutHint: INTAKE_TIMEOUT_HINT,
-    ...(remote === undefined ? {} : { remote }),
+  });
+}
+
+/**
+ * {@link runGitWithin} for a call that talks to a remote: the result holds
+ * no stderr, and a message about it carries no text of git (see
+ * {@link runGitRemote}).
+ */
+function runRemoteWithin(
+  repoDir: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<RemoteRun> {
+  return runGitRemote(repoDir, args, {
+    timeoutMs,
+    timeoutHint: INTAKE_TIMEOUT_HINT,
   });
 }
 
@@ -104,9 +121,10 @@ async function gitOrNull(
 }
 
 /**
- * Why a git call could not be run to completion, or ran and said nothing: the
- * message of the `ProcessFailure`, which already carries what git said when it
- * said something before it failed.
+ * Why a git call could not be run to completion: the message of the
+ * `ProcessFailure`, which already carries what the runner lets a message say
+ * about the call (git's own line, or for a call to a remote the reason in
+ * fixed words).
  */
 function failureReason(err: unknown): string {
   return err instanceof ProcessFailure ? err.message : "git did not run";
@@ -297,17 +315,15 @@ export async function remoteDefaultBranch(
 ): Promise<string> {
   let out: string;
   try {
-    const run = await runGitWithin(
+    const run = await runRemoteWithin(
       repoDir,
       ["ls-remote", "--symref", "--end-of-options", remote, "HEAD"],
       timeoutMs,
-      remote,
     );
     if (run.status !== 0) {
       throw new ProcessFailure(
         "spawn",
-        `git ls-remote exited with status ${run.status}${gitSaidOf(run)}`,
-        run.stderr,
+        `git ls-remote exited with status ${run.status}${run.why}`,
       );
     }
     out = run.stdout;
@@ -388,7 +404,7 @@ export async function remoteHeadCommit(
     );
   let fetchHead: string;
   try {
-    const fetched = await runGitWithin(
+    const fetched = await runRemoteWithin(
       repoDir,
       [
         "-c",
@@ -406,11 +422,10 @@ export async function remoteHeadCommit(
         `${HEADS}${branch}`,
       ],
       timeoutMs,
-      remote,
     );
     if (fetched.status !== 0) {
       throw failed(
-        `git fetch exited with status ${fetched.status}${gitSaidOf(fetched)}`,
+        `git fetch exited with status ${fetched.status}${fetched.why}`,
       );
     }
     const where = await runGitWithin(
