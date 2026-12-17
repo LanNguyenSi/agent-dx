@@ -98,6 +98,10 @@ describe("rule registry", () => {
   it("only warnings can be acknowledged, and ack-unused cannot", () => {
     for (const rule of RULES) {
       if (rule.ackable) expect(rule.level, rule.id).toBe("warning");
+      // A finding that is an error at the gate is not a warning there, so an
+      // ack for it would match nothing: such a rule is never ackable.
+      if (rule.gateLevel !== undefined)
+        expect(rule.ackable, rule.id).toBe(false);
     }
     expect(RULES.find((r) => r.id === "profile-default")!.ackable).toBe(true);
     expect(RULES.find((r) => r.id === "ack-unused")!.ackable).toBe(false);
@@ -190,12 +194,13 @@ describe("rule registry", () => {
     ]);
     const log = RULES.find((r) => r.id === "bindings-log")!;
     expect([log.level, log.ackable, log.gated]).toEqual(["error", false, true]);
-    const stale = RULES.find((r) => r.id === "stale-evidence")!;
-    expect([stale.level, stale.ackable, stale.gated]).toEqual([
-      "warning",
-      true,
-      false,
-    ]);
+    for (const id of ["stale-evidence", "unproven"]) {
+      const rule = RULES.find((r) => r.id === id)!;
+      expect(
+        [rule.level, rule.gateLevel, rule.ackable, rule.gated],
+        id,
+      ).toEqual(["warning", "error", false, false]);
+    }
     for (const id of [
       "rule-skipped",
       "meta-frontmatter-mismatch",
@@ -339,9 +344,10 @@ describe("the engine applies the registry", () => {
     const final = run({}, true);
     expect(final.mode).toBe("final");
     expect(final.status).toBe("draft");
-    // the seven rules that need a repository did not run: that is a final error
+    // the eight rules that need a repository did not run (stale-evidence is
+    // one of them, an error at the gate): that is a final error
     expect(final.errors.map((f) => f.rule)).toEqual([
-      ...Array(7).fill("rule-skipped"),
+      ...Array(8).fill("rule-skipped"),
       "gated-test",
     ]);
   });

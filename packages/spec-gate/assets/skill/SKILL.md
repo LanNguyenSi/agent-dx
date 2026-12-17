@@ -137,10 +137,16 @@ prints one JSON report line and exits 1 on findings. Pass the git inputs:
 the plain call lists the git rules under `skipped`, so a greenfield spec or a
 selector trap looks clean. Hand errors back to the translator and repeat. A warning is either
 fixed or acknowledged with
-`spec-gate lint-ack <spec-dir> <rule> <id> --reason <text>`, with a real
-reason; acknowledging a warning only to silence it is not allowed. The
+`spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>` (several IDs of
+one rule go in one call), with a real reason; acknowledging a warning only to
+silence it is not allowed. The
 warnings `unproven` and `stale-evidence` are fixed by the runner of step [4b],
-not acknowledged away.
+not acknowledged away. They are errors once the spec is `proposed` or the lint
+is `--final`, so `propose` refuses them, and `lint-ack` refuses them in every
+mode; the runner gathers the baseline again, in a clean checkout at
+`base_commit`, after any `bind` that changes the selector of a row with baseline
+envelopes. A stays-green row needs a command with `{selector}` in the command
+set; gathering again does not fix a missing one, `plan-evidence` names it.
 
 ### [6] Cold read (cold-reader, then main agent)
 

@@ -53,6 +53,7 @@ import {
   BIND_BINDINGS,
   BIND_PLAN,
   bindOk,
+  bindOkRegather,
   commitSpec,
 } from "../state/helpers.js";
 import {
@@ -294,7 +295,7 @@ describe("the bindings after the merge hold", { timeout: 60_000 }, () => {
     "%s: a valid bind entry on the default branch after the merge, the bindings its replay",
     async (how) => {
       const merged = await land(await bound(), how);
-      bindOk(merged.repo, "TP-2", {
+      bindOkRegather(merged.repo, "TP-2", {
         status: "existing",
         selector: "login still works",
       });
@@ -1141,7 +1142,7 @@ describe(
             how,
             () => ({}),
             (first) => {
-              bindOk(first.repo, "TP-2", {
+              bindOkRegather(first.repo, "TP-2", {
                 status: "existing",
                 selector: "login still works",
               });
@@ -1165,7 +1166,7 @@ describe(
       const head = await first.repo.commit({}, "the spec says 403");
       await first.repo.checkout("main");
       if (gain) {
-        bindOk(first.repo, "TP-2", {
+        bindOkRegather(first.repo, "TP-2", {
           status: "existing",
           selector: "login still works",
         });
@@ -1280,7 +1281,7 @@ describe(
         async (how) => {
           expect(PLAN_TP2_LOOSE).not.toBe(BIND_PLAN);
           const loosened = await withPlan(await build(), PLAN_TP2_LOOSE);
-          bindOk(loosened.repo, "TP-2", {
+          bindOkRegather(loosened.repo, "TP-2", {
             status: "existing",
             selector: "login still works",
           });

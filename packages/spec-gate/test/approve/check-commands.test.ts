@@ -9,13 +9,15 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS_GAP, specCommandsAt } from "../../src/approve/index.js";
 import {
   COMMANDS_OK,
+  COMMANDS_WITH_SELECTOR,
   Repo,
   SPEC_REL,
   STATIC_PLAN,
   specFiles,
   type Change,
 } from "../lint/git-helpers.js";
-import { BIND_PLAN } from "../state/helpers.js";
+import { validFiles } from "../lint/helpers.js";
+import { BIND_BINDINGS, BIND_PLAN } from "../state/helpers.js";
 import { build, check, codes, cond, failing, review } from "./helpers.js";
 
 /** A full commit id no test repository holds. */
@@ -39,6 +41,14 @@ const SET =
   '  lint:\n    argv: ["npm", "run", "lint"]\n' +
   '  build:\n    argv: ["npm", "run", "build"]\n';
 
+/**
+ * A plan and bindings without a stays-green row: such a row needs a baseline
+ * envelope, and the envelope needs a selector command in the set, so a spec
+ * with one cannot be proposed against a set without it.
+ */
+const NO_BASELINE_PLAN = validFiles()["testplan.yaml"]!;
+const NO_BASELINE_BINDINGS = BIND_BINDINGS.split("TP-2:")[0]!;
+
 const PLAN = `${BIND_PLAN}\n${staticRow("TP-4", "typecheck")}${staticRow("TP-5", "lint")}`;
 
 describe("the commands of the report", { timeout: 60_000 }, () => {
@@ -56,7 +66,13 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
   });
 
   it("is an empty list for a spec that names no command against a set without a selector command", async () => {
-    const report = await check(await build());
+    const report = await check(
+      await build({
+        commands: COMMANDS_OK,
+        plan: NO_BASELINE_PLAN,
+        bindings: NO_BASELINE_BINDINGS,
+      }),
+    );
     expect(report.commands).toEqual([]);
     expect(report.gaps).toEqual([]);
     expect(report.approved).toBe(true);
@@ -69,7 +85,7 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
       '  typecheck:\n    argv: ["sh", "-c", "exit 0"]\n' +
       '  unit:\n    argv: ["sh", "-c", "exit 0", "{selector}"]\n';
     const s = await build({
-      commands: COMMANDS_OK,
+      commands: COMMANDS_WITH_SELECTOR,
       plan: `${BIND_PLAN}\n${staticRow("TP-4", "typecheck")}`,
       later: { ".spec-gate/commands.yaml": changed },
     });
@@ -83,12 +99,17 @@ describe("the commands of the report", { timeout: 60_000 }, () => {
     expect(report.default_commit).toBe(s.tip);
     expect(report.commands).toEqual([
       { name: "typecheck", argv: ["npm", "run", "typecheck"] },
+      { name: "unit", argv: ["npx", "vitest", "run", "{selector}"] },
     ]);
     expect(report.approved).toBe(true);
   });
 
   it("no command set at commands_ref: null and a gap with the reason, and no condition changes", async () => {
-    const s = await build({ commands: null });
+    const s = await build({
+      commands: null,
+      plan: NO_BASELINE_PLAN,
+      bindings: NO_BASELINE_BINDINGS,
+    });
     const report = await check(s);
     expect(report.commands).toBeNull();
     expect(report.gaps).toEqual([

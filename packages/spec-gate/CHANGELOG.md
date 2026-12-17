@@ -15,24 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment is not given it; configure it with its own credential source.
   Other variables, such as `GH_TOKEN`, are passed on unchanged.
 
-### Changed
-
-- Closure with `--github-repo` marks a counted `producer: ci` envelope
-  `verified` only when the conclusion of the run it names fits its `result`:
-  `pass` needs `success`; `fail` accepts `success` or `failure`; every other
-  pair (a `skip` or `error` result, a `cancelled`, `timed_out`, `skipped`,
-  `neutral`, `action_required`, `stale` or `startup_failure` conclusion, a
-  missing or unknown one) is `unverified`. The host is still asked once per
-  distinct `(commit, ci_run)` pair, and each envelope is judged by its own
-  result. The conclusion is that of the whole run, so another failing job
-  makes a passing envelope `unverified`, and a re-run changes what is read.
-  `HostAdapter.ciRunStatus` now resolves to `{ status, conclusion }` (the
-  new `CiRunAnswer`) instead of the bare status; an adapter of your own must
-  return the object, and an answer of any other shape is `host-failed`.
-- `producer: host` envelopes set `self_reported` in closure and raise the
-  `self-reported` lint warning, like `local`; the warning message names the
-  producer found.
-
 ### Added
 
 - `spec-gate plan-evidence <spec-dir> --phase baseline|closure --repo <dir>
@@ -45,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `commands_ref` that is not on `--default-ref` is refused. It runs no command
   and writes nothing. The skill step [4b], `docs/commands.md` and the example
   describe it as the input of the host runner.
+- `spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>` takes several
+  IDs of one rule and writes one entry per ID in one replace of `acks.yaml`. An
+  ID that is refused (blank, already acknowledged, given twice) refuses the
+  whole call and leaves the file byte for byte as it was. The format of
+  `acks.yaml` is unchanged and a call with one ID behaves as before.
 - `SPEC_GATE_GITHUB_TIMEOUT` sets the time one GitHub request may take, in whole
   seconds from 1 to 3600 by the rule of `SPEC_GATE_GIT_TIMEOUT` (default 10
   seconds), for `approve-check`, `closure --github-repo`, `init --github-repo`
@@ -58,6 +45,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** `unproven` and `stale-evidence` are errors, not warnings, when
+  the status gate is open (status `proposed`, or `--final`); in a plain lint of
+  a draft they stay warnings. `propose`, `approve-check` and the final lint
+  refuse a full spec with a stays-green row that has no fresh passing baseline
+  envelope, and `stale-evidence` without git inputs gives a `rule-skipped`
+  error under `--final` like the other error rules. Neither rule can be
+  acknowledged any more, in any mode: `lint-ack` refuses them, and an entry for
+  them in an existing `acks.yaml` is an `ack-invalid` error; delete the entry
+  and gather the baseline instead. After a `bind` that changes the selector of
+  a stays-green row, gather the baseline again for the new selector (in a
+  clean checkout at `base_commit`); the old envelope carries the old selector
+  and is stale; the bind affects every row that has baseline envelopes, not
+  only stays-green rows, because every envelope carries its row's selector. A
+  stays-green row needs a command with `{selector}` in the command set at
+  `commands_ref`: without one it cannot be proposed, and `plan-evidence`
+  names the missing command (gathering again does not clear an unknown
+  command or an unreadable command set). Upgrade: a spec already proposed or
+  merged without a baseline, or with an old acknowledgement of these rules,
+  fails `approve-check` until a follow-up commit repairs it. The rule table in
+  `docs/lint.md` shows both levels.
+- `stale-evidence` reports a row only when none of its baseline envelopes is
+  free of every stale cause: a file with a dirty first line and a later clean,
+  matching line passes, in either order of the lines. For a stays-green row
+  the clean line must also prove it green (`result: pass`, exit 0): a stale
+  passing line next to a clean failing or skipped one stays stale, in either
+  order, and `unproven` no longer accepts a pass with a non-zero exit. The
+  finding about an unreadable command set stays.
 - Where a verb reports a git failure, its one stderr line now ends with a
   reason. A call that stays local shows git's own line: the first `fatal:`,
   else `error:`, else `warning:` line from the first 8 KiB of stderr, at most
@@ -79,6 +93,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A token that is still not usable (a space, a control or non-ASCII character
   inside it) is refused with a message that names `GITHUB_TOKEN` and never
   shows the value. The output guard looks for the trimmed token that is sent.
+- Closure with `--github-repo` marks a counted `producer: ci` envelope
+  `verified` only when the conclusion of the run it names fits its `result`:
+  `pass` needs `success`; `fail` accepts `success` or `failure`; every other
+  pair (a `skip` or `error` result, a `cancelled`, `timed_out`, `skipped`,
+  `neutral`, `action_required`, `stale` or `startup_failure` conclusion, a
+  missing or unknown one) is `unverified`. The host is still asked once per
+  distinct `(commit, ci_run)` pair, and each envelope is judged by its own
+  result. The conclusion is that of the whole run, so another failing job
+  makes a passing envelope `unverified`, and a re-run changes what is read.
+  `HostAdapter.ciRunStatus` now resolves to `{ status, conclusion }` (the
+  new `CiRunAnswer`) instead of the bare status; an adapter of your own must
+  return the object, and an answer of any other shape is `host-failed`.
+- `producer: host` envelopes set `self_reported` in closure and raise the
+  `self-reported` lint warning, like `local`; the warning message names the
+  producer found.
 
 ## [0.7.0] - 2026-12-16
 

@@ -512,8 +512,8 @@ describe(
         it("a file that HEAD lacks: refused naming it", async () => {
           const { repo } = await draftRepo();
           await repo.commit({ [EVIDENCE("TP-1.jsonl")]: "" }, "evidence");
-          fs.writeFileSync(path.join(repo.spec, "evidence", "TP-2.jsonl"), "");
-          refused(repo, "evidence/TP-2.jsonl is not committed at HEAD");
+          fs.writeFileSync(path.join(repo.spec, "evidence", "TP-3.jsonl"), "");
+          refused(repo, "evidence/TP-3.jsonl is not committed at HEAD");
         });
 
         it("a file with another name than the layout allows is not echoed: refused", async () => {
@@ -543,13 +543,13 @@ describe(
         });
 
         it("an evidence directory (even an empty one) that HEAD lacks: refused", async () => {
-          const { repo } = await draftRepo();
+          const { repo } = await draftRepo({}, { baseline: false });
           fs.mkdirSync(path.join(repo.spec, "evidence"));
           refused(repo, "evidence is not committed at HEAD");
         });
 
         it("evidence is a link: refused", async () => {
-          const { repo } = await draftRepo();
+          const { repo } = await draftRepo({}, { baseline: false });
           const real = path.join(repo.dir, "real-evidence");
           fs.mkdirSync(real);
           fs.symlinkSync(real, path.join(repo.spec, "evidence"));
@@ -557,7 +557,7 @@ describe(
         });
 
         it("evidence is a file: refused", async () => {
-          const { repo } = await draftRepo();
+          const { repo } = await draftRepo({}, { baseline: false });
           fs.writeFileSync(path.join(repo.spec, "evidence"), "not a directory");
           refused(repo, "evidence must be a directory");
         });
@@ -588,7 +588,7 @@ describe(
         });
 
         it("HEAD holds a file where the directory belongs: refused", async () => {
-          const { repo } = await draftRepo();
+          const { repo } = await draftRepo({}, { baseline: false });
           await repo.commit({ [`${SPEC_REL}/evidence`]: "a file" }, "a file");
           fs.rmSync(path.join(repo.spec, "evidence"));
           fs.mkdirSync(path.join(repo.spec, "evidence"));

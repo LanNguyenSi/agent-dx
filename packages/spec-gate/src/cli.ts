@@ -485,12 +485,15 @@ program
 program
   .command("lint-ack")
   .description(
-    "acknowledge one warning: append { rule, id, reason } to <spec-dir>/acks.yaml; " +
-      "exits 0 when written, 2 on any refusal",
+    "acknowledge warnings: append { rule, id, reason } for each id to <spec-dir>/acks.yaml " +
+      "in one write; exits 0 when written, 2 on any refusal (nothing is written then)",
   )
   .argument("<spec-dir>", "directory with spec.md and testplan.yaml")
   .argument("<rule>", "the warning rule to acknowledge")
-  .argument("<id>", "the ID the warning is about, or the rule's target")
+  .argument(
+    "<id...>",
+    "the IDs the warnings are about, or the rule's target; one entry per ID",
+  )
   .requiredOption("--reason <text>", "why the warning is accepted (one line)")
   .exitOverride((err: CommanderError) => {
     throw err;
@@ -499,10 +502,10 @@ program
     (
       specDir: string,
       rule: string,
-      id: string,
+      ids: string[],
       options: { reason: string },
     ) => {
-      const result = writeAck(specDir, rule, id, options.reason);
+      const result = writeAck(specDir, rule, ids, options.reason);
       if (!result.ok) {
         process.stderr.write(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
@@ -513,7 +516,9 @@ program
           `spec-gate: lint-ack: ${ACKS_FILE} was rewritten as a block list; its comments were dropped\n`,
         );
       }
-      process.stdout.write(`acknowledged ${rule} ${id}\n`);
+      for (const id of ids) {
+        process.stdout.write(`acknowledged ${rule} ${id}\n`);
+      }
     },
   );
 

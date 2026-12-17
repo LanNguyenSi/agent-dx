@@ -25,10 +25,11 @@ import type {
   ReviewState,
 } from "../../src/host/index.js";
 import type { TimedRefUpdate } from "../../src/approve/facts.js";
+import { parseTestPlan } from "../../src/formats/index.js";
 import { proposeSpecDir } from "../../src/state/index.js";
 import { git } from "../canonical/helpers.js";
 import {
-  COMMANDS_OK,
+  COMMANDS_WITH_SELECTOR,
   REMOTE_MAIN,
   Repo,
   SPEC_REL,
@@ -38,7 +39,12 @@ import {
   squashMerge,
 } from "../lint/git-helpers.js";
 import { validFiles } from "../lint/helpers.js";
-import { BIND_BINDINGS, BIND_PLAN, commitSpec } from "../state/helpers.js";
+import {
+  BIND_BINDINGS,
+  BIND_PLAN,
+  commitSpec,
+  tp2Baseline,
+} from "../state/helpers.js";
 
 /** Approvers and one agent identity, spelled in another case than the logins the tests use. */
 export const CONFIG =
@@ -67,10 +73,16 @@ export interface Built extends Scenario {
 export interface BuildOptions {
   /** The text of `.spec-gate/config.yaml`; `null` for none. Default `CONFIG`. */
   config?: string | null;
-  /** The text of `.spec-gate/commands.yaml`; `null` for none. Default `COMMANDS_OK`. */
+  /** The text of `.spec-gate/commands.yaml`; `null` for none. Default `COMMANDS_WITH_SELECTOR`, the set the baseline of `TP-2` names. */
   commands?: string | null;
-  /** The test plan of the spec. Default `BIND_PLAN`. */
+  /**
+   * The test plan of the spec. Default `BIND_PLAN`. A plan with the
+   * stays-green row `TP-2` gets a baseline envelope for it; one without
+   * gets no evidence.
+   */
   plan?: string;
+  /** The bindings of the spec. Default `BIND_BINDINGS`, which binds `TP-1` and `TP-2`. */
+  bindings?: string;
   /** Further files of the settings commit `c1`, such as another spec that is merged already. */
   merged?: Record<string, string>;
   /**
@@ -96,7 +108,8 @@ export async function build(options: BuildOptions = {}): Promise<Built> {
   await repo.commit({ "README.md": "one\n" }, "init");
   const settings: Record<string, string> = { ...options.merged };
   if (options.commands !== null) {
-    settings[".spec-gate/commands.yaml"] = options.commands ?? COMMANDS_OK;
+    settings[".spec-gate/commands.yaml"] =
+      options.commands ?? COMMANDS_WITH_SELECTOR;
   }
   if (options.config !== null) {
     settings[".spec-gate/config.yaml"] = options.config ?? CONFIG;
@@ -115,7 +128,14 @@ export async function build(options: BuildOptions = {}): Promise<Built> {
     repo,
     independent: options.independent ?? true,
   });
-  spec[`${SPEC_REL}/bindings.yaml`] = BIND_BINDINGS;
+  spec[`${SPEC_REL}/bindings.yaml`] = options.bindings ?? BIND_BINDINGS;
+  const plan = parseTestPlan(options.plan ?? BIND_PLAN);
+  if (
+    plan.ok &&
+    plan.value.some((row) => row.id === "TP-2" && row.kind === "stays-green")
+  ) {
+    spec[`${SPEC_REL}/evidence/TP-2.jsonl`] = tp2Baseline(c1);
+  }
   const draft = await repo.commit(spec, "spec");
   let head = draft;
   if (options.propose !== false) head = await propose(repo);
@@ -223,6 +243,11 @@ export async function relogged(): Promise<Built & { newer: string }> {
     {
       [`${SPEC_REL}/bindings.log`]: null,
       [`${SPEC_REL}/bindings.yaml`]: OTHER_BINDINGS,
+      // The baseline of the row is gathered again for its new selector.
+      [`${SPEC_REL}/evidence/TP-2.jsonl`]: tp2Baseline(
+        s.c1,
+        "login still works",
+      ),
     },
     "back to draft, without the log",
   );

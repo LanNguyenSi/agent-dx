@@ -4,8 +4,11 @@
  * (names, kinds of entries, parse) is the loader's (`load.ts`), so these
  * rules only see parsed envelopes and never repeat a layout finding.
  *
- * - `stale-evidence` (needs git): a `baseline` envelope that no longer
- *   matches what the spec was written against. The five causes are the
+ * - `stale-evidence` (needs git): a row whose `baseline` envelopes all no
+ *   longer match what the spec was written against; one envelope free of
+ *   every cause is enough for the row, so a later clean line makes an
+ *   earlier dirty one harmless; for a `stays-green` row the clean envelope
+ *   must also report a green run (`result: pass`, exit 0). The five causes are the
  *   commit, the cleanliness, the command-set digest, the selector and an
  *   indeterminable row command (`command-unknown`: the row is not
  *   `static` and its binding has no selector, or the row is selector-bound
@@ -20,7 +23,9 @@
  * - `unproven`: a `stays-green` row with no fresh, passing `baseline`
  *   envelope. It judges the causes visible in the envelope's own fields
  *   (commit, dirty, selector); the digest cause belongs to
- *   `stale-evidence`, the only evidence rule that reads the repository.
+ *   `stale-evidence`, the only evidence rule that reads the repository. The
+ *   level follows `stale-evidence`: a warning in a draft, an error at the
+ *   gate, never acknowledged.
  * - `self-reported`: a row whose file holds an envelope of `producer:
  *   local` or `host`. `producer: ci` is not judged here: closure marks it verified
  *   only when the host vouches for its run (`--github-repo`), which lint
@@ -123,12 +128,20 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
     }
   }
 
+  // The causes of each baseline envelope, grouped by row: a row is stale
+  // only when none of its baseline envelopes is free of every cause (and, for
+  // a stays-green row, reports a green run).
+  const byRow = new Map<
+    string,
+    { causes: RuleFinding[]; env: EvidenceEnvelope }[]
+  >();
   for (const { tpId, row, env, index } of baseline) {
+    const causes: RuleFinding[] = [];
     const file = evidenceFile(tpId);
     const at = (cause: string) =>
       `${tpId} ${file}[${index + 1}]: baseline envelope ${cause}`;
     if (env.commit !== baseCommit) {
-      findings.push({
+      causes.push({
         file,
         path: `[${index}]`,
         line: index + 1,
@@ -138,7 +151,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
       });
     }
     if (env.dirty) {
-      findings.push({
+      causes.push({
         file,
         path: `[${index}]`,
         line: index + 1,
@@ -164,7 +177,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
             unknownCommand = `selector-bound row but no command with {selector} in ${COMMANDS_PATH} at commands_ref`;
           }
         } else if (env.commands_digest !== expectedCommandsDigest(template)) {
-          findings.push({
+          causes.push({
             file,
             path: `[${index}]`,
             line: index + 1,
@@ -175,7 +188,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
         }
       }
       if (unknownCommand !== undefined) {
-        findings.push({
+        causes.push({
           file,
           path: `[${index}]`,
           line: index + 1,
@@ -188,7 +201,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
     if (row !== undefined) {
       const expected = bindings[tpId]?.selector ?? null;
       if (env.selector !== expected) {
-        findings.push({
+        causes.push({
           file,
           path: `[${index}]`,
           line: index + 1,
@@ -198,6 +211,19 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
         });
       }
     }
+    byRow.set(tpId, [...(byRow.get(tpId) ?? []), { causes, env }]);
+  }
+  for (const [tpId, perEnvelope] of byRow.entries()) {
+    // A stays-green row is cleared only by a clean envelope that also
+    // reports a green run; a clean failing line leaves a stale passing one
+    // standing. A row of another kind is cleared by any clean line.
+    const needsGreen = rowsById.get(tpId)?.kind === "stays-green";
+    const cleared = perEnvelope.some(
+      ({ causes, env }) =>
+        causes.length === 0 && (!needsGreen || reportsGreen(env)),
+    );
+    if (cleared) continue;
+    findings.push(...perEnvelope.flatMap(({ causes }) => causes));
   }
   return findings;
 }
@@ -223,10 +249,19 @@ export function checkStaleEvidence(ctx: RuleContext): RuleFinding[] {
 // -------------------------------------------------------------------- unproven
 
 /**
- * Whether one envelope proves the row green at `base_commit`: a `baseline`
- * envelope with `result: pass` that is not stale by the fields it carries
- * itself. The digest cause is not judged here; `stale-evidence` owns it
- * because it is the only evidence rule that reads the repository.
+ * Whether an envelope reports a green run: a `baseline` envelope with
+ * `result: pass` and exit 0. The one predicate of both rules for what proves
+ * a stays-green row green; the causes of staleness are judged apart.
+ */
+function reportsGreen(env: EvidenceEnvelope): boolean {
+  return env.phase === "baseline" && env.result === "pass" && env.exit === 0;
+}
+
+/**
+ * Whether one envelope proves the row green at `base_commit`: it reports a
+ * green run and is not stale by the fields it carries itself. The digest
+ * cause is not judged here; `stale-evidence` owns it because it is the only
+ * evidence rule that reads the repository.
  */
 function provesGreen(
   env: EvidenceEnvelope,
@@ -234,8 +269,7 @@ function provesGreen(
   expectedSelector: string | null,
 ): boolean {
   return (
-    env.phase === "baseline" &&
-    env.result === "pass" &&
+    reportsGreen(env) &&
     !env.dirty &&
     env.commit === baseCommit &&
     env.selector === expectedSelector
@@ -260,7 +294,7 @@ export function checkUnproven(ctx: RuleContext): RuleFinding[] {
       file: TESTPLAN,
       path: `${row.id}.kind`,
       id: row.id,
-      message: `${row.id} is stays-green and has no fresh passing baseline envelope in ${evidenceFile(row.id)}: the claim that it stays green rests on no evidence gathered at base_commit and matching the row`,
+      message: `${row.id} is stays-green and has no fresh passing baseline envelope in ${evidenceFile(row.id)}: the claim that it stays green rests on no evidence gathered at base_commit and matching the row (the command set at commands_ref also needs a command with {selector}; plan-evidence names a missing one)`,
     });
   }
   return findings;
@@ -311,18 +345,21 @@ export function checkEvidenceUnknownRow(ctx: RuleContext): RuleFinding[] {
  * The evidence rules, in the order of `docs/lint.md`. All four run in the
  * full profile only and are not gated; `stale-evidence` is the only one
  * that reads the repository, so it is the one skipped `no-git` without
- * git inputs (a warning, so it never becomes a `rule-skipped` error).
+ * git inputs. It is a warning in a plain lint of a draft, so no
+ * `rule-skipped` error there, and an error under `--final`, so a final run
+ * that could not read the repository fails with `rule-skipped`.
  */
 export const EVIDENCE_RULES: readonly RuleDef[] = [
   {
     id: "stale-evidence",
     level: "warning",
+    gateLevel: "error",
     profiles: FULL,
     gated: false,
-    ackable: true,
+    ackable: false,
     needsGit: true,
     summary:
-      "A baseline envelope is stale: its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale. Acknowledge with the row ID; an unreadable command set is acknowledged with ID commands.",
+      "A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again.",
     needs: ["spec", "testplan"],
     uses: ["bindings", "evidence"],
     check: checkStaleEvidence,
@@ -330,11 +367,12 @@ export const EVIDENCE_RULES: readonly RuleDef[] = [
   {
     id: "unproven",
     level: "warning",
+    gateLevel: "error",
     profiles: FULL,
     gated: false,
-    ackable: true,
+    ackable: false,
     summary:
-      "A stays-green row has no baseline envelope with result pass that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. Acknowledge with the row ID.",
+      "A stays-green row has no baseline envelope with result pass and exit 0 that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline. A row whose command set has no command with {selector} can never be proven: plan-evidence names the missing command.",
     needs: ["spec", "testplan"],
     uses: ["bindings", "evidence"],
     check: checkUnproven,

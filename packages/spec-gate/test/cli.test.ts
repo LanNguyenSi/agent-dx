@@ -803,7 +803,11 @@ describe("spec-gate approve-check", { timeout: 60_000 }, () => {
         commit: S.c1,
         approver: "bob",
       });
-      expect(report.commands).toEqual([]);
+      // The default scenario's command set holds the selector command the
+      // baseline of its stays-green row names.
+      expect(report.commands).toEqual([
+        { name: "unit", argv: ["npx", "vitest", "run", "{selector}"] },
+      ]);
       expect(run.stdout).not.toContain(S.dir);
       // The token of the environment is what the host was asked with, and
       // every request is a read.

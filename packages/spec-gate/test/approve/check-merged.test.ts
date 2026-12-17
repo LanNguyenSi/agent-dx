@@ -265,7 +265,11 @@ describe("approved after the merge", { timeout: 60_000 }, () => {
           { login: "alice", commit: SQUASH.head, at_head: true, problem: null },
         ],
         last_config_commit: { commit: SQUASH.c1, approver: "bob" },
-        commands: [],
+        // The set of the default scenario holds the selector command the
+        // baseline of the stays-green row names.
+        commands: [
+          { name: "unit", argv: ["npx", "vitest", "run", "{selector}"] },
+        ],
         gaps: [],
       },
     });

@@ -66,7 +66,11 @@ describe("checkApproval: approved", { timeout: 60_000 }, () => {
           { login: "alice", commit: S.head, at_head: true, problem: null },
         ],
         last_config_commit: { commit: S.c1, approver: "bob" },
-        commands: [],
+        // The set of the default scenario holds the selector command the
+        // baseline of the stays-green row names.
+        commands: [
+          { name: "unit", argv: ["npx", "vitest", "run", "{selector}"] },
+        ],
         gaps: [],
       },
     });

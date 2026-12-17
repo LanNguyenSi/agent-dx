@@ -2,7 +2,7 @@
  * The assets of five earlier releases of the package, kept under
  * `test/init/history/<version>/` as they were released, so the ledger can be
  * checked against files an older `init` really wrote. 0.1.1 rendered what
- * 0.1.0 did and has no copy.
+ * 0.1.0 did and 0.7.0 what 0.6.0 did; neither has a copy.
  */
 import path from "node:path";
 import { expect } from "vitest";
