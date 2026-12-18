@@ -61,6 +61,23 @@ and a passing check authorizes no spawn.
   names the same check twice, a blank `run_by`, and a blank string in any list.
   On any other role it is reported like `runbooks`, and while the role is
   unknown it is not judged.
+- **`diagnosis_request` only on an advisor briefing, as a boolean.** `false`
+  is valid and means the same as an absent field. Any other value, `null`
+  included, is a finding. Its shape is in the "Diagnosis request field"
+  section of `assets/skill/references/contracts.md`. On any other role it is
+  reported with the role that carries it (advisor), and while the role is
+  unknown it is not judged.
+- **`falsifiable_assumptions` only on an implementer briefing, as the
+  contract states it.** A non-empty list of mappings with exactly the keys
+  `id`, `assumption` and `cheap_probe`, each a non-blank string, with ids
+  unique after trimming. A value that is not a list, an empty list, `null`, a
+  non-mapping entry, a missing or blank key, an unknown key and a repeated id
+  are each a finding whose path names the entry. Its shape is in the
+  "Falsifiable assumptions field" section of
+  `assets/skill/references/contracts.md`. On any other role, the reviewer
+  included, it is reported with the role that carries it (implementer), and
+  while the role is unknown it is not judged. The check reads the shape, not
+  whether an assumption is true or a probe is cheap.
 - **Two rules of the section.** A missing `replay_scope` is a warning that
   says the implementer replays every earlier probe, which is the section's own
   default and not an error; a blank one is a finding. With a non-empty
@@ -167,7 +184,8 @@ control characters written as visible escapes like the other output; the
 parser's suggestion line ("Did you mean ...") is kept as it is (the exit
 code stays 2).
 
-The field list and the `narrow_round` keys are hand-maintained in
-`src/briefing.ts` and pinned against the contract blocks and the Narrow rounds
-section by `test/docs-consistency.test.ts`, so an edit to either without a
+The field list, the `narrow_round` keys, the `diagnosis_request` field name
+and the `falsifiable_assumptions` entry keys are hand-maintained in
+`src/briefing.ts`. `test/docs-consistency.test.ts` pins them against the
+contract blocks and the Narrow rounds section, so an edit to either without a
 matching edit to the other fails the suite instead of drifting silently.

@@ -692,6 +692,183 @@ describe("validateBriefing: the narrow_round field", () => {
   });
 });
 
+describe("validateBriefing: the diagnosis_request field", () => {
+  // [name, role, value, the [path, got] of every finding]
+  const ROWS: [string, BriefingRole, unknown, [string, string][]][] = [
+    ["true on an advisor", "advisor", true, []],
+    ["false on an advisor", "advisor", false, []],
+    ["null on an advisor", "advisor", null, [["diagnosis_request", "null"]]],
+    [
+      "a string on an advisor",
+      "advisor",
+      "true",
+      [["diagnosis_request", '"true"']],
+    ],
+    ["a number on an advisor", "advisor", 1, [["diagnosis_request", "1"]]],
+    [
+      "a list on an advisor",
+      "advisor",
+      [],
+      [["diagnosis_request", "array(length=0)"]],
+    ],
+    [
+      "true on an implementer",
+      "implementer",
+      true,
+      [["diagnosis_request", "true"]],
+    ],
+    [
+      "false on a reviewer",
+      "reviewer",
+      false,
+      [["diagnosis_request", "false"]],
+    ],
+    ["null on an explorer", "explorer", null, [["diagnosis_request", "null"]]],
+    [
+      "true on a task_slicer",
+      "task_slicer",
+      true,
+      [["diagnosis_request", "true"]],
+    ],
+  ];
+  it.each(ROWS)("%s", (_name, role, value, findings) => {
+    const result = check(briefing(role, { diagnosis_request: value }));
+    expect(result.diagnostics.map((d) => [d.path, d.got])).toEqual(findings);
+    expect(result.valid).toBe(findings.length === 0);
+    if (role !== "advisor" && findings.length > 0) {
+      expect(result.diagnostics[0].expected).toContain(
+        `absent on a ${role} briefing (only advisor briefings carry it)`,
+      );
+    }
+  });
+
+  it("does not judge diagnosis_request while the role is unknown", () => {
+    const result = check(
+      briefing("advisor", { role: "planner", diagnosis_request: "x" }),
+    );
+    expect(paths(result)).toEqual(["role"]);
+  });
+});
+
+describe("validateBriefing: the falsifiable_assumptions field", () => {
+  const ENTRY = {
+    id: "A1",
+    assumption: "the cache is cold",
+    cheap_probe: "ls",
+  };
+  const entry = (overrides: Doc = {}): Doc => ({ ...ENTRY, ...overrides });
+  const withList = (list: unknown, role: BriefingRole = "implementer") =>
+    check(briefing(role, { falsifiable_assumptions: list }));
+
+  it("accepts a list of complete entries with distinct ids", () => {
+    const result = withList([entry(), entry({ id: "A2" })]);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.valid).toBe(true);
+  });
+
+  // [name, field value, the [path, got] of every finding]
+  const SHAPES: [string, unknown, [string, string][]][] = [
+    ["null", null, [["falsifiable_assumptions", "null"]]],
+    ["a string", "A1", [["falsifiable_assumptions", '"A1"']]],
+    ["a mapping", ENTRY, [["falsifiable_assumptions", "mapping"]]],
+    ["an empty list", [], [["falsifiable_assumptions", "array(length=0)"]]],
+    ["a string entry", ["A1"], [["falsifiable_assumptions[0]", '"A1"']]],
+    ["a null entry", [null], [["falsifiable_assumptions[0]", "null"]]],
+    [
+      "a missing id",
+      [entry({ id: undefined })],
+      [["falsifiable_assumptions[0].id", "missing"]],
+    ],
+    [
+      "a blank assumption",
+      [entry({ assumption: "  " })],
+      [["falsifiable_assumptions[0].assumption", '"  "']],
+    ],
+    [
+      "a missing cheap_probe",
+      [entry({ cheap_probe: undefined })],
+      [["falsifiable_assumptions[0].cheap_probe", "missing"]],
+    ],
+    [
+      "a non-string id",
+      [entry({ id: 1 })],
+      [["falsifiable_assumptions[0].id", "1"]],
+    ],
+    [
+      "an unknown key",
+      [entry({ probe: "x" })],
+      [["falsifiable_assumptions[0].probe", "unknown key"]],
+    ],
+    [
+      "a repeated id",
+      [entry(), entry({ assumption: "other" })],
+      [["falsifiable_assumptions[1].id", '"A1"']],
+    ],
+    [
+      "a repeated id that differs only in surrounding space",
+      [entry(), entry({ id: " A1 " })],
+      [["falsifiable_assumptions[1].id", '"A1"']],
+    ],
+    [
+      "a repeated id whose first use carries the surrounding space",
+      [entry({ id: " A1 " }), entry()],
+      [["falsifiable_assumptions[1].id", '"A1"']],
+    ],
+    [
+      "a repeated id with another id in between",
+      [entry(), entry({ id: "A2" }), entry()],
+      [["falsifiable_assumptions[2].id", '"A1"']],
+    ],
+    [
+      "two blank ids, not as a repeat",
+      [entry({ id: " " }), entry({ id: " " })],
+      [
+        ["falsifiable_assumptions[0].id", '" "'],
+        ["falsifiable_assumptions[1].id", '" "'],
+      ],
+    ],
+    [
+      "a bad entry beside a good one",
+      [entry(), entry({ id: "A2", cheap_probe: "" })],
+      [["falsifiable_assumptions[1].cheap_probe", '""']],
+    ],
+  ];
+  it.each(SHAPES)("reports %s", (_name, value, findings) => {
+    const result = withList(value);
+    expect(result.valid).toBe(false);
+    expect(result.diagnostics.map((d) => [d.path, d.got])).toEqual(findings);
+  });
+
+  it.each(["advisor", "explorer", "reviewer", "task_slicer"] as const)(
+    "reports a valid list on a %s briefing as the one finding, naming the implementer",
+    (role) => {
+      const result = withList([entry()], role);
+      expect(result.diagnostics).toMatchObject([
+        { path: "falsifiable_assumptions", got: "array(length=1)" },
+      ]);
+      expect(result.diagnostics[0].expected).toContain(
+        `absent on a ${role} briefing (only implementer briefings carry it)`,
+      );
+    },
+  );
+
+  it("reports null on a reviewer briefing", () => {
+    expect(paths(withList(null, "reviewer"))).toEqual([
+      "falsifiable_assumptions",
+    ]);
+  });
+
+  it("does not judge falsifiable_assumptions while the role is unknown", () => {
+    const result = check(
+      briefing("implementer", {
+        role: "planner",
+        falsifiable_assumptions: [],
+      }),
+    );
+    expect(paths(result)).toEqual(["role"]);
+  });
+});
+
 describe("validateBriefing: a constraints line in a text form of an earlier release", () => {
   // What a constraints element gives: the old-line finding, the wrong-element
   // finding with its hint, or nothing.

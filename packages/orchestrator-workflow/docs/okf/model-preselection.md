@@ -3,7 +3,7 @@ type: module
 title: Model preselection and routing
 description: How legacy role models and harness-specific role/tier selections flow through the CLI and manifests into agent definitions.
 tags: [models, routing, cli, manifest, per-role, harness-adapters]
-timestamp: 2026-12-17T17:17:02Z
+timestamp: 2026-12-18T08:52:08Z
 sources:
   - packages/orchestrator-workflow/src/models.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -394,7 +394,7 @@ separate resolution pass keyed by `ModelClass` instead of `Role`
 (`InitOptions.opencodeClassModels`, `init.ts:89-98#"opencodeClassModels?: Partial<Record<ModelClass, string | undefined>>;"`; resolved in `resolveInitInputs` at
 `cli-inputs.ts:508#"// and need no live catalog lookup, so they are unaffected)."`, mirroring the existing per-role opencode resolution just above
 it at `cli-inputs.ts:509-510#"Warning: Tier model class"`). The Claude-family-`variant:` and Ollama-no-effort-field
-provider-branch outcomes are pinned at `test/init.test.ts:1768-1812#"expect(implementerLow).not.toContain(" and test/init.test.ts:1823-1841#"model: ollama/llama3"`; a
+provider-branch outcomes are pinned at `test/init.test.ts:1768-1812#"expect(implementerLow).not.toMatch(" and test/init.test.ts:1823-1841#"model: ollama/llama3"`; a
 resolved class id with no provider prefix at all (no `/`) reaches the same
 no-effort-field outcome as Ollama but via `opencodeEffortLine`'s
 `provider === undefined` branch rather than its `provider === "ollama"`
@@ -587,7 +587,7 @@ validate native definitions; the reviewer is the exception and runs inline only 
 ## Orchestrator-runs-on-session-model policy
 
 The skill's `references/delegation-and-tiers.md` carries a `### Models`
-subsection (`assets/skill/references/delegation-and-tiers.md:144#"implementer, reviewer, advisor) are recorded in"`):
+subsection (`assets/skill/references/delegation-and-tiers.md:164#"implementer, reviewer, advisor) are recorded in"`):
 the orchestrator stays on the session model while exact role/tier routing is
 recorded in the repo manifest and agent definitions. Its further bullet makes
 upgrades deliberate and retains prior routing as rollback input. The three

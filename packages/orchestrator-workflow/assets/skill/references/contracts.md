@@ -50,8 +50,9 @@ expected_output:
 A structural check for a briefing ships as a CLI subcommand:
 `orchestrator-workflow validate-briefing <file>` (pass `-` to read the
 briefing from stdin) checks the briefing's YAML against this contract and,
-when the briefing carries it, its optional `narrow_round` field (next
-section), then applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
+when the briefing carries them, its optional `narrow_round` field (next
+section) and its optional `diagnosis_request` and `falsifiable_assumptions`
+fields (the two sections after it), then applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
 file exists; it is structural only, and a passing check authorizes no spawn.
 
 `runbooks` lists the runbooks the orchestrator selected for that task (step 3
@@ -121,6 +122,45 @@ non-blank string, and every list entry is a non-blank string. `replay_scope`,
 `skip`, `shape_change` and `still_run` may be left out; `skip` may be empty,
 and an absent `skip` means the same. A `skip` entry names each `check` at
 most once. Any other key, or any other value of `check`, is a finding.
+
+## Diagnosis request field
+
+The optional `diagnosis_request` field of the Subagent input contract appears
+only on advisor briefings and asks the advisor for a diagnosis. When the
+orchestrator sets it is in the Round-2 halt rule and the Review-round
+escalation budget of [review and recovery](review-and-recovery.md); what the
+advisor owes in return is in the Advisor output contract section below. The
+shape:
+
+```yaml
+diagnosis_request: true
+```
+
+The value is a boolean. `false` is valid and means the same as an absent
+field; any other value, `null` included, is a finding. On any other role the
+field is a finding.
+
+## Falsifiable assumptions field
+
+The optional `falsifiable_assumptions` field of the Subagent input contract
+appears only on implementer briefings and lists the assumptions the task rests
+on, each with a cheap probe that would show it false. How a false one is
+returned and handled is in the Falsified assumptions section of [review and
+recovery](review-and-recovery.md). The shape:
+
+```yaml
+falsifiable_assumptions:
+  - id: A-1
+    assumption: ""
+    cheap_probe: ""
+```
+
+The field is a non-empty list of mappings with exactly the keys `id`,
+`assumption` and `cheap_probe`, each a non-blank string. An `id` is used once
+in the list, compared after trimming. Anything else is a finding: a value that
+is not a list, an empty list, `null`, an entry that is not a mapping, a missing
+or blank key, an unknown key, a repeated `id`. On any other role, the reviewer
+included, the field is a finding.
 
 ## Implementer output contract
 
@@ -227,6 +267,8 @@ runbook.
 `interrupt_reason` is set only together with `status: blocked` in a
 spec-bound run, to one of its three reasons, exactly as
 [spec handover](spec-handover.md) defines it; it is `none` everywhere else.
+That reference also says when a falsified assumption of the briefing is a
+spec interrupt; every other one is returned with `interrupt_reason: none`.
 
 ## Reviewer output contract
 
@@ -235,6 +277,7 @@ that reports an outward action (see AGENTS.md's Outward-facing actions rule)
 as executed is invalid; the reviewer never performs one. If you performed
 one anyway, report it in your return (what, where, when); performing one is
 forbidden, reporting it is mandatory.
+
 ```yaml
 status: reviewed
 role: reviewer
@@ -265,6 +308,7 @@ withdrawn:
 runbook_notes:
   - ""
 ```
+
 `acceptance_recommendation` is mandatory: every reviewer return must set it.
 When it is missing, the orchestrator asks the reviewer to resupply it
 instead of inferring one from the findings list.
@@ -438,3 +482,32 @@ The advisor first checks whether the escalation was actually necessary
 it was given, it says so plainly instead of manufacturing options to fill
 out the shape. The advisor recommends; it does not decide, and a critical
 risk still goes to the operator.
+
+The optional `plan_and_route` block is a further top-level field of the same
+return. With `diagnosis_request: true` in the briefing it is mandatory, and a
+return without it is a misfire; without the request it is omitted.
+
+```yaml
+plan_and_route:
+  consult_phase: pre_dispatch | post_failure
+  failure_class: spec | design | execution_depth
+  suggested_strength: same | stronger_model | strongest
+  invariant: ""
+  enforcement_site: ""
+  out_of_scope:
+    - ""
+  falsifiable_assumptions:
+    - id: A-1
+      assumption: ""
+      cheap_probe: ""
+```
+
+What the advisor puts into each field is in `advisor.md`. The orchestrator
+acts on the block as follows:
+
+- `failure_class: spec` means the question goes to the operator, as a
+  merge-hold or a split, whatever `suggested_strength` says.
+- It maps `suggested_strength` onto the installed leaves, as [delegation and
+  tiers](delegation-and-tiers.md) says; the advisor names no leaf.
+- The `falsifiable_assumptions` entries have the shape of the briefing field
+  of that name, so it copies the ones it adopts into the implementer briefing.

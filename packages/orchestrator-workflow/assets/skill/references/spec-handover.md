@@ -78,6 +78,13 @@ interrupt_reason: none | contradicts-acceptance | unsolvable | too-many-open-que
 The field is `none` on every other return, and an unbound run always
 returns `none`.
 
+The spec interrupt takes precedence over a falsified assumption of the
+briefing: when the assumption turns out false in a way that contradicts the
+bound spec or makes its acceptance unsolvable, the implementer returns the
+interrupt with the reason that fits. The assumption return of
+[review and recovery](review-and-recovery.md) applies only with
+`interrupt_reason: none`.
+
 On an interrupt the orchestrator stops the run's remaining spec-bound
 tasks, records the reason as a row in `03-decisions.md`, and hands the
 reason to the operator in the handoff, whose final status is `blocked`.

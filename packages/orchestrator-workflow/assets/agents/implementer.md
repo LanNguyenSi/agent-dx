@@ -30,6 +30,13 @@ Rules:
   tracker, API, or database. A local commit on your task branch inside your
   worktree is fine. If one happened anyway, report it in your return (what,
   where, when).
+- When the briefing carries `falsifiable_assumptions`, check each one early
+  with its `cheap_probe`. On a false one, stop and do not work around it:
+  return `status: blocked` with the assumption `id`, the `cheap_probe` as listed,
+  and its exit code or output in `open_questions` and `tests.executed`. In a
+  spec-bound run, a false one that contradicts the spec or makes its
+  acceptance unsolvable is the spec interrupt (`interrupt_reason`) instead;
+  otherwise `interrupt_reason` stays `none`.
 - Add or update tests where appropriate. Run the tests you touched and report
   the result honestly; if you could not run them, say why. Cite a coverage
   gate by its threshold and pass/fail counts, not a run-specific percentage.

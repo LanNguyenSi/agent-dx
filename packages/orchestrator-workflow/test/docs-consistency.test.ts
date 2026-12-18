@@ -1397,6 +1397,63 @@ describe("advisor output contract is byte-identical between SKILL.md and advisor
 });
 
 /**
+ * The optional `plan_and_route` block is written in advisor.md (what the
+ * advisor returns) and in contracts.md (the reference copy). Both are held to
+ * one shape, enums included. The misfire clause and the two rules of the
+ * Falsified assumptions section are pinned as whole sentences at their one
+ * normative site, the review and recovery reference.
+ */
+describe("the plan_and_route block and the rules for a falsified assumption", async () => {
+  const { parse: parsePlanAndRouteYaml } = await import("yaml");
+
+  it.each(["agents/advisor.md", "skill/references/contracts.md"])(
+    "%s carries the plan_and_route block with its exact fields and enums",
+    (path) => {
+      const blocks = [
+        ...readRawAsset(path).matchAll(
+          /^```yaml\n(plan_and_route:\n[\s\S]*?)^```$/gm,
+        ),
+      ];
+      expect(blocks).toHaveLength(1);
+      expect(parsePlanAndRouteYaml(blocks[0][1])).toEqual({
+        plan_and_route: {
+          consult_phase: "pre_dispatch | post_failure",
+          failure_class: "spec | design | execution_depth",
+          suggested_strength: "same | stronger_model | strongest",
+          invariant: "",
+          enforcement_site: "",
+          out_of_scope: [""],
+          falsifiable_assumptions: [
+            { id: "A-1", assumption: "", cheap_probe: "" },
+          ],
+        },
+      });
+    },
+  );
+
+  it.each([
+    [
+      "Subagent misfire rule",
+      "an advisor return that omits the `plan_and_route` block although its briefing sets `diagnosis_request: true`",
+    ],
+    [
+      "Falsified assumptions",
+      "The stop by itself is neither a misfire nor a negative round for the Review-round escalation budget; the return is still held to its output contract and to the outward rules.",
+    ],
+    [
+      "Falsified assumptions",
+      "A task gets at most one plan revision this way, on the same or a stronger step.",
+    ],
+  ])("the %s section states: %s", (heading, sentence) => {
+    const section = readRawAsset("skill/references/review-and-recovery.md")
+      .split(/^## /m)
+      .find((part) => part.startsWith(`${heading}\n`));
+    expect(section, `${heading} section not found`).toBeDefined();
+    expect(unwrap(section as string)).toContain(sentence);
+  });
+});
+
+/**
  * The explorer's return structure is a contract the orchestrator reads, like
  * the advisor's. Its yaml block lives in explorer.md (the role's own final
  * output) and in contracts.md (the reference copy). The block must be
@@ -5267,18 +5324,6 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     uncitedLines: [1468],
     claim:
       "the sentence names the content assertion pinning the five-line default frontmatter; line 1488 is the asserted array element, while uncited 1468 is a comment above the test restating the same literal in prose.",
-  },
-  {
-    doc: "model-preselection.md",
-    kind: "wrong-sibling-anchor",
-    real: "packages/orchestrator-workflow/test/init.test.ts",
-    start: 1768,
-    end: 1812,
-    anchorKey: "d90f95bc",
-    paragraphLine: 397,
-    uncitedLines: [1813],
-    claim:
-      "the sentence names only the Claude-family variant-suffix outcomes; line 1812 asserts the low tier gets no `variant:` line, which is what the sentence needs, while uncited 1813 asserts the absence of `reasoningEffort`, opencode's own field for a non-Claude-family, non-Ollama provider (`src/init.ts:540`), not a codex field (codex's own equivalent is `model_reasoning_effort`, `src/codex.ts:50`) -- not part of what this sentence claims (the Ollama-side outcome it does name is cited separately, at a different range).",
   },
   {
     doc: "operator-install-and-registry.md",
@@ -10362,7 +10407,7 @@ const NARROW_ROUNDS_SECTION = [
   [
     "A narrow round is a fix round or a re-review after a task's first round whose assignment is limited to named findings of the last review.",
     "Narrow limits what the round may change and which findings it answers; the re-review still covers the round's whole delta.",
-    "A redesign round, a split round, any round that follows a signal of this file (the Round-2 halt rule, the Review-round escalation budget, the Fix-regression decision point) before its decision is recorded, and the re-entry after a misfire are not narrow.",
+    "A redesign round, a split round, any round that follows a signal of this file (the Round-2 halt rule, the Review-round escalation budget, the Fix-regression decision point) before its decision is recorded, the re-entry after a misfire, and the round after a verified return on a falsified assumption are not narrow.",
     "When in doubt, the round is not narrow.",
     "A round that is not narrow keeps every duty of the detailed workflow, the replay of every earlier probe included.",
   ].join(" "),
@@ -10543,7 +10588,10 @@ describe("briefing validator constants match the input contract and the Narrow r
     BRIEFING_ROLES: BRIEFING_VALIDATOR_ROLES,
     CONTEXT_FIELDS: BRIEFING_CONTEXT_FIELDS,
     EXPECTED_OUTPUT_FIELDS: BRIEFING_EXPECTED_OUTPUT_FIELDS,
+    DIAGNOSIS_REQUEST_FIELD: BRIEFING_DIAGNOSIS_REQUEST_FIELD,
     EXPECTED_OUTPUT_FORMAT: BRIEFING_EXPECTED_OUTPUT_FORMAT,
+    FALSIFIABLE_ASSUMPTIONS_FIELD: BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD,
+    FALSIFIABLE_ASSUMPTION_KEYS: BRIEFING_FALSIFIABLE_ASSUMPTION_KEYS,
     INPUT_CONTRACT_FIELDS: BRIEFING_INPUT_FIELDS,
     NARROW_ROUND_KEYS: BRIEFING_NARROW_ROUND_KEYS,
     SKIP_CHECKS: BRIEFING_SKIP_CHECKS,
@@ -10608,6 +10656,33 @@ describe("briefing validator constants match the input contract and the Narrow r
     expect(
       (narrow.skip[0].check as string).split("|").map((entry) => entry.trim()),
     ).toEqual([...BRIEFING_SKIP_CHECKS]);
+  });
+
+  /** The parsed yaml fence of the contracts.md section under `heading`. */
+  function fieldBlock(heading: string): Record<string, unknown> {
+    const at = contracts.indexOf(heading);
+    expect(at, `${heading} not found`).toBeGreaterThan(-1);
+    const section = contracts.slice(at + 1);
+    const fence = section
+      .slice(0, section.search(/^## /m))
+      .match(/```yaml\n([\s\S]*?)```/);
+    expect(fence, `no yaml fence under ${heading}`).toBeTruthy();
+    return parseBriefingContractYaml((fence as RegExpMatchArray)[1]);
+  }
+
+  it("pins the diagnosis_request field name to the contract's diagnosis request block", () => {
+    expect(keysOf(fieldBlock("## Diagnosis request field"))).toEqual([
+      BRIEFING_DIAGNOSIS_REQUEST_FIELD,
+    ]);
+  });
+
+  it("pins the falsifiable_assumptions field name and entry keys to the contract's falsifiable assumptions block", () => {
+    const block = fieldBlock("## Falsifiable assumptions field");
+    expect(keysOf(block)).toEqual([BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD]);
+    const entries = block[BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD] as unknown[];
+    expect(keysOf(entries[0])).toEqual([
+      ...BRIEFING_FALSIFIABLE_ASSUMPTION_KEYS,
+    ]);
   });
 
   it("pins the narrow_round keys to the list items of the Narrow rounds section, in order", () => {

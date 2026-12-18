@@ -81,6 +81,30 @@ export const NARROW_ROUND_KEYS = [
   "still_run",
 ] as const;
 
+/**
+ * The optional top-level field of an advisor briefing that asks for a
+ * diagnosis. Absent and `false` mean the same.
+ */
+export const DIAGNOSIS_REQUEST_FIELD = "diagnosis_request";
+
+/** The roles whose briefing may carry `diagnosis_request`. */
+export const DIAGNOSIS_REQUEST_ROLES: readonly BriefingRole[] = ["advisor"];
+
+/** The optional top-level field of an implementer briefing that lists assumptions. */
+export const FALSIFIABLE_ASSUMPTIONS_FIELD = "falsifiable_assumptions";
+
+/** Keys of one `falsifiable_assumptions` entry, in the contract's own order. */
+export const FALSIFIABLE_ASSUMPTION_KEYS = [
+  "id",
+  "assumption",
+  "cheap_probe",
+] as const;
+
+/** The roles whose briefing may carry `falsifiable_assumptions`. */
+export const FALSIFIABLE_ASSUMPTIONS_ROLES: readonly BriefingRole[] = [
+  "implementer",
+];
+
 /** Keys of one `skip` entry. */
 export const SKIP_KEYS = ["check", "run_by"] as const;
 
@@ -532,6 +556,80 @@ function checkSkip(
 }
 
 /**
+ * The `diagnosis_request` field of an advisor briefing: a boolean, where
+ * `false` means the same as an absent field.
+ */
+function checkDiagnosisRequest(
+  doc: Record<string, unknown>,
+  diagnostics: Diagnostic[],
+): void {
+  const value = doc[DIAGNOSIS_REQUEST_FIELD];
+  if (typeof value !== "boolean") {
+    diagnostics.push({
+      path: DIAGNOSIS_REQUEST_FIELD,
+      expected: "boolean (false means the same as an absent field)",
+      got: describeValue(value),
+    });
+  }
+}
+
+/**
+ * The `falsifiable_assumptions` field of an implementer briefing: a non-empty
+ * list of mappings with the keys id, assumption and cheap_probe, each a
+ * non-blank string, ids unique after trimming.
+ */
+function checkFalsifiableAssumptions(
+  doc: Record<string, unknown>,
+  diagnostics: Diagnostic[],
+): void {
+  const list = doc[FALSIFIABLE_ASSUMPTIONS_FIELD];
+  const path = FALSIFIABLE_ASSUMPTIONS_FIELD;
+  if (!Array.isArray(list) || list.length === 0) {
+    diagnostics.push({
+      path,
+      expected: `non-empty array of {${FALSIFIABLE_ASSUMPTION_KEYS.join(", ")}} mappings, or the field absent`,
+      got: describeValue(list),
+    });
+    return;
+  }
+  const seen = new Set<string>();
+  list.forEach((entry, index) => {
+    const at = `${path}[${index}]`;
+    if (!isPlainRecord(entry)) {
+      diagnostics.push({
+        path: at,
+        expected: `mapping with ${FALSIFIABLE_ASSUMPTION_KEYS.join(", ")}`,
+        got: describeValue(entry),
+      });
+      return;
+    }
+    for (const key of Object.keys(entry)) {
+      if (!(FALSIFIABLE_ASSUMPTION_KEYS as readonly string[]).includes(key)) {
+        diagnostics.push({
+          path: `${at}.${key}`,
+          expected: `one of ${FALSIFIABLE_ASSUMPTION_KEYS.join(", ")}`,
+          got: "unknown key",
+        });
+      }
+    }
+    for (const key of FALSIFIABLE_ASSUMPTION_KEYS) {
+      checkNonBlankString(entry, key, `${at}.${key}`, diagnostics);
+    }
+    if (typeof entry.id === "string" && entry.id.trim().length > 0) {
+      const id = entry.id.trim();
+      if (seen.has(id)) {
+        diagnostics.push({
+          path: `${at}.id`,
+          expected: "an id used once in the list (compared after trimming)",
+          got: JSON.stringify(id),
+        });
+      }
+      seen.add(id);
+    }
+  });
+}
+
+/**
  * The `narrow_round` field of an implementer or reviewer briefing, against
  * the shape the Subagent input contract states and the rules of the Narrow
  * rounds section: a missing `replay_scope` is a warning (the implementer
@@ -779,6 +877,8 @@ export function validateBriefing(
   const knownFields: readonly string[] = [
     ...INPUT_CONTRACT_FIELDS,
     NARROW_ROUND_FIELD,
+    DIAGNOSIS_REQUEST_FIELD,
+    FALSIFIABLE_ASSUMPTIONS_FIELD,
   ];
   for (const key of Object.keys(parsed)) {
     if (key !== REMOVED_FIELD && !knownFields.includes(key)) {
@@ -810,6 +910,35 @@ export function validateBriefing(
     ROLES_WITH_RESTRICTED_FIELDS.includes(role)
   ) {
     checkNarrowRound(parsed, diagnostics, warnings);
+  }
+
+  // A field present with any value, null included, is judged: it is never
+  // read as an absent one.
+  if (role !== undefined) {
+    const carriers: [string, readonly BriefingRole[], () => void][] = [
+      [
+        DIAGNOSIS_REQUEST_FIELD,
+        DIAGNOSIS_REQUEST_ROLES,
+        () => checkDiagnosisRequest(parsed, diagnostics),
+      ],
+      [
+        FALSIFIABLE_ASSUMPTIONS_FIELD,
+        FALSIFIABLE_ASSUMPTIONS_ROLES,
+        () => checkFalsifiableAssumptions(parsed, diagnostics),
+      ],
+    ];
+    for (const [field, roles, check] of carriers) {
+      if (!Object.hasOwn(parsed, field)) continue;
+      if (roles.includes(role)) {
+        check();
+      } else {
+        diagnostics.push({
+          path: field,
+          expected: `absent on a ${role} briefing (only ${roles.join(" and ")} briefings carry it)`,
+          got: describeValue(parsed[field]),
+        });
+      }
+    }
   }
 
   if (role !== undefined) {

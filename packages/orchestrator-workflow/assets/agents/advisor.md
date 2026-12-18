@@ -76,3 +76,36 @@ would_change_recommendation_if:
 open_questions:
   - ""
 ```
+
+When the briefing sets `diagnosis_request: true`, add this block as a further
+top-level field of the same YAML return; a return without it is then a
+misfire. Without the request, omit it.
+
+```yaml
+plan_and_route:
+  consult_phase: pre_dispatch | post_failure
+  failure_class: spec | design | execution_depth
+  suggested_strength: same | stronger_model | strongest
+  invariant: ""
+  enforcement_site: ""
+  out_of_scope:
+    - ""
+  falsifiable_assumptions:
+    - id: A-1
+      assumption: ""
+      cheap_probe: ""
+```
+
+- `consult_phase`: `pre_dispatch` before the task's first implementation
+  round, `post_failure` after a failed one.
+- `failure_class`: `spec` when the requirement itself is open or
+  contradictory, which is the operator's question; `design` when the invariant
+  or the place that enforces it is wrong or missing; `execution_depth` when the
+  fix cannot be stated as an invariant and a boundary.
+- `suggested_strength`: the implementer strength relative to the last or
+  planned attempt. Name no tier or model; the orchestrator maps the value onto
+  what is installed.
+- `invariant`, `enforcement_site`, and `out_of_scope` hold no code and no
+  pseudocode.
+- `falsifiable_assumptions`: what the plan rests on, each with a cheap command
+  that would show it false.

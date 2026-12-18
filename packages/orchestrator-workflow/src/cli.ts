@@ -1875,7 +1875,7 @@ validateReviewReportCommand.exitOverride((err) => {
 const validateBriefingCommand = program
   .command("validate-briefing")
   .description(
-    "Check a subagent briefing's YAML against the Subagent input contract, the `narrow_round` field, and the org-local rules file; reports structural validity ONLY, never whether the briefing is adequate for its task, and never authorizes a spawn",
+    "Check a subagent briefing's YAML against the Subagent input contract, the optional `narrow_round`, `diagnosis_request` and `falsifiable_assumptions` fields, and the org-local rules file; reports structural validity ONLY, never whether the briefing is adequate for its task, and never authorizes a spawn",
   )
   .argument(
     "<file>",

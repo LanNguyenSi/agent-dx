@@ -9,12 +9,29 @@ briefing, before spawning the advisor, and before changing a model.
 ### Effort tiers
 
 - When tier variants are installed (manifest `tiers: true`), the orchestrator
-  picks the effort tier per task by complexity and risk, at its own judgment.
+  picks the effort tier per task at its own judgment.
   The unsuffixed default subagent is the normal case; `-high`/`-xhigh` fit
-  high-risk changes, hard problems, or repeated failed attempts. Record a
+  hard problems or repeated failed attempts. Record a
   non-default tier choice with a one-line reason in `03-decisions.md` when
   the task is non-trivial. The reviewer's default tier per change class comes
   from the Review method and reviewer tier by risk class section below.
+- Implementer tier and review class follow two separate axes. The review class
+  follows risk, as the section just named maps it. The implementer tier follows
+  reasoning depth: whether the invariant and its boundary can be stated before
+  editing. When they can, state them in the briefing; a high review class
+  alone does not raise the implementer.
+- Raising the implementer to `-xhigh`, or to the strongest model by a spawn
+  value, records in `03-decisions.md` why the
+  missing reasoning cannot be put into the briefing in advance. A negative
+  round after an adopted diagnosis plan is sufficient evidence to classify the
+  failure as `execution_depth` or `spec` (the `failure_class` values of the
+  Advisor output contract in [contracts](contracts.md)).
+- An advisor's `suggested_strength` maps onto the installed leaves like this.
+  `same` is the leaf of the last or planned attempt. `stronger_model` is the
+  next stronger model class, at a lower effort where the harness allows it, as
+  the escalation order in this section says. `strongest` is the strongest
+  implementer leaf or model available, with the reason the previous bullet
+  asks for.
 - A tier is a named routing leaf of one role: a model class plus an effort.
   It is not one model per tier name, and the effort is not always the one the
   name suggests: a `-low` leaf may run a stronger model class than another
@@ -58,7 +75,8 @@ briefing, before spawning the advisor, and before changing a model.
 - Where the harness lets the orchestrator set model or effort at spawn time
   and that value wins over the installed definition, a spawn value is the way
   to take a step that no tier names, for example the model class between an
-  implementer's `high` and `xhigh` leaf. Record it like any non-default tier
+  implementer's `high` and `xhigh` leaf. Read the installed leaf definition
+  before routing to it. Record it like any non-default tier
   choice. Where the installed definition wins over a spawn value, there is no
   such override: the choice is then between the installed variants, or a
   routing patch (shipped harnesses differ: in Claude Code the spawn value
@@ -127,8 +145,10 @@ judgment call, the same discretion already used for tier choice. The
 advisor returns a recommendation with options, pros, cons, and risk; the
 orchestrator still decides, and a critical risk still goes to the
 operator. When tier variants are installed, pick the advisor tier by the
-same complexity-and-risk judgment, defaulting to the unsuffixed subagent
-(already effort `high`) when unsure.
+complexity and risk of the question, defaulting to the unsuffixed subagent
+(already effort `high`) when unsure. The Round-2 halt rule of
+[review and recovery](review-and-recovery.md) says when the advisor briefing
+sets `diagnosis_request: true`.
 
 The advisor's model should be at least as strong as the model the
 orchestrator session runs on; an advisor weaker than the orchestrator is a
