@@ -3,7 +3,7 @@
 // and `@typescript-eslint/parser` (for the packs that read a syntax tree).
 //
 // Both need more than linear time on crafted input (a long run of `export `
-// for the TypeScript parser, a long run of `* ` or of quotes for `yaml`), and
+// for the TypeScript parser, of `* ` or of double quotes for `yaml`), and
 // the engine and every rule are synchronous, so one such file would hold up
 // the whole scan. The bound is the one `bounded-match.ts` uses for config
 // patterns: the parser call runs inside `vm`'s `runInContext({ timeout })`,

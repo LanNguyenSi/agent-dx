@@ -618,7 +618,7 @@ function applyAliasExpansion(
 // The YAML parser builds a token and a node for every item, some 800 bytes
 // of heap each, so a file of nothing but short list items costs about 200
 // times its size in memory, and crafted text (a long run of `* ` or of
-// quotes) costs it time that grows with the square of the length. A workflow
+// double quotes) costs it time that grows with the square of the length. A workflow
 // file is therefore parsed only up to `MAX_WORKFLOW_PARSE_BYTES` and only
 // within the parse time bound (`util/bounded-parse.ts`). Past either, the
 // parse is refused with a `ParseRefusedError`, which the engine reports as a
