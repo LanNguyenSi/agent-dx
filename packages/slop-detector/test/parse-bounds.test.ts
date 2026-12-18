@@ -635,20 +635,25 @@ describe("a pnpm-workspace.yaml whose YAML parse does not finish", () => {
         SLOW_YAML_BOUND_MS,
         SLOW_YAML.length,
       );
-      for (const _run of [1, 2]) {
-        const summary = checkFiles(files, phantomOptions());
+      const reads = () =>
+        parse.mock.calls.filter(([text]) => text === SLOW_YAML).length;
+      const readsAfterRun: number[] = [];
+      for (const scanned of [files.slice(0, 1), files, files]) {
+        const summary = checkFiles(scanned, phantomOptions());
+        readsAfterRun.push(reads());
         expect(summary.overBound).toEqual([report]);
         expect(summary.unparsed).toEqual([report]);
         expect(summary.warnings).toEqual([report]);
         // No finding rests on the names of the manifest nobody read.
         expect(summary.violations).toEqual([]);
-        expect(summary.filesScanned).toBe(2);
+        expect(summary.filesScanned).toBe(scanned.length);
       }
-      // Four lookups, two runs: the refused text was parsed, and waited for,
-      // once.
-      expect(
-        parse.mock.calls.filter(([text]) => text === SLOW_YAML),
-      ).toHaveLength(1);
+      // The first lookup waits for the bound; on a busy machine that is more
+      // than one call of the parser (see `runParseBounded`). No later lookup,
+      // in another directory or another run, parses the refused text again.
+      const [first] = readsAfterRun;
+      expect(first).toBeGreaterThan(0);
+      expect(readsAfterRun).toEqual([first, first, first]);
     },
     TRIP_TIMEOUT_MS,
   );
