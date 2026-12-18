@@ -1496,6 +1496,34 @@ describe("spec.md: at most 1000 errors in all", () => {
     );
   });
 
+  const twoFaults = `prose where an item belongs${cp(0x200b)}\n`.repeat(150);
+  const oneFault = `\n## Context\n\n${`a${cp(0x200b)}b\n`.repeat(150)}`;
+
+  it.each([
+    // [plain faulty lines, what follows them, how many forbidden characters
+    // are listed, the total]
+    ["the list is full before the code starts", 1200, oneFault, 0, 1350],
+    ["the list is full before the code is", 950, twoFaults, 25, 1250],
+    ["both are full at the same line", 800, twoFaults, 100, 1100],
+  ])(
+    "when %s, the entry of the document is the only one and the last",
+    (_name, plain, rest, forbidden, total) => {
+      const r = parseSpec(`${prose(plain)}${rest}`);
+      const errors = r.ok ? [] : r.errors;
+      expect(errors).toHaveLength(1001);
+      expect(
+        errors.filter((e) => e.code === "forbidden-character"),
+      ).toHaveLength(forbidden);
+      expect(
+        errors.flatMap((e, i) =>
+          e.code === "too-many-errors" ? [[i, e.message]] : [],
+        ),
+      ).toEqual([
+        [1000, `${total} errors in total; the first 1000 are listed`],
+      ]);
+    },
+  );
+
   it("states the total with the errors that the per-code limit left out when only one more is left out", () => {
     // 900 lines: 100 forbidden-character errors and their entry, and 899 of
     // the 900 unexpected-line errors fill the list; the 900th is the one left out.

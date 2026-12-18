@@ -192,28 +192,37 @@ export class ErrorSink {
       count.total += 1;
       if (count.total > MAX_ERRORS_PER_CODE) {
         const summary = tooManyErrors(code, count.total);
-        if (count.overflow) count.overflow.message = summary.message;
-        else {
-          count.overflow = summary;
-          this.errors.push(summary);
+        if (count.overflow) {
+          count.overflow.message = summary.message;
+          this.noteDocumentTotal();
+          return;
         }
-        this.noteDocumentTotal();
+        count.overflow = summary;
+        // In a full list the entry of the code is left out like any other,
+        // so the entry of the document stays the last one.
+        if (this.errors.length >= MAX_ERRORS_PER_DOCUMENT) this.leaveOut();
+        else this.errors.push(summary);
         return;
       }
     }
     // The whole document is listed up to the limit. From the next error on,
     // a single entry carries the running total.
     if (this.errors.length >= MAX_ERRORS_PER_DOCUMENT) {
-      this.leftOut += 1;
-      if (this.documentOverflow === undefined) {
-        this.documentOverflow = tooManyErrorsInDocument(this.added);
-        this.errors.push(this.documentOverflow);
-      } else this.noteDocumentTotal();
+      this.leaveOut();
       return;
     }
     const error: FormatError = { code, path, message };
     if (at !== undefined) error.line = at;
     this.errors.push(error);
+  }
+
+  /** Counts an entry the full list has no room for; the first adds the document's entry. */
+  private leaveOut() {
+    this.leftOut += 1;
+    if (this.documentOverflow === undefined) {
+      this.documentOverflow = tooManyErrorsInDocument(this.added);
+      this.errors.push(this.documentOverflow);
+    } else this.noteDocumentTotal();
   }
 
   /** Keeps the total in the document's entry current, once it exists. */

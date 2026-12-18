@@ -566,10 +566,11 @@ holds for `spec.md` and for the raw-text check of a YAML file. Over both, a
 document lists at most 1000 errors: when it has more, the first 1000 are
 listed and then one `too-many-errors` error at `$` states the total of all the
 errors found, including those that the two limits above left out. The entries
-of the first two limits are among the 1000. A document over the limit is still
-refused: no parser returns a value because later errors were not listed, and a
-document of 1000 errors or fewer lists the same errors as before, in the same
-order. This holds for every file the format parsers read (`spec.md`,
+of the first two limits are among the 1000; when the list is full before a code
+passes its limit, that code gets no entry of its own and only the total counts
+it. A document over the limit is still refused: no parser returns a value
+because later errors were not listed, and a document of 1000 errors or fewer
+lists the same errors as before, in the same order. This holds for every file the format parsers read (`spec.md`,
 `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json`, the
 evidence and the settings files). A message that says "N error(s)" names the
 number listed, not the total; the total is in the last entry.
