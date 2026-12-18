@@ -6185,9 +6185,10 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
   // far above the linear cost.
   it("run-expression: checks 1000000 characters of unclosed openers in linear time", () => {
     // With a `}}` early in the text only the text up to it is read; with none
-    // there is nothing to read. Both shapes must stay linear.
+    // there is nothing to read. Both shapes must stay linear. Each stays
+    // under the 1 MiB a workflow file may have to be parsed at all.
     for (const value of [
-      "echo ${{ ".repeat(250000),
+      "echo ${{ ".repeat(111111),
       `echo }} ${"${{ ".repeat(250000)}`,
     ]) {
       const text = [
@@ -6298,4 +6299,179 @@ describe("workflow-slop: expression and version-comment scans in linear time", (
     ).toHaveLength(0);
     expect(cpuMs(usage)).toBeLessThan(2000);
   }, 60000);
+
+  // The YAML parser compares every new key of a mapping with all keys before
+  // it, so a mapping of n keys cost n squared comparisons in every parse of
+  // the file (about 16 s for 30000 keys). The pack now asks that question in
+  // one pass, which leaves the cost linear in the number of keys.
+  //
+  // The guard measures CPU time at n and 4n keys, the fastest of interleaved
+  // rounds, and runs more rounds only while the ratio is above the bound (the
+  // method of the line-index guard in line-index.test.ts). Linear work gives
+  // a ratio of about 4, one comparison per pair of keys about 16; the bound
+  // sits between the two. The second row runs `unparseable-workflow` alone:
+  // it is the one rule that still needs the parser's duplicate-key errors,
+  // and among the other five its share of the time would hide a quadratic
+  // answer there.
+  const onlyRule = (ruleId: string) =>
+    mergeConfig({
+      rules: Object.fromEntries(
+        allPacks
+          .flatMap((p) => p.rules)
+          .filter((r) => r.pack === "workflow-slop" && r.id !== ruleId)
+          .map((r) => [r.id, { enabled: false }]),
+      ),
+    });
+  it.each([
+    [
+      "the keys of one mapping, every rule",
+      7500,
+      (n: number) => Array.from({ length: n }, (_, i) => `k${i}: v`).join("\n"),
+      () => defaultConfig(),
+    ],
+    [
+      "the keys of one mapping, unparseable-workflow alone",
+      7500,
+      (n: number) => Array.from({ length: n }, (_, i) => `k${i}: v`).join("\n"),
+      () => onlyRule("workflow-slop/unparseable-workflow"),
+    ],
+    [
+      "the jobs of a workflow, every rule",
+      2500,
+      (n: number) =>
+        [
+          "on: push",
+          "jobs:",
+          ...Array.from({ length: n }, (_, i) =>
+            [
+              `  j${i}:`,
+              "    runs-on: ubuntu-latest",
+              "    steps:",
+              "      - run: echo hi",
+            ].join("\n"),
+          ),
+        ].join("\n"),
+      () => defaultConfig(),
+    ],
+  ])(
+    "grows near-linearly when %s quadruple",
+    (_name, small, make, config) => {
+      const bound = 8;
+      const maxRounds = 4;
+      const runOnce = (count: number): number => {
+        const text = make(count);
+        const started = process.cpuUsage();
+        const findings = checkText(text, WORKFLOW_PATH, {
+          packs: allPacks,
+          config: config(),
+          packFilter: ["workflow-slop"],
+        });
+        const elapsed = cpuMs(process.cpuUsage(started));
+        expect(findings).toHaveLength(0);
+        return elapsed;
+      };
+      runOnce(small); // warm-up
+      let fastestSmall = Infinity;
+      let fastestLarge = Infinity;
+      let ratio = Infinity;
+      for (let round = 0; round < maxRounds && ratio >= bound; round++) {
+        fastestSmall = Math.min(fastestSmall, runOnce(small));
+        fastestLarge = Math.min(fastestLarge, runOnce(4 * small));
+        // A denominator this small would make the ratio noise.
+        expect(fastestSmall).toBeGreaterThan(5);
+        ratio = fastestLarge / fastestSmall;
+      }
+      expect(ratio).toBeLessThan(bound);
+    },
+    240000,
+  );
+
+  // The one-pass answer has to be the parser's own: the first error of a
+  // file is the one `YAML.parseDocument` records first, a repeated key
+  // included, wherever in its mapping the key repeats and whichever mapping
+  // it is.
+  it.each([
+    ["a repeat of the first key", ["a: 1", "a: 2"], 2, 1, "Map keys"],
+    [
+      "a repeat of a later key",
+      ["a: 1", "b: 2", "c: 3", "b: 4", "d: 5"],
+      4,
+      1,
+      "Map keys",
+    ],
+    [
+      "a repeat in the second of two nested mappings",
+      ["x:", "  a: 1", "  b: 2", "y:", "  c: 1", "  d: 2", "  c: 3"],
+      7,
+      3,
+      "Map keys",
+    ],
+    [
+      "a repeat in a flow mapping",
+      ["x: 1", "y: {a: 1, b: 2, a: 3}"],
+      2,
+      17,
+      "Map keys",
+    ],
+    [
+      "a repeat after an outer key that follows a nested mapping",
+      ["x:", "  a: 1", "y: 2", "x: 3"],
+      4,
+      1,
+      "Map keys",
+    ],
+    [
+      "another error before a repeated key",
+      ["a: [1, 2", "b: 1", "b: 2"],
+      2,
+      1,
+      "Flow sequence",
+    ],
+    [
+      "another error after a repeated key",
+      ["b: 1", "b: 2", "a: [1, 2"],
+      2,
+      1,
+      "Map keys",
+    ],
+    [
+      "an error and no repeated key among many keys",
+      ["a: 1", "b: 2", "c: 3", "d: 'open"],
+      4,
+      9,
+      "Missing closing 'quote",
+    ],
+  ])(
+    "unparseable-workflow reports the parser's first error for %s",
+    (_name, lines, line, column, message) => {
+      const v = runViolations(lines.join("\n")).filter(
+        (x) => x.ruleId === "workflow-slop/unparseable-workflow",
+      );
+      expect(v).toHaveLength(1);
+      expect([v[0].line, v[0].column]).toEqual([line, column]);
+      expect(v[0].message).toContain(message);
+    },
+  );
+
+  it.each([
+    [
+      "the same key names in sibling mappings",
+      ["x:", "  a: 1", "  b: 2", "y:", "  a: 1", "  b: 2"],
+    ],
+    [
+      "the same key names in the items of a list",
+      ["x:", "  - a: 1", "    b: 2", "  - a: 1", "    b: 2"],
+    ],
+    ["a number and the same digits as a string", ["1: a", "'1': b"]],
+    [
+      "a key of a nested mapping that repeats a key of the outer one",
+      ["a:", "  a: 1", "  b: 2", "b: 3"],
+    ],
+  ])("unparseable-workflow reports nothing for %s", (_name, lines) => {
+    expect(
+      runViolations(lines.join("\n")).filter(
+        (x) => x.ruleId === "workflow-slop/unparseable-workflow",
+      ),
+    ).toHaveLength(0);
+  });
 });

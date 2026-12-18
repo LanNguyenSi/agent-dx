@@ -73,6 +73,8 @@ interface BoundState {
   disabled: Set<string>;
   reported: Set<string>;
   pending: string[];
+  /** The entries of `pending` that name a file a parser refused. */
+  pendingUnparsed: string[];
   depth: number;
 }
 
@@ -83,6 +85,7 @@ function newState(): BoundState {
     disabled: new Set(),
     reported: new Set(),
     pending: [],
+    pendingUnparsed: [],
     depth: 0,
   };
 }
@@ -424,8 +427,22 @@ export function testStandalone(re: RegExp, input: string): boolean | "timeout" {
 // ─────────────────────────── run reports ───────────────────────────
 
 /**
+ * Adds the report for a file a parser refused (`util/bounded-parse.ts`) to
+ * the reports of the run on `config`. Unlike a pattern, a file is reported in
+ * every run that meets it, and once per run however many rules or passes
+ * asked for its parse.
+ */
+export function reportUnparsed(config: object, message: string): void {
+  const state = stateOf(config);
+  if (state.pendingUnparsed.includes(message)) return;
+  state.pending.push(message);
+  state.pendingUnparsed.push(message);
+}
+
+/**
  * Runs `run` and returns, with its value, the reports for every pattern that
- * went over the bound while it ran on `config`. Entry points nest
+ * went over the bound while it ran on `config`, and for every file a parser
+ * refused (`unparsed` lists those among `reports`). Entry points nest
  * (`checkPath` calls `checkFiles`): only the outermost call returns the
  * reports, the inner ones return none, so each reaches the caller once. A
  * pattern reported by an earlier run on the same config object is already
@@ -434,19 +451,24 @@ export function testStandalone(re: RegExp, input: string): boolean | "timeout" {
 export function runWithBoundReports<T>(
   config: object,
   run: () => T,
-): { value: T; reports: string[] } {
+): { value: T; reports: string[]; unparsed: string[] } {
   const state = stateOf(config);
   state.depth++;
   try {
     const value = run();
     state.depth--;
-    if (state.depth > 0) return { value, reports: [] };
+    if (state.depth > 0) return { value, reports: [], unparsed: [] };
     const reports = state.pending;
+    const unparsed = state.pendingUnparsed;
     state.pending = [];
-    return { value, reports };
+    state.pendingUnparsed = [];
+    return { value, reports, unparsed };
   } catch (err) {
     state.depth--;
-    if (state.depth === 0) state.pending = [];
+    if (state.depth === 0) {
+      state.pending = [];
+      state.pendingUnparsed = [];
+    }
     throw err;
   }
 }

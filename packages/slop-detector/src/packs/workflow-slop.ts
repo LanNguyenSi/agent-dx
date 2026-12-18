@@ -13,6 +13,13 @@ import {
   findAllRegexClosedBy,
   offsetToLineCol,
 } from "../util/text.js";
+import {
+  ParseRefusedError,
+  parseBoundMs,
+  parseSizeRefusal,
+  parseTimeoutRefusal,
+  runParseBounded,
+} from "../util/bounded-parse.js";
 import { DEFAULT_NODE20_ACTIONS } from "../data/node20-actions.js";
 import {
   DEFAULT_EXECUTED_ACTION_INPUTS,
@@ -606,13 +613,169 @@ function applyAliasExpansion(
   walk(root);
 }
 
+// ───────────────────────────── parse bounds ─────────────────────────────
+//
+// The YAML parser builds a token and a node for every item, some 800 bytes
+// of heap each, so a file of nothing but short list items costs about 200
+// times its size in memory, and crafted text (a long run of `* ` or of
+// quotes) costs it time that grows with the square of the length. A workflow
+// file is therefore parsed only up to `MAX_WORKFLOW_PARSE_BYTES` and only
+// within the parse time bound (`util/bounded-parse.ts`). Past either, the
+// parse is refused with a `ParseRefusedError`, which the engine reports as a
+// failed run; no rule of this pack returns "no findings" for such a file.
+
+/**
+ * The largest workflow file, in bytes, this pack hands to the YAML parser:
+ * 1 MiB, about twice the 500 KB above which GitHub Actions does not start a
+ * run from a workflow file. Like the read limit it has no configuration.
+ */
+const MAX_WORKFLOW_PARSE_BYTES = 1024 * 1024;
+
+/** What a parse reads: a `FileTarget`, or the path and text of one. */
+interface WorkflowSource {
+  path: string;
+  text: string;
+}
+
+// A refused file is refused once: every rule of the pack parses the file for
+// itself, and each of them would otherwise wait for the time bound again.
+// Keyed by the object the engine hands to every rule of a run.
+const refusedWorkflowSources = new WeakMap<WorkflowSource, ParseRefusedError>();
+
+/**
+ * `YAML.parseDocument` within the parse bounds. Throws `ParseRefusedError`
+ * for a file over the size limit or a parse that ran out of time, and
+ * whatever `YAML.parseDocument` throws.
+ */
+function parseWorkflowYaml(
+  file: WorkflowSource,
+  options: YAML.ParseOptions & YAML.DocumentOptions & YAML.SchemaOptions,
+): YAML.Document.Parsed {
+  const known = refusedWorkflowSources.get(file);
+  if (known) throw known;
+  const bytes = Buffer.byteLength(file.text, "utf8");
+  let refused: ParseRefusedError;
+  if (bytes > MAX_WORKFLOW_PARSE_BYTES) {
+    refused = parseSizeRefusal(
+      file.path,
+      "a workflow file",
+      bytes,
+      MAX_WORKFLOW_PARSE_BYTES,
+      "1 MiB",
+    );
+  } else {
+    // yaml keeps no state between calls (every call builds its own lexer,
+    // parser and composer), so an interrupted parse leaves nothing behind.
+    const bounded = runParseBounded(
+      parseBoundMs(file.text.length),
+      () => () => YAML.parseDocument(file.text, options),
+    );
+    if (bounded.finished) return bounded.value;
+    refused = parseTimeoutRefusal(file.path, "YAML", file.text.length);
+  }
+  refusedWorkflowSources.set(file, refused);
+  throw refused;
+}
+
+/** For a `catch` that turns a parser error into "nothing to report". */
+function rethrowParseRefused(err: unknown): void {
+  if (err instanceof ParseRefusedError) throw err;
+}
+
+// yaml checks every new key of a mapping against all keys before it, which
+// makes a mapping of n keys cost n squared comparisons. The check only adds
+// `DUPLICATE_KEY` errors; the tree is the same without it. So every parse
+// whose errors are not read switches it off (`uniqueKeys: false`), and the
+// one that reads them (`firstWorkflowParseError`) asks the same question in
+// linear time first.
+
+/**
+ * A `uniqueKeys` comparator that answers yaml's question for a whole mapping
+ * in one call per key instead of one per pair of keys.
+ *
+ * yaml calls the comparator as `(earlier key, new key)` for the keys before
+ * the new one, in order, and stops at the first `true`. So the first call
+ * for a new key carries the first key of its mapping, which identifies the
+ * mapping; the comparator looks the new key up in the set of that mapping's
+ * keys and returns `true` to end yaml's loop. Every key after the first of a
+ * mapping thus draws a `DUPLICATE_KEY` error, real or not, and
+ * `sawDuplicate` says whether any was real.
+ *
+ * `consistent` turns false when the calls do not arrive in that order (a
+ * second call for the same key, or a mapping identified by a key that was
+ * not its first): the answer cannot be trusted then, and the caller parses
+ * again with yaml's own check.
+ */
+class MappingKeyCheck {
+  sawDuplicate = false;
+  consistent = true;
+  private readonly keysOf = new WeakMap<object, Set<unknown>>();
+  private readonly laterKeys = new WeakSet<object>();
+  private current: unknown;
+
+  readonly compare = (first: unknown, key: unknown): boolean => {
+    if (
+      key === this.current ||
+      typeof first !== "object" ||
+      first === null ||
+      typeof key !== "object" ||
+      key === null
+    ) {
+      this.consistent = false;
+      return false;
+    }
+    this.current = key;
+    let keys = this.keysOf.get(first);
+    if (keys === undefined) {
+      if (this.laterKeys.has(first)) this.consistent = false;
+      keys = new Set();
+      this.keysOf.set(first, keys);
+      this.add(keys, first);
+    }
+    this.laterKeys.add(key);
+    this.add(keys, key);
+    return true;
+  };
+
+  /**
+   * yaml's own test: two keys are equal when both are scalars with `===`
+   * values. A set finds every such pair, and `NaN` twice besides (equal in a
+   * set, not under `===`); that false alarm only costs the second parse.
+   */
+  private add(keys: Set<unknown>, key: object): void {
+    if (!YAML.isScalar(key)) return;
+    if (keys.has(key.value)) this.sawDuplicate = true;
+    else keys.add(key.value);
+  }
+}
+
+/**
+ * The first error `YAML.parseDocument(text, {})` records for a workflow
+ * file, or `undefined` when it records none, in time linear in the number of
+ * keys. Throws like `parseWorkflowYaml`.
+ */
+function firstWorkflowParseError(
+  file: WorkflowSource,
+): YAML.YAMLParseError | undefined {
+  const check = new MappingKeyCheck();
+  const parsed = parseWorkflowYaml(file, { uniqueKeys: check.compare });
+  if (check.consistent && !check.sawDuplicate) {
+    // No key repeats, so every `DUPLICATE_KEY` error is the comparator's own.
+    return parsed.errors.find((error) => error.code !== "DUPLICATE_KEY");
+  }
+  // A key does repeat (or the comparator was not called as expected): the
+  // file is broken, and yaml's own check says where, within the same bound.
+  return parseWorkflowYaml(file, {}).errors[0];
+}
+
 /**
  * Parse a workflow file and resolve its YAML aliases in place (see the
- * section comment above). May throw, like `YAML.parseDocument`; callers
- * keep their own try/catch.
+ * section comment above). May throw, like `parseWorkflowYaml`; callers keep
+ * their own try/catch and let a `ParseRefusedError` through.
  */
-function loadWorkflowDocument(text: string): LoadedWorkflowDocument {
-  const doc = YAML.parseDocument(text, {});
+function loadWorkflowDocument(file: WorkflowSource): LoadedWorkflowDocument {
+  const text = file.text;
+  const doc = parseWorkflowYaml(file, { uniqueKeys: false });
   const aliasIssues: AliasIssue[] = [];
   const mergeKeys: MergeKeyHit[] = [];
   const duplicateKeys: AliasIssue[] = [];
@@ -736,8 +899,8 @@ function findCollectionKeys(
   return hits;
 }
 
-function loadWorkflowContents(text: string): unknown {
-  return loadWorkflowDocument(text).contents;
+function loadWorkflowContents(file: WorkflowSource): unknown {
+  return loadWorkflowDocument(file).contents;
 }
 
 /**
@@ -1043,17 +1206,18 @@ const unparseableWorkflow: Rule = {
   appliesTo: isRunScannedFile,
   check(ctx: RuleContext): Violation[] {
     const { file } = ctx;
-    let parsed: ReturnType<typeof YAML.parseDocument>;
+    let first: YAML.YAMLParseError | undefined;
     try {
-      parsed = YAML.parseDocument(file.text, {});
-    } catch {
+      first = firstWorkflowParseError(file);
+    } catch (err) {
+      rethrowParseRefused(err);
       // A hard throw (not the usual doc.errors-recording path): nothing
       // this rule can inspect either way.
       return [];
     }
-    if (parsed.errors.length === 0) return [];
-    const summary = firstParseErrorSummary(parsed.errors);
-    const pos = parsed.errors[0]?.linePos?.[0];
+    if (first === undefined) return [];
+    const summary = firstParseErrorSummary([first]);
+    const pos = first.linePos?.[0];
     return [
       {
         ruleId: unparseableWorkflow.id,
@@ -1096,8 +1260,9 @@ const unsupportedYamlConstruct: Rule = {
     const { file } = ctx;
     let loaded: LoadedWorkflowDocument;
     try {
-      loaded = loadWorkflowDocument(file.text);
-    } catch {
+      loaded = loadWorkflowDocument(file);
+    } catch (err) {
+      rethrowParseRefused(err);
       return [];
     }
     const at = (
@@ -1182,8 +1347,9 @@ function collectExpressionTexts(
   if (!isRunScannedFile(file)) return result;
   let doc: unknown;
   try {
-    doc = loadWorkflowContents(file.text);
-  } catch {
+    doc = loadWorkflowContents(file);
+  } catch (err) {
+    rethrowParseRefused(err);
     return result;
   }
   const runScalars: Array<{ value: string; range: [number, number, number] }> =
@@ -1249,8 +1415,9 @@ const runExpression: Rule = {
     const { file, config } = ctx;
     let doc: unknown;
     try {
-      doc = loadWorkflowContents(file.text);
-    } catch {
+      doc = loadWorkflowContents(file);
+    } catch (err) {
+      rethrowParseRefused(err);
       // Not valid YAML (or YAML.parseDocument threw for some other
       // reason): nothing this rule can safely inspect. Not this rule's
       // job to report a YAML-syntax error.
@@ -1509,8 +1676,9 @@ const node20ActionMajor: Rule = {
     const { file, config } = ctx;
     let doc: unknown;
     try {
-      doc = loadWorkflowContents(file.text);
-    } catch {
+      doc = loadWorkflowContents(file);
+    } catch (err) {
+      rethrowParseRefused(err);
       return [];
     }
     const usesRefs: Array<{ value: string; range: [number, number, number] }> =
@@ -3662,8 +3830,9 @@ interface AuditStepBlock {
 function collectAuditStepBlocks(file: FileTarget): AuditStepBlock[] {
   let loaded: LoadedWorkflowDocument;
   try {
-    loaded = loadWorkflowDocument(file.text);
-  } catch {
+    loaded = loadWorkflowDocument(file);
+  } catch (err) {
+    rethrowParseRefused(err);
     return [];
   }
   const steps: StepRunInfo[] = [];

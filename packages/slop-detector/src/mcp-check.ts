@@ -8,6 +8,7 @@ import path from "node:path";
 import { checkPath, checkText, summarize } from "./engine.js";
 import { defaultConfig, loadConfig } from "./config.js";
 import { packsByFilter } from "./packs/registry.js";
+import { describeFailure } from "./cli-render.js";
 import { sanitizeForLine } from "./util/terminal.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
 import { isInside, realPath, resolvesInside } from "./util/path-containment.js";
@@ -149,9 +150,10 @@ export function renderSummary(summary: CheckSummary): string {
     (w) => `slop-detector: warning: ${sanitizeForLine(w)}`,
   );
   if (summary.violations.length === 0) {
+    const failure = describeFailure(summary);
     lead.push(
-      (summary.overBound?.length ?? 0) > 0
-        ? `slop-detector: failed, not clean (${summary.filesScanned} file(s) scanned, ${summary.overBound?.length} config pattern(s) did not finish)`
+      failure !== undefined
+        ? `slop-detector: failed, not clean (${summary.filesScanned} file(s) scanned, ${failure})`
         : `slop-detector: clean (${summary.filesScanned} file(s) scanned)`,
     );
     return lead.join("\n");
@@ -180,7 +182,8 @@ export function renderSummary(summary: CheckSummary): string {
 
 /**
  * The `slop_check` tool result for a finished scan: the rendered text, plus
- * `isError` when a config pattern went over the match time bound. The scan
+ * `isError` when a config pattern went over the match time bound or a parser
+ * refused a file. The scan
  * ran to the end and the text carries every finding, but such a run failed,
  * the same outcome as the CLI's exit 2, so it is not reported as clean.
  */

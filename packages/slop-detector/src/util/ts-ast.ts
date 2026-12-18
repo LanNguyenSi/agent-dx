@@ -1,6 +1,12 @@
-import { parse } from "@typescript-eslint/parser";
+import { createRequire } from "node:module";
 import type { TSESTree } from "@typescript-eslint/types";
 import type { FileTarget } from "../types.js";
+import {
+  ParseRefusedError,
+  parseBoundMs,
+  parseTimeoutRefusal,
+  runParseBounded,
+} from "./bounded-parse.js";
 
 const CODE_EXTENSIONS = [
   ".ts",
@@ -34,31 +40,119 @@ export function isTypeScriptOrJavaScript(file: FileTarget): boolean {
   return CODE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
+// ─────────────────────── the parser instance ───────────────────────
+//
+// A parse that runs out of time is interrupted where it stands (see
+// `bounded-parse.ts`), and the TypeScript parser keeps state in module
+// variables that only the end of a parse resets (a counter in its scanner,
+// the set of positions it has ruled out as arrow functions). An instance
+// that was interrupted may therefore misread the next file, so it is never
+// used again: the next parse loads a new one.
+//
+// For that to be safe the instance has to be this module's own. Loaded the
+// usual way it would be the one in Node's module cache, shared with any other
+// code in the process that uses TypeScript, and an interruption here would
+// leave that code with the damaged instance. So the parser and the TypeScript
+// it runs on are loaded outside the cache: the cache entries of those
+// packages are set aside for the load and put back after it, and what the
+// load added is removed again.
+
+type ParserModule = typeof import("@typescript-eslint/parser");
+
+/** Module ids of the parser and of the TypeScript it runs on. */
+const PARSER_MODULE_ID =
+  /[\\/]node_modules[\\/](?:typescript|@typescript-eslint)[\\/]/;
+
+const PARSE_OPTIONS = {
+  loc: true,
+  range: true,
+  comment: true,
+  tokens: false,
+  ecmaVersion: "latest",
+  sourceType: "module",
+} as const;
+
+let parser: ParserModule | undefined;
+
+function loadPrivateParser(): ParserModule {
+  // A `require` of its own for every load: the module object behind it lists
+  // what it loaded, so a shared one would keep every discarded instance alive.
+  const load = createRequire(import.meta.url);
+  const cache = load.cache;
+  const setAside = new Map<string, NodeJS.Module | undefined>();
+  for (const id of Object.keys(cache)) {
+    if (!PARSER_MODULE_ID.test(id)) continue;
+    setAside.set(id, cache[id]);
+    delete cache[id];
+  }
+  try {
+    const loaded = load("@typescript-eslint/parser") as ParserModule;
+    // One parse outside any bound, so that whatever the parser loads or sets
+    // up on first use is complete before a parse can be interrupted.
+    loaded.parse("", PARSE_OPTIONS);
+    return loaded;
+  } finally {
+    for (const id of Object.keys(cache)) {
+      if (PARSER_MODULE_ID.test(id)) delete cache[id];
+    }
+    for (const [id, mod] of setAside) cache[id] = mod;
+  }
+}
+
 // One parse per file across the rule loop. The engine runs every rule of a
 // pack against the same FileTarget object reference, so a WeakMap keyed by
 // the target is sufficient — no need to plumb a parsed AST through
-// RuleContext.
-const parseCache = new WeakMap<FileTarget, ParseResult | ParseFailure>();
+// RuleContext. A refused parse is kept too, so the file waits for the bound
+// once and not once per rule.
+const parseCache = new WeakMap<
+  FileTarget,
+  ParseResult | ParseFailure | ParseRefusedError
+>();
 
+/**
+ * The syntax tree of a TypeScript or JavaScript file, or the parser's error
+ * for a file it rejects. Throws `ParseRefusedError` when the parse did not
+ * finish within the parse bound: the engine reports that as a failed run, a
+ * direct caller of a rule sees the error.
+ */
 export function parseTsFile(file: FileTarget): ParseResult | ParseFailure {
   const cached = parseCache.get(file);
+  if (cached instanceof ParseRefusedError) throw cached;
   if (cached) return cached;
   const isTsx =
     file.path.toLowerCase().endsWith(".tsx") ||
     file.path.toLowerCase().endsWith(".jsx");
   let result: ParseResult | ParseFailure;
   try {
-    const ast = parse(file.text, {
-      loc: true,
-      range: true,
-      comment: true,
-      tokens: false,
-      ecmaVersion: "latest",
-      sourceType: "module",
-      ecmaFeatures: { jsx: isTsx },
-    }) as ParsedTsFile;
-    result = { ok: true, ast };
+    const bounded = runParseBounded(
+      parseBoundMs(file.text.length),
+      () => {
+        // Loaded here, outside the bound, and again after an interruption.
+        const instance = (parser ??= loadPrivateParser());
+        return () =>
+          instance.parse(file.text, {
+            ...PARSE_OPTIONS,
+            ecmaFeatures: { jsx: isTsx },
+          });
+      },
+      {
+        interrupted: () => {
+          parser = undefined;
+        },
+      },
+    );
+    if (!bounded.finished) {
+      const refused = parseTimeoutRefusal(
+        file.path,
+        "TypeScript",
+        file.text.length,
+      );
+      parseCache.set(file, refused);
+      throw refused;
+    }
+    result = { ok: true, ast: bounded.value as ParsedTsFile };
   } catch (err) {
+    if (err instanceof ParseRefusedError) throw err;
     result = {
       ok: false,
       error: err instanceof Error ? err.message : String(err),
