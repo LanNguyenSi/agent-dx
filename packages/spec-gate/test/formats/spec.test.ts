@@ -1497,14 +1497,23 @@ describe("spec.md: at most 1000 errors in all", () => {
   });
 
   const twoFaults = `prose where an item belongs${cp(0x200b)}\n`.repeat(150);
-  const oneFault = `\n## Context\n\n${`a${cp(0x200b)}b\n`.repeat(150)}`;
+  const oneFault = (count: number) =>
+    `\n## Context\n\n${`a${cp(0x200b)}b\n`.repeat(count)}`;
 
   it.each([
     // [plain faulty lines, what follows them, how many forbidden characters
     // are listed, the total]
-    ["the list is full before the code starts", 1200, oneFault, 0, 1350],
+    ["the list is full before the code starts", 1200, oneFault(150), 0, 1350],
     ["the list is full before the code is", 950, twoFaults, 25, 1250],
     ["both are full at the same line", 800, twoFaults, 100, 1100],
+    [
+      "the entry of the code is the first left out",
+      900,
+      oneFault(101),
+      100,
+      1001,
+    ],
+    ["the entry of the code is the last error", 1200, oneFault(101), 0, 1301],
   ])(
     "when %s, the entry of the document is the only one and the last",
     (_name, plain, rest, forbidden, total) => {

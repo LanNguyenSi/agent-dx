@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- A document lists at most 1000 errors in all, over the existing limit of 100
-  for `forbidden-character` and for `context-heading-lookalike`. Past 1000 the
-  list ends with one `too-many-errors` error at `$` that states the total.
+- The error list of a document holds at most 1000 entries in all, over the
+  existing limit of 100 for `forbidden-character` and for
+  `context-heading-lookalike`. A longer list ends after 1000 with one
+  `too-many-errors` error at `$` that states the total.
   Before, a text with the same fault on every line (170,000 prose lines under
   `## Goal`, or 60,000 bad test-plan rows) gave an error list as long as the
-  text. A document over the limit is still refused, and a document with 1000
-  errors or fewer lists the same errors in the same order as before. A message
+  text. A document over the limit is still refused, and a list of
+  1000 entries or fewer is the same as before, in the same order. A message
   that prints "N error(s)" prints the number listed.
 - `intake file --carry-from` refuses a file of the old spec over the 4 MiB
   limit of the files of a spec directory before loading it (`carry-file-invalid`
