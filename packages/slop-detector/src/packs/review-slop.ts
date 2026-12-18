@@ -580,7 +580,7 @@ export function sentenceWindowContextWorkCount(): number {
  * boundary collapsed the window to whatever fragment happened to share a
  * physical line with the match, wrongly missing a context word one
  * wrapped line away (found via this pack's own dogfood run over
- * `docs/okf/log.md`, itself a hand-wrapped Markdown file). The heading
+ * `docs/okf-archive/log.md`, itself a hand-wrapped Markdown file). The heading
  * and list-item cases close the other direction: a heading's own words
  * ("## Review rounds") and a preceding list item's words are not part of
  * the following bullet's sentence, and without them a period-less bullet

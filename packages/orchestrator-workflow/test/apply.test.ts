@@ -652,7 +652,7 @@ describe("apply", () => {
 
   describe("concurrent applies against the same operator home", () => {
     // Protects the upsert path against silently dropping an unrelated,
-    // already-registered target on a sequential re-apply. See docs/okf/log.md
+    // already-registered target on a sequential re-apply. See docs/okf-archive/log.md
     // for the fix-round history (fix-round-1's re-read, fix-round-2's lock,
     // fix-round-3's setup/apply interleave and lock-hardening tests below).
     it("a target registered directly in the manifest between two sequential applies is not clobbered by the second apply's own registration", () => {

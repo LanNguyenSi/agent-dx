@@ -255,21 +255,24 @@ describe("check-release-changelogs.mjs", () => {
     expect(result.stderr).not.toMatch(/\[fresh-unreleased\]/);
   });
 
-  it("rule 3 (log-mention-anchor): fails on a bare CHANGELOG.md:<n> mention with no anchor", () => {
-    writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
-    writeLogMd("# Bundle log\n\nSee CHANGELOG.md:12 for details.\n");
-    const result = run([]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/\[log-mention-anchor\]/);
-  });
-
-  it("rule 3 does not fire when the mention carries an anchor", () => {
-    writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
-    writeLogMd(
-      '# Bundle log\n\nSee CHANGELOG.md:12#"did a thing" for details.\n',
-    );
-    const result = run([]);
-    expect(result.status).toBe(0);
+  it("rule 3 (log-line-citation): fails on a CHANGELOG.md:<n> mention in the active log, anchored or not; prose and a heading citation pass", () => {
+    const rows: { mention: string; status: number }[] = [
+      { mention: "See CHANGELOG.md:12 for details.", status: 1 },
+      { mention: "See CHANGELOG.md:12-14 for details.", status: 1 },
+      { mention: 'See CHANGELOG.md:12#"did a thing" for details.', status: 1 },
+      { mention: "See CHANGELOG.md:12-14#[1.0.0] for details.", status: 1 },
+      { mention: "The heading moved to lines 12 through 14.", status: 0 },
+      { mention: "See CHANGELOG.md:#[1.0.0] for details.", status: 0 },
+    ];
+    for (const row of rows) {
+      writePackage("widget", "1.0.0", CLEAN_CHANGELOG("1.0.0"));
+      writeLogMd(`# Bundle log\n\n${row.mention}\n`);
+      const result = run([]);
+      expect(result.status, row.mention).toBe(row.status);
+      if (row.status === 1) {
+        expect(result.stderr, row.mention).toMatch(/\[log-line-citation\]/);
+      }
+    }
   });
 
   it("rule 2 direction guard: fires on a prerelease bump rc.9 -> rc.10 (numeric segment compare, not lexical)", () => {

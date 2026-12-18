@@ -175,7 +175,7 @@ jobs:
   # packages/orchestrator-workflow/docs/okf -- the warn-only
   # okf-staleness.yml drift watch never blocks (see its own header
   # comment) before okf-kit's anchored citations (0.6.0). See
-  # packages/orchestrator-workflow/docs/okf/log.md for the rule contract,
+  # packages/orchestrator-workflow/docs/okf-archive/log.md for the rule contract,
   # the anchor count, and the residual gap this does not close. Note:
   # this job's check is required by the default-branch ruleset, so
   # "fails the build" blocks the merge for everyone except repository
@@ -241,7 +241,7 @@ jobs:
         # okf-kit from its own tree (other repos with a docs/okf bundle are
         # generated from packages/okf-kit/templates/okf-staleness.yml).
         #
-        # Evidence: see packages/orchestrator-workflow/docs/okf/log.md.
+        # Evidence: see packages/orchestrator-workflow/docs/okf-archive/log.md.
         shell: bash
         run: |
           install_cmd=(npm install -g okf-kit@0.30.1 --no-audit --no-fund)
@@ -375,7 +375,7 @@ jobs:
         # form citation (`path:#heading`, okf-kit 0.8.0's line-independent
         # citation form; the vast majority of this bundle's real anchors
         # are string-form, the heading and heading-section forms cover
-        # only CHANGELOG.md's citations, see docs/okf/log.md for the live
+        # only CHANGELOG.md's citations, see docs/okf-archive/log.md for the live
         # counts -- not hand-copied here since they drift as citations
         # are added or re-pointed), plus one deliberate violation of each
         # of --require-anchors' opt-in rules except
@@ -579,7 +579,7 @@ jobs:
           set +e
           # --require-anchors applies to the whole bundle with no
           # exemption: every full citation into an in-repo file must
-          # carry an anchor (history: docs/okf/log.md).
+          # carry an anchor (history: docs/okf-archive/log.md).
           okf-kit check --json "${BUNDLE_PATH}" \
             --require-anchors \
             > okf-anchor-report.json
@@ -866,7 +866,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-      - name: Check release CHANGELOG hygiene and log.md anchor mentions
+      - name: Check release CHANGELOG hygiene and log.md line-number mentions
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

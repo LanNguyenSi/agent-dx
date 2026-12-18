@@ -9,6 +9,8 @@ review:
   allowPaths:
     # OKF is a maintained evidence corpus that records review history by design.
     - "packages/orchestrator-workflow/docs/okf/**"
+    # The archived bundle log is the same evidence journal, moved out of the bundle unchanged.
+    - "packages/orchestrator-workflow/docs/okf-archive/**"
     # Changelogs intentionally record historical review outcomes.
     - "**/CHANGELOG.md"
     # This source file contains review-slop's literal rule examples.

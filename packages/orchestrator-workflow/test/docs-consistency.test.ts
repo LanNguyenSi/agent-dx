@@ -1767,7 +1767,7 @@ describe("every okf-kit@<version> pin under .github/workflows/ matches package.j
 // every src/*.ts module and every assets/templates/*.md plus
 // agents-md-section.md, closing the residual gap named in 578f5bfd round
 // 4 (D26). The per-category unanchored-citation counts this round found
-// and closed are not hand-duplicated here; see docs/okf/log.md's
+// and closed are not hand-duplicated here; see docs/okf-archive/log.md's
 // 2026-08-26 entry for the measured breakdown (D31 convention: numbers
 // live in the log, not in this comment, so they cannot drift out of sync
 // with a later re-measurement).
@@ -2014,7 +2014,7 @@ describe("the local anchor-not-on-last-line mirror stays in sync with okf-kit's 
  * 1-line insertion near the top of SKILL.md left 24 of the round-1
  * bundle's 46 SKILL.md-targeting anchors silently green (corrected
  * 2026-08-26, review round 4, D30: this comment previously said "21 of
- * 61", copied from a mismeasured round-1 total; see docs/okf/log.md).
+ * 61", copied from a mismeasured round-1 total; see docs/okf-archive/log.md).
  * Anchoring on the LAST line instead
  * closes that: the original last line falls out of the shifted window on
  * any k >= 1, not only large ones. Separately, an anchor text that recurs
@@ -2025,7 +2025,7 @@ describe("the local anchor-not-on-last-line mirror stays in sync with okf-kit's 
  * resolves its target among the kit-source categories this bundle
  * anchors, and asserts both properties against the real, current target
  * file content -- not the doc's own claim. This test was red against the
- * pre-round-2 anchors (see docs/okf/log.md for the failing counts) and is
+ * pre-round-2 anchors (see docs/okf-archive/log.md for the failing counts) and is
  * green after this round's anchor rewrite.
  */
 describe("every string-anchored docs/okf citation's anchor is load-bearing (last line, low-collision)", () => {
@@ -2251,7 +2251,7 @@ describe("every string-anchored docs/okf citation's anchor is load-bearing (last
  * redundant duplicate of it (round 1 of this same task dropped this
  * assertion on the mistaken premise that okf-kit's native rule was a
  * strict superset of it; that premise does not hold and this restores
- * the assertion -- see docs/okf/log.md for the correction). okf-kit
+ * the assertion -- see docs/okf-archive/log.md for the correction). okf-kit
  * resolves a bare basename citation (e.g. `SKILL.md:10`) via the citing
  * doc's own frontmatter `sources` list first (packages/okf-kit/src/
  * rules/citations-resolve.ts's path-resolution doc comment, step 1:
@@ -2270,7 +2270,7 @@ describe("every string-anchored docs/okf citation's anchor is load-bearing (last
  * list SKILL.md) trips this local assertion while okf-kit's own filter
  * stays at 0, because repo-wide `SKILL.md` is ambiguous between
  * packages/agent-primitives/assets/skill/SKILL.md and this package's own (see
- * docs/okf/log.md for the measured run).
+ * docs/okf-archive/log.md for the measured run).
  */
 describe("every docs/okf citation into a kit-source category this bundle anchors carries an anchor", () => {
   const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -2382,7 +2382,7 @@ describe("every docs/okf citation into a kit-source category this bundle anchors
   //
   // agent-tasks ca9d5048: the floor is set to 200, roughly two thirds of
   // the live count measured on this task's own committed tree (see
-  // docs/okf/log.md's 2026-08-26 entry for the exact figure), giving
+  // docs/okf-archive/log.md's 2026-08-26 entry for the exact figure), giving
   // headroom for the count to move around without the sanity check itself
   // needing a bump on every routine anchoring change, while still catching
   // a collection-logic regression that empties or badly shrinks `RESOLVE`.
@@ -2410,7 +2410,7 @@ describe("every docs/okf citation into a kit-source category this bundle anchors
  * commit message and this file's own comment had called "legitimate
  * deliberate partial citations, not drift" without individually checking
  * each one -- three sampled by hand were citing the wrong test entirely
- * (see docs/okf/log.md for the count found, the count fixed, and the
+ * (see docs/okf-archive/log.md for the count found, the count fixed, and the
  * three named examples).
  *
  * This test replaces the round-3 "end is a foreign head line" check with
@@ -3237,7 +3237,7 @@ describe("operator-install-and-registry.md's apply section states the pin gate's
  * `--require-anchors-allow 'README.md' ...`, exempting README.md and
  * INSTALL-AGENT.md's own citations from the anchor requirement. That
  * allowlist was removed once every citation into those two files was
- * anchored (see docs/okf/log.md's 2026-08-30 entry). Nothing pinned its
+ * anchored (see docs/okf-archive/log.md's 2026-08-30 entry). Nothing pinned its
  * absence, so a re-added allowlist flag on that step would silently
  * un-cover README.md/INSTALL-AGENT.md again with no test to catch it.
  */
@@ -3651,7 +3651,7 @@ describe("the mutation_probes block ends with replayed, and the reviewer contrac
 //       unrelated reason (a different claim, a different anchor) has not
 //       reviewed THIS anchor's occurrence there, so it must not silence
 //       this rule -- doc-wide claiming was tried and rejected (see
-//       docs/okf/log.md's agent-dx 5801bc29 entry) precisely because it
+//       docs/okf-archive/log.md's agent-dx 5801bc29 entry) precisely because it
 //       let an unrelated, same-file citation elsewhere in the document
 //       silently absorb a real re-point. Rules (b) and (c) partition the
 //       target file into "within the window" and "farther than the
@@ -3676,15 +3676,15 @@ describe("the mutation_probes block ends with replayed, and the reviewer contrac
 // SIBLING_GUARD_WINDOW is 20, widened from the round-1 value of 10 (round 2
 // D-010) once a real bundle case was measured to fall outside it: two
 // genuinely distinct sibling notes sharing identical text 20 lines apart
-// (see docs/okf/log.md for the measured hit counts at each window and the
+// (see docs/okf-archive/log.md for the measured hit counts at each window and the
 // re-triage of every additional hit the wider window surfaces). It is also
-// the boundary rule (c) uses to decide "farther than" (see docs/okf/log.md's
+// the boundary rule (c) uses to decide "farther than" (see docs/okf-archive/log.md's
 // agent-dx 5801bc29 entry for that rule's own introduction and measured
 // counts).
 // Every hit this window reports against the current bundle is read against
 // its real target file and the citing paragraph, then either fixed (a real
 // mis-pointed citation, or a disambiguated/lengthened anchor) or
-// allowlisted below with the specific reason found -- see docs/okf/log.md
+// allowlisted below with the specific reason found -- see docs/okf-archive/log.md
 // for the current measured counts, kept out of this comment per this
 // file's own D31 convention of leaving numbers to the log rather than
 // hand-writing them at two sites that can drift apart.
@@ -3743,16 +3743,13 @@ describe("the mutation_probes block ends with replayed, and the reviewer contrac
 // as the same latent, currently-unused-shape cost, not a new one.
 
 // Round 4 lows (agent-dx 4ece8e1e): hoisted to module scope, beside
-// `citationScanParagraphs`, so both consumers below (`extractSiblingGuard
-// Citations`'s continuation-vs-full-tail filter, and `checkLogCitations`'s
-// own continuation-form rule) read the SAME regex object rather than each
-// carrying its own byte-identical hand copy with no coupling between them
-// (round 2's sibling-guard copy and the log guard's own separate copy of
-// the same pattern, both previously declared locally inside each
-// function). A single definition makes a drift between the two copies
-// structurally impossible, rather than merely asserted: a real
-// continuation is never directly preceded by a bare path (e.g. a `.toml`
-// citation's own `:N-M#"..."` tail), regardless of which caller is asking.
+// `citationScanParagraphs`, so `extractSiblingGuardCitations`'s
+// continuation-vs-full-tail filter reads one shared regex object rather
+// than a hand copy declared locally inside the function. A single
+// definition makes a drift between copies structurally impossible, rather
+// than merely asserted: a real continuation is never directly preceded by
+// a bare path (e.g. a `.toml` citation's own `:N-M#"..."` tail),
+// regardless of which caller is asking.
 const PATH_SHAPED_BEFORE_RE = /[\w./-]+\.[A-Za-z0-9]+$/;
 
 interface CitationScanParagraph {
@@ -3774,10 +3771,8 @@ interface CitationScanParagraph {
 // forbids a newline inside the anchor (`"[^"\n`]*"`) by construction, so
 // the text has to be re-joined the way the wrap split it, first. That
 // join is this helper, shared by `extractSiblingGuardCitations` below
-// and by the `docs/okf/log.md` guard at the end of this file so the two
-// cannot drift apart again (round 3 hand-copied this function's fence
-// pass into that guard and left its throw behind; there is one copy
-// now). Each paragraph -- a run of consecutive non-blank lines, the same
+// (round 3 hand-copied this function's fence pass into a second guard
+// and left its throw behind; there is one copy now). Each paragraph -- a run of consecutive non-blank lines, the same
 // unit `governingPathByParagraph` binds a continuation citation within
 // -- is trimmed per line and joined with exactly ONE space, which is
 // what a hard wrap replaced; `lineOf` maps every joined offset back to
@@ -3893,8 +3888,7 @@ function extractSiblingGuardCitations(
   // extension is -- a real continuation is always preceded by prose or a
   // citation delimiter (`;`, `,`, whitespace), never directly by a bare
   // path. Round 4 lows: `PATH_SHAPED_BEFORE_RE` is the module-scope const
-  // beside `citationScanParagraphs`, shared with `checkLogCitations`'s own
-  // use of the same rule (no more hand-copied, driftable duplicate).
+  // beside `citationScanParagraphs` (no hand-copied, driftable duplicate).
   const scanned = citationScanParagraphs(
     docText,
     "citation-sibling-drift guard",
@@ -4474,7 +4468,7 @@ describe("citation-sibling-drift guard: fixtures reproduce the three review-batc
 
   // Round 2 (F4): the shape 3 fixture above is a deliberate near-miss (two
   // citations to slightly different ranges sharing one anchor text), not
-  // the real batch-39 geometry. The real case (docs/okf/log.md's
+  // the real batch-39 geometry. The real case (docs/okf-archive/log.md's
   // 2026-09-06T21:33:40Z entry) was one citation reused verbatim for two
   // claims -- a literal duplicate -- whose real, uncited sibling sat 15
   // lines below it, not the fixture's 10. This fixture reproduces that
@@ -4483,7 +4477,7 @@ describe("citation-sibling-drift guard: fixtures reproduce the three review-batc
   // (b) must not (no sibling RANGE exists yet to compare against, only a
   // repeated one); the corrected form re-points the second citation to
   // the real 15-line-distant sibling and is clean under both rules.
-  it("shape 3, real geometry (a literal duplicate, correct sibling 15 lines away, per docs/okf/log.md): drifted form is flagged by the duplicate rule and not the wrong-sibling rule, corrected form re-points to the real sibling and is clean under both rules", () => {
+  it("shape 3, real geometry (a literal duplicate, correct sibling 15 lines away, per docs/okf-archive/log.md): drifted form is flagged by the duplicate rule and not the wrong-sibling rule, corrected form re-points to the real sibling and is clean under both rules", () => {
     const target = buildSiblingGuardFixtureFile(35, {
       10: '      "...is a regression signal, reported as such (...) and resolved before the next reviewer spawn.",',
       25: '      "...is a regression signal, reported as such (...) and resolved before the next reviewer spawn.",',
@@ -4964,16 +4958,13 @@ describe("citation-sibling-drift guard: fixtures reproduce the three review-batc
     ).toBe(false);
   });
 
-  // Round 4 lows (agent-dx 4ece8e1e): the paragraph join through
-  // `citationScanParagraphs` is pinned at the log guard's own wrap
-  // fixtures (`checkLogCitations`, below), but `extractSiblingGuardCitations`
-  // is a separate function that also calls that helper, and nothing here
-  // pinned ITS OWN use of the join. A mutant that reverts
+  // Round 4 lows (agent-dx 4ece8e1e): `extractSiblingGuardCitations`
+  // calls `citationScanParagraphs`, and nothing pinned its use of the
+  // paragraph join. A mutant that reverts
   // `extractSiblingGuardCitations` alone back to a per-physical-line scan
   // (bypassing `citationScanParagraphs`) would still pass every fixture
   // above unchanged -- none of them puts a citation's own text across a
-  // hard line break -- while the log guard's fixtures, which exercise a
-  // different function, keep passing regardless. This fixture wraps BOTH
+  // hard line break. This fixture wraps BOTH
   // a full citation's anchor and a path-less continuation's anchor across
   // a hard line break in the same synthetic doc: a per-line reversion
   // cannot match either (the anchor's closing quote is on the next
@@ -5207,7 +5198,7 @@ function siblingGuardCitationAnchorKey(
 // consecutive review rounds found entries here that certified real
 // wrong-sibling drift, and both got in the same way -- the implementer
 // classified its own guard's hits and wrote a free-prose reason no test
-// could check. The classification is recorded in docs/okf/log.md; the
+// could check. The classification is recorded in docs/okf-archive/log.md; the
 // three machine-checked halves are `uncitedLines`/`secondCitationLine` and
 // `paragraphLine` (the geometry the verdict was reached against, re-checked
 // below) and `claim` (a falsifiable one-sentence statement a reviewer can
@@ -6286,81 +6277,6 @@ const SIBLING_GUARD_CLAIM_BOILERPLATE_TAIL =
 
 function siblingGuardClaimHasSubstance(claim: string): boolean {
   return !claim.includes(SIBLING_GUARD_CLAIM_BOILERPLATE_TAIL);
-}
-
-/**
- * The collapse class, as one mechanical rule: the same target LINE, cited
- * with the same anchor text more than once inside one paragraph, while
- * that anchor text occurs at SEVERAL lines of the target. That is the
- * fingerprint a re-point leaves when it searches the anchor's text and
- * takes an occurrence instead of deriving the site first -- and it is the
- * fingerprint the class left both times it shipped (three citations
- * collapsed onto one `it` block whose title text also sits at two sibling
- * `it` blocks; two citations collapsed onto one loop's cursor-advance
- * statement while a second loop carries the identical statement).
- *
- * This exists for `log.md`, which `ANCHOR_OKF_DOCS` excludes, so none of
- * the three rules above ever looked at it -- and the class's second
- * occurrence sat in the very log paragraph that records its first. Rule
- * (a) is this rule without the several-lines precondition; the
- * precondition is what keeps the check aimed at a COLLAPSE rather than at
- * a citation repeated for another reason. Measured on the bundle before
- * this round's corrections: rule (a) run unchanged over log.md reports
- * three hits, of which only one is a collapse (the corrected trio) and two
- * are the same single-occurrence target line cited twice in one sentence
- * under two spellings of its path, with no sibling line anywhere for a
- * citation to have collapsed onto; widening the pair check to the whole
- * document instead of one paragraph reports three further groups, all
- * legitimate repeats from unrelated paragraphs, which would each need an
- * exemption this file's allowlist reserves for an independent review pass.
- * With the precondition, and per paragraph, the corrected bundle reports
- * none, and no exemption is needed.
- *
- * Not run over the docs in `ANCHOR_OKF_DOCS`: rule (a) already covers them
- * more strictly, and several of its hits there are allowlisted repeats
- * this rule would report a second time, unexempted, under a different
- * name.
- */
-function findSameLineAnchorCollapses(
-  citations: SiblingGuardCitation[],
-  readTargetFile: (realPath: string) => string,
-): string[] {
-  const findings: string[] = [];
-  for (const list of groupSiblingGuardCitationsByParagraph(
-    citations,
-  ).values()) {
-    const groups = new Map<string, SiblingGuardCitation[]>();
-    for (const c of list) {
-      if (!c.isStringAnchor || c.anchorText === undefined) continue;
-      const key = `${c.real}:${c.start}-${c.end}#${c.anchorText}`;
-      const group = groups.get(key);
-      if (group) {
-        group.push(c);
-      } else {
-        groups.set(key, [c]);
-      }
-    }
-    for (const group of groups.values()) {
-      if (group.length < 2) continue;
-      const [first] = group;
-      const anchorText = first.anchorText as string;
-      const lines = stripSelfAllowlistSpan(readTargetFile(first.real)).split(
-        "\n",
-      );
-      const occurrences = lines.flatMap((line, index) =>
-        line.includes(anchorText) ? [index + 1] : [],
-      );
-      if (occurrences.length < 2) continue;
-      const docLines = group.map((c) => c.line).join(", ");
-      findings.push(
-        `same-line-anchor collapse: \`${first.citedPath}:${first.start}-${first.end}\` ` +
-          `cited ${group.length} times in one paragraph (doc line(s) ${docLines}) ` +
-          `while its anchor text sits at ${occurrences.length} lines of ` +
-          `${first.real} (${occurrences.join(", ")})`,
-      );
-    }
-  }
-  return findings;
 }
 
 describe("the citation-sibling-drift guard reports zero (unallowlisted) findings on the current bundle", () => {
@@ -7725,22 +7641,6 @@ describe("the citation-sibling-drift guard reports zero (unallowlisted) findings
       );
     });
   }
-
-  // The mechanical guard for the collapse class in log.md, the one bundle
-  // doc every rule above skips; see `findSameLineAnchorCollapses` for the
-  // rule itself and for the measured counts behind its two narrowings.
-  it("log.md: no same-line anchor collapse (one target line cited twice under one anchor whose text sits at several lines of that target)", () => {
-    const citations = extractSiblingGuardCitations(
-      readBundleDoc("log.md"),
-      resolveRealPath,
-    );
-    expect(
-      citations.length,
-      "log.md produced no resolved citations at all, so this check would be vacuous",
-    ).toBeGreaterThan(0);
-    const collapses = findSameLineAnchorCollapses(citations, readRepoFile);
-    expect(collapses, collapses.join("\n")).toEqual([]);
-  });
 });
 
 // agent-tasks b50fd903 review round 2 (MEDIUM 2), closed in round 3: the
@@ -7815,455 +7715,142 @@ describe("the three ANCHOR_CITATION_RE resolution sites stay wired to extractSib
   }
 });
 
-// agent-tasks b50fd903 review round 2 (MEDIUM 3), redesigned in round 3
-// per D-037: `docs/okf/log.md` is excluded from `ANCHOR_OKF_DOCS` (it is
-// the bundle's own changelog, not a knowledge doc) and therefore from
-// every guard above, and okf-kit's own citation grammar cannot see this
-// bundle's path-less continuation form at all (see the reason correction
-// next to `extractSiblingGuardCitations`'s own definition) -- so
-// citation-shaped historical text written into a log entry is read by
-// NOTHING. Round 1 of this task removed exactly such text from a log
-// entry (0f054d2) and round 2 wrote five more (see review round 2,
-// MEDIUM 3). Rather than another round of rephrasing that recurs on the
-// next entry, log.md gets its own guard: every full, anchored citation it
-// writes must still resolve at head (the target exists, the anchor text
-// sits somewhere inside the cited range), and it may never carry the
-// bundle's path-less continuation form at all, since that form has no
-// governing-citation semantics of its own here -- nothing in this bundle
-// resolves a continuation written in log.md against anything, so it can
-// only ever be stale prose masquerading as a citation. A historical value
-// belongs in plain prose instead (see the log entry this round adds for
-// the convention: "moved to lines N through M", not `` `:N-M#"..."` ``).
-describe("docs/okf/log.md's own citations resolve, and it carries no path-less continuation citation form (task agent-dx b50fd903, review round 3, D-037)", () => {
-  const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-  const readRepoFile = (relPath: string): string =>
-    readFileSync(`${repoRoot}/${relPath}`, "utf8");
-  const scopedResolve = anchorScopeResolve();
+// The active bundle log narrates history in prose and carries no
+// line-number citation. A line number in the log points at a file as it
+// stood on the day of the entry, so every pull request that moved a cited
+// file also had to move the number, and nothing but this repository's own
+// guards read the log at all. The entries that cite files by line number
+// sit unchanged in docs/okf-archive/log.md, outside the bundle, where
+// nobody re-points them. This guard keeps the active log free of the form:
+// a backticked or bare `path.ext:N` or `path.ext:N-M`, with or without an
+// anchor, and the path-less continuation `:N-M#anchor` (or `:N-M` closed by
+// a backtick) that follows a path named earlier in the entry. A position
+// belongs in prose ("moved to lines 12 through 14"). Heading-section
+// citations (`CHANGELOG.md:#[x.y.z]`), timestamps, versions and plain
+// prose do not match.
+const LOG_LINE_CITATION_RE =
+  /[\w./-]+\.[A-Za-z0-9]+:\d+(?:-\d+)?|(?<![\w.\]/-]):\d+(?:-\d+)?(?:#|`)/g;
 
-  // log.md narrates the whole package's history, so it cites files
-  // ANCHOR_OKF_DOCS's own resolver (`anchorScopeResolve`) never needed to
-  // know about: the package's own CHANGELOG/README/INSTALL-AGENT, and its
-  // docs/okf siblings by their own bare or full path. Extended here,
-  // local to this guard, rather than widening `anchorScopeResolve` itself
-  // for every other caller.
-  const EXTRA_LOG_CITATION_TARGETS: Record<string, string> = {
-    "CHANGELOG.md": "packages/orchestrator-workflow/CHANGELOG.md",
-    "packages/orchestrator-workflow/CHANGELOG.md":
-      "packages/orchestrator-workflow/CHANGELOG.md",
-    "INSTALL-AGENT.md": "packages/orchestrator-workflow/INSTALL-AGENT.md",
-    "packages/orchestrator-workflow/INSTALL-AGENT.md":
-      "packages/orchestrator-workflow/INSTALL-AGENT.md",
-    "README.md": "packages/orchestrator-workflow/README.md",
-    "assets/skill/SKILL.md":
-      "packages/orchestrator-workflow/assets/skill/SKILL.md",
-    "packages/orchestrator-workflow/README.md":
-      "packages/orchestrator-workflow/README.md",
-  };
-  for (const doc of ANCHOR_OKF_DOCS) {
-    EXTRA_LOG_CITATION_TARGETS[`docs/okf/${doc}`] =
-      `packages/orchestrator-workflow/docs/okf/${doc}`;
-    EXTRA_LOG_CITATION_TARGETS[
-      `packages/orchestrator-workflow/docs/okf/${doc}`
-    ] = `packages/orchestrator-workflow/docs/okf/${doc}`;
-  }
-
-  // Review round 3 (LOW), closed in round 4: a bare basename that BOTH
-  // the bespoke map above binds to this package's own file AND exists at
-  // the repository root is genuinely ambiguous -- `README.md:108` in a
-  // log entry could mean either, and the map silently picked this
-  // package's every time. Computed from the map and the disk rather than
-  // hand-listed, so it stays right when a root file of the same name is
-  // added or removed later; such a citation is reported unresolved with
-  // both candidates named, and the entry has to write the path out in
-  // full (`packages/orchestrator-workflow/README.md:108`), which both
-  // maps already accept. Residual, unchanged and named here: the deeper
-  // repo-wide basename ambiguity okf-kit reports (`SKILL.md` exists in
-  // more than one package) is still bound unconditionally, by
-  // `anchorScopeResolve()`'s own documented design, and this guard
-  // inherits that binding rather than second-guessing it.
-  const ROOT_AMBIGUOUS_BARE_NAMES = new Set(
-    Object.keys(EXTRA_LOG_CITATION_TARGETS).filter(
-      (name) =>
-        !name.includes("/") &&
-        EXTRA_LOG_CITATION_TARGETS[name] !== name &&
-        existsSync(`${repoRoot}/${name}`),
-    ),
-  );
-
-  interface LogPathResolution {
-    real?: string;
-    /** Why it did not resolve, for the failure message. */
-    reason?: string;
-  }
-
-  function resolveLogCitationPath(citedPath: string): LogPathResolution {
-    // Review round 3 (LOW), closed in round 4: the on-disk fallback below
-    // used to join `repoRoot` with the cited path unchecked, so a
-    // `../outside-target.md` citation resolved to a real file OUTSIDE the
-    // repository and was then read and anchor-checked against it. A `..`
-    // segment is never a legitimate citation in this bundle; reject it
-    // before any lookup, and assert containment on the fallback anyway
-    // (belt and braces for a path the segment check does not model).
-    if (citedPath.split("/").includes("..")) {
-      return {
-        reason:
-          "cited path escapes the repository with a `..` segment; write it repo-root-relative instead",
-      };
-    }
-    if (ROOT_AMBIGUOUS_BARE_NAMES.has(citedPath)) {
-      return {
-        reason:
-          `bare \`${citedPath}\` is ambiguous between ${EXTRA_LOG_CITATION_TARGETS[citedPath]} ` +
-          `and the repository root's own ${citedPath}; write the full repo-root-relative path`,
-      };
-    }
-    if (scopedResolve[citedPath]) return { real: scopedResolve[citedPath] };
-    if (EXTRA_LOG_CITATION_TARGETS[citedPath]) {
-      return { real: EXTRA_LOG_CITATION_TARGETS[citedPath] };
-    }
-    // Fallback for anything already fully repo-root-relative that the
-    // maps above do not name explicitly (e.g. a future citation into a
-    // sibling package): a real file on disk at exactly that path, inside
-    // the repository.
-    const candidate = resolvePath(repoRoot, citedPath);
-    if (
-      candidate.startsWith(`${resolvePath(repoRoot)}${sep}`) &&
-      existsSync(candidate)
-    ) {
-      return { real: citedPath };
-    }
-    return { reason: "no such file inside the repository" };
-  }
-
-  interface LogCitationCheckResult {
-    unresolvedFullCitations: string[];
-    anchorNotInRange: string[];
-    continuationForms: string[];
-    /** Anchored full citations this scan actually read and checked. */
-    fullCitationsChecked: number;
-  }
-
-  // Review round 3 (MEDIUM 2/3), closed in round 4: this scan used to
-  // hand-copy `extractSiblingGuardCitations`'s fence-skip pass -- without
-  // its unbalanced-fence throw, so one stray ``` anywhere in log.md
-  // silently excused every citation after it -- and to match per physical
-  // line, so any citation whose own text wrapped across a hard line break
-  // was invisible to BOTH rules below. Both closed by consuming the
-  // shared `citationScanParagraphs` helper (defined next to that
-  // function): one fence pass, one throw, and paragraph-joined text with
-  // an offset-to-line map, so a wrapped citation is matched and still
-  // reported at the physical line it starts on.
-  function checkLogCitations(
-    docText: string,
-    resolveRealPath: (citedPath: string) => LogPathResolution,
-    readTarget: (real: string) => string,
-  ): LogCitationCheckResult {
-    // The module-scope `PATH_SHAPED_BEFORE_RE` beside `citationScan
-    // Paragraphs` (round 4 lows: shared with `extractSiblingGuardCitations`
-    // above, no more hand-copied duplicate): a real continuation is never
-    // directly preceded by a bare path (e.g. a `.toml` citation's own
-    // `:N-M#"..."` tail), and this guard forbids the continuation FORM
-    // outright rather than resolving it, so it cannot reuse that
-    // function's resolved-citations return value to tell the two apart.
-    const unresolvedFullCitations: string[] = [];
-    const anchorNotInRange: string[] = [];
-    const continuationForms: string[] = [];
-    let fullCitationsChecked = 0;
-    const scanned = citationScanParagraphs(
-      docText,
-      "docs/okf/log.md citation guard",
+function findLogLineNumberCitations(docText: string): string[] {
+  const lines = docText.split("\n");
+  if (!lines.some((line) => /^- \S/.test(line))) {
+    throw new Error(
+      "bundle log has no entry (an empty or missing log would pass this guard without reading anything)",
     );
-    scanned.forEach((scan) => {
-      const text = scan.text;
-      const fullMatches = [...text.matchAll(ANCHOR_CITATION_RE)];
-      for (const m of fullMatches) {
-        const anchorRaw = m[4];
-        if (!anchorRaw || !anchorRaw.startsWith('"')) continue;
-        const citedPath = m[1];
-        const start = Number(m[2]);
-        const end = m[3] ? Number(m[3]) : start;
-        const rangeSuffix = m[3] ? `-${end}` : "";
-        const anchorText = anchorRaw.slice(1, -1);
-        const line = scan.lineOf(m.index!);
-        const resolved = resolveRealPath(citedPath);
-        const real = resolved.real;
-        if (real === undefined) {
-          unresolvedFullCitations.push(
-            `log.md:${line}: ${citedPath}:${start}${rangeSuffix} -- ${resolved.reason ?? "no such file"}`,
-          );
-          continue;
-        }
-        fullCitationsChecked++;
-        const targetLines = readTarget(real).split("\n");
-        const rangeLines = targetLines.slice(start - 1, end);
-        if (!rangeLines.some((l) => l.includes(anchorText))) {
-          anchorNotInRange.push(
-            `log.md:${line}: ${citedPath}:${start}${rangeSuffix}#"${anchorText}" -- anchor text not found inside its own cited range of ${real}`,
-          );
-        }
-      }
-      const continuationMatches = [
-        ...text.matchAll(ANCHOR_CONTINUATION_CITATION_RE),
-      ]
-        .filter(
-          (m) =>
-            !fullMatches.some(
-              (fm) =>
-                m.index! >= fm.index! && m.index! < fm.index! + fm[0].length,
-            ),
-        )
-        .filter((m) => !PATH_SHAPED_BEFORE_RE.test(text.slice(0, m.index!)));
-      for (const m of continuationMatches) {
-        continuationForms.push(
-          `log.md:${scan.lineOf(m.index!)}: \`${m[0]}\` -- path-less continuation citation form is forbidden in docs/okf/log.md (log.md has no governing-citation semantics; rephrase as plain prose)`,
-        );
-      }
-    });
-    return {
-      unresolvedFullCitations,
-      anchorNotInRange,
-      continuationForms,
-      fullCitationsChecked,
-    };
   }
+  // Code fences are scanned too: a citation inside a fence is still a line
+  // number in the log.
+  const findings: string[] = [];
+  lines.forEach((line, index) => {
+    for (const m of line.matchAll(LOG_LINE_CITATION_RE)) {
+      findings.push(
+        `log.md:${index + 1}: \`${m[0]}\` -- line-number citation in the active bundle log; write the position as prose (older entries sit in docs/okf-archive/log.md)`,
+      );
+    }
+  });
+  return findings;
+}
 
-  const FIXTURE_TARGET = "fake/target.ts";
-  const FIXTURE_TARGET_CONTENT = ["line one", "line two", "line three"].join(
-    "\n",
-  );
-  const fixtureResolve = (citedPath: string): LogPathResolution =>
-    citedPath === FIXTURE_TARGET
-      ? { real: FIXTURE_TARGET }
-      : { reason: "no such file inside the repository" };
-  const fixtureReadTarget = (real: string): string => {
-    if (real === FIXTURE_TARGET) return FIXTURE_TARGET_CONTENT;
-    throw new Error(`fixture readTarget: unexpected real path ${real}`);
-  };
+describe("the active bundle log carries no line-number citation", () => {
+  const FAILING_SPELLINGS: { name: string; entry: string; matched: string }[] =
+    [
+      {
+        name: "backticked path with a line",
+        entry: "see `src/cli.ts:12` for the change",
+        matched: "src/cli.ts:12",
+      },
+      {
+        name: "backticked path with a range",
+        entry: "see `src/cli.ts:12-14` for the change",
+        matched: "src/cli.ts:12-14",
+      },
+      {
+        name: "path with a line and a quoted anchor",
+        entry: 'see `CHANGELOG.md:120#"did a thing"` for the change',
+        matched: "CHANGELOG.md:120",
+      },
+      {
+        name: "path with a range and a bare anchor",
+        entry: "see `README.md:10-12#Heading` for the change",
+        matched: "README.md:10-12",
+      },
+      {
+        name: "path with a range and a bracketed anchor",
+        entry: "see `CHANGELOG.md:10-12#[0.65.0]` for the change",
+        matched: "CHANGELOG.md:10-12",
+      },
+      {
+        name: "path without backticks",
+        entry: "see src/cli.ts:12 for the change",
+        matched: "src/cli.ts:12",
+      },
+      {
+        name: "path-less continuation with a quoted anchor",
+        entry: 'it moved from `src/cli.ts:5#"a"` and the old value `:1-3#"b"`',
+        matched: ":1-3#",
+      },
+      {
+        name: "path-less continuation without an anchor",
+        entry: "the old value was `:93-94` before",
+        matched: ":93-94`",
+      },
+    ];
 
-  it("fixture: a full citation whose anchor text is not inside its own cited range fails", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:1#"line two"\` (stale: "line two" is on line 2, not inside the cited range 1-1).`,
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(result.anchorNotInRange.length).toBeGreaterThan(0);
-    expect(result.unresolvedFullCitations).toEqual([]);
-    expect(result.continuationForms).toEqual([]);
+  it("fails on every spelling the log has used, naming the log line", () => {
+    for (const row of FAILING_SPELLINGS) {
+      const findings = findLogLineNumberCitations(
+        ["# Bundle log", "", `- 2026-12-18T09:02:12Z, ${row.entry}.`].join(
+          "\n",
+        ),
+      );
+      expect(findings, row.name).toHaveLength(
+        row.name.startsWith("path-less continuation with a quoted") ? 2 : 1,
+      );
+      expect(findings.at(-1), row.name).toContain("log.md:3:");
+      expect(findings.at(-1), row.name).toContain(row.matched);
+    }
   });
 
-  it("fixture: a full citation into a nonexistent path fails", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      '- an entry citing `nope/does-not-exist.ts:1#"anchor"`.',
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(result.unresolvedFullCitations.length).toBeGreaterThan(0);
-    expect(result.continuationForms).toEqual([]);
-  });
-
-  it("fixture: a path-less continuation citation form fails, even when it would resolve", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:2#"line two"\` and, in the same paragraph, the old value \`:1#"line one"\`.`,
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(result.continuationForms.length).toBeGreaterThan(0);
-  });
-
-  it("fixture: a clean log entry (a resolving full citation, an old value described in plain prose) passes", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:2#"line two"\` only; the old value sat on line 1, described here in prose, not backticked as a citation.`,
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(result.unresolvedFullCitations).toEqual([]);
-    expect(result.anchorNotInRange).toEqual([]);
-    expect(result.continuationForms).toEqual([]);
-  });
-
-  // Round 4 (MEDIUM 2): the two rules above are matched over
-  // paragraph-joined text, so a citation that a hard wrap split across
-  // two physical lines is seen. Both fixtures fail under the round-3
-  // per-line scan and pass under this one; the wrap point sits inside the
-  // anchor string, which is where this bundle's own wraps land (the
-  // anchor is the longest part of a citation and the only part that
-  // contains spaces).
-  it("fixture: a full citation whose anchor wraps across a hard line break is still checked (a stale wrapped anchor fails)", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:1#"line one and`,
-      '  something that is not there"` across a wrapped line.',
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(
-      result.anchorNotInRange,
-      "a wrapped full citation with a bogus anchor must be reported",
-    ).toHaveLength(1);
-    expect(result.anchorNotInRange[0]).toContain("log.md:3");
-    expect(result.unresolvedFullCitations).toEqual([]);
-  });
-
-  it("fixture: a path-less continuation citation form that wraps across a hard line break is still flagged", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:2#"line two"\` and then, in the`,
-      '  same paragraph, the old value `:1#"line one is what it',
-      '  said"` written as a citation.',
-    ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(
-      result.continuationForms,
-      "the wrapped continuation form must be reported",
-    ).toHaveLength(1);
-    expect(result.continuationForms[0]).toContain("log.md:4");
-  });
-
-  // Round 4 (MEDIUM 3): the round-3 scan hand-copied the fence-skip pass
-  // without its throw, so a single stray ``` (this doc's own line 4 here)
-  // silently excused every citation after it -- a deliberately stale
-  // citation and a forbidden continuation both passed. The shared
-  // `citationScanParagraphs` helper throws instead.
-  it("fixture: a log that ends inside an unclosed ``` fence throws instead of silently excusing every citation after the stray delimiter", () => {
-    const doc = [
-      "# Bundle log",
-      "",
-      "- an entry.",
-      "```",
-      "",
-      `- an entry citing \`${FIXTURE_TARGET}:1#"line two"\` and \`:3#"line one"\`.`,
-    ].join("\n");
-    expect(() =>
-      checkLogCitations(doc, fixtureResolve, fixtureReadTarget),
-    ).toThrow(/unclosed code fence/);
-  });
-
-  it("fixture: a cited path escaping the repository with a `..` segment does not resolve", () => {
-    expect(resolveLogCitationPath("../outside-target.md").real).toBeUndefined();
-    expect(resolveLogCitationPath("../outside-target.md").reason).toContain(
-      "escapes the repository",
+  it("reports a citation inside a code fence at its own line", () => {
+    const fenced = findLogLineNumberCitations(
+      [
+        "# Bundle log",
+        "",
+        "- 2026-12-18T09:02:12Z, an entry.",
+        "",
+        "```",
+        "src/cli.ts:7",
+        "```",
+      ].join("\n"),
     );
-    expect(
-      resolveLogCitationPath("packages/orchestrator-workflow/../../README.md")
-        .real,
-    ).toBeUndefined();
-    // Round 4 lows (agent-dx 4ece8e1e): the `..`-segment rejection above
-    // fires before the on-disk fallback ever runs, so it cannot pin the
-    // fallback's OWN containment check. `/etc/hosts` carries no `..`
-    // segment and reliably exists on disk (macOS and Linux CI runners
-    // alike), so it reaches the fallback: `path.resolve(repoRoot,
-    // "/etc/hosts")` discards `repoRoot` (an absolute second argument
-    // wins), leaving a candidate outside the repository that only the
-    // `candidate.startsWith(repoRoot + sep)` conjunct rejects.
-    // Neutralising that conjunct to `true &&` would let this resolve
-    // (the file exists), silently reading and anchor-checking a real
-    // file outside the repository. Assert the premise first: a runner
-    // where this file is absent would otherwise pass this fixture for
-    // the wrong reason (nothing to wrongly resolve, not the conjunct
-    // correctly rejecting it).
-    expect(existsSync("/etc/hosts")).toBe(true);
-    expect(resolveLogCitationPath("/etc/hosts").real).toBeUndefined();
-    // Round 4 lows, review round 2 finding 1: the containment conjunct
-    // is `candidate.startsWith(`${resolvePath(repoRoot)}${sep}`)`, with a
-    // trailing `${sep}`. Dropping just that suffix (leaving a bare
-    // `startsWith(repoRoot)`) is not caught by `/etc/hosts` above, since
-    // that candidate does not even share `repoRoot` as a string prefix.
-    // A sibling directory whose name extends `repoRoot`'s own basename
-    // (`${repoRoot}-other`) does share the prefix without being inside
-    // it, and pins the `${sep}` suffix specifically.
-    const siblingDir = `${resolvePath(repoRoot)}-other`;
-    const siblingFile = `${siblingDir}/README.md`;
-    mkdirSync(siblingDir, { recursive: true });
-    writeFileSync(siblingFile, "not part of this repository\n");
-    try {
-      expect(existsSync(siblingFile)).toBe(true);
-      expect(resolveLogCitationPath(siblingFile).real).toBeUndefined();
-    } finally {
-      rmSync(siblingDir, { recursive: true, force: true });
-    }
+    expect(fenced).toHaveLength(1);
+    expect(fenced[0]).toContain("log.md:6:");
   });
 
-  it("fixture: a bare basename that also exists at the repository root is reported ambiguous, not silently bound to this package's own file", () => {
-    // Computed, not assumed: this only pins behaviour for the bare names
-    // that really are ambiguous on disk right now, and states the
-    // guard's contract for each side.
-    expect(
-      ROOT_AMBIGUOUS_BARE_NAMES.size,
-      "no bare basename in the log-citation map collides with a repository-root file any more; drop this fixture or pick a new example",
-    ).toBeGreaterThan(0);
-    for (const name of ROOT_AMBIGUOUS_BARE_NAMES) {
-      const bare = resolveLogCitationPath(name);
-      expect(bare.real, `bare ${name} must not resolve`).toBeUndefined();
-      expect(bare.reason).toContain("ambiguous");
-      const explicit = EXTRA_LOG_CITATION_TARGETS[name];
-      expect(resolveLogCitationPath(explicit).real).toBe(explicit);
-    }
-  });
-
-  // Round 4 lows, review round 2 finding 2: `PATH_SHAPED_BEFORE_RE` (the
-  // module-scope const, shared with the sibling-drift guard above) has
-  // two consumers; the sibling guard's own use was already pinned
-  // (`.toml`-shaped continuation tails there), but this guard's own
-  // `.filter((m) => !PATH_SHAPED_BEFORE_RE.test(...))` line had no fixture
-  // of its own, so replacing it with `() => true` still passed every
-  // existing test here. `ANCHOR_CITATION_RE`'s extension allowlist
-  // (ts|js|mjs|md|yml|yaml|json) never matches `.toml`, so a `.toml`
-  // citation's own `:N-M#"..."` tail produces no `fullMatches` entry to
-  // overlap against, and would otherwise be misread as a real,
-  // path-less continuation.
-  it('fixture: a `.toml`-style path\'s own `:N-M#"..."` tail is not reported as a forbidden continuation form', () => {
+  it("passes plain prose, timestamps, version numbers and heading-section citations", () => {
     const doc = [
       "# Bundle log",
       "",
-      '- an entry citing `fake/config.toml:12-18#"some setting"`.',
+      "- 2026-12-18T09:02:12Z, orchestrator-workflow 0.65.0 release: the CHANGELOG heading moved to lines 12 through 14 (written as prose), `okf-kit@0.30.1` stayed, and `CHANGELOG.md:#[0.65.0]` names a heading, not a line.",
+      "- 2026-12-17T17:17:02Z, ran 3 of 5 checks at 10:30 and 11:45:20, see src/cli.ts and the `test/docs-consistency.test.ts` file.",
     ].join("\n");
-    const result = checkLogCitations(doc, fixtureResolve, fixtureReadTarget);
-    expect(result.continuationForms).toEqual([]);
+    expect(findLogLineNumberCitations(doc)).toEqual([]);
   });
 
-  // Round 4 (MEDIUM 3), the paired half of the fence throw: a scan that
-  // found nothing at all is indistinguishable, from the two assertions
-  // below, from a clean log. The live count is computed here, at
-  // collection time, and carried in the test's own NAME -- the same
-  // `liveLog` object the assertions read, so title and verdict cannot
-  // diverge -- rather than hand-written into this file, the CHANGELOG or
-  // a log entry, where it would drift on the next edit (D-050; the
-  // unanchored-citation brake above uses the same shape). Read the
-  // current number off the passing test's own name:
-  // `npx vitest run test/docs-consistency.test.ts -t "anchored full
-  // citations of docs/okf/log.md"`. The floor keeps headroom below the
-  // live count for the same reason the brake's does.
-  const liveLog = checkLogCitations(
-    readRepoFile("packages/orchestrator-workflow/docs/okf/log.md"),
-    resolveLogCitationPath,
-    readRepoFile,
-  );
-
-  it(`read and checked ${liveLog.fullCitationsChecked} anchored full citations of docs/okf/log.md (sanity: this guard did not go blind on the real file)`, () => {
-    expect(liveLog.fullCitationsChecked).toBeGreaterThan(20);
+  it("cannot pass by reading nothing: a log without an entry throws", () => {
+    expect(() => findLogLineNumberCitations("")).toThrow(/no entry/);
+    expect(() => findLogLineNumberCitations("# Bundle log\n\n")).toThrow(
+      /no entry/,
+    );
   });
 
-  it("every anchored full citation in docs/okf/log.md resolves at head (path exists, anchor text inside the cited range)", () => {
-    expect(
-      liveLog.unresolvedFullCitations,
-      liveLog.unresolvedFullCitations.join("\n"),
-    ).toEqual([]);
-    expect(
-      liveLog.anchorNotInRange,
-      liveLog.anchorNotInRange.join("\n"),
-    ).toEqual([]);
-  });
-
-  it("docs/okf/log.md carries no anchored, path-less continuation citation form", () => {
-    expect(
-      liveLog.continuationForms,
-      liveLog.continuationForms.join("\n"),
-    ).toEqual([]);
+  it("the active docs/okf/log.md has none, and the file is not empty", () => {
+    const logText = readFileSync(
+      fileURLToPath(new URL("../docs/okf/log.md", import.meta.url)),
+      "utf8",
+    );
+    const findings = findLogLineNumberCitations(logText);
+    expect(findings, findings.join("\n")).toEqual([]);
   });
 });
 
@@ -9787,100 +9374,6 @@ describe("citation-sibling-drift guard: the allowlist array's own span is exclud
         (real) => contents[real],
       ),
     ).toEqual(["pkg/carrier.ts"]);
-  });
-});
-
-// The collapse rule's OWN pin (round-3 review, MEDIUM). Running a rule
-// over the real bundle only proves the bundle is clean right now; it
-// cannot tell a working rule from one that answers nothing, which is
-// exactly how a guard goes blind under a later refactor. Neutering
-// `findSameLineAnchorCollapses` (an early `return findings;`) left the
-// whole suite green before these cases existed. Same idiom as the other
-// collectors' synthetic fixtures in this file, and appended at the end so
-// no cited line above moves.
-describe("findSameLineAnchorCollapses itself reports and abstains", () => {
-  const cite = (over: Partial<SiblingGuardCitation>): SiblingGuardCitation => ({
-    citedPath: "test/synthetic.test.ts",
-    real: "packages/orchestrator-workflow/test/synthetic.test.ts",
-    start: 20,
-    end: 20,
-    anchorRaw: '"a shared title"',
-    isStringAnchor: true,
-    anchorText: "a shared title",
-    line: 100,
-    paragraphId: 1,
-    ...over,
-  });
-
-  // The anchor text sits at two lines of the target: the precondition that
-  // makes a repeated citation look like a collapse rather than a repeat.
-  const TARGET_WITH_SIBLING = [
-    "before",
-    'it("a shared title", () => {',
-    "between",
-    'it("a shared title", () => {',
-    "after",
-  ].join("\n");
-
-  // The same anchor at exactly ONE line: nothing for a citation to have
-  // collapsed onto, which is the narrowing the rule's comment defends.
-  const TARGET_SINGLE_OCCURRENCE = [
-    "before",
-    'it("a shared title", () => {',
-    "after",
-  ].join("\n");
-
-  it("reports one collapse when a paragraph cites one target line twice under an anchor that sits at several lines", () => {
-    const findings = findSameLineAnchorCollapses(
-      [cite({ line: 100 }), cite({ line: 102 })],
-      () => TARGET_WITH_SIBLING,
-    );
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toContain("same-line-anchor collapse");
-    expect(findings[0]).toContain("doc line(s) 100, 102");
-    expect(findings[0]).toContain("2, 4");
-  });
-
-  it("abstains when the anchor text occurs at only one line of the target (a repeat, not a collapse)", () => {
-    expect(
-      findSameLineAnchorCollapses(
-        [cite({ line: 100 }), cite({ line: 102 })],
-        () => TARGET_SINGLE_OCCURRENCE,
-      ),
-    ).toEqual([]);
-  });
-
-  it("abstains across paragraphs: the same line cited from two paragraphs is not a collapse", () => {
-    expect(
-      findSameLineAnchorCollapses(
-        [
-          cite({ line: 100, paragraphId: 1 }),
-          cite({ line: 200, paragraphId: 2 }),
-        ],
-        () => TARGET_WITH_SIBLING,
-      ),
-    ).toEqual([]);
-  });
-
-  // The anchor text is DEFINED here while `isStringAnchor` is false, so the
-  // string-anchor filter is the only thing that rejects these two: with an
-  // undefined anchor text (the shape real extraction produces for a
-  // non-string anchor) the later occurrences precondition would abstain on
-  // its own and this case would pass against a rule whose filter had been
-  // deleted. Round-3 fix review, LOW: the first version of this case set
-  // both fields and pinned nothing. The state is unreachable through
-  // `extractSiblingGuardCitations`, which sets the text iff the anchor is a
-  // string, so the filter is defense in depth; this pins it as such.
-  it("abstains for citations carrying no string anchor", () => {
-    expect(
-      findSameLineAnchorCollapses(
-        [
-          cite({ line: 100, isStringAnchor: false }),
-          cite({ line: 102, isStringAnchor: false }),
-        ],
-        () => TARGET_WITH_SIBLING,
-      ),
-    ).toEqual([]);
   });
 });
 

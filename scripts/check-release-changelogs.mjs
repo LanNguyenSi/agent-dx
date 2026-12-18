@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Guard: release-time CHANGELOG hygiene for every published package that
- * keeps a CHANGELOG.md, plus an anchor rule for the OW bundle log.
+ * keeps a CHANGELOG.md, plus a line-number rule for the OW bundle log.
  *
  * Why this exists (rationale and motivating incidents are recorded in
  * packages/orchestrator-workflow/CHANGELOG.md's entry introducing the
@@ -11,14 +11,14 @@
  * CHANGELOG's top heading unmoved (the cut was forgotten), or when a cut
  * heading landed above a still-populated `[Unreleased]` section (the
  * bullets were never moved under it). Separately, packages/orchestrator-
- * workflow/docs/okf/log.md narrates release history in prose, but two
- * past entries wrote a live `CHANGELOG.md:<n>` citation instead of prose
- * or an anchor; the next release cut shifted the CHANGELOG's lines out
- * from under both, and okf-kit's citation checker cannot tell a citation
- * that now resolves to unrelated content from one that never drifted
- * (there is no "this used to point somewhere else" signal once the
- * shift has already happened). Both mistakes were only caught by hand
- * during review. This script closes both gaps mechanically.
+ * workflow/docs/okf/log.md narrates release history in prose, but past
+ * entries wrote a live `CHANGELOG.md:<n>` citation instead of prose; the
+ * next release cut shifted the CHANGELOG's lines out from under them, and
+ * okf-kit's citation checker cannot tell a citation that now resolves to
+ * unrelated content from one that never drifted (there is no "this used
+ * to point somewhere else" signal once the shift has already happened).
+ * Both mistakes were only caught by hand during review. This script closes
+ * both gaps mechanically.
  *
  * Rules:
  *  1. version-heading: for every packages/<name>/ with a non-private
@@ -42,16 +42,15 @@
  *     this rule is skipped with a printed notice ("skipping rule 2..."),
  *     never silently: rule 1 still runs standalone against master with
  *     no --base since it needs no history at all.
- *  3. log-mention-anchor: any `CHANGELOG.md:<n>` or `CHANGELOG.md:<n>-<m>`
- *     mention anywhere in packages/orchestrator-workflow/docs/okf/log.md
- *     that is not immediately followed by an okf-kit anchor (bare
- *     `#word`/`#[...]`, or quoted `#"..."`) fails. This is narrower than
- *     okf-kit's own `anchor-required` (--require-anchors) rule, which
- *     exempts log.md as a reserved doc; this rule exists precisely to
- *     cover that exemption for the one CHANGELOG.md-shaped mention
- *     pattern log.md's own convention already forbids writing bare (see
- *     log.md's repeated "historical line numbers in this log are written
- *     as prose, not citation syntax" notes).
+ *  3. log-line-citation: any `CHANGELOG.md:<n>` or `CHANGELOG.md:<n>-<m>`
+ *     mention anywhere in the active
+ *     packages/orchestrator-workflow/docs/okf/log.md fails, with or
+ *     without an okf-kit anchor after it. The active log carries no
+ *     line-number citation at all (the guard in that package's
+ *     test/docs-consistency.test.ts covers every file; this rule is the
+ *     release-time subset for the one file whose lines every release cut
+ *     moves, and runs without a test suite). The older entries that cite
+ *     lines sit in docs/okf-archive/log.md, which this rule does not read.
  *  4. empty-release-section: the first release heading (the same one
  *     rule 1 checks) must have a non-whitespace body before the next
  *     `## [` heading or end of file. A cut that moves the heading but
@@ -168,13 +167,8 @@ const VERSION_HEADING_RE = new RegExp(
 );
 const UNRELEASED_HEADING_RE = /^## \[Unreleased\]\s*\n/m;
 const NEXT_HEADING_RE = /^## \[/m;
-// A `CHANGELOG.md:<n>` or `CHANGELOG.md:<n>-<m>` mention, captured with its
-// trailing text so the anchor check below can look at what follows without
-// a second pass over the file.
+// A `CHANGELOG.md:<n>` or `CHANGELOG.md:<n>-<m>` mention.
 const LOG_MENTION_RE = /CHANGELOG\.md:\d+(?:-\d+)?/g;
-// An okf-kit anchor immediately after a mention's range: bare
-// (`#0.24.0`, `#[0.24.0]`) or double-quoted (`#"..."`).
-const ANCHOR_AFTER_RE = /^#(?:"[^"]*"|[\w.[\]-]+)/;
 
 // Module-level, but assigned once in main() before any other function
 // runs: lets --root override the default repo root without threading it
@@ -529,23 +523,19 @@ function checkFreshUnreleased(name, resolvedBase, findings) {
   }
 }
 
-function checkLogMentionAnchors(findings) {
+function checkLogLineCitations(findings) {
   if (!existsSync(LOG_MD)) {
     return;
   }
   const relLog = relative(REPO_ROOT, LOG_MD);
   const content = readFileSync(LOG_MD, "utf8");
   for (const match of content.matchAll(LOG_MENTION_RE)) {
-    const after = content.slice(match.index + match[0].length);
-    if (ANCHOR_AFTER_RE.test(after)) {
-      continue;
-    }
     const line = content.slice(0, match.index).split("\n").length;
     findings.push({
       file: relLog,
       line,
-      rule: "log-mention-anchor",
-      message: `"${match[0]}" has no okf-kit anchor (#anchor / #"...") immediately after its range; write it as prose or add an anchor`,
+      rule: "log-line-citation",
+      message: `"${match[0]}" is a line-number citation in the active bundle log; write the position as prose (older entries sit in docs/okf-archive/log.md)`,
     });
   }
 }
@@ -596,7 +586,7 @@ function main() {
     }
   }
 
-  checkLogMentionAnchors(findings);
+  checkLogLineCitations(findings);
 
   if (findings.length > 0) {
     for (const f of findings) {
