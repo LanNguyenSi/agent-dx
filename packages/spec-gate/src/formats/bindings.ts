@@ -62,7 +62,7 @@ function parseBinding(
   tpId: string,
   raw: unknown,
 ): Binding | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   const rowName = `binding ${tpId}`;
   if (!isRecord(raw)) {
     sink.add(
@@ -174,7 +174,7 @@ function parseBinding(
     );
     if (v !== undefined) out.notes = v;
   }
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   return { ...out, fixtures } as Binding;
 }
 

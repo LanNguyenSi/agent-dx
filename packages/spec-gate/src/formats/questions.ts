@@ -182,7 +182,7 @@ function parseOptions(
       good = false;
       return;
     }
-    const before = sink.errors.length;
+    const before = sink.count;
     rejectUnknownKeys(sink, item, ["label", "consequence"], p, "option");
     for (const key of ["label", "consequence"]) {
       if (!hasOwn(item, key)) {
@@ -210,7 +210,7 @@ function parseOptions(
       }
       labels.add(label);
     }
-    if (sink.errors.length > before) {
+    if (sink.count > before) {
       good = false;
       return;
     }
@@ -232,7 +232,7 @@ function parseQuestion(
   index: number,
   seen: Set<string>,
 ): Question | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   if (!isRecord(raw)) {
     sink.add(
       "wrong-type",
@@ -354,7 +354,7 @@ function parseQuestion(
       "evidence",
     );
   }
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   const out: Question = {
     id: id!,
     target: target!,
@@ -384,7 +384,7 @@ function parseAnswer(
   answered: Set<string>,
   entry?: { question: string; base: string },
 ): Answer | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   const where =
     entry === undefined ? `answers[${index}]` : `${entry.base}[${index}]`;
   if (!isRecord(raw)) {
@@ -541,7 +541,7 @@ function parseAnswer(
       history = records;
     }
   }
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   const out: Answer = {
     question: qid!,
     answer: answer!,

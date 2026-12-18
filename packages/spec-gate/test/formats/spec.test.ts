@@ -1422,9 +1422,91 @@ describe("spec.md: at most 100 errors of a kind that every line can raise", () =
     );
   });
 
-  it("does not limit any other error", () => {
+  it("lists any other error up to the limit of the document", () => {
     const text = `${MIN}${"prose where an item belongs\n".repeat(150)}`;
     expect(tally(codes(text))).toEqual({ "unexpected-line": 150 });
+  });
+});
+
+describe("spec.md: at most 1000 errors in all", () => {
+  const prose = (count: number) =>
+    `${MIN}${"prose where an item belongs\n".repeat(count)}`;
+
+  it.each([
+    // [lines, listed entries, the total the last entry states]
+    [999, 999, undefined],
+    [1000, 1000, undefined],
+    [1001, 1001, 1001],
+    [5000, 1001, 5000],
+  ])(
+    "%i faulty lines give %i entries, and the total %s",
+    (count, listed, total) => {
+      const r = parseSpec(prose(count));
+      // A document over the limit is still refused: it never gives a value.
+      expect(r.ok).toBe(false);
+      const errors = r.ok ? [] : r.errors;
+      expect(errors).toHaveLength(listed);
+      if (total === undefined) {
+        expect(errors.map((e) => e.code)).toEqual(
+          Array(listed).fill("unexpected-line"),
+        );
+        return;
+      }
+      expect(errors.at(-1)).toEqual({
+        code: "too-many-errors",
+        path: "$",
+        message: `${total} errors in total; the first 1000 are listed`,
+      });
+      // The entries before it are the first 1000, in order.
+      const first = errors[0]!.line!;
+      expect(errors.slice(0, 1000).map((e) => e.line)).toEqual(
+        Array.from({ length: 1000 }, (_, i) => first + i),
+      );
+      expect(new Set(errors.slice(0, 1000).map((e) => e.code))).toEqual(
+        new Set(["unexpected-line"]),
+      );
+    },
+  );
+
+  it("keeps the limit of 100 per code and its own entry, and counts them in the total", () => {
+    const r = parseSpec(
+      `${MIN}${`prose where an item belongs${cp(0x200b)}\n`.repeat(1000)}`,
+    );
+    const errors = r.ok ? [] : r.errors;
+    expect(errors).toHaveLength(1001);
+    const tally = Object.fromEntries(
+      [...new Set(errors.map((e) => e.code))].map((c) => [
+        c,
+        errors.filter((e) => e.code === c).length,
+      ]),
+    );
+    expect(tally).toEqual({
+      "forbidden-character": 100,
+      "unexpected-line": 899,
+      "too-many-errors": 2,
+    });
+    expect(
+      errors.filter((e) => e.code === "too-many-errors").map((e) => e.message),
+    ).toEqual([
+      "1000 forbidden-character errors in total; the first 100 are listed",
+      "2000 errors in total; the first 1000 are listed",
+    ]);
+    expect(errors.at(-1)!.message).toBe(
+      "2000 errors in total; the first 1000 are listed",
+    );
+  });
+
+  it("states the total with the errors that the per-code limit left out when only one more is left out", () => {
+    // 900 lines: 100 forbidden-character errors and their entry, and 899 of
+    // the 900 unexpected-line errors fill the list; the 900th is the one left out.
+    const r = parseSpec(
+      `${MIN}${`prose where an item belongs${cp(0x200b)}\n`.repeat(900)}`,
+    );
+    const errors = r.ok ? [] : r.errors;
+    expect(errors).toHaveLength(1001);
+    expect(errors.at(-1)!.message).toBe(
+      "1800 errors in total; the first 1000 are listed",
+    );
   });
 });
 

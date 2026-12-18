@@ -173,7 +173,7 @@ function parseRow(
   index: number,
   seenIds: Set<string>,
 ): TestPlanRow | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   if (!isRecord(raw)) {
     sink.add(
       "wrong-type",
@@ -348,7 +348,7 @@ function parseRow(
     if (v !== undefined) out.method = v;
   }
 
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   return { ...out, id: id!, covers: covers!, kind: kind! } as TestPlanRow;
 }
 

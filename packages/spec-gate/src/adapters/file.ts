@@ -193,6 +193,36 @@ async function resolveRepoDir(
 }
 
 /**
+ * Refuses a link at any directory between the repository and the recorded
+ * `meta.json`: the directories of the spec root, the spec directory and
+ * `source/`. The open of the file refuses a link at the file name only, so a
+ * link above it would be followed to a `meta.json` somewhere else. Only the
+ * levels below the repository are looked at, the repository path itself may
+ * be behind a link. A directory that is missing, or is a file, is left to the
+ * read, which reports it as `meta-missing`.
+ */
+function assertRecordedDirsNotLinks(repoDir: string, shownDir: string): void {
+  let current = repoDir;
+  const parts: string[] = [];
+  for (const part of shownDir.split("/")) {
+    current = path.join(current, part);
+    parts.push(part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new IntakeError(
+        "meta-unusable",
+        `${parts.join("/")} is a link; the recorded source must be below real directories, not links`,
+      );
+    }
+  }
+}
+
+/**
  * The recorded `meta.json` of `--check`, read by the shared hardened
  * reader: a link at the name is refused at the open and a file over the
  * size limit is refused, so a checked-out `meta.json` that is itself a link
@@ -337,6 +367,7 @@ async function runIntakeFile(
     if (!rooted.ok)
       throw new IntakeError("specs-root-unusable", rooted.message);
     const shownDir = path.posix.join(rooted.root, options.id, "source");
+    assertRecordedDirsNotLinks(repoDir, shownDir);
     const metaPath = path.join(repoDir, ...shownDir.split("/"), "meta.json");
     const recorded = readRecordedMetaFile(metaPath, `${shownDir}/meta.json`);
     if (sha256Hex(bytes) === recorded.sha256) {

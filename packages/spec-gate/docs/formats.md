@@ -271,7 +271,11 @@ is unchanged, 1 on drift, 2 on an error (no recorded `meta.json`, a
 `meta.json` that is not strict JSON, not an object, or without a `sha256`
 string and a `lines` array of `{ id, kind }`, or a `meta.json` that is a
 symlink, another non-regular file or larger than the 4 MiB the readers of
-the files of a spec directory cap at, which is refused as `meta-unusable`).
+the files of a spec directory cap at, which is refused as `meta-unusable`;
+so is a link at `source/`, at `specs/<id>` or at a directory of the spec
+root, whether it leads to a real directory or loops back to itself, and the
+message names the path of the link. A directory that does not exist, or is a
+file, stays `meta-missing`).
 `intake file --check` reads the existing `meta.json` and the file again,
 fetches nothing and writes nothing:
 same hash exits 0 with `{ "status": "ok" }`, a different hash exits 1 with
@@ -435,8 +439,8 @@ code on stderr and writes nothing:
 | `carry-source-invalid` | `<old-id>` is not a spec ID; `specs` or `specs/<old-id>` is missing or not a directory, or its `source/` exists but is not a directory; `specs`, `specs/<old-id>` or a file read from it resolves outside the repository, is a symlink, or has more than one hard link; also a file swapped for a link or for another file while it is being read |
 | `carry-not-draft` | the old `spec.md` has a status other than `draft` |
 | `carry-not-greenfield` | the old spec has no default with reason `greenfield per discovery` and `affects_behavior: true` that a `static` test-plan row with a `check_command_ref` covers |
-| `carry-file-invalid` | `spec.md`, `testplan.yaml` or `bindings.yaml` is missing, a carried file (also `questions.json` or `triage.json` when present) is not a regular file, cannot be read or does not parse, or `spec.md` is not valid UTF-8 |
-| `carry-source-differs` | the old source cannot be compared: `source/` or `source/meta.json` is missing, `source/meta.json` or `source/ticket.md` is not a regular file or cannot be read, or `source/meta.json` is not strict JSON (a duplicate key included) or not a JSON object; or the file is not the old source: another hash or other bytes than the old `ticket.md`, other sections (the `--author`), other attachments or line IDs, or another raw choice (`--no-raw` only when the old intake had `raw: false`, and the other way round) |
+| `carry-file-invalid` | `spec.md`, `testplan.yaml` or `bindings.yaml` is missing, a carried file (also `questions.json` or `triage.json` when present) is not a regular file, cannot be read or does not parse, or `spec.md` is not valid UTF-8, or a carried file is over the 4 MiB limit of the files of a spec directory (the message names the file, its size and the limit) |
+| `carry-source-differs` | the old source cannot be compared: `source/` or `source/meta.json` is missing, `source/meta.json` or `source/ticket.md` is not a regular file, cannot be read or is over the 4 MiB limit of the files of a spec directory (the message names the file, its size and the limit), or `source/meta.json` is not strict JSON (a duplicate key included) or not a JSON object; or the file is not the old source: another hash or other bytes than the old `ticket.md`, other sections (the `--author`), other attachments or line IDs, or another raw choice (`--no-raw` only when the old intake had `raw: false`, and the other way round) |
 | `carry-frontmatter-unchangeable` | `id`, `base_commit` or `commands_ref` is not exactly one frontmatter line of its own (a block scalar, a value continued on the next line, a quoted key) |
 | `source-exists` | `specs/<new-id>/source/` or a file the carry-over writes already exists in `specs/<new-id>/` (also as a dangling symlink) |
 | `carry-same-id` | `<old-id>` equals `<new-id>` |
@@ -558,8 +562,17 @@ Not recognised, and so still prose:
 **Error limits.** A document lists at most 100 `forbidden-character` errors
 and at most 100 `context-heading-lookalike` errors. When there are more, one
 more error, `too-many-errors` at `$`, states the total for that code. This
-holds for `spec.md` and for the raw-text check of a YAML file; no other error
-is limited.
+holds for `spec.md` and for the raw-text check of a YAML file. Over both, a
+document lists at most 1000 errors: when it has more, the first 1000 are
+listed and then one `too-many-errors` error at `$` states the total of all the
+errors found, including those that the two limits above left out. The entries
+of the first two limits are among the 1000. A document over the limit is still
+refused: no parser returns a value because later errors were not listed, and a
+document of 1000 errors or fewer lists the same errors as before, in the same
+order. This holds for every file the format parsers read (`spec.md`,
+`testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json`, the
+evidence and the settings files). A message that says "N error(s)" names the
+number listed, not the total; the total is in the last entry.
 
 **Characters.** Every line of `spec.md` is checked against the rule under
 "Forbidden characters" below, before anything else reads the line and with no

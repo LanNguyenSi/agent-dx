@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A document lists at most 1000 errors in all, over the existing limit of 100
+  for `forbidden-character` and for `context-heading-lookalike`. Past 1000 the
+  list ends with one `too-many-errors` error at `$` that states the total.
+  Before, a text with the same fault on every line (170,000 prose lines under
+  `## Goal`, or 60,000 bad test-plan rows) gave an error list as long as the
+  text. A document over the limit is still refused, and a document with 1000
+  errors or fewer lists the same errors in the same order as before. A message
+  that prints "N error(s)" prints the number listed.
+- `intake file --carry-from` refuses a file of the old spec over the 4 MiB
+  limit of the files of a spec directory before loading it (`carry-file-invalid`
+  for a carried file, `carry-source-differs` for `source/meta.json` and
+  `source/ticket.md`), naming the file, its size and the limit. Every other
+  refusal of the carry-over is unchanged.
+- `intake file --check` refuses as `meta-unusable` a link at `source/`, at the
+  spec directory or at a directory of the spec root, and names the link. Before,
+  only a link at `meta.json` itself was refused, and `meta.json` was read through
+  a link above it. A missing directory is still `meta-missing`.
+
 ### Fixed
 
 - A `static` test-plan row whose `bindings.yaml` entry carries a `selector` is
