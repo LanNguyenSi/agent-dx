@@ -553,7 +553,7 @@ program
   )
   .option(
     "--log-entry <text>",
-    "Also add one entry to the bundle-root log.md (newest first, under today's `## YYYY-MM-DD` heading, as `- <stamp>, <text>`) when a doc is re-stamped",
+    "Also add one entry to the bundle-root log.md when a doc is re-stamped (newest first: under today's `## YYYY-MM-DD` heading, or above the newest flat entry when dated bullets stand above the first heading, as `- <stamp>, <text>`)",
   )
   .option(
     "--future-skew-minutes <n>",

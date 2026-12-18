@@ -16,6 +16,14 @@ import {
  *    `stamp`'s UTC date, which is created above the newest heading when that
  *    one is older; when the newest heading is LATER than the stamp's date no
  *    position keeps the order, so the call refuses (`UsageError`)
+ *  - a mixed log (flat entries above the first date heading): when the first
+ *    top-level bullet stands above the first date heading and begins with an
+ *    ISO date or timestamp that is not older than that heading's date, the
+ *    log's newest entries live in that flat list, so the entry goes above
+ *    that bullet (in the spacing of that flat list) and no date heading is
+ *    created. A bullet above the first heading that does not begin with a
+ *    date (a note or a legend) is not an entry, so it does not trigger this
+ *    case
  *  - the log is a flat bullet list (no date headings): the entry goes above
  *    the first bullet
  *  - the log has neither: a date heading and the entry are appended
@@ -25,8 +33,23 @@ import {
  * packed when they are not. Headings and bullets inside a fenced block or an
  * HTML comment are not looked at. Line endings of the file are kept, and the
  * result ends with one line ending.
+ *
+ * @returns the new text and where the entry went: under a date heading, or at
+ * the top of the list.
  */
 export function addLogEntry(raw: string, stamp: string, text: string): string {
+  return addLogEntryWithPlacement(raw, stamp, text).text;
+}
+
+/** Where the entry went: under a `## YYYY-MM-DD` heading, or at the top of the list. */
+export type LogEntryPlacement = "heading" | "top";
+
+/** As `addLogEntry`, and reports whether the entry landed under a date heading. */
+export function addLogEntryWithPlacement(
+  raw: string,
+  stamp: string,
+  text: string,
+): { text: string; placement: LogEntryPlacement } {
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
@@ -59,6 +82,20 @@ export function addLogEntry(raw: string, stamp: string, text: string): string {
         `log.md: the newest date heading \`## ${newest.date}\` is later than ${today}, so an entry for ${today} has no position that keeps the log newest first`,
       );
     }
+    // The flat bullets above the first date heading. When the first of them
+    // is itself a dated entry not older than the newest heading, the log's
+    // newest entries are that flat list, not the heading below it.
+    const above = bullets.filter((b) => b < newest.index);
+    const aboveDate = above.length > 0 ? leadingDate(lines[above[0]]) : null;
+    if (aboveDate !== null && aboveDate >= newest.date) {
+      lines.splice(
+        above[0],
+        0,
+        ...entry,
+        ...(isLoose(lines, above) ? [""] : []),
+      );
+      return { text: lines.join(eol) + eol, placement: "top" };
+    }
     if (newest.date === today) {
       let at = newest.index + 1;
       while (at < lines.length && lines[at].trim() === "") at++;
@@ -81,12 +118,20 @@ export function addLogEntry(raw: string, stamp: string, text: string): string {
       ...entry,
       ...(isLoose(lines, bullets) ? [""] : []),
     );
+    return { text: lines.join(eol) + eol, placement: "top" };
   } else {
     if (lines.length > 0) lines.push("");
     lines.push(`## ${today}`, "", ...entry);
   }
 
-  return lines.join(eol) + eol;
+  return { text: lines.join(eol) + eol, placement: "heading" };
+}
+
+/** The ISO date a bullet begins with (`- 2026-01-03...` or `- 2026-01-03T..`), else null. */
+function leadingDate(line: string): string | null {
+  const m = /^- +(\d{4}-\d{2}-\d{2})/.exec(line);
+  if (!m || isoDateEpoch(m[1]) === null) return null;
+  return m[1];
 }
 
 /** `- <stamp>, <text>`; a multi-line text continues on lines indented by two spaces. */
