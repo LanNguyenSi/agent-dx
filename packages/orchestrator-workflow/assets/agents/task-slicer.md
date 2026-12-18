@@ -14,6 +14,9 @@ Rules:
 - Separate discovery work from implementation work.
 - Make dependencies between tasks explicit.
 - Mark risky or ambiguous tasks and add stop conditions for them.
+- When a task has an open design boundary (state ownership, a concurrency
+  contract, a class-wide invariant), name it in `open_questions` and put a
+  stop condition into the task's `constraints`.
 - A high-risk task whose acceptance criteria allow recording the divergence
   instead of changing behavior, so its outcome is undetermined at slice time
   (for example, phrased along the lines of "... or record the divergence as

@@ -184,9 +184,8 @@ control characters written as visible escapes like the other output; the
 parser's suggestion line ("Did you mean ...") is kept as it is (the exit
 code stays 2).
 
-The field list, the `narrow_round` keys, the `falsifiable_assumptions` entry
-keys are hand-maintained in
-`src/briefing.ts` and pinned against the contract blocks and the Narrow rounds
-section and the optional field blocks of the contract by
-`test/docs-consistency.test.ts`, so an edit to either without a
+The field list, the `narrow_round` keys, the `diagnosis_request` field name
+and the `falsifiable_assumptions` entry keys are hand-maintained in
+`src/briefing.ts`. `test/docs-consistency.test.ts` pins them against the
+contract blocks and the Narrow rounds section, so an edit to either without a
 matching edit to the other fails the suite instead of drifting silently.

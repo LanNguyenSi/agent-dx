@@ -9,12 +9,22 @@ briefing, before spawning the advisor, and before changing a model.
 ### Effort tiers
 
 - When tier variants are installed (manifest `tiers: true`), the orchestrator
-  picks the effort tier per task by complexity and risk, at its own judgment.
+  picks the effort tier per task at its own judgment.
   The unsuffixed default subagent is the normal case; `-high`/`-xhigh` fit
-  high-risk changes, hard problems, or repeated failed attempts. Record a
+  hard problems or repeated failed attempts. Record a
   non-default tier choice with a one-line reason in `03-decisions.md` when
   the task is non-trivial. The reviewer's default tier per change class comes
   from the Review method and reviewer tier by risk class section below.
+- Implementer tier and review class follow two separate axes. The review class
+  follows risk, as the section just named maps it. The implementer tier follows
+  reasoning depth: whether the invariant and its boundary can be stated before
+  editing. When they can, state them in the briefing; a high review class
+  alone does not raise the implementer.
+- Raising the implementer to `-xhigh` records in `03-decisions.md` why the
+  missing reasoning cannot be put into the briefing in advance. A negative
+  round after an adopted diagnosis plan is sufficient evidence to classify the
+  failure as `execution_depth` or `spec` (the `failure_class` values of the
+  Advisor output contract in [contracts](contracts.md)).
 - A tier is a named routing leaf of one role: a model class plus an effort.
   It is not one model per tier name, and the effort is not always the one the
   name suggests: a `-low` leaf may run a stronger model class than another
@@ -58,7 +68,8 @@ briefing, before spawning the advisor, and before changing a model.
 - Where the harness lets the orchestrator set model or effort at spawn time
   and that value wins over the installed definition, a spawn value is the way
   to take a step that no tier names, for example the model class between an
-  implementer's `high` and `xhigh` leaf. Record it like any non-default tier
+  implementer's `high` and `xhigh` leaf. Read the installed leaf definition
+  before routing to it. Record it like any non-default tier
   choice. Where the installed definition wins over a spawn value, there is no
   such override: the choice is then between the installed variants, or a
   routing patch (shipped harnesses differ: in Claude Code the spawn value

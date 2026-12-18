@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `validate-briefing` and the Subagent input contract take two optional typed top-level fields. `diagnosis_request` is a boolean on an advisor briefing (`false` means the same as an absent field). `falsifiable_assumptions` is a non-empty list of `id`, `assumption` and `cheap_probe` mappings on an implementer briefing, with ids unique after trimming. Either field on another known role is a finding that names the role that carries it. The JSON output shape is unchanged.
+- The advisor output contract has an optional `plan_and_route` block: `consult_phase`, `failure_class` (`spec | design | execution_depth`), `suggested_strength` (`same | stronger_model | strongest`), `invariant`, `enforcement_site`, `out_of_scope` and `falsifiable_assumptions`. A briefing with `diagnosis_request: true` makes it mandatory, and a return without it is a misfire. The block holds no code, and `failure_class: spec` goes to the operator.
+- A task can stop on a falsified assumption without counting against the escalation budget. An implementer whose briefing lists `falsifiable_assumptions` returns `blocked` with the assumption id, the probe command and its exit code or output; the orchestrator reproduces the probe before it grants the exemption. A task gets at most one plan revision this way. In a spec-bound run the spec interrupt takes precedence.
+
+### Changed
+
+- The implementer tier follows reasoning depth, whether the invariant and its boundary can be stated before editing; risk picks the review class only, whose mapping and reviewer floor are unchanged. Raising the implementer to `-xhigh` records why the missing reasoning cannot be put into the briefing.
+- Under the `full` profile the escalation budget prefers the advisor over tier escalation, unless the task already has a diagnosis and no new evidence, and a second consult on a task needs materially new evidence. The orchestrator may also ask the advisor at the first Round-2 halt; the split-or-redesign decision stays required. A `minimal` install escalates as before.
+- The reviewer briefing of a change that follows an advisor's plan hands over the plan's invariant as a claim to attack, never as specification.
+- The task slicer names an open design boundary of a task in `open_questions` and puts a stop condition into its `constraints`. The slicer's return shape is unchanged.
+- No manifest key changes, and recorded routing is kept. Re-run the installer to get the new prompts and references.
 
 ## [0.64.1] - 2026-12-17
 

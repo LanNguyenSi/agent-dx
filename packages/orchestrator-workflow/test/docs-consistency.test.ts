@@ -1397,6 +1397,63 @@ describe("advisor output contract is byte-identical between SKILL.md and advisor
 });
 
 /**
+ * The optional `plan_and_route` block is written in advisor.md (what the
+ * advisor returns) and in contracts.md (the reference copy). Both are held to
+ * one shape, enums included. The misfire clause and the two rules of the
+ * Falsified assumptions section are pinned as whole sentences at their one
+ * normative site, the review and recovery reference.
+ */
+describe("the plan_and_route block and the rules for a falsified assumption", async () => {
+  const { parse: parsePlanAndRouteYaml } = await import("yaml");
+
+  it.each(["agents/advisor.md", "skill/references/contracts.md"])(
+    "%s carries the plan_and_route block with its exact fields and enums",
+    (path) => {
+      const blocks = [
+        ...readRawAsset(path).matchAll(
+          /^```yaml\n(plan_and_route:\n[\s\S]*?)^```$/gm,
+        ),
+      ];
+      expect(blocks).toHaveLength(1);
+      expect(parsePlanAndRouteYaml(blocks[0][1])).toEqual({
+        plan_and_route: {
+          consult_phase: "pre_dispatch | post_failure",
+          failure_class: "spec | design | execution_depth",
+          suggested_strength: "same | stronger_model | strongest",
+          invariant: "",
+          enforcement_site: "",
+          out_of_scope: [""],
+          falsifiable_assumptions: [
+            { id: "A-1", assumption: "", cheap_probe: "" },
+          ],
+        },
+      });
+    },
+  );
+
+  it.each([
+    [
+      "Subagent misfire rule",
+      "an advisor return that omits the `plan_and_route` block although its briefing sets `diagnosis_request: true`",
+    ],
+    [
+      "Falsified assumptions",
+      "A verified return is neither a misfire nor a negative round for the Review-round escalation budget.",
+    ],
+    [
+      "Falsified assumptions",
+      "A task gets at most one plan revision this way, on the same or a stronger step.",
+    ],
+  ])("the %s section states: %s", (heading, sentence) => {
+    const section = readRawAsset("skill/references/review-and-recovery.md")
+      .split(/^## /m)
+      .find((part) => part.startsWith(`${heading}\n`));
+    expect(section, `${heading} section not found`).toBeDefined();
+    expect(unwrap(section as string)).toContain(sentence);
+  });
+});
+
+/**
  * The explorer's return structure is a contract the orchestrator reads, like
  * the advisor's. Its yaml block lives in explorer.md (the role's own final
  * output) and in contracts.md (the reference copy). The block must be

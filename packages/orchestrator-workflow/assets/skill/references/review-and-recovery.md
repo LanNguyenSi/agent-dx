@@ -4,7 +4,9 @@ For normal review, waiver authority, decisions, and acceptance, read the
 [detailed workflow and probe evidence](evidence-and-probes.md) first.
 
 A subagent return is a misfire, not evidence, when its output does not parse
-against its role's output contract, including an implementer return that
+against its role's output contract, including an
+advisor return that omits the `plan_and_route` block although its briefing
+sets `diagnosis_request: true`, or an implementer return that
 omits the `mutation_probes` field even though the task assignment named
 mutation probes to run, or that omits the `commits` field even though the
 task assignment asked for a commit, or that omits the `class_closure`
@@ -87,6 +89,13 @@ previous round's fix already addressed and whose `introduced_by_delta`
 is `yes` or `unknown`, before any further implementer spawn on the
 task, and record the split-or-redesign decision in `03-decisions.md`.
 
+That decision is required for every option, a raise of the implementer to
+`-xhigh` included. Under the `full` profile the orchestrator may ask the
+advisor for a diagnosis before the redesign round. An advisor consult before
+the escalation budget below is triggered is an ordinary `03-decisions.md`
+row: it is neither a row of the Review-round escalation table nor a value of
+its marker, and in run mode `single` it needs no switch to `delegated`.
+
 ## Review-round escalation budget
 
 The Round-2 halt rule above stops the first time a defect class recurs
@@ -102,21 +111,29 @@ split-or-redesign response, not instead of it.
 
 - **Tier or model escalation**: raise the implementer to at least
   `-xhigh` where that variant is installed, or to the strongest model
-  available in this environment. When it already runs at both, this
-  option is exhausted; under a `full` profile the choice falls to the
-  advisor spawn or the merge-hold, under a `minimal` profile (no advisor
+  available in this environment. A raise to `-xhigh` records the reason
+  [delegation and tiers](delegation-and-tiers.md) asks for. When it already
+  runs at both, this option is exhausted; under a `full` profile the choice
+  falls to the advisor spawn only if the advisor was not yet consulted on
+  the task or new evidence exists as the next option defines it, otherwise
+  to the merge-hold; under a `minimal` profile (no advisor
   subagent to spawn) it falls straight to the merge-hold.
   In `single`, tier/model escalation requires a recorded switch to `delegated`.
   Apply the Run mode switch procedure before assigning the next attempt to an
   implementer raised according to this tier/model escalation option.
 - **Advisor spawn** (where the advisor is installed, `full` profile):
   send the advisor subagent the question "redesign, split, or hold?" and
-  weigh its recommendation before deciding.
+  weigh its recommendation before deciding. Prefer this option over
+  tier or model escalation, unless the task already has a diagnosis and no
+  new evidence. A second consult on the same task needs materially new
+  evidence that appeared after the first. Review of a change that follows
+  the advisor's plan is briefed as step 7 of the
+  [detailed workflow](evidence-and-probes.md) says.
 - **Merge-hold**: hold the change unmerged and hand the decision to the
   operator.
 
-Judgment governs which of the three to pick; only that one is chosen and
-recorded is mandatory. Add a row (task, choice, reason) to
+Within the limits the options state, judgment governs which of the three to
+pick; that one is chosen and recorded is mandatory. Add a row (task, choice, reason) to
 `03-decisions.md`'s Review-round escalation table, the record of the
 decision, and set the `review-round-escalation` marker to the most recent
 choice (a reader shortcut derived from that table, one of `n/a |
@@ -251,6 +268,31 @@ before). It never replaces a review round. When the same review also fires
 the Round-2 halt signal, the halt rule governs and this record is folded
 into its split-or-redesign decision. Anchored by an observed run; see the
 entry for this rule in the orchestrator-workflow CHANGELOG.
+
+## Falsified assumptions
+
+An implementer briefing can list the assumptions its task rests on in the
+`falsifiable_assumptions` field ([contracts](contracts.md)). An implementer
+that finds a listed assumption false stops instead of working around it. Its
+return is exempt from the ordinary handling only under these rules:
+
+- Only a briefing with that field opens the exemption, whatever the
+  `constraints` of another briefing say.
+- The return has `status: blocked` and cites the assumption `id`, the exact
+  probe command, and its exit code or output.
+- The orchestrator reproduces the probe before it grants the exemption. A
+  return that lacks the `id`, the command, or the exit code or output, or
+  whose probe does not reproduce, is an ordinary `partial` return.
+- A verified return is neither a misfire nor a negative round for the
+  Review-round escalation budget.
+- Before the respawn the orchestrator inspects and restores partial edits, as
+  the Recovery cursor below says.
+- A task gets at most one plan revision this way, on the same or a stronger
+  step.
+- A second verified return on the same task goes to the advisor (under the
+  `full` profile, when its evidence is new) or to the merge-hold. It never
+  leads to `-xhigh` automatically: that takes its own recorded redesign
+  decision and an `execution_depth` classification.
 
 ## Pinned-prose changes
 
