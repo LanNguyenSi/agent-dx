@@ -99,6 +99,26 @@ export function parseFailureRefusal(
 }
 
 /**
+ * The refusal for a file whose parse finished, but whose walk of the parsed
+ * `parser` result (`err` is what the walk threw, such as a stack overflow in
+ * a deeply nested document) did not. The message does not blame the parser
+ * for it. `advice` is as for `parseTimeoutRefusal`.
+ */
+export function walkFailureRefusal(
+  filePath: string,
+  parser: string,
+  err: unknown,
+  advice: string = ADVICE,
+): ParseRefusedError {
+  const thrown =
+    err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  const why = thrown.replace(/\s+/g, " ").slice(0, 120);
+  return new ParseRefusedError(
+    `not parsed: ${filePath}: reading the ${parser} document failed after it was parsed (${why}): ${advice}`,
+  );
+}
+
+/**
  * The refusal for a file of `bytes` bytes that is over the parse size limit
  * for its kind (`kind` as in "a workflow file").
  */

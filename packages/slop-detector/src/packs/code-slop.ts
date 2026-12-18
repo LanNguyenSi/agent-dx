@@ -620,33 +620,42 @@ function readJsonSafe(file: string): PackageJsonShape | null {
 }
 
 // A manifest whose YAML parse was refused, by the path the parse was asked
-// for: it costs its time bound once and is thrown again to every later asker,
-// in this run and in the next one of the same process. Not a miss: a refused
-// manifest is not "declares nothing".
-const refusedManifests = new Map<string, ParseRefusedError>();
+// for, with the text that was refused: while the file still holds that text
+// the refusal is thrown again to every later asker, in this run and in the
+// next one of the same process, so its time bound is waited for once. A file
+// that was changed or deleted is read afresh. Not a miss: a refused manifest
+// is not "declares nothing".
+const refusedManifests = new Map<
+  string,
+  { text: string; refusal: ParseRefusedError }
+>();
 
 // Mirror of readJsonSafe for YAML files (e.g. pnpm-workspace.yaml).
 // Returns the parsed object, or null when the file cannot be read or the YAML
 // parser rejects its text (a syntax error, an alias it cannot resolve): the
 // manifest then declares nothing. A parse that does not finish within the
-// parse time bound, or that fails in any other way, throws a
-// `ParseRefusedError` naming the manifest: the names declared there are
-// unknown, and the engine reports the run as not clean.
+// parse time bound, or that fails in any other way (a text too deep to read,
+// a merge source that is not a mapping), throws a `ParseRefusedError` naming
+// the manifest: the names declared there are unknown, and the engine reports
+// the run as not clean.
 function readYamlSafe(file: string): unknown {
-  const known = refusedManifests.get(file);
-  if (known) throw known;
   const text = readManifest(file);
+  const known = refusedManifests.get(file);
+  if (known) {
+    if (known.text === text) throw known.refusal;
+    refusedManifests.delete(file);
+  }
   if (text === null) return null;
   try {
     return parseYamlBounded(file, text, () => YAML.parse(text) as unknown);
   } catch (err) {
     if (isYamlVerdict(err)) return null;
-    const refused =
+    const refusal =
       err instanceof ParseRefusedError
         ? err
         : parseFailureRefusal(file, "YAML", err);
-    refusedManifests.set(file, refused);
-    throw refused;
+    refusedManifests.set(file, { text, refusal });
+    throw refusal;
   }
 }
 

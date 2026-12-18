@@ -72,6 +72,32 @@ const BIG_YAML = `# ${"x".repeat(1024 * 1024 - 11)}\non: push\n`;
 // quadratic read is the one of its value.
 const SLOW_CONFIG = `x: ${SLOW_YAML}`;
 const SLOW_CONFIG_BOUND_MS = 4401;
+// Nesting the YAML parser cannot follow: it runs out of stack and records
+// that as an error of its own with the code `RESOURCE_EXHAUSTION`. The depth
+// is some hundred times the one where this happens.
+const DEEP_YAML = `${"[".repeat(100000)}${"]".repeat(100000)}`;
+// A merge source that is not a mapping: a plain `Error` of the YAML package,
+// raised while the parsed document is turned into a value.
+const BAD_MERGE_YAML = "%YAML 1.1\n---\nx:\n  <<: 3\n";
+// Forty anchors, each wrapping the one before in 300 more levels of nesting:
+// the parser reads every line at its own 300 levels, but the walk of the
+// document with its aliases resolved is some 12000 levels deep, which no
+// walk of a document survives. The size is a few KB.
+const ALIAS_CHAIN_YAML = [
+  "on: push",
+  "x-chain:",
+  "  - &a0 [x]",
+  ...Array.from(
+    { length: 39 },
+    (_, i) => `  - &a${i + 1} ${"[".repeat(300)}*a${i}${"]".repeat(300)}`,
+  ),
+  "jobs:",
+  "  j:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - run: echo hi",
+  "",
+].join("\n");
 const UNSAFE_YAML = [
   "on: push",
   "jobs:",
@@ -371,6 +397,36 @@ describe("a config file whose YAML parse does not finish", () => {
   );
 });
 
+describe("a large legal YAML text whose parse is slow", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // The bound grows with the size of the text, so a legal file of some
+  // 500,000 characters that the parser needs 2.5 s of processor time for is
+  // still read (its bound is 4000 ms; the fixed part alone is 2000 ms). The
+  // package of the parser is made to spin for that long, as a real parse of a
+  // large file would. No limit on the wall time of the test: a loaded runner
+  // can only make the read slower, and the bound counts processor time.
+  it(
+    "is read by loadConfig",
+    () => {
+      const text = `packs: {}\n# ${"x".repeat(500_000)}\n`;
+      const file = write(scratchDir(), "slop.config.yml", text);
+      const real = YAML.parse.bind(YAML);
+      vi.spyOn(YAML, "parse").mockImplementation(
+        (...args: Parameters<typeof YAML.parse>) => {
+          const until = performance.now() + 2500;
+          while (performance.now() < until) {
+            // spin: a parse of a large file
+          }
+          return real(...args);
+        },
+      );
+      expect(loadConfig(file).packs).toBeDefined();
+    },
+    TRIP_TIMEOUT_MS,
+  );
+});
+
 describe("a YAML read of the config file or of pnpm-workspace.yaml on which the parser throws", () => {
   // A syntax error and an alias the parser cannot resolve are its verdict on
   // the text (config.test.ts and code-slop.test.ts); any other throw, such as
@@ -412,6 +468,118 @@ describe("a YAML read of the config file or of pnpm-workspace.yaml on which the 
     expect(summary.unparsed).toEqual([report]);
     expect(summary.violations).toEqual([]);
   });
+});
+
+describe("a YAML text the parser cannot read to the end", () => {
+  // The parser's own verdicts on a text (a syntax error, an alias it cannot
+  // resolve) leave a manifest declaring nothing and a config an error of the
+  // parser (code-slop.test.ts, config.test.ts). These two are not verdicts: a
+  // text too deep to read, and a merge source that is not a mapping. Neither
+  // may read as an empty text.
+  const escaped = (text: string): string =>
+    text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const CASES: Array<[string, string, string, string]> = [
+    [
+      "a text too deep for the parser",
+      `packages: ${DEEP_YAML}\n`,
+      `x: ${DEEP_YAML}\n`,
+      "YAMLParseError: Maximum call stack size exceeded",
+    ],
+    [
+      "a merge source that is not a mapping",
+      `${BAD_MERGE_YAML}packages: [a]\n`,
+      BAD_MERGE_YAML,
+      "Error: Merge sources must be maps or map aliases",
+    ],
+  ];
+
+  beforeEach(() => __resetCaches());
+
+  it.each(CASES)(
+    "a config with %s is an error that says it was not loaded",
+    (_name, _manifest, config, why) => {
+      const file = write(scratchDir(), "slop.config.yml", config);
+      expect(() => loadConfig(file)).toThrow(
+        new RegExp(
+          `^not parsed: ${escaped(file)}: the YAML parser failed \\(${escaped(why)}.*the config was not loaded, so nothing was scanned`,
+        ),
+      );
+    },
+  );
+
+  it.each(CASES)(
+    "a pnpm-workspace.yaml with %s fails the run, and phantom-import reports nothing on it",
+    (_name, manifest, _config, why) => {
+      const root = scratchDir();
+      write(root, "package.json", '{ "name": "root", "private": true }\n');
+      const file = write(root, "pnpm-workspace.yaml", manifest);
+      const source = write(root, "index.ts", 'import "ghost";\n');
+      const summary = checkFiles([source], {
+        packs: allPacks,
+        config: mergeConfig({
+          rules: onlyRule("code-slop", "code-slop/phantom-import"),
+        }),
+        packFilter: ["code-slop"],
+      });
+      expect(summary.overBound).toHaveLength(1);
+      expect(summary.overBound?.[0]).toMatch(
+        new RegExp(
+          `^not parsed: ${escaped(file)}: the YAML parser failed \\(${escaped(why)}`,
+        ),
+      );
+      expect(summary.unparsed).toEqual(summary.overBound);
+      expect(summary.violations).toEqual([]);
+    },
+  );
+
+  // Every text a manifest can be refused for, and every way it then stops
+  // being refused: the next run of the same process reads what is there now.
+  it.each([
+    [
+      "fixed",
+      (manifest: string) =>
+        fs.writeFileSync(manifest, 'packages:\n  - "packages/*"\n'),
+      [],
+    ],
+    [
+      "deleted",
+      (manifest: string) => fs.rmSync(manifest),
+      ["code-slop/phantom-import"],
+    ],
+  ] as const)(
+    "a manifest that is refused and then %s is read as it is now",
+    (_how, change, expected) => {
+      const root = scratchDir();
+      write(root, "package.json", '{ "name": "root", "private": true }\n');
+      for (const name of ["a", "b"]) {
+        write(root, `packages/${name}/package.json`, `{ "name": "${name}" }\n`);
+      }
+      const source = write(root, "packages/a/index.ts", 'import "b";\n');
+      const manifest = write(
+        root,
+        "pnpm-workspace.yaml",
+        `packages: ${DEEP_YAML}\n`,
+      );
+      const run = () =>
+        checkFiles([source], {
+          packs: allPacks,
+          config: mergeConfig({
+            rules: onlyRule("code-slop", "code-slop/phantom-import"),
+          }),
+          packFilter: ["code-slop"],
+        });
+
+      expect(run().overBound).toHaveLength(1);
+      // The same text is refused again, as it was.
+      expect(run().overBound).toHaveLength(1);
+      // Fixed, `b` is a workspace sibling and so no phantom import; deleted,
+      // there is no workspace and `b` is an undeclared one.
+      change(manifest);
+      const summary = run();
+      expect(summary.overBound).toBeUndefined();
+      expect(summary.violations.map((v) => v.ruleId)).toEqual(expected);
+    },
+  );
 });
 
 describe("a pnpm-workspace.yaml whose YAML parse does not finish", () => {
@@ -553,6 +721,54 @@ describe("a workflow file on which the YAML parser throws", () => {
       packFilter: ["workflow-slop"],
     });
     expect(summary.overBound).toEqual([failureReport(thrower, "YAML", THROWN)]);
+  });
+});
+
+describe("a workflow file whose parsed document no walk can survive", () => {
+  // The parser reads every line at its own depth, but the document with its
+  // aliases resolved is far deeper than a walk of it can follow. The throw
+  // comes from the rules of the pack, not from the parser.
+  const REFUSED =
+    /^not parsed: .*audit\.yml: reading the YAML document failed after it was parsed \(RangeError: Maximum call stack size exceeded\)/;
+
+  it("checkFiles: the file is refused by the pack, and the other file is scanned with its finding", () => {
+    const root = scratchDir();
+    const chain = write(root, ".github/workflows/audit.yml", ALIAS_CHAIN_YAML);
+    const unsafe = write(root, ".github/workflows/b.yml", UNSAFE_YAML);
+    const summary = checkFiles([chain, unsafe], options());
+    expect(summary.overBound).toHaveLength(1);
+    expect(summary.overBound?.[0]).toMatch(REFUSED);
+    expect(summary.unparsed).toEqual(summary.overBound);
+    expect(
+      summary.violations.map((v) => [path.basename(v.path), v.ruleId]),
+    ).toEqual([["b.yml", "workflow-slop/run-expression"]]);
+  });
+
+  it("checkFiles: the check of allowExpressions entries refuses the file too", () => {
+    const root = scratchDir();
+    const chain = write(root, ".github/workflows/audit.yml", ALIAS_CHAIN_YAML);
+    const summary = checkFiles([chain], {
+      packs: allPacks,
+      config: mergeConfig({
+        workflow: { allowExpressions: ["inputs.never"] },
+        rules: onlyRule("workflow-slop"),
+      }),
+      packFilter: ["workflow-slop"],
+    });
+    expect(summary.overBound).toHaveLength(1);
+    expect(summary.overBound?.[0]).toMatch(REFUSED);
+  });
+
+  it("checkText: the audit rule that walks the document throws the refusal", () => {
+    expect(() =>
+      checkText(ALIAS_CHAIN_YAML, ".github/workflows/audit.yml", {
+        packs: allPacks,
+        config: mergeConfig({
+          rules: onlyRule("workflow-slop", "workflow-slop/audit-gate-missing"),
+        }),
+        packFilter: ["workflow-slop"],
+      }),
+    ).toThrow(REFUSED);
   });
 });
 
