@@ -339,12 +339,9 @@ describe("the generator script", { timeout: 120_000 }, () => {
   });
 
   it("relabels a pending entry through --version when the output is unchanged", async () => {
-    const file = path.join(scratch(), "ledger.json");
-    const ledger = shipped();
-    ledger.entries.at(-1)!.version = "0.9.0";
-    fs.writeFileSync(file, JSON.stringify(ledger));
-    // The release being prepared: any version above the package version
-    // (the script refuses one at or below it), so the test holds after a bump.
+    // Both labels are above the package version, whatever it is, so the test
+    // holds after a bump: the entry is pending, and the script accepts the
+    // version of the release being prepared.
     const pkgVersion = (
       JSON.parse(
         fs.readFileSync(path.join(PKG_DIR, "package.json"), "utf8"),
@@ -352,6 +349,10 @@ describe("the generator script", { timeout: 120_000 }, () => {
     ).version;
     const [major, minor, patch] = pkgVersion.split(".").map(Number);
     const next = `${major}.${minor}.${patch + 1}`;
+    const file = path.join(scratch(), "ledger.json");
+    const ledger = shipped();
+    ledger.entries.at(-1)!.version = `${major}.${minor! + 1}.0`;
+    fs.writeFileSync(file, JSON.stringify(ledger));
     const r = await run(["--version", next, "--file", file]);
     expect(r.code).toBe(0);
     expect(shipped().entries.at(-1)!.version).toBe("0.8.0");

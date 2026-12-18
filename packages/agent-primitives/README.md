@@ -79,7 +79,7 @@ with `cwd` shortened:
 ```json
 {
   "tool": "agent-primitives",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "command": "hygiene",
   "status": "ok",
   "durationMs": 103,
