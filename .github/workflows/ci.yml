@@ -901,7 +901,10 @@ jobs:
 
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20 minutes, not 10: the spec-gate suite, the longest entry of the
+    # matrix, takes 6 to 10 minutes depending on the runner, so a slow runner
+    # was cut off in the middle of a passing suite.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
