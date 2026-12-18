@@ -28,6 +28,7 @@ import {
   stripBom,
 } from "../formats/index.js";
 import type { ParseResult, Spec, TestPlan } from "../formats/index.js";
+import { MAX_SPEC_FILE_BYTES } from "../hardened-file.js";
 import { errnoCode, IntakeError } from "./errors.js";
 import type { SourceAttachment, SourceLineRef, SourceSection } from "./meta.js";
 
@@ -157,7 +158,10 @@ type CarryFileCode = "carry-file-invalid" | "carry-source-differs";
  * path swapped for a symlink after the check fails here instead of being
  * read; the opened file must be the one that was checked (same device and
  * inode) and must have no second hard link, which would let a file outside
- * the repository be read through a name inside it.
+ * the repository be read through a name inside it. The size is decided on
+ * the descriptor, before any byte is read: a file over the limit of every
+ * file of a spec directory is refused with the code of the file, and no more
+ * bytes than that size are read, also when the file grows meanwhile.
  */
 function readChecked(
   abs: string,
@@ -195,7 +199,20 @@ function readChecked(
     if (opened.nlink > 1) {
       throw invalid(`${shown} has more than one hard link`);
     }
-    return fs.readFileSync(fd);
+    if (opened.size > MAX_SPEC_FILE_BYTES) {
+      throw new IntakeError(
+        code,
+        `${shown} is ${opened.size} bytes, the limit is ${MAX_SPEC_FILE_BYTES}`,
+      );
+    }
+    const bytes = Buffer.alloc(opened.size);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const n = fs.readSync(fd, bytes, filled, bytes.length - filled, null);
+      if (n === 0) break;
+      filled += n;
+    }
+    return bytes.subarray(0, filled);
   } catch (err) {
     if (err instanceof IntakeError) throw err;
     throw new IntakeError(code, `${shown} cannot be read (${errnoCode(err)})`);

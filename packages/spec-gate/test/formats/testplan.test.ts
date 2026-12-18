@@ -444,4 +444,37 @@ describe("testplan.yaml: ids and shape", () => {
     expect(parseTestPlan("[]").ok).toBe(true);
     expect(parseTestPlan("").ok).toBe(false);
   });
+
+  it.each([
+    // [rows that are no mapping, listed entries, the total the last entry states]
+    [1000, 1000, undefined],
+    [1001, 1001, 1001],
+    [3000, 1001, 3000],
+  ])(
+    "%i rows that are no mapping give %i entries, and the total %s",
+    (count, listed, total) => {
+      for (const r of [
+        validateTestPlan(Array(count).fill(42)),
+        parseTestPlan("- 42\n".repeat(count)),
+      ]) {
+        // Over the limit it is still refused, with no rows kept.
+        expect(r.ok).toBe(false);
+        const errors = r.ok ? [] : r.errors;
+        expect(errors).toHaveLength(listed);
+        expect(errors.slice(0, 1000).map((e) => e.code)).toEqual(
+          Array(1000).fill("wrong-type"),
+        );
+        expect(errors.slice(0, 1000).map((e) => e.path)).toEqual(
+          Array.from({ length: 1000 }, (_, i) => `[${i}]`),
+        );
+        if (total !== undefined) {
+          expect(errors.at(-1)).toEqual({
+            code: "too-many-errors",
+            path: "$",
+            message: `${total} errors in total; the first 1000 are listed`,
+          });
+        }
+      }
+    },
+  );
 });

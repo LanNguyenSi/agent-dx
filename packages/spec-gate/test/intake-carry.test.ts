@@ -791,6 +791,39 @@ describe("carry-file-invalid", () => {
   });
 });
 
+describe("a file of the old spec over the size limit of spec files", () => {
+  const LIMIT = 4 * 1024 * 1024;
+
+  it.each([
+    ["spec.md", "carry-file-invalid"],
+    ["testplan.yaml", "carry-file-invalid"],
+    ["questions.json", "carry-file-invalid"],
+    ["source/meta.json", "carry-source-differs"],
+    ["source/ticket.md", "carry-source-differs"],
+  ])(
+    "%s is refused before it is loaded, as %s, and nothing is written",
+    async (name, code) => {
+      const c = await greenfield();
+      // A file that is one byte too long, made without writing the bytes: the
+      // refusal is made on the size, so none of them is read.
+      fs.truncateSync(path.join(c.oldDir, name), LIMIT + 1);
+      const err = await expectRefused(c, code);
+      expect(err.message).toContain(
+        `specs/${OLD}/${name} is ${LIMIT + 1} bytes, the limit is ${LIMIT}`,
+      );
+      expect(fs.existsSync(c.newDir)).toBe(false);
+    },
+  );
+
+  it("a file of exactly the limit is read and refused for what it holds", async () => {
+    const c = await greenfield();
+    fs.truncateSync(path.join(c.oldDir, "questions.json"), LIMIT);
+    const err = await expectRefused(c, "carry-file-invalid");
+    expect(err.message).toContain("questions.json does not parse");
+    expect(err.message).not.toContain("the limit is");
+  });
+});
+
 describe("carry-source-differs: the old source cannot be compared", () => {
   it("source/ of the old spec is missing", async () => {
     const c = await greenfield();

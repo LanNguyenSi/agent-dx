@@ -246,7 +246,7 @@ function parseFrontmatter(
   doc: unknown,
   startLine: number,
 ): SpecFrontmatter | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   if (!isRecord(doc)) {
     sink.add(
       "wrong-type",
@@ -385,7 +385,7 @@ function parseFrontmatter(
       });
     }
   }
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   return { ...out, retired_ids: retired } as SpecFrontmatter;
 }
 
@@ -1141,7 +1141,7 @@ function readProvenance(
   block: Map<string, { value: string; line: number }>,
   headerLine: number,
 ): Provenance | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   const allowed = ["channel", "author", "time", "comment_url"];
   for (const [key, entry] of block) {
     if (!allowed.includes(key)) {
@@ -1202,7 +1202,7 @@ function readProvenance(
     );
     if (v !== undefined) out.comment_url = v;
   }
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   return out as Provenance;
 }
 

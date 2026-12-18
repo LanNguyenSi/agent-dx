@@ -407,4 +407,25 @@ describe("questions.json", () => {
     expect(parseQuestions('{"questions": []}').ok).toBe(true);
     expect(parseQuestions("[").ok).toBe(false);
   });
+
+  it("treats a question past the limit of 1000 listed errors as faulty, so an answer to it is unknown", () => {
+    // Each question has one fault. The last one is met after the list is
+    // full; it still counts as faulty, so the answer to it names a question
+    // that is not there, and that error is part of the total.
+    const bad = (n: number) =>
+      question({ id: `QN-${n}`, class: "not-a-class" });
+    const count = 1100;
+    const r = validateQuestions({
+      questions: Array.from({ length: count }, (_, i) => bad(i + 1)),
+      answers: [answer({ question: `QN-${count}` })],
+    });
+    expect(r.ok).toBe(false);
+    const errors = r.ok ? [] : r.errors;
+    expect(errors).toHaveLength(1001);
+    expect(errors.at(-1)).toEqual({
+      code: "too-many-errors",
+      path: "$",
+      message: `${count + 1} errors in total; the first 1000 are listed`,
+    });
+  });
 });

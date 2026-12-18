@@ -95,7 +95,7 @@ function validateEnvelope(
   raw: unknown,
   path: string,
 ): EvidenceEnvelope | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   if (!isRecord(raw)) {
     sink.add(
       "wrong-type",
@@ -239,7 +239,7 @@ function validateEnvelope(
     );
   }
 
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   const out: EvidenceEnvelope = {
     schema_version: 1,
     phase: phase!,

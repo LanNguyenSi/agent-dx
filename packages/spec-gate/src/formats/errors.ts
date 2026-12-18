@@ -106,6 +106,13 @@ export const CAPPED_CODES = [
   "context-heading-lookalike",
 ] as const;
 
+/**
+ * How many errors one document lists in all. A text with the same fault on
+ * every line gives an error list as long as the text; past this number the
+ * list stops and one more entry states the total.
+ */
+export const MAX_ERRORS_PER_DOCUMENT = 1000;
+
 /** The one entry that stands for every error of `code` past the limit. */
 export function tooManyErrors(
   code: FormatErrorCode,
@@ -115,6 +122,15 @@ export function tooManyErrors(
     code: "too-many-errors",
     path: "$",
     message: `${total} ${code} errors in total; the first ${MAX_ERRORS_PER_CODE} are listed`,
+  };
+}
+
+/** The one entry that stands for every error of the document past the limit. */
+function tooManyErrorsInDocument(total: number): FormatError {
+  return {
+    code: "too-many-errors",
+    path: "$",
+    message: `${total} errors in total; the first ${MAX_ERRORS_PER_DOCUMENT} are listed`,
   };
 }
 
@@ -137,6 +153,26 @@ export class ErrorSink {
     { total: number; overflow?: FormatError }
   >();
 
+  /** Errors added that were not repeats, whether listed or not. */
+  private added = 0;
+
+  /** Errors that were left out because the list of the document was full. */
+  private leftOut = 0;
+
+  /** The entry that says the document passed its limit, once it did. */
+  private documentOverflow: FormatError | undefined;
+
+  /**
+   * What the length of `errors` would be without the limit of the document:
+   * it keeps growing with every error that adds to the list, also past the
+   * limit. A parser that decides whether a row is valid compares it before
+   * and after the row, which the length of `errors` can no longer tell once
+   * errors are left out.
+   */
+  get count(): number {
+    return this.errors.length - (this.documentOverflow ? 1 : 0) + this.leftOut;
+  }
+
   add(code: FormatErrorCode, path: string, message: string, line?: number) {
     const at = line ?? this.lineHint;
     // One forbidden-character error per path and line: a value can be seen
@@ -147,6 +183,7 @@ export class ErrorSink {
     ) {
       return;
     }
+    this.added += 1;
     // A capped code is listed up to the limit. From the next one on, a
     // single `too-many-errors` entry carries the running total.
     if ((CAPPED_CODES as readonly FormatErrorCode[]).includes(code)) {
@@ -155,17 +192,46 @@ export class ErrorSink {
       count.total += 1;
       if (count.total > MAX_ERRORS_PER_CODE) {
         const summary = tooManyErrors(code, count.total);
-        if (count.overflow) count.overflow.message = summary.message;
-        else {
-          count.overflow = summary;
-          this.errors.push(summary);
+        if (count.overflow) {
+          count.overflow.message = summary.message;
+          this.noteDocumentTotal();
+          return;
         }
+        count.overflow = summary;
+        // In a full list the entry of the code is left out like any other,
+        // so the entry of the document stays the last one.
+        if (this.errors.length >= MAX_ERRORS_PER_DOCUMENT) this.leaveOut();
+        else this.errors.push(summary);
         return;
       }
+    }
+    // The whole document is listed up to the limit. From the next error on,
+    // a single entry carries the running total.
+    if (this.errors.length >= MAX_ERRORS_PER_DOCUMENT) {
+      this.leaveOut();
+      return;
     }
     const error: FormatError = { code, path, message };
     if (at !== undefined) error.line = at;
     this.errors.push(error);
+  }
+
+  /** Counts an entry the full list has no room for; the first adds the document's entry. */
+  private leaveOut() {
+    this.leftOut += 1;
+    if (this.documentOverflow === undefined) {
+      this.documentOverflow = tooManyErrorsInDocument(this.added);
+      this.errors.push(this.documentOverflow);
+    } else this.noteDocumentTotal();
+  }
+
+  /** Keeps the total in the document's entry current, once it exists. */
+  private noteDocumentTotal() {
+    if (this.documentOverflow !== undefined) {
+      this.documentOverflow.message = tooManyErrorsInDocument(
+        this.added,
+      ).message;
+    }
   }
 
   /**

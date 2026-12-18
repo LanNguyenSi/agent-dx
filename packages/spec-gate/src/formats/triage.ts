@@ -83,7 +83,7 @@ function parseField(
   name: string,
   raw: unknown,
 ): TriageField | undefined {
-  const before = sink.errors.length;
+  const before = sink.count;
   if (!isRecord(raw)) {
     sink.add(
       "wrong-type",
@@ -116,7 +116,7 @@ function parseField(
         `${name}.evidence`,
       )
     : undefined;
-  if (sink.errors.length > before) return undefined;
+  if (sink.count > before) return undefined;
   return { value: value!, evidence: evidence! };
 }
 

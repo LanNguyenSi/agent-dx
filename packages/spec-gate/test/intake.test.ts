@@ -738,15 +738,6 @@ const metaRefusals: [
     },
     "the limit is 4194304",
   ],
-  [
-    "below a link to itself",
-    (metaPath) => {
-      fs.rmSync(path.dirname(metaPath), { recursive: true });
-      fs.symlinkSync("source", path.dirname(metaPath));
-    },
-    "cannot be read; run intake file first",
-    "meta-missing",
-  ],
 ];
 for (const [what, make, says, code = "meta-unusable"] of metaRefusals) {
   it(`--check refuses a recorded meta.json that is ${what} as ${code}`, async () => {
@@ -771,6 +762,138 @@ for (const [what, make, says, code = "meta-unusable"] of metaRefusals) {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain(code);
     expect(run.stderr).toContain("specs/sg-meta/source/meta.json");
+    expect(run.stderr).toContain(says);
+  });
+}
+
+// One row per directory level between the repository and the recorded
+// meta.json: a link at any of them is refused as `meta-unusable` and named,
+// whether it leads to a real directory or loops back to itself, and a level
+// that is missing or is a file is still `meta-missing`. `root` is the spec
+// root of the working tree; a root of two segments puts the intake below
+// `docs/specs` first.
+const metaDirectories: [
+  string,
+  string,
+  // eslint-disable-next-line no-unused-vars
+  (repo: string) => void,
+  string,
+  string,
+][] = [
+  [
+    "source/ is a link to a real directory",
+    "specs",
+    (repo) => {
+      const dir = path.join(repo, "specs", "sg-meta");
+      fs.renameSync(path.join(dir, "source"), path.join(dir, "elsewhere"));
+      fs.symlinkSync("elsewhere", path.join(dir, "source"));
+    },
+    "meta-unusable",
+    "specs/sg-meta/source is a link",
+  ],
+  [
+    "source/ is a link to itself",
+    "specs",
+    (repo) => {
+      const source = path.join(repo, "specs", "sg-meta", "source");
+      fs.rmSync(source, { recursive: true });
+      fs.symlinkSync("source", source);
+    },
+    "meta-unusable",
+    "specs/sg-meta/source is a link",
+  ],
+  [
+    "the spec directory is a link",
+    "specs",
+    (repo) => {
+      const specs = path.join(repo, "specs");
+      fs.renameSync(path.join(specs, "sg-meta"), path.join(specs, "elsewhere"));
+      fs.symlinkSync("elsewhere", path.join(specs, "sg-meta"));
+    },
+    "meta-unusable",
+    "specs/sg-meta is a link",
+  ],
+  [
+    "the spec root is a link",
+    "specs",
+    (repo) => {
+      fs.renameSync(path.join(repo, "specs"), path.join(repo, "elsewhere"));
+      fs.symlinkSync("elsewhere", path.join(repo, "specs"));
+    },
+    "meta-unusable",
+    "specs is a link",
+  ],
+  [
+    "the first directory of a two-segment spec root is a link",
+    "docs/specs",
+    (repo) => {
+      fs.renameSync(path.join(repo, "docs"), path.join(repo, "elsewhere"));
+      fs.symlinkSync("elsewhere", path.join(repo, "docs"));
+    },
+    "meta-unusable",
+    "docs is a link",
+  ],
+  [
+    "the last directory of a two-segment spec root is a link",
+    "docs/specs",
+    (repo) => {
+      const docs = path.join(repo, "docs");
+      fs.renameSync(path.join(docs, "specs"), path.join(docs, "elsewhere"));
+      fs.symlinkSync("elsewhere", path.join(docs, "specs"));
+    },
+    "meta-unusable",
+    "docs/specs is a link",
+  ],
+  [
+    "source/ is missing",
+    "specs",
+    (repo) => {
+      fs.rmSync(path.join(repo, "specs", "sg-meta", "source"), {
+        recursive: true,
+      });
+    },
+    "meta-missing",
+    "specs/sg-meta/source/meta.json cannot be read; run intake file first",
+  ],
+  [
+    "source is a file",
+    "specs",
+    (repo) => {
+      const source = path.join(repo, "specs", "sg-meta", "source");
+      fs.rmSync(source, { recursive: true });
+      fs.writeFileSync(source, "not a directory\n");
+    },
+    "meta-missing",
+    "specs/sg-meta/source/meta.json cannot be read; run intake file first",
+  ],
+];
+for (const [what, root, make, code, says] of metaDirectories) {
+  it(`--check with ${what}: ${code}`, async () => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo);
+    expect(
+      (await runCli(["intake", "file", ticket, "--id", "sg-meta"], fx.repo))
+        .code,
+    ).toBe(0);
+    if (root !== "specs") {
+      fs.mkdirSync(path.join(fx.repo, ".spec-gate"));
+      fs.writeFileSync(
+        path.join(fx.repo, ".spec-gate", "config.yaml"),
+        `specs_root: ${root}\n`,
+      );
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.renameSync(
+        path.join(fx.repo, "specs"),
+        path.join(fx.repo, ...root.split("/")),
+      );
+    }
+    make(fx.repo);
+    const run = await runCli(
+      ["intake", "file", ticket, "--id", "sg-meta", "--check"],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(code);
     expect(run.stderr).toContain(says);
   });
 }
