@@ -2306,8 +2306,11 @@ needs it before the wait, and it is not part of the printed text. A
 
 Every `--pre`/`-t` invocation runs in a process group of its own, and the
 timeout, `SIGINT`, and `SIGTERM` all signal that whole group: the timeout
-sends `SIGTERM` and escalates to `SIGKILL` after a short grace, while a
-signal sends `SIGKILL` outright. A worker the command spawned
+sends `SIGTERM` and escalates to `SIGKILL` after a short grace (also when
+the command itself ended on the `SIGTERM`, since a descendant that ignores
+it is still in the group; the result is held back until that `SIGKILL` is
+sent or nothing of the group is left), while a signal sends `SIGKILL`
+outright. A worker the command spawned
 therefore dies with it instead of outliving the run while still holding
 its stdout and stderr, which is what would otherwise stretch a bounded
 run to the descendant's own lifetime and leave a process writing to the

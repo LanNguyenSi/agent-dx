@@ -1118,6 +1118,79 @@ describe("boundText", () => {
 describe("cli verify", () => {
   // Override-only cases select an empty check list so their outcome does not
   // depend on the fixture lacking default package scripts.
+  // The wrapper is the shape of `sh -c '...; true'` and `npm test`: the
+  // shell ends on the SIGTERM of the timeout, so the check settles at
+  // once, and the worker, which ignores SIGTERM, is only reached by the
+  // SIGKILL that follows the grace. The second row redirects the worker's
+  // stdio, so nothing of it holds a pipe that would keep the CLI alive on
+  // its own: only the CLI's wait for the SIGKILL does.
+  it.each([
+    { stdio: "inheriting the check's stdio", redirect: "" },
+    {
+      stdio: "with its stdio redirected away",
+      redirect: " >/dev/null 2>&1 </dev/null",
+    },
+  ])(
+    "--timeout reports a wrapped check as timed out and, once the CLI has exited, a SIGTERM-ignoring worker $stdio is gone",
+    async ({ redirect }) => {
+      const cwd = makeTmpDir();
+      const logDir = makeTmpDir();
+      const dir = makeTmpDir();
+      const heartbeat = path.join(dir, "heartbeat.txt");
+      const workerPath = path.join(dir, "worker.js");
+      // Run to the end it would write for 15 seconds.
+      fs.writeFileSync(
+        workerPath,
+        [
+          "const fs = require('node:fs');",
+          "process.on('SIGTERM', () => {});",
+          "let n = 0;",
+          "const tick = () => {",
+          "  n += 1;",
+          `  fs.writeFileSync(${JSON.stringify(heartbeat)}, String(n));`,
+          "};",
+          "tick();",
+          "const id = setInterval(tick, 100);",
+          "setTimeout(() => { clearInterval(id); process.exit(0); }, 15000);",
+          "",
+        ].join("\n"),
+      );
+      const argv = [
+        "sh",
+        "-c",
+        `${JSON.stringify(process.execPath)} ${JSON.stringify(workerPath)}${redirect}; true`,
+      ];
+      const run = await spawnCli([
+        "-C",
+        cwd,
+        "-l",
+        logDir,
+        "verify",
+        "-c",
+        "",
+        "--argv",
+        `wrapped=${JSON.stringify(argv)}`,
+        "--timeout",
+        "2",
+      ]);
+      // `spawnCli` resolves on the CLI's own close: the process is gone,
+      // and it said so on the way out rather than exiting silently.
+      expect(run.code).toBe(2);
+      const parsed = JSON.parse(run.stdout);
+      const check = parsed.checks.find(
+        (c: { name: string }) => c.name === "wrapped",
+      );
+      expect(check.status).toBe("error");
+      expect(check.failures[0].message).toContain("timedOut");
+      // The worker really ran, so a stopped heartbeat means it was killed.
+      expect(fs.existsSync(heartbeat)).toBe(true);
+      const countAtExit = fs.readFileSync(heartbeat, "utf8");
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(fs.readFileSync(heartbeat, "utf8")).toBe(countAtExit);
+    },
+    30000,
+  );
+
   it("-x mycheck='exit 1' is a fail with one synthetic failure, status fail, exit 1", async () => {
     const cwd = makeTmpDir();
     const logDir = makeTmpDir();

@@ -110,63 +110,121 @@ describe("execCommand", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   }, 15000);
 
-  it("bounds a run whose command leaves a descendant holding stdio: --timeout kills the whole process group", async () => {
-    const logDir = makeTmpDir();
-    const dir = makeTmpDir();
-    const heartbeat = path.join(dir, "heartbeat.txt");
-    const workerPath = path.join(dir, "worker.js");
-    const spawnerPath = path.join(dir, "spawner.js");
+  // The second row is the shape of `sh -c '...; true'` and `npm test`: the
+  // command ends on the SIGTERM the timeout sends (so the run settles),
+  // while a descendant in the same group ignores it and is only reached by
+  // the SIGKILL that follows the grace. The third row aborts the run while
+  // it waits for that SIGKILL: the abort ends the wait with the SIGKILL at
+  // once instead of sitting out the rest of the grace. A descendant that
+  // exits on SIGTERM ends the run well before the grace is up: the wait
+  // for the SIGKILL stops as soon as nothing of the group is left. The
+  // fourth row has no wrapper at all: the command itself ignores SIGTERM,
+  // so the run only settles once the SIGKILL after the grace has landed.
+  it.each([
+    {
+      descendant: "a descendant that exits on SIGTERM",
+      ignoresSigterm: false,
+      abortAfterMs: undefined,
+      maxElapsedMs: 3500,
+      direct: false,
+    },
+    {
+      descendant: "a descendant that ignores SIGTERM",
+      ignoresSigterm: true,
+      abortAfterMs: undefined,
+      maxElapsedMs: 8000,
+      direct: false,
+    },
+    {
+      descendant: "a descendant that ignores SIGTERM, aborted during the grace",
+      ignoresSigterm: true,
+      abortAfterMs: 2500,
+      maxElapsedMs: 3500,
+      direct: false,
+    },
+    {
+      descendant: "the command itself ignoring SIGTERM",
+      ignoresSigterm: true,
+      abortAfterMs: undefined,
+      maxElapsedMs: 8000,
+      direct: true,
+    },
+  ])(
+    "--timeout kills the whole process group of a run with $descendant",
+    async ({ ignoresSigterm, abortAfterMs, maxElapsedMs, direct }) => {
+      const logDir = makeTmpDir();
+      const dir = makeTmpDir();
+      const heartbeat = path.join(dir, "heartbeat.txt");
+      const workerPath = path.join(dir, "worker.js");
+      const spawnerPath = path.join(dir, "spawner.js");
 
-    // The worker is a descendant that inherits the command's stdout and
-    // stderr and outlives the command's own process unless the whole
-    // group is signalled. It would run far longer than the timeout, and
-    // its heartbeat file says whether it is still running.
-    fs.writeFileSync(
-      workerPath,
-      [
-        "const fs = require('node:fs');",
-        "let n = 0;",
-        "const tick = () => {",
-        "  n += 1;",
-        `  fs.writeFileSync(${JSON.stringify(heartbeat)}, String(n));`,
-        "};",
-        "tick();",
-        "const id = setInterval(tick, 100);",
-        "setTimeout(() => { clearInterval(id); process.exit(0); }, 12000);",
-        "",
-      ].join("\n"),
-    );
-    fs.writeFileSync(
-      spawnerPath,
-      [
-        "const { spawn } = require('node:child_process');",
-        `spawn(process.execPath, [${JSON.stringify(workerPath)}], {`,
-        "  stdio: 'inherit',",
-        "});",
-        "setTimeout(() => { process.exit(0); }, 12000);",
-        "",
-      ].join("\n"),
-    );
+      // The worker is a descendant that inherits the command's stdout and
+      // stderr and outlives the command's own process unless the whole
+      // group is signalled. It would run far longer than the timeout, and
+      // its heartbeat file says whether it is still running.
+      fs.writeFileSync(
+        workerPath,
+        [
+          "const fs = require('node:fs');",
+          ...(ignoresSigterm ? ["process.on('SIGTERM', () => {});"] : []),
+          "let n = 0;",
+          "const tick = () => {",
+          "  n += 1;",
+          `  fs.writeFileSync(${JSON.stringify(heartbeat)}, String(n));`,
+          "};",
+          "tick();",
+          "const id = setInterval(tick, 100);",
+          "setTimeout(() => { clearInterval(id); process.exit(0); }, 12000);",
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        spawnerPath,
+        [
+          "const { spawn } = require('node:child_process');",
+          `spawn(process.execPath, [${JSON.stringify(workerPath)}], {`,
+          "  stdio: 'inherit',",
+          "});",
+          "setTimeout(() => { process.exit(0); }, 12000);",
+          "",
+        ].join("\n"),
+      );
 
-    const started = Date.now();
-    const result = await execCommand(`node ${JSON.stringify(spawnerPath)}`, {
-      logDir,
-      timeoutMs: 2000,
-    });
-    const elapsed = Date.now() - started;
+      const controller = new AbortController();
+      if (abortAfterMs !== undefined) {
+        setTimeout(() => controller.abort(), abortAfterMs);
+      }
+      const started = Date.now();
+      const result = await execCommand(
+        direct
+          ? `node ${JSON.stringify(workerPath)}`
+          : `node ${JSON.stringify(spawnerPath)}`,
+        {
+          logDir,
+          timeoutMs: 2000,
+          signal: controller.signal,
+          ...(direct ? { argv: [process.execPath, workerPath] } : {}),
+        },
+      );
+      const elapsed = Date.now() - started;
 
-    expect(result.timedOut).toBe(true);
-    // Bounded by the timeout plus the kill and flush grace, not by the
-    // descendant's own 12s lifetime.
-    expect(elapsed).toBeLessThan(8000);
-    // The descendant really started, so the assertion below is about a
-    // process that existed rather than one that never ran.
-    expect(fs.existsSync(heartbeat)).toBe(true);
-    // And it is gone, not merely orphaned: its heartbeat stops.
-    const countAtReturn = fs.readFileSync(heartbeat, "utf8");
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(fs.readFileSync(heartbeat, "utf8")).toBe(countAtReturn);
-  }, 30000);
+      expect(result.timedOut).toBe(true);
+      // The run settled on the command's own end, before any abort.
+      expect(result.aborted).toBe(false);
+      // Bounded by the timeout plus the kill and flush grace, not by the
+      // descendant's own 12s lifetime; an abort during the grace ends it
+      // sooner than the grace would.
+      expect(elapsed).toBeLessThan(maxElapsedMs);
+      // The descendant really started, so the assertion below is about a
+      // process that existed rather than one that never ran.
+      expect(fs.existsSync(heartbeat)).toBe(true);
+      // And it is gone, not merely orphaned: its heartbeat stops.
+      const countAtReturn = fs.readFileSync(heartbeat, "utf8");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(fs.readFileSync(heartbeat, "utf8")).toBe(countAtReturn);
+    },
+    30000,
+  );
 
   it("settles a short grace after the command's own exit, with the command's own exit code, when a descendant in its own process group outlives it holding stdio, and says the captured output may be incomplete", async () => {
     const logDir = makeTmpDir();
