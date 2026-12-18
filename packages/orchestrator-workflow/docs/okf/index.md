@@ -59,7 +59,7 @@ exactly this loop), and add a line to [log.md](log.md). The warn-only
 
 Log entries record commands, verdicts and deltas (for example "green with
 the four new tests"), not suite totals: a total describes exactly one tree
-and goes stale on the next rebase or added test; log.md records how
+and goes stale on the next rebase or added test; the log records how
 that class recurred on one change. Prefer string-anchored
 citations over bare line ranges for the same reason: only anchored
 citations are covered by the in-repo docs-consistency guard.
@@ -76,8 +76,9 @@ it (agent-dx task b50fd903: 38 added lines forced two re-points and
 four re-stamps in one round); the heading form resolves against the
 section instead of a line offset and survives that churn (agent-dx
 task 25dfbf57, resolved by okf-kit 0.10.0). This rule applies to
-`CHANGELOG.md` citations only; log.md's own historical prose narrating
-past line numbers is exempt (see above).
+`CHANGELOG.md` citations only. The active log.md may not carry a line
+number at all (see the log rule below); the older entries that do sit in the
+archive.
 
 A citation-sibling-drift guard (also in `test/docs-consistency.test.ts`)
 checks a class the anchor guard above cannot: a citation that resolves and
@@ -112,13 +113,14 @@ check (fix-round-2, review finding M2) rejects a claim carrying the one
 known content-free template ("... repeats the byte-identical statement at a
 wholly separate site the citing sentence never names") outright, since real
 geometry alone is not the same as a checkable reason. The classification
-itself belongs in [log.md](log.md), with
-the round that produced it. Rule (c)'s own allowlist entries additionally
+itself belongs in the log, with
+the round that produced it (the classifications made before the split sit in
+the archive below). Rule (c)'s own allowlist entries additionally
 paraphrase rather than quote a target line's exact text whenever that
 target is `test/docs-consistency.test.ts` itself: quoting it verbatim would
 add another occurrence of that text to the very file the guard reads,
 possibly tripping the guard against an unrelated citation into the same
-file (see log.md's agent-dx 5801bc29 entry for the case this caught). Since
+file (see the archive's agent-dx 5801bc29 entry for the case this caught). Since
 fix-round-2, this is also mechanically enforced, not just a written
 convention: the guard blanks the allowlist array's own line span (located
 by its own markers, not a hand-maintained line number) out of any scan of a
@@ -128,12 +130,20 @@ a target-file occurrence (a test pins the one-declaration precondition).
 [log.md](log.md) itself is excluded from `ANCHOR_OKF_DOCS` and from both
 guards above, and its bundle-specific path-less continuation citation form
 is invisible to okf-kit's own grammar too, so a citation-shaped historical
-value written into a log entry would otherwise be checked by nothing. A
-third guard (also in `test/docs-consistency.test.ts`) closes that: every
-full, anchored citation `log.md` writes must still resolve at head, and it
-may never carry the continuation form at all, since a log entry has no
-governing-citation semantics for one to resolve against. A historical value
-belongs in plain prose ("moved to lines N through M") instead.
+value written into a log entry would otherwise be checked by nothing. The
+log therefore carries no line-number citation at all, and a third guard
+(also in `test/docs-consistency.test.ts`) fails one: a backticked path with
+a line or a range, with or without an anchor, and the path-less
+continuation form. A historical value belongs in plain prose ("moved to
+lines N through M") instead. The guard reports the log line it found and
+cannot pass on a missing or empty log. The entries written before that rule,
+the ones that cite files by line number, sit unchanged in
+`docs/okf-archive/log.md`, outside this bundle: no okf-kit rule and no
+guard reads it, its line numbers are historical, and nobody re-points them
+(`okf-kit repoint --include-log` stays available for a bundle that keeps
+citations in its log, but this bundle no longer does). A pull request that
+adds a line to `CHANGELOG.md` therefore touches neither the log nor the
+archive.
 
 This bundle's live, backtick-wrapped, anchored path-less continuation
 form (`` `:N-M#"anchor"` ``, used in [model-preselection.md](model-preselection.md))

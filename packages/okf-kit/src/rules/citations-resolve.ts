@@ -2671,7 +2671,7 @@ function collectUnrecognisedExtMatches(content: string): Array<{
  * Range only, no bare single number (`:5`): every real short-form citation
  * found while building this rule was a range (`:580-588`), and a bare
  * single number is far too likely to be an unrelated enumeration marker
- * (this rule's own dogfood target, docs/okf/log.md, uses exactly that
+ * (this rule's own dogfood target, docs/okf-archive/log.md, uses exactly that
  * numbered-list convention throughout) to detect mechanically without a
  * large false-positive cost.
  *
@@ -2705,7 +2705,7 @@ function collectUnrecognisedExtMatches(content: string): Array<{
  * load-bearing at 12 of 29, so the gate is not narrowed to `(` and `and`
  * only. The 8 non-serial occurrences this gate correctly excludes are this
  * package's own README quoting false-positive examples, this rule's own
- * test fixture, and docs/okf/log.md's "old :93-94 -> new :150-151" delta
+ * test fixture, and docs/okf-archive/log.md's "old :93-94 -> new :150-151" delta
  * narration (a reserved file, already skipped regardless -- see below). A
  * candidate this gate rejects is dropped before any binding is attempted:
  * it is not a citation, and produces nothing at all, not even

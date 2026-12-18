@@ -271,11 +271,13 @@ the same release commit, in this order:
    that still leaves `[Unreleased]` non-empty; without it that check is
    skipped (the CI job's own `lint-release-changelogs` step resolves the
    exact base itself, from the PR's base sha or the previous push
-   commit). The script also fails, with no `--base` needed, on a
-   `CHANGELOG.md:<n>` mention with no okf-kit anchor inside
+   commit). The script also fails, with no `--base` needed, on any
+   `CHANGELOG.md:<n>` mention, anchored or not, inside
    `packages/orchestrator-workflow/docs/okf/log.md`; if this release cut
-   adds a log.md entry that cites a CHANGELOG.md line, write it as prose
-   or with an anchor, never a bare line number.
+   adds a log.md entry that mentions a CHANGELOG.md line, write it as
+   prose, never a line number. The older entries that cite lines sit in
+   `packages/orchestrator-workflow/docs/okf-archive/log.md`, which nobody
+   re-points.
 7. Open the PR, squash merge, then push an annotated tag
    `okf-kit/v<new-version>` to trigger `publish-npm.yml`.
 
@@ -291,7 +293,7 @@ installed like a published one. When the pin is unpublished and equal to
 state of this PR), each job builds `packages/okf-kit` from the PR tree
 instead and installs that build, so both jobs stay green on this PR
 without waiting for the tag (see
-`packages/orchestrator-workflow/docs/okf/log.md` for the cases that
+`packages/orchestrator-workflow/docs/okf-archive/log.md` for the cases that
 motivated this). A red job at this point means a real problem: an
 unpublished pin that does not equal `packages/okf-kit/package.json`'s
 version (a stale bump, a typo) fails the job, and so does a registry or
