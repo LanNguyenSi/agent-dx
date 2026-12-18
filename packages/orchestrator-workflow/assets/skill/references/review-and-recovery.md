@@ -283,7 +283,9 @@ An implementer briefing can list the assumptions its task rests on in the
 `falsifiable_assumptions` field ([contracts](contracts.md)). An implementer
 that finds one false stops instead of working around it and returns
 `status: blocked` with the assumption `id`, the exact probe command, and its
-exit code or output. The orchestrator handles the return in this order:
+exit code or output. A return with an `interrupt_reason` other than `none` is
+a spec interrupt and is handled as [spec handover](spec-handover.md) says, not
+here. The orchestrator handles any other return in this order:
 
 1. Only an implementer briefing with that field opens the exemption, whatever
    its `constraints` say. In run mode `single` there is no implementer return
