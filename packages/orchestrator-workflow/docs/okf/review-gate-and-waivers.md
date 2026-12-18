@@ -156,14 +156,14 @@ explanatory documentation, comments, or citations. It excludes source- and
 test-file edits and semantic changes to executable commands, configuration,
 policy, instructions, or behavior; it applies only to low/medium
 documentation or maintainability findings and never to high/critical or any
-other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:355#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
+other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:357#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
 option after review, not an exception to the review requirement or the waiver
 rules above.
 
 For an eligible closure, record the concrete verification in a
 `05-review-findings.md` row without changing its Severity or Decision headers,
 and set the row's Decision to `accepted`
-(`review-and-recovery.md:357#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
+(`review-and-recovery.md:359#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
 No reader or template schema changes: the existing Decision legend and all
 high/critical waiver and escalation rules continue to apply. The rule moved
 out of the always-loaded charter into the review and recovery reference, which
@@ -178,13 +178,13 @@ reads as data (comment directives, a bundle's `sources:` frontmatter, markers,
 pinned sentences) is configuration, not explanatory text, while citations stay
 explanatory text, and a source or test file edit, comment-only ones included,
 takes a reviewer round
-(`review-and-recovery.md:352#"has no source- or test-file edits"`,
-`review-and-recovery.md:359#"Text that a tool or test reads as"`).
+(`review-and-recovery.md:354#"has no source- or test-file edits"`,
+`review-and-recovery.md:361#"Text that a tool or test reads as"`).
 Such a closure is not a review round, so it counts toward neither the
 test-adequacy cap, the Round-2 halt rule, the Review-round escalation budget
 nor the Fix-regression decision point, and it is unavailable on a task whose
 delta, or any round of it, was of the `adversarial` class
-(`review-and-recovery.md:357#"Such a closure is not a review round and is"`).
+(`review-and-recovery.md:359#"Such a closure is not a review round and is"`).
 The clauses are pinned as whole sentences in
 `test/docs-consistency.test.ts:10131#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
 and their single site in
@@ -533,7 +533,7 @@ trust boundary, outward-action, review-gate, and reviewer read-only rules includ
 The charter states none of this; it sits in `delegation-and-tiers.md`, and step 7
 of the detailed workflow points there.
 
-Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:314#"## Pinned-prose changes"`)
+Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:316#"## Pinned-prose changes"`)
 cover a change to documentation wording that a test pins or could pin. The
 section is installed into every consumer repository, so it states the pin
 model generically: tests pin the machine contract (return field names, enums
@@ -545,14 +545,14 @@ are listed in the header comment above the safety-core tests of
 `test/docs-consistency.test.ts` and in the CHANGELOG. The reason given for the
 bound is that
 "A prose mutant survives exactly when its bytes sit in no assertion"
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:318#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:320#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
 so rounds that hunt for the next unpinned sentence do not converge. The
 briefing's claim list is the contract plus the declared safety core, and it
 bounds the reviewer's prose mutant space; a survivor outside the list is a
 scope note in `residual_risks`, not a finding, unless the reviewer shows the
 sentence is load-bearing. The cap stays: "Cap test-adequacy review rounds on
 the change at two."
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:333#"Cap test-adequacy review rounds on the change at two."`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:335#"Cap test-adequacy review rounds on the change at two."`),
 where a test-adequacy round returns only `tests` findings of severity `low`
 or `medium` about pin gaps, and a round returning any other finding is an
 ordinary round outside the cap. Semantic findings are exempt from the bound

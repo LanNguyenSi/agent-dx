@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-18
+
 ### Added
 
 - `validate-briefing` and the Subagent input contract take two optional typed top-level fields. `diagnosis_request` is a boolean on an advisor briefing (`false` means the same as an absent field). `falsifiable_assumptions` is a non-empty list of `id`, `assumption` and `cheap_probe` mappings on an implementer briefing, with ids unique after trimming. Either field on another known role is a finding that names the role that carries it. The JSON output shape is unchanged.
