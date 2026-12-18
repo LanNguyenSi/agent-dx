@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An aborted baseline test run is no longer described as one that did not pass.** The `refusal` text of the `probe()` result, which is also the `note:` of `--summary`, said "the baseline run did not pass" for a baseline stopped by an abort, which reads as a red test suite. It now says "the baseline run was aborted". A baseline that failed, timed out or was killed by a signal keeps `reason: "baseline_failed"` and its text; `status`, `reason`, `warnings` and the exit code of both cases are unchanged.
 - **A time limit also kills a descendant that ignores `SIGTERM` when the command itself ends on it.** The timeout sends `SIGTERM` to the command's process group and, after a 2-second grace, `SIGKILL`, but only while the run had not settled. A wrapper such as `sh -c '...; true'` or `npm test` ends on the `SIGTERM`, so the run settled first, the `SIGKILL` was never sent, and a child in the group that ignores `SIGTERM` kept running; the escalation timer was also `unref`'d, so a CLI about to exit dropped it either way. The `SIGKILL` now goes to the group after the grace whenever anything of it is still alive, and the result of a timed-out run is held back until that has happened or the group is gone (an abort in the meantime sends `SIGKILL` at once). A timed-out check can therefore report up to the grace (2 s) later than before; its `durationMs` includes the wait.
 
 ## [0.26.0] - 2026-12-14

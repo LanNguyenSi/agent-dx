@@ -31,6 +31,7 @@ import {
   PATCH_MAX_BYTES,
 } from "../src/probe/mutant.js";
 import { beginInplace } from "../src/probe/isolation.js";
+import { renderProbeSummary } from "../src/probe/summary.js";
 
 // Call-through partial mocks: every call runs the real implementation
 // unless a test explicitly overrides it (and always restores the
@@ -4106,6 +4107,21 @@ describe("probe(): an aborted run in the baseline phase and on --pre", () => {
     expect(result.status).toBe("inconclusive");
     expect(result.reason).toBe("aborted");
     expect(result.reason).not.toBe("baseline_failed");
+    // The refusal text and the `--summary` note say the run was aborted,
+    // not that it did not pass (which reads as a red suite); the single
+    // warning keeps its count and text.
+    expect(result.refusal).toBe("the baseline run was aborted");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("the baseline run was aborted; see ");
+    const lines = renderProbeSummary({
+      status: result.status,
+      reason: result.reason,
+      refusal: result.refusal,
+      warnings: result.warnings,
+    })
+      .trimEnd()
+      .split("\n");
+    expect(lines[lines.length - 1]).toBe("note: the baseline run was aborted");
   }, 20000);
 
   it("an aborted --pre in the baseline phase is inconclusive/aborted, not pre_failed", async () => {
