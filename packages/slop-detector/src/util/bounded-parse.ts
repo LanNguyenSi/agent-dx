@@ -16,8 +16,9 @@
 // bound in processor time is started again with more wall time, and only a
 // parse that had the processor time is refused (see `runParseBounded`).
 //
-// A parse that does not finish in time, or a file over a parser's size limit,
-// is refused with a `ParseRefusedError` naming the file and the reason. The
+// A parse that does not finish in time, a parse that fails with anything but
+// a syntax error, or a file over a parser's size limit, is refused with a
+// `ParseRefusedError` naming the file and the reason. The
 // engine turns it into an entry of `CheckSummary.overBound` (the run fails:
 // CLI exit 2, an error from the `slop_check` tool, a thrown error from
 // `checkText`), never into a finding: a finding could be switched off by the
@@ -71,6 +72,23 @@ export function parseTimeoutRefusal(
 ): ParseRefusedError {
   return new ParseRefusedError(
     `not parsed: ${filePath}: the ${parser} parser did not finish within the ${parseBoundMs(chars)} ms parse bound for its ${chars} characters: ${ADVICE}`,
+  );
+}
+
+/**
+ * The refusal for a parse of `filePath` that ended in a throw (`err`) which
+ * is not the parser's verdict on the text, such as a stack overflow.
+ */
+export function parseFailureRefusal(
+  filePath: string,
+  parser: string,
+  err: unknown,
+): ParseRefusedError {
+  const thrown =
+    err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  const why = thrown.replace(/\s+/g, " ").slice(0, 120);
+  return new ParseRefusedError(
+    `not parsed: ${filePath}: the ${parser} parser failed (${why}): ${ADVICE}`,
   );
 }
 

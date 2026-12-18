@@ -437,8 +437,9 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
 
   const res = deps.spawn(process.execPath, args, { cwd: root });
   // Exit 2 with a well-formed summary that names patterns over the match
-  // bound is a scan that ran to the end: it is reported like any other run,
-  // then fails. Every other cause of exit 2 has no usable summary.
+  // bound or files a parser refused is a scan that ran to the end: it is
+  // reported like any other run, then fails. Every other cause of exit 2
+  // has no usable summary.
   const overBoundSummary =
     !res.error && res.status === 2 ? parseOverBoundSummary(res.stdout) : null;
   if (
@@ -480,8 +481,8 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
 
 /**
  * The summary on the stdout of a CLI run that exited 2, when it is well
- * formed and names at least one pattern that went over the match bound;
- * otherwise null.
+ * formed and names at least one pattern that went over the match bound or
+ * one file a parser refused (`overBound` lists both); otherwise null.
  */
 function parseOverBoundSummary(
   stdout: string | null | undefined,

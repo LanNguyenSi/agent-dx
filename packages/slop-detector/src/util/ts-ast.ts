@@ -4,6 +4,7 @@ import type { FileTarget } from "../types.js";
 import {
   ParseRefusedError,
   parseBoundMs,
+  parseFailureRefusal,
   parseTimeoutRefusal,
   runParseBounded,
 } from "./bounded-parse.js";
@@ -45,23 +46,21 @@ export function isTypeScriptOrJavaScript(file: FileTarget): boolean {
 // A parse that runs out of time is interrupted where it stands (see
 // `bounded-parse.ts`), and the TypeScript parser keeps state in module
 // variables that only the end of a parse resets (a counter in its scanner,
-// the set of positions it has ruled out as arrow functions). An instance
-// that was interrupted may therefore misread the next file, so it is never
-// used again: the next parse loads a new one.
+// the set of positions it has ruled out as arrow functions). The same holds
+// for a parse that ends in a throw from inside the parser, such as a stack
+// overflow on deeply nested code. An instance that did not finish its parse
+// may therefore misread the next file, so it is never used again: the next
+// parse loads a new one.
 //
 // For that to be safe the instance has to be this module's own. Loaded the
 // usual way it would be the one in Node's module cache, shared with any other
 // code in the process that uses TypeScript, and an interruption here would
-// leave that code with the damaged instance. So the parser and the TypeScript
-// it runs on are loaded outside the cache: the cache entries of those
-// packages are set aside for the load and put back after it, and what the
-// load added is removed again.
+// leave that code with the damaged instance. So the parser and everything it
+// loads, the TypeScript it runs on included, are loaded outside the cache:
+// every cache entry is set aside for the load and put back after it, and
+// every entry the load added is removed again.
 
 type ParserModule = typeof import("@typescript-eslint/parser");
-
-/** Module ids of the parser and of the TypeScript it runs on. */
-const PARSER_MODULE_ID =
-  /[\\/]node_modules[\\/](?:typescript|@typescript-eslint)[\\/]/;
 
 const PARSE_OPTIONS = {
   loc: true,
@@ -81,7 +80,6 @@ function loadPrivateParser(): ParserModule {
   const cache = load.cache;
   const setAside = new Map<string, NodeJS.Module | undefined>();
   for (const id of Object.keys(cache)) {
-    if (!PARSER_MODULE_ID.test(id)) continue;
     setAside.set(id, cache[id]);
     delete cache[id];
   }
@@ -92,11 +90,24 @@ function loadPrivateParser(): ParserModule {
     loaded.parse("", PARSE_OPTIONS);
     return loaded;
   } finally {
-    for (const id of Object.keys(cache)) {
-      if (PARSER_MODULE_ID.test(id)) delete cache[id];
-    }
+    // The cache was empty when the load began, so every entry is the load's.
+    for (const id of Object.keys(cache)) delete cache[id];
     for (const [id, mod] of setAside) cache[id] = mod;
   }
+}
+
+/**
+ * Whether a throw from the parser is its verdict on the text: a syntax error
+ * it reports after the TypeScript parse itself has finished. Anything else
+ * (a stack overflow, an internal error) left the parse unfinished.
+ */
+function isSyntaxError(err: unknown): err is Error {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "TSError" &&
+    typeof (err as { message?: unknown }).message === "string"
+  );
 }
 
 // One parse per file across the rule loop. The engine runs every rule of a
@@ -112,8 +123,9 @@ const parseCache = new WeakMap<
 /**
  * The syntax tree of a TypeScript or JavaScript file, or the parser's error
  * for a file it rejects. Throws `ParseRefusedError` when the parse did not
- * finish within the parse bound: the engine reports that as a failed run, a
- * direct caller of a rule sees the error.
+ * finish within the parse bound or failed with anything but a syntax error:
+ * the engine reports that as a failed run, a direct caller of a rule sees the
+ * error.
  */
 export function parseTsFile(file: FileTarget): ParseResult | ParseFailure {
   const cached = parseCache.get(file);
@@ -153,10 +165,15 @@ export function parseTsFile(file: FileTarget): ParseResult | ParseFailure {
     result = { ok: true, ast: bounded.value as ParsedTsFile };
   } catch (err) {
     if (err instanceof ParseRefusedError) throw err;
-    result = {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
+    if (!isSyntaxError(err)) {
+      // Not the parser's verdict on the text: the parse stopped part-way,
+      // which says nothing about the file and leaves the instance unusable.
+      parser = undefined;
+      const refused = parseFailureRefusal(file.path, "TypeScript", err);
+      parseCache.set(file, refused);
+      throw refused;
+    }
+    result = { ok: false, error: err.message };
   }
   parseCache.set(file, result);
   return result;

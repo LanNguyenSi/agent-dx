@@ -7,11 +7,12 @@
 // tests could otherwise join.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as hostParse } from "@typescript-eslint/parser";
 import { checkFiles, checkPath, checkText } from "../src/engine.js";
 import { mergeConfig } from "../src/config.js";
@@ -45,6 +46,9 @@ const SLOW_TS = `const f = a ? (b) : c => d;\n${"export ".repeat(20000)}`;
 // The banner is the finding; the arrow function with a return type is what a
 // parser instance left over from SLOW_TS can no longer read.
 const LATER_TS = "const fffff = (b): c => d;\n// ====================\n";
+// Nesting the TypeScript parser cannot follow: it runs out of stack part-way
+// and throws, with the same arrow function ruled out as in SLOW_TS.
+const DEEP_TS = `const f = a ? (b) : c => d;\nconst x = ${"(".repeat(20000)}1${")".repeat(20000)};\n`;
 // yaml needs time that grows with the square of the number of `* ` (about
 // 1.7 s for 128 KB of it), so these 600000 characters are far over their
 // bound. The size is under the workflow parse limit.
@@ -104,6 +108,8 @@ const timeReport = (
   chars: number,
 ): string =>
   `not parsed: ${file}: the ${parser} parser did not finish within the ${boundMs} ms parse bound for its ${chars} characters: no rule that needs it parsed looked at it, so this run is not clean (see docs/configuration.md, "Parse bounds")`;
+const failureReport = (file: string, parser: string, why: string): string =>
+  `not parsed: ${file}: the ${parser} parser failed (${why}): no rule that needs it parsed looked at it, so this run is not clean (see docs/configuration.md, "Parse bounds")`;
 const sizeReport = (file: string, bytes: number): string =>
   `not parsed: ${file}: ${bytes} bytes is over the 1048576-byte (1 MiB) parse limit for a workflow file: no rule that needs it parsed looked at it, so this run is not clean (see docs/configuration.md, "Parse bounds")`;
 
@@ -118,6 +124,16 @@ const REFUSED: Record<string, Refused> = {
     text: SLOW_TS,
     report: (file) =>
       timeReport(file, "TypeScript", SLOW_TS_BOUND_MS, SLOW_TS.length),
+  },
+  "a TypeScript file whose parse overflows the stack": {
+    rel: "src/a-deep.ts",
+    text: DEEP_TS,
+    report: (file) =>
+      failureReport(
+        file,
+        "TypeScript",
+        "RangeError: Maximum call stack size exceeded",
+      ),
   },
   "a workflow file over the size limit": {
     rel: ".github/workflows/a-big.yml",
@@ -137,6 +153,7 @@ describe("a refused parse fails a file scan and names the file", () => {
   // keep their findings, and the run is marked as failed.
   it.each([
     ["checkPath", "a TypeScript file over the time bound"],
+    ["checkPath", "a TypeScript file whose parse overflows the stack"],
     ["checkPath", "a workflow file over the size limit"],
     ["checkFiles", "a workflow file over the size limit"],
     ["checkFiles", "a workflow file over the time bound"],
@@ -259,6 +276,7 @@ describe("a refused parse fails a file scan and names the file", () => {
 describe("a refused parse fails a single document", () => {
   it.each([
     ["a TypeScript file over the time bound", "src/a-slow.ts"],
+    ["a TypeScript file whose parse overflows the stack", "src/a-deep.ts"],
     ["a workflow file over the size limit", ".github/workflows/a-big.yml"],
   ] as const)(
     "checkText: %s",
@@ -335,6 +353,67 @@ describe("a refused TypeScript parse leaves no parser state behind", () => {
     },
     TRIP_TIMEOUT_MS,
   );
+
+  // Loading the package's own parser sets the module cache aside and puts it
+  // back, so a module the process has loaded is the same object afterwards.
+  it("puts the process's module cache entries back after loading its parser", () => {
+    const hostRequire = createRequire(import.meta.url);
+    const before = hostRequire("typescript") as unknown;
+    // A failed parse discards the parser, so the next scan loads one.
+    expect(() => checkText(DEEP_TS, "src/a-deep.ts", options())).toThrow(
+      "not parsed: src/a-deep.ts",
+    );
+    expect(
+      checkText(LATER_TS, "src/later.ts", options()).map((v) => v.ruleId),
+    ).toEqual(["comment-slop/ascii-banner"]);
+    expect(hostRequire("typescript")).toBe(before);
+  });
+
+  // In a process that has not loaded TypeScript itself, nothing the parser
+  // load brought in stays in the module cache: a later `require` of
+  // TypeScript by the process gets a module of its own, not the package's.
+  it("leaves no module of its parser in the module cache of the process", () => {
+    ensureBuilt();
+    const script = `
+      import { createRequire } from "node:module";
+      const require = createRequire(import.meta.url);
+      const dist = process.argv[1];
+      const { checkText } = await import(dist + "/engine.js");
+      const { allPacks } = await import(dist + "/packs/registry.js");
+      const { mergeConfig } = await import(dist + "/config.js");
+      const before = new Set(Object.keys(require.cache));
+      const found = checkText(${JSON.stringify(LATER_TS)}, "src/later.ts", {
+        packs: allPacks,
+        config: mergeConfig({}),
+        packFilter: ["comment-slop"],
+      });
+      const added = Object.keys(require.cache).filter((id) => !before.has(id));
+      const ts = require("typescript");
+      const parsed = ts.createSourceFile("a.ts", "const a = 1;", ts.ScriptTarget.Latest);
+      console.log(JSON.stringify({
+        findings: found.map((v) => v.ruleId),
+        added,
+        hostStatements: parsed.statements.length,
+      }));
+    `;
+    const packageRoot = path.resolve(here, "..");
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        script,
+        pathToFileURL(path.join(packageRoot, "dist")).href,
+      ],
+      { cwd: packageRoot, encoding: "utf8", timeout: 120_000 },
+    );
+    expect(run.stderr).toBe("");
+    expect(JSON.parse(run.stdout)).toEqual({
+      findings: ["comment-slop/ascii-banner"],
+      added: [],
+      hostStatements: 1,
+    });
+  }, 150_000);
 });
 
 describe("the parse bound counts processor time", () => {
@@ -362,6 +441,15 @@ describe("the parse bound counts processor time", () => {
       "ran out of time while starved, then finishes",
       [2000, 150],
       [10, 5],
+      true,
+      2,
+    ],
+    // Having had 40 ms of processor time in 100 ms of wall time, the second
+    // attempt gets the 313 ms in which it would get the bound and a quarter.
+    [
+      "ran out of time at 40 % of a processor, then finishes",
+      [2000, 180],
+      [40, 5],
       true,
       2,
     ],
