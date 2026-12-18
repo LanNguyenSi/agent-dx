@@ -16,7 +16,8 @@
  * `closure`, a commit on `start..head` (the start commit or a descendant
  * of it, and an ancestor of or equal to the head), a clean work tree, the
  * `commands_digest` of the row's one command at `commands_ref` and the
- * selector of the row's binding. The squash survival rule is not applied:
+ * selector of the row's binding (`null` for a `static` row, whatever its
+ * binding carries). The squash survival rule is not applied:
  * an envelope whose commit is not an ancestor of the head never counts.
  */
 import fs from "node:fs";
@@ -46,6 +47,7 @@ import {
   type HostAdapter,
 } from "../host/index.js";
 import {
+  expectedSelector,
   rowTemplate,
   templatesAtCommandsRef,
 } from "../lint/commands-at-ref.js";
@@ -521,9 +523,8 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   // for nothing.
   const selectorRows = new Map<string, number>();
   for (const row of plan) {
-    const selector =
-      row.kind === "static" ? undefined : bindings[row.id]?.selector;
-    if (selector === undefined) continue;
+    const selector = expectedSelector(row, bindings[row.id]);
+    if (selector === null) continue;
     selectorRows.set(selector, (selectorRows.get(selector) ?? 0) + 1);
   }
 
@@ -532,11 +533,13 @@ function judge(specDir: string, request: ClosureRequest): Judged {
   plan.forEach((row: TestPlanRow, rowIndex) => {
     const binding = bindings[row.id];
     const commands: RowCommands = {
-      template:
-        row.kind !== "static" && binding?.selector === undefined
-          ? undefined
-          : rowTemplate(row, binding, templates.selectorArgv, templates.byName),
-      selector: row.kind === "static" ? null : (binding?.selector ?? null),
+      template: rowTemplate(
+        row,
+        binding,
+        templates.selectorArgv,
+        templates.byName,
+      ),
+      selector: expectedSelector(row, binding),
     };
     const envelopes = evidence[row.id];
     const ignored: IgnoredEnvelope[] = [];

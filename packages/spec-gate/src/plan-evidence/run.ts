@@ -28,6 +28,7 @@ import { readSpecFile, specDirState } from "../lint/files.js";
 import { LintGitError } from "../lint/git/exec.js";
 import { resolveGitInputs } from "../lint/git/resolve.js";
 import {
+  expectedSelector,
   rowTemplate,
   templatesAtCommandsRef,
 } from "../lint/commands-at-ref.js";
@@ -131,7 +132,7 @@ function judge(specDir: string, request: PlanEvidenceRequest): EvidencePlan {
   for (const row of plan) {
     if (!selected(row, phase)) continue;
     const isStatic = row.kind === "static";
-    const selector = isStatic ? null : (bindings[row.id]?.selector ?? null);
+    const selector = expectedSelector(row, bindings[row.id]);
     if (!isStatic && selector === null) {
       blocked.push({ id: row.id, reason: "selector-missing" });
       continue;

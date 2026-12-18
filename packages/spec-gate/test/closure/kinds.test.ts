@@ -315,17 +315,69 @@ describe("closure: static", { timeout: 60_000 }, () => {
     ).toEqual({ state: "unproven", reason: "latest-skip" });
   });
 
-  it("counts a null-selector envelope although the row's binding carries a selector", async () => {
-    const s = await scenario({
-      bindings:
-        "TP-1:\n  status: new\n  selector: token rejected\n" +
-        "TP-2:\n  status: existing\n  selector: login works\n" +
-        "TP-3:\n  status: existing\n  selector: something\n",
+  // A `static` row counts an envelope whose selector is `null` whatever its
+  // binding carries, and no other: the one expected selector of
+  // `expectedSelector` that lint (test/lint/git-rules.test.ts) and
+  // `plan-evidence` (test/plan-evidence/cli.test.ts) judge the same row by.
+  const boundStaticCases: readonly {
+    name: string;
+    binding: string;
+    selector: string | null;
+    counted: number;
+    ignored: { line: number; reason: string }[];
+    verdict: { state: string; reason: string };
+  }[] = [
+    {
+      name: "a binding with no selector and an envelope with a null selector",
+      binding: "TP-3:\n  status: existing\n",
+      selector: null,
+      counted: 1,
+      ignored: [],
+      verdict: { state: "proven", reason: "latest-pass-exit-zero" },
+    },
+    {
+      name: "a binding with no selector and an envelope carrying one",
+      binding: "TP-3:\n  status: existing\n",
+      selector: "the type check",
+      counted: 0,
+      ignored: [{ line: 1, reason: "selector-mismatch" }],
+      verdict: { state: "unproven", reason: "no-counted-evidence" },
+    },
+    {
+      name: "a binding carrying a selector and an envelope with a null selector",
+      binding: "TP-3:\n  status: existing\n  selector: the type check\n",
+      selector: null,
+      counted: 1,
+      ignored: [],
+      verdict: { state: "proven", reason: "latest-pass-exit-zero" },
+    },
+    {
+      name: "a binding carrying a selector and an envelope carrying that selector",
+      binding: "TP-3:\n  status: existing\n  selector: the type check\n",
+      selector: "the type check",
+      counted: 0,
+      ignored: [{ line: 1, reason: "selector-mismatch" }],
+      verdict: { state: "unproven", reason: "no-counted-evidence" },
+    },
+  ];
+  for (const c of boundStaticCases) {
+    it(`counts a static envelope by the null it expects: ${c.name}`, async () => {
+      const s = await scenario({
+        bindings:
+          "TP-1:\n  status: new\n  selector: token rejected\n" +
+          "TP-2:\n  status: existing\n  selector: login works\n" +
+          c.binding,
+      });
+      writeEvidence(s.repo, "TP-3", [{ commit: s.b, selector: c.selector }]);
+      const row = rowOf(await reportIn(s), "TP-3");
+      expect([row.state, row.reason, row.counted, row.ignored]).toEqual([
+        c.verdict.state,
+        c.verdict.reason,
+        c.counted,
+        c.ignored,
+      ]);
     });
-    writeEvidence(s.repo, "TP-3", [{ commit: s.b, selector: null }]);
-    const row = rowOf(await reportIn(s), "TP-3");
-    expect([row.state, row.counted, row.ignored]).toEqual(["proven", 1, []]);
-  });
+  }
 
   it("is not proven by a pass with a non-zero exit", async () => {
     expect(await verdict("TP-3", (s) => [{ commit: s.b, exit: 3 }])).toEqual({
