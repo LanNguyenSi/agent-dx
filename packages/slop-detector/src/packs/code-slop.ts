@@ -1097,12 +1097,16 @@ const stubBody: Rule = {
 };
 
 /**
- * Whether the corpus pass left a file out for its size. That file may hold the
- * reference or the call a cross-file rule did not find, so the rule reports
- * nothing (docs/configuration.md, "File size limit").
+ * Whether the corpus pass left a file out, for its size or because its parse
+ * did not finish within the parse bound. That file may hold the reference or
+ * the call a cross-file rule did not find, so the rule reports nothing
+ * (docs/configuration.md, "File size limit" and "Parse bounds").
  */
 function isIncomplete(corpus: Corpus): boolean {
-  return (corpus.filesSkippedForSize?.size ?? 0) > 0;
+  return (
+    (corpus.filesSkippedForSize?.size ?? 0) > 0 ||
+    (corpus.filesNotParsed?.size ?? 0) > 0
+  );
 }
 
 // ─────────────────────────── Rule 8: unused export (corpus-aware) ────────────

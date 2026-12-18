@@ -17,7 +17,8 @@ import { effectiveSeverity, isRuleEnabled } from "./config.js";
 import { allPacks } from "./packs/registry.js";
 import { detectFileKind, globsMatchBounded } from "./util/file-kind.js";
 import { MAX_FILE_BYTES, readCapped } from "./util/bounded-read.js";
-import { runWithBoundReports } from "./util/bounded-match.js";
+import { reportUnparsed, runWithBoundReports } from "./util/bounded-match.js";
+import { ParseRefusedError } from "./util/bounded-parse.js";
 import {
   findUnmatchedAllowExpressions,
   isRunScannedFile,
@@ -65,10 +66,13 @@ export interface CheckOptions {
  * Checks one document. A config regex or glob that does not finish within the
  * match time bound (`util/bounded-match.ts`) is treated as not matching, and
  * a single document has no warnings channel to say so in, so the run fails
- * with an error naming the config field and the pattern instead. Directory
- * and file scans (`checkFiles`, `checkPath`) scan to the end and report it in
- * `CheckSummary.warnings` and `CheckSummary.overBound`; the caller fails the
- * run for it (the CLI exits 2, the `slop_check` tool returns an error).
+ * with an error naming the config field and the pattern instead. The same
+ * holds for a document a parser refuses (`util/bounded-parse.ts`: a parse
+ * that does not finish within the parse time bound, a workflow file over the
+ * workflow parse limit): the error names the file and the reason. Directory
+ * and file scans (`checkFiles`, `checkPath`) scan to the end and report both
+ * in `CheckSummary.warnings` and `CheckSummary.overBound`; the caller fails
+ * the run for it (the CLI exits 2, the `slop_check` tool returns an error).
  */
 export function checkText(
   text: string,
@@ -92,16 +96,19 @@ export function checkText(
 /**
  * Adds the over-bound reports of a run (see `runWithBoundReports`) to the
  * summary's warnings and lists them in `overBound`, which marks the run as
- * failed for the CLI and the MCP tool.
+ * failed for the CLI and the MCP tool. The reports that name a file a parser
+ * refused are listed in `unparsed` as well.
  */
 function withBoundReports(
   summary: CheckSummary,
   reports: string[],
+  unparsed: string[],
 ): CheckSummary {
   if (reports.length > 0) {
     summary.warnings = [...(summary.warnings ?? []), ...reports];
     summary.overBound = [...reports];
   }
+  if (unparsed.length > 0) summary.unparsed = [...unparsed];
   return summary;
 }
 
@@ -270,6 +277,12 @@ function runRule(rule: Rule, ctx: RuleContext): Violation[] {
   try {
     return rule.check(ctx);
   } catch (err) {
+    // A file a parser refused is not a broken rule: the rule has nothing to
+    // say about it, and the run reports the file and fails for it.
+    if (err instanceof ParseRefusedError) {
+      reportUnparsed(ctx.config, err.message);
+      return [];
+    }
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Rule ${rule.id} failed on ${ctx.file.path}: ${msg}`);
   }
@@ -279,10 +292,10 @@ export function checkFiles(
   files: string[],
   options: CheckOptions,
 ): CheckSummary {
-  const { value, reports } = runWithBoundReports(options.config, () =>
+  const { value, reports, unparsed } = runWithBoundReports(options.config, () =>
     _checkFiles(files, options),
   );
-  return withBoundReports(value, reports);
+  return withBoundReports(value, reports, unparsed);
 }
 
 function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
@@ -318,7 +331,7 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   // Kept only for files matching the `workflow-slop` file pattern, so a
   // large non-workflow file scanned in the same run isn't held in memory
   // a second time just for the `allowExpressions` usage check below.
-  const workflowFiles: Array<{ path: string; text: string }> = [];
+  const workflowFiles: FileTarget[] = [];
   let scanned = 0;
   // Files not read because they were over the size limit. Keyed by resolved
   // path, so a file met twice (by the corpus pass and this loop, or given
@@ -342,14 +355,15 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
       continue;
     }
     if (read.status === "error") throw read.error;
-    const text = read.text;
-    if (isRunScannedFile({ path: filePath })) {
-      workflowFiles.push({ path: filePath, text });
-    }
+    // One object for the rules and for the `allowExpressions` check below: a
+    // workflow file whose parse was refused is remembered by this object, so
+    // the second reader does not wait for the parse bound again.
+    const target: FileTarget = { path: filePath, text: read.text, kind };
+    if (isRunScannedFile(target)) workflowFiles.push(target);
     // Appended one by one: a file with some hundred thousand findings would
     // overflow the argument list of a spread into `push`.
     for (const found of _checkTextWithCorpus(
-      { path: filePath, text, kind },
+      target,
       options,
       corpus,
       resolvedScanRoot,
@@ -411,10 +425,16 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
     !workflowFileLeftOut &&
     isPackSelected("workflow-slop", options)
   ) {
-    const unmatched = findUnmatchedAllowExpressions(
-      workflowFiles,
-      options.config,
-    );
+    // A workflow file whose parse was refused is like one that was not read:
+    // an entry may match only there, so nothing is said about unmatched
+    // entries, and the file is reported (once, however many rules met it).
+    let unmatched: string[] = [];
+    try {
+      unmatched = findUnmatchedAllowExpressions(workflowFiles, options.config);
+    } catch (err) {
+      if (!(err instanceof ParseRefusedError)) throw err;
+      reportUnparsed(options.config, err.message);
+    }
     warnings.push(
       ...unmatched.map(
         (expr) =>
@@ -442,21 +462,24 @@ export function checkPath(
   rootPath: string,
   options: CheckOptions,
 ): CheckSummary {
-  const { value, reports } = runWithBoundReports(options.config, () => {
-    const files = walkDir(rootPath, options.config, options.configAnchor);
-    return checkFiles(files, {
-      ...options,
-      // `resolveScanRoot` collapses `rootPath` (or an explicit
-      // `options.scanRoot`) down to an absolute DIRECTORY: when the target
-      // is a single file, that's the file's parent directory, not the file
-      // itself. Passing the file itself through unresolved was the bug:
-      // `path.relative(file, file)` is `""`, so a single-file `checkPath`
-      // call could never match any `placement.instructionGlobs` pattern
-      // even though scanning the same file's parent directory did.
-      scanRoot: resolveScanRoot(options.scanRoot ?? rootPath),
-    });
-  });
-  return withBoundReports(value, reports);
+  const { value, reports, unparsed } = runWithBoundReports(
+    options.config,
+    () => {
+      const files = walkDir(rootPath, options.config, options.configAnchor);
+      return checkFiles(files, {
+        ...options,
+        // `resolveScanRoot` collapses `rootPath` (or an explicit
+        // `options.scanRoot`) down to an absolute DIRECTORY: when the target
+        // is a single file, that's the file's parent directory, not the file
+        // itself. Passing the file itself through unresolved was the bug:
+        // `path.relative(file, file)` is `""`, so a single-file `checkPath`
+        // call could never match any `placement.instructionGlobs` pattern
+        // even though scanning the same file's parent directory did.
+        scanRoot: resolveScanRoot(options.scanRoot ?? rootPath),
+      });
+    },
+  );
+  return withBoundReports(value, reports, unparsed);
 }
 
 /**
@@ -568,6 +591,8 @@ export function buildCorpus(
   // Files left out because they were larger than the size limit (see the
   // Corpus field's own doc).
   const filesSkippedForSize = new Map<string, number>();
+  // Files left out because their parse did not finish within the parse bound.
+  const filesNotParsed = new Set<string>();
 
   const addExport = (
     filePath: string,
@@ -622,7 +647,15 @@ export function buildCorpus(
       kind,
     };
 
-    const result = parseTsFile(file);
+    let result: ReturnType<typeof parseTsFile>;
+    try {
+      result = parseTsFile(file);
+    } catch (err) {
+      if (!(err instanceof ParseRefusedError)) throw err;
+      reportUnparsed(config, err.message);
+      filesNotParsed.add(filePath);
+      continue;
+    }
     if (!result.ok) continue;
 
     walk(result.ast as unknown as AnyNode, (node) => {
@@ -751,6 +784,7 @@ export function buildCorpus(
     callCountBySymbol,
     unmatchedEntrypointGlobs,
     filesSkippedForSize,
+    filesNotParsed,
   };
 }
 

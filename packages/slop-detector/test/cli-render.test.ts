@@ -84,6 +84,39 @@ describe("cli-render/renderText", () => {
     );
   });
 
+  // A file a parser refused fails the run like a pattern over the bound, and
+  // the line says which of the two it was.
+  it.each([
+    [
+      "a refused file",
+      ["not parsed: a.ts"],
+      ["not parsed: a.ts"],
+      "1 file(s) not parsed",
+    ],
+    [
+      "a pattern over the bound and two refused files",
+      [
+        'placement.markers pattern "x" did not finish',
+        "not parsed: a.ts",
+        "not parsed: b.ts",
+      ],
+      ["not parsed: a.ts", "not parsed: b.ts"],
+      "1 config pattern(s) did not finish, 2 file(s) not parsed",
+    ],
+  ])(
+    "renders a run with %s and no violations as failed",
+    (_name, overBound, unparsed, why) => {
+      const text = renderText(
+        summary({ warnings: overBound, overBound, unparsed }),
+        false,
+      );
+      expect(text).not.toContain("slop-detector: clean");
+      expect(text).toContain(
+        `slop-detector: failed, not clean (1 files scanned, ${why})\n`,
+      );
+    },
+  );
+
   it("still renders the clean line and the violation tally as before (no format change beyond the warning prefix)", () => {
     expect(renderText(summary(), false)).toBe(
       "slop-detector: clean (1 files scanned)\n",

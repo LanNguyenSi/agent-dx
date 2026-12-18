@@ -300,6 +300,8 @@ async function runCheck(
     if (warnings.length > 0) summary.warnings = warnings;
     const overBound = perPath.flatMap((s) => s.overBound ?? []);
     if (overBound.length > 0) summary.overBound = overBound;
+    const unparsed = perPath.flatMap((s) => s.unparsed ?? []);
+    if (unparsed.length > 0) summary.unparsed = unparsed;
   }
 
   if (opts.format === "json") {
@@ -315,8 +317,10 @@ async function runCheck(
   // bound has scanned to the end and printed everything above, but it fails:
   // a marker that was treated as not matching may have hidden a finding in
   // any file after the one that hit the bound, so the verdict cannot be
-  // trusted as clean. The one stderr line carries the reports so a caller
-  // that reads only stderr (the GitHub action) sees why.
+  // trusted as clean. So does a run in which a parser refused a file: no
+  // rule that needs the file parsed looked at it. The one stderr line
+  // carries the reports so a caller that reads only stderr (the GitHub
+  // action) sees why.
   if (summary.overBound && summary.overBound.length > 0) {
     writeStderrError("slop-detector", summary.overBound.join("; "));
     process.exitCode = 2;

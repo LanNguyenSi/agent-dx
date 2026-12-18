@@ -79,6 +79,15 @@ export interface Corpus {
    * a complete corpus.
    */
   filesSkippedForSize?: ReadonlyMap<string, number>;
+  /**
+   * Files `buildCorpus` read but could not index because the parser did not
+   * finish within the parse bound (`util/bounded-parse.ts`). Their references
+   * and calls were never seen either, so the cross-file rules report nothing
+   * when the set is not empty; the run itself fails with a report naming each
+   * file (see docs/configuration.md, "Parse bounds"). Optional for the same
+   * reason as `filesSkippedForSize`.
+   */
+  filesNotParsed?: ReadonlySet<string>;
 }
 
 export interface RuleContext {
@@ -290,10 +299,19 @@ export interface CheckSummary {
   warnings?: string[];
   /**
    * The over-bound entries of `warnings` (also listed there): a run in which
-   * any config regex or glob did not finish within the match time bound
-   * failed, even though it scanned to the end and reports everything, and the
-   * CLI exits 2 and the `slop_check` tool returns an error for it. Absent
-   * when no pattern went over the bound.
+   * any config regex or glob did not finish within the match time bound, or
+   * in which a parser refused a file (see `unparsed`), failed, even though it
+   * scanned to the end and reports everything, and the CLI exits 2 and the
+   * `slop_check` tool returns an error for it. Absent when nothing went over
+   * a bound.
    */
   overBound?: string[];
+  /**
+   * The entries of `overBound` (also listed there) that name a file a parser
+   * was not allowed to read to the end: a parse that did not finish within
+   * the parse time bound, or a workflow file over the workflow parse limit
+   * (`util/bounded-parse.ts`). No rule that needs the file parsed looked at
+   * it. Absent when no file was refused.
+   */
+  unparsed?: string[];
 }
