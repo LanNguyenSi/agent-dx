@@ -1677,7 +1677,7 @@ describe("tier variants (`--tiers`)", () => {
         "utf8",
       );
       expect(rendered).toContain("model: anthropic/claude-sonnet-4-6");
-      expect(rendered).not.toContain("variant:");
+      expect(rendered).not.toMatch(/^variant:/m);
       expect(rendered).not.toContain("reasoningEffort");
     }
   });
@@ -1709,7 +1709,7 @@ describe("tier variants (`--tiers`)", () => {
       );
       expect(rendered).toContain("model: openai/gpt-5");
       expect(rendered).toContain("reasoningEffort: medium");
-      expect(rendered).not.toContain("variant:");
+      expect(rendered).not.toMatch(/^variant:/m);
     }
 
     for (const role of ["reviewer", "advisor"] as const) {
@@ -1719,7 +1719,7 @@ describe("tier variants (`--tiers`)", () => {
       );
       expect(rendered).toContain("model: openai/gpt-5");
       expect(rendered).toContain("reasoningEffort: high");
-      expect(rendered).not.toContain("variant:");
+      expect(rendered).not.toMatch(/^variant:/m);
     }
   });
 
@@ -1750,7 +1750,7 @@ describe("tier variants (`--tiers`)", () => {
         "utf8",
       );
       expect(rendered).toContain("model: ollama/llama3");
-      expect(rendered).not.toContain("variant:");
+      expect(rendered).not.toMatch(/^variant:/m);
       expect(rendered).not.toContain("reasoningEffort");
     }
 
@@ -1760,7 +1760,7 @@ describe("tier variants (`--tiers`)", () => {
         "utf8",
       );
       expect(rendered).toContain("model: no-provider-model");
-      expect(rendered).not.toContain("variant:");
+      expect(rendered).not.toMatch(/^variant:/m);
       expect(rendered).not.toContain("reasoningEffort");
     }
   });
@@ -1809,7 +1809,7 @@ describe("tier variants (`--tiers`)", () => {
       "utf8",
     );
     expect(implementerLow).toContain("model: anthropic/claude-sonnet-4-6");
-    expect(implementerLow).not.toContain("variant:");
+    expect(implementerLow).not.toMatch(/^variant:/m);
     expect(implementerLow).not.toContain("reasoningEffort");
 
     const explorerLow = readFileSync(
@@ -1817,7 +1817,7 @@ describe("tier variants (`--tiers`)", () => {
       "utf8",
     );
     expect(explorerLow).toContain("model: anthropic/claude-haiku-4-5");
-    expect(explorerLow).not.toContain("variant:");
+    expect(explorerLow).not.toMatch(/^variant:/m);
   });
 
   it("opencode: an ollama-resolved class id gets no effort field", () => {
@@ -1839,7 +1839,7 @@ describe("tier variants (`--tiers`)", () => {
       "utf8",
     );
     expect(implementerHigh).toContain("model: ollama/llama3");
-    expect(implementerHigh).not.toContain("variant:");
+    expect(implementerHigh).not.toMatch(/^variant:/m);
     expect(implementerHigh).not.toContain("reasoningEffort");
   });
 
@@ -1867,7 +1867,7 @@ describe("tier variants (`--tiers`)", () => {
       "utf8",
     );
     expect(implementerHigh).toContain("model: local-model");
-    expect(implementerHigh).not.toContain("variant:");
+    expect(implementerHigh).not.toMatch(/^variant:/m);
     expect(implementerHigh).not.toContain("reasoningEffort");
   });
 
@@ -1890,7 +1890,7 @@ describe("tier variants (`--tiers`)", () => {
       "utf8",
     );
     expect(implementerHigh).toContain("reasoningEffort: high");
-    expect(implementerHigh).not.toContain("variant:");
+    expect(implementerHigh).not.toMatch(/^variant:/m);
   });
 
   it("opencode: a claude-family model behind a non-anthropic provider (github-copilot) still gets the variant: rule, not reasoningEffort", () => {

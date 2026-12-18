@@ -5326,18 +5326,6 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
       "the sentence names the content assertion pinning the five-line default frontmatter; line 1488 is the asserted array element, while uncited 1468 is a comment above the test restating the same literal in prose.",
   },
   {
-    doc: "model-preselection.md",
-    kind: "wrong-sibling-anchor",
-    real: "packages/orchestrator-workflow/test/init.test.ts",
-    start: 1768,
-    end: 1812,
-    anchorKey: "d90f95bc",
-    paragraphLine: 397,
-    uncitedLines: [1813],
-    claim:
-      "the sentence names only the Claude-family variant-suffix outcomes; line 1812 asserts the low tier gets no `variant:` line, which is what the sentence needs, while uncited 1813 asserts the absence of `reasoningEffort`, opencode's own field for a non-Claude-family, non-Ollama provider (`src/init.ts:540`), not a codex field (codex's own equivalent is `model_reasoning_effort`, `src/codex.ts:50`) -- not part of what this sentence claims (the Ollama-side outcome it does name is cited separately, at a different range).",
-  },
-  {
     doc: "operator-install-and-registry.md",
     kind: "wrong-sibling-anchor",
     real: "packages/orchestrator-workflow/src/doctor.ts",

@@ -394,7 +394,7 @@ separate resolution pass keyed by `ModelClass` instead of `Role`
 (`InitOptions.opencodeClassModels`, `init.ts:89-98#"opencodeClassModels?: Partial<Record<ModelClass, string | undefined>>;"`; resolved in `resolveInitInputs` at
 `cli-inputs.ts:508#"// and need no live catalog lookup, so they are unaffected)."`, mirroring the existing per-role opencode resolution just above
 it at `cli-inputs.ts:509-510#"Warning: Tier model class"`). The Claude-family-`variant:` and Ollama-no-effort-field
-provider-branch outcomes are pinned at `test/init.test.ts:1768-1812#"expect(implementerLow).not.toContain(" and test/init.test.ts:1823-1841#"model: ollama/llama3"`; a
+provider-branch outcomes are pinned at `test/init.test.ts:1768-1812#"expect(implementerLow).not.toMatch(" and test/init.test.ts:1823-1841#"model: ollama/llama3"`; a
 resolved class id with no provider prefix at all (no `/`) reaches the same
 no-effort-field outcome as Ollama but via `opencodeEffortLine`'s
 `provider === undefined` branch rather than its `provider === "ollama"`
