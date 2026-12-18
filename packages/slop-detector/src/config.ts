@@ -14,6 +14,11 @@ import {
   testStandalone,
 } from "./util/bounded-match.js";
 import { readCappedOrThrow } from "./util/bounded-read.js";
+import {
+  ParseRefusedError,
+  parseFailureRefusal,
+} from "./util/bounded-parse.js";
+import { isYamlVerdict, parseYamlBounded } from "./util/bounded-yaml.js";
 import type {
   PackId,
   ResolvedConfig,
@@ -373,6 +378,31 @@ const DEFAULT_IGNORES = [
   "**/bun.lockb",
 ];
 
+// The closing sentence of the refusal for a config file: it is not a scanned
+// file, and no rule looked at anything.
+const CONFIG_REFUSAL_ADVICE =
+  'the config was not loaded, so nothing was scanned (see docs/configuration.md, "Parse bounds")';
+
+/**
+ * `YAML.parse` of a config file's text within the parse time bound. A syntax
+ * error, or an alias the parser cannot resolve, is thrown as the parser
+ * reports it; a parse that did not finish, or that ended in any other throw,
+ * is thrown as an error that names the file and the parser.
+ */
+function parseConfigYaml(file: string, text: string): unknown {
+  try {
+    return parseYamlBounded(
+      file,
+      text,
+      () => YAML.parse(text) as unknown,
+      CONFIG_REFUSAL_ADVICE,
+    );
+  } catch (err) {
+    if (err instanceof ParseRefusedError || isYamlVerdict(err)) throw err;
+    throw parseFailureRefusal(file, "YAML", err, CONFIG_REFUSAL_ADVICE);
+  }
+}
+
 export function loadConfig(configPath?: string): ResolvedConfig {
   if (!configPath) return defaultConfig();
 
@@ -388,7 +418,9 @@ export function loadConfig(configPath?: string): ResolvedConfig {
   // callers turn that into exit 2 / a tool error), so an over-limit or
   // unreadable file simply throws the same way an unparseable one does.
   const raw = readCappedOrThrow(abs);
-  const parsed = abs.endsWith(".json") ? JSON.parse(raw) : YAML.parse(raw);
+  const parsed = abs.endsWith(".json")
+    ? JSON.parse(raw)
+    : parseConfigYaml(abs, raw);
   const result = ConfigFileSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(`Invalid config at ${abs}: ${result.error.message}`);

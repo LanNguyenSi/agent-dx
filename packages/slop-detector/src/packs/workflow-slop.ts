@@ -15,11 +15,11 @@ import {
 } from "../util/text.js";
 import {
   ParseRefusedError,
-  parseBoundMs,
+  parseFailureRefusal,
   parseSizeRefusal,
-  parseTimeoutRefusal,
-  runParseBounded,
+  walkFailureRefusal,
 } from "../util/bounded-parse.js";
+import { parseYamlBounded } from "../util/bounded-yaml.js";
 import { DEFAULT_NODE20_ACTIONS } from "../data/node20-actions.js";
 import {
   DEFAULT_EXECUTED_ACTION_INPUTS,
@@ -644,8 +644,9 @@ const refusedWorkflowSources = new WeakMap<WorkflowSource, ParseRefusedError>();
 
 /**
  * `YAML.parseDocument` within the parse bounds. Throws `ParseRefusedError`
- * for a file over the size limit or a parse that ran out of time, and
- * whatever `YAML.parseDocument` throws.
+ * for a file over the size limit, a parse that ran out of time, and a parse
+ * that threw (a stack overflow, an internal error), and keeps the refusal so
+ * the other rules do not repeat the work.
  */
 function parseWorkflowYaml(
   file: WorkflowSource,
@@ -664,22 +665,59 @@ function parseWorkflowYaml(
       "1 MiB",
     );
   } else {
-    // yaml keeps no state between calls (every call builds its own lexer,
-    // parser and composer), so an interrupted parse leaves nothing behind.
-    const bounded = runParseBounded(
-      parseBoundMs(file.text.length),
-      () => () => YAML.parseDocument(file.text, options),
-    );
-    if (bounded.finished) return bounded.value;
-    refused = parseTimeoutRefusal(file.path, "YAML", file.text.length);
+    try {
+      const doc = parseYamlBounded(file.path, file.text, () =>
+        YAML.parseDocument(file.text, options),
+      );
+      // The parser's own stack overflow is on `doc.errors` too, with a tree
+      // that ends where the stack did: not read to the end, so refused.
+      const exhausted = doc.errors.find(
+        (e) => e.code === "RESOURCE_EXHAUSTION",
+      );
+      if (exhausted) throw exhausted;
+      return doc;
+    } catch (err) {
+      // `YAML.parseDocument` records a syntax error on `doc.errors` and does
+      // not throw it, so a throw here is never a verdict on the text.
+      refused =
+        err instanceof ParseRefusedError
+          ? err
+          : parseFailureRefusal(file.path, "YAML", err);
+    }
   }
   refusedWorkflowSources.set(file, refused);
   throw refused;
 }
 
-/** For a `catch` that turns a parser error into "nothing to report". */
-function rethrowParseRefused(err: unknown): void {
-  if (err instanceof ParseRefusedError) throw err;
+/**
+ * The guard of every rule of the pack and of `findUnmatchedAllowExpressions`
+ * (see `guardRule` and there): runs `run`, and turns any throw other than a
+ * `ParseRefusedError` (a stack overflow in the walk of a deeply nested
+ * document, an internal error) into a refusal of the file, which no rule can
+ * read as "nothing to report". The refusal is kept like the others, so the
+ * other rules of the run do not repeat the work. A `ParseRefusedError` passes
+ * through unchanged.
+ */
+function refuseOnThrow<T>(file: WorkflowSource, run: () => T): T {
+  try {
+    return run();
+  } catch (err) {
+    if (err instanceof ParseRefusedError) throw err;
+    const refused = walkFailureRefusal(file.path, "YAML", err);
+    refusedWorkflowSources.set(file, refused);
+    throw refused;
+  }
+}
+
+/**
+ * `rule` with its `check` under the guard of `refuseOnThrow`: one place for
+ * every rule of the pack, so no walk needs a `try` of its own.
+ */
+function guardRule(rule: Rule): Rule {
+  return {
+    ...rule,
+    check: (ctx) => refuseOnThrow(ctx.file, () => rule.check(ctx)),
+  };
 }
 
 // yaml checks every new key of a mapping against all keys before it, which
@@ -770,8 +808,9 @@ function firstWorkflowParseError(
 
 /**
  * Parse a workflow file and resolve its YAML aliases in place (see the
- * section comment above). May throw, like `parseWorkflowYaml`; callers keep
- * their own try/catch and let a `ParseRefusedError` through.
+ * section comment above). May throw, like `parseWorkflowYaml`; no caller
+ * catches it: the guard of every rule (`guardRule`) turns a throw into the
+ * refusal of the file.
  */
 function loadWorkflowDocument(file: WorkflowSource): LoadedWorkflowDocument {
   const text = file.text;
@@ -1206,15 +1245,7 @@ const unparseableWorkflow: Rule = {
   appliesTo: isRunScannedFile,
   check(ctx: RuleContext): Violation[] {
     const { file } = ctx;
-    let first: YAML.YAMLParseError | undefined;
-    try {
-      first = firstWorkflowParseError(file);
-    } catch (err) {
-      rethrowParseRefused(err);
-      // A hard throw (not the usual doc.errors-recording path): nothing
-      // this rule can inspect either way.
-      return [];
-    }
+    const first = firstWorkflowParseError(file);
     if (first === undefined) return [];
     const summary = firstParseErrorSummary([first]);
     const pos = first.linePos?.[0];
@@ -1258,13 +1289,7 @@ const unsupportedYamlConstruct: Rule = {
   appliesTo: isRunScannedFile,
   check(ctx: RuleContext): Violation[] {
     const { file } = ctx;
-    let loaded: LoadedWorkflowDocument;
-    try {
-      loaded = loadWorkflowDocument(file);
-    } catch (err) {
-      rethrowParseRefused(err);
-      return [];
-    }
+    const loaded = loadWorkflowDocument(file);
     const at = (
       offset: number,
       matched: string,
@@ -1345,13 +1370,7 @@ function collectExpressionTexts(
 ): Set<string> {
   const result = new Set<string>();
   if (!isRunScannedFile(file)) return result;
-  let doc: unknown;
-  try {
-    doc = loadWorkflowContents(file);
-  } catch (err) {
-    rethrowParseRefused(err);
-    return result;
-  }
+  const doc = loadWorkflowContents(file);
   const runScalars: Array<{ value: string; range: [number, number, number] }> =
     [];
   collectRunScalars(doc, runScalars);
@@ -1398,7 +1417,10 @@ export function findUnmatchedAllowExpressions(
   if (extra.length === 0) return [];
   const seen = new Set<string>();
   for (const file of files) {
-    for (const expr of collectExpressionTexts(file, config)) seen.add(expr);
+    for (const expr of refuseOnThrow(file, () =>
+      collectExpressionTexts(file, config),
+    ))
+      seen.add(expr);
   }
   return extra.filter((e) => !seen.has(e));
 }
@@ -1413,16 +1435,7 @@ const runExpression: Rule = {
   appliesTo: isRunScannedFile,
   check(ctx: RuleContext): Violation[] {
     const { file, config } = ctx;
-    let doc: unknown;
-    try {
-      doc = loadWorkflowContents(file);
-    } catch (err) {
-      rethrowParseRefused(err);
-      // Not valid YAML (or YAML.parseDocument threw for some other
-      // reason): nothing this rule can safely inspect. Not this rule's
-      // job to report a YAML-syntax error.
-      return [];
-    }
+    const doc = loadWorkflowContents(file);
     const runScalars: Array<{
       value: string;
       range: [number, number, number];
@@ -1674,13 +1687,7 @@ const node20ActionMajor: Rule = {
   appliesTo: isRunScannedFile,
   check(ctx: RuleContext): Violation[] {
     const { file, config } = ctx;
-    let doc: unknown;
-    try {
-      doc = loadWorkflowContents(file);
-    } catch (err) {
-      rethrowParseRefused(err);
-      return [];
-    }
+    const doc = loadWorkflowContents(file);
     const usesRefs: Array<{ value: string; range: [number, number, number] }> =
       [];
     collectUsesRefs(doc, usesRefs);
@@ -3828,13 +3835,7 @@ interface AuditStepBlock {
 }
 
 function collectAuditStepBlocks(file: FileTarget): AuditStepBlock[] {
-  let loaded: LoadedWorkflowDocument;
-  try {
-    loaded = loadWorkflowDocument(file);
-  } catch (err) {
-    rethrowParseRefused(err);
-    return [];
-  }
+  const loaded = loadWorkflowDocument(file);
   const steps: StepRunInfo[] = [];
   collectStepRuns(file.text, loaded.contents, steps);
   const fileReason = unreadableAliasFileReason(file.text, loaded);
@@ -4183,5 +4184,5 @@ export const workflowSlopPack: PackDefinition = {
     node20ActionMajor,
     auditGateMissing,
     auditGateShape,
-  ],
+  ].map(guardRule),
 };
