@@ -162,6 +162,10 @@ const TRIM_KEEP_MULTIPLE = 4;
  * The abort path does not use it: see `onAbort` below. */
 const KILL_ESCALATION_GRACE_MS = 2000;
 
+/** How often the timeout path looks, while it waits out the grace above,
+ * whether anything of the command's process group is still alive. */
+const KILL_ESCALATION_POLL_MS = 50;
+
 /** How long the stdio pipes are given to deliver what is already in
  * flight once the command itself has exited, before this call settles
  * without waiting for `close`. Only reached when something other than
@@ -389,16 +393,68 @@ export function execCommand(
       }
     };
 
-    /** The timeout path's kill: SIGTERM first, then SIGKILL once this
-     * grace has passed without the run settling, for a command (or a
-     * descendant) that ignores SIGTERM. A command that hit its timeout is
-     * given the chance to shut down on its own first; an abort is not
-     * (see `onAbort`). */
+    /** Whether anything of the command is still alive: a member of its
+     * process group (a negated pid with signal 0 probes without sending
+     * anything) or, where the group cannot be probed, the direct child.
+     * While any member lives the group id cannot be handed to another
+     * process, so a positive answer is about this command's own group. */
+    const commandAlive = (): boolean => {
+      const pid = child.pid;
+      if (pid !== undefined) {
+        try {
+          process.kill(-pid, 0);
+          return true;
+        } catch (err) {
+          // EPERM: the group exists but is not ours to signal; it is
+          // still there.
+          if ((err as NodeJS.ErrnoException).code === "EPERM") return true;
+        }
+      }
+      return child.exitCode === null && child.signalCode === null;
+    };
+
+    // Set from the timeout's SIGTERM until the grace has run out or
+    // nothing of the command is left, whichever comes first. A run that
+    // settles in the meantime (a wrapper such as `sh -c '...; true'` that
+    // ends on SIGTERM while its child ignores it) does not resolve until
+    // this is done: the SIGKILL below is only sent by this process, so
+    // resolving first would let a CLI that is about to exit take the
+    // escalation with it.
+    let escalation: Promise<void> | undefined;
+    let escalating = false;
+
+    /** The timeout path's kill: SIGTERM first, then SIGKILL on the whole
+     * group once this grace has passed with part of it still alive, for a
+     * command (or a descendant) that ignores SIGTERM. The SIGKILL does not
+     * depend on the run having settled: the direct child ending on
+     * SIGTERM says nothing about a descendant that ignores it. A command
+     * that hit its timeout is given the chance to shut down on its own
+     * first; an abort is not (see `onAbort`). */
     const terminateGroup = () => {
       signalGroup("SIGTERM");
-      setTimeout(() => {
-        if (!settled) signalGroup("SIGKILL");
-      }, KILL_ESCALATION_GRACE_MS).unref();
+      escalating = true;
+      escalation = new Promise<void>((done) => {
+        const deadline = Date.now() + KILL_ESCALATION_GRACE_MS;
+        const end = () => {
+          escalating = false;
+          // A run that settled while this waited kept its abort listener
+          // for it (see `finish`); nothing is left to abort now.
+          if (settled) detachAbortListener();
+          done();
+        };
+        const step = () => {
+          if (!commandAlive()) return end();
+          const left = deadline - Date.now();
+          if (left <= 0) {
+            signalGroup("SIGKILL");
+            return end();
+          }
+          // Deliberately not unref'd: this is what keeps a CLI whose
+          // run has already settled from exiting before the SIGKILL.
+          setTimeout(step, Math.min(KILL_ESCALATION_POLL_MS, left));
+        };
+        setTimeout(step, KILL_ESCALATION_POLL_MS);
+      });
     };
 
     let timer: NodeJS.Timeout | undefined;
@@ -419,9 +475,13 @@ export function execCommand(
     // the restore and write over it. Nothing is lost by skipping the
     // grace: the caller is stopping either way, so there is no orderly
     // shutdown left for the command to perform.
+    //
+    // An abort that lands while a settled run still waits out the
+    // timeout's grace ends that wait the same way: SIGKILL on the group
+    // now, and `aborted` stays as the run settled it.
     const onAbort = () => {
-      if (settled) return;
-      aborted = true;
+      if (settled && !escalating) return;
+      if (!settled) aborted = true;
       signalGroup("SIGKILL");
     };
     if (options.signal) {
@@ -477,7 +537,7 @@ export function execCommand(
       stdioClosed = closedNow;
       if (timer) clearTimeout(timer);
       if (flushTimer) clearTimeout(flushTimer);
-      detachAbortListener();
+      if (!escalating) detachAbortListener();
       if (closedNow) {
         teardownStdio();
       } else {
@@ -514,7 +574,7 @@ export function execCommand(
         logStream.write(stderrRemainder);
       }
       logStream.end();
-      logStreamDone.then(() => {
+      Promise.all([logStreamDone, escalation]).then(() => {
         resolve({
           exitCode,
           durationMs: Date.now() - start,

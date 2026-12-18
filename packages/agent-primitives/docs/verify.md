@@ -33,6 +33,13 @@ agent-primitives verify -x lint='eslint . --format stylish' --fail-fast
   skipped check falls through instead of stopping the run; the next
   check's command is never invoked once a real failure or error stops it.
 - `--timeout <s>`: per-check timeout in seconds (no timeout by default).
+  The check's whole process group gets `SIGTERM`; `SIGKILL` follows after a
+  2-second grace for whatever of the group is still alive, also when the
+  command itself already ended on the `SIGTERM` (a wrapper such as
+  `sh -c '...; true'` or `npm test` whose child ignores it). The check
+  therefore reports its result up to that grace later than the timeout, so
+  nothing of it outlives the CLI. A descendant that put itself in a process
+  group of its own is out of reach.
 - `--max-failures <n>`: caps each check's own `failures` list, a positive
   integer, default `20`; a cut sets `truncated: true` and writes the full,
   uncapped result to the log directory.
