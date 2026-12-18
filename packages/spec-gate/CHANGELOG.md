@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
 ### Security
 
 - The error list of a document holds at most 1000 entries in all, over the

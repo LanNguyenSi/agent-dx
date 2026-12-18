@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-18
+
 ### Fixed
 
 - **An aborted baseline test run is no longer described as one that did not pass.** The `refusal` text of the `probe()` result, which is also the `note:` of `--summary`, said "the baseline run did not pass" for a baseline stopped by an abort, which reads as a red test suite. It now says "the baseline run was aborted". A baseline that failed, timed out or was killed by a signal keeps `reason: "baseline_failed"` and its text; `status`, `reason`, `warnings` and the exit code of both cases are unchanged.
