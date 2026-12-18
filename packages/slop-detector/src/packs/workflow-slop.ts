@@ -15,11 +15,10 @@ import {
 } from "../util/text.js";
 import {
   ParseRefusedError,
-  parseBoundMs,
+  parseFailureRefusal,
   parseSizeRefusal,
-  parseTimeoutRefusal,
-  runParseBounded,
 } from "../util/bounded-parse.js";
+import { parseYamlBounded } from "../util/bounded-yaml.js";
 import { DEFAULT_NODE20_ACTIONS } from "../data/node20-actions.js";
 import {
   DEFAULT_EXECUTED_ACTION_INPUTS,
@@ -664,22 +663,36 @@ function parseWorkflowYaml(
       "1 MiB",
     );
   } else {
-    // yaml keeps no state between calls (every call builds its own lexer,
-    // parser and composer), so an interrupted parse leaves nothing behind.
-    const bounded = runParseBounded(
-      parseBoundMs(file.text.length),
-      () => () => YAML.parseDocument(file.text, options),
-    );
-    if (bounded.finished) return bounded.value;
-    refused = parseTimeoutRefusal(file.path, "YAML", file.text.length);
+    try {
+      return parseYamlBounded(file.path, file.text, () =>
+        YAML.parseDocument(file.text, options),
+      );
+    } catch (err) {
+      if (!(err instanceof ParseRefusedError)) throw err;
+      refused = err;
+    }
   }
   refusedWorkflowSources.set(file, refused);
   throw refused;
 }
 
-/** For a `catch` that turns a parser error into "nothing to report". */
-function rethrowParseRefused(err: unknown): void {
-  if (err instanceof ParseRefusedError) throw err;
+/**
+ * The error to throw from the `catch` of a parse or a walk of a workflow
+ * file. A throw there is never the parser's verdict on the text
+ * (`YAML.parseDocument` records a syntax error on `doc.errors` and does not
+ * throw it), so none of them reads as "nothing to report". A refusal is
+ * passed on as it is; any other throw (a stack overflow, an internal error)
+ * makes the file a refused one, kept like the other refusals so the other
+ * rules do not repeat the work.
+ */
+function workflowRefusal(
+  file: WorkflowSource,
+  err: unknown,
+): ParseRefusedError {
+  if (err instanceof ParseRefusedError) return err;
+  const refused = parseFailureRefusal(file.path, "YAML", err);
+  refusedWorkflowSources.set(file, refused);
+  return refused;
 }
 
 // yaml checks every new key of a mapping against all keys before it, which
@@ -1210,10 +1223,9 @@ const unparseableWorkflow: Rule = {
     try {
       first = firstWorkflowParseError(file);
     } catch (err) {
-      rethrowParseRefused(err);
-      // A hard throw (not the usual doc.errors-recording path): nothing
-      // this rule can inspect either way.
-      return [];
+      // A throw (not the usual doc.errors-recording path) makes the file a
+      // refused one.
+      throw workflowRefusal(file, err);
     }
     if (first === undefined) return [];
     const summary = firstParseErrorSummary([first]);
@@ -1262,8 +1274,7 @@ const unsupportedYamlConstruct: Rule = {
     try {
       loaded = loadWorkflowDocument(file);
     } catch (err) {
-      rethrowParseRefused(err);
-      return [];
+      throw workflowRefusal(file, err);
     }
     const at = (
       offset: number,
@@ -1349,8 +1360,7 @@ function collectExpressionTexts(
   try {
     doc = loadWorkflowContents(file);
   } catch (err) {
-    rethrowParseRefused(err);
-    return result;
+    throw workflowRefusal(file, err);
   }
   const runScalars: Array<{ value: string; range: [number, number, number] }> =
     [];
@@ -1417,11 +1427,9 @@ const runExpression: Rule = {
     try {
       doc = loadWorkflowContents(file);
     } catch (err) {
-      rethrowParseRefused(err);
-      // Not valid YAML (or YAML.parseDocument threw for some other
-      // reason): nothing this rule can safely inspect. Not this rule's
-      // job to report a YAML-syntax error.
-      return [];
+      // A syntax error is recorded on `doc.errors`, not thrown (and is not
+      // this rule's to report); a throw makes the file a refused one.
+      throw workflowRefusal(file, err);
     }
     const runScalars: Array<{
       value: string;
@@ -1678,8 +1686,7 @@ const node20ActionMajor: Rule = {
     try {
       doc = loadWorkflowContents(file);
     } catch (err) {
-      rethrowParseRefused(err);
-      return [];
+      throw workflowRefusal(file, err);
     }
     const usesRefs: Array<{ value: string; range: [number, number, number] }> =
       [];
@@ -3832,8 +3839,7 @@ function collectAuditStepBlocks(file: FileTarget): AuditStepBlock[] {
   try {
     loaded = loadWorkflowDocument(file);
   } catch (err) {
-    rethrowParseRefused(err);
-    return [];
+    throw workflowRefusal(file, err);
   }
   const steps: StepRunInfo[] = [];
   collectStepRuns(file.text, loaded.contents, steps);

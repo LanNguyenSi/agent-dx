@@ -1,6 +1,8 @@
 // Time and size bounds for the two third-party parsers the packs call on
-// repository-controlled text: `yaml` (`parseDocument`, for `workflow-slop`)
-// and `@typescript-eslint/parser` (for the packs that read a syntax tree).
+// repository-controlled text: `yaml` (`parseDocument` for `workflow-slop`,
+// `parse` for the config file and for `pnpm-workspace.yaml`; see
+// `bounded-yaml.ts`) and `@typescript-eslint/parser` (for the packs that read
+// a syntax tree).
 //
 // Both need more than linear time on crafted input (a long run of `export `
 // for the TypeScript parser, of `* ` or of double quotes for `yaml`), and
@@ -63,32 +65,36 @@ const ADVICE =
 
 /**
  * The refusal for a parse of `filePath` (`chars` characters, by the parser
- * named `parser`) that did not finish within its bound.
+ * named `parser`) that did not finish within its bound. `advice` replaces
+ * the closing sentence for a file that is not scanned (the config file).
  */
 export function parseTimeoutRefusal(
   filePath: string,
   parser: string,
   chars: number,
+  advice: string = ADVICE,
 ): ParseRefusedError {
   return new ParseRefusedError(
-    `not parsed: ${filePath}: the ${parser} parser did not finish within the ${parseBoundMs(chars)} ms parse bound for its ${chars} characters: ${ADVICE}`,
+    `not parsed: ${filePath}: the ${parser} parser did not finish within the ${parseBoundMs(chars)} ms parse bound for its ${chars} characters: ${advice}`,
   );
 }
 
 /**
  * The refusal for a parse of `filePath` that ended in a throw (`err`) which
  * is not the parser's verdict on the text, such as a stack overflow.
+ * `advice` is as for `parseTimeoutRefusal`.
  */
 export function parseFailureRefusal(
   filePath: string,
   parser: string,
   err: unknown,
+  advice: string = ADVICE,
 ): ParseRefusedError {
   const thrown =
     err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   const why = thrown.replace(/\s+/g, " ").slice(0, 120);
   return new ParseRefusedError(
-    `not parsed: ${filePath}: the ${parser} parser failed (${why}): ${ADVICE}`,
+    `not parsed: ${filePath}: the ${parser} parser failed (${why}): ${advice}`,
   );
 }
 

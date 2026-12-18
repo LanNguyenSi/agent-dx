@@ -1,12 +1,23 @@
 // The parse bounds (`util/bounded-parse.ts`): a file a third-party parser
 // would not finish in time, or a workflow file over the workflow parse limit,
 // fails the run with a report naming the file, through every public entry.
+// The same holds for the two other YAML reads of a scan (the config file and
+// `pnpm-workspace.yaml`), and for a workflow file on which the YAML parser
+// throws.
 //
 // In a file of its own because every trip of the time bound costs its two to
 // four seconds of processor time, which would slow each of the suites these
 // tests could otherwise join.
 
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -14,8 +25,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as hostParse } from "@typescript-eslint/parser";
+import YAML from "yaml";
 import { checkFiles, checkPath, checkText } from "../src/engine.js";
-import { mergeConfig } from "../src/config.js";
+import { loadConfig, mergeConfig } from "../src/config.js";
+import { __resetCaches } from "../src/packs/code-slop.js";
 import { allPacks } from "../src/packs/registry.js";
 import {
   renderSummary,
@@ -55,6 +68,10 @@ const DEEP_TS = `const f = a ? (b) : c => d;\nconst x = ${"(".repeat(20000)}1${"
 const SLOW_YAML = "* ".repeat(300000);
 // One byte over the workflow parse limit of 1 MiB, and trivial to parse.
 const BIG_YAML = `# ${"x".repeat(1024 * 1024 - 11)}\non: push\n`;
+// The same run of `* ` as a config value. The config is a mapping, and the
+// quadratic read is the one of its value.
+const SLOW_CONFIG = `x: ${SLOW_YAML}`;
+const SLOW_CONFIG_BOUND_MS = 4401;
 const UNSAFE_YAML = [
   "on: push",
   "jobs:",
@@ -108,6 +125,9 @@ const timeReport = (
   chars: number,
 ): string =>
   `not parsed: ${file}: the ${parser} parser did not finish within the ${boundMs} ms parse bound for its ${chars} characters: no rule that needs it parsed looked at it, so this run is not clean (see docs/configuration.md, "Parse bounds")`;
+// The config file is not scanned, so its refusal closes with its own advice.
+const configReport = (file: string, boundMs: number, chars: number): string =>
+  `not parsed: ${file}: the YAML parser did not finish within the ${boundMs} ms parse bound for its ${chars} characters: the config was not loaded, so nothing was scanned (see docs/configuration.md, "Parse bounds")`;
 const failureReport = (file: string, parser: string, why: string): string =>
   `not parsed: ${file}: the ${parser} parser failed (${why}): no rule that needs it parsed looked at it, so this run is not clean (see docs/configuration.md, "Parse bounds")`;
 const sizeReport = (file: string, bytes: number): string =>
@@ -313,6 +333,229 @@ describe("a refused parse fails a single document", () => {
   });
 });
 
+describe("a config file whose YAML parse does not finish", () => {
+  const configFile = (root: string): string =>
+    write(root, "slop.config.yml", SLOW_CONFIG);
+
+  it(
+    "is refused by loadConfig, which names the file, the parser and the bound, and ends near the bound",
+    () => {
+      const file = configFile(scratchDir());
+      const started = Date.now();
+      expect(() => loadConfig(file)).toThrow(
+        configReport(file, SLOW_CONFIG_BOUND_MS, SLOW_CONFIG.length),
+      );
+      // The parse alone takes some 40 s unbounded; the limit is generous.
+      expect(Date.now() - started).toBeLessThan(25_000);
+    },
+    TRIP_TIMEOUT_MS,
+  );
+
+  it(
+    "is an error of the slop_check tool",
+    () => {
+      const root = scratchDir();
+      configFile(root);
+      expect(() =>
+        runSlopCheck(
+          { text: "ok", filename: "a.md", configPath: "slop.config.yml" },
+          { root },
+        ),
+      ).toThrow(
+        new RegExp(
+          `the YAML parser did not finish within the ${SLOW_CONFIG_BOUND_MS} ms parse bound for its ${SLOW_CONFIG.length} characters: the config was not loaded`,
+        ),
+      );
+    },
+    TRIP_TIMEOUT_MS,
+  );
+});
+
+describe("a YAML read of the config file or of pnpm-workspace.yaml on which the parser throws", () => {
+  // A syntax error and an alias the parser cannot resolve are its verdict on
+  // the text (config.test.ts and code-slop.test.ts); any other throw, such as
+  // a stack overflow, says nothing about the text. The package of the parser
+  // is made to throw at its outer boundary.
+  beforeEach(() => {
+    __resetCaches();
+    vi.spyOn(YAML, "parse").mockImplementation(() => {
+      throw new RangeError("from the parser");
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a config is an error that names the file and the parser", () => {
+    const file = write(scratchDir(), "slop.config.yml", "packs: {}\n");
+    expect(() => loadConfig(file)).toThrow(
+      `not parsed: ${file}: the YAML parser failed (RangeError: from the parser): the config was not loaded, so nothing was scanned (see docs/configuration.md, "Parse bounds")`,
+    );
+  });
+
+  it("a manifest fails the run like a refused file", () => {
+    const root = scratchDir();
+    write(root, "package.json", '{ "name": "root", "private": true }\n');
+    const manifest = write(root, "pnpm-workspace.yaml", "packages: []\n");
+    const file = write(root, "index.ts", 'import "ghost";\n');
+    const summary = checkFiles([file], {
+      packs: allPacks,
+      config: mergeConfig({
+        rules: onlyRule("code-slop", "code-slop/phantom-import"),
+      }),
+      packFilter: ["code-slop"],
+    });
+    const report = failureReport(
+      manifest,
+      "YAML",
+      "RangeError: from the parser",
+    );
+    expect(summary.overBound).toEqual([report]);
+    expect(summary.unparsed).toEqual([report]);
+    expect(summary.violations).toEqual([]);
+  });
+});
+
+describe("a pnpm-workspace.yaml whose YAML parse does not finish", () => {
+  // `phantom-import` reads the manifest at the workspace root for a file of
+  // either package, so two directories ask for the one refused manifest.
+  function workspace(manifest: string): { root: string; files: string[] } {
+    const root = scratchDir();
+    write(root, "package.json", '{ "name": "root", "private": true }\n');
+    write(root, "pnpm-workspace.yaml", manifest);
+    const files = ["a", "b"].map((name) => {
+      write(root, `packages/${name}/package.json`, `{ "name": "${name}" }\n`);
+      return write(root, `packages/${name}/index.ts`, 'import "ghost";\n');
+    });
+    return { root, files };
+  }
+  const phantomOptions = (): CheckOptions => ({
+    packs: allPacks,
+    config: mergeConfig({
+      rules: onlyRule("code-slop", "code-slop/phantom-import"),
+    }),
+    packFilter: ["code-slop"],
+  });
+
+  beforeEach(() => __resetCaches());
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a manifest the parser reads gives the finding of an undeclared import", () => {
+    const { files } = workspace('packages:\n  - "packages/*"\n');
+    const summary = checkFiles(files, phantomOptions());
+    expect(summary.overBound).toBeUndefined();
+    expect(summary.violations.map((v) => v.ruleId)).toEqual([
+      "code-slop/phantom-import",
+      "code-slop/phantom-import",
+    ]);
+  });
+
+  it(
+    "fails the run like a refused file, once per process, and in every run that meets it",
+    () => {
+      const { root, files } = workspace(SLOW_YAML);
+      const manifest = path.join(root, "pnpm-workspace.yaml");
+      const real = YAML.parse.bind(YAML);
+      const parse = vi
+        .spyOn(YAML, "parse")
+        .mockImplementation((...args: Parameters<typeof YAML.parse>) =>
+          real(...args),
+        );
+      const report = timeReport(
+        manifest,
+        "YAML",
+        SLOW_YAML_BOUND_MS,
+        SLOW_YAML.length,
+      );
+      for (const _run of [1, 2]) {
+        const summary = checkFiles(files, phantomOptions());
+        expect(summary.overBound).toEqual([report]);
+        expect(summary.unparsed).toEqual([report]);
+        expect(summary.warnings).toEqual([report]);
+        // No finding rests on the names of the manifest nobody read.
+        expect(summary.violations).toEqual([]);
+        expect(summary.filesScanned).toBe(2);
+      }
+      // Four lookups, two runs: the refused text was parsed, and waited for,
+      // once.
+      expect(
+        parse.mock.calls.filter(([text]) => text === SLOW_YAML),
+      ).toHaveLength(1);
+    },
+    TRIP_TIMEOUT_MS,
+  );
+});
+
+describe("a workflow file on which the YAML parser throws", () => {
+  // A syntax error is recorded on `doc.errors`, not thrown, so nothing the
+  // parser throws is a verdict on the text. The package of the parser is
+  // made to throw at its outer boundary for the marked file only.
+  const MARK = "# parser-throws-here";
+  const THROWN = "RangeError: from the parser";
+  const THROWING_YAML = `${MARK}\n${UNSAFE_YAML}`;
+
+  let parseDocument: MockInstance<typeof YAML.parseDocument>;
+  beforeEach(() => {
+    const real = YAML.parseDocument.bind(YAML);
+    parseDocument = vi
+      .spyOn(YAML, "parseDocument")
+      .mockImplementation((...args: Parameters<typeof YAML.parseDocument>) => {
+        if (String(args[0]).includes(MARK))
+          throw new RangeError("from the parser");
+        return real(...args);
+      });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  // One row per rule of the pack: each reads the file for itself, and each
+  // has to refuse it when it is the only one switched on. The audit rules
+  // read `audit.yml` only.
+  it.each(rulesOf("workflow-slop"))(
+    "checkText: with %s as the only rule",
+    (ruleId) => {
+      const filePath = ".github/workflows/audit.yml";
+      expect(() =>
+        checkText(THROWING_YAML, filePath, {
+          packs: allPacks,
+          config: mergeConfig({ rules: onlyRule("workflow-slop", ruleId) }),
+          packFilter: ["workflow-slop"],
+        }),
+      ).toThrow(failureReport(filePath, "YAML", THROWN));
+    },
+  );
+
+  it("checkFiles: the file is refused, the other files are scanned", () => {
+    const root = scratchDir();
+    const thrower = write(root, ".github/workflows/a.yml", THROWING_YAML);
+    const unsafe = write(root, ".github/workflows/b.yml", UNSAFE_YAML);
+    const summary = checkFiles([thrower, unsafe], options());
+    const report = failureReport(thrower, "YAML", THROWN);
+    expect(summary.overBound).toEqual([report]);
+    expect(summary.unparsed).toEqual([report]);
+    expect(summary.warnings).toContain(report);
+    expect(summary.violations.map((v) => [v.path, v.ruleId])).toEqual([
+      [unsafe, "workflow-slop/run-expression"],
+    ]);
+    // Every rule of the pack reads the file, and the parser is asked once.
+    expect(
+      parseDocument.mock.calls.filter(([text]) => text === THROWING_YAML),
+    ).toHaveLength(1);
+  });
+
+  // The `workflow.allowExpressions` check reads every workflow file itself.
+  it("checkFiles: the check of allowExpressions entries refuses the file too", () => {
+    const root = scratchDir();
+    const thrower = write(root, ".github/workflows/a.yml", THROWING_YAML);
+    const summary = checkFiles([thrower], {
+      packs: allPacks,
+      config: mergeConfig({
+        workflow: { allowExpressions: ["inputs.never"] },
+        rules: onlyRule("workflow-slop"),
+      }),
+      packFilter: ["workflow-slop"],
+    });
+    expect(summary.overBound).toEqual([failureReport(thrower, "YAML", THROWN)]);
+  });
+});
+
 describe("a refused parse and the slop_check tool", () => {
   it("is an error result that names the file and counts it as not parsed", () => {
     const root = scratchDir();
@@ -515,11 +758,12 @@ describe(
     function runCli(
       args: string[],
       cwd: string,
+      nodeArgs: string[] = [],
     ): Promise<{ status: number | null; stdout: string; stderr: string }> {
       ensureBuilt();
       const cli = path.resolve(here, "..", "dist", "cli.js");
       return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [cli, ...args], {
+        const child = spawn(process.execPath, [...nodeArgs, cli, ...args], {
           cwd,
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
@@ -563,6 +807,84 @@ describe(
         "slop-detector: failed, not clean (2 files scanned, 2 file(s) not parsed)\n",
       );
       expect(run.stdout).not.toContain("slop-detector: clean");
+    });
+
+    it("exits 2 for a config whose YAML parse does not finish, and names the config", async () => {
+      const root = scratchDir();
+      write(root, "slop.config.yml", SLOW_CONFIG);
+      write(root, "a.md", "ok\n");
+      const run = await runCli(
+        ["check", "a.md", "--config", "slop.config.yml"],
+        root,
+      );
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        configReport(
+          path.join(fs.realpathSync(root), "slop.config.yml"),
+          SLOW_CONFIG_BOUND_MS,
+          SLOW_CONFIG.length,
+        ),
+      );
+      expect(run.stdout).not.toContain("slop-detector: clean");
+    });
+
+    it("exits 2 for a pnpm-workspace.yaml whose YAML parse does not finish, and names it", async () => {
+      const root = scratchDir();
+      write(root, "package.json", '{ "name": "root", "private": true }\n');
+      write(root, "pnpm-workspace.yaml", SLOW_YAML);
+      write(root, "packages/a/package.json", '{ "name": "a" }\n');
+      write(root, "packages/a/index.ts", 'import "ghost";\n');
+      const run = await runCli(["check", ".", "--pack", "code-slop"], root);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        timeReport(
+          "pnpm-workspace.yaml",
+          "YAML",
+          SLOW_YAML_BOUND_MS,
+          SLOW_YAML.length,
+        ).replace(
+          "pnpm-workspace.yaml",
+          path.join(fs.realpathSync(root), "pnpm-workspace.yaml"),
+        ),
+      );
+      expect(run.stdout).toContain("slop-detector: failed, not clean (");
+    });
+
+    // The YAML package is made to throw in the CLI's own process, by a module
+    // loaded before it, for a file marked in its text.
+    it("exits 2 for a workflow file on which the YAML parser throws, and scans the others", async () => {
+      const root = scratchDir();
+      const preload = write(
+        scratchDir(),
+        "preload.cjs",
+        `const YAML = require(${JSON.stringify(createRequire(import.meta.url).resolve("yaml"))});
+const real = YAML.parseDocument;
+YAML.parseDocument = (text, options) => {
+  if (String(text).includes("# parser-throws-here")) throw new RangeError("from the parser");
+  return real(text, options);
+};
+`,
+      );
+      write(
+        root,
+        ".github/workflows/a.yml",
+        `# parser-throws-here\n${UNSAFE_YAML}`,
+      );
+      write(root, ".github/workflows/b.yml", UNSAFE_YAML);
+      const run = await runCli(
+        ["check", ".", "--pack", "workflow-slop"],
+        root,
+        ["--require", preload],
+      );
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        failureReport(
+          ".github/workflows/a.yml",
+          "YAML",
+          "RangeError: from the parser",
+        ),
+      );
+      expect(run.stdout).toContain("workflow-slop/run-expression");
     });
 
     it("carries the reports in the JSON output of a run over two paths", async () => {

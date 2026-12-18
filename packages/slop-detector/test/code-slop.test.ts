@@ -463,6 +463,57 @@ describe("code-slop/phantom-import", () => {
     expect(v[0].message).toContain("actually-phantom");
   });
 
+  // A pnpm-workspace.yaml the YAML parser rejects declares nothing: its
+  // siblings are not known, and the run goes on. Only a parse that did not
+  // finish, or failed some other way, is refused (see parse-bounds.test.ts).
+  const MANY_ALIASES = [
+    "x: &a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
+    ...Array.from({ length: 30 }, (_, i) => `k${i}: [${"*a, ".repeat(10)}]`),
+    "",
+  ].join("\n");
+  it.each([
+    ["is valid", 'packages:\n  - "packages/*"\n', ["actually-phantom"]],
+    ["has a syntax error", "packages: [\n", ["@ws/sib", "actually-phantom"]],
+    [
+      "has an alias with no anchor",
+      "packages: *nope\n",
+      ["@ws/sib", "actually-phantom"],
+    ],
+    [
+      "has more aliases than the parser resolves",
+      MANY_ALIASES,
+      ["@ws/sib", "actually-phantom"],
+    ],
+  ])(
+    "phantom-import reads a pnpm-workspace.yaml that %s",
+    (_name, manifest, flagged) => {
+      writeFileSync(
+        join(tmpDir, "package.json"),
+        JSON.stringify({ name: "root", private: true }),
+      );
+      writeFileSync(join(tmpDir, "pnpm-workspace.yaml"), manifest);
+      for (const name of ["sib", "app"]) {
+        const dir = join(tmpDir, "packages", name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, "package.json"),
+          JSON.stringify({ name: `@ws/${name}` }),
+        );
+      }
+      const filePath = join(tmpDir, "packages", "app", "x.ts");
+      const source = `import s from "@ws/sib";\nimport q from "actually-phantom";\n`;
+      writeFileSync(filePath, source);
+      const v = run("code-slop/phantom-import", {
+        path: filePath,
+        text: source,
+        kind: "code",
+      });
+      expect(
+        v.map((x) => /`([^`]+)`/.exec(x.message)?.[1] ?? x.message),
+      ).toEqual(flagged);
+    },
+  );
+
   // ── Gap 2: generalized glob handling ─────────────────────────────────────
 
   it("resolves siblings via nested glob `packages/*/*`", () => {

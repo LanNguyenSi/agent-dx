@@ -73,6 +73,31 @@ describe("config", () => {
     );
   });
 
+  // A config the YAML parser rejects keeps the parser's own error, not the
+  // refusal of a parse that ran out of time or failed some other way.
+  it.each([
+    ["a syntax error", "packs: [\n", "YAMLParseError", /Flow sequence/],
+    [
+      "an alias with no anchor",
+      "packs: *nope\n",
+      "ReferenceError",
+      /Unresolved alias/,
+    ],
+  ])("loadConfig throws the parser's error for %s", (_name, text, name, re) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(file, text);
+    let thrown: unknown;
+    try {
+      loadConfig(file);
+    } catch (err) {
+      thrown = err;
+    }
+    expect((thrown as Error).name).toBe(name);
+    expect((thrown as Error).message).toMatch(re);
+    expect((thrown as Error).message).not.toContain("parse bound");
+  });
+
   it("loadConfig accepts a scan-root-relative entrypointGlobs pattern", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
     const file = path.join(tmp, "slop.config.yml");
