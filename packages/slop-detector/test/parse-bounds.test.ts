@@ -82,7 +82,9 @@ const BAD_MERGE_YAML = "%YAML 1.1\n---\nx:\n  <<: 3\n";
 // Forty anchors, each wrapping the one before in 300 more levels of nesting:
 // the parser reads every line at its own 300 levels, but the walk of the
 // document with its aliases resolved is some 12000 levels deep, which no
-// walk of a document survives. The size is a few KB.
+// walk survives on Node's default stack size. With a stack about 1.4 times
+// that size the limit of 200000 visited nodes ends the walk first, and the
+// file is not refused. The size is a few KB.
 const ALIAS_CHAIN_YAML = [
   "on: push",
   "x-chain:",
@@ -757,6 +759,27 @@ describe("a workflow file whose parsed document no walk can survive", () => {
     });
     expect(summary.overBound).toHaveLength(1);
     expect(summary.overBound?.[0]).toMatch(REFUSED);
+  });
+
+  it("a nesting too deep for the parser itself is refused, also where unparseable-workflow is off", () => {
+    const root = scratchDir();
+    const deep = write(
+      root,
+      ".github/workflows/deep.yml",
+      `${UNSAFE_YAML}x-deep: ${DEEP_YAML}\n`,
+    );
+    const summary = checkFiles([deep], {
+      packs: allPacks,
+      config: mergeConfig({
+        rules: { "workflow-slop/unparseable-workflow": { enabled: false } },
+      }),
+      packFilter: ["workflow-slop"],
+    });
+    expect(summary.overBound).toHaveLength(1);
+    expect(summary.overBound?.[0]).toMatch(
+      /^not parsed: .*deep\.yml: the YAML parser failed \(/,
+    );
+    expect(summary.unparsed).toEqual(summary.overBound);
   });
 
   it("checkText: the audit rule that walks the document throws the refusal", () => {

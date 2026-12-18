@@ -666,9 +666,16 @@ function parseWorkflowYaml(
     );
   } else {
     try {
-      return parseYamlBounded(file.path, file.text, () =>
+      const doc = parseYamlBounded(file.path, file.text, () =>
         YAML.parseDocument(file.text, options),
       );
+      // The parser's own stack overflow is on `doc.errors` too, with a tree
+      // that ends where the stack did: not read to the end, so refused.
+      const exhausted = doc.errors.find(
+        (e) => e.code === "RESOURCE_EXHAUSTION",
+      );
+      if (exhausted) throw exhausted;
+      return doc;
     } catch (err) {
       // `YAML.parseDocument` records a syntax error on `doc.errors` and does
       // not throw it, so a throw here is never a verdict on the text.
