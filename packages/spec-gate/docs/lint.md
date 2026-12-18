@@ -678,7 +678,7 @@ that they exist; the rules that need git are covered as described under
 | `static-command-unknown` | error | light, full | no | no | Every static test-plan row's check_command_ref names a command of .spec-gate/commands.yaml at commands_ref; a missing or invalid command set there is an error, and the set is not read at a commands_ref that failed its ancestry check. |
 | `selector-command-trap` | error | light, full | no | no | A command of .spec-gate/commands.yaml at commands_ref passes {selector} as the value of a test-name option (-t, --testNamePattern) while the discovery command is a list form whose lines are not name patterns: vitest list (any flags), jest --listTests. A selector taken from such a line matches no test and the runner records a pass with every test skipped. A known-trap list, not a proof: a pair not in the list gets no finding. |
 | `bindings-log` | error | light, full | yes | no | At proposed bindings.log exists; it parses (seq from 1 in steps of 1, one propose entry and it is first, entry shapes, hash chain); its propose commit is an ancestor of HEAD where spec.md was a draft without a log; bindings.yaml read from git at that commit hashes to the propose entry; every bind entry names a TP ID it had and keeps to its row's kind at the anchor and at the head, so that it is allowed only if both kinds allow it: the anchor kinds are read from testplan.yaml in git at that commit (at the diff base when the merged log is the anchor), the head kinds from testplan.yaml of the spec directory; the replay of the bind entries over it equals bindings.yaml, compared as parsed bindings; when the propose commit is not a commit or not an ancestor of HEAD (after a squash or rebase merge) and the diff base holds the log of this spec at the same path with the same propose entry, bindings.yaml read from git at the diff base is the anchor instead and only the bind entries after that log are checked and replayed over it; the spec directory is <root>/<name>, one level below the spec root (specs unless specs_root says otherwise); every log the diff base holds there for a spec of the same id is extended, not rewritten or removed; a proposed spec has not left its directory; and a log that exists in the work tree is tracked or not ignored by git. |
-| `stale-evidence` | warning, error when the gate is open | full | no | no | A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again. |
+| `stale-evidence` | warning, error when the gate is open | full | no | no | A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (a row that is not static and whose binding has no selector, or a selector-bound row while no command of the set carries {selector}; a static row is never selector-bound, its command is its check_command_ref entry), or its selector is not the selector its row expects (null for a static row, its binding selector otherwise); closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again. |
 | `unproven` | warning, error when the gate is open | full | no | no | A stays-green row has no baseline envelope with result pass and exit 0 that is unstale by its own fields: commit equal to base_commit, work tree clean, selector equal to the row's binding selector. The digest cause is judged by stale-evidence, the only evidence rule that reads the repository. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline. A row whose command set has no command with {selector} can never be proven: plan-evidence names the missing command. |
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local or host. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run and the run ended in a way that fits the envelope's result (closure --github-repo). Acknowledge with the row ID. |
 | `evidence-unknown-row` | error | full | no | no | Every well-named evidence/TP-<n>.jsonl names a test-plan row: the file name is the mapping from an envelope to its row, and a file for an unknown TP ID is an error. |
@@ -1038,19 +1038,26 @@ causes, once per cause: its `commit` must equal `base_commit`
 (`commit-mismatch`), its `dirty` must be false (`dirty`), its
 `commands_digest` must equal `expectedCommandsDigest` of the one command
 its row uses in `.spec-gate/commands.yaml` at `commands_ref`
-(`digest-mismatch`), and its `selector` must equal the row's binding
-selector or null (`selector-mismatch`). A row whose command cannot be
-determined is stale with `command-unknown`: `row is not static and its
+(`digest-mismatch`), and its `selector` must equal the selector its row
+expects: `null` for a `static` row whatever its binding carries, the
+binding's selector for any other row and null when its binding has none
+(`selector-mismatch`). A row whose command cannot be determined is stale
+with `command-unknown`: `row is not static and its
 binding has no selector`, or `selector-bound row but no command with
-{selector} in .spec-gate/commands.yaml at commands_ref`. An
+{selector} in .spec-gate/commands.yaml at commands_ref`; a `static` row is
+never selector-bound, so the selector of its binding never makes it one. An
 indeterminable command never lets the digest pass unjudged; a `static`
 row whose `check_command_ref` names no command of the set is not reported
 here, it is the `static-command-unknown` error. The row's command is the
 `check_command_ref` entry for a `static` row and the command carrying the
 `{selector}` placeholder for a row whose binding has a selector; the
 placeholder stays unsubstituted in the digest, so lint names the command
-set, never the test a run picked. The command set is read at `commands_ref`
-only, like `static-command-unknown` reads it, never from the working tree
+set, never the test a run picked. The expected selector and this command
+are the shared `expectedSelector` and `rowTemplate` of
+`src/lint/commands-at-ref.ts`, the one rule `plan-evidence` and `closure`
+follow too, so a row is judged the same by all three. The command set is
+read at `commands_ref` only, like `static-command-unknown` reads it, never
+from the working tree
 or the default tip, and only when some row needs it: when the set cannot be
 read (`commands-ref-untrusted`, `commands-file-missing`,
 `commands-file-invalid`, or a git read that failed with its code) the rule

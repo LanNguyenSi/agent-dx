@@ -7,6 +7,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GATE_VERSION } from "../gate-version.js";
 import {
+  BINDINGS,
   COMMANDS,
   PLAN,
   UNIT_DIGEST,
@@ -129,6 +130,56 @@ describe("spec-gate plan-evidence", { timeout: 120_000 }, () => {
       commands_digest: TYPECHECK_DIGEST,
       evidence_file: "evidence/TP-3.jsonl",
     });
+  });
+
+  it("plans a null selector and no block for a static row whose binding carries a selector, and closure counts the envelope of that plan", async () => {
+    // A static row has no selector: the plan's `null` is the one
+    // expectedSelector that lint's stale-evidence
+    // (test/lint/git-rules.test.ts) and closure (test/closure/kinds.test.ts)
+    // judge the same row by.
+    const s = await scenario({
+      bindings: `${BINDINGS}TP-3:\n  status: existing\n  selector: the type check\n`,
+    });
+    const { run, plan: p } = await plan(s, "closure");
+    expect(run.code, run.stderr).toBe(0);
+    expect(p!.blocked).toEqual([]);
+    expect(p!.rows.map((r) => [r.id, r.kind, r.command, r.selector])).toEqual([
+      ["TP-1", "red-first", "unit", "token rejected"],
+      ["TP-2", "stays-green", "unit", "login works"],
+      ["TP-3", "static", "typecheck", null],
+    ]);
+    const tp3 = p!.rows[2]!;
+    expect(tp3).toMatchObject({
+      argv: ["npm", "run", "typecheck"],
+      commands_digest: TYPECHECK_DIGEST,
+      evidence_file: "evidence/TP-3.jsonl",
+    });
+
+    fs.mkdirSync(path.join(s.repo.spec, "evidence"), { recursive: true });
+    fs.writeFileSync(
+      path.join(s.repo.spec, tp3.evidence_file),
+      `${JSON.stringify({
+        schema_version: 1,
+        phase: "closure",
+        producer: "local",
+        time: "2026-01-01T00:00:00.000Z",
+        commit: s.spec,
+        dirty: false,
+        commands_digest: tp3.commands_digest,
+        selector: tp3.selector,
+        command: tp3.argv,
+        exit: 0,
+        result: "pass",
+      })}\n`,
+    );
+    const result = await closureIn(s);
+    if (!result.ok) throw new Error(`refused: ${result.code}`);
+    const judged = result.report.rows.find((r) => r.id === "TP-3")!;
+    expect([judged.state, judged.counted, judged.ignored]).toEqual([
+      "proven",
+      1,
+      [],
+    ]);
   });
 
   it("plans a draft spec from the work tree: spec files need no trusted ref", async () => {

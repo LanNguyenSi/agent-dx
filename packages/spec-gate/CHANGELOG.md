@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `static` test-plan row whose `bindings.yaml` entry carries a `selector` is
+  judged the same by `lint`, `plan-evidence` and `closure`. The selector an
+  envelope of a row must carry is `null` for a `static` row whatever its
+  binding carries and the binding's selector otherwise, now read through the
+  one shared `expectedSelector` of `src/lint/commands-at-ref.ts` that
+  `rowTemplate` already followed. Before, `stale-evidence` called such a row's
+  `baseline` envelope with `selector: null` stale (`selector-mismatch`) while
+  `closure` counted that envelope and `plan-evidence` planned `null` for the
+  row, and an envelope carrying the binding's selector was fresh for lint but
+  ignored as `selector-mismatch` by closure. A `static` row is never
+  selector-bound either, so the selector of its binding no longer makes
+  `stale-evidence` report `command-unknown` (a selector-bound row with no
+  command carrying `{selector}`) for a row whose command is its
+  `check_command_ref` entry; a `static` row naming no command of the set is
+  still reported by `static-command-unknown`. Rows of every other kind are
+  unchanged.
+
 ## [0.8.0] - 2026-12-17
 
 ### Security

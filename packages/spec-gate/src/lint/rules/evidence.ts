@@ -12,13 +12,15 @@
  *   commit, the cleanliness, the command-set digest, the selector and an
  *   indeterminable row command (`command-unknown`: the row is not
  *   `static` and its binding has no selector, or the row is selector-bound
- *   and no command of the set carries the placeholder; a `static` row
- *   naming no command of the set is reported by `static-command-unknown`).
+ *   and no command of the set carries the placeholder; a `static` row is
+ *   never selector-bound and one naming no command of the set is reported by
+ *   `static-command-unknown`).
  *   The expected digest is `expectedCommandsDigest` of the one command the
  *   row uses in `.spec-gate/commands.yaml` at `commands_ref`, read at that
  *   commit like the reference-state rules do, never at the head or the
  *   default tip; an indeterminable command fails closed, it never skips
- *   the digest silently. `closure` envelopes are never stale
+ *   the digest silently. The expected selector is the `null` of a `static`
+ *   row, its binding selector otherwise. `closure` envelopes are never stale
  *   (`staleEvidenceApplies`).
  * - `unproven`: a `stays-green` row with no fresh, passing `baseline`
  *   envelope. It judges the causes visible in the envelope's own fields
@@ -32,6 +34,12 @@
  *   has no part of.
  * - `evidence-unknown-row`: a well-named `evidence/TP-<n>.jsonl` whose
  *   `TP-<n>` is no test-plan row.
+ *
+ * The row's expected selector and command come from the shared
+ * `expectedSelector`, `selectorBound` and `rowTemplate` of
+ * `commands-at-ref.ts`, the same rule `plan-evidence` and `closure` use, so
+ * that all three judge a `static` row with a `null` selector and its
+ * `check_command_ref` command whatever its binding carries.
  */
 import {
   EVIDENCE_DIR,
@@ -43,7 +51,9 @@ import {
 } from "../../formats/index.js";
 import {
   COMMANDS_PATH,
+  expectedSelector,
   rowTemplate,
+  selectorBound,
   templatesAtCommandsRef,
   type Templates,
 } from "../commands-at-ref.js";
@@ -105,7 +115,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
     (item) =>
       item.row !== undefined &&
       (item.row.kind === "static" ||
-        bindings[item.row.id]?.selector !== undefined),
+        selectorBound(item.row, bindings[item.row.id])),
   );
   const findings: RuleFinding[] = [];
   let templates: Templates | undefined;
@@ -161,19 +171,20 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
       });
     }
     if (row !== undefined) {
-      const selectorBound = bindings[tpId]?.selector !== undefined;
+      const binding = bindings[tpId];
+      const bound = selectorBound(row, binding);
       let unknownCommand: string | undefined;
-      if (row.kind !== "static" && !selectorBound) {
+      if (row.kind !== "static" && !bound) {
         unknownCommand = "row is not static and its binding has no selector";
       } else if (templates?.ok === true) {
         const template = rowTemplate(
           row,
-          bindings[tpId],
+          binding,
           templates.selectorArgv,
           templates.byName,
         );
         if (template === undefined) {
-          if (selectorBound) {
+          if (bound) {
             unknownCommand = `selector-bound row but no command with {selector} in ${COMMANDS_PATH} at commands_ref`;
           }
         } else if (env.commands_digest !== expectedCommandsDigest(template)) {
@@ -199,7 +210,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
       }
     }
     if (row !== undefined) {
-      const expected = bindings[tpId]?.selector ?? null;
+      const expected = expectedSelector(row, bindings[tpId]);
       if (env.selector !== expected) {
         causes.push({
           file,
@@ -207,7 +218,7 @@ function staleEvidenceCheck(ctx: RuleContext): RuleFinding[] {
           line: index + 1,
           id: tpId,
           code: "selector-mismatch",
-          message: `${at(`carries selector ${JSON.stringify(env.selector)}, the row's binding selector is ${JSON.stringify(expected)}`)}`,
+          message: `${at(`carries selector ${JSON.stringify(env.selector)}, the selector its row expects is ${JSON.stringify(expected)} (null for a static row)`)}`,
         });
       }
     }
@@ -266,13 +277,13 @@ function reportsGreen(env: EvidenceEnvelope): boolean {
 function provesGreen(
   env: EvidenceEnvelope,
   baseCommit: string,
-  expectedSelector: string | null,
+  expected: string | null,
 ): boolean {
   return (
     reportsGreen(env) &&
     !env.dirty &&
     env.commit === baseCommit &&
-    env.selector === expectedSelector
+    env.selector === expected
   );
 }
 
@@ -285,9 +296,8 @@ export function checkUnproven(ctx: RuleContext): RuleFinding[] {
   const findings: RuleFinding[] = [];
   for (const row of plan) {
     if (row.kind !== "stays-green") continue;
-    const expectedSelector = bindings[row.id]?.selector ?? null;
     const proven = (evidence[row.id] ?? []).some((env) =>
-      provesGreen(env, baseCommit, expectedSelector),
+      provesGreen(env, baseCommit, expectedSelector(row, bindings[row.id])),
     );
     if (proven) continue;
     findings.push({
@@ -359,7 +369,7 @@ export const EVIDENCE_RULES: readonly RuleDef[] = [
     ackable: false,
     needsGit: true,
     summary:
-      "A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (the row is not static and its binding has no selector, or the row is selector-bound and no command of the set carries {selector}), or its selector is not its row's binding selector; closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again.",
+      "A row has baseline envelopes and none is free of every stale cause; an envelope is stale when its commit is not the frontmatter base_commit, its work tree was dirty, its commands_digest is not the expected digest of the one command its row uses at commands_ref, its row has no determinable command (a row that is not static and whose binding has no selector, or a selector-bound row while no command of the set carries {selector}; a static row is never selector-bound, its command is its check_command_ref entry), or its selector is not the selector its row expects (null for a static row, its binding selector otherwise); closure envelopes are never stale, and one clean envelope clears the row's other lines; for a stays-green row the clearing envelope must also have result pass and exit 0, so a stale passing line next to a clean failing or skipped one is still stale. An unreadable command set is reported with ID commands. A warning in a plain lint of a draft, an error when the status is proposed or under --final; it cannot be acknowledged, gather the baseline again.",
     needs: ["spec", "testplan"],
     uses: ["bindings", "evidence"],
     check: checkStaleEvidence,

@@ -3,6 +3,11 @@
  * at the spec's `commands_ref`. Shared by the `stale-evidence` lint rule
  * and the closing check, which both compare an envelope's
  * `commands_digest` with `expectedCommandsDigest` of that one command.
+ *
+ * The same module holds the one rule for the selector an envelope of a row
+ * must carry (`expectedSelector`, with the `selectorBound` it follows), so
+ * that `lint`, `plan-evidence` and `closure` judge a row's selector the same
+ * way: `null` for a `static` row, its binding selector otherwise.
  */
 import {
   parseCommandSet,
@@ -17,6 +22,32 @@ import {
 } from "./git/index.js";
 
 export const COMMANDS_PATH = ".spec-gate/commands.yaml";
+
+/**
+ * Whether the row runs the command that carries the `{selector}`
+ * placeholder: a row that is not `static` and whose binding has a selector.
+ * A `static` row never does, whatever its binding carries: its command is its
+ * `check_command_ref` entry and its envelope carries no selector.
+ */
+export function selectorBound(
+  row: TestPlanRow,
+  binding: Binding | undefined,
+): boolean {
+  return row.kind !== "static" && binding?.selector !== undefined;
+}
+
+/**
+ * The selector an envelope of the row must carry: `null` for a `static` row
+ * (one shared rule for lint, `plan-evidence` and `closure`), the binding's
+ * selector for any other row, `null` when its binding has none.
+ */
+export function expectedSelector(
+  row: TestPlanRow,
+  binding: Binding | undefined,
+): string | null {
+  if (row.kind === "static") return null;
+  return binding?.selector ?? null;
+}
 
 /**
  * The argv template of the one command a row's check runs, or `undefined`
@@ -34,7 +65,7 @@ export function rowTemplate(
   if (row.kind === "static") {
     return byName.get(row.check_command_ref ?? "") ?? undefined;
   }
-  if (binding?.selector !== undefined) return selectorArgv;
+  if (selectorBound(row, binding)) return selectorArgv;
   return undefined;
 }
 

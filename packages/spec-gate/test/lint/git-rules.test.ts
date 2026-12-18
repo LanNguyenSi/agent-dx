@@ -1718,6 +1718,133 @@ describe("stale-evidence", () => {
     },
   );
 
+  // A `static` row expects a `null` envelope selector whatever its binding
+  // carries, and its command stays its `check_command_ref` entry: the one
+  // rule of `expectedSelector` and `rowTemplate` that `closure`
+  // (test/closure/kinds.test.ts) and `plan-evidence`
+  // (test/plan-evidence/cli.test.ts) judge the same row by.
+  const STATIC_SELECTOR = "the type check";
+  const staticBindings = (bound: boolean) =>
+    EVIDENCE_BINDINGS +
+    (bound
+      ? `TP-3:\n  status: existing\n  selector: ${STATIC_SELECTOR}\n`
+      : "TP-3:\n  status: existing\n");
+
+  const staticRowCases: readonly {
+    name: string;
+    bound: boolean;
+    selector: string | null;
+    digest?: string;
+    codes: readonly string[];
+  }[] = [
+    {
+      name: "a binding with no selector and an envelope with a null selector: fresh",
+      bound: false,
+      selector: null,
+      codes: [],
+    },
+    {
+      name: "a binding with no selector and an envelope carrying one: selector-mismatch",
+      bound: false,
+      selector: STATIC_SELECTOR,
+      codes: ["selector-mismatch"],
+    },
+    {
+      name: "a binding carrying a selector and an envelope with a null selector: fresh, the binding selector is not expected",
+      bound: true,
+      selector: null,
+      codes: [],
+    },
+    {
+      name: "a binding carrying a selector and an envelope carrying that same selector: selector-mismatch, the row expects null",
+      bound: true,
+      selector: STATIC_SELECTOR,
+      codes: ["selector-mismatch"],
+    },
+    {
+      name: "a binding carrying a selector and the digest of the selector command: digest-mismatch, the row's command is its check_command_ref entry",
+      bound: true,
+      selector: null,
+      digest: SELECTOR_DIGEST,
+      codes: ["digest-mismatch"],
+    },
+  ];
+  for (const c of staticRowCases) {
+    gitCase(
+      "stale-evidence",
+      c.codes.length === 0 ? "pass" : "fail",
+      `the static row with ${c.name}`,
+      async () => {
+        const { repo, c1 } = await evidenceHistory();
+        await repo.commit(
+          {
+            ...specFiles({ base: c1, ref: c1, plan: EVIDENCE_PLAN }),
+            [`${SPEC_REL}/bindings.yaml`]: staticBindings(c.bound),
+            [`${SPEC_REL}/evidence/TP-2.jsonl`]: cleanTp2(c1),
+            [`${SPEC_REL}/evidence/TP-3.jsonl`]: envelope(
+              c1,
+              c.digest ?? TYPECHECK_DIGEST,
+              { selector: c.selector },
+            ),
+          },
+          "spec and evidence",
+        );
+        const report = lintIn(repo, DEFAULT);
+        expect(ofRule(report, "stale-evidence")).toEqual(
+          c.codes.map((code) =>
+            expect.objectContaining({
+              level: "warning",
+              file: "evidence/TP-3.jsonl",
+              path: "[0]",
+              line: 1,
+              id: "TP-3",
+              code,
+            }),
+          ),
+        );
+        for (const finding of ofRule(report, "stale-evidence")) {
+          if (finding.code === "selector-mismatch") {
+            expect(finding.message).toContain(
+              "the selector its row expects is null",
+            );
+          }
+        }
+        return report;
+      },
+    );
+  }
+
+  gitCase(
+    "stale-evidence",
+    "pass",
+    "a static row whose binding carries a selector and whose check_command_ref names no command of the set: no command-unknown from the selector, static-command-unknown reports it",
+    async () => {
+      const { repo, c1 } = await evidenceHistory();
+      await repo.commit(
+        {
+          ...specFiles({
+            base: c1,
+            ref: c1,
+            plan: EVIDENCE_PLAN.replace(
+              "check_command_ref: typecheck",
+              "check_command_ref: nope",
+            ),
+          }),
+          [`${SPEC_REL}/bindings.yaml`]: staticBindings(true),
+          [`${SPEC_REL}/evidence/TP-2.jsonl`]: cleanTp2(c1),
+          [`${SPEC_REL}/evidence/TP-3.jsonl`]: envelope(c1, TYPECHECK_DIGEST),
+        },
+        "spec and evidence",
+      );
+      const report = lintIn(repo, DEFAULT);
+      expect(ofRule(report, "stale-evidence")).toEqual([]);
+      expect(ofRule(report, "static-command-unknown").map((f) => f.id)).toEqual(
+        ["TP-3"],
+      );
+      return report;
+    },
+  );
+
   gitCase(
     "stale-evidence",
     "fail",
