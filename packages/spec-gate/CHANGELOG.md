@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The check of `approve-check` resolves `--default-ref` once. It read the ref
+  a second time right after validating the git inputs, so a ref that moved
+  between the two reads left the report's `reference` and the checks on the
+  first commit (the `--base` ancestry, the diff base) on another commit than
+  `default_commit`. The check now works from the one commit the first
+  resolution gave. After the final lint, which resolves the ref itself, it
+  reads the ref once more to compare: a ref that moved and still differs then
+  fails condition 4 (`default-ref-moved`, or the lint's own code when the moved
+  ref makes the lint fail first). Without `--base`, `reference` and
+  `default_commit` are always the same commit. The refusals for a ref that does
+  not resolve, an invalid ref name and a `--base` that is not on the default
+  ref keep their messages and exit code. The other commands that resolve git
+  inputs are unchanged.
 - A `static` test-plan row whose `bindings.yaml` entry carries a `selector` is
   judged the same by `lint`, `plan-evidence` and `closure`. The selector an
   envelope of a row must carry is `null` for a `static` row whatever its

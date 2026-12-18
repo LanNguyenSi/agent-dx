@@ -349,10 +349,18 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   head, which the work-tree check above makes the one the commit holds.
 - `HEAD` is still the commit the check started at (`head-moved`).
 - The default ref still resolves to the commit the check started with
-  (`default-ref-moved`; `git-failed` when it cannot be read again). The lint
-  resolves the ref itself, so a ref that moved while it ran could have
-  measured another base. A ref that moves and returns to the same commit
-  during the lint is not seen.
+  (`default-ref-moved`; `git-failed` when it cannot be read again). The
+  check resolves the ref once, when it validates the git inputs, and works
+  from that one commit throughout: the checks on `base`, the measuring
+  base, the settings, the host comparisons and the report all belong to it.
+  The lint resolves the ref itself, so a ref that moved after that
+  resolution, before or while the lint ran, could have measured another
+  base; this comparison is the check's only further read. A ref that moves
+  and returns to the same commit, or moves after the comparison, is not
+  seen. The command itself reads the ref once before the check, only to tell
+  the host adapter which spec root it may be asked about: when a move in
+  between changes `specs_root`, condition 6 fails with `host-failed`, and
+  running the command again settles it.
   The lint's own verdict is reported first: a ref that moves and makes the
   lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
   `default-ref-moved`.
@@ -1118,7 +1126,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approve_reported` | true when an approving review stands on the head (condition 1 holds) and condition 5 is `approval-not-verifiable` or condition 6 is `approval-not-enforced`: an approve was seen, an approval is not claimed. Never true together with `approved` |
 | `head` | `HEAD` of the checkout: in the open mode the commit that was judged. After the merge that commit is `default_commit`, and condition 4 holds only when `head` equals it |
 | `reference` | the base commit that is compared with the base the host reports: `base` when given, else `default_commit`. No condition measures from it; conditions 4, 7 and 8 measure from the one merge base of `head` and `default_commit` |
-| `default_commit` | the commit `defaultRef` names; the settings were read there |
+| `default_commit` | the commit `defaultRef` named when the check resolved it, the one resolution the whole check works from; the settings were read there. Without `base` it equals `reference` |
 | `digest` | the digest of the spec at the commit that was judged, or `null` |
 | `pull_request` | `number`, `author`, `head`, `base`, `target_ref` as the host reports them, or `null` when the host failed |
 | `merge` | after the merge, the merge as it was measured: `commit` (the merge commit the host reports), `first_parent`, `shape` (`merge-commit` or `single-commit`), `reviewed_base` (the merge base of the reviewed range, `null` for `merge-commit`), `commits` (how many first-parent steps were measured), `steps_from_record` (whether those steps are the ones the host's record of the target branch says the merge pushed, see "The ranges of the merge") and `ranges` (each with `from` and `to`: the steps, the last one first, then the reviewed range). `null` in the open mode, and after the merge when no range could be derived; conditions 2, 7 and 8 then say why |

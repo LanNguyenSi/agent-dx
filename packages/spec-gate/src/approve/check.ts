@@ -1754,27 +1754,23 @@ export async function checkApproval(
   );
   if (!resolved.ok) return refuse(resolved.message);
   const git = resolved.git!;
+  // The default ref is resolved once, by the call above, and the whole check
+  // works from that commit: the ancestry checks, the diff base, the settings
+  // and the report all belong to it. The one further read is the comparison
+  // after the final lint.
+  const defaultCommit = resolved.defaultCommit!;
   const specPath = specPathIn(git.repo, dir);
   // Who may approve and where the specs live is what the default branch
   // says now, with or without a base commit: an approver revoked there after
   // the pull request base, an account made an agent identity there, or a
   // spec root moved there must not count. The base is only compared with the
   // base the host reports. The head of the pull request is never asked.
-  let defaultCommit: string | null = null;
-  try {
-    defaultCommit = resolveRef(git.repo, request.defaultRef);
-  } catch (err) {
-    if (!(err instanceof LintGitError)) throw err;
-  }
-  const config =
-    defaultCommit === null
-      ? null
-      : configOf(
-          loadConfigAtReference(
-            { ...git, reference: defaultCommit },
-            { add: () => {} },
-          ),
-        );
+  const config = configOf(
+    loadConfigAtReference(
+      { ...git, reference: defaultCommit },
+      { add: () => {} },
+    ),
+  );
   // Settings that cannot be read are refused by conditions 1, 3 and 5; the
   // layout is then judged under the default root.
   const specsRoot = config === null ? DEFAULT_SPECS_ROOT : config.specs_root;
@@ -1787,9 +1783,6 @@ export async function checkApproval(
     return refuse(
       "the path of the spec directory holds a character the git reads do not accept",
     );
-  }
-  if (defaultCommit === null) {
-    return refuse("the default ref does not resolve to a commit");
   }
 
   const reviewPaths = reviewPathsOf(specsRoot);
