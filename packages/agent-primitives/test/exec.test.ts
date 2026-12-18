@@ -117,29 +117,41 @@ describe("execCommand", () => {
   // it waits for that SIGKILL: the abort ends the wait with the SIGKILL at
   // once instead of sitting out the rest of the grace. A descendant that
   // exits on SIGTERM ends the run well before the grace is up: the wait
-  // for the SIGKILL stops as soon as nothing of the group is left.
+  // for the SIGKILL stops as soon as nothing of the group is left. The
+  // fourth row has no wrapper at all: the command itself ignores SIGTERM,
+  // so the run only settles once the SIGKILL after the grace has landed.
   it.each([
     {
       descendant: "a descendant that exits on SIGTERM",
       ignoresSigterm: false,
       abortAfterMs: undefined,
       maxElapsedMs: 3500,
+      direct: false,
     },
     {
       descendant: "a descendant that ignores SIGTERM",
       ignoresSigterm: true,
       abortAfterMs: undefined,
       maxElapsedMs: 8000,
+      direct: false,
     },
     {
       descendant: "a descendant that ignores SIGTERM, aborted during the grace",
       ignoresSigterm: true,
       abortAfterMs: 2500,
       maxElapsedMs: 3500,
+      direct: false,
+    },
+    {
+      descendant: "the command itself ignoring SIGTERM",
+      ignoresSigterm: true,
+      abortAfterMs: undefined,
+      maxElapsedMs: 8000,
+      direct: true,
     },
   ])(
-    "bounds a run whose command leaves $descendant holding stdio: --timeout kills the whole process group",
-    async ({ ignoresSigterm, abortAfterMs, maxElapsedMs }) => {
+    "--timeout kills the whole process group of a run with $descendant",
+    async ({ ignoresSigterm, abortAfterMs, maxElapsedMs, direct }) => {
       const logDir = makeTmpDir();
       const dir = makeTmpDir();
       const heartbeat = path.join(dir, "heartbeat.txt");
@@ -183,11 +195,17 @@ describe("execCommand", () => {
         setTimeout(() => controller.abort(), abortAfterMs);
       }
       const started = Date.now();
-      const result = await execCommand(`node ${JSON.stringify(spawnerPath)}`, {
-        logDir,
-        timeoutMs: 2000,
-        signal: controller.signal,
-      });
+      const result = await execCommand(
+        direct
+          ? `node ${JSON.stringify(workerPath)}`
+          : `node ${JSON.stringify(spawnerPath)}`,
+        {
+          logDir,
+          timeoutMs: 2000,
+          signal: controller.signal,
+          ...(direct ? { argv: [process.execPath, workerPath] } : {}),
+        },
+      );
       const elapsed = Date.now() - started;
 
       expect(result.timedOut).toBe(true);

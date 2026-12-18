@@ -434,7 +434,9 @@ export function execCommand(
       signalGroup("SIGTERM");
       escalating = true;
       escalation = new Promise<void>((done) => {
-        const deadline = Date.now() + KILL_ESCALATION_GRACE_MS;
+        // A monotonic clock: a wall-clock step must not stretch or cut
+        // the grace.
+        const deadline = performance.now() + KILL_ESCALATION_GRACE_MS;
         const end = () => {
           escalating = false;
           // A run that settled while this waited kept its abort listener
@@ -444,7 +446,7 @@ export function execCommand(
         };
         const step = () => {
           if (!commandAlive()) return end();
-          const left = deadline - Date.now();
+          const left = deadline - performance.now();
           if (left <= 0) {
             signalGroup("SIGKILL");
             return end();
