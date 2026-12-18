@@ -50,8 +50,9 @@ expected_output:
 A structural check for a briefing ships as a CLI subcommand:
 `orchestrator-workflow validate-briefing <file>` (pass `-` to read the
 briefing from stdin) checks the briefing's YAML against this contract and,
-when the briefing carries it, its optional `narrow_round` field (next
-section), then applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
+when the briefing carries them, its optional `narrow_round` field (next
+section) and its optional `diagnosis_request` and `falsifiable_assumptions`
+fields (the two sections after it), then applies the org-local rules of `.ai/workflow/briefing-rules.json` when that
 file exists; it is structural only, and a passing check authorizes no spawn.
 
 `runbooks` lists the runbooks the orchestrator selected for that task (step 3
@@ -121,6 +122,45 @@ non-blank string, and every list entry is a non-blank string. `replay_scope`,
 `skip`, `shape_change` and `still_run` may be left out; `skip` may be empty,
 and an absent `skip` means the same. A `skip` entry names each `check` at
 most once. Any other key, or any other value of `check`, is a finding.
+
+## Diagnosis request field
+
+The optional `diagnosis_request` field of the Subagent input contract appears
+only on advisor briefings and asks the advisor for a diagnosis. What the
+request means, and what the advisor owes in return, is the rule of the
+Review-round escalation budget in [review and
+recovery](review-and-recovery.md). The shape:
+
+```yaml
+diagnosis_request: true
+```
+
+The value is a boolean. `false` is valid and means the same as an absent
+field; any other value, `null` included, is a finding. On any other role the
+field is a finding.
+
+## Falsifiable assumptions field
+
+The optional `falsifiable_assumptions` field of the Subagent input contract
+appears only on implementer briefings and lists the assumptions the task rests
+on, each with a cheap probe that would show it false. What the implementer
+does with them is the rule of Falsified assumptions in [review and
+recovery](review-and-recovery.md). A briefing without the field carries no
+exemption from that rule, whatever its `constraints` say. The shape:
+
+```yaml
+falsifiable_assumptions:
+  - id: A1
+    assumption: ""
+    cheap_probe: ""
+```
+
+The field is a non-empty list of mappings with exactly the keys `id`,
+`assumption` and `cheap_probe`, each a non-blank string. An `id` is used once
+in the list, compared after trimming. Anything else is a finding: a value that
+is not a list, an empty list, `null`, an entry that is not a mapping, a missing
+or blank key, an unknown key, a repeated `id`. On any other role, the reviewer
+included, the field is a finding.
 
 ## Implementer output contract
 
@@ -235,6 +275,7 @@ that reports an outward action (see AGENTS.md's Outward-facing actions rule)
 as executed is invalid; the reviewer never performs one. If you performed
 one anyway, report it in your return (what, where, when); performing one is
 forbidden, reporting it is mandatory.
+
 ```yaml
 status: reviewed
 role: reviewer
@@ -265,6 +306,7 @@ withdrawn:
 runbook_notes:
   - ""
 ```
+
 `acceptance_recommendation` is mandatory: every reviewer return must set it.
 When it is missing, the orchestrator asks the reviewer to resupply it
 instead of inferring one from the findings list.

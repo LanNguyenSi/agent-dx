@@ -10543,7 +10543,10 @@ describe("briefing validator constants match the input contract and the Narrow r
     BRIEFING_ROLES: BRIEFING_VALIDATOR_ROLES,
     CONTEXT_FIELDS: BRIEFING_CONTEXT_FIELDS,
     EXPECTED_OUTPUT_FIELDS: BRIEFING_EXPECTED_OUTPUT_FIELDS,
+    DIAGNOSIS_REQUEST_FIELD: BRIEFING_DIAGNOSIS_REQUEST_FIELD,
     EXPECTED_OUTPUT_FORMAT: BRIEFING_EXPECTED_OUTPUT_FORMAT,
+    FALSIFIABLE_ASSUMPTIONS_FIELD: BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD,
+    FALSIFIABLE_ASSUMPTION_KEYS: BRIEFING_FALSIFIABLE_ASSUMPTION_KEYS,
     INPUT_CONTRACT_FIELDS: BRIEFING_INPUT_FIELDS,
     NARROW_ROUND_KEYS: BRIEFING_NARROW_ROUND_KEYS,
     SKIP_CHECKS: BRIEFING_SKIP_CHECKS,
@@ -10608,6 +10611,33 @@ describe("briefing validator constants match the input contract and the Narrow r
     expect(
       (narrow.skip[0].check as string).split("|").map((entry) => entry.trim()),
     ).toEqual([...BRIEFING_SKIP_CHECKS]);
+  });
+
+  /** The parsed yaml fence of the contracts.md section under `heading`. */
+  function fieldBlock(heading: string): Record<string, unknown> {
+    const at = contracts.indexOf(heading);
+    expect(at, `${heading} not found`).toBeGreaterThan(-1);
+    const section = contracts.slice(at + 1);
+    const fence = section
+      .slice(0, section.search(/^## /m))
+      .match(/```yaml\n([\s\S]*?)```/);
+    expect(fence, `no yaml fence under ${heading}`).toBeTruthy();
+    return parseBriefingContractYaml((fence as RegExpMatchArray)[1]);
+  }
+
+  it("pins the diagnosis_request field name to the contract's diagnosis request block", () => {
+    expect(keysOf(fieldBlock("## Diagnosis request field"))).toEqual([
+      BRIEFING_DIAGNOSIS_REQUEST_FIELD,
+    ]);
+  });
+
+  it("pins the falsifiable_assumptions field name and entry keys to the contract's falsifiable assumptions block", () => {
+    const block = fieldBlock("## Falsifiable assumptions field");
+    expect(keysOf(block)).toEqual([BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD]);
+    const entries = block[BRIEFING_FALSIFIABLE_ASSUMPTIONS_FIELD] as unknown[];
+    expect(keysOf(entries[0])).toEqual([
+      ...BRIEFING_FALSIFIABLE_ASSUMPTION_KEYS,
+    ]);
   });
 
   it("pins the narrow_round keys to the list items of the Narrow rounds section, in order", () => {
