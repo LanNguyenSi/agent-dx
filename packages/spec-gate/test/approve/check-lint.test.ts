@@ -172,6 +172,30 @@ describe("condition 4 and the final lint", { timeout: 60_000 }, () => {
     expect(failing(report)).toEqual([4]);
   });
 
+  it.each(["open", "open with --base", "merged"] as const)(
+    "the default ref moved right after the check resolved it, %s: not approved, condition 4 fails",
+    async (mode) => {
+      const s = await build();
+      const m = mode === "merged" ? await land(s, "merge-commit") : undefined;
+      // Building the repository resolved refs too; count from here. The
+      // first call is the resolution of the git inputs, whose commit the
+      // whole check works from; the ref moves before the next read.
+      seam.resolveRefCalls = 0;
+      seam.onResolveRef = (call) => {
+        if (call === 2) moveRef(s.dir, s.draft);
+      };
+      const over = mode === "open with --base" ? { base: s.c1 } : {};
+      const report =
+        m === undefined ? await check(s, {}, over) : await checkLanded(m);
+      expect(cond(report, 4)).toMatchObject({
+        ok: false,
+        code: "default-ref-moved",
+      });
+      expect(report.approved).toBe(false);
+      expect(failing(report)).toEqual([4]);
+    },
+  );
+
   it("the default ref cannot be read again after the lint: git-failed, a report and no exception", async () => {
     const s = await build();
     const error = await gitError();
@@ -248,24 +272,32 @@ describe(
       const report = await check(s);
       expect(cond(report, 7)).toMatchObject({ ok: false, code: "git-failed" });
     });
-
-    it("the default ref no longer resolves after the git inputs did: refused", async () => {
-      const s = await build();
-      const error = await gitError();
-      // Building the repository resolved refs too; count from here. The
-      // first call is the resolution of the git inputs, the second the
-      // check's own.
-      seam.resolveRefCalls = 0;
-      seam.onResolveRef = (call) => {
-        if (call === 2) throw error;
-      };
-      const host = hostFor(s);
-      const result = await checkApproval(requestFor(s, host));
-      expect(result).toEqual({
-        kind: "refused",
-        message: "approve-check: the default ref does not resolve to a commit",
-      });
-      expect(host.calls).toEqual([]);
-    });
   },
 );
+
+describe("the git inputs are refused", { timeout: 60_000 }, () => {
+  it.each([
+    {
+      name: "the default ref does not resolve",
+      over: () => ({ defaultRef: "refs/remotes/origin/gone" }),
+      message: "approve-check: --default-ref does not resolve to a commit",
+    },
+    {
+      name: "the default ref is not a full ref name",
+      over: () => ({ defaultRef: "main" }),
+      message:
+        "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+    },
+    {
+      name: "the base is not on the default ref",
+      over: (s: { draft: string }) => ({ base: s.draft }),
+      message: "approve-check: --base is not on --default-ref",
+    },
+  ])("$name: refused before the host is asked", async ({ over, message }) => {
+    const s = await build();
+    const host = hostFor(s);
+    const result = await checkApproval(requestFor(s, host, over(s)));
+    expect(result).toEqual({ kind: "refused", message });
+    expect(host.calls).toEqual([]);
+  });
+});

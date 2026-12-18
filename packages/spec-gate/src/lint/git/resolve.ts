@@ -63,8 +63,16 @@ export interface ResolveOptions {
   callerMeasures?: boolean;
 }
 
+/**
+ * `defaultCommit` is the commit `--default-ref` named at the one moment it
+ * was resolved, when `--default-ref` was given. `git.reference` is `--base`
+ * for a caller that sets `callerMeasures` and gave one, so a caller that must
+ * judge against the default commit takes it from here and never reads the
+ * ref again to learn it.
+ */
 export type GitResolution =
-  { ok: true; git: GitInputs | undefined } | { ok: false; message: string };
+  | { ok: true; git: GitInputs | undefined; defaultCommit?: string }
+  | { ok: false; message: string };
 
 /** Whether the request carries a git input (`--repo` alone is not one). */
 export function hasGitInputs(request: GitRequest | undefined): boolean {
@@ -173,7 +181,11 @@ export function resolveGitInputs(
       if (diffBase === null) {
         return fail("HEAD and the reference commit share no history");
       }
-      return { ok: true, git: { repo: toplevel, reference, diffBase, head } };
+      return {
+        ok: true,
+        git: { repo: toplevel, reference, diffBase, head },
+        ...(defaultCommit !== undefined ? { defaultCommit } : {}),
+      };
     }
 
     const reference = defaultCommit!;
@@ -189,6 +201,7 @@ export function resolveGitInputs(
     return {
       ok: true,
       git: { repo: toplevel, reference, diffBase: bases[0]!, head },
+      defaultCommit: reference,
     };
   } catch (err) {
     if (err instanceof FlagError) return fail(err.message);
