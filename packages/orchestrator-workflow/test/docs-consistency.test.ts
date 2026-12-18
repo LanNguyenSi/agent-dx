@@ -1438,7 +1438,7 @@ describe("the plan_and_route block and the rules for a falsified assumption", as
     ],
     [
       "Falsified assumptions",
-      "A verified return is neither a misfire nor a negative round for the Review-round escalation budget.",
+      "The stop by itself is neither a misfire nor a negative round for the Review-round escalation budget; the return is still held to its output contract and to the outward rules.",
     ],
     [
       "Falsified assumptions",
@@ -10407,7 +10407,7 @@ const NARROW_ROUNDS_SECTION = [
   [
     "A narrow round is a fix round or a re-review after a task's first round whose assignment is limited to named findings of the last review.",
     "Narrow limits what the round may change and which findings it answers; the re-review still covers the round's whole delta.",
-    "A redesign round, a split round, any round that follows a signal of this file (the Round-2 halt rule, the Review-round escalation budget, the Fix-regression decision point) before its decision is recorded, and the re-entry after a misfire are not narrow.",
+    "A redesign round, a split round, any round that follows a signal of this file (the Round-2 halt rule, the Review-round escalation budget, the Fix-regression decision point) before its decision is recorded, the re-entry after a misfire, and the round after a verified return on a falsified assumption are not narrow.",
     "When in doubt, the round is not narrow.",
     "A round that is not narrow keeps every duty of the detailed workflow, the replay of every earlier probe included.",
   ].join(" "),

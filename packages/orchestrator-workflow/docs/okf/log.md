@@ -136,7 +136,7 @@
   Updated: `review-gate-and-waivers.md` (the claim list in place of "one sentence plus four more", the three
   `test/docs-consistency.test.ts` citations of that passage re-pointed by hand to the test over the new constant, the
   describe, and the verdict-cap test) and `subagent-contracts-superset.md` (the killing test file passage and its
-  `review-and-recovery.md:194` anchor text). Re-verified: `model-preselection.md` cites
+  `review-and-recovery.md:202` anchor text). Re-verified: `model-preselection.md` cites
   `test/docs-consistency.test.ts` only above the changed describe and on no line of the rewritten comment, and its
   routing claims are untouched; `run-state-lifecycle-and-markers.md` cites no line of `review-and-recovery.md`, its
   `test/docs-consistency.test.ts` citations sit above the changed describe and off the rewritten comment, and none of
@@ -178,7 +178,7 @@
   the pinned sentence). Re-verified: `subagent-contracts-superset.md`'s statement that the briefing names every
   earlier probe and the implementer replays each one still holds for a round that is not narrow, and the
   regression signal is unchanged
-  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:96#"A replayed probe whose"`
+  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:98#"A replayed probe whose"`
   still resolves on its line); `run-state-lifecycle-and-markers.md` cites `evidence-and-probes.md` only on lines the change did not
   move and `review-and-recovery.md` not at all, and none of its claims describes the replay or a time budget;
   `model-preselection.md` cites `test/docs-consistency.test.ts` only above the appended describe, and its
@@ -3318,7 +3318,7 @@
   `not_applicable` probe (the mutant could not be applied, so no `result`
   was measured) has nothing for `met`/`violated` to report
   (`implementer.md:217#"expectation: met | violated | not_applicable"`,
-  `packages/orchestrator-workflow/assets/skill/references/contracts.md:188#"expectation: met | violated | not_applicable"`).
+  `packages/orchestrator-workflow/assets/skill/references/contracts.md:190#"expectation: met | violated | not_applicable"`).
   The two `not_applicable` verdicts that used to share one bare label
   (a probe with no reapplicable definition, not a regression, versus a
   replayed probe whose target text is gone, a regression) now each
@@ -3328,7 +3328,7 @@
   installed prompt's matching bullet, and SKILL.md's output-contract
   prose paragraph)
   (`implementer.md:65#"no definition recorded"`,
-  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:93#"no definition recorded"`). The prompt's
+  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:95#"no definition recorded"`). The prompt's
   `expectation` sentence dropped its `--expect` mention (the
   agent-primitives flag name); both copies now say "matched what the
   probe was expected to do", tool-agnostic like the rest of the prompt
@@ -3452,9 +3452,9 @@
   probe by its mutant definition, not merely its id; a probe recorded
   with only an id and no definition cannot be replayed or skipped and is
   `not_applicable`
-  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:89#"naming each by its mutant definition"`,
+  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:91#"naming each by its mutant definition"`,
   implementer.md at historical line 64 ("naming each by its mutant definition", since reworded),
-  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:303#"not merely their id; a probe recorded with only an id and no definition"`).
+  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:308#"not merely their id; a probe recorded with only an id and no definition"`).
 
   Same round, orchestrator extension (D-010 of this run): a companion
   agent-primitives change makes `probe`'s `result` report the mutant's
@@ -3492,7 +3492,7 @@
   live anchored citation into it above); a small number of citations
   landing on a line whose own text changed were re-anchored by hand
   rather than only re-numbered (`packages/orchestrator-workflow/assets/agents/implementer.md:271#"When the assignment names no mutation probes, return"`,
-  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:96#"A replayed probe whose"`,
+  `packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:98#"A replayed probe whose"`,
   `implementer.md:66#"replayed probe whose"`). Two pre-existing
   numeric-only (no string anchor) citations into `implementer.md` in an
   older entry below (implementer.md at historical lines 41-66, implementer.md at historical lines 41-67) were
@@ -12025,7 +12025,7 @@ this class recurred on (line 295, `,274-275` for "Repos without a bundle
 are unaffected", which at this round's head sits at
 packages/orchestrator-workflow/assets/skill/SKILL.md at historical lines 304,
 re-anchored to its own
-`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:373#"without a bundle are unaffected"`).
+`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:378#"without a bundle are unaffected"`).
 This closes the class: every bare continuation
 in this bundle's non-reserved docs now has its own anchor via a full
 citation (`index.md` and `log.md` are append-only journals and keep their
@@ -12277,7 +12277,7 @@ closing delta's finding-set delta against base is zero.
   sentence): round 1 (`8373e59`) inserted a coverage-citation sentence into
   `implementer.md`'s tests-rule bullet, `reviewer.md`'s reproduction-rule
   bullet, and both mirrors in `SKILL.md` step 6
-  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:81#"not backed by a check it actually ran as"`,
+  (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:83#"not backed by a check it actually ran as"`,
   a retargeted anchor: subagent-contracts-superset.md at historical lines 400 had cited the
   old wording at that spot, `SKILL.md` old line 214, anchored on
   "unverified. On any round after the task's first" (historical, not a

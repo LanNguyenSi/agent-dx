@@ -810,6 +810,24 @@ describe("validateBriefing: the falsifiable_assumptions field", () => {
       [["falsifiable_assumptions[1].id", '"A1"']],
     ],
     [
+      "a repeated id whose first use carries the surrounding space",
+      [entry({ id: " A1 " }), entry()],
+      [["falsifiable_assumptions[1].id", '"A1"']],
+    ],
+    [
+      "a repeated id with another id in between",
+      [entry(), entry({ id: "A2" }), entry()],
+      [["falsifiable_assumptions[2].id", '"A1"']],
+    ],
+    [
+      "two blank ids, not as a repeat",
+      [entry({ id: " " }), entry({ id: " " })],
+      [
+        ["falsifiable_assumptions[0].id", '" "'],
+        ["falsifiable_assumptions[1].id", '" "'],
+      ],
+    ],
+    [
       "a bad entry beside a good one",
       [entry(), entry({ id: "A2", cheap_probe: "" })],
       [["falsifiable_assumptions[1].cheap_probe", '""']],

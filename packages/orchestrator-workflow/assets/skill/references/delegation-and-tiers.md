@@ -20,11 +20,18 @@ briefing, before spawning the advisor, and before changing a model.
   reasoning depth: whether the invariant and its boundary can be stated before
   editing. When they can, state them in the briefing; a high review class
   alone does not raise the implementer.
-- Raising the implementer to `-xhigh` records in `03-decisions.md` why the
+- Raising the implementer to `-xhigh`, or to the strongest model by a spawn
+  value, records in `03-decisions.md` why the
   missing reasoning cannot be put into the briefing in advance. A negative
   round after an adopted diagnosis plan is sufficient evidence to classify the
   failure as `execution_depth` or `spec` (the `failure_class` values of the
   Advisor output contract in [contracts](contracts.md)).
+- An advisor's `suggested_strength` maps onto the installed leaves like this.
+  `same` is the leaf of the last or planned attempt. `stronger_model` is the
+  next stronger model class, at a lower effort where the harness allows it, as
+  the escalation order in this section says. `strongest` is the strongest
+  implementer leaf or model available, with the reason the previous bullet
+  asks for.
 - A tier is a named routing leaf of one role: a model class plus an effort.
   It is not one model per tier name, and the effort is not always the one the
   name suggests: a `-low` leaf may run a stronger model class than another
@@ -138,8 +145,10 @@ judgment call, the same discretion already used for tier choice. The
 advisor returns a recommendation with options, pros, cons, and risk; the
 orchestrator still decides, and a critical risk still goes to the
 operator. When tier variants are installed, pick the advisor tier by the
-same complexity-and-risk judgment, defaulting to the unsuffixed subagent
-(already effort `high`) when unsure.
+complexity and risk of the question, defaulting to the unsuffixed subagent
+(already effort `high`) when unsure. The Round-2 halt rule of
+[review and recovery](review-and-recovery.md) says when the advisor briefing
+sets `diagnosis_request: true`.
 
 The advisor's model should be at least as strong as the model the
 orchestrator session runs on; an advisor weaker than the orchestrator is a

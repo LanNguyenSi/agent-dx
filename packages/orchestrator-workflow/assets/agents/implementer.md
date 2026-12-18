@@ -32,8 +32,8 @@ Rules:
   where, when).
 - When the briefing carries `falsifiable_assumptions`, check each one early
   with its `cheap_probe`. On a false one, stop and do not work around it:
-  return `status: blocked` with the assumption `id`, the exact command, and
-  its exit code or output in `open_questions` and `tests.executed`. In a
+  return `status: blocked` with the assumption `id`, the `cheap_probe` as listed,
+  and its exit code or output in `open_questions` and `tests.executed`. In a
   spec-bound run, a false one that contradicts the spec or makes its
   acceptance unsolvable is the spec interrupt (`interrupt_reason`) instead;
   otherwise `interrupt_reason` stays `none`.

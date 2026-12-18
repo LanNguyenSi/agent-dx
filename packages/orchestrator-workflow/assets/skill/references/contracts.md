@@ -126,7 +126,9 @@ most once. Any other key, or any other value of `check`, is a finding.
 ## Diagnosis request field
 
 The optional `diagnosis_request` field of the Subagent input contract appears
-only on advisor briefings and asks the advisor for a diagnosis. What the
+only on advisor briefings and asks the advisor for a diagnosis. When the
+orchestrator sets it is in the Round-2 halt rule and the Review-round
+escalation budget of [review and recovery](review-and-recovery.md); what the
 advisor owes in return is in the Advisor output contract section below. The
 shape:
 

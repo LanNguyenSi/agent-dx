@@ -49,7 +49,9 @@ directory and the subagents.
    yourself.
    A task with an open design boundary (state ownership, a concurrency
    contract, a class-wide invariant) names it in `open_questions` and carries
-   a stop condition in `constraints`.
+   a stop condition in `constraints`. When you slice inline, record the
+   boundary in `03-decisions.md` and the stop condition in the task's
+   constraints.
    For every identifier, config value, build context, or documented command
    the task will change, enumerate every file and doc site that references it
    in `relevant_files` or `relevant_docs`, with an annotation for a site the
@@ -131,9 +133,11 @@ directory and the subagents.
    installed `implementer.md` prompt's bounded-run rule: own process
    group, hard timeout, memory cap, group kill on either limit, and a
    leftover-process check afterwards.
-   A `blocked` return that cites a falsified assumption is handled as the
-   Falsified assumptions section of [review and
-   recovery](review-and-recovery.md) says.
+   The implementer briefing of a change that follows an advisor's plan states
+   the plan's invariant in `constraints`.
+   A `blocked` return that cites a falsified assumption also gets the handling
+   of the Falsified assumptions section of [review and
+   recovery](review-and-recovery.md).
    After each implementer return, mechanically cross-check its self-report
    against the outward-actions rule (see AGENTS.md's Outward-facing actions
    section). The `commits` comparison starts from the round's task base,
@@ -249,8 +253,9 @@ directory and the subagents.
    one, and that file maps each change class to its method and tier.
    For a change that follows an advisor's plan, the orchestrator has recorded
    the decision it adopted in `03-decisions.md`; the advisor never decides. The
-   briefing hands the plan's invariant over as a claim to attack, never as
-   specification.
+   reviewer briefing states the plan's invariant in `constraints`, as the
+   implementer briefing does, but marked as a claim to attack: never in
+   `acceptance_criteria` and never as specification.
    Copy the [test rules](test-rules.md), unedited and with their heading, into
    the reviewer briefing too, in every run mode including `single`, where the
    reviewer is still mandatory.

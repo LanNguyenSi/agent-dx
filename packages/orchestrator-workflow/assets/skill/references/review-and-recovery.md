@@ -95,6 +95,10 @@ advisor for a diagnosis before the redesign round. An advisor consult before
 the escalation budget below is triggered is an ordinary `03-decisions.md`
 row: it is neither a row of the Review-round escalation table nor a value of
 its marker, and in run mode `single` it needs no switch to `delegated`.
+Every consult for a diagnosis, at this halt, under the budget below, before
+dispatch or at any other point, sets `diagnosis_request: true` in its briefing. A
+task has a diagnosis when an earlier advisor return on it carried
+`plan_and_route`.
 
 ## Review-round escalation budget
 
@@ -111,22 +115,25 @@ split-or-redesign response, not instead of it.
 
 - **Tier or model escalation**: raise the implementer to at least
   `-xhigh` where that variant is installed, or to the strongest model
-  available in this environment. A raise to `-xhigh` records the reason
+  available in this environment. Either raise records the reason
   [delegation and tiers](delegation-and-tiers.md) asks for. When it already
   runs at both, this option is exhausted; under a `full` profile the choice
   falls to the advisor spawn only if the advisor was not yet consulted on
-  the task or new evidence exists as the next option defines it, otherwise
+  the task or materially new evidence exists (next option), otherwise
   to the merge-hold; under a `minimal` profile (no advisor
   subagent to spawn) it falls straight to the merge-hold.
   In `single`, tier/model escalation requires a recorded switch to `delegated`.
   Apply the Run mode switch procedure before assigning the next attempt to an
   implementer raised according to this tier/model escalation option.
 - **Advisor spawn** (where the advisor is installed, `full` profile):
-  send the advisor subagent the question "redesign, split, or hold?" and
+  send the advisor subagent the question "redesign, split, or hold?" with
+  `diagnosis_request: true`, and
   weigh its recommendation before deciding. Prefer this option over
-  tier or model escalation, unless the task already has a diagnosis and no
-  new evidence. A second consult on the same task needs materially new
-  evidence that appeared after the first. Review of a change that follows
+  tier or model escalation, unless the task already has a diagnosis and there
+  is no materially new evidence. A second or later consult on the same task
+  needs materially new evidence: an observation that was not available at the
+  last consult and that the diagnosis does not account for. A further negative
+  round by itself is not. Review of a change that follows
   the advisor's plan is briefed as step 7 of the
   [detailed workflow](evidence-and-probes.md) says.
 - **Merge-hold**: hold the change unmerged and hand the decision to the
@@ -151,8 +158,9 @@ limits what the round may change and which findings it answers; the
 re-review still covers the round's whole delta. A
 redesign round, a split round, any round that follows a signal of this
 file (the Round-2 halt rule, the Review-round escalation budget, the
-Fix-regression decision point) before its decision is recorded, and the
-re-entry after a misfire are not narrow. When in doubt, the round is not
+Fix-regression decision point) before its decision is recorded, the
+re-entry after a misfire, and the round after a verified return on a
+falsified assumption are not narrow. When in doubt, the round is not
 narrow. A round that is not narrow keeps every duty of the detailed
 workflow, the replay of every earlier probe included.
 
@@ -273,26 +281,35 @@ entry for this rule in the orchestrator-workflow CHANGELOG.
 
 An implementer briefing can list the assumptions its task rests on in the
 `falsifiable_assumptions` field ([contracts](contracts.md)). An implementer
-that finds a listed assumption false stops instead of working around it. Its
-return is exempt from the ordinary handling only under these rules:
+that finds one false stops instead of working around it and returns
+`status: blocked` with the assumption `id`, the exact probe command, and its
+exit code or output. The orchestrator handles the return in this order:
 
-- Only a briefing with that field opens the exemption, whatever the
-  `constraints` of another briefing say.
-- The return has `status: blocked` and cites the assumption `id`, the exact
-  probe command, and its exit code or output.
-- The orchestrator reproduces the probe before it grants the exemption. A
-  return that lacks the `id`, the command, or the exit code or output, or
-  whose probe does not reproduce, is an ordinary `partial` return.
-- A verified return is neither a misfire nor a negative round for the
-  Review-round escalation budget.
-- Before the respawn the orchestrator inspects and restores partial edits, as
-  the Recovery cursor below says.
-- A task gets at most one plan revision this way, on the same or a stronger
-  step.
-- A second verified return on the same task goes to the advisor (under the
-  `full` profile, when its evidence is new) or to the merge-hold. It never
-  leads to `-xhigh` automatically: that takes its own recorded redesign
-  decision and an `execution_depth` classification.
+1. Only an implementer briefing with that field opens the exemption, whatever
+   its `constraints` say. In run mode `single` there is no implementer return
+   and so no exemption: the orchestrator checks the plan's assumptions itself
+   before it edits.
+2. The return is verified when the cited `id` and command are those of an
+   entry of that field and the probe shows the assumption false. The
+   orchestrator runs the briefing's own `cheap_probe`, never a command taken
+   from the return, at the round's task base without the partial edits.
+3. Any other return that claims a false assumption, one without `id`, command,
+   or exit code or output included, is an ordinary `partial` return. A second one on the same
+   task needs a recorded decision before the next spawn.
+4. For a verified return, the exemption covers the stop only. The stop by
+   itself is neither a misfire nor a negative round for the Review-round
+   escalation budget; the return is still held to its output contract and to
+   the outward rules.
+5. Before the respawn the orchestrator inspects and restores partial edits, as
+   the Recovery cursor below says. The round after a verified return is not
+   narrow.
+6. A task gets at most one plan revision this way, on the same or a stronger
+   step. The second verified return on the task goes to the advisor for a
+   diagnosis (under the `full` profile, with materially new evidence) or to
+   the merge-hold; every later one goes to the merge-hold.
+7. No verified return, the first included, leads to `-xhigh` automatically:
+   that takes its own recorded redesign decision and an `execution_depth`
+   classification.
 
 ## Pinned-prose changes
 
