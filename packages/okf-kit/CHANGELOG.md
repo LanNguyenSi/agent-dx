@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `restamp --log-entry` puts the entry at the top of a mixed log. When the
+  first top-level bullet stands above the first `## YYYY-MM-DD` heading and
+  begins with an ISO date or timestamp that is not older than that heading's
+  date, the log's newest entries are that flat list, so the entry now goes
+  above that bullet (in that flat list's spacing) instead of under the date
+  heading below all of them. A bullet above the first heading that does not
+  begin with a date (a note or a legend), a flat bullet older than the newest
+  heading, or one inside a fence or an HTML comment still leaves the entry
+  under the heading, and a newest heading later than today is still a usage
+  error in a mixed log too. The text report and `--json` now say where the
+  entry went: `under ## <date>` only when it sits under a date heading, and
+  `at the top of the list` otherwise (a purely flat log also reported the
+  wrong `under ## <date>` before). `logEntry` in `--json` gains a `placement`
+  field (`"heading"` or `"top"`).
+
 ## [0.30.1] - 2026-12-17
 
 ### Fixed

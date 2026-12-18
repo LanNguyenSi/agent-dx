@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCheck, UsageError } from "../src/cli.js";
-import { addLogEntry } from "../src/log-entry.js";
+import { addLogEntry, addLogEntryWithPlacement } from "../src/log-entry.js";
 import { renderRestampText, runRestamp } from "../src/restamp.js";
 import type { RunGit } from "../src/types.js";
 import { runGit as realGit } from "../src/git.js";
@@ -813,6 +813,72 @@ describe("restamp: the log entry", () => {
     ).toThrow(/later than 2026-01-03/);
     expect(read(r, "docs/okf/doc.md")).toBe(doc(T0));
   });
+
+  it("a mixed log whose newest heading is later than today still refuses", () => {
+    const log =
+      "# Log\n\n- 2026-05-01T00:00:00Z, newer flat.\n\n## 2026-02-01\n\n- 2026-02-01T00:00:00Z, later.\n";
+    const r = staleRepo(doc(T0), log);
+    expect(() =>
+      runRestamp(bundle(r), {
+        repoRoot: r.dir,
+        write: true,
+        logEntry: "x",
+        now: nowMs(NOW),
+      }),
+    ).toThrow(/later than 2026-01-03/);
+    expect(read(r, "docs/okf/doc.md")).toBe(doc(T0));
+    expect(read(r, "docs/okf/log.md")).toBe(log);
+  });
+
+  // The report names where the entry really went.
+  describe("the report names the placement", () => {
+    const mixed =
+      "- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-01\n\n- 2026-01-01T00:00:00Z, under.\n";
+    const flat =
+      "- 2026-01-03T05:00:00Z, flat.\n\n- 2026-01-01T00:00:00Z, older.\n";
+    const headed = "# Log\n\n## 2026-01-01\n\n- 2026-01-01T00:00:00Z, under.\n";
+    const rows: Array<{
+      name: string;
+      log: string;
+      placement: "top" | "heading";
+      reports: string;
+    }> = [
+      {
+        name: "mixed log: at the top of the list, not under a heading",
+        log: mixed,
+        placement: "top",
+        reports: "to log.md at the top of the list:",
+      },
+      {
+        name: "purely flat log: at the top of the list",
+        log: flat,
+        placement: "top",
+        reports: "to log.md at the top of the list:",
+      },
+      {
+        name: "log with a date heading: under ## <date>",
+        log: headed,
+        placement: "heading",
+        reports: "to log.md under ## 2026-01-03:",
+      },
+    ];
+    for (const row of rows) {
+      it(row.name, () => {
+        const r = staleRepo(doc(T0), row.log);
+        const result = runRestamp(bundle(r), {
+          repoRoot: r.dir,
+          logEntry: "re-stamped doc.md",
+          now: nowMs(NOW),
+        });
+        expect(result.logEntry?.placement).toBe(row.placement);
+        const text = renderRestampText(result);
+        expect(text).toContain(row.reports);
+        if (row.placement === "top") {
+          expect(text).not.toContain("under ##");
+        }
+      });
+    }
+  });
 });
 
 describe("addLogEntry placement", () => {
@@ -913,6 +979,97 @@ describe("addLogEntry placement", () => {
     expect(addLogEntry("## 2026-01-01\r\n\r\n- a\r\n", STAMP, "new.")).toBe(
       `## 2026-01-03\r\n\r\n${ENTRY}\r\n\r\n## 2026-01-01\r\n\r\n- a\r\n`,
     );
+  });
+
+  it("keeps CRLF line endings in the mixed flat-top branch", () => {
+    const raw =
+      "- 2026-01-03T05:00:00Z, flat.\r\n\r\n## 2026-01-03\r\n\r\n- under.\r\n";
+    expect(addLogEntry(raw, STAMP, "new.")).toBe(
+      `${ENTRY}\r\n\r\n- 2026-01-03T05:00:00Z, flat.\r\n\r\n## 2026-01-03\r\n\r\n- under.\r\n`,
+    );
+  });
+
+  it("a multi-line text in the mixed flat-top branch continues on indented lines", () => {
+    const raw = "- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n- under.\n";
+    expect(addLogEntry(raw, STAMP, "first\nsecond")).toBe(
+      `- ${STAMP}, first\n  second\n\n- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n- under.\n`,
+    );
+  });
+
+  // Each row is one input combination of the mixed log: does the
+  // first flat bullet above the first date heading pull the entry to the top?
+  describe("mixed log: flat entries above the first date heading", () => {
+    const cases: Array<{
+      name: string;
+      raw: string;
+      placement: "top" | "heading";
+      expected: string;
+    }> = [
+      {
+        name: "flat bullet dated today, heading is today -> top",
+        raw: "- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n- under.\n",
+        placement: "top",
+        expected: `${ENTRY}\n\n- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n- under.\n`,
+      },
+      {
+        name: "flat bullet not older than an older heading -> top",
+        raw: "- 2026-01-02T00:00:00Z, flat.\n\n## 2026-01-01\n\n- under.\n",
+        placement: "top",
+        expected: `${ENTRY}\n\n- 2026-01-02T00:00:00Z, flat.\n\n## 2026-01-01\n\n- under.\n`,
+      },
+      {
+        name: "flat bullet older than the heading -> under the heading",
+        raw: "- 2025-12-01T00:00:00Z, older.\n\n## 2026-01-03\n\n- under.\n",
+        placement: "heading",
+        expected: `- 2025-12-01T00:00:00Z, older.\n\n## 2026-01-03\n\n${ENTRY}\n\n- under.\n`,
+      },
+      {
+        name: "undated legend bullet above -> under the heading",
+        raw: "- a note, no date.\n\n## 2026-01-03\n\n- under.\n",
+        placement: "heading",
+        expected: `- a note, no date.\n\n## 2026-01-03\n\n${ENTRY}\n\n- under.\n`,
+      },
+      {
+        name: "legend first, dated bullet second -> under the heading",
+        raw: "- legend\n\n- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n- under.\n",
+        placement: "heading",
+        expected: `- legend\n\n- 2026-01-03T05:00:00Z, flat.\n\n## 2026-01-03\n\n${ENTRY}\n\n- under.\n`,
+      },
+      {
+        name: "impossible date bullet above -> under the heading",
+        raw: "- 2026-13-40, bad.\n\n## 2026-01-03\n\n- under.\n",
+        placement: "heading",
+        expected: `- 2026-13-40, bad.\n\n## 2026-01-03\n\n${ENTRY}\n\n- under.\n`,
+      },
+      {
+        name: "flat bullet inside a fence above -> invisible, under the heading",
+        raw: "```\n- 2026-01-03T05:00:00Z, fenced.\n```\n\n## 2026-01-03\n\n- under.\n",
+        placement: "heading",
+        expected:
+          "```\n- 2026-01-03T05:00:00Z, fenced.\n```\n\n## 2026-01-03\n\n" +
+          `${ENTRY}\n\n- under.\n`,
+      },
+      {
+        name: "no date heading at all -> top of the flat list",
+        raw: "- 2026-01-03T05:00:00Z, flat.\n\n- 2026-01-01T00:00:00Z, older.\n",
+        placement: "top",
+        expected: `${ENTRY}\n\n- 2026-01-03T05:00:00Z, flat.\n\n- 2026-01-01T00:00:00Z, older.\n`,
+      },
+      {
+        name: "flat bullet dated after the heading but heading is older than today -> top",
+        raw: "- 2026-01-02T00:00:00Z, flat.\n\n## 2026-01-02\n\n- under.\n",
+        placement: "top",
+        expected: `${ENTRY}\n\n- 2026-01-02T00:00:00Z, flat.\n\n## 2026-01-02\n\n- under.\n`,
+      },
+    ];
+    for (const c of cases) {
+      it(c.name, () => {
+        const r = addLogEntryWithPlacement(c.raw, STAMP, "new.");
+        expect(r.placement).toBe(c.placement);
+        expect(r.text).toBe(c.expected);
+        expect(addLogEntry(c.raw, STAMP, "new.")).toBe(c.expected);
+      });
+    }
   });
 });
 
@@ -1041,5 +1198,23 @@ describe("restamp CLI", () => {
       field: "timestamp",
     });
     expect(parsed.logEntry).toBeNull();
+  }, 30_000);
+
+  it("--json carries the logEntry placement", () => {
+    const mixed =
+      "- 2026-01-01T00:00:00Z, flat.\n\n## 2026-01-01\n\n- 2026-01-01T00:00:00Z, under.\n";
+    const r = staleRepo(doc(T0), mixed);
+    const out = runCli([
+      "restamp",
+      bundle(r),
+      "--repo-root",
+      r.dir,
+      "--log-entry",
+      "x",
+      "--json",
+    ]);
+    const parsed = JSON.parse(out.stdout);
+    expect(parsed.logEntry.placement).toBe("top");
+    expect(parsed.logEntry.file).toBe("log.md");
   }, 30_000);
 });

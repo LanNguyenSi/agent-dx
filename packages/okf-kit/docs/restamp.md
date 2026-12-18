@@ -59,11 +59,12 @@ The stale set is the verdict of the `sources-fresh` rule itself, the same code `
 
 With `--log-entry <text>` and at least one re-stamped doc, one entry is added to the log at the bundle root, in the position and shape the log already uses (`reserved-files-structure` requires date headings, newest first):
 
-- The log has `## YYYY-MM-DD` headings: the entry goes first under today's UTC heading. When the newest heading is older, a heading for today is created above it. When the newest heading is later than today no position keeps the order: that is a usage error, raised before anything is written.
-- The log is a flat bullet list: the entry goes above the first bullet.
+- The log has `## YYYY-MM-DD` headings: the entry goes first under today's UTC heading. When the newest heading is older, a heading for today is created above it. When the newest heading is later than today no position keeps the order: that is a usage error, raised before anything is written. A refused newest heading stays a usage error even in a mixed log (one with flat entries above the first heading).
+- A mixed log: when the first top-level bullet stands above the first date heading and begins with an ISO date or timestamp that is not older than that heading's date, the log's newest entries are that flat list, so the entry goes above that bullet (in the spacing of that flat list) and no date heading is created. A bullet above the first heading that does not begin with a date (a note or a legend), a flat bullet older than the newest heading, or one inside a fenced block or an HTML comment does not trigger this, and the entry stays under the date heading.
+- The log is a flat bullet list (no date headings at all): the entry goes above the first bullet.
 - The log has neither: a date heading and the entry are appended.
 
-The entry reads `- <stamp>, <text>`. Entries are separated by a blank line when the existing ones are, and packed when they are not; headings and bullets inside a fenced block or an HTML comment are not read; further lines of a multi-line text are indented by two spaces. A bundle without a root `log.md` makes `--log-entry` a usage error. Without `--write` the entry is only reported.
+The entry reads `- <stamp>, <text>`. Entries are separated by a blank line when the existing ones are, and packed when they are not; headings and bullets inside a fenced block or an HTML comment are not read; further lines of a multi-line text are indented by two spaces. The report line names where the entry went: `under ## <date>` when it sits under a date heading, and `at the top of the list` when it is placed above the newest flat entry (which includes a purely flat log). A bundle without a root `log.md` makes `--log-entry` a usage error. Without `--write` the entry is only reported.
 
 ## Writing safely
 
@@ -83,7 +84,7 @@ A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not
 | `--log-entry <text>` | Add one entry to the bundle-root `log.md` when a doc is re-stamped. |
 | `-r, --repo-root <path>` | Repo root the `sources` resolve against (auto-detected from the bundle dir when omitted). |
 | `--future-skew-minutes <n>` | How far ahead of the clock the new stamp may be, in minutes (default 10), as for `check`. A non-negative number; anything else is a usage error. |
-| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
+| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; `logEntry` is `{ file, entry, date, placement }` where `placement` is `"heading"` when the entry sits under a `## <date>` heading and `"top"` when it goes at the top of the list; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
 
 ## Exit codes
 

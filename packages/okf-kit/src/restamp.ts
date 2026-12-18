@@ -6,7 +6,7 @@ import { loadBundle, scopeBundleDocs, unknownSpecReason } from "./bundle.js";
 import { describeLimit } from "./bounded-read.js";
 import { UsageError } from "./errors.js";
 import { detectRepoRoot } from "./git.js";
-import { addLogEntry } from "./log-entry.js";
+import { addLogEntryWithPlacement } from "./log-entry.js";
 import {
   DEFAULT_FUTURE_SKEW_SECONDS,
   getSourceCommitEpoch,
@@ -81,8 +81,13 @@ export interface RestampResult {
   oversized: OversizedDoc[];
   /** Why nothing was judged or written: the spec version of the bundle is unknown (see `unknownSpecReason`). */
   specUnknown?: string;
-  /** The `log.md` entry added (or to add): its text and the date heading it sits under. */
-  logEntry?: { file: string; entry: string; date: string };
+  /** The `log.md` entry added (or to add): its text, the entry's date, where it went (`"heading"` under a `## <date>`, `"top"` at the top of the list), and the date heading it sits under (`date` when `placement` is `"heading"`, the entry's own date otherwise). */
+  logEntry?: {
+    file: string;
+    entry: string;
+    date: string;
+    placement: "heading" | "top";
+  };
   exitCode: number;
 }
 
@@ -301,11 +306,13 @@ export function runRestamp(
     result.stamped.length > 0
   ) {
     const stamp = isoSeconds(nowSeconds);
-    edits.set(logDoc.relPath, addLogEntry(logDoc.raw, stamp, logText));
+    const added = addLogEntryWithPlacement(logDoc.raw, stamp, logText);
+    edits.set(logDoc.relPath, added.text);
     result.logEntry = {
       file: logDoc.relPath,
       entry: logText,
       date: stamp.slice(0, 10),
+      placement: added.placement,
     };
   }
 
@@ -421,8 +428,12 @@ export function renderRestampText(result: RestampResult): string {
     );
   }
   if (result.logEntry) {
+    const where =
+      result.logEntry.placement === "top"
+        ? "at the top of the list"
+        : `under ## ${visible(result.logEntry.date)}`;
     lines.push(
-      `${result.written ? "added" : "would add"} to ${visible(result.logEntry.file)} under ## ${visible(result.logEntry.date)}: ${visible(firstLine(result.logEntry.entry))}`,
+      `${result.written ? "added" : "would add"} to ${visible(result.logEntry.file)} ${where}: ${visible(firstLine(result.logEntry.entry))}`,
     );
   }
   for (const r of result.refused) {

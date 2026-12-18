@@ -286,6 +286,7 @@ describe("renderRestampText", () => {
         // Only the first line of an entry is shown; its LF is real text.
         entry: `first ${HOSTILE}`,
         date: `2026-02-01${HOSTILE}`,
+        placement: "heading",
       },
       exitCode: 1,
     });
