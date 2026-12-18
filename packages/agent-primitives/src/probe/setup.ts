@@ -1548,7 +1548,9 @@ export async function runBaselineGate(
     return {
       ok: false,
       reason: baselineTest.aborted ? "aborted" : "baseline_failed",
-      note: "the baseline run did not pass",
+      note: baselineTest.aborted
+        ? "the baseline run was aborted"
+        : "the baseline run did not pass",
       baseline,
       logPaths: [],
       started: true,
