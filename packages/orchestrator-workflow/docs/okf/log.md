@@ -1,5 +1,6 @@
 # Bundle log
 
+- 2026-12-19T13:44:45Z, re-verified after one new [Unreleased] entry in CHANGELOG.md (the evaluation sweep calls lsof without host name lookups): the docs cite the changelog by version heading only, no statement changed.
 - 2026-12-19T10:58:50Z, Re-stamped five docs after the 0.66.0 release cut: the cited lines of `README.md` and `INSTALL-AGENT.md` did not move, only the pinned version, the Node floor and the changelog heading changed.
 - 2026-12-19T09:52:46Z, Re-verified model-preselection, review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset after a wording change in the marker comparison of run-state-and-harness.md and in the header comment of run-state.ts; no cited line moved and no claim changed.
 - 2026-12-18T10:22:48Z, re-stamp after the log split: `test/docs-consistency.test.ts` lost the old log guard, so citations into it moved (re-pointed with okf-kit repoint); no statement of the docs changed. Re-stamped model-preselection.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.

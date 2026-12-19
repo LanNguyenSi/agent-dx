@@ -136,9 +136,11 @@ export interface SweepResult {
 }
 
 /**
- * Descriptors lsof lists: the working directory and descriptors 0 to 31. A
- * wider range made lsof stall for ten seconds per call on macOS (measured with
- * 0-63), and a sweep runs after every command.
+ * Descriptors lsof lists: the working directory and descriptors 0 to 31. This
+ * limits what the sweep sees; it does not set how long a call takes. A call
+ * took about ten seconds on macOS because lsof looked up host names for
+ * network sockets (the call passes `-n` now), and a sweep runs after every
+ * command.
  */
 const LSOF_DESCRIPTORS = "cwd,0-31";
 const MAX_FD_LISTED = 32;
@@ -229,6 +231,8 @@ async function processTable(
   const read = await readLsof(
     [
       "-a",
+      // No host name lookups: they made one call take about ten seconds.
+      "-n",
       "-d",
       LSOF_DESCRIPTORS,
       "-u",

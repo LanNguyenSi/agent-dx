@@ -1095,6 +1095,7 @@ function lsofShim(
       'const fs = require("node:fs");',
       `const log = ${JSON.stringify(log)};`,
       'fs.appendFileSync(log, "start " + Date.now() + "\\n");',
+      `fs.writeFileSync(${JSON.stringify(log + ".args")}, JSON.stringify(process.argv.slice(2)));`,
       "setTimeout(() => {",
       '  fs.appendFileSync(log, "end " + Date.now() + "\\n");',
       `  process.stdout.write(${JSON.stringify(options.output ?? "")}, () => {`,
@@ -1106,7 +1107,7 @@ function lsofShim(
   );
   writeFileSync(
     join(bin, "lsof"),
-    ["#!/bin/sh", `exec '${process.execPath}' '${script}'`, ""].join("\n"),
+    ["#!/bin/sh", `exec '${process.execPath}' '${script}' "$@"`, ""].join("\n"),
     { mode: 0o755 },
   );
   return { path: bin, log };
@@ -1162,6 +1163,10 @@ describe("the sweep and a slow lsof", { timeout: 30_000 }, () => {
       });
       expect(swept).toEqual({ killed: [], unavailable: null });
       expect(lsofCalls(shim.log)).toHaveLength(1);
+      // Without -n lsof resolves host names and one call takes about ten seconds.
+      expect(
+        JSON.parse(readFileSync(`${shim.log}.args`, "utf8")) as string[],
+      ).toContain("-n");
     },
   );
 
