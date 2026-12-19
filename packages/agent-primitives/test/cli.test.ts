@@ -7586,13 +7586,16 @@ describe("cli: probe --plan with a test command per mutant", () => {
 
   it("--summary of 3 killed mutants at a -m where they fit only with the directory line prints all three and no mutant-line marker", async () => {
     const { repo, logs } = initRepo();
+    // The extra length keeps the full paths above -m also where the temp
+    // directory is short.
+    const longLogs = path.join(logs, "l".repeat(40));
     const summary = await spawnCli([
       "-C",
       repo,
       "-l",
-      logs,
+      longLogs,
       "-m",
-      "700",
+      "740",
       "probe",
       "--plan",
       writePlan(logs, {
@@ -7606,7 +7609,7 @@ describe("cli: probe --plan with a test command per mutant", () => {
       }),
       "--summary",
     ]);
-    expect(summary.stdout.length).toBeLessThanOrEqual(700);
+    expect(summary.stdout.length).toBeLessThanOrEqual(740);
     expect(summary.stdout.match(/^#\d/gm)).toHaveLength(3);
     expect(summary.stdout).toContain("\nlogs: ");
     expect(summary.stdout).not.toContain("more mutant line");
