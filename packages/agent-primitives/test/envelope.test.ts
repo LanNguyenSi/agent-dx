@@ -1769,6 +1769,37 @@ describe("dropFirst: a named copy leaves before anything else is cut", () => {
     },
   );
 
+  it("the drop form is taken when it keeps a subtree the plain reduction pruned by depth", () => {
+    const nest = (depth: number, i: number): Record<string, unknown> =>
+      depth === 0
+        ? { leaf: `value ${String(i)}` }
+        : { level: nest(depth - 1, i) };
+    const extra = {
+      commands: [COMMAND],
+      rows: [0, 1].map((i) => ({
+        index: i,
+        command: COMMAND,
+        detail: nest(4, i),
+      })),
+    };
+    const build = (withDrop: boolean) =>
+      JSON.stringify(
+        buildEnvelope({
+          ...base,
+          extra,
+          ...(withDrop
+            ? { dropFirst: [{ path: "rows.*.command", note: NOTE }] }
+            : {}),
+          maxChars: 460,
+        }).envelope,
+      );
+    expect(build(false)).toContain("subtree pruned at depth");
+    const dropped = build(true);
+    expect(dropped).not.toContain("subtree pruned");
+    expect(dropped).toContain(NOTE);
+    expect(dropped.length).toBeLessThanOrEqual(460);
+  });
+
   it("a path the payload does not hold changes nothing: the reduction and its warnings are those of the same input without dropFirst", () => {
     const build = (dropFirst: { path: string; note: string }[] | undefined) =>
       buildEnvelope({

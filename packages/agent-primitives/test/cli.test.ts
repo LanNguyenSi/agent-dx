@@ -7489,15 +7489,15 @@ describe("cli: probe --plan with a test command per mutant", () => {
       n: 20,
       command: "short",
       max: 8000,
-      minRows: 3,
-      minVerdicts: 0,
+      minRows: 7,
+      minVerdicts: 7,
       note: false,
     },
     {
       n: 3,
       command: "long",
       max: 1200,
-      minRows: 0,
+      minRows: 2,
       minVerdicts: 0,
       note: false,
     },
@@ -7513,7 +7513,11 @@ describe("cli: probe --plan with a test command per mutant", () => {
   ])(
     "$n mutants with a $command command each at -m $max: at least $minRows results ($minVerdicts with a verdict), within -m, and the note is $note",
     async ({ n, command, max, minRows, minVerdicts, note }) => {
-      const { repo, logs } = initRepo();
+      // A short log directory: the numbers below are what the plain
+      // reduction keeps in this fixture (a long one leaves fewer rows).
+      const { repo } = initRepo();
+      const logs = fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "ap-"));
+      tmpDirs.push(logs);
       const run = await spawnCli([
         "-C",
         repo,

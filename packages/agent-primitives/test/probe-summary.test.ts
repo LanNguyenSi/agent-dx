@@ -12,6 +12,7 @@ import {
   parsePrintFields,
   renderPrint,
   renderProbeSummary,
+  type SummaryInput,
 } from "../src/probe/summary.js";
 import { probe, probePlan } from "../src/probe/index.js";
 import { LINK_MANIFEST_FILE } from "../src/probe/link-manifest.js";
@@ -858,48 +859,225 @@ describe("summary helpers", () => {
 
     const otherDir = `/var/folders/8v/${"x".repeat(40)}/T/ap/${"z".repeat(90)}`;
 
-    it("the shortened form is not printed when it would cost a baseline line the full paths kept", () => {
-      const input = {
+    /** The same input with every path made relative and no shorter or
+     * longer: the form that prints full paths, which the directory form may
+     * replace only when it prints everything this one prints. */
+    const withFullPaths = (input: SummaryInput): SummaryInput =>
+      JSON.parse(
+        JSON.stringify(input).replace(/"(\/var\/folders\/[^"]*)"/g, (_m, p) =>
+          JSON.stringify(`.${(p as string).slice(1)}`),
+        ),
+      ) as SummaryInput;
+    const printedPieces = (text: string): string[] =>
+      text
+        .split("\n")
+        .filter(
+          (line) =>
+            line !== "" &&
+            !/^\.\.\. \d+ (more mutant|expected-survivor) line/.test(line) &&
+            !line.startsWith("logs: "),
+        )
+        .map((line) => line.replace(/log=\S+/g, "log="));
+    const rowsOf = (text: string): number =>
+      text.split("\n").filter((line) => /^#\d+ /.test(line)).length;
+    const row = (
+      index: number,
+      logPath: string,
+      extra: Record<string, unknown> = {},
+    ) => ({ ...killedRow(index, logPath), ...extra });
+    const survivorRow = (index: number, reasonLength: number) =>
+      row(index, `${longDir}/mutant-${index}.log`, {
+        expect: "pass",
+        expect_reason: "r".repeat(reasonLength),
+        mutation_probe: {
+          result: "survived",
+          expectation: "met",
+          restored_verified: true,
+        },
+      });
+    const killedIn = (dir: string, count: number, from = 10) =>
+      Array.from({ length: count }, (_v, i) =>
+        row(from + i, `${dir}/mutant-${from + i}.log`),
+      );
+    const unrecognized = (index: number) =>
+      row(index, `${longDir}/mutant-${index}.log`, {
+        test: {
+          stdoutTail: "boom",
+          logPath: `${longDir}/mutant-${index}.log`,
+        },
+      });
+    const marked = (index: number, marker: string) =>
+      row(index, `${longDir}/mutant-${index}.log`, {
+        mutation_probe: {
+          result: "killed",
+          expectation: "met",
+          restored_verified: true,
+          build_detection: marker,
+        },
+      });
+    const planWith = (
+      results: unknown[],
+      extra: Record<string, unknown> = {},
+      plan: Record<string, unknown> = {},
+    ): SummaryInput =>
+      ({
         status: "killed",
         plan: {
-          results: [1, 2].map((i) => ({
-            ...killedRow(i, `${longDir}/mutant-${i}.log`),
-            baseline_index: i - 1,
-          })),
-          baselines: [0, 1].map((k) => ({
-            index: k,
-            command: `cmd${k}`,
-            status: "passed",
-            logPath: `${otherDir}/b${k}.log`,
-            entries: [k],
-          })),
-          summary: { total: 2, killed: 2, met: 2 },
+          results,
+          summary: { total: results.length, killed: results.length, met: 0 },
+          ...plan,
         },
-      };
-      const text = renderProbeSummary(input, 457);
-      expect(text.length).toBeLessThanOrEqual(457);
-      // The directory form would keep one mutant line, at the cost of the
-      // baseline line, so the full-paths text is printed.
-      expect(text).toContain(
-        `baseline[0] | passed | entries=0 | log=${otherDir}/b0.log`,
-      );
-      expect(text).not.toContain("\nlogs: ");
+        ...extra,
+      }) as SummaryInput;
+    const baselinesIn = (...dirs: string[]) => ({
+      baselines: dirs.map((dir, k) => ({
+        index: k,
+        command: `cmd${k}`,
+        status: "passed",
+        logPath: `${dir}/b${k}.log`,
+        entries: [k],
+      })),
     });
+    const twoCommands = (rows: Array<Record<string, unknown>>) =>
+      rows.map((r, i) => ({
+        ...r,
+        baseline_index: i % 2,
+        test_command: `cmd${i % 2}`,
+      }));
 
-    it("the shortened form is not printed when it would cost the full result path the marker named", () => {
-      const input = {
-        ...planOf(
-          [1, 2, 3].map((i) => killedRow(i, `${longDir}/mutant-${i}.log`)),
+    it.each([
+      {
+        shape: "one expected survivor with a 190-character reason",
+        input: planWith([survivorRow(1, 190), ...killedIn(longDir, 1)]),
+      },
+      {
+        shape: "four expected survivors with long reasons",
+        input: planWith(
+          [1, 2, 3, 4]
+            .map((i) => survivorRow(i, 190))
+            .concat(killedIn(longDir, 1) as never[]),
         ),
-        fullResult: `${otherDir}/result-full-abc.json`,
-      };
-      const text = renderProbeSummary(input, 446);
-      expect(text.length).toBeLessThanOrEqual(446);
-      expect(text).toContain(
-        `or read the full result: ${otherDir}/result-full-abc.json`,
-      );
-      expect(text).not.toContain("\nlogs: ");
-    });
+      },
+      {
+        shape: "four expected survivors with short reasons and six rows",
+        input: planWith(
+          [1, 2, 3, 4]
+            .map((i) => survivorRow(i, 5))
+            .concat(killedIn(longDir, 6) as never[]),
+        ),
+      },
+      {
+        shape: "build-failure detection lines of every kind",
+        input: planWith([
+          unrecognized(1),
+          unrecognized(2),
+          marked(3, "ambiguous"),
+          marked(4, "ambiguous"),
+          marked(5, "skipped"),
+          marked(6, "skipped"),
+          ...killedIn(longDir, 2),
+        ]),
+      },
+      {
+        shape: "one row with a skipped build detection",
+        input: planWith([marked(1, "skipped")]),
+        mustWin: false,
+      },
+      {
+        shape: "one row with an ambiguous build detection",
+        input: planWith([marked(1, "ambiguous")]),
+        mustWin: false,
+      },
+      {
+        shape: "one row with output the detection does not recognize",
+        input: planWith([unrecognized(1)]),
+        mustWin: false,
+      },
+      {
+        shape: "several baselines in another directory",
+        input: planWith(
+          twoCommands(killedIn(longDir, 6)),
+          {},
+          baselinesIn(otherDir, otherDir),
+        ),
+      },
+      {
+        shape: "a note",
+        input: planWith(killedIn(longDir, 6), {
+          message: "refused here",
+          line_content: "return n > 0;",
+        }),
+      },
+      {
+        shape: "the full result path in the log directory",
+        input: planWith(killedIn(longDir, 6), {
+          fullResult: `${longDir}/result-full-abc.json`,
+        }),
+      },
+      {
+        shape: "the full result path in another directory",
+        input: planWith(killedIn(longDir, 6), {
+          fullResult: `${otherDir}/result-full-abc.json`,
+        }),
+      },
+      {
+        shape: "a lone log elsewhere first, the rest in one directory",
+        input: planWith([
+          row(1, "/elsewhere/mutant-1.log"),
+          ...killedIn(longDir, 6, 2),
+        ]),
+      },
+      {
+        shape:
+          "survivors, detection lines, baselines, a note and a result path together",
+        input: planWith(
+          twoCommands([
+            survivorRow(1, 120),
+            unrecognized(2),
+            ...killedIn(longDir, 5, 3),
+          ]),
+          {
+            message: "refused here",
+            line_content: "x",
+            fullResult: `${otherDir}/result-full-abc.json`,
+          },
+          baselinesIn(otherDir, longDir),
+        ),
+      },
+    ])(
+      "$shape: at every -m the directory form prints everything the full-paths form prints, and never fewer mutant lines",
+      ({ input, mustWin }) => {
+        const full = renderProbeSummary(input).length;
+        const plainInput = withFullPaths(input);
+        let wins = 0;
+        for (let max = 60; max <= full + 5; max += 1) {
+          const text = renderProbeSummary(input, max);
+          const plain = renderProbeSummary(plainInput, max);
+          if (plain.length <= max)
+            expect(text.length, `-m ${max}`).toBeLessThanOrEqual(max);
+          expect(rowsOf(text), `-m ${max}`).toBeGreaterThanOrEqual(
+            rowsOf(plain),
+          );
+          const printed = new Set(printedPieces(text));
+          for (const piece of printedPieces(plain)) {
+            expect(printed.has(piece), `-m ${max}: ${piece}`).toBe(true);
+          }
+          if (/read the full result: /.test(plain)) {
+            expect(text, `-m ${max}`).toMatch(
+              /read the full result: \S*result-full-abc\.json/,
+            );
+          }
+          // File names without the line naming their directory would be
+          // unexplained.
+          if (/log=[^/\s|]+\.log/.test(text)) {
+            expect(text, `-m ${max}`).toMatch(/^logs: /m);
+          }
+          if (rowsOf(text) > rowsOf(plain)) wins += 1;
+        }
+        // The directory form is exercised, not only refused.
+        if (mustWin !== false) expect(wins).toBeGreaterThan(0);
+      },
+    );
 
     it("the marker still names the full result file when the shortened form keeps more lines, as the full paths did", () => {
       const input = {

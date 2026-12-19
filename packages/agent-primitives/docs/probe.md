@@ -2794,9 +2794,12 @@ line above the baseline lines and the totals names the directory once
 absolute. A directory equal to `-C` is named `.`, and the result file in
 the omission marker is named by its file name when it lies in that
 directory. That form is used only when it keeps more mutant lines than the
-full paths would and every other line they kept (each build-failure
-detection line, the baseline and note lines, the full result named in the
-marker); otherwise the full paths are
+full paths would and prints everything they printed, apart from the
+lines that count omitted ones: each printed piece (mutant line,
+expected-survivor line and its heading, build-failure detection line,
+baseline line, note, totals, the full result named in the marker) has an
+identity of its own, and every identity of the full-paths text must be in
+the shortened one. Otherwise the full paths are
 printed. A summary that fits `-m` is printed with the full paths, as
 before. The `totals:` line is always printed (the `note:` line is dropped
 before the totals line if even those two do not fit), and with it the
