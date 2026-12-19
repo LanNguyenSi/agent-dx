@@ -84,7 +84,11 @@ jobs:
   publish:
     needs: parse
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 30 minutes: npm ci, build and the package's own tests (the spec-gate
+    # suite alone takes 6 to 10 minutes on a CI runner), the publish with its
+    # retries, and the final check, which waits up to a little over 6 minutes
+    # for the registry to list the version.
+    timeout-minutes: 30
     # Publishes of one package run one at a time, in arrival order, so two
     # tags pushed back-to-back cannot finish out of order and leave `latest`
     # on the older version. Different packages do not block each other. A run
@@ -212,23 +216,36 @@ jobs:
           set -euo pipefail
           pkg=$(node -p "require('./package.json').name")
 
-          # Fail the run when `latest` is not on the highest published stable
-          # version. Reads retry (up to 5 times, exponential backoff) because
-          # the registry and its CDN can lag a fresh publish; a final mismatch
-          # or unreadable response fails the job and names the repair
-          # workflow. The comparison lives in check-latest.mjs.
+          # Fail the run unless the registry lists the version of this run and
+          # `latest` is on the highest published stable version. A version
+          # that is not listed fails whatever `latest` says: npm can still be
+          # processing a fresh publish, and `latest` then sits on the
+          # previous version, which would pass as correct. Reads retry (up to
+          # max times; the planned waiting between them adds up to 395
+          # seconds, a little over 6 minutes) because the registry and its
+          # CDN lag a fresh publish by minutes, not seconds. A final mismatch
+          # names the repair workflow, a final missing version tells the
+          # operator to look at the version list and re-run later, and an
+          # unreadable response says the check could not verify. The
+          # decision lives in check-latest.mjs, which exits 3 for a version
+          # that is not listed.
           assert_latest() {
             local scripts="${GITHUB_WORKSPACE}/_publish-scripts/.github/scripts"
-            local max=5
+            local max=16
             local attempt=1
+            local delay
+            local rc
             local tmp
             local out
             tmp=$(mktemp -d)
             while true; do
+              rc=1
               if npm view "${pkg}" dist-tags --json > "${tmp}/dist-tags.json" \
                 && npm view "${pkg}" versions --json > "${tmp}/versions.json"; then
-                if out=$(node "${scripts}/check-latest.mjs" --package "${pkg}" \
-                  --dist-tags "${tmp}/dist-tags.json" --versions "${tmp}/versions.json"); then
+                rc=0
+                out=$(node "${scripts}/check-latest.mjs" --package "${pkg}" --version "${VERSION}" \
+                  --dist-tags "${tmp}/dist-tags.json" --versions "${tmp}/versions.json") || rc=$?
+                if [ "${rc}" -eq 0 ]; then
                   echo "${out}"
                   rm -rf "${tmp}"
                   return 0
@@ -239,20 +256,43 @@ jobs:
               if [ "${attempt}" -ge "${max}" ]; then
                 echo "${out}"
                 rm -rf "${tmp}"
-                case "${out}" in
-                  "::error::"*)
-                    echo "::error::dist-tags.latest of ${pkg} is not on its highest published stable version after ${max} reads (see the line above). Repair with the Move an npm dist-tag workflow (.github/workflows/npm-dist-tag.yml)." >&2
-                    ;;
-                  *)
-                    echo "::error::could not verify dist-tags.latest of ${pkg} after ${max} reads (registry or check failure, see the line above); the tag may be fine. Check npm view ${pkg} dist-tags by hand and use the Move an npm dist-tag workflow (.github/workflows/npm-dist-tag.yml) only if latest is wrong." >&2
-                    ;;
-                esac
+                if [ "${rc}" -eq 3 ]; then
+                  echo "::error::${pkg}@${VERSION} is not in the registry's version list after ${max} reads; npm may still be processing it. Check npm view ${pkg} versions by hand and re-run this workflow later, not right away: a re-run while npm is still processing the version tries to publish it again." >&2
+                else
+                  case "${out}" in
+                    "::error::"*)
+                      echo "::error::dist-tags.latest of ${pkg} is not on its highest published stable version after ${max} reads (see the line above). Repair with the Move an npm dist-tag workflow (.github/workflows/npm-dist-tag.yml)." >&2
+                      ;;
+                    *)
+                      echo "::error::could not verify dist-tags.latest of ${pkg} after ${max} reads (registry or check failure, see the line above); the tag may be fine. Check npm view ${pkg} dist-tags by hand and use the Move an npm dist-tag workflow (.github/workflows/npm-dist-tag.yml) only if latest is wrong." >&2
+                      ;;
+                  esac
+                fi
                 return 1
               fi
               echo "latest check attempt ${attempt}/${max} did not pass yet (registry lag?); retrying"
-              sleep $((2 ** attempt * 2))
+              delay=$((5 * 2 ** (attempt - 1)))
+              if [ "${delay}" -gt 30 ]; then
+                delay=30
+              fi
+              sleep "${delay}"
               attempt=$((attempt + 1))
             done
+          }
+
+          # dist_tag_for <version>: npm >= 11.5.1 refuses a prerelease
+          # publish without an explicit --tag, and refuses to apply `latest`
+          # implicitly to a version below the highest published stable one. A
+          # prerelease (a '-' in the part before the first '+', e.g.
+          # 2.1.0-rc.1) is therefore published under `next`. A '-' inside the
+          # '+build' metadata (2.1.0+build-5) does not make a prerelease. A
+          # stable version prints nothing and gets no --tag at all, so npm
+          # keeps its own guard against moving `latest` backwards; no publish
+          # call ever names `latest`.
+          dist_tag_for() {
+            case "${1%%+*}" in
+              *-*) echo next ;;
+            esac
           }
 
           # Idempotency: a re-run (workflow_dispatch, or "Re-run failed jobs")
@@ -282,9 +322,15 @@ jobs:
           # the registry (a version without the attestation is an error).
           max=3
           attempt=1
+          publish_args=(--access public --provenance)
+          dist_tag=$(dist_tag_for "${VERSION}")
+          if [ -n "${dist_tag}" ]; then
+            publish_args+=(--tag "${dist_tag}")
+            echo "Publishing ${pkg}@${VERSION} under the ${dist_tag} dist-tag (prerelease); promote it to latest with the Move an npm dist-tag workflow (.github/workflows/npm-dist-tag.yml)."
+          fi
           while true; do
             echo "npm publish attempt ${attempt}/${max}"
-            if npm publish --access public --provenance; then
+            if npm publish "${publish_args[@]}"; then
               echo "::notice::Published ${pkg}@${VERSION} on attempt ${attempt}."
               assert_latest || exit 1
               exit 0

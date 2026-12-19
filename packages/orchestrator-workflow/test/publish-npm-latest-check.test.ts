@@ -1,5 +1,6 @@
-// The Publish step fails when dist-tags.latest is not on the highest published
-// stable version. These tests pin the wiring in publish-npm.yml (every success
+// The Publish step fails unless the registry lists the version of the run and
+// dist-tags.latest is on the highest published stable version; prereleases are
+// published under `next`. These tests pin the wiring in publish-npm.yml (every success
 // exit passes through the check, the helper scripts come from the workflow's
 // own revision, publishes are serialised per package) and run the real `run:`
 // body against a stub `npm` under the Actions bash invocation.
@@ -8,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -39,6 +41,7 @@ const workflow = parse(
         "cancel-in-progress"?: boolean;
         queue?: string;
       };
+      "timeout-minutes"?: number;
       steps: Step[];
     };
   };
@@ -69,11 +72,6 @@ describe("publish-npm.yml latest check, wiring", () => {
     for (const { i } of exits) {
       expect(lines[i - 1]).toBe("assert_latest || exit 1");
     }
-  });
-
-  it("never passes an explicit --tag to npm publish", () => {
-    expect(body).toMatch(/npm publish --access public --provenance/);
-    expect(body).not.toMatch(/npm publish[^\n]*--tag/);
   });
 
   it("runs the helper scripts from the workflow's own revision", () => {
@@ -233,22 +231,51 @@ exit 0
   });
 });
 
-describe("publish-npm.yml latest check, executed", () => {
+// A run that ends red reads the registry up to the full retry budget; the
+// stubbed sleep returns at once, but every read still starts two processes.
+describe("publish-npm.yml latest check, executed", { timeout: 30000 }, () => {
+  // Stub npm. The version list is STUB_VERSIONS, except for the first
+  // STUB_HIDE_READS reads of the registry (one dist-tags read per attempt of
+  // the check), which return STUB_VERSIONS_EARLY: the registry before npm has
+  // finished processing a publish. The first STUB_VIEW_FAIL_READS reads fail
+  // outright. Every publish call is recorded with its arguments.
   const stubNpm = `#!/usr/bin/env bash
 case "$*" in
-  publish*) touch "$STUB_DIR/published"; [ "\${STUB_PUBLISH_FAIL:-0}" = 1 ] && exit 1; exit 0;;
+  publish*)
+    echo "$*" >> "$STUB_DIR/publish-calls"
+    touch "$STUB_DIR/published"
+    [ "\${STUB_PUBLISH_FAIL:-0}" = 1 ] && exit 1
+    exit 0;;
   *dist.attestations*) echo sigstore;;
   *"dist-tags --json"*)
-    [ "\${STUB_VIEW_FAIL:-0}" = 1 ] && exit 1
-    echo "{\\"latest\\":\\"$STUB_LATEST\\"}";;
-  *"versions --json"*) echo '["0.1.0","0.2.0"]';;
+    n=$(( $(cat "$STUB_DIR/reads" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "$STUB_DIR/reads"
+    [ "$n" -le "\${STUB_VIEW_FAIL_READS:-0}" ] && exit 1
+    if [ -n "$STUB_LATEST" ]; then echo "{\\"latest\\":\\"$STUB_LATEST\\"}"; else echo "{}"; fi;;
+  *"versions --json"*)
+    n=$(cat "$STUB_DIR/reads" 2>/dev/null || echo 0)
+    if [ "$n" -le "\${STUB_HIDE_READS:-0}" ]; then echo "$STUB_VERSIONS_EARLY"; else echo "$STUB_VERSIONS"; fi;;
   *"@"*" version"*)
-    if [ "\${STUB_PRESENT:-0}" = 1 ] || [ -f "$STUB_DIR/published" ]; then echo 0.2.0; exit 0; fi
+    if [ "\${STUB_PRESENT:-0}" = 1 ] || [ -f "$STUB_DIR/published" ]; then echo "$VERSION"; exit 0; fi
     exit 1;;
 esac
 `;
 
-  const runStep = (env: Record<string, string>, withScripts = true) => {
+  interface Run {
+    status: number | null;
+    stdout: string;
+    stderr: string;
+    publishCalls: string[];
+    sleeps: number[];
+    reads: number;
+  }
+
+  const lines = (file: string) =>
+    existsSync(file)
+      ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+      : [];
+
+  const runStep = (env: Record<string, string>, withScripts = true): Run => {
     const dir = mkdtempSync(join(tmpdir(), "publish-latest-"));
     try {
       const bin = join(dir, "bin");
@@ -257,7 +284,12 @@ esac
       mkdirSync(bin, { recursive: true });
       mkdirSync(pkgDir, { recursive: true });
       writeFileSync(join(bin, "npm"), stubNpm);
-      writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n");
+      // The planned waiting is read from the recorded sleep arguments; the
+      // stub returns at once.
+      writeFileSync(
+        join(bin, "sleep"),
+        '#!/usr/bin/env bash\necho "$1" >> "$STUB_DIR/sleeps"\nexit 0\n',
+      );
       chmodSync(join(bin, "npm"), 0o755);
       chmodSync(join(bin, "sleep"), 0o755);
       writeFileSync(
@@ -285,16 +317,27 @@ esac
           STUB_DIR: dir,
           GITHUB_WORKSPACE: ws,
           VERSION: "0.2.0",
+          STUB_VERSIONS: '["0.1.0","0.2.0"]',
+          STUB_VERSIONS_EARLY: '["0.1.0"]',
           ...env,
         },
       });
       // A timeout or spawn failure surfaces as r.error, never as a status.
       expect(r.error).toBeUndefined();
-      return r;
+      return {
+        status: r.status,
+        stdout: r.stdout,
+        stderr: r.stderr,
+        publishCalls: lines(join(dir, "publish-calls")),
+        sleeps: lines(join(dir, "sleeps")).map(Number),
+        reads: Number(lines(join(dir, "reads")).at(-1) ?? 0),
+      };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   };
+
+  const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
   it("idempotent re-run with latest on the highest version passes", () => {
     const r = runStep({ STUB_PRESENT: "1", STUB_LATEST: "0.2.0" });
@@ -336,7 +379,7 @@ esac
   it("an unreadable registry fails as 'could not verify', without the repair hint", () => {
     const r = runStep({
       STUB_PRESENT: "1",
-      STUB_VIEW_FAIL: "1",
+      STUB_VIEW_FAIL_READS: "99",
       STUB_LATEST: "0.2.0",
     });
     expect(r.status).toBe(1);
@@ -344,6 +387,10 @@ esac
     expect(r.stderr).not.toContain(
       "is not on its highest published stable version",
     );
+    expect(r.stderr).not.toContain("not in the registry's version list");
+    // An unreadable registry is read for the same several minutes.
+    expect(total(r.sleeps)).toBeGreaterThanOrEqual(5 * 60);
+    expect(total(r.sleeps)).toBeLessThanOrEqual(10 * 60);
   });
 
   it("a real mismatch fails with the repair hint, not 'could not verify'", () => {
@@ -352,5 +399,184 @@ esac
       "is not on its highest published stable version",
     );
     expect(r.stderr).not.toContain("could not verify");
+    expect(r.stderr).not.toContain("not in the registry's version list");
+  });
+
+  describe("the version of the run must be listed", () => {
+    // A registry that never lists 0.2.0 while `latest` still sits on the
+    // previous version, which the old check accepted. One row per success
+    // path of the step.
+    const paths: Array<[string, Record<string, string>]> = [
+      ["fresh publish", {}],
+      ["already on the registry", { STUB_PRESENT: "1" }],
+      ["landed despite a non-zero publish exit", { STUB_PUBLISH_FAIL: "1" }],
+    ];
+    for (const [name, pathEnv] of paths) {
+      it(`${name}: fails with the missing-version error`, () => {
+        const r = runStep({
+          ...pathEnv,
+          STUB_LATEST: "0.1.0",
+          STUB_VERSIONS: '["0.1.0"]',
+        });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(
+          /::error::demo@0\.2\.0 is not in the registry/,
+        );
+        expect(r.stderr).toContain("npm may still be processing it");
+        expect(r.stderr).toContain("npm view demo versions");
+        expect(r.stderr).toContain("re-run this workflow later");
+        expect(r.stderr).not.toContain("could not verify");
+        expect(r.stderr).not.toContain("npm-dist-tag.yml");
+        expect(r.stderr).not.toContain("Move an npm dist-tag");
+      });
+    }
+
+    it("keeps reading for 5 to 10 minutes of planned waiting, and the job timeout leaves room for it", () => {
+      const r = runStep({
+        STUB_PRESENT: "1",
+        STUB_LATEST: "0.2.0",
+        STUB_VERSIONS: '["0.1.0"]',
+      });
+      expect(r.status).toBe(1);
+      expect(total(r.sleeps)).toBeGreaterThanOrEqual(5 * 60);
+      expect(total(r.sleeps)).toBeLessThanOrEqual(10 * 60);
+      // One read per attempt, none after the last one.
+      expect(r.reads).toBe(r.sleeps.length + 1);
+      // The wait comes on top of npm ci, build and the package's own tests
+      // (the longest suite runs 10 minutes on a CI runner) with a margin.
+      expect((job["timeout-minutes"] ?? 0) * 60).toBeGreaterThanOrEqual(
+        total(r.sleeps) + 20 * 60,
+      );
+    });
+
+    it("passes as soon as the version is listed, without waiting further", () => {
+      const r = runStep({
+        STUB_PRESENT: "1",
+        STUB_LATEST: "0.2.0",
+        STUB_HIDE_READS: "3",
+      });
+      expect(r.status).toBe(0);
+      expect(r.reads).toBe(4);
+      expect(r.sleeps).toHaveLength(3);
+      expect(r.stdout).toContain("the highest stable version");
+    });
+
+    it("keeps reading through an unreadable registry and then passes", () => {
+      const r = runStep({
+        STUB_PRESENT: "1",
+        STUB_LATEST: "0.2.0",
+        STUB_VIEW_FAIL_READS: "2",
+      });
+      expect(r.status).toBe(0);
+      expect(r.sleeps).toHaveLength(2);
+    });
+  });
+
+  describe("versions below latest and prereleases", () => {
+    // [name, version of the run, versions listed, latest, expected status]
+    const rows: Array<[string, string, string, string, number]> = [
+      [
+        "a listed backport below latest passes",
+        "0.1.5",
+        '["0.1.0","0.1.5","0.2.0"]',
+        "0.2.0",
+        0,
+      ],
+      [
+        "a listed prerelease with latest on the highest stable version passes",
+        "0.3.0-rc.1",
+        '["0.1.0","0.2.0","0.3.0-rc.1"]',
+        "0.2.0",
+        0,
+      ],
+      [
+        "a prerelease that is not listed fails",
+        "0.3.0-rc.2",
+        '["0.1.0","0.2.0","0.3.0-rc.1"]',
+        "0.2.0",
+        1,
+      ],
+      [
+        "a package with only prereleases passes",
+        "0.1.0-rc.1",
+        '["0.1.0-rc.1"]',
+        "",
+        0,
+      ],
+      [
+        "a version with +build metadata is found under its stripped name",
+        "0.2.0+build.5",
+        '["0.1.0","0.2.0"]',
+        "0.2.0",
+        0,
+      ],
+    ];
+    for (const [name, version, listed, latest, status] of rows) {
+      it(name, () => {
+        const r = runStep({
+          VERSION: version,
+          STUB_PRESENT: "1",
+          STUB_VERSIONS: listed,
+          STUB_LATEST: latest,
+        });
+        expect(r.status).toBe(status);
+      });
+    }
+  });
+
+  describe("dist-tag of the publish call", () => {
+    // [version, listed after publish, latest, publish arguments]
+    const rows: Array<[string, string, string, string]> = [
+      ["0.2.0", '["0.1.0","0.2.0"]', "0.2.0", "--access public --provenance"],
+      [
+        "0.3.0-rc.1",
+        '["0.2.0","0.3.0-rc.1"]',
+        "0.2.0",
+        "--access public --provenance --tag next",
+      ],
+      [
+        "0.3.0-rc.1+build.5",
+        '["0.2.0","0.3.0-rc.1"]',
+        "0.2.0",
+        "--access public --provenance --tag next",
+      ],
+      [
+        "0.2.0+build-5",
+        '["0.1.0","0.2.0"]',
+        "0.2.0",
+        "--access public --provenance",
+      ],
+      [
+        "0.2.0+build.5",
+        '["0.1.0","0.2.0"]',
+        "0.2.0",
+        "--access public --provenance",
+      ],
+    ];
+    for (const [version, listed, latest, args] of rows) {
+      it(`${version} is published with: ${args}`, () => {
+        const r = runStep({
+          VERSION: version,
+          STUB_VERSIONS: listed,
+          STUB_LATEST: latest,
+        });
+        expect(r.status).toBe(0);
+        expect(r.publishCalls).toEqual([`publish ${args}`]);
+        expect(r.publishCalls.join("\n")).not.toContain("latest");
+      });
+    }
+
+    it("a prerelease publish that lands despite an error keeps its tag on every attempt", () => {
+      const r = runStep({
+        VERSION: "0.3.0-rc.1",
+        STUB_PUBLISH_FAIL: "1",
+        STUB_VERSIONS: '["0.2.0","0.3.0-rc.1"]',
+        STUB_LATEST: "0.2.0",
+      });
+      expect(r.status).toBe(0);
+      expect(r.publishCalls).toEqual([
+        "publish --access public --provenance --tag next",
+      ]);
+    });
   });
 });

@@ -29,11 +29,15 @@ name: Move an npm dist-tag
 # shared classic NPM_TOKEN used elsewhere in the org; publish-npm.yml in this
 # repo already uses npm Trusted Publishing (OIDC) and is untouched by this.
 #
-# Why this exists: publish-npm.yml runs `npm publish` without a --tag pin, so
-# `latest` follows the publish runs, which are serialised per package. A
-# publish that cannot leave `latest` on the highest stable version fails its
-# run, and re-running the publish workflow cannot repair it, since its
-# idempotency check exits before touching the registry. This workflow does.
+# Why this exists: publish-npm.yml publishes a stable version without any
+# --tag, so `latest` follows the publish runs, which are serialised per
+# package, and publishes a prerelease under the `next` dist-tag, so a
+# prerelease never reaches `latest` by itself. A publish that cannot leave
+# `latest` on the highest stable version fails its run, and re-running the
+# publish workflow cannot repair it, since its idempotency check exits before
+# touching the registry. This workflow does, and it is also how a prerelease
+# is promoted to `latest`: dispatch it with the prerelease version and the tag
+# `latest`.
 #
 # Serialisation: the job shares the concurrency group of publish-npm.yml for
 # the same package (publish-npm-<package>), queued with `queue: max` and never
