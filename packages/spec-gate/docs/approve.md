@@ -55,6 +55,7 @@ tree.
 | `repo` | the trusted checkout root, as `--repo` of the lint: never discovered from the spec directory |
 | `specDir` | the spec directory, `<root>/<name>` inside `repo`, with `<root>` the spec root of the settings at the tip of the default branch (`specs` unless `specs_root` says otherwise; see [formats.md](formats.md), "config.yaml") |
 | `defaultRef` | the full name of the ref that holds the default branch in `repo` (for example `refs/remotes/origin/main`), as `--default-ref` of the lint; required |
+| `defaultCommit` | the full id of the commit `defaultRef` named when the caller resolved it; optional, for a caller that read the ref before it called the check (the command does). The check then works from this commit and does not read the ref for it. It is validated like a commit the check resolved itself (the name of `defaultRef`, the commit in the repository, `base` on it), and the comparison after the final lint still asks that `defaultRef` names this very commit, so it can never lead to an approval for another one (`default-ref-moved`). Left out, the check resolves `defaultRef` itself. Not a string: refused |
 | `base` | the full id of the pull request base commit; optional. It is only compared with the base the host reports, and no condition measures from it |
 | `merged` | `true` for the check after the merge (see "After the merge"); optional. Left out or `false`, an open pull request is judged. Any other value is refused |
 | `host` | the host adapter |
@@ -357,10 +358,19 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   resolution, before or while the lint ran, could have measured another
   base; this comparison is the check's only further read. A ref that moves
   and returns to the same commit, or moves after the comparison, is not
-  seen. The command itself reads the ref once before the check, only to tell
-  the host adapter which spec root it may be asked about: when a move in
-  between changes `specs_root`, condition 6 fails with `host-failed`, and
+  seen. The command reads the ref once, before the check, and hands the
+  commit to it as `defaultCommit`: the spec root the host adapter is made
+  for and the check's own settings come from that one commit. A ref that
+  moves after the command read it, even to a commit with another
+  `specs_root`, never ends as `host-failed`: it is `default-ref-moved`, or the
+  lint's own verdict when the lint measured from the moved ref and reports
+  errors (see below). When the spec directory fits only the spec root of
+  the new commit, the check refuses the layout of the commit it works from.
+  Such a move is reported even when the spec would hold at the new tip;
   running the command again settles it.
+  A ref or repository the command cannot read hands on no commit, and the
+  check refuses the input itself, as it does when called without
+  `defaultCommit`.
   The lint's own verdict is reported first: a ref that moves and makes the
   lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
   `default-ref-moved`.
@@ -1180,7 +1190,8 @@ spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <com
 
 runs the check for one open pull request on GitHub and prints the report as
 one JSON line on stdout. It makes one GitHub adapter (see "GitHub adapter")
-and calls `checkApproval` once. The code is `runApproveCheck` in
+and calls `checkApproval` once, with the commit `--default-ref` names as
+`defaultCommit`, read once for the adapter and the check together. The code is `runApproveCheck` in
 `src/approve/verb.ts`. With `--merged` it runs the check after the merge for
 one merged pull request (see "After the merge" and "In a job after the
 merge").
@@ -1415,7 +1426,7 @@ const host = createGitHubHost({
 | `token` | a token that may read the repository: printable ASCII without a space, 1 to 4096 characters. The verbs read it from `GITHUB_TOKEN`, and a refusal names that variable |
 | `timeoutMs` | the time one request may take, headers and body together, in milliseconds from 1 to 3600000; 10000 when left out. A value that is not a whole number in that range, `null` included, is refused. The verbs set it from `SPEC_GATE_GITHUB_TIMEOUT` |
 | `apiUrl` | the API root, `https://api.github.com` when left out. It must be `https:`; `http:` is accepted only for the loopback hosts `127.0.0.1`, `[::1]` and `localhost`. It carries no credentials, query or fragment. A value that is not a text, `null` included, is refused and not read as left out |
-| `specsRoot` | the spec root the review is asked about, `specs` when left out: a valid `specs_root` (see [formats.md](formats.md), "config.yaml"). `reviewEnforcement(path)` answers for `<specsRoot>/` and `.spec-gate/` only; `approve-check` sets it from the settings at the tip of the default branch |
+| `specsRoot` | the spec root the review is asked about, `specs` when left out: a valid `specs_root` (see [formats.md](formats.md), "config.yaml"). `reviewEnforcement(path)` answers for `<specsRoot>/` and `.spec-gate/` only; `approve-check` sets it from the settings at the one default commit it hands to the check |
 | `fetch` | a replacement for the global `fetch`: a seam for tests |
 
 An option that does not fit is refused when the adapter is made, before

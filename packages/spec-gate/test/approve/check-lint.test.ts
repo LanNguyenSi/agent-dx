@@ -196,6 +196,47 @@ describe("condition 4 and the final lint", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each(["open", "open with --base", "merged"] as const)(
+    "the default ref moved before the check began, from the commit the caller resolved, %s: not approved, condition 4 fails",
+    async (mode) => {
+      const s = await build();
+      const m = mode === "merged" ? await land(s, "merge-commit") : undefined;
+      const resolved = m === undefined ? s.c1 : m.landed;
+      moveRef(s.dir, s.draft);
+      const over = {
+        defaultCommit: resolved,
+        ...(mode === "open with --base" ? { base: s.c1 } : {}),
+      };
+      const report =
+        m === undefined
+          ? await check(s, {}, over)
+          : await checkLanded(m, {}, over);
+      expect(cond(report, 4)).toMatchObject({
+        ok: false,
+        code: "default-ref-moved",
+      });
+      expect(report.approved).toBe(false);
+      expect(failing(report)).toEqual([4]);
+    },
+  );
+
+  it("a commit handed in that the ref does not name is never approved, though the rest holds", async () => {
+    const s = await build();
+    const report = await check(s, {}, { defaultCommit: s.draft });
+    expect(cond(report, 4)).toMatchObject({
+      ok: false,
+      code: "default-ref-moved",
+    });
+    expect(report.approved).toBe(false);
+  });
+
+  it("a commit handed in that the ref names is the commit the check works from: approved as without it", async () => {
+    const s = await build();
+    const report = await check(s, {}, { defaultCommit: s.c1 });
+    expect(report.approved).toBe(true);
+    expect(failing(report)).toEqual([]);
+  });
+
   it("the default ref cannot be read again after the lint: git-failed, a report and no exception", async () => {
     const s = await build();
     const error = await gitError();
@@ -293,11 +334,67 @@ describe("the git inputs are refused", { timeout: 60_000 }, () => {
       over: (s: { draft: string }) => ({ base: s.draft }),
       message: "approve-check: --base is not on --default-ref",
     },
+    {
+      name: "a commit handed in, and the default ref is not a full ref name",
+      over: (s: { c1: string }) => ({
+        defaultRef: "main",
+        defaultCommit: s.c1,
+      }),
+      message:
+        "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+    },
+    {
+      name: "a commit handed in, and the default ref has a character no full ref name of the lint holds",
+      over: (s: { c1: string }) => ({
+        defaultRef: "refs/remotes/origin/a@b",
+        defaultCommit: s.c1,
+      }),
+      message:
+        "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+    },
+    {
+      name: "a commit handed in that is not in the repository",
+      over: () => ({ defaultCommit: "0".repeat(40) }),
+      message: "approve-check: --default-ref does not resolve to a commit",
+    },
+    {
+      name: "a commit handed in that is an abbreviation",
+      over: (s: { c1: string }) => ({ defaultCommit: s.c1.slice(0, 12) }),
+      message: "approve-check: --default-ref does not resolve to a commit",
+    },
+    {
+      name: "a commit handed in that is empty",
+      over: () => ({ defaultCommit: "" }),
+      message: "approve-check: --default-ref does not resolve to a commit",
+    },
+    {
+      name: "a commit handed in that is no text",
+      over: () => ({ defaultCommit: 12 as never }),
+      message: "approve-check: defaultCommit must be the full id of a commit",
+    },
   ])("$name: refused before the host is asked", async ({ over, message }) => {
     const s = await build();
     const host = hostFor(s);
     const result = await checkApproval(requestFor(s, host, over(s)));
     expect(result).toEqual({ kind: "refused", message });
+    expect(host.calls).toEqual([]);
+  });
+
+  it("the base is judged against the commit handed in, not against the ref as it is now", async () => {
+    const s = await build();
+    // The ref moved on to the commit that holds the base; the commit the
+    // caller resolved earlier does not.
+    execFileSync("git", ["-C", s.dir, "update-ref", REMOTE_MAIN, s.draft], {
+      stdio: "ignore",
+    });
+    const host = hostFor(s);
+    const result = await checkApproval(
+      requestFor(s, host, { base: s.draft, defaultCommit: s.c1 }),
+    );
+    expect(result).toEqual({
+      kind: "refused",
+      message: "approve-check: --base is not on --default-ref",
+    });
     expect(host.calls).toEqual([]);
   });
 });

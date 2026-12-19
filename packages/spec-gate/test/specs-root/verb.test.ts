@@ -7,13 +7,20 @@
 import { describe, expect, it } from "vitest";
 import {
   TOKEN_VARIABLE,
+  checkApproval,
   runApproveCheck,
   type ApproveCheckArgs,
   type ApproveReport,
+  type ApproveRequest,
 } from "../../src/approve/index.js";
-import type { GitHubHostOptions, HostAdapter } from "../../src/host/index.js";
+import {
+  reviewPathsOfOption,
+  type GitHubHostOptions,
+  type HostAdapter,
+} from "../../src/host/index.js";
 import { REMOTE_MAIN } from "../lint/git-helpers.js";
-import { configWith, rooted } from "./helpers.js";
+import { cond, hostFor } from "../approve/helpers.js";
+import { configWith, rooted, type Rooted } from "./helpers.js";
 
 const HOST = {} as unknown as HostAdapter;
 
@@ -23,12 +30,13 @@ const REPORT = {
   approved: true,
 } as unknown as ApproveReport;
 
-/** The options the verb gave the adapter for a repository at `dir`. */
-async function optionsFor(
+/** What the verb gave the adapter and the check for a repository at `dir`. */
+async function runFor(
   dir: string,
   over: Partial<ApproveCheckArgs> = {},
-): Promise<GitHubHostOptions> {
+): Promise<{ options: GitHubHostOptions; request: ApproveRequest }> {
   const seen: GitHubHostOptions[] = [];
+  const requests: ApproveRequest[] = [];
   const args: ApproveCheckArgs = {
     specDir: `${dir}/specs/s1`,
     repo: dir,
@@ -45,11 +53,23 @@ async function optionsFor(
         seen.push(options);
         return HOST;
       },
-      check: async () => ({ kind: "report", report: REPORT }),
+      check: async (request) => {
+        requests.push(request);
+        return { kind: "report", report: REPORT };
+      },
     },
   );
   expect(seen).toHaveLength(1);
-  return seen[0]!;
+  expect(requests).toHaveLength(1);
+  return { options: seen[0]!, request: requests[0]! };
+}
+
+/** The options the verb gave the adapter for a repository at `dir`. */
+async function optionsFor(
+  dir: string,
+  over: Partial<ApproveCheckArgs> = {},
+): Promise<GitHubHostOptions> {
+  return (await runFor(dir, over)).options;
 }
 
 describe("runApproveCheck: the spec root handed to the adapter", () => {
@@ -100,5 +120,114 @@ describe("runApproveCheck: the spec root handed to the adapter", () => {
   it("a directory that is no repository: no specsRoot option", async () => {
     const options = await optionsFor("/nonexistent/spec-gate-root-test");
     expect(options).not.toHaveProperty("specsRoot");
+  });
+});
+
+describe("runApproveCheck: one default commit for the whole command", () => {
+  it("the check is handed the commit the spec root was read at", async () => {
+    const s = await rooted("docs/specs");
+    const { options, request } = await runFor(s.dir);
+    expect(options).toMatchObject({ specsRoot: "docs/specs" });
+    expect(request.defaultCommit).toBe(s.c1);
+  });
+
+  it("a default ref that does not resolve: the check is handed no commit", async () => {
+    const s = await rooted("docs/specs");
+    const { request } = await runFor(s.dir, {
+      defaultRef: "refs/remotes/origin/none",
+    });
+    expect(request).not.toHaveProperty("defaultCommit");
+  });
+
+  /** A real check on a host that answers for the paths the adapter was made for. */
+  async function runMoving(
+    s: Rooted,
+    moveTo: string,
+  ): Promise<{
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+    asked: string[];
+  }> {
+    const made: ReturnType<typeof hostFor>[] = [];
+    const run = await runApproveCheck(
+      {
+        specDir: s.spec,
+        repo: s.dir,
+        defaultRef: REMOTE_MAIN,
+        githubRepo: "acme/widgets",
+        pr: "7",
+      },
+      { [TOKEN_VARIABLE]: "spec-gate-root-token-0d2c" },
+      {
+        createHost: (options) => {
+          const host = hostFor(s, {
+            enforcement: Object.fromEntries(
+              reviewPathsOfOption(options.specsRoot).map((p) => [
+                p,
+                "enforced",
+              ]),
+            ),
+          });
+          made.push(host);
+          return host;
+        },
+        // The verb has read the ref by now; the ref moves before the check.
+        check: async (request) => {
+          await s.repo.setRef(REMOTE_MAIN, moveTo);
+          return checkApproval(request);
+        },
+      },
+    );
+    return { ...run, asked: made.flatMap((host) => host.calls) };
+  }
+
+  it.each<{ name: string; files: Record<string, string>; code: string }>([
+    {
+      name: "the same settings",
+      files: { "README.md": "two\n" },
+      code: "default-ref-moved",
+    },
+    {
+      // The lint reads the ref itself, and its verdict is reported first.
+      name: "another specs_root",
+      files: { ".spec-gate/config.yaml": configWith("other/specs") },
+      code: "lint-errors",
+    },
+  ])(
+    "the ref moves to a commit with $name after the verb read it: not approved, $code, and the host is asked for the root the check worked from",
+    async ({ files, code }) => {
+      const s = await rooted("docs/specs");
+      await s.repo.checkout("moved", s.c1);
+      const moved = await s.repo.commit(files, "the default branch moves on");
+      await s.repo.checkout("pr");
+      const run = await runMoving(s, moved);
+      expect(run.exitCode).toBe(1);
+      const report = JSON.parse(run.stdout.split("\n")[0]!) as ApproveReport;
+      expect(report.approved).toBe(false);
+      expect(cond(report, 4)).toMatchObject({ ok: false, code });
+      expect(cond(report, 6)).toMatchObject({ ok: true });
+      expect(run.asked).toContain("reviewEnforcement docs/specs/");
+    },
+  );
+
+  it("the ref moves to a commit with another spec root after the verb read it: the check refuses for the layout of the commit it read, never host-failed", async () => {
+    const s = await rooted("docs/specs");
+    // The verb reads a tip without `specs_root`; the ref then moves to the
+    // tip whose root is docs/specs, which holds the spec directory.
+    await s.repo.checkout("without-root", s.c1);
+    const withoutRoot = await s.repo.commit(
+      { ".spec-gate/config.yaml": configWith(null) },
+      "no specs_root",
+    );
+    await s.repo.checkout("pr");
+    await s.repo.setRef(REMOTE_MAIN, withoutRoot);
+    const run = await runMoving(s, s.c1);
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(
+      "the spec directory must be specs/<name>, one level below the spec root specs/ of the repository",
+    );
+    expect(run.asked).toEqual([]);
   });
 });

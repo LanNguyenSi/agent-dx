@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   proves both rows. The five notes "not in 0.3.0" in `docs/commands.md`,
   `docs/digest.md` and `docs/lint.md` are removed.
 
+### Fixed
+
+- `approve-check` works from one resolved default ref. The command reads
+  `--default-ref` once, for the spec root the host adapter is made for, and
+  hands that commit to the check as the new optional `defaultCommit` of
+  `ApproveRequest`, which no longer resolves the ref a second time. A ref that
+  moves between the two reads no longer ends as `host-failed` for condition 6
+  when `specs_root` differs: it is `default-ref-moved` in condition 4 (or the
+  lint's own verdict), or a refusal of the layout for the commit the command
+  read. The comparison after the final lint is unchanged, so a commit handed
+  in that the ref does not name is never approved. `checkApproval` without
+  `defaultCommit` resolves the ref itself, as before.
+
 ## [0.9.0] - 2026-12-18
 
 ### Security
