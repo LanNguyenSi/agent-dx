@@ -136,6 +136,12 @@ function listed(helpText: string): string[] {
 
 let program: Program;
 
+/**
+ * Options of the external runner `agent-primitives verify` that the skill
+ * names in a bare span; they are options of no spec-gate verb.
+ */
+const RUNNER_OPTIONS = new Set(["--evidence-append"]);
+
 /** Every option any verb of the built program lists. */
 function allOptions(): Set<string> {
   const all = new Set<string>();
@@ -274,7 +280,12 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
           : allOptions();
       expect(known, `${rel}: ${unit}`).toBeDefined();
       for (const flag of unit.match(/--[a-z][a-z-]*/g) ?? []) {
-        expect(known?.has(flag), `${rel}: ${flag} in ${unit}`).toBe(true);
+        const named =
+          known?.has(flag) === true ||
+          (rel === "assets/skill/SKILL.md" &&
+            tokens.length === 0 &&
+            RUNNER_OPTIONS.has(flag));
+        expect(named, `${rel}: ${flag} in ${unit}`).toBe(true);
       }
     }
   });
@@ -381,6 +392,37 @@ describe("the skill routes the pipeline", () => {
     );
     expect(verbTokens(step)).toEqual(["plan-evidence"]);
     expect(step).toContain("It runs no command and writes no file");
+  });
+
+  it("step [4b] names agent-primitives verify as a runner and the example's commands, and keeps the runner outside spec-gate", () => {
+    const step = stepText("4b");
+    expect(step).toContain("`agent-primitives verify`");
+    expect(step).toContain("clean checkout at `base_commit`");
+    expect(step).toContain("`docs/example.md`");
+    expect(step).toContain(
+      "never by a model role or the main agent. It runs in a clean checkout",
+    );
+    expect(step).toContain("the runner stays outside spec-gate");
+  });
+
+  it("step [8] names the closing source, the append flag and the commits where evidence is needed", () => {
+    const step = stepText("8");
+    expect(step).toContain(
+      "`spec-gate plan-evidence <spec-dir> --phase closure --repo <repo> --default-ref <default-ref>`",
+    );
+    expect(step).toContain("`--evidence-append`");
+    expect(step).toContain("a run without it replaces the file");
+    expect(step).toContain(
+      "a `stays-green` row: a closure-phase `pass` at the `--start` commit itself, and a `pass` as its latest counted envelope; a baseline envelope does not count there",
+    );
+    expect(step).toContain("`no-pass-at-start`");
+    expect(step).toContain(
+      "a `red-first` row: a `fail` at the test-only commit (a commit that changes no production file), then a `pass` at the implementation commit",
+    );
+    expect(step).toContain("a `static` row: a `pass`");
+    expect(step).toContain(
+      "is merged by a merge commit, not by a squash and not by a rebase merge",
+    );
   });
 
   it("step [5] leaves unproven and stale-evidence to the runner", () => {

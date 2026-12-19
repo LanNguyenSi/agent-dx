@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The skill (steps [4b] and [8]) and `docs/example.md` give the path to baseline
+  and closing evidence with the public tools: `agent-primitives verify` as the
+  runner, `plan-evidence --phase closure` for the closing rows,
+  `--evidence-append` to keep the lines of an evidence file, and the commits
+  at which each kind of row needs evidence. The example continues through the
+  test-only commit, the implementation commit and a `closure` report that
+  proves both rows. The five notes "not in 0.3.0" in `docs/commands.md`,
+  `docs/digest.md` and `docs/lint.md` are removed.
+
 ## [0.9.0] - 2026-12-18
 
 ### Security

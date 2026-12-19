@@ -10,13 +10,20 @@ import { runBounded, type Run } from "./canonical/helpers.js";
  * This test rebuilds its target repository in a temporary directory, with a
  * fixed author and fixed dates so that the commit ids are the ones the
  * example's files record, and runs the built CLI on the committed spec
- * directory. When a verb changes in a way the example does not follow, or the
- * example is edited by hand, this test fails.
+ * directory. It then replays the implementation of the page's Step 9 from
+ * `examples/truncate-ellipsis/implementation`: the test-only commit, the
+ * implementation commit and the evidence commit, with the envelopes that
+ * `agent-primitives verify` wrote when the page was made. The test runs no
+ * runner and writes no envelope: it checks those recorded lines against the
+ * commits it rebuilds and asks `closure` what they prove. When a verb changes
+ * in a way the example does not follow, or the example is edited by hand, this
+ * test fails.
  */
 
 const PKG_DIR = fileURLToPath(new URL("../", import.meta.url));
 const CLI = path.join(PKG_DIR, "dist/cli.js");
 const EXAMPLE = path.join(PKG_DIR, "examples/truncate-ellipsis");
+const IMPLEMENTATION = path.join(EXAMPLE, "implementation");
 const SPEC_REL = "specs/truncate-ellipsis";
 const DEFAULT_REF = "refs/remotes/origin/main";
 
@@ -74,6 +81,18 @@ function exampleFile(rel: string): string {
   return fs.readFileSync(path.join(EXAMPLE, SPEC_REL, rel), "utf8");
 }
 
+function implementationFile(rel: string): string {
+  return fs.readFileSync(path.join(IMPLEMENTATION, rel), "utf8");
+}
+
+/** The envelopes of an evidence file, one parsed object per line. */
+function envelopes(text: string): Array<Record<string, unknown>> {
+  return text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
 interface Built {
   repo: string;
   baseCommit: string;
@@ -94,6 +113,12 @@ interface Built {
   drift: Run;
   planBaseline: Run;
   mergedTip: string;
+  planClosure: Run;
+  redCommit: string;
+  greenCommit: string;
+  evidenceCommit: string;
+  closure: Run;
+  closureBeforeEvidence: Run;
 }
 
 let tmp = "";
@@ -209,6 +234,59 @@ beforeAll(async () => {
     ...gitInputs,
   ]);
 
+  // The implementation, as Step 9 of the page makes it: a test-only commit,
+  // the commit that turns it green, and the commit that holds the evidence.
+  await git(repo, ["switch", "-q", "-c", "impl/truncate-ellipsis"], 3);
+  const planClosure = await cli(repo, [
+    "plan-evidence",
+    SPEC_REL,
+    "--phase",
+    "closure",
+    ...gitInputs,
+  ]);
+  const closureBeforeEvidence = await cli(repo, [
+    "closure",
+    SPEC_REL,
+    ...gitInputs,
+    "--start",
+    mergedTip,
+  ]);
+  fs.cpSync(
+    path.join(IMPLEMENTATION, "test/truncate-ellipsis.test.js"),
+    path.join(repo, "test/truncate-ellipsis.test.js"),
+  );
+  await git(repo, ["add", "test"], 4);
+  await git(repo, ["commit", "-q", "-m", "Add the test for the ellipsis"], 4);
+  const redCommit = await git(repo, ["rev-parse", "HEAD"], 4);
+  fs.cpSync(
+    path.join(IMPLEMENTATION, "src/truncate.js"),
+    path.join(repo, "src/truncate.js"),
+  );
+  await git(repo, ["add", "src"], 5);
+  await git(
+    repo,
+    ["commit", "-q", "-m", "Mark a cut text with the ellipsis"],
+    5,
+  );
+  const greenCommit = await git(repo, ["rev-parse", "HEAD"], 5);
+  for (const file of ["TP-1.jsonl", "TP-2.jsonl"]) {
+    fs.cpSync(
+      path.join(IMPLEMENTATION, "evidence", file),
+      path.join(specDir, "evidence", file),
+    );
+  }
+  await git(repo, ["add", "specs"], 6);
+  await git(repo, ["commit", "-q", "-m", "Add the closing evidence"], 6);
+  const evidenceCommit = await git(repo, ["rev-parse", "HEAD"], 6);
+  const closure = await cli(repo, [
+    "closure",
+    SPEC_REL,
+    ...gitInputs,
+    "--start",
+    mergedTip,
+    "--at-head",
+  ]);
+
   built = {
     repo,
     baseCommit,
@@ -229,6 +307,12 @@ beforeAll(async () => {
     drift,
     planBaseline,
     mergedTip,
+    planClosure,
+    redCommit,
+    greenCommit,
+    evidenceCommit,
+    closure,
+    closureBeforeEvidence,
   };
 }, 120_000);
 
@@ -343,10 +427,61 @@ describe("examples/truncate-ellipsis", () => {
       built.repoCheck,
       built.drift,
       built.planBaseline,
+      built.planClosure,
+      built.closure,
     ]) {
       expect(run.code, run.stderr).toBe(0);
       const line = withoutGateVersion(run.stdout.trim());
       expect(pasted, line).toContain(line);
     }
+    // closure exits 1 while a row is unproven; its report is pasted as well.
+    const open = withoutGateVersion(built.closureBeforeEvidence.stdout.trim());
+    expect(pasted, open).toContain(open);
+  });
+
+  it("proves TP-1 and TP-2 from the recorded envelopes, which name the commits the test rebuilds", () => {
+    // Before the evidence exists nothing is proven; a baseline envelope does
+    // not count for a stays-green row at the start commit.
+    expect(built.closureBeforeEvidence.code).toBe(1);
+    const before = JSON.parse(built.closureBeforeEvidence.stdout) as {
+      rows: Array<{ id: string; state: string; reason: string }>;
+    };
+    expect(before.rows.map((r) => [r.id, r.state, r.reason])).toEqual([
+      ["TP-1", "unproven", "no-evidence-file"],
+      ["TP-2", "unproven", "no-counted-evidence"],
+    ]);
+
+    // The recorded envelopes name the commits rebuilt here.
+    const red = envelopes(implementationFile("evidence/TP-1.jsonl"));
+    expect(red.map((e) => [e.commit, e.result, e.phase])).toEqual([
+      [built.redCommit, "fail", "closure"],
+      [built.greenCommit, "pass", "closure"],
+    ]);
+    const stays = envelopes(implementationFile("evidence/TP-2.jsonl"));
+    expect(stays.map((e) => [e.commit, e.result, e.phase])).toEqual([
+      [built.baseCommit, "pass", "baseline"],
+      [built.mergedTip, "pass", "closure"],
+    ]);
+    // --evidence-append kept the baseline line byte for byte.
+    expect(implementationFile("evidence/TP-2.jsonl").split("\n")[0]).toBe(
+      exampleFile("evidence/TP-2.jsonl").trimEnd(),
+    );
+
+    expect(built.closure.code, built.closure.stderr).toBe(0);
+    const report = JSON.parse(built.closure.stdout) as {
+      ok: boolean;
+      start: string;
+      head: string;
+      rows: Array<{ id: string; state: string; reason: string }>;
+      counts: { proven: number; unproven: number };
+    };
+    expect(report.ok).toBe(true);
+    expect(report.start).toBe(built.mergedTip);
+    expect(report.head).toBe(built.evidenceCommit);
+    expect(report.rows.map((r) => [r.id, r.state, r.reason])).toEqual([
+      ["TP-1", "proven", "red-then-green"],
+      ["TP-2", "proven", "pass-at-start-and-latest-pass"],
+    ]);
+    expect(report.counts).toMatchObject({ proven: 2, unproven: 0 });
   });
 });

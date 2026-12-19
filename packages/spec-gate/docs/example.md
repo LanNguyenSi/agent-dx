@@ -9,8 +9,13 @@ The files of the example are committed in the repository under
 package, so read them on GitHub or in a clone. A test
 (`test/example.test.ts`) rebuilds the target repository, runs the CLI on those
 files, and fails when the example files stop passing the CLI or when the digest
-and the report lines of `triage`, `status`, `repo-check`, `drift` and
-`plan-evidence` printed by the CLI are no longer the ones pasted on this page.
+and the report lines of `triage`, `status`, `repo-check`, `drift`,
+`plan-evidence` and `closure` printed by the CLI are no longer the ones pasted
+on this page. For Step 9 it replays the implementation commits from
+`examples/truncate-ellipsis/implementation/` together with the envelopes that
+`agent-primitives verify` wrote when the page was made, and asks `closure`
+what they prove; it runs no runner and writes no envelope, so the runner
+commands of Step 4b and Step 9 are not run by it.
 
 ## The request
 
@@ -99,14 +104,16 @@ git switch -q -c spec/truncate-ellipsis
 cd ..
 ```
 
-The commit id in `base_commit` below comes from a fixed author and fixed dates. To get the same ids, export these before the `git commit`:
+The commit id in `base_commit` below comes from a fixed author and fixed dates.
+To get the same ids, export these before the `git commit`:
 `GIT_AUTHOR_NAME="Example Author"`, `GIT_AUTHOR_EMAIL=author@example.com`,
 `GIT_COMMITTER_NAME="Example Author"`, `GIT_COMMITTER_EMAIL=author@example.com`,
 and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` both `2000-01-01T00:00:00+0000`.
 With other values everything still works, and every commit id on this page is
-different. Save the request shown above as `ticket.md` in `demo`, next to `toy`.
-Install `spec-gate` as shown in the README (`npm i -D @lannguyensi/spec-gate`
-and `npx`, or any other way to get it on your `PATH`).
+different. The ids of the later commits differ in any case: they hold evidence
+lines with the time of your run. Save the request shown above as `ticket.md` in
+`demo`, next to `toy`. Install `spec-gate` as shown in the README (`npm i -D
+@lannguyensi/spec-gate` and `npx`, or any other way to get it on your `PATH`).
 
 ## Step 0: intake (CLI)
 
@@ -459,7 +466,11 @@ it wrote, `evidence/TP-2.jsonl`, holds one line:
 It names the commit, says the work tree was clean, and carries a digest of the
 command it ran. Lint later compares all of that with the spec. The row `TP-1`
 is `red-first` and needs no baseline envelope in this example; its evidence
-comes with the implementation.
+comes with the implementation (Step 9).
+
+This envelope is what `propose` requires, and nothing more: the closing check
+does not count an envelope of phase `baseline`. The evidence that `closure`
+judges is gathered after the implementation, with `--phase closure`, in Step 9.
 
 ## Step 5 again: lint with git inputs (CLI)
 
@@ -656,30 +667,11 @@ spec-gate approve-check specs/truncate-ellipsis --repo . --default-ref refs/remo
 checks from the tip of the default branch that the spec the merge left there is
 the one that was approved. The checkout must be at that tip.
 
-When the implementation is done and its evidence is in `evidence/`:
-
-```sh
-spec-gate closure specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --start <commit>
-```
-
-says per test-plan row whether the evidence proves it (`proven`, `failed`,
-`unproven`, ...). It is offline unless `--github-repo` asks GitHub to vouch for
-the evidence of a CI run. This example has no implementation, so there is no
-closing evidence to show. See [closure.md](closure.md).
-
-The one `red-first` row of this spec (`TP-1`) shows what that evidence would
-look like, because its shape is not a detail: the implementation comes as two
-commits, first `test/truncate-ellipsis.test.js` alone (a test-only commit that
-changes nothing under `src/`, where the row's test is red), then the commit
-that changes `src/truncate.js` and turns it green. The runner records `TP-1`'s
-`fail` at the test-only commit and its `pass` at the implementation commit, and
-closure counts an envelope only when the head holds the commit it names. So the
-pull request reaches the default branch by a merge commit or a rebase, never by
-a squash: a squash drops the test-only commit out of the default branch's
-history and closure then lists that `fail` as ignored `not-on-head`, which
-leaves `TP-1` `unproven` (`no-counted-evidence`, or `no-red` once a `pass` is recorded again at the squashed commit). The push in Step 8 merges
-only the spec; it is the implementation pull request, not shown here, whose
-merge method keeps or drops these commits.
+When the implementation is done and its evidence is in `evidence/`,
+`spec-gate closure` says per test-plan row whether the evidence proves it
+(`proven`, `failed`, `unproven`, ...). It is offline unless `--github-repo`
+asks GitHub to vouch for the evidence of a CI run. Step 9 below runs it
+against the example. See [closure.md](closure.md).
 
 ## Step 8: hand over (CLI)
 
@@ -744,6 +736,184 @@ Exit 0: no path that a binding or a path-bearing non-goal covers has changed.
 `review_only` lists the non-goals that name no path, which only a reviewer can
 judge. See [drift.md](drift.md).
 
+## Step 9: implement, gather the closing evidence, close (CLI and runner)
+
+The implementation is a separate pull request. Its files are in
+`examples/truncate-ellipsis/implementation/` (the test, the new
+`src/truncate.js` and the envelopes that were written). The commands run from
+the root of the toy repository, in one shell, because the commit ids are kept
+in shell variables. Start a branch for the work and keep the commit it starts
+from: here that is the merged tip, which is also the merged spec commit.
+
+```sh
+git switch -q -c impl/truncate-ellipsis
+START=$(git rev-parse HEAD)
+```
+
+`plan-evidence` now plans the closing phase. It lists the kinds that `closure`
+judges from envelopes (`stays-green`, `red-first` and `static`), so `TP-1` is
+in it too:
+
+```sh
+spec-gate plan-evidence specs/truncate-ellipsis --phase closure --repo . --default-ref refs/remotes/origin/main
+```
+
+```json
+{"format":"spec-gate-evidence-plan/1","spec":"truncate-ellipsis","phase":"closure","base_commit":"314c29eb47640fada5ea245c5a94b40f905103c9","commands_ref":"314c29eb47640fada5ea245c5a94b40f905103c9","discovery_argv":["git","ls-files","test"],"rows":[{"id":"TP-1","kind":"red-first","command":"unit","argv":["node","--test","{selector}"],"selector":"test/truncate-ellipsis.test.js","commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","evidence_file":"evidence/TP-1.jsonl"},{"id":"TP-2","kind":"stays-green","command":"unit","argv":["node","--test","{selector}"],"selector":"test/truncate.test.js","commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","evidence_file":"evidence/TP-2.jsonl"}],"blocked":[],"gate_version":"<version>"}
+```
+
+Exit 0. Ask `closure` what the spec directory proves before any closing
+evidence exists:
+
+```sh
+spec-gate closure specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --start $START
+```
+
+```json
+{"format":"spec-gate-closure/1","spec":"truncate-ellipsis","start":"72e4a2a8d601346184a657025bc446cad08c40f7","head":"72e4a2a8d601346184a657025bc446cad08c40f7","spec_commit":"72e4a2a8d601346184a657025bc446cad08c40f7","ok":false,"rows":[{"id":"TP-1","kind":"red-first","state":"unproven","reason":"no-evidence-file","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[],"red_reason":"not-checked"},{"id":"TP-2","kind":"stays-green","state":"unproven","reason":"no-counted-evidence","self_reported":false,"ci_unverified":false,"counted":0,"ignored":[{"line":1,"reason":"phase-baseline"}],"probe":"not-checked"}],"counts":{"proven":0,"failed":0,"unproven":2,"not-decidable":0,"pending-post-deploy":0},"unknown_rows":[],"gate_version":"<version>"}
+```
+
+Exit 1: `TP-1` has no evidence file, and the baseline envelope of `TP-2` is
+listed as ignored (`phase-baseline`). The closing evidence is three runs, one
+per commit, all of them by the runner and all with `--phase closure`. They run
+in one clean work tree that is moved from commit to commit (the evidence file
+is never inside the measured tree, which would make the envelope `dirty`), and
+each run adds its line to the evidence file of the row with `--evidence-append`.
+
+First, `TP-2` at the start commit. A `stays-green` row is proven only by a
+`pass` at `--start` itself:
+
+```sh
+git worktree add -q --detach ../clean $START
+cd ../clean
+git ls-files test > ../discovery.txt
+agent-primitives verify -c unit --argv unit='["node","--test","{selector}"]' --selector unit=test/truncate.test.js --discovery unit=../discovery.txt --evidence ../toy/specs/truncate-ellipsis/evidence/TP-2.jsonl --evidence-append --phase closure --producer local
+cd ../toy
+```
+
+It exits 0 and prints its JSON envelope (`"status":"pass"`, `"evidence":{"file":...,"count":1}`,
+...). `evidence/TP-2.jsonl` now holds two lines, the baseline one from Step 4b
+and a new one:
+
+```json
+{"schema_version":1,"phase":"closure","producer":"local","time":"...","commit":"72e4a2a8d601346184a657025bc446cad08c40f7","dirty":false,"commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","selector":"test/truncate.test.js","command":["node","--test","test/truncate.test.js"],"exit":0,"result":"pass"}
+```
+
+Two things matter here, and both were tried on this example. Without
+`--evidence-append` the run replaces the file: `TP-2.jsonl` would hold this
+line only and the baseline envelope would be gone. And without a run at
+`--start`, a later `pass` is not enough: with the `pass` taken at the
+implementation commit only, `closure` reports `TP-2` as `unproven` with reason
+`no-pass-at-start`.
+
+Next the test. It is committed first, alone, in a commit that changes nothing
+under `src/`:
+
+```sh
+cat > test/truncate-ellipsis.test.js <<'EOF'
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { truncate } from "../src/truncate.js";
+
+test("marks a cut text with the ellipsis, inside max", () => {
+  assert.equal(truncate("hello world", 5), "hell…");
+  assert.equal(truncate("abcdefgh", 3), "ab…");
+  assert.equal(truncate("abcdef", 5), "abcd…");
+});
+
+test("returns a text of exactly max characters whole", () => {
+  assert.equal(truncate("abcde", 5), "abcde");
+});
+EOF
+git add test
+git commit -q -m "Add the test for the ellipsis"
+RED=$(git rev-parse HEAD)
+```
+
+`TP-1` is `red-first`, so the runner records its `fail` at this commit. The
+run exits 1, because the test fails, and that is what is wanted: the envelope
+says `"result":"fail"`.
+
+```sh
+git -C ../clean checkout -q --detach $RED
+git -C ../clean ls-files test > ../discovery.txt
+(cd ../clean && agent-primitives verify -c unit --argv unit='["node","--test","{selector}"]' --selector unit=test/truncate-ellipsis.test.js --discovery unit=../discovery.txt --evidence ../toy/specs/truncate-ellipsis/evidence/TP-1.jsonl --evidence-append --phase closure --producer local)
+```
+
+```json
+{"schema_version":1,"phase":"closure","producer":"local","time":"...","commit":"cc8ea1de35400710013a4c684a21367aa6fce696","dirty":false,"commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","selector":"test/truncate-ellipsis.test.js","command":["node","--test","test/truncate-ellipsis.test.js"],"exit":1,"result":"fail"}
+```
+
+Then the change itself, in the second commit, and the `pass` of `TP-1` at it:
+
+```sh
+cat > src/truncate.js <<'EOF'
+// Cuts text to at most `max` characters; a cut text ends with the ellipsis.
+export function truncate(text, max) {
+  if (text.length <= max) return text;
+  return text.slice(0, max - 1) + "…";
+}
+EOF
+git add src
+git commit -q -m "Mark a cut text with the ellipsis"
+GREEN=$(git rev-parse HEAD)
+git -C ../clean checkout -q --detach $GREEN
+git -C ../clean ls-files test > ../discovery.txt
+(cd ../clean && agent-primitives verify -c unit --argv unit='["node","--test","{selector}"]' --selector unit=test/truncate-ellipsis.test.js --discovery unit=../discovery.txt --evidence ../toy/specs/truncate-ellipsis/evidence/TP-1.jsonl --evidence-append --phase closure --producer local)
+git worktree remove --force ../clean
+```
+
+It exits 0 and `evidence/TP-1.jsonl` now ends with the line
+
+```json
+{"schema_version":1,"phase":"closure","producer":"local","time":"...","commit":"dce182c47312ddd865c5b039438a6ce6d909f618","dirty":false,"commands_digest":"aced430b439c354caa04c1375234d8b2e192e1b23014e4bd347a432f7f79245c","selector":"test/truncate-ellipsis.test.js","command":["node","--test","test/truncate-ellipsis.test.js"],"exit":0,"result":"pass"}
+```
+
+Here `--evidence-append` matters a second time: both lines of `TP-1` must be
+in the file, the `fail` at `$RED` and the `pass` at `$GREEN`, because the row
+is proven by a `fail` followed by a `pass` at a later commit. (The commit ids
+on this page come from the fixed identity of the set-up, with `GIT_AUTHOR_DATE` and
+`GIT_COMMITTER_DATE` set to `2000-01-04T00:00:00+0000` for the test commit,
+`2000-01-05T00:00:00+0000` for the change and `2000-01-06T00:00:00+0000` for
+the evidence commit; with other values the ids differ.)
+
+The evidence files are committed with the branch. `closure` with `--at-head`
+refuses a spec directory that differs from the head commit (it exits 2 with
+`worktree-not-head`), so commit first:
+
+```sh
+git add specs
+git commit -q -m "Add the closing evidence"
+```
+
+```sh
+spec-gate closure specs/truncate-ellipsis --repo . --default-ref refs/remotes/origin/main --start $START --at-head
+```
+
+```json
+{"format":"spec-gate-closure/1","spec":"truncate-ellipsis","start":"72e4a2a8d601346184a657025bc446cad08c40f7","head":"018afe6f58ef70b62038c385808f579e3af0a18b","spec_commit":"72e4a2a8d601346184a657025bc446cad08c40f7","ok":true,"rows":[{"id":"TP-1","kind":"red-first","state":"proven","reason":"red-then-green","self_reported":true,"ci_unverified":false,"counted":2,"ignored":[],"red_reason":"not-checked"},{"id":"TP-2","kind":"stays-green","state":"proven","reason":"pass-at-start-and-latest-pass","self_reported":true,"ci_unverified":false,"counted":1,"ignored":[{"line":1,"reason":"phase-baseline"}],"probe":"not-checked"}],"counts":{"proven":2,"failed":0,"unproven":0,"not-decidable":0,"pending-post-deploy":0},"unknown_rows":[],"gate_version":"<version>"}
+```
+
+Exit 0: `TP-1` is proven by `red-then-green` (two counted envelopes), and `TP-2`
+by `pass-at-start-and-latest-pass`; its baseline line is still listed as
+ignored, because a baseline envelope never counts here. `self_reported: true`
+says that both rows rest on envelopes of producer `local`. Each such closing
+envelope also adds a `self-reported` warning for its row to the lint (here
+`TP-1`; the acknowledgement of `TP-2` in Step 6 does not cover it), so a
+change that matters gets its closing evidence from CI (`producer: ci`, with
+`--github-repo` to have the host vouch for the run).
+
+The merge method of this pull request matters. The `fail` of `TP-1` lies at
+the test-only commit, and `closure` counts an envelope only when the head
+holds the commit it names. A squash merge drops the test-only commit from the
+default branch: the same report taken at a squashed commit lists both lines of
+`TP-1.jsonl` as ignored `not-on-head`, and `TP-1` is `unproven`
+(`no-counted-evidence`). A rebase merge writes the commits again with other
+ids and gives the same report. So the pull request reaches the default branch
+by a merge commit, never by a squash or a rebase merge. The run of Step 8
+merged only the spec; it is this pull request whose merge method keeps or drops
+the commits.
+
 ## What is in the spec directory
 
 | File | Written by | What it is |
@@ -756,7 +926,8 @@ judge. See [drift.md](drift.md).
 | `testplan.yaml` | translator | how each criterion is proven |
 | `bindings.yaml` | translator; after `proposed` only `bind` | which test proves which row |
 | `questions.json` | translator (questions), `answer` (answers) | the open point and its answer |
-| `evidence/TP-2.jsonl` | the host runner | one baseline envelope |
+| `evidence/TP-2.jsonl` | the host runner | the baseline envelope and, after Step 9, the closing one |
+| `evidence/TP-1.jsonl` | the host runner | after Step 9: the `fail` at the test-only commit and the `pass` at the implementation commit |
 | `acks.yaml` | `lint-ack` | the acknowledged warning and its reason |
 | `review/coldread.md` | the main agent, from the cold-reader's return or its own delta step | the digest read and the findings |
 | `bindings.log` | `propose` (and `bind`) | the record of every binding change after `proposed` |
