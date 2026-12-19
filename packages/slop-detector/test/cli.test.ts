@@ -1004,6 +1004,7 @@ describe("cli check notScanned reasons and accounting", () => {
     ]) {
       fs.mkdirSync(path.join(work, d), { recursive: true });
     }
+    expect(spawnSync("mkfifo", [path.join(work, "yarn.lock")]).status).toBe(0);
     fs.writeFileSync(path.join(work, "keep.md"), "A plain sentence.\n");
     fs.writeFileSync(path.join(work, "dist", "x.js"), "// vendored\n");
     fs.writeFileSync(path.join(work, "vendor", "v.md"), "# Vendored\n");
@@ -1094,10 +1095,11 @@ describe("cli check notScanned reasons and accounting", () => {
       notScanned: [{ path: "empty", reason: "no-files" }],
     },
     {
-      name: "no-files for an argument that is neither a regular file nor a directory",
-      args: ["/dev/null"],
+      // Named like a built-in ignore entry: a special file never asks the lists.
+      name: "no-files for a FIFO, whatever its name matches",
+      args: ["yarn.lock"],
       scanned: 0,
-      notScanned: [{ path: "/dev/null", reason: "no-files" }],
+      notScanned: [{ path: "yarn.lock", reason: "no-files" }],
     },
     {
       name: "too-large for an oversized file argument",
