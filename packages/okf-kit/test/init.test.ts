@@ -266,8 +266,9 @@ describe("runInit", () => {
         expect("timestamp" in parsed, filename).toBe(false);
         const generated = parsed.generated as Record<string, unknown>;
         expect(generated.at, filename).toBe(fixed.toISOString());
-        // A placeholder that already matches the human:<id> shape, so the
-        // scaffold itself checks clean under generated-shape.
+        // The scaffold placeholder: it matches the human:<id> shape, but its
+        // id is still the literal `<id>`, so `generated-shape` warns once per
+        // doc asking the author to replace it (a warning, so `check` stays 0).
         expect(generated.by, filename).toBe("human:<id>");
       }
 

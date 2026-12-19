@@ -6,7 +6,7 @@ import { runCli } from "./helpers.js";
 import { createTmpGitRepo, type TmpGitRepo } from "./git-helpers.js";
 
 interface JsonReport {
-  findings: Array<{ ruleId: string; message: string }>;
+  findings: Array<{ ruleId: string; file: string; message: string }>;
   summary: { errors: number; warnings: number; notices: number };
 }
 
@@ -229,7 +229,7 @@ describe("okf-kit cli init", () => {
     { spec: "v0.2", okfVersion: "0.2" },
     { spec: "v0.3", okfVersion: "0.3" },
   ])(
-    "init --spec $spec output passes check through the built CLI",
+    "init --spec $spec output checks clean of errors but flags the generated.by placeholder once per template doc, exit 0 (exit 1 under --strict)",
     ({ spec, okfVersion }) => {
       const bundleDir = path.join(workDir, `docs-${spec}`, "okf");
       const fakeRepoRoot = path.join(workDir, "fake-repo-root");
@@ -264,7 +264,39 @@ describe("okf-kit cli init", () => {
       expect(checkResult.status).toBe(0);
       const parsed = JSON.parse(checkResult.stdout) as JsonReport;
       expect(parsed.summary.errors).toBe(0);
-      expect(parsed.summary.warnings).toBe(0);
+
+      // The only warnings are the scaffold's `human:<id>` placeholder, one per
+      // template doc that carries a `generated` block -- a warning (not an
+      // error), so the bundle still exits 0 here.
+      const placeholderWarnings = parsed.findings.filter(
+        (f) =>
+          f.ruleId === "generated-shape" &&
+          f.message.includes("placeholder id `<id>`"),
+      );
+      expect(placeholderWarnings.map((f) => f.file).sort()).toEqual([
+        "benchmark-template.md",
+        "incident-template.md",
+        "invariant-template.md",
+        "module-template.md",
+        "overview-template.md",
+        "runbook-template.md",
+      ]);
+      expect(parsed.summary.warnings).toBe(6);
+      for (const finding of placeholderWarnings) {
+        expect(finding.message).toContain("human:<id>");
+        expect(finding.message).toContain("replace `<id>` with the real id");
+      }
+
+      // --strict turns those warnings into a non-zero exit.
+      const strictResult = runCli([
+        "check",
+        bundleDir,
+        "--repo-root",
+        fakeRepoRoot,
+        "--strict",
+        "--json",
+      ]);
+      expect(strictResult.status).toBe(1);
     },
   );
 

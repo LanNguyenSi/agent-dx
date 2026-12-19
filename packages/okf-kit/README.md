@@ -72,7 +72,7 @@ npx okf-kit check path/to/bundle
 npm install -g okf-kit
 ```
 
-Requires Node >= 20, and `git` on the PATH for repo-root auto-detection and for the staleness rules, which read commit history; see the [check catalog](docs/check-catalog.md#repo-root-auto-detection) for what runs without it.
+Requires Node 22 or newer, and `git` on the PATH for repo-root auto-detection and for the staleness rules, which read commit history; see the [check catalog](docs/check-catalog.md#repo-root-auto-detection) for what runs without it.
 
 The README on the default branch can describe options that are not yet published to npm; `CHANGELOG.md`'s `[Unreleased]` section lists them.
 

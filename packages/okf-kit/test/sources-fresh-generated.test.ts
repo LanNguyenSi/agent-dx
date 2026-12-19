@@ -105,6 +105,10 @@ describe("v0.2 generated.at freshness", () => {
       severity: "warning",
     });
     expect(findings[0].message).toContain("STALE");
+    // The compared stamp is `generated.at`, so the message names that key, not
+    // the v0.1 `timestamp` key.
+    expect(findings[0].message).toContain("after doc `generated.at`");
+    expect(findings[0].message).not.toContain("doc timestamp");
   });
 
   it("a future generated.at gives exactly one FUTURE-DATED finding", () => {
@@ -133,6 +137,8 @@ describe("v0.2 generated.at freshness", () => {
       severity: "warning",
     });
     expect(findings[0].message).toContain("FUTURE-DATED");
+    expect(findings[0].message).toContain("FUTURE-DATED: doc `generated.at`");
+    expect(findings[0].message).not.toContain("doc timestamp");
   });
 
   it.each(["0.2", "0.3"])(
@@ -323,6 +329,10 @@ describe("v0.2 generated.at freshness", () => {
     );
     expect(findings).toHaveLength(1);
     expect(findings[0].message).toContain("STALE");
+    // A `timestamp`-stamped doc keeps the pre-existing "doc timestamp" wording
+    // byte-for-byte, and is never renamed to `generated.at`.
+    expect(findings[0].message).toContain("after doc timestamp");
+    expect(findings[0].message).not.toContain("generated.at");
   });
 
   // OKF v0.3 section 5 admits a DATE-only stamp, and this package gives
@@ -484,6 +494,14 @@ describe("v0.2 generated.at freshness", () => {
           severity: "warning",
         });
         expect(findings[0].message).toContain("FUTURE-DATED");
+        // The message names the key the compared effective stamp came from:
+        // `generated.at` for a generated-key doc, `timestamp` for a
+        // timestamp-key doc.
+        const stampWord =
+          stampKey === "generated" ? "`generated.at`" : "timestamp";
+        expect(findings[0].message).toContain(
+          `FUTURE-DATED: doc ${stampWord} `,
+        );
         // The date-only stamp is compared as 00:00:00.000Z of its own day.
         expect(findings[0].message).toContain(
           `${atLine.replaceAll('"', "")}T00:00:00.000Z`,
@@ -597,6 +615,9 @@ describe("v0.2 generated.at freshness", () => {
       if (verdict === "stale") {
         expect(findings).toHaveLength(1);
         expect(findings[0].message).toContain("STALE");
+        const stampWord =
+          stampKey === "generated" ? "`generated.at`" : "timestamp";
+        expect(findings[0].message).toContain(`after doc ${stampWord} `);
         expect(findings[0].message).toContain(
           `${atLine.replaceAll('"', "")}T00:00:00.000Z`,
         );

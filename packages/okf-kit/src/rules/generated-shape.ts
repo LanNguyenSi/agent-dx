@@ -39,6 +39,18 @@ const GENERATED_BY_SHAPE_RE = /^(?:human:\S+|process:\S+|\S+\/\S+)$/;
 const GENERATED_BY_SHAPE_RE_V03 = /^(?:\S+:\S+|\S+\/\S+)$/;
 
 /**
+ * The id part that `init --spec v0.2|v0.3` writes into every scaffold doc
+ * (`human:<id>`). It passes the shape test, so it gets its own warning. The id
+ * part is everything after the first colon, whatever the scheme.
+ */
+const GENERATED_BY_PLACEHOLDER_ID = "<id>";
+
+function hasPlaceholderGeneratedById(text: string): boolean {
+  const colon = text.indexOf(":");
+  return colon !== -1 && text.slice(colon + 1) === GENERATED_BY_PLACEHOLDER_ID;
+}
+
+/**
  * Whether a `generated.at` value names a usable instant: a native YAML date,
  * or a string `parseTimestampInstantMs` resolves to one (forcing UTC for a
  * designator-less string, exactly as every timestamp reader in this package
@@ -83,7 +95,7 @@ function describeGeneratedValue(value: unknown): string {
 export const generatedShapeRule: Rule = {
   id: RULE_ID,
   description:
-    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 or later bundle may carry the key at all; under spec v0.3 any `<scheme>:<id>` actor is admitted, `team:x` included, alongside `<producer>/<version>`); under spec v0.2 and later the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error; under spec v0.3 a date-only value is admitted instead, read as the start of that UTC day); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
+    "Frontmatter `generated` (the OKF v0.2 replacement for `timestamp`): `generated.by` must match one of `<producer>/<version>`, `human:<id>`, `process:<id>` (warning, any spec version, since only a v0.2 or later bundle may carry the key at all; under spec v0.3 any `<scheme>:<id>` actor is admitted, `team:x` included, alongside `<producer>/<version>`); under spec v0.2 and later the mapping itself is checked too -- `generated` must be a mapping and must carry both `by` and `at` (warning each, and again for an `at` present but naming no instant: null, blank, or not a parseable date-time), and `generated.at` must carry an explicit UTC designator (`Z`) or numeric offset (error; under spec v0.3 a date-only value is admitted instead, read as the start of that UTC day); a `generated.by` that is well shaped but whose id is still the literal `<id>` the `init --spec v0.2|v0.3` scaffold writes (`human:<id>`, `process:<id>`, and under v0.3 any `<scheme>:<id>`) is reported as a warning asking for the real id (a filled-in id such as `human:alice` is not reported, and a value never gets both this and the shape warning); and a `generated.at` and a `timestamp` naming DIFFERENT instants on one doc is reported once (warning), because the freshness rules read `generated.at` and silently leave the other behind.",
   run(ctx) {
     const findings: Finding[] = [];
     for (const doc of ctx.docs) {
@@ -170,6 +182,15 @@ export const generatedShapeRule: Rule = {
             message: v03
               ? `generated.by \`${text}\` matches none of the shapes \`<scheme>:<id>\` (any scheme, e.g. \`team:x\`, \`human:alice\`) or \`<producer>/<version>\` (e.g. \`okf-kit/0.19.0\`)`
               : `generated.by \`${text}\` matches none of the shapes \`<producer>/<version>\` (e.g. \`okf-kit/0.19.0\`), \`human:<id>\` or \`process:<id>\``,
+          });
+        } else if (hasPlaceholderGeneratedById(text)) {
+          // Only reached when the shape test passed, so one value never gets
+          // both warnings.
+          findings.push({
+            ruleId: RULE_ID,
+            severity: "warning",
+            file: doc.relPath,
+            message: `generated.by \`${text}\` still has the scaffold placeholder id \`<id>\`; replace \`<id>\` with the real id (for example \`human:alice\`)`,
           });
         }
       }

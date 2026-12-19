@@ -122,6 +122,70 @@ describe("generated-shape", () => {
       },
     );
 
+    // The scaffold placeholder: `init --spec v0.2|v0.3` writes `human:<id>`,
+    // which passes the shape test above, so nothing would ask the author to
+    // replace it without a dedicated warning. The check reads the id part after
+    // the FIRST colon, so it fires for any scheme's placeholder under a spec
+    // that admits that scheme (v0.3 `team:<id>`), never for a filled-in id, and
+    // never together with the shape warning. A v0.2 `team:<id>` is out of spec
+    // (a shape error), so it is NOT treated as the placeholder there.
+    function findingsWithBy(by: unknown, spec: SpecVersion = "v0.2") {
+      fs.rmSync(dir, { recursive: true, force: true });
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-genshape-"));
+      fs.writeFileSync(path.join(dir, "index.md"), "# Index\n");
+      writeDoc(dir, "doc.md", {
+        type: "concept",
+        generated: { by, at: "2026-01-05T00:00:00Z" },
+      });
+      const ctx: BundleContext = loadBundle(dir);
+      ctx.specVersion = spec;
+      return generatedShapeRule.run(ctx);
+    }
+
+    it.each([
+      { spec: "v0.2", by: "human:<id>", kind: "placeholder" },
+      { spec: "v0.2", by: "process:<id>", kind: "placeholder" },
+      { spec: "v0.3", by: "human:<id>", kind: "placeholder" },
+      { spec: "v0.3", by: "process:<id>", kind: "placeholder" },
+      { spec: "v0.3", by: "team:<id>", kind: "placeholder" },
+      { spec: "v0.2", by: "team:<id>", kind: "shape" },
+      { spec: "v0.3", by: "human:alice", kind: "clean" },
+      { spec: "v0.3", by: "team:squad-7", kind: "clean" },
+      { spec: "v0.2", by: "human:alice", kind: "clean" },
+      // The id part is everything after the FIRST colon, so a value whose id
+      // merely CONTAINS `<id>` deeper in (a filled-in `human:a:<id>`) is not
+      // the scaffold placeholder and gets nothing under v0.3.
+      { spec: "v0.3", by: "human:a:<id>", kind: "clean" },
+    ])(
+      "generated.by `$by` under spec $spec is a $kind result",
+      ({ spec, by, kind }) => {
+        const findings = findingsWithBy(by, spec as SpecVersion);
+        if (kind === "clean") {
+          expect(findings).toEqual([]);
+          return;
+        }
+        // Exactly one finding, never the placeholder and the shape warning
+        // together.
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({
+          ruleId: "generated-shape",
+          severity: "warning",
+        });
+        if (kind === "placeholder") {
+          expect(findings[0].message).toContain("placeholder id `<id>`");
+          expect(findings[0].message).toContain(
+            "replace `<id>` with the real id",
+          );
+          expect(findings[0].message).not.toContain(
+            "matches none of the shapes",
+          );
+        } else {
+          expect(findings[0].message).toContain("matches none of the shapes");
+          expect(findings[0].message).not.toContain("placeholder id");
+        }
+      },
+    );
+
     it("both keys naming the SAME instant is a redundant mid-migration stamp, not a divergence", () => {
       fs.writeFileSync(path.join(dir, "index.md"), "# Index\n");
       writeDoc(dir, "doc.md", {

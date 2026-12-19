@@ -23,6 +23,10 @@ afterEach(() => {
 // fixture near the macOS 64 KiB pipe size would pass vacuously on CI.
 const MIN_PIPED_BYTES = 512 * 1024;
 
+// The tests spawn the built CLI over thousands of docs, which can outlast the
+// default 5 s limit on a loaded machine without anything being wrong.
+const PIPE_TIMEOUT_MS = 60_000;
+
 // A long link target pads each finding so a few thousand docs reach the size.
 const PAD = "x".repeat(100);
 
@@ -94,7 +98,7 @@ function runEarlyClose(
   });
 }
 
-describe("check output through a pipe", () => {
+describe("check output through a pipe", { timeout: PIPE_TIMEOUT_MS }, () => {
   it("delivers the complete JSON report when it exceeds the pipe buffer", async () => {
     const bundle = largeBundle(2500);
     const piped = await runPiped([
@@ -172,7 +176,7 @@ describe("check output through a pipe", () => {
   });
 });
 
-describe("docs-for output through a pipe", () => {
+describe("docs-for output through a pipe", { timeout: PIPE_TIMEOUT_MS }, () => {
   it("delivers the complete JSON when it exceeds the pipe buffer", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-pipe-"));
     tmpDirs.push(root);

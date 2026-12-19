@@ -70,7 +70,7 @@ are published, private or documentation only.
 
 ## Quick start
 
-Requires Node.js >= 20, except friction-log, slop-detector, spec-gate and orchestrator-workflow, which require Node.js >= 22. CI runs on Node 22.
+Requires Node.js 22 or newer for every package. CI runs on Node 22.
 
 Try one of the published CLIs directly:
 
