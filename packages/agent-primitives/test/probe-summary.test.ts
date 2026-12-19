@@ -1003,8 +1003,9 @@ describe("summary helpers", () => {
       },
       {
         shape: "a note",
+        // Long enough that the note is what the budget gives up first.
         input: planWith(killedIn(longDir, 6), {
-          message: "refused here",
+          message: "n".repeat(300),
           line_content: "return n > 0;",
         }),
       },
@@ -1047,7 +1048,15 @@ describe("summary helpers", () => {
     ])(
       "$shape: at every -m the directory form prints everything the full-paths form prints, and never fewer mutant lines",
       ({ input, mustWin }) => {
-        const full = renderProbeSummary(input).length;
+        const unbounded = renderProbeSummary(input);
+        const full = unbounded.length;
+        // The text with every row, the log paths under the directory most of
+        // them share cut to file names, and the one line naming it.
+        const inDirectory = unbounded.split(`log=${longDir}/`).length - 1;
+        const completeLength =
+          full -
+          inDirectory * (longDir.length + 1) +
+          `logs: ${longDir}\n`.length;
         const plainInput = withFullPaths(input);
         let wins = 0;
         for (let max = 60; max <= full + 5; max += 1) {
@@ -1062,10 +1071,20 @@ describe("summary helpers", () => {
           for (const piece of printedPieces(plain)) {
             expect(printed.has(piece), `-m ${max}: ${piece}`).toBe(true);
           }
-          if (/read the full result: /.test(plain)) {
+          // The result path is a pointer of the mutant-line marker: asked
+          // for only while the text still has one.
+          if (
+            /read the full result: /.test(plain) &&
+            /^\.\.\. \d+ more mutant line/m.test(text)
+          ) {
             expect(text, `-m ${max}`).toMatch(
               /read the full result: \S*result-full-abc\.json/,
             );
+          }
+          // Once the complete directory form fits, no mutant line is left
+          // out, whatever the full-paths text did.
+          if (max >= completeLength) {
+            expect(text, `-m ${max}`).not.toMatch(/more mutant line/);
           }
           // File names without the line naming their directory would be
           // unexplained.
@@ -1076,6 +1095,33 @@ describe("summary helpers", () => {
         }
         // The directory form is exercised, not only refused.
         if (mustWin !== false) expect(wins).toBeGreaterThan(0);
+      },
+    );
+
+    it.each([740, 900, 1100])(
+      "-m %i: every row printed, an omitted survivor reason and no result path, as the marker for omitted mutant lines is the only one that names it",
+      (max) => {
+        const input = {
+          ...planWith([
+            survivorRow(1, 190),
+            survivorRow(2, 190),
+            ...killedIn(longDir, 1, 3),
+            row(4, `${longDir}/mutant-4.log`, {
+              mutation_probe: {
+                result: "killed",
+                expectation: "violated",
+                restored_verified: true,
+              },
+            }),
+          ]),
+          fullResult: `${longDir}/result-full-abc.json`,
+        };
+        const text = renderProbeSummary(input, max);
+        expect(text.length).toBeLessThanOrEqual(max);
+        expect(rowsOf(text)).toBe(4);
+        expect(text).not.toContain("more mutant line");
+        expect(text).toMatch(/expected-survivor line.* omitted/);
+        expect(text).not.toContain("read the full result");
       },
     );
 

@@ -2797,10 +2797,14 @@ directory. That form is used only when it keeps more mutant lines than the
 full paths would and prints everything they printed, apart from the
 lines that count omitted ones: each printed piece (mutant line,
 expected-survivor line and its heading, build-failure detection line,
-baseline line, note, totals, the full result named in the marker) has an
-identity of its own, and every identity of the full-paths text must be in
-the shortened one. Otherwise the full paths are
-printed. A summary that fits `-m` is printed with the full paths, as
+baseline line, note, totals) has an identity of its own, and every
+identity of the full-paths text must be in the shortened one. The full
+result path is not content but a pointer carried by the marker for omitted
+mutant lines, so the shortened text must name it only while it still has
+such a marker itself; a shortened text that shows every row has none and is
+not refused for that. A text that shows every row but leaves out an
+expected-survivor reason names no result path, as before. Otherwise the
+full paths are printed. A summary that fits `-m` is printed with the full paths, as
 before. The `totals:` line is always printed (the `note:` line is dropped
 before the totals line if even those two do not fit), and with it the
 `build_detection_ambiguous` and `build_detection_skipped` counts: no `-m`

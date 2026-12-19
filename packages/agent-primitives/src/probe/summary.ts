@@ -348,7 +348,16 @@ export function renderProbeSummary(
   // markers that count omissions: every piece carries an identity (see
   // `Piece`), and the identities the full text printed, with the directory
   // line the file names need, must all be printed by the shortened one.
-  const needed = [...plain.printed, LOGS_DIRECTORY];
+  // The full result path is the exception: it is a pointer carried by the
+  // mutant-line marker, not content, so it is asked for only while the
+  // shortened text still has such a marker. A text that shows every row
+  // has none, and is not refused for lacking it.
+  const needed = [
+    ...[...plain.printed].filter(
+      (id) => id !== FULL_RESULT || shortened.omittedRows > 0,
+    ),
+    LOGS_DIRECTORY,
+  ];
   return shortened.omittedRows < plain.omittedRows &&
     needed.every((id) => shortened.printed.has(id))
     ? shortened.text

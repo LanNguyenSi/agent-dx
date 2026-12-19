@@ -7584,6 +7584,35 @@ describe("cli: probe --plan with a test command per mutant", () => {
     expect(printed["plan.summary"]).toBeDefined();
   }, 60000);
 
+  it("--summary of 3 killed mutants at a -m where they fit only with the directory line prints all three and no mutant-line marker", async () => {
+    const { repo, logs } = initRepo();
+    const summary = await spawnCli([
+      "-C",
+      repo,
+      "-l",
+      logs,
+      "-m",
+      "700",
+      "probe",
+      "--plan",
+      writePlan(logs, {
+        isolation: "inplace",
+        test: "node fixture.test.js",
+        mutants: [0, 1, 2].map((i) => ({
+          file: "fixture.js",
+          line: 2,
+          replace: `  return false; // ${String(i)}`,
+        })),
+      }),
+      "--summary",
+    ]);
+    expect(summary.stdout.length).toBeLessThanOrEqual(700);
+    expect(summary.stdout.match(/^#\d/gm)).toHaveLength(3);
+    expect(summary.stdout).toContain("\nlogs: ");
+    expect(summary.stdout).not.toContain("more mutant line");
+    expect(summary.stdout).not.toContain("read the full result");
+  }, 60000);
+
   it("a plan naming two commands lists both baseline logs, in group order, before the result-full entry", async () => {
     const { repo, logs } = initRepo();
     const second = "node fixture.test.js && true";
