@@ -5,7 +5,8 @@
 // own revision, publishes are serialised per package) and run the real `run:`
 // body against a stub `npm` under the Actions bash invocation.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import {
   chmodSync,
   cpSync,
@@ -238,25 +239,33 @@ describe("publish-npm.yml latest check, executed", { timeout: 30000 }, () => {
   // STUB_HIDE_READS reads of the registry (one dist-tags read per attempt of
   // the check), which return STUB_VERSIONS_EARLY: the registry before npm has
   // finished processing a publish. The first STUB_VIEW_FAIL_READS reads fail
-  // outright. Every publish call is recorded with its arguments.
+  // outright, and so does every read from STUB_VIEW_FAIL_FROM on. Every
+  // publish call and every registry read of the check is recorded with its
+  // arguments. A publish exits STUB_PUBLISH_FAIL, and the version is on the
+  // registry from the STUB_LANDS_AT_CALL-th publish call on (default: the
+  // first).
   const stubNpm = `#!/usr/bin/env bash
 case "$*" in
   publish*)
     echo "$*" >> "$STUB_DIR/publish-calls"
-    touch "$STUB_DIR/published"
+    echo x >> "$STUB_DIR/publishes"
     [ "\${STUB_PUBLISH_FAIL:-0}" = 1 ] && exit 1
     exit 0;;
   *dist.attestations*) echo sigstore;;
   *"dist-tags --json"*)
     n=$(( $(cat "$STUB_DIR/reads" 2>/dev/null || echo 0) + 1 ))
     echo "$n" > "$STUB_DIR/reads"
+    echo "$*" >> "$STUB_DIR/view-calls"
     [ "$n" -le "\${STUB_VIEW_FAIL_READS:-0}" ] && exit 1
+    [ "$n" -ge "\${STUB_VIEW_FAIL_FROM:-999999}" ] && exit 1
     if [ -n "$STUB_LATEST" ]; then echo "{\\"latest\\":\\"$STUB_LATEST\\"}"; else echo "{}"; fi;;
   *"versions --json"*)
+    echo "$*" >> "$STUB_DIR/view-calls"
     n=$(cat "$STUB_DIR/reads" 2>/dev/null || echo 0)
     if [ "$n" -le "\${STUB_HIDE_READS:-0}" ]; then echo "$STUB_VERSIONS_EARLY"; else echo "$STUB_VERSIONS"; fi;;
   *"@"*" version"*)
-    if [ "\${STUB_PRESENT:-0}" = 1 ] || [ -f "$STUB_DIR/published" ]; then echo "$VERSION"; exit 0; fi
+    p=$(wc -l 2>/dev/null < "$STUB_DIR/publishes" || echo 0)
+    if [ "\${STUB_PRESENT:-0}" = 1 ] || [ "$((p + 0))" -ge "\${STUB_LANDS_AT_CALL:-1}" ]; then echo "$VERSION"; exit 0; fi
     exit 1;;
 esac
 `;
@@ -268,6 +277,7 @@ esac
     publishCalls: string[];
     sleeps: number[];
     reads: number;
+    viewCalls: string[];
   }
 
   const lines = (file: string) =>
@@ -331,6 +341,7 @@ esac
         publishCalls: lines(join(dir, "publish-calls")),
         sleeps: lines(join(dir, "sleeps")).map(Number),
         reads: Number(lines(join(dir, "reads")).at(-1) ?? 0),
+        viewCalls: lines(join(dir, "view-calls")),
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -440,12 +451,26 @@ esac
       expect(r.status).toBe(1);
       expect(total(r.sleeps)).toBeGreaterThanOrEqual(5 * 60);
       expect(total(r.sleeps)).toBeLessThanOrEqual(10 * 60);
-      // One read per attempt, none after the last one.
-      expect(r.reads).toBe(r.sleeps.length + 1);
-      // The wait comes on top of npm ci, build and the package's own tests
-      // (the longest suite runs 10 minutes on a CI runner) with a margin.
+      // The wait is 21 reads, none after the last one. npm needs up to about
+      // 6 minutes to list a fresh version (measured on past releases).
+      expect(r.reads).toBe(21);
+      expect(r.sleeps).toHaveLength(20);
+      // Each read is two npm calls, each bounded to a fetch timeout and no
+      // internal retries; the worst case is every read spending both.
+      const views = r.viewCalls;
+      expect(views).toHaveLength(2 * r.reads);
+      const fetchTimeouts = views.map((v) =>
+        Number(/--fetch-timeout=(\d+)/.exec(v)?.[1] ?? Number.NaN),
+      );
+      expect(fetchTimeouts.every((t) => t > 0 && t <= 30000)).toBe(true);
+      for (const v of views) expect(v).toContain("--fetch-retries=0");
+      const worstCase =
+        total(r.sleeps) + (r.reads * 2 * Math.max(...fetchTimeouts)) / 1000;
+      // The worst case comes on top of checkout, npm ci, build and the
+      // package's own tests (the longest suite runs 10 minutes on a CI
+      // runner) with a margin.
       expect((job["timeout-minutes"] ?? 0) * 60).toBeGreaterThanOrEqual(
-        total(r.sleeps) + 20 * 60,
+        worstCase + 15 * 60,
       );
     });
 
@@ -470,6 +495,18 @@ esac
       expect(r.status).toBe(0);
       expect(r.sleeps).toHaveLength(2);
     });
+  });
+
+  it("early reads that miss the version do not decide the message of an unreadable last read", () => {
+    const r = runStep({
+      STUB_PRESENT: "1",
+      STUB_LATEST: "0.2.0",
+      STUB_HIDE_READS: "1",
+      STUB_VIEW_FAIL_FROM: "2",
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("could not verify");
+    expect(r.stderr).not.toContain("not in the registry's version list");
   });
 
   describe("versions below latest and prereleases", () => {
@@ -566,17 +603,127 @@ esac
       });
     }
 
-    it("a prerelease publish that lands despite an error keeps its tag on every attempt", () => {
-      const r = runStep({
-        VERSION: "0.3.0-rc.1",
-        STUB_PUBLISH_FAIL: "1",
-        STUB_VERSIONS: '["0.2.0","0.3.0-rc.1"]',
-        STUB_LATEST: "0.2.0",
+    // The publish fails and the version lands only with the third call: every
+    // retry must carry the same tag (or none) as the first call.
+    const retryRows: Array<[string, string, string]> = [
+      ["0.3.0-rc.1", '["0.2.0","0.3.0-rc.1"]', "--tag next"],
+      ["0.2.0", '["0.1.0","0.2.0"]', ""],
+    ];
+    for (const [version, listed, tag] of retryRows) {
+      it(`${version}: all three publish attempts of a late landing carry ${tag || "no tag"}`, () => {
+        const r = runStep({
+          VERSION: version,
+          STUB_PUBLISH_FAIL: "1",
+          STUB_LANDS_AT_CALL: "3",
+          STUB_VERSIONS: listed,
+          STUB_LATEST: version.includes("-") ? "0.2.0" : version,
+        });
+        expect(r.status).toBe(0);
+        const expected = `publish --access public --provenance${tag ? ` ${tag}` : ""}`;
+        expect(r.publishCalls).toEqual([expected, expected, expected]);
       });
-      expect(r.status).toBe(0);
-      expect(r.publishCalls).toEqual([
-        "publish --access public --provenance --tag next",
-      ]);
+    }
+
+    it("three failed publish attempts tell the operator that npm may still be processing an earlier upload", () => {
+      const r = runStep({
+        STUB_PUBLISH_FAIL: "1",
+        STUB_LANDS_AT_CALL: "99",
+      });
+      expect(r.status).toBe(1);
+      expect(r.publishCalls).toHaveLength(3);
+      expect(r.stderr).toContain("npm publish failed after 3 attempts");
+      expect(r.stderr).toContain("still be processing an earlier upload");
+      expect(r.stderr).toContain("npm view demo versions");
     });
   });
 });
+
+// The flags that bound a registry read are an assumption about npm itself, so
+// this one runs the real npm (only publish is stubbed) against a loopback
+// registry that always answers 503. With npm's own defaults every read would
+// be three tries with pauses of 10 and 60 seconds; bounded, a read is one
+// request and the loop is the retry.
+describe(
+  "publish-npm.yml latest check, real npm against a failing registry",
+  {
+    timeout: 120000,
+  },
+  () => {
+    it("sends one request per read and ends as 'could not verify'", async () => {
+      const realNpm = execFileSync("sh", ["-c", "command -v npm"], {
+        encoding: "utf8",
+      }).trim();
+      let requests = 0;
+      const server = createServer((_req, res) => {
+        requests++;
+        res.statusCode = 503;
+        res.end("unavailable");
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      const dir = mkdtempSync(join(tmpdir(), "publish-real-npm-"));
+      try {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        const bin = join(dir, "bin");
+        const ws = join(dir, "ws");
+        const pkgDir = join(ws, "packages", "demo");
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(pkgDir, { recursive: true });
+        // Reads of the check go to the real npm; the publish succeeds, and any
+        // other view (the already-published probe) reports the version absent.
+        writeFileSync(
+          join(bin, "npm"),
+          `#!/usr/bin/env bash
+case "$*" in
+  publish*) exit 0;;
+  *"dist-tags --json"*|*"versions --json"*) exec "${realNpm}" "$@";;
+  *) exit 1;;
+esac
+`,
+        );
+        writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n");
+        chmodSync(join(bin, "npm"), 0o755);
+        chmodSync(join(bin, "sleep"), 0o755);
+        writeFileSync(
+          join(pkgDir, "package.json"),
+          JSON.stringify({ name: "demo", version: "0.2.0" }),
+        );
+        mkdirSync(join(ws, "_publish-scripts", ".github"), { recursive: true });
+        cpSync(scriptsDir, join(ws, "_publish-scripts", ".github", "scripts"), {
+          recursive: true,
+        });
+        writeFileSync(join(dir, "npmrc"), "");
+        const child = spawn("bash", ["-e", "-c", body], {
+          cwd: pkgDir,
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH ?? ""}`,
+            GITHUB_WORKSPACE: ws,
+            VERSION: "0.2.0",
+            npm_config_registry: `http://127.0.0.1:${port}/`,
+            npm_config_userconfig: join(dir, "npmrc"),
+            npm_config_cache: join(dir, "cache"),
+            npm_config_update_notifier: "false",
+          },
+        });
+        let stderr = "";
+        child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+        child.stdout.resume();
+        const status = await new Promise<number | null>((resolve) =>
+          child.on("close", resolve),
+        );
+        expect(status).toBe(1);
+        expect(stderr).toContain("could not verify");
+        // One request per read: the first call of a read fails, so the second
+        // is skipped, and npm does not retry it. 21 is the read count of the
+        // workflow, pinned in the executed tests above.
+        expect(requests).toBe(21);
+      } finally {
+        server.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  },
+);

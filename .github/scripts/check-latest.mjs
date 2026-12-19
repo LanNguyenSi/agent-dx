@@ -311,6 +311,23 @@ function selfTest() {
       "missing",
       "demo@0.13.0-rc.2",
     ],
+    // Equality, not a prefix: a listed rc.1 does not stand for rc.10.
+    [
+      "run version is longer than a listed one (rc.10 against rc.1)",
+      "0.3.0-rc.10",
+      tagsObj("0.2.0"),
+      '["0.2.0","0.3.0-rc.1"]',
+      "missing",
+      "demo@0.3.0-rc.10",
+    ],
+    [
+      "run version is a prefix of a listed one (rc.1 against rc.10)",
+      "0.3.0-rc.1",
+      tagsObj("0.2.0"),
+      '["0.2.0","0.3.0-rc.10"]',
+      "missing",
+      "demo@0.3.0-rc.1 ",
+    ],
     [
       "listed prerelease, latest wrong",
       "0.13.0-rc.1",

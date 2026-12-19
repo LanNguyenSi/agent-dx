@@ -32,12 +32,17 @@ name: Move an npm dist-tag
 # Why this exists: publish-npm.yml publishes a stable version without any
 # --tag, so `latest` follows the publish runs, which are serialised per
 # package, and publishes a prerelease under the `next` dist-tag, so a
-# prerelease never reaches `latest` by itself. A publish that cannot leave
-# `latest` on the highest stable version fails its run, and re-running the
-# publish workflow cannot repair it, since its idempotency check exits before
-# touching the registry. This workflow does, and it is also how a prerelease
-# is promoted to `latest`: dispatch it with the prerelease version and the tag
-# `latest`.
+# prerelease does not reach `latest` by itself (a possible exception is the
+# first version a package ever has, where npm may set `latest` whatever the
+# tag says; that case was not measured, and the publish check passes it). A
+# publish that cannot leave `latest` on the highest stable version fails its
+# run, and re-running the publish workflow cannot repair it, since its
+# idempotency check exits before touching the registry. This workflow does,
+# and it is also how a prerelease is promoted to `latest`: dispatch it with
+# the prerelease version and the tag `latest`. A promoted prerelease has a
+# price: the check of every later publish of that package reports `latest` as
+# wrong, with the repair hint, until a higher stable version is `latest`
+# again or the tag is moved back to the highest stable version.
 #
 # Serialisation: the job shares the concurrency group of publish-npm.yml for
 # the same package (publish-npm-<package>), queued with `queue: max` and never
