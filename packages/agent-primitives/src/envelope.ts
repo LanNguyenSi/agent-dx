@@ -138,14 +138,15 @@ export interface EnvelopeInput {
   keepWhole?: readonly string[];
   /**
    * Fields of `extra` reported whole while the envelope fits `maxChars`
-   * and left out first, before any structural cap cuts anything else,
-   * once it does not: for a value another field already carries (a row's
-   * command that also sits in a table of commands), so that the copy goes
-   * before evidence nobody else holds. `path` is dotted, a `*` segment
+   * and left out before any structural cap cuts anything else, once it
+   * does not: for a value another field also carries (a row's command that
+   * also sits in a table of commands). `path` is dotted, a `*` segment
    * stands for every element of an array, and a path that is not there
-   * leaves nothing out. `note` is the warning that says so; it is added
-   * only when something was left out. The full result file the reduction
-   * saves keeps every field.
+   * leaves nothing out. `note` is the warning that says so, added only to
+   * a result that leaves the field out. That result is printed only when it
+   * fits and keeps everything the reduction without the drop keeps apart
+   * from those fields, and more; otherwise the plain reduction is printed,
+   * with no note. The full result file the reduction saves keeps every field.
    */
   dropFirst?: readonly { path: string; note: string }[];
   /**
@@ -620,6 +621,62 @@ function pushOverrunWarning(
   envelope.warnings = [...baseWarnings, overrunWarning(finalLength, maxChars)];
 }
 
+/** True when `candidate` carries something besides the fixed fields and
+ * the full-result pointer. */
+function hasPayloadKeys(candidate: Record<string, unknown>): boolean {
+  return Object.keys(candidate).some(
+    (key) => !PROTECTED_KEYS.has(key) && key !== FULL_RESULT_KEY,
+  );
+}
+
+const ARRAY_MARKER = /^\.\.\.\(\d+ more items? omitted\)$/;
+const DEPTH_MARKER = /^\.\.\.\(subtree pruned at depth \d+\)$/;
+
+/** True when `kept` holds everything `reference` holds, ignoring the
+ * markers a reduction adds: every key and element of `reference` is in
+ * `kept` and covered by it, a string is at least as long, an array has at
+ * least as many elements. The fixed fields (their warnings differ by
+ * design) are not compared. */
+function keepsEverything(
+  kept: Record<string, unknown>,
+  reference: Record<string, unknown>,
+): boolean {
+  return Object.keys(reference).every(
+    (key) => PROTECTED_KEYS.has(key) || covers(kept[key], reference[key]),
+  );
+}
+
+function covers(kept: unknown, reference: unknown): boolean {
+  if (typeof reference === "string") {
+    if (DEPTH_MARKER.test(reference)) return true;
+    return typeof kept === "string" && kept.length >= reference.length;
+  }
+  if (Array.isArray(reference)) {
+    if (!Array.isArray(kept)) return false;
+    const items = (list: unknown[]): unknown[] =>
+      list.length > 0 &&
+      typeof list[list.length - 1] === "string" &&
+      ARRAY_MARKER.test(list[list.length - 1] as string)
+        ? list.slice(0, -1)
+        : list;
+    const keptItems = items(kept);
+    const referenceItems = items(reference);
+    return (
+      keptItems.length >= referenceItems.length &&
+      referenceItems.every((item, i) => covers(keptItems[i], item))
+    );
+  }
+  if (isPlainObject(reference)) {
+    if (!isPlainObject(kept)) return false;
+    return Object.keys(reference).every(
+      (key) =>
+        key === OMITTED_KEYS_MARKER ||
+        (Object.hasOwn(kept, key) && covers(kept[key], reference[key])),
+    );
+  }
+  return kept === reference;
+}
+
 /** Removes the value at `path` (see `EnvelopeInput.dropFirst`) from every
  * place it is found in `root`; returns how many were removed. */
 function removeAtPath(root: unknown, segments: readonly string[]): number {
@@ -823,18 +880,6 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
     return { envelope, exitCode: exitCodeForStatus(input.status) };
   }
   base.truncated = true;
-  // The fields the caller marked as a copy of something the envelope holds
-  // elsewhere go first: they leave `searchPayload` (not `payload`) before
-  // the search below cuts anything else (the full result was written from
-  // `payload`, so it keeps them), and the warning says so. It is added
-  // ahead of every fit check, so the bound accounts for its size.
-  let searchPayload = payload;
-  for (const { path: dropPath, note } of input.dropFirst ?? []) {
-    const trimmed = structuredClone(searchPayload);
-    if (removeAtPath(trimmed, dropPath.split(".")) === 0) continue;
-    searchPayload = trimmed;
-    warnings.push(note);
-  }
   // A reduced result names the complete one in a field of its own: the
   // path also sits in `logs`, but only as the last entry of a list that
   // may be long (relative only for a library caller that passes a
@@ -855,68 +900,118 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
   const effectiveMaxChars = Math.max(maxChars, skeletonFloor);
 
   const baseLimits = baseLimitsFor(effectiveMaxChars);
-  // The skeleton fits by construction, so initializing `best` with it is
-  // the search's floor: every candidate below is an improvement on it, and
-  // the search can never come back with nothing.
-  let best = skeleton;
-  let passes = 0;
 
-  const fitsWithLimits = (limits: CapLimits): boolean => {
-    passes++;
-    const candidate = {
-      ...base,
-      ...applyCaps(searchPayload, limits, input.keepWhole ?? []),
-      ...pointer,
+  /** The search for the largest structure of `searchPayload` that fits
+   * `effectiveMaxChars` beside the fixed fields of `head` (which carry
+   * the warnings of that candidate). */
+  const reduceWith = (
+    searchPayload: Record<string, unknown>,
+    head: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    // The skeleton fits by construction, so initializing `best` with it is
+    // the search's floor: every candidate below is an improvement on it,
+    // and the search can never come back with nothing.
+    const floor: Record<string, unknown> = { ...head };
+    let best = floor;
+    let passes = 0;
+
+    const fitsWithLimits = (limits: CapLimits): boolean => {
+      passes++;
+      const candidate = {
+        ...head,
+        ...applyCaps(searchPayload, limits, input.keepWhole ?? []),
+        ...pointer,
+      };
+      if (serializedLength(candidate) > effectiveMaxChars) return false;
+      best = candidate;
+      return true;
     };
-    if (serializedLength(candidate) > effectiveMaxChars) return false;
-    best = candidate;
-    return true;
+
+    const fitsAtScale = (scale: number): boolean =>
+      fitsWithLimits(limitsForScale(baseLimits, scale));
+
+    if (!fitsAtScale(1)) {
+      // Bisection on the scale factor. `lo` is the largest scale known to
+      // fit and `hi` the smallest known not to, so every mid that fits is
+      // strictly larger than the current `best`'s scale and replacing
+      // `best` is always an improvement. Marker text means "fits" is not
+      // perfectly monotone in the scale (a marker can be longer than the
+      // one tiny element it replaces), which costs at most some
+      // utilization, never the bound: an unfitting candidate is simply not
+      // kept.
+      let lo = 0;
+      let hi = 1;
+      while (passes < MAX_REDUCTION_PASSES) {
+        const mid = (lo + hi) / 2;
+        if (fitsAtScale(mid)) lo = mid;
+        else hi = mid;
+      }
+    }
+
+    // Depth-only fallback. The scale search stops at MIN_SEARCH_DEPTH, so a
+    // result whose own shape is still too big there (a deep tree whose
+    // branching, not its breadth at any one level, is what overflows)
+    // leaves `best` at the skeleton. Rather than report nothing, try the
+    // shallow depth limits explicitly at the narrowest breadth caps and
+    // keep the first structure that fits: a two-level sketch of a result
+    // says more than its absence.
+    if (best === floor && Object.keys(searchPayload).length > 0) {
+      const narrowest = limitsForScale(baseLimits, MIN_SCALE);
+      for (const maxDepth of FALLBACK_DEPTHS) {
+        if (fitsWithLimits({ ...narrowest, maxDepth })) break;
+      }
+    }
+    // Nothing but the fixed fields fit. The pointer is one short field and
+    // the reader's only way to the complete result, so keep it when it also
+    // fits (the candidates above all carry it, the bare skeleton does not).
+    if (best === floor && Object.keys(pointer).length > 0) {
+      const withPointer = { ...floor, ...pointer };
+      if (serializedLength(withPointer) <= effectiveMaxChars) {
+        best = withPointer;
+      }
+    }
+    return best;
   };
 
-  const fitsAtScale = (scale: number): boolean =>
-    fitsWithLimits(limitsForScale(baseLimits, scale));
+  envelope = reduceWith(payload, base);
 
-  if (!fitsAtScale(1)) {
-    // Bisection on the scale factor. `lo` is the largest scale known to
-    // fit and `hi` the smallest known not to, so every mid that fits is
-    // strictly larger than the current `best`'s scale and replacing
-    // `best` is always an improvement. Marker text means "fits" is not
-    // perfectly monotone in the scale (a marker can be longer than the
-    // one tiny element it replaces), which costs at most some utilization,
-    // never the bound: an unfitting candidate is simply not kept.
-    let lo = 0;
-    let hi = 1;
-    while (passes < MAX_REDUCTION_PASSES) {
-      const mid = (lo + hi) / 2;
-      if (fitsAtScale(mid)) lo = mid;
-      else hi = mid;
+  // The fields the caller marked as a copy of something the envelope holds
+  // elsewhere may go before anything else is cut, with a note saying so.
+  // That form replaces the plain reduction only when it keeps everything
+  // the plain one keeps apart from those fields, keeps something more, and
+  // fits the same bound: the note costs characters, so it can lose more
+  // than the drop saves, and then the plain form is printed. The full result was written from
+  // `payload`, so it keeps the fields either way.
+  const dropped: { segments: string[]; note: string }[] = [];
+  let trimmedPayload = payload;
+  for (const { path: dropPath, note } of input.dropFirst ?? []) {
+    const trimmed = structuredClone(trimmedPayload);
+    const segments = dropPath.split(".");
+    if (removeAtPath(trimmed, segments) === 0) continue;
+    trimmedPayload = trimmed;
+    dropped.push({ segments, note });
+  }
+  if (dropped.length > 0) {
+    const withDrop = reduceWith(trimmedPayload, {
+      ...base,
+      warnings: [...warnings, ...dropped.map((d) => d.note)],
+    });
+    const plainWithoutDropped = structuredClone(envelope);
+    for (const { segments } of dropped) {
+      removeAtPath(plainWithoutDropped, segments);
+    }
+    if (
+      hasPayloadKeys(withDrop) &&
+      serializedLength(withDrop) <= effectiveMaxChars &&
+      keepsEverything(withDrop, plainWithoutDropped) &&
+      !keepsEverything(plainWithoutDropped, withDrop)
+    ) {
+      envelope = withDrop;
     }
   }
 
-  // Depth-only fallback. The scale search stops at MIN_SEARCH_DEPTH, so a
-  // result whose own shape is still too big there (a deep tree whose
-  // branching, not its breadth at any one level, is what overflows) leaves
-  // `best` at the skeleton. Rather than report nothing, try the shallow
-  // depth limits explicitly at the narrowest breadth caps and keep the
-  // first structure that fits: a two-level sketch of a result says more
-  // than its absence.
-  if (best === skeleton && Object.keys(searchPayload).length > 0) {
-    const narrowest = limitsForScale(baseLimits, MIN_SCALE);
-    for (const maxDepth of FALLBACK_DEPTHS) {
-      if (fitsWithLimits({ ...narrowest, maxDepth })) break;
-    }
-  }
-  // Nothing but the fixed fields fit. The pointer is one short field and
-  // the reader's only way to the complete result, so keep it when it also
-  // fits (the candidates above all carry it, the bare skeleton does not).
-  if (best === skeleton && Object.keys(pointer).length > 0) {
-    const withPointer = { ...skeleton, ...pointer };
-    if (serializedLength(withPointer) <= effectiveMaxChars) best = withPointer;
-  }
-  envelope = best;
-
-  // `warnings` is the very array the envelope carries (base holds it by
-  // reference, and every candidate spreads base), so appending here is
+  // `envelope.warnings` is the array this candidate carries (the plain
+  // one is the very `warnings` array `base` holds), so appending here is
   // visible in the returned envelope; the overrun check below then reports
   // the true final length including this warning.
   if (
@@ -925,7 +1020,9 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
       (key) => PROTECTED_KEYS.has(key) || key === FULL_RESULT_KEY,
     )
   ) {
-    warnings.push(totalLossWarning(maxChars, fullResultPath));
+    (envelope.warnings as string[]).push(
+      totalLossWarning(maxChars, fullResultPath),
+    );
   }
 
   if (serializedLength(envelope) > maxChars) {

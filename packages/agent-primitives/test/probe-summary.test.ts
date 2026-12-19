@@ -714,8 +714,11 @@ describe("summary helpers", () => {
       600,
     );
     expect(withFile.length).toBeLessThanOrEqual(600);
+    // The rows share /logs with the result file: the directory is named
+    // once and the marker names the file under it.
+    expect(withFile).toContain("\nlogs: /logs\n");
     expect(withFile).toContain(
-      "characters); raise -m or read the full result: /logs/result-full-abc.json",
+      "characters); raise -m or read the full result: result-full-abc.json\n",
     );
     const withoutFile = renderProbeSummary({ status: "killed", plan }, 600);
     expect(withoutFile.length).toBeLessThanOrEqual(600);
@@ -811,15 +814,63 @@ describe("summary helpers", () => {
       expect(text).not.toContain("log=mutant-5.log");
     });
 
-    it("a log outside the shared directory stays absolute", () => {
+    it("the directory most logs lie in is the one named, whichever log comes first, and a log outside it stays absolute", () => {
       const mixed = planOf([
-        killedRow(1, `${longDir}/mutant-1.log`),
+        killedRow(1, "/elsewhere/mutant-1.log"),
         killedRow(2, `${longDir}/mutant-2.log`),
-        killedRow(3, "/elsewhere/mutant-3.log"),
+        killedRow(3, `${longDir}/mutant-3.log`),
       ]);
       const text = renderProbeSummary(mixed, 600);
+      expect(text).toContain(`logs: ${longDir}\n`);
+      expect(text).toContain("| log=/elsewhere/mutant-1.log\n");
+      expect(text).toContain("| log=mutant-2.log\n");
+    });
+
+    it.each([
+      {
+        name: "under the working directory, named relative to it",
+        cwd: "/work/repo",
+        dir: `/work/repo/.ap/${"d".repeat(120)}`,
+        line: `logs: .ap/${"d".repeat(120)}`,
+      },
+      {
+        name: "the working directory itself, named as a dot",
+        cwd: `/work/${"r".repeat(120)}`,
+        dir: `/work/${"r".repeat(120)}`,
+        line: "logs: .",
+      },
+      {
+        name: "outside the working directory, named absolute",
+        cwd: "/work/repo",
+        dir: longDir,
+        line: `logs: ${longDir}`,
+      },
+    ])("a log directory $name", ({ cwd, dir, line }) => {
+      const input = {
+        ...planOf([1, 2, 3].map((i) => killedRow(i, `${dir}/mutant-${i}.log`))),
+        cwd,
+      };
+      const text = renderProbeSummary(input, 700);
+      expect(text.length).toBeLessThanOrEqual(700);
+      expect(text.split("\n")).toContain(line);
       expect(text).toContain("| log=mutant-1.log\n");
-      expect(text).toContain("| log=/elsewhere/mutant-3.log\n");
+    });
+
+    it("the marker still names the full result file when the shortened form keeps more lines, as the full paths did", () => {
+      const input = {
+        ...planOf(
+          [1, 2, 3, 4, 5, 6].map((i) =>
+            killedRow(i, `${longDir}/mutant-${i}.log`),
+          ),
+        ),
+        fullResult: `${longDir}/result-full-abc.json`,
+      };
+      // Without the directory form this budget kept no line.
+      const text = renderProbeSummary(input, 460);
+      expect(text.length).toBeLessThanOrEqual(460);
+      expect(text).toContain(`logs: ${longDir}\n`);
+      expect(text.match(/^#\d/gm)).toHaveLength(1);
+      expect(text).toContain("or read the full result: result-full-abc.json\n");
     });
 
     it("baseline lines of a plan with several commands name their logs the same way", () => {

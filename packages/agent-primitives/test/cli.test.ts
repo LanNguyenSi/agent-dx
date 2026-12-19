@@ -7476,6 +7476,104 @@ describe("cli: probe --plan with a test command per mutant", () => {
     expect(full.warnings).toEqual([]);
   }, 30000);
 
+  it.each([
+    // The note costs more than the drop saves: the plain reduction is what
+    // is printed, with its verdicts and without a note.
+    {
+      n: 20,
+      command: "short",
+      max: 8000,
+      minRows: 3,
+      minVerdicts: 0,
+      note: false,
+    },
+    {
+      n: 3,
+      command: "long",
+      max: 1200,
+      minRows: 0,
+      minVerdicts: 0,
+      note: false,
+    },
+    // The drop keeps something more: the note is there.
+    {
+      n: 6,
+      command: "long",
+      max: 8000,
+      minRows: 6,
+      minVerdicts: 6,
+      note: true,
+    },
+  ])(
+    "$n mutants with a $command command each at -m $max: at least $minRows results ($minVerdicts with a verdict), within -m, and the note is $note",
+    async ({ n, command, max, minRows, minVerdicts, note }) => {
+      const { repo, logs } = initRepo();
+      const run = await spawnCli([
+        "-C",
+        repo,
+        "-l",
+        logs,
+        "-m",
+        String(max),
+        "probe",
+        "--plan",
+        writePlan(logs, {
+          isolation: "inplace",
+          mutants: Array.from({ length: n }, (_v, i) => ({
+            file: "fixture.js",
+            line: 2,
+            replace: `  return false; // ${String(i)}`,
+            test:
+              command === "short"
+                ? `node fixture.test.js --case ${String(i)}`
+                : `node fixture.test.js # ${String(i % 10).repeat(1200)} ${String(i)}`,
+          })),
+        }),
+      ]);
+      expect(run.stdout.length).toBeLessThanOrEqual(max);
+      const parsed = JSON.parse(run.stdout);
+      const results = ((parsed.plan.results ?? []) as unknown[]).filter(
+        (r): r is { mutation_probe?: { result?: string } } =>
+          typeof r === "object",
+      );
+      expect(results.length).toBeGreaterThanOrEqual(minRows);
+      expect(
+        results.filter((r) => r.mutation_probe?.result !== undefined).length,
+      ).toBeGreaterThanOrEqual(minVerdicts);
+      expect(parsed.plan.summary.total).toBe(n);
+      expect(parsed.expectation).toBe("met");
+      expect(
+        (parsed.warnings as string[]).some((w) =>
+          w.includes("test_command left out"),
+        ),
+      ).toBe(note);
+    },
+    120000,
+  );
+
+  it("--print reads the unreduced result, so the note about a field the reduction left out is not printed", async () => {
+    const { repo, logs } = initRepo();
+    const planPath = writePlan(logs, {
+      isolation: "inplace",
+      mutants: [1, 2, 3, 4, 5, 6].map((n) => ({
+        file: "fixture.js",
+        line: 2,
+        replace: `  return false; // ${String(n)}`,
+        test: `node fixture.test.js # ${String(n).repeat(1200)}`,
+      })),
+    });
+    const args = ["-C", repo, "-l", logs, "probe", "--plan", planPath];
+    const reduced = JSON.parse((await spawnCli(args)).stdout);
+    expect(reduced.warnings).toEqual([
+      expect.stringContaining("test_command left out"),
+    ]);
+    const printed = JSON.parse(
+      (await spawnCli([...args, "--print", "warnings,plan.summary"])).stdout,
+    );
+    expect(printed.warnings).toEqual([]);
+    expect(printed["plan.summary"]).toBeDefined();
+  }, 60000);
+
   it("a plan naming two commands lists both baseline logs, in group order, before the result-full entry", async () => {
     const { repo, logs } = initRepo();
     const second = "node fixture.test.js && true";

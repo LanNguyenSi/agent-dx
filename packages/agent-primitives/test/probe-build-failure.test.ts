@@ -2072,6 +2072,36 @@ describe("renderProbeSummary(): the detection lines outlast the mutant rows unde
     expect(withoutTheRow).toBe(full.length - floor);
   });
 
+  it("rows that share one long log directory: whenever the directory form is printed, the detection line is too, at every -m", () => {
+    const dir = `/var/folders/8v/${"x".repeat(40)}/T/agent-primitives/${"y".repeat(72)}`;
+    const results = Array.from({ length: 6 }, (_v, i) => ({
+      ...unknown(i + 1),
+      test: {
+        stdoutTail: "boom\n",
+        stderrTail: "",
+        logPath: `${dir}/mutant-${i + 1}.log`,
+      },
+    }));
+    const input: SummaryInput = {
+      status: "killed",
+      fullResult: `${dir}/result-full-abc.json`,
+      plan: { results },
+    };
+    const NOT_AVAILABLE = "build-failure detection: not available for 6";
+    const full = renderProbeSummary(input);
+    expect(full).toContain(NOT_AVAILABLE);
+    let shortenedBudgets = 0;
+    for (let budget = full.length; budget >= 300; budget -= 1) {
+      const text = renderProbeSummary(input, budget);
+      expect(text.length, `budget ${budget}`).toBeLessThanOrEqual(budget);
+      if (!text.includes("\nlogs: ")) continue;
+      shortenedBudgets += 1;
+      expect(text, `budget ${budget}`).toContain(NOT_AVAILABLE);
+    }
+    // The directory form is exercised, not just absent.
+    expect(shortenedBudgets).toBeGreaterThan(50);
+  });
+
   it("a skipped row and an ambiguous row beyond the kept rows both leave their count lines", () => {
     const results = [
       ...Array.from({ length: 10 }, (_, i) => plain(i)),

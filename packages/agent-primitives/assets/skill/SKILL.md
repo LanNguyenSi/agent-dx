@@ -322,8 +322,8 @@ are in `results[i].status`/`mutation_probe.result`. Past about seven
 mutants sharing one command, or about five with a command of their own
 (measured), the envelope no longer fits the
 default `-m 8000` and is reduced to it (`truncated: true`, each result's
-`test_command` left out first, then entries losing their `test` phase and
-the tail of `results` replaced by a marker):
+`test_command` left out where that keeps more, then entries losing their
+`test` phase and the tail of `results` replaced by a marker):
 raise `-m` or read the full result at the `result-full-*.json` path in
 `logs` (a reduced envelope also carries that path, absolute, as the
 top-level `fullResult`; absent when no full result was written);

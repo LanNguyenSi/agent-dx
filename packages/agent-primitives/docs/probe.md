@@ -2791,9 +2791,14 @@ give way: the lines print the file name for the `log=` paths that lie in
 one directory (the one most of them lie in), and one `logs: <directory>`
 line above the baseline lines and the totals names the directory once
 (relative to `-C` when it lies under it); a log in another directory stays
-absolute. That form is used only when it keeps more mutant lines than the
-full paths would, and a summary that fits `-m` is printed with the full
-paths, as before. The `totals:` line is always printed (the `note:` line is dropped
+absolute. A directory equal to `-C` is named `.`, and the result file in
+the omission marker is named by its file name when it lies in that
+directory. That form is used only when it keeps more mutant lines than the
+full paths would and every other line they kept (each build-failure
+detection line, as many expected-survivor lines, the baseline and note
+lines, the full result named in the marker); otherwise the full paths are
+printed. A summary that fits `-m` is printed with the full paths, as
+before. The `totals:` line is always printed (the `note:` line is dropped
 before the totals line if even those two do not fit), and with it the
 `build_detection_ambiguous` and `build_detection_skipped` counts: no `-m`
 drops them.
@@ -3328,15 +3333,18 @@ carries no `totalDurationMs` at all (the single-mutant form's own
 
 A plan of more than a handful of mutants does not fit the default
 `-m 8000`: the envelope is reduced to that bound like any other. The
-reduction leaves out each result's `test_command` first (its
-`baseline_index` still names the command in `plan.baselines[]`, and a
-`warnings` entry says so; an envelope that fits keeps `test_command` on
-every result), and only then cuts further. Measured with a plan of
+reduction may leave out each result's `test_command` before it cuts
+anything else (a `warnings` entry says so, and the saved full result has
+it), but only when that keeps everything the reduction without that step
+keeps, and more, within the same `-m`; otherwise the envelope is what it
+would be without the step, with no note. An envelope that fits keeps
+`test_command` on every result. Measured with a plan of
 `fixture.js`-sized mutants and an 8000-character `-m` (a log directory of
 about 60 characters; longer log paths fit fewer mutants): with one
 command shared by every mutant, up to seven mutants fit whole, from eight
-`truncated` is `true`, and the entries lose their `test` phase from ten
-on, when the tail of `results` is replaced by an omitted-items marker;
+`truncated` is `true`, and the entries lose their `test` phase from
+eleven on, when the tail of `results` is replaced by an omitted-items
+marker;
 with a short command of its own per mutant, up to five fit whole, from
 six `truncated` is `true`, and the entries lose their `test` phase and
 the tail is replaced from eight on. So for a plan that size either raise
@@ -3506,9 +3514,9 @@ through the same setup, with the same warnings, `logs`, `summary` and
 compact views. Its envelope only adds `plan.baselines` (one entry, the
 same baseline as `plan.baseline`) and each result's `test_command` and
 `baseline_index`, which the `-m` reduction reaches one mutant or so
-sooner (see above); an envelope cut to `-m` leaves `test_command` out of
-the results before it cuts anything else, since `plan.baselines[]`
-carries each command once.
+sooner (see above); an envelope cut to `-m` may leave `test_command` out
+of the results before it cuts anything else, since `plan.baselines[]`
+carries each command once (see above for when).
 
 ### Where a plan file lives
 

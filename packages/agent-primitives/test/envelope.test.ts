@@ -1729,6 +1729,41 @@ describe("dropFirst: a named copy leaves before anything else is cut", () => {
     expect(envelope.warnings).toEqual([]);
   });
 
+  it.each([
+    { rows: 6, max: 1000 },
+    { rows: 10, max: 700 },
+    { rows: 30, max: 1000 },
+    { rows: 3, max: 500 },
+    { rows: 3, max: 400 },
+  ])(
+    "$rows rows at -m $max: never fewer rows than without the drop, never over -m where the plain form fits, and the note only on a form that is not the plain one",
+    ({ rows, max }) => {
+      const build = (withDrop: boolean) =>
+        buildEnvelope({
+          ...base,
+          extra: payload(rows),
+          ...(withDrop
+            ? { dropFirst: [{ path: "rows.*.command", note: NOTE }] }
+            : {}),
+          maxChars: max,
+        }).envelope;
+      const plain = build(false);
+      const dropped = build(true);
+      const rowCount = (e: Record<string, unknown>): number =>
+        ((e.rows ?? []) as unknown[]).filter((r) => typeof r === "object")
+          .length;
+      expect(rowCount(dropped)).toBeGreaterThanOrEqual(rowCount(plain));
+      if (JSON.stringify(plain).length <= max) {
+        expect(JSON.stringify(dropped).length).toBeLessThanOrEqual(max);
+      }
+      if ((dropped.warnings as string[]).includes(NOTE)) {
+        expect(dropped).not.toEqual(plain);
+      } else {
+        expect(dropped).toEqual(plain);
+      }
+    },
+  );
+
   it("an envelope that fits is untouched: every row keeps the field and no warning is added", () => {
     const { envelope } = buildEnvelope({
       ...base,

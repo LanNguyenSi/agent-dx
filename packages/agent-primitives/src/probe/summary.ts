@@ -343,8 +343,21 @@ export function renderProbeSummary(
   const logDir = sharedLogDirectory(printedLogs);
   if (logDir === undefined) return plain.text;
   const shortened = renderSummaryAttempt(input, maxChars, logDir, []);
-  return shortened.omittedRows < plain.omittedRows &&
-    shortened.text.includes(logDirectoryLine(logDir, input.cwd))
+  // The shortened form replaces the full one only when it keeps more mutant
+  // lines and everything else the full one keeps: every build-failure
+  // detection line, as many expected-survivor lines, the full result path
+  // the marker names, and the baseline and note lines (an `intact` layout,
+  // which also has the directory line the file names need).
+  const detection = (lines: string[]): string[] =>
+    lines.filter((line) => line.startsWith("build-failure detection"));
+  const survivors = (lines: string[]): number =>
+    lines.filter((line) => line.startsWith("  #")).length;
+  const keepsOtherLines =
+    shortened.intact &&
+    detection(plain.extras).every((line) => shortened.extras.includes(line)) &&
+    survivors(shortened.extras) >= survivors(plain.extras) &&
+    (!plain.namesFullResult || shortened.namesFullResult);
+  return shortened.omittedRows < plain.omittedRows && keepsOtherLines
     ? shortened.text
     : plain.text;
 }
@@ -373,7 +386,7 @@ function sharedLogDirectory(logs: string[]): string | undefined {
 /** The one line that names the directory the shortened `log=` columns
  * are under. */
 function logDirectoryLine(logDir: string, cwd: string | undefined): string {
-  return `logs: ${escapeLine(relativeTo(cwd, logDir))}`;
+  return `logs: ${escapeLine(relativeTo(cwd, logDir) || ".")}`;
 }
 
 function renderSummaryAttempt(
@@ -384,14 +397,25 @@ function renderSummaryAttempt(
   logDir: string | undefined,
   /** Receives every log path the lines would print, as they are. */
   printedLogs: string[],
-): { text: string; omittedRows: number } {
-  const fmtLog = (logPath: string): string => {
-    printedLogs.push(logPath);
-    return logDir !== undefined &&
-      path.isAbsolute(logPath) &&
-      path.dirname(logPath) === logDir
+): {
+  text: string;
+  omittedRows: number;
+  /** The lines printed above the baseline lines in the accepted layout. */
+  extras: string[];
+  /** The layout kept every baseline line, the note and the directory line. */
+  intact: boolean;
+  /** The omission marker names the full result file. */
+  namesFullResult: boolean;
+} {
+  const shorten = (logPath: string): string =>
+    logDir !== undefined &&
+    path.isAbsolute(logPath) &&
+    path.dirname(logPath) === logDir
       ? path.basename(logPath)
       : logPath;
+  const fmtLog = (logPath: string): string => {
+    printedLogs.push(logPath);
+    return shorten(logPath);
   };
   const lines: string[] = [];
   const baselineLines: string[] = [];
@@ -625,7 +649,7 @@ function renderSummaryAttempt(
     // summary past -m. Otherwise a short hint says the path did not fit.
     const pathHint =
       input.fullResult !== undefined
-        ? `raise -m or read the full result: ${escapeLine(input.fullResult)}`
+        ? `raise -m or read the full result: ${escapeLine(shorten(input.fullResult))}`
         : undefined;
     const hint =
       pathHint !== undefined &&
@@ -750,11 +774,20 @@ function renderSummaryAttempt(
       return {
         text: attempt.text,
         omittedRows: lines.length - attempt.keptRows,
+        extras: candidate.extras,
+        intact: attempt.intact,
+        namesFullResult: attempt.text.includes("read the full result"),
       };
     }
   }
   const fallback = layout(heading);
-  return { text: fallback.text, omittedRows: lines.length - fallback.keptRows };
+  return {
+    text: fallback.text,
+    omittedRows: lines.length - fallback.keptRows,
+    extras: heading,
+    intact: false,
+    namesFullResult: fallback.text.includes("read the full result"),
+  };
 }
 
 /** Longest printed `reason` of an expected survivor. */

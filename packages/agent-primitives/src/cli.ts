@@ -2006,9 +2006,15 @@ function emitProbe(
       ...unreduced,
       logs: envelope.logs,
       truncated: envelope.truncated,
+      // The notes of fields the reduction left out say nothing about this
+      // view, which reads the unreduced result.
       ...(envelope.warnings === undefined
         ? {}
-        : { warnings: envelope.warnings }),
+        : {
+            warnings: (envelope.warnings as string[]).filter(
+              (w) => !(envelopeInput.dropFirst ?? []).some((d) => d.note === w),
+            ),
+          }),
       ...(envelope.fullResult === undefined
         ? {}
         : { fullResult: envelope.fullResult }),
@@ -2528,11 +2534,12 @@ async function runProbePlanCommand(
     keepWhole: ["plan.summary"],
     // Each result repeats its baseline group's command, which
     // `plan.baselines[]` holds once per command: a plan with long commands
-    // that does not fit loses the repeats before any other evidence.
+    // that does not fit may lose the repeats before any other evidence,
+    // when that keeps every other entry the plain reduction keeps.
     dropFirst: [
       {
         path: "plan.results.*.test_command",
-        note: "plan.results[].test_command left out to fit -m: each result's baseline_index names its command in plan.baselines[], and the full result keeps every field",
+        note: "plan.results[].test_command left out to fit -m; the full result file has it",
       },
     ],
     maxChars: global.maxChars,
