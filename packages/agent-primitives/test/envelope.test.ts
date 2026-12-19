@@ -1670,3 +1670,75 @@ describe("keepWhole: a named path is reported whole, never reduced", () => {
     ]);
   });
 });
+
+describe("dropFirst: a named copy leaves before anything else is cut", () => {
+  /** Rows that each repeat a long command also held once in `commands`. */
+  const COMMAND = "npm run test -- --reporter=verbose ".repeat(4).trim();
+  const payload = (rows: number): Record<string, unknown> => ({
+    commands: [COMMAND],
+    rows: Array.from({ length: rows }, (_v, i) => ({
+      index: i,
+      command: COMMAND,
+      note: `row ${String(i)}`,
+    })),
+  });
+  const base = {
+    version: "0.1.0",
+    command: "probe",
+    status: "killed",
+    durationMs: 10,
+    cwd: "/tmp",
+  };
+  const NOTE = "rows[].command left out to fit -m";
+
+  it("a reduced envelope loses the named field of every row first and keeps all the rows, and the full result keeps the field", () => {
+    const logDir = makeTmpDir();
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(6),
+      dropFirst: [{ path: "rows.*.command", note: NOTE }],
+      maxChars: 1000,
+      logDir,
+    });
+    expect(JSON.stringify(envelope).length).toBeLessThanOrEqual(1000);
+    expect(envelope.truncated).toBe(true);
+    expect(envelope.warnings).toEqual([NOTE]);
+    const rows = envelope.rows as Record<string, unknown>[];
+    expect(rows).toHaveLength(6);
+    for (const row of rows) expect(row).not.toHaveProperty("command");
+    expect(envelope.commands).toEqual([COMMAND]);
+    const full = JSON.parse(
+      fs.readFileSync(path.join(logDir, fs.readdirSync(logDir)[0]), "utf8"),
+    ) as { rows: { command: string }[]; warnings: string[] };
+    expect(full.rows.map((r) => r.command)).toEqual(Array(6).fill(COMMAND));
+    expect(full.warnings).toEqual([]);
+  });
+
+  it.each([
+    { name: "a path that is not in the payload", path: "rows.*.missing" },
+    { name: "a path that names no array element", path: "commands.*.command" },
+  ])("$name leaves nothing out and adds no warning", ({ path: dropPath }) => {
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(30),
+      dropFirst: [{ path: dropPath, note: NOTE }],
+      maxChars: 1000,
+    });
+    expect(envelope.truncated).toBe(true);
+    expect(envelope.warnings).not.toContain(NOTE);
+    expect(envelope.warnings).toEqual([]);
+  });
+
+  it("an envelope that fits is untouched: every row keeps the field and no warning is added", () => {
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(2),
+      dropFirst: [{ path: "rows.*.command", note: NOTE }],
+      maxChars: 8000,
+    });
+    expect(envelope.truncated).toBe(false);
+    expect(envelope.warnings).toEqual([]);
+    const rows = envelope.rows as { command: string }[];
+    expect(rows.map((r) => r.command)).toEqual([COMMAND, COMMAND]);
+  });
+});

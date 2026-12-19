@@ -349,8 +349,9 @@ export function renderProbeSummary(
     : plain.text;
 }
 
-/** The directory that holds the most of the printed log paths, when it
- * holds at least two (naming it once then costs less than it saves). */
+/** The directory that holds the most of the printed log paths (the first
+ * one named wins a tie). Naming a directory that holds only one costs what
+ * it saves, so such a summary is never preferred to the full paths. */
 function sharedLogDirectory(logs: string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const log of logs) {
@@ -359,7 +360,7 @@ function sharedLogDirectory(logs: string[]): string | undefined {
     counts.set(dir, (counts.get(dir) ?? 0) + 1);
   }
   let best: string | undefined;
-  let bestCount = 1;
+  let bestCount = 0;
   for (const [dir, count] of counts) {
     if (count > bestCount) {
       best = dir;

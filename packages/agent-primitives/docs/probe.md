@@ -2787,8 +2787,8 @@ naming how many were omitted and, when the run saved one, the path of the
 full result (`result-full-*.json`) if it fits within `-m` beside the totals
 line (otherwise the marker says the path did not fit); without a saved full
 result the marker says so. Before a mutant line is left out, the log paths
-give way: when two or more `log=` paths lie in one directory (the most
-common one), the lines print the file name only and one `logs: <directory>`
+give way: the lines print the file name for the `log=` paths that lie in
+one directory (the one most of them lie in), and one `logs: <directory>`
 line above the baseline lines and the totals names the directory once
 (relative to `-C` when it lies under it); a log in another directory stays
 absolute. That form is used only when it keeps more mutant lines than the

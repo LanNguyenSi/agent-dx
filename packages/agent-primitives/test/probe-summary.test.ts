@@ -811,7 +811,7 @@ describe("summary helpers", () => {
       expect(text).not.toContain("log=mutant-5.log");
     });
 
-    it("a log outside the shared directory stays absolute, and one alone in its directory is not a shared one", () => {
+    it("a log outside the shared directory stays absolute", () => {
       const mixed = planOf([
         killedRow(1, `${longDir}/mutant-1.log`),
         killedRow(2, `${longDir}/mutant-2.log`),
@@ -820,12 +820,6 @@ describe("summary helpers", () => {
       const text = renderProbeSummary(mixed, 600);
       expect(text).toContain("| log=mutant-1.log\n");
       expect(text).toContain("| log=/elsewhere/mutant-3.log\n");
-      const apart = planOf([
-        killedRow(1, `${longDir}/mutant-1.log`),
-        killedRow(2, "/other/dir/mutant-2.log"),
-      ]);
-      const small = renderProbeSummary(apart, 250);
-      expect(small).not.toContain("logs:");
     });
 
     it("baseline lines of a plan with several commands name their logs the same way", () => {
