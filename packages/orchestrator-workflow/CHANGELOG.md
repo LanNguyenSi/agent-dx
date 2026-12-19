@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The evaluation runner's process sweep passes `-n` to `lsof` off Linux. Without it `lsof` looked up host names for network sockets and one call took about ten seconds on macOS, so `test/eval-runner.test.ts` outlasted 170 seconds. The descriptor range (0 to 31) and the kill rules are unchanged.
+
 ## [0.66.0] - 2026-12-19
 
 ### Changed

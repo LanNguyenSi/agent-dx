@@ -291,8 +291,9 @@ What contains a session:
   the session stays bound by the Claude Code sandbox the session ran under; a
   descendant of a setup command keeps the unsandboxed rights of setup commands
   (see "Setup commands" below) after the run. The sweep does not look at
-  environments or at descriptors above 31 (a wider `lsof` range stalled for
-  ten seconds per call on macOS).
+  environments or at descriptors above 31 (the range is a limit of what the
+  sweep sees; the ten-second `lsof` calls on macOS came from host name lookups,
+  which the call turns off with `-n`).
 - The scratch directory is deleted after each run (`--keep-checkout` keeps
   it); records stay in the results directory.
 
