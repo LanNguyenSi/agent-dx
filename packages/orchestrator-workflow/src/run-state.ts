@@ -24,11 +24,11 @@
  * Deviations from the other readers, on purpose. Stricter here: a missing or
  * unrecognised `mode`, a malformed or unknown `outward` value and a malformed
  * `spec` line are findings, where the kit text lets a consumer fall back to a
- * default; batch-kit's outward reader ignores unknown tokens, this one reports
- * them (the candidate, `outward` at a word boundary, is the same in both);
+ * default; a batch tool may ignore unknown tokens, this one reports
+ * them (a candidate is `outward` at a word boundary);
  * grounding-mcp's solution-verdict.ts accepts 7 to 40 hex of either case for
- * the unkeyed run-base, this one only 40 lower-case. Looser here: batch-kit's
- * runbase.py counts keyed run-base markers inside fences and HTML comments,
+ * the unkeyed run-base, this one only 40 lower-case. Looser here: a
+ * batch tool may count keyed run-base markers inside fences and HTML comments,
  * this one skips them; grounding-mcp's completeness reader blocks a near-miss
  * run-base line (a list bullet, another letter case, extra dashes) as
  * malformed, this one does not read such a line as a marker at all.

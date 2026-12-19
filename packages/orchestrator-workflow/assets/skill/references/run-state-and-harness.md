@@ -378,11 +378,11 @@ comments that started on an earlier line. Where the consumers above fall
 back (a missing or unrecognised mode means `delegated`, an unknown outward
 token is ignored, a malformed outward line means `none`), the check reports a
 finding; a line starting `<!-- outward` at a word boundary (`outward-note`
-too) is an outward marker, as for batch-kit; the unkeyed run-base takes only
-40 lower-case hex, where grounding-mcp's `solution-verdict.ts` accepts 7 to
-40 of either case. The check is looser in two places: it skips keyed run-base
-markers inside fences and HTML comments, which batch-kit's `runbase.py`
-counts, and it reports nothing for a near-miss run-base line (a list bullet,
-another letter case, extra dashes) that grounding-mcp's completeness reader
-blocks as malformed. Passing it does not make a class granted; the grant
-conditions stay in [trust and outward](trust-and-outward.md).
+too) is an outward marker; the unkeyed run-base takes only 40 lower-case hex,
+where grounding-mcp's `solution-verdict.ts` accepts 7 to 40 of either case. The
+check is looser in two places: it skips keyed run-base markers inside fences
+and HTML comments, which a batch tool that searches the whole file for them
+would count, and it reports nothing for a near-miss run-base line (a list
+bullet, another letter case, extra dashes) that grounding-mcp's completeness
+reader blocks as malformed. Passing it does not make a class granted; the grant conditions stay
+in [trust and outward](trust-and-outward.md).

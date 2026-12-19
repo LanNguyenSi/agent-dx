@@ -75,14 +75,11 @@ role definitions where available rather than improvising prompts.
    [trust and outward](references/trust-and-outward.md) defines. Read
    [contracts](references/contracts.md). Steps 3 and 4 are written for the default run mode; the Run mode section of run-state and harness says what changes in the other two modes.
 4. **Implement and prove.** Read the detailed workflow before delegating each
-   implementer one narrow task and resolve its repository-bound verification
-   set before authorizing commands,
-   preserving independent task dependencies; collect
-   required result artifacts. Before each spawn, check the briefing with
-   `orchestrator-workflow validate-briefing <file>`: fix every finding
-   before the spawn, and a passing check authorizes nothing (it is
-   structural only). Read
-   [evidence and probes](references/evidence-and-probes.md).
+   implementer one narrow task and preserve independent task dependencies;
+   collect required result artifacts. Before each spawn, check the briefing
+   with `orchestrator-workflow validate-briefing <file>`: fix every finding
+   before the spawn, and a passing check authorizes nothing (it is structural
+   only). Read [evidence and probes](references/evidence-and-probes.md).
 5. **Review and decide.** Read the detailed workflow and review/recovery
    references. Review every change with delegation scaled to risk
    (the orchestrator may review a trivial change directly), retain decision

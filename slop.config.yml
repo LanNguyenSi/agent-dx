@@ -128,6 +128,10 @@ placement:
     # bare-substring match, so this alone also catches the hyphenated
     # form; see CHANGELOG for the probe that confirmed it.
     - "lannguyensi"
+    # A private internal tool name: public instruction text must not carry it.
+    # Listed so the placement guard fails if it ever reappears in a shipped
+    # file; the name itself is given only by the marker entry below.
+    - "batch-kit"
   allow:
     # The composite action's public `uses:` reference; the action is only
     # reachable under this owner path, so it cannot be made org-neutral.
