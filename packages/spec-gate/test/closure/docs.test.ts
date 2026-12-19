@@ -52,15 +52,15 @@ describe("docs/closure.md", () => {
     );
   });
 
-  it("makes the merge method keep those commits and names not-on-head as the squash symptom", () => {
+  it("makes the merge method keep those commits and names not-on-head as the symptom of a squash or a rebase merge", () => {
     expect(flatDoc).toContain(
-      "The merge method is therefore part of the evidence and not of the report: the work must reach the default branch by a merge commit or a rebase, which keep the test-only commit of a `red-first` row, and every commit its envelopes name, reachable from the head, while a squash drops them out of that history",
+      "The merge method is therefore part of the evidence and not of the report: the work must reach the default branch by a merge commit (or a fast-forward), which keeps the test-only commit of a `red-first` row, and every commit its envelopes name, reachable from the head. A squash drops those commits out of that history, and a rebase merge replaces them by new commits with other ids",
     );
     expect(flatDoc).toContain(
-      "The symptom of a squash is `not-on-head`: every envelope recorded at a commit of the branch is listed as ignored with that reason",
+      "The symptom of both is `not-on-head`: every envelope recorded at a commit of the branch is listed as ignored with that reason",
     );
     expect(flatDoc).toContain(
-      "The row falls to `unproven` with reason `no-counted-evidence` when nothing was recorded at a commit the head holds, and with reason `no-red` when a `pass` was recorded again at the squashed commit or later",
+      "The row falls to `unproven` with reason `no-counted-evidence` when nothing was recorded at a commit the head holds, and with reason `no-red` when only a `pass` was recorded again at the commit that landed or later",
     );
   });
 });
