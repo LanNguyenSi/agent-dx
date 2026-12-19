@@ -110,9 +110,10 @@ export interface HygieneResult {
    * (neither the index nor the working tree is a commit). */
   headSha: string | null;
   /** The commit the comparison starts from: the merge-base of `baseSha`
-   * and the head commit (`HEAD` with `staged` or `worktree`), or `baseSha` when there
-   * is none (a warning says why). */
-  mergeBase: string;
+   * and the head commit (`HEAD` with `staged` or `worktree`), or `null` when
+   * there is none (a warning says why; the comparison then starts at
+   * `baseSha`). */
+  mergeBase: string | null;
   maxDeletePercent: number;
   extendOnly: string[];
   /** The declarations this run was given, normalised: leading `./`
@@ -823,6 +824,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
   // or `worktree` the head commit for the merge-base is `HEAD`.
   const headCommit = uncommittedHead ? resolveCommit(gitRoot, "HEAD") : headSha;
   let diffBase = baseSha;
+  let foundMergeBase: string | null = null;
   if (headCommit === undefined || headCommit === null) {
     warnings.push(
       `HEAD does not resolve to a commit: comparing the ${worktree ? "working tree" : "index"} with ${baseSha} directly`,
@@ -831,6 +833,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     const mb = mergeBase(gitRoot, baseSha, headCommit);
     if (mb.sha !== undefined) {
       diffBase = mb.sha;
+      foundMergeBase = mb.sha;
     } else {
       const cause = isShallowRepository(gitRoot)
         ? "shallow clone: the history needed to find a common ancestor may be missing, fetch more history"
@@ -1194,7 +1197,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     head,
     baseSha,
     headSha,
-    mergeBase: diffBase,
+    mergeBase: foundMergeBase,
     maxDeletePercent: maxPct,
     extendOnly,
     intendedDeclarations: [...declaredByPath.values()],

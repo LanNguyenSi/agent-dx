@@ -235,7 +235,10 @@ export interface FuzzySideEffectHint {
   /** The touched lines the normalisation changes. */
   lines: SideEffectLine[];
   /** Each distinct character the normalisation changes on those lines,
-   * as `<char> (U+XXXX) -> <replacement>`, plus `trailing whitespace`. */
+   * as `<char> (U+XXXX) -> <replacement>`, plus `trailing whitespace`. A
+   * replacement that is empty or only whitespace is named by its code
+   * points (`U+0020 (space)`, or `nothing` for an empty one) because it
+   * shows as blank; a visible replacement is printed as it is. */
   changed_characters: string[];
   /** The text of the file the old text matched, when it lies on one line
    * and is found exactly once there: use it as `old` for an exact match. */
@@ -248,6 +251,20 @@ const MAX_EXACT_SEARCH_LINE = 1000;
 
 function codePoint(ch: string): string {
   return `U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+/** How a replacement is spelled in `changed_characters`: a visible text as
+ * it is, an empty or whitespace-only one by its code points, so that a
+ * special space turned into a plain space does not read as a blank. */
+function describeReplacement(to: string): string {
+  if (to === "") return "nothing";
+  if (!/^\s+$/u.test(to)) return to;
+  return [...to]
+    .map((ch) => {
+      const word = ch === " " ? "space" : ch === "\t" ? "tab" : undefined;
+      return word === undefined ? codePoint(ch) : `${codePoint(ch)} (${word})`;
+    })
+    .join(" ");
 }
 
 /** Every text on `line` that normalizes to `needle` under `tier`,
@@ -307,7 +324,8 @@ export function fuzzySideEffectHint(
     if (core !== original) changed.add("trailing whitespace");
     for (const ch of core) {
       const to = normalizeCharForTier(ch, tier);
-      if (to !== ch) changed.add(`${ch} (${codePoint(ch)}) -> ${to}`);
+      if (to !== ch)
+        changed.add(`${ch} (${codePoint(ch)}) -> ${describeReplacement(to)}`);
     }
   }
   const needle = normalizeForTier(old, tier);

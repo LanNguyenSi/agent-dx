@@ -751,6 +751,115 @@ describe("summary helpers", () => {
     expect(roomy).toContain(`raise -m or read the full result: ${longPath}`);
   });
 
+  describe("renderProbeSummary: long log paths give way before mutant lines do", () => {
+    // Recognized vitest output, so no build-failure detection line shares
+    // the budget with the lines under test.
+    const killedRow = (index: number, logPath: string) => ({
+      index,
+      mutant: { file: "src/a.ts", line: index },
+      mutation_probe: {
+        result: "killed",
+        expectation: "met",
+        restored_verified: true,
+      },
+      test: { stdoutTail: " Tests  1 failed (1)", logPath },
+    });
+    const longDir = `/var/folders/8v/${"x".repeat(40)}/T/agent-primitives/${"y".repeat(72)}`;
+    const planOf = (rows: ReturnType<typeof killedRow>[]) => ({
+      status: "killed",
+      plan: {
+        results: rows,
+        summary: { total: rows.length, killed: rows.length, met: rows.length },
+      },
+    });
+    const three = planOf(
+      [1, 2, 3].map((i) => killedRow(i, `${longDir}/mutant-${i}.log`)),
+    );
+
+    it("a path-heavy plan that did not fit prints every mutant line with file names and names the directory once", () => {
+      expect(longDir.length + "/mutant-1.log".length).toBeGreaterThan(150);
+      const plain = renderProbeSummary(three);
+      expect(plain).toContain(`log=${longDir}/mutant-1.log`);
+      expect(plain.length).toBeGreaterThan(700);
+      const text = renderProbeSummary(three, 700);
+      expect(text.length).toBeLessThanOrEqual(700);
+      expect(text).not.toContain("omitted");
+      expect(text.match(/^#\d src\/a\.ts:\d \| killed/gm)).toHaveLength(3);
+      expect(text).toContain("| log=mutant-3.log\n");
+      expect(text).not.toContain(`log=${longDir}`);
+      expect(text.split(`logs: ${longDir}\n`)).toHaveLength(2);
+    });
+
+    it("a summary that fits -m prints the full paths, byte for byte what it printed before", () => {
+      const text = renderProbeSummary(three, plainLength(three));
+      expect(text).toBe(renderProbeSummary(three));
+      expect(text).toContain(`log=${longDir}/mutant-2.log`);
+      expect(text).not.toContain("logs:");
+    });
+
+    it("lines are omitted only when the shortened summary still does not fit, and the directory line stays", () => {
+      const six = planOf(
+        [1, 2, 3, 4, 5, 6].map((i) =>
+          killedRow(i, `${longDir}/mutant-${i}.log`),
+        ),
+      );
+      const text = renderProbeSummary(six, 720);
+      expect(text.length).toBeLessThanOrEqual(720);
+      expect(text).toContain("... 2 more mutant lines omitted (-m 720");
+      expect(text).toContain(`logs: ${longDir}\n`);
+      expect(text).toContain("| log=mutant-4.log\n");
+      expect(text).not.toContain("log=mutant-5.log");
+    });
+
+    it("a log outside the shared directory stays absolute, and one alone in its directory is not a shared one", () => {
+      const mixed = planOf([
+        killedRow(1, `${longDir}/mutant-1.log`),
+        killedRow(2, `${longDir}/mutant-2.log`),
+        killedRow(3, "/elsewhere/mutant-3.log"),
+      ]);
+      const text = renderProbeSummary(mixed, 600);
+      expect(text).toContain("| log=mutant-1.log\n");
+      expect(text).toContain("| log=/elsewhere/mutant-3.log\n");
+      const apart = planOf([
+        killedRow(1, `${longDir}/mutant-1.log`),
+        killedRow(2, "/other/dir/mutant-2.log"),
+      ]);
+      const small = renderProbeSummary(apart, 250);
+      expect(small).not.toContain("logs:");
+    });
+
+    it("baseline lines of a plan with several commands name their logs the same way", () => {
+      const rows = [1, 2].map((i) => ({
+        ...killedRow(i, `${longDir}/mutant-${i}.log`),
+        baseline_index: i - 1,
+        test_command: `npm run t${i}`,
+      }));
+      const input = {
+        status: "killed",
+        plan: {
+          results: rows,
+          baselines: [1, 2].map((i) => ({
+            index: i - 1,
+            command: `npm run t${i}`,
+            status: "passed",
+            logPath: `${longDir}/baseline-${i}.log`,
+            entries: [i],
+          })),
+          summary: { total: 2, killed: 2, met: 2 },
+        },
+      };
+      const text = renderProbeSummary(input, 800);
+      expect(text.length).toBeLessThanOrEqual(800);
+      expect(text).toContain(`log=baseline-2.log | test=npm run t2\n`);
+      expect(text).toContain(`| log=mutant-2.log | test=npm run t2\n`);
+      expect(text).toContain(`logs: ${longDir}\n`);
+    });
+
+    function plainLength(input: ReturnType<typeof planOf>): number {
+      return renderProbeSummary(input).length;
+    }
+  });
+
   it("renderProbeSummary keeps the totals line and drops the note under a tiny maxChars", () => {
     const planInput = {
       status: "usage_error",

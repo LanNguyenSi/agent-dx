@@ -637,7 +637,13 @@ A `fuzzy_side_effect` edit carries `side_effect`:
 - `lines`: each touched line the normalisation changes, as `original` and
   `normalized`, with whitespace made visible.
 - `changed_characters`: each character the normalisation changes there,
-  as `<char> (U+XXXX) -> <replacement>`, and `trailing whitespace`.
+  as `<char> (U+XXXX) -> <replacement>`, and `trailing whitespace`. A
+  replacement that is whitespace or empty is named, not printed, since it
+  would read as blank: `U+0020 (space)` (several for a longer one, `U+0009
+  (tab)` for a tab, `nothing` for an empty one), so a no-break space turned into
+  a plain space reads `(U+00A0) -> U+0020 (space)` after the character
+  itself. A visible
+  replacement (a quote, a dash) is printed as it is.
 - `exact_text`: for a one-line `old`, the text of the file it matched,
   when exactly one such text is on the touched lines; use it as `old`.
 - `message`: one line summing up the above (also the edit's `detail`).

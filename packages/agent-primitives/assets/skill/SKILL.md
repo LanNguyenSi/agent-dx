@@ -318,10 +318,12 @@ is applied and the remaining mutants are reported `not_run`), or a wrong
 invocation. The plan's own top-level `status` and exit code reflect that
 expectation aggregate, not a raw survived count: read `expectation`
 (`"met"`/`"violated"`) for the plan's own verdict; per-mutant outcomes
-are in `results[i].status`/`mutation_probe.result`. Past about eight
-mutants the envelope no longer fits the
-default `-m 8000` and is reduced to it (`truncated: true`, entries
-losing their `test` phase, the tail of `results` replaced by a marker):
+are in `results[i].status`/`mutation_probe.result`. Past about seven
+mutants sharing one command, or about five with a command of their own
+(measured), the envelope no longer fits the
+default `-m 8000` and is reduced to it (`truncated: true`, each result's
+`test_command` left out first, then entries losing their `test` phase and
+the tail of `results` replaced by a marker):
 raise `-m` or read the full result at the `result-full-*.json` path in
 `logs` (a reduced envelope also carries that path, absolute, as the
 top-level `fullResult`; absent when no full result was written);

@@ -2436,11 +2436,23 @@ describe("drift (symbolic base that moved after the branch point)", () => {
     const result = await drift({ cwd: repo, base: baseSha, head: "orphan" });
     expect(result.baseSha).toBe(baseSha);
     expect(result.headSha).toBe(orphanSha);
-    expect(result.mergeBase).toBe(baseSha);
+    expect(result.mergeBase).toBeNull();
     expect(result.warnings).toContain(
       `no merge-base between ${baseSha} and ${orphanSha} (no common ancestor): diffing the two trees directly`,
     );
     expect(result.removedIdentifiers.map((r) => r.name)).toContain("dropped");
+    const printed = await spawnCli([
+      "-C",
+      repo,
+      "drift",
+      "--base",
+      baseSha,
+      "--head",
+      "orphan",
+      "--print",
+      "merge_base",
+    ]);
+    expect(JSON.parse(printed.stdout)).toEqual({ merge_base: null });
   });
 
   it("names a shallow clone as the likely cause when no merge-base is found", async () => {

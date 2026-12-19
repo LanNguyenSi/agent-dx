@@ -1997,7 +1997,10 @@ describe("renderProbeSummary(): a marked row is counted on one detection line", 
 });
 
 describe("renderProbeSummary(): the detection lines outlast the mutant rows under -m", () => {
-  const LOG = `/logs/exec-${"x".repeat(40)}.log`;
+  // One log directory per row: these tests are about which lines the budget
+  // keeps, and rows that share a directory would get shorter lines.
+  const logOf = (index: number): string =>
+    `/logs/${index}/exec-${"x".repeat(40)}.log`;
   const VITEST_TAIL =
     " FAIL  a.test.ts > a > b\n Test Files  1 failed (1)\n      Tests  1 failed (1)\n";
   const plain = (index: number) => ({
@@ -2011,7 +2014,7 @@ describe("renderProbeSummary(): the detection lines outlast the mutant rows unde
       expectation: "met",
       restored_verified: true,
     },
-    test: { stdoutTail: VITEST_TAIL, stderrTail: "", logPath: LOG },
+    test: { stdoutTail: VITEST_TAIL, stderrTail: "", logPath: logOf(index) },
   });
   const marked = (index: number, state: string, detail: string) => ({
     ...plain(index),
@@ -2023,14 +2026,14 @@ describe("renderProbeSummary(): the detection lines outlast the mutant rows unde
     test: {
       stdoutTail: "src/a.ts(1,1): error TS2322: x\nTypeError: y\n",
       stderrTail: "",
-      logPath: LOG,
+      logPath: logOf(index),
     },
   });
   const unknown = (index: number) => ({
     ...plain(index),
     file: "a.py",
     mutant: { file: "a.py", line: index + 1 },
-    test: { stdoutTail: "boom\n", stderrTail: "", logPath: LOG },
+    test: { stdoutTail: "boom\n", stderrTail: "", logPath: logOf(index) },
   });
   const AMBIGUOUS =
     "build-failure detection ambiguous for 1 killed mutant; check their logs or use --no-build-detect";

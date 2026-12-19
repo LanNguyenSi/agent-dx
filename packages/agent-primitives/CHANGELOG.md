@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`hygiene` and `drift` report `merge_base: null` when there is no merge-base.** Unrelated histories, a shallow clone missing the history, and (for `hygiene`) a missing `HEAD` commit made the field carry `base_sha` instead, which read as a found merge-base. The comparison, the verdict, the exit code and the warning are unchanged, and `--print merge_base` prints the `null`. With a merge-base nothing changes.
+- **`engines.node` is `>=22`** in `package.json` and `package-lock.json`; the README requirement and the `doctor` install hint for node say the same.
+- **`probe --plan` leaves each result's `test_command` out of an envelope that does not fit `-m`, before any other evidence is cut.** Every result repeated its baseline group's command, so a plan with a long command per mutant lost entries early. The `baseline_index` stays and the command is still in `plan.baselines[]`; a warning says so, and the saved full result keeps every field. An envelope that fits keeps `test_command` on every result, byte for byte. The plan-size rule of thumb in `docs/probe.md` and the skill is measured again, for a shared and for a per-mutant command.
+- **`probe --summary` shortens long log paths before it leaves a mutant line out.** When the lines do not fit `-m`, the directory most `log=` paths share is named once on a `logs: <directory>` line and the lines carry file names; lines are omitted only if that still does not fit. A summary that fits prints the same text as before, and a log elsewhere stays absolute.
+- **`patch` names a replacement that is whitespace or empty by its code point.** `changed_characters` and the hint message of a refused fuzzy match printed U+00A0 turned into a plain space as a blank (`... ->  `); they now read `U+0020 (space)`, and `nothing` for an empty one. A visible replacement (quotes, dashes) keeps its spelling.
+
+### Fixed
+
+- **`verify --repeat` reports a warning once when the runs' copies differ only in the run's own log path.** The three `--pass-regex` warnings that end in `see <log>` were repeated once per run; the first run's wording and log are kept, and warnings that differ in anything else stay separate.
+- **`worktree remove` names the gitlink state correctly.** The refusal of a tracked submodule path with files said "no .git entry", which is untrue when a link or fifo named `.git` is there; it now says there is no `.git` directory or gitdir file. Reason, details and exit code are unchanged.
+
 ## [0.26.1] - 2026-12-18
 
 ### Fixed

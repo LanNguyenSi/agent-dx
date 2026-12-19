@@ -2390,6 +2390,49 @@ describe("verify: --repeat", () => {
     expect(result.status).toBe("pass");
   });
 
+  it.each([
+    {
+      title: "the pattern not matching in every run",
+      responses: [{ exitCode: 1, stdoutTail: "nothing" }],
+      stem: "test: --pass-regex (^OK \\() did not match the check's output; see ",
+      expected: 1,
+    },
+    {
+      title: "a matched pattern over a non-zero exit code that differs per run",
+      responses: [
+        { exitCode: 1, stdoutTail: "OK (1 test)" },
+        { exitCode: 2, stdoutTail: "OK (1 test)" },
+      ],
+      stem: "test: --pass-regex (^OK \\() matched",
+      expected: 2,
+    },
+  ])(
+    "warnings of the same check that differ only in the run's own log path appear once, naming the first run's log: $title",
+    async ({ responses, stem, expected }) => {
+      const cwd = makeTmpDir();
+      writePackageJson(cwd, { test: "te" });
+      const logDir = makeTmpDir();
+      const { fn } = makeSequencedStubExec({
+        "npm run test --silent": responses,
+      });
+      const result = await verify({
+        cwd,
+        logDir,
+        checks: ["test"],
+        execFn: fn,
+        repeat: 3,
+        passRegexes: { test: compilePassRegex("^OK \\(") },
+      });
+      const own = result.warnings.filter((w) => w.startsWith(stem));
+      expect(own).toHaveLength(expected);
+      const logs = result.fullChecks?.[0]?.runLogs ?? [];
+      expect(logs.length).toBeGreaterThan(1);
+      expect(own[0]).toContain(logs[0].logPath);
+      for (const w of own)
+        expect(w).not.toContain(logs[logs.length - 1].logPath);
+    },
+  );
+
   it("every run failing is a fail with flaky false (the runs agreed, which is not flakiness)", async () => {
     const cwd = makeTmpDir();
     writePackageJson(cwd, { test: "te" });

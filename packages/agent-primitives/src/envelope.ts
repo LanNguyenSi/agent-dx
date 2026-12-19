@@ -137,6 +137,18 @@ export interface EnvelopeInput {
    */
   keepWhole?: readonly string[];
   /**
+   * Fields of `extra` reported whole while the envelope fits `maxChars`
+   * and left out first, before any structural cap cuts anything else,
+   * once it does not: for a value another field already carries (a row's
+   * command that also sits in a table of commands), so that the copy goes
+   * before evidence nobody else holds. `path` is dotted, a `*` segment
+   * stands for every element of an array, and a path that is not there
+   * leaves nothing out. `note` is the warning that says so; it is added
+   * only when something was left out. The full result file the reduction
+   * saves keeps every field.
+   */
+  dropFirst?: readonly { path: string; note: string }[];
+  /**
    * Requested serialized-envelope bound. Defaults to 8000. This is a
    * request, not an unconditional guarantee: the fixed envelope fields
    * (see PROTECTED_KEYS below) are never cut, so the real floor is
@@ -608,6 +620,29 @@ function pushOverrunWarning(
   envelope.warnings = [...baseWarnings, overrunWarning(finalLength, maxChars)];
 }
 
+/** Removes the value at `path` (see `EnvelopeInput.dropFirst`) from every
+ * place it is found in `root`; returns how many were removed. */
+function removeAtPath(root: unknown, segments: readonly string[]): number {
+  if (segments.length === 0 || root === null || typeof root !== "object") {
+    return 0;
+  }
+  const [head, ...rest] = segments;
+  if (head === "*") {
+    if (!Array.isArray(root)) return 0;
+    return root.reduce<number>(
+      (count, element) => count + removeAtPath(element, rest),
+      0,
+    );
+  }
+  if (Array.isArray(root) || !Object.hasOwn(root, head)) return 0;
+  const record = root as Record<string, unknown>;
+  if (rest.length === 0) {
+    delete record[head];
+    return 1;
+  }
+  return removeAtPath(record[head], rest);
+}
+
 /**
  * Build the final envelope: deep-copies `extra` (the caller's object is
  * never read again after the copy, so it is never mutated by anything
@@ -788,6 +823,18 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
     return { envelope, exitCode: exitCodeForStatus(input.status) };
   }
   base.truncated = true;
+  // The fields the caller marked as a copy of something the envelope holds
+  // elsewhere go first: they leave `searchPayload` (not `payload`) before
+  // the search below cuts anything else (the full result was written from
+  // `payload`, so it keeps them), and the warning says so. It is added
+  // ahead of every fit check, so the bound accounts for its size.
+  let searchPayload = payload;
+  for (const { path: dropPath, note } of input.dropFirst ?? []) {
+    const trimmed = structuredClone(searchPayload);
+    if (removeAtPath(trimmed, dropPath.split(".")) === 0) continue;
+    searchPayload = trimmed;
+    warnings.push(note);
+  }
   // A reduced result names the complete one in a field of its own: the
   // path also sits in `logs`, but only as the last entry of a list that
   // may be long (relative only for a library caller that passes a
@@ -818,7 +865,7 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
     passes++;
     const candidate = {
       ...base,
-      ...applyCaps(payload, limits, input.keepWhole ?? []),
+      ...applyCaps(searchPayload, limits, input.keepWhole ?? []),
       ...pointer,
     };
     if (serializedLength(candidate) > effectiveMaxChars) return false;
@@ -853,7 +900,7 @@ export function buildEnvelope(input: EnvelopeInput): EnvelopeOutput {
   // depth limits explicitly at the narrowest breadth caps and keep the
   // first structure that fits: a two-level sketch of a result says more
   // than its absence.
-  if (best === skeleton && Object.keys(payload).length > 0) {
+  if (best === skeleton && Object.keys(searchPayload).length > 0) {
     const narrowest = limitsForScale(baseLimits, MIN_SCALE);
     for (const maxDepth of FALLBACK_DEPTHS) {
       if (fitsWithLimits({ ...narrowest, maxDepth })) break;

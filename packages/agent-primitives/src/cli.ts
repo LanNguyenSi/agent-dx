@@ -2526,6 +2526,15 @@ async function runProbePlanCommand(
     // they are looking at is missing -- and that the full result named
     // in `logs` carries the rest.
     keepWhole: ["plan.summary"],
+    // Each result repeats its baseline group's command, which
+    // `plan.baselines[]` holds once per command: a plan with long commands
+    // that does not fit loses the repeats before any other evidence.
+    dropFirst: [
+      {
+        path: "plan.results.*.test_command",
+        note: "plan.results[].test_command left out to fit -m: each result's baseline_index names its command in plan.baselines[], and the full result keeps every field",
+      },
+    ],
     maxChars: global.maxChars,
     logDir: global.logDir,
   };

@@ -1997,6 +1997,9 @@ describe("worktree remove and sweep: files whose edits git status does not show"
       if (row.outcome === "worktree_dirty") {
         expect(r.json.details.gitlinks).toEqual(["sub"]);
         expect(r.json.message).toContain("sub is tracked as a submodule");
+        expect(r.json.message).toContain(
+          "and no .git directory or gitdir file (no submodule checkout)",
+        );
         expect(r.json.message).toContain("--force");
         expect(fs.readFileSync(path.join(wt, "sub/f.txt"), "utf8")).toBe(
           "work\n",
@@ -2006,7 +2009,7 @@ describe("worktree remove and sweep: files whose edits git status does not show"
     },
   );
 
-  it("names every gitlink directory that holds files and no .git entry, the first three in the message", async () => {
+  it("names every gitlink directory that holds files and no .git directory or gitdir file, the first three in the message", async () => {
     const { f, wt } = pushedWorktree((dir) => {
       for (const name of ["s1", "s2", "s3", "s4"]) {
         git(dir, [

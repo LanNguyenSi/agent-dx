@@ -227,6 +227,9 @@ function mutantLine(
   /** The `test=` column, appended last so every column before it stays
    * where a plan naming one command has always printed it. */
   testCommand?: string,
+  /** How the `log=` path is printed: as it is, or shortened to a file
+   * name under the shared log directory (see `shareLogDirectory`). */
+  fmtLog: (logPath: string) => string = (logPath) => logPath,
 ): string {
   const rawFile = row.mutant?.file ?? row.file;
   const file =
@@ -281,7 +284,7 @@ function mutantLine(
     // passed, so an error-shaped line in its output is noise, and a
     // build-failed one never ran a test at all.
     `failing=${verdict === "killed" ? firstFailingLine(row.test) : "-"}`,
-    `log=${escapeLine(log || "-")}`,
+    `log=${escapeLine(log ? fmtLog(log) : "-")}`,
     ...(testCommand !== undefined ? [`test=${textLine(testCommand)}`] : []),
     // Last, after `test=`: the line a refused mutant's `-M` target was
     // looked for on, which the refusal's `line_content` quotes.
@@ -295,7 +298,11 @@ function mutantLine(
 /** One line per baseline of a plan naming more than one test command:
  * its position, its status (with the reason a failed one carries), the
  * mutants measured against it, its log, and its command, last. */
-function baselineLine(entry: SummaryBaselineLike, position: number): string {
+function baselineLine(
+  entry: SummaryBaselineLike,
+  position: number,
+  fmtLog: (logPath: string) => string = (logPath) => logPath,
+): string {
   const status = escapeLine(entry.status ?? "-");
   return [
     `baseline[${String(entry.index ?? position)}]`,
@@ -303,7 +310,7 @@ function baselineLine(entry: SummaryBaselineLike, position: number): string {
       ? `${status}(${escapeLine(entry.reason)})`
       : status,
     `entries=${entry.entries !== undefined && entry.entries.length > 0 ? entry.entries.join(",") : "-"}`,
-    `log=${escapeLine(entry.logPath ?? "-")}`,
+    `log=${escapeLine(entry.logPath === undefined ? "-" : fmtLog(entry.logPath))}`,
     `test=${textLine(entry.command ?? "-")}`,
   ].join(" | ");
 }
@@ -327,6 +334,64 @@ export function renderProbeSummary(
   input: SummaryInput,
   maxChars: number = Number.POSITIVE_INFINITY,
 ): string {
+  const printedLogs: string[] = [];
+  const plain = renderSummaryAttempt(input, maxChars, undefined, printedLogs);
+  if (plain.omittedRows === 0) return plain.text;
+  // Mutant lines were dropped: the long log paths are the first thing to
+  // give. The directory most of them share is named on one line and the
+  // lines carry file names; a log elsewhere stays absolute.
+  const logDir = sharedLogDirectory(printedLogs);
+  if (logDir === undefined) return plain.text;
+  const shortened = renderSummaryAttempt(input, maxChars, logDir, []);
+  return shortened.omittedRows < plain.omittedRows &&
+    shortened.text.includes(logDirectoryLine(logDir, input.cwd))
+    ? shortened.text
+    : plain.text;
+}
+
+/** The directory that holds the most of the printed log paths, when it
+ * holds at least two (naming it once then costs less than it saves). */
+function sharedLogDirectory(logs: string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const log of logs) {
+    if (!path.isAbsolute(log)) continue;
+    const dir = path.dirname(log);
+    counts.set(dir, (counts.get(dir) ?? 0) + 1);
+  }
+  let best: string | undefined;
+  let bestCount = 1;
+  for (const [dir, count] of counts) {
+    if (count > bestCount) {
+      best = dir;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/** The one line that names the directory the shortened `log=` columns
+ * are under. */
+function logDirectoryLine(logDir: string, cwd: string | undefined): string {
+  return `logs: ${escapeLine(relativeTo(cwd, logDir))}`;
+}
+
+function renderSummaryAttempt(
+  input: SummaryInput,
+  maxChars: number,
+  /** When set, a log directly under it prints as its file name and one
+   * line names the directory. */
+  logDir: string | undefined,
+  /** Receives every log path the lines would print, as they are. */
+  printedLogs: string[],
+): { text: string; omittedRows: number } {
+  const fmtLog = (logPath: string): string => {
+    printedLogs.push(logPath);
+    return logDir !== undefined &&
+      path.isAbsolute(logPath) &&
+      path.dirname(logPath) === logDir
+      ? path.basename(logPath)
+      : logPath;
+  };
   const lines: string[] = [];
   const baselineLines: string[] = [];
   let counts: Record<string, number>;
@@ -408,12 +473,13 @@ export function renderProbeSummary(
           severalCommands
             ? (row.test_command ?? group?.command ?? "-")
             : undefined,
+          fmtLog,
         ),
       );
     }
     if (severalCommands) {
       for (const [position, entry] of baselines.entries()) {
-        baselineLines.push(baselineLine(entry, position));
+        baselineLines.push(baselineLine(entry, position, fmtLog));
       }
     }
     const s = input.plan.summary ?? {};
@@ -442,6 +508,8 @@ export function renderProbeSummary(
           },
           input.baseline?.logPath ?? "",
           input.cwd,
+          undefined,
+          fmtLog,
         ),
       );
     }
@@ -493,7 +561,12 @@ export function renderProbeSummary(
   const layout = (
     extras: string[],
   ): { text: string; intact: boolean; keptRows: number } => {
-    const tail: string[] = [...extras, ...baselineLines, totals];
+    const tail: string[] = [
+      ...extras,
+      ...(logDir !== undefined ? [logDirectoryLine(logDir, input.cwd)] : []),
+      ...baselineLines,
+      totals,
+    ];
     // The `note:` is chosen by one precedence rule (see
     // `SummaryInput.refusal`): an explicit `message` first, then the
     // refusal's own text (carried explicitly, not looked for in
@@ -673,10 +746,14 @@ export function renderProbeSummary(
       (!candidate.rows || attempt.keptRows >= requiredRows) &&
       (!candidate.fits || attempt.text.length <= maxChars)
     ) {
-      return attempt.text;
+      return {
+        text: attempt.text,
+        omittedRows: lines.length - attempt.keptRows,
+      };
     }
   }
-  return layout(heading).text;
+  const fallback = layout(heading);
+  return { text: fallback.text, omittedRows: lines.length - fallback.keptRows };
 }
 
 /** Longest printed `reason` of an expected survivor. */

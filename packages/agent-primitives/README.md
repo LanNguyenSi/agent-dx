@@ -60,7 +60,7 @@ environment pins one release with `@<version>` (`agent-primitives@<version>`
 or `npm install -g agent-primitives@<version>`), as
 [`docs/init.md`](docs/init.md) does in its upgrade sequence.
 
-Requires Node >= 20 and git (2.35 or newer for `probe`'s default
+Requires Node >= 22 and git (2.35 or newer for `probe`'s default
 worktree isolation; `doctor` reports its `git-version` check ok from
 2.36).
 

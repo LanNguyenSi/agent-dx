@@ -7423,6 +7423,59 @@ describe("cli: probe --plan with a test command per mutant", () => {
     ]);
   }, 30000);
 
+  it("a plan with a long command per mutant that does not fit -m leaves test_command out of the results first, and the saved full result keeps it", async () => {
+    const { repo, logs } = initRepo();
+    const commands = [1, 2, 3].map(
+      (n) => `node fixture.test.js # ${String(n).repeat(1200)}`,
+    );
+    const run = await spawnCli([
+      "-C",
+      repo,
+      "-l",
+      logs,
+      "probe",
+      "--plan",
+      writePlan(logs, {
+        isolation: "inplace",
+        mutants: commands.map((test) => ({
+          file: "fixture.js",
+          line: 2,
+          replace: "  return false;",
+          test,
+        })),
+      }),
+    ]);
+    expect(run.code).toBe(0);
+    expect(run.stdout.length).toBeLessThanOrEqual(8000);
+    const parsed = JSON.parse(run.stdout);
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.warnings).toEqual([
+      expect.stringContaining("plan.results[].test_command left out"),
+    ]);
+    // Every result is still there with its group; only the repeated
+    // command went, and the table of commands still names each one.
+    expect(parsed.plan.results).toHaveLength(3);
+    for (const [i, result] of parsed.plan.results.entries()) {
+      expect(result).not.toHaveProperty("test_command");
+      expect(result.baseline_index).toBe(i);
+      expect(result.status).toBe("killed");
+    }
+    expect(
+      parsed.plan.baselines.map((b: { command: string }) =>
+        b.command.slice(0, 30),
+      ),
+    ).toEqual(commands.map((c) => c.slice(0, 30)));
+    // The complete result is what the envelope's `logs` names.
+    const fullPath = parsed.logs.find((l: string) =>
+      /result-full-.+\.json$/.test(l),
+    );
+    const full = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+    expect(
+      full.plan.results.map((r: { test_command: string }) => r.test_command),
+    ).toEqual(commands);
+    expect(full.warnings).toEqual([]);
+  }, 30000);
+
   it("a plan naming two commands lists both baseline logs, in group order, before the result-full entry", async () => {
     const { repo, logs } = initRepo();
     const second = "node fixture.test.js && true";
