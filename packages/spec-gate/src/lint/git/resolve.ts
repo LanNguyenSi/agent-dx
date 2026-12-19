@@ -30,6 +30,7 @@ import {
 import { LintGitError, runGit } from "./exec.js";
 import {
   assertCommit,
+  assertFullRefName,
   isAncestor,
   isShallow,
   mergeBase,
@@ -61,6 +62,15 @@ export interface GitRequest {
  */
 export interface ResolveOptions {
   callerMeasures?: boolean;
+  /**
+   * The commit the caller already resolved `--default-ref` to. It is then
+   * the default commit and the ref is not read again: the name of the ref is
+   * validated as before, the commit must be the full id of a commit of the
+   * repository, and everything that follows (the ancestry of `--base`, the
+   * merge base) is judged against it. Whether the ref still names it is for
+   * the caller to compare at the moment that matters to it.
+   */
+  defaultCommit?: string;
 }
 
 /**
@@ -151,7 +161,7 @@ export function resolveGitInputs(
     // Both are validated, so a bad value never goes unseen.
     const defaultCommit =
       request.defaultRef !== undefined
-        ? resolveRefFlag(toplevel, request.defaultRef)
+        ? resolveRefFlag(toplevel, request.defaultRef, options.defaultCommit)
         : undefined;
     const baseCommit =
       request.base !== undefined
@@ -218,8 +228,23 @@ export function resolveGitInputs(
 
 class FlagError extends Error {}
 
-function resolveRefFlag(repo: string, ref: string): string {
+function resolveRefFlag(repo: string, ref: string, handed?: string): string {
   try {
+    if (handed !== undefined) {
+      // The name is tested as for a ref that is read; the ref is not read.
+      assertFullRefName(repo, ref);
+      try {
+        assertCommit(repo, handed);
+      } catch (err) {
+        if (err instanceof LintGitError && err.code === "not-a-commit") {
+          throw new FlagError(
+            "defaultCommit is not the full id of a commit in the repository",
+          );
+        }
+        throw err;
+      }
+      return handed;
+    }
     return resolveRef(repo, ref);
   } catch (err) {
     if (!(err instanceof LintGitError)) throw err;

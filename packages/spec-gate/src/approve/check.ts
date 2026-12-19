@@ -1731,6 +1731,12 @@ export async function checkApproval(
     // A value that only reads as true or false does not pick a mode.
     return refuse("merged must be true or false");
   }
+  if (
+    request.defaultCommit !== undefined &&
+    typeof request.defaultCommit !== "string"
+  ) {
+    return refuse("defaultCommit must be the full id of a commit");
+  }
   const mode: ApproveMode = request.merged === true ? "merged" : "open";
   const dir = path.resolve(request.specDir);
   let dirStat: fs.Stats;
@@ -1742,7 +1748,8 @@ export async function checkApproval(
   if (!dirStat.isDirectory()) {
     return refuse("the spec directory is not a directory, or is a link");
   }
-  // The check derives its own measuring base and history check below.
+  // The check derives its own measuring base and history check below. A
+  // default commit the caller resolved is judged like one resolved here.
   const resolved = resolveGitInputs(
     dir,
     {
@@ -1750,14 +1757,20 @@ export async function checkApproval(
       defaultRef: request.defaultRef,
       ...(request.base !== undefined ? { base: request.base } : {}),
     },
-    { callerMeasures: true },
+    {
+      callerMeasures: true,
+      ...(request.defaultCommit !== undefined
+        ? { defaultCommit: request.defaultCommit }
+        : {}),
+    },
   );
   if (!resolved.ok) return refuse(resolved.message);
   const git = resolved.git!;
-  // The default ref is resolved once, by the call above, and the whole check
-  // works from that commit: the ancestry checks, the diff base, the settings
-  // and the report all belong to it. The one further read is the comparison
-  // after the final lint.
+  // The default ref is resolved once, by the call above or by the caller that
+  // handed `defaultCommit`, and the whole check works from that commit: the
+  // ancestry checks, the diff base, the settings and the report all belong to
+  // it. The one read of the ref in the check is the comparison after the
+  // final lint, which holds for a handed commit as for a resolved one.
   const defaultCommit = resolved.defaultCommit!;
   const specPath = specPathIn(git.repo, dir);
   // Who may approve and where the specs live is what the default branch

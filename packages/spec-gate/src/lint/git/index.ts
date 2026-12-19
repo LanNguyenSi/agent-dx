@@ -97,14 +97,10 @@ export function resolveHead(repo: string): string {
 }
 
 /**
- * Resolves a full ref name (`refs/remotes/origin/main`) to the full id of a
- * commit, offline and exactly: a short name is refused, so a branch cannot
- * stand in for a tag of the same name, and an annotated tag peels to its
- * commit. `ref-invalid` for a value that is not a valid full ref name,
- * `ref-unresolvable` for one that names no ref in `repo`, `not-a-commit` for
- * a ref that does not lead to a commit.
+ * Throws `ref-invalid` unless `ref` is a valid full ref name under `refs/`:
+ * the form is tested, the ref is not read.
  */
-export function resolveRef(repo: string, ref: string): string {
+export function assertFullRefName(repo: string, ref: string): void {
   if (
     !REF_NAME_RE.test(ref) ||
     runGit(repo, ["check-ref-format", ref]).status !== 0
@@ -114,6 +110,18 @@ export function resolveRef(repo: string, ref: string): string {
       "a value is not a valid full ref name under refs/",
     );
   }
+}
+
+/**
+ * Resolves a full ref name (`refs/remotes/origin/main`) to the full id of a
+ * commit, offline and exactly: a short name is refused, so a branch cannot
+ * stand in for a tag of the same name, and an annotated tag peels to its
+ * commit. `ref-invalid` for a value that is not a valid full ref name,
+ * `ref-unresolvable` for one that names no ref in `repo`, `not-a-commit` for
+ * a ref that does not lead to a commit.
+ */
+export function resolveRef(repo: string, ref: string): string {
+  assertFullRefName(repo, ref);
   // `show-ref --verify` matches the full name exactly; `rev-parse` would
   // also try the short-name search rules.
   const shown = runGit(repo, [

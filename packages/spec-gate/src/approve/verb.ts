@@ -90,15 +90,34 @@ function refusal(message: string): ApproveCheckRun {
 }
 
 /**
- * The spec root the adapter is told to ask about: `specs_root` of the
- * settings at the commit `--default-ref` names, as the check reads it. A
- * repository or a ref that cannot be read gives the default root here; the
- * check refuses such an input itself, with its own message, before it asks
- * the host anything.
+ * The commit `--default-ref` names, read once for the whole command: the
+ * spec root of the adapter comes from it and the check is handed the same
+ * commit. A repository or a ref that cannot be read gives `undefined`: the
+ * check is handed no commit and resolves the ref itself, refusing an input
+ * it cannot read with its own message before it asks the host anything. A
+ * ref that has become readable by then is judged against its own settings
+ * while the adapter was made for the default spec root.
  */
-function specsRootOfRequest(repo: string, defaultRef: string): string {
+function defaultCommitOf(repo: string, defaultRef: string): string | undefined {
   try {
-    return specsRootAt(repo, resolveRef(repo, defaultRef));
+    return resolveRef(repo, defaultRef);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The spec root the adapter is told to ask about: `specs_root` of the
+ * settings at `defaultCommit`, as the check reads it. Without a commit, or
+ * with settings that cannot be read, the default root.
+ */
+function specsRootOfRequest(
+  repo: string,
+  defaultCommit: string | undefined,
+): string {
+  if (defaultCommit === undefined) return DEFAULT_SPECS_ROOT;
+  try {
+    return specsRootAt(repo, defaultCommit);
   } catch {
     return DEFAULT_SPECS_ROOT;
   }
@@ -129,7 +148,8 @@ async function attempt(
   }
   const timeout = readHostTimeout(env);
   if (!timeout.ok) return refusal(timeout.message);
-  const specsRoot = specsRootOfRequest(args.repo, args.defaultRef);
+  const defaultCommit = defaultCommitOf(args.repo, args.defaultRef);
+  const specsRoot = specsRootOfRequest(args.repo, defaultCommit);
   const built = buildHost(
     seams.createHost,
     {
@@ -151,6 +171,10 @@ async function attempt(
     repo: args.repo,
     specDir: args.specDir,
     defaultRef: args.defaultRef,
+    // The commit the adapter's spec root was read at: one invocation works
+    // from one default commit. The check still compares the ref with it
+    // after the final lint.
+    ...(defaultCommit !== undefined ? { defaultCommit } : {}),
     ...(args.base !== undefined ? { base: args.base } : {}),
     // Only the flag itself asks for the check after the merge.
     ...(args.merged === true ? { merged: true } : {}),

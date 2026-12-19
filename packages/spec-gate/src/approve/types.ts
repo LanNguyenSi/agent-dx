@@ -350,6 +350,15 @@ export interface ApproveRequest {
   specDir: string;
   /** The full name of the ref that holds the default branch in `repo`. */
   defaultRef: string;
+  /**
+   * The full id of the commit `defaultRef` named when the caller resolved
+   * it, for a caller that read the ref before it called the check. The check
+   * then works from this commit and does not read the ref for it; it never
+   * widens what is approved, because the comparison after the final lint
+   * still asks that `defaultRef` names this very commit (`default-ref-moved`
+   * when it does not). Left out, the check resolves `defaultRef` itself.
+   */
+  defaultCommit?: string;
   /** The full id of the pull request base commit, when the caller has it. */
   base?: string;
   /**
