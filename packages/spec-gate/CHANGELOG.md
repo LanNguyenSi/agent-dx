@@ -21,15 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `approve-check` works from one resolved default ref. The command reads
-  `--default-ref` once, for the spec root the host adapter is made for, and
-  hands that commit to the check as the new optional `defaultCommit` of
-  `ApproveRequest`, which no longer resolves the ref a second time. A ref that
-  moves between the two reads no longer ends as `host-failed` for condition 6
-  when `specs_root` differs: it is `default-ref-moved` in condition 4 (or the
-  lint's own verdict), or a refusal of the layout for the commit the command
-  read. The comparison after the final lint is unchanged, so a commit handed
-  in that the ref does not name is never approved. `checkApproval` without
-  `defaultCommit` resolves the ref itself, as before.
+  `--default-ref` once, takes the spec root of the host adapter from that
+  commit and hands it to the check as the new optional `defaultCommit` of
+  `ApproveRequest`; the check no longer resolves the ref a second time. A move
+  of the ref after that read no longer ends as `host-failed` for condition 6
+  when `specs_root` differs: before the lint reads the ref it is the lint's own
+  verdict, after it `default-ref-moved`. The comparison after the final lint is
+  unchanged, so a commit handed in that the ref does not name is never
+  approved. A ref the command cannot read hands on no commit and the check
+  resolves it itself, as before, as does `checkApproval` without
+  `defaultCommit`.
 
 ## [0.9.0] - 2026-12-18
 

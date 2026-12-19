@@ -316,6 +316,26 @@ describe(
   },
 );
 
+/** The id of an annotated tag object that points at `commit`: an object id that is not a commit id. */
+function tagObjectOf(dir: string, commit: string): string {
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        dir,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  git("tag", "-a", "-m", "tag", "an-annotated-tag", commit);
+  return git("rev-parse", "an-annotated-tag");
+}
+
 describe("the git inputs are refused", { timeout: 60_000 }, () => {
   it.each([
     {
@@ -344,7 +364,7 @@ describe("the git inputs are refused", { timeout: 60_000 }, () => {
         "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
     },
     {
-      name: "a commit handed in, and the default ref has a character no full ref name of the lint holds",
+      name: "a commit handed in, and the default ref has a character outside the set of a full ref name",
       over: (s: { c1: string }) => ({
         defaultRef: "refs/remotes/origin/a@b",
         defaultCommit: s.c1,
@@ -353,19 +373,39 @@ describe("the git inputs are refused", { timeout: 60_000 }, () => {
         "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
     },
     {
+      name: "a commit handed in, and the default ref is a name git refuses",
+      over: (s: { c1: string }) => ({
+        defaultRef: "refs/remotes/origin/a..b",
+        defaultCommit: s.c1,
+      }),
+      message:
+        "approve-check: --default-ref is not a valid full ref name under refs/ (for example refs/remotes/origin/main)",
+    },
+    {
       name: "a commit handed in that is not in the repository",
       over: () => ({ defaultCommit: "0".repeat(40) }),
-      message: "approve-check: --default-ref does not resolve to a commit",
+      message:
+        "approve-check: defaultCommit is not the full id of a commit in the repository",
     },
     {
       name: "a commit handed in that is an abbreviation",
       over: (s: { c1: string }) => ({ defaultCommit: s.c1.slice(0, 12) }),
-      message: "approve-check: --default-ref does not resolve to a commit",
+      message:
+        "approve-check: defaultCommit is not the full id of a commit in the repository",
+    },
+    {
+      name: "a commit handed in that is the id of a tag object",
+      over: (s: { c1: string; dir: string }) => ({
+        defaultCommit: tagObjectOf(s.dir, s.c1),
+      }),
+      message:
+        "approve-check: defaultCommit is not the full id of a commit in the repository",
     },
     {
       name: "a commit handed in that is empty",
       over: () => ({ defaultCommit: "" }),
-      message: "approve-check: --default-ref does not resolve to a commit",
+      message:
+        "approve-check: defaultCommit is not the full id of a commit in the repository",
     },
     {
       name: "a commit handed in that is no text",

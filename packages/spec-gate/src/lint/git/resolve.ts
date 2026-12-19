@@ -30,6 +30,7 @@ import {
 import { LintGitError, runGit } from "./exec.js";
 import {
   assertCommit,
+  assertFullRefName,
   isAncestor,
   isShallow,
   mergeBase,
@@ -227,22 +228,21 @@ export function resolveGitInputs(
 
 class FlagError extends Error {}
 
-/** The same test of a full ref name as `resolveRef` makes, without reading the ref. */
-const REF_NAME_RE = /^refs\/[A-Za-z0-9._+/-]+$/;
-
 function resolveRefFlag(repo: string, ref: string, handed?: string): string {
   try {
     if (handed !== undefined) {
-      if (
-        !REF_NAME_RE.test(ref) ||
-        runGit(repo, ["check-ref-format", ref]).status !== 0
-      ) {
-        throw new LintGitError(
-          "ref-invalid",
-          "a value is not a valid full ref name under refs/",
-        );
+      // The name is tested as for a ref that is read; the ref is not read.
+      assertFullRefName(repo, ref);
+      try {
+        assertCommit(repo, handed);
+      } catch (err) {
+        if (err instanceof LintGitError && err.code === "not-a-commit") {
+          throw new FlagError(
+            "defaultCommit is not the full id of a commit in the repository",
+          );
+        }
+        throw err;
       }
-      assertCommit(repo, handed);
       return handed;
     }
     return resolveRef(repo, ref);

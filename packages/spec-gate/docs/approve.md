@@ -55,7 +55,7 @@ tree.
 | `repo` | the trusted checkout root, as `--repo` of the lint: never discovered from the spec directory |
 | `specDir` | the spec directory, `<root>/<name>` inside `repo`, with `<root>` the spec root of the settings at the tip of the default branch (`specs` unless `specs_root` says otherwise; see [formats.md](formats.md), "config.yaml") |
 | `defaultRef` | the full name of the ref that holds the default branch in `repo` (for example `refs/remotes/origin/main`), as `--default-ref` of the lint; required |
-| `defaultCommit` | the full id of the commit `defaultRef` named when the caller resolved it; optional, for a caller that read the ref before it called the check (the command does). The check then works from this commit and does not read the ref for it. It is validated like a commit the check resolved itself (the name of `defaultRef`, the commit in the repository, `base` on it), and the comparison after the final lint still asks that `defaultRef` names this very commit, so it can never lead to an approval for another one (`default-ref-moved`). Left out, the check resolves `defaultRef` itself. Not a string: refused |
+| `defaultCommit` | the full id of the commit `defaultRef` named when the caller resolved it; optional, for a caller that read the ref before it called the check (the command does). The check works from this commit and does not read the ref for it. It is validated like a commit the check resolved itself (the name of `defaultRef`, the commit in the repository, `base` on it), and the comparison after the final lint still asks that `defaultRef` names this very commit, so it never leads to an approval for another one (`default-ref-moved`; a ref that no longer exists shows as `lint-failed` in condition 4). Left out, the check resolves `defaultRef` itself. Not a string: refused; not the full id of a commit of the repository: refused |
 | `base` | the full id of the pull request base commit; optional. It is only compared with the base the host reports, and no condition measures from it |
 | `merged` | `true` for the check after the merge (see "After the merge"); optional. Left out or `false`, an open pull request is judged. Any other value is refused |
 | `host` | the host adapter |
@@ -351,29 +351,27 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
 - `HEAD` is still the commit the check started at (`head-moved`).
 - The default ref still resolves to the commit the check started with
   (`default-ref-moved`; `git-failed` when it cannot be read again). The
-  check resolves the ref once, when it validates the git inputs, and works
-  from that one commit throughout: the checks on `base`, the measuring
-  base, the settings, the host comparisons and the report all belong to it.
-  The lint resolves the ref itself, so a ref that moved after that
-  resolution, before or while the lint ran, could have measured another
-  base; this comparison is the check's only further read. A ref that moves
-  and returns to the same commit, or moves after the comparison, is not
-  seen. The command reads the ref once, before the check, and hands the
-  commit to it as `defaultCommit`: the spec root the host adapter is made
-  for and the check's own settings come from that one commit. A ref that
-  moves after the command read it, even to a commit with another
-  `specs_root`, never ends as `host-failed`: it is `default-ref-moved`, or the
-  lint's own verdict when the lint measured from the moved ref and reports
-  errors (see below). When the spec directory fits only the spec root of
-  the new commit, the check refuses the layout of the commit it works from.
-  Such a move is reported even when the spec would hold at the new tip;
-  running the command again settles it.
-  A ref or repository the command cannot read hands on no commit, and the
-  check refuses the input itself, as it does when called without
-  `defaultCommit`.
-  The lint's own verdict is reported first: a ref that moves and makes the
-  lint fail or report errors shows as `lint-failed` or `lint-errors`, not as
-  `default-ref-moved`.
+  check works from one commit of the ref, the one the caller handed in as
+  `defaultCommit` or, left out, the one the check resolves when it validates
+  the git inputs: the checks on `base`, the measuring base, the settings, the
+  host comparisons and the report all belong to it. The lint reads the ref
+  itself; this comparison is the only further read of the ref by the check.
+  The window starts where the ref is read first: for the command, before the
+  check (see the CLI section); for a direct call, at the validation of the
+  git inputs. A ref that moves away and returns to the same commit, or moves
+  after the comparison, is not seen.
+  A move that changes `specs_root` never ends as `host-failed`; it shows by
+  moment. Before the lint reads the ref it is the lint's own verdict
+  (`lint-errors`, or `lint-failed` when the ref no longer exists or shares no
+  history with `HEAD`); after it, `default-ref-moved`; with `--merged` and a
+  checkout that follows the ref, `checkout-not-default-tip`. Where the spec
+  directory fits only the spec root of the new commit, the check refuses the
+  layout of the commit it works from. Such a move is reported even when the
+  spec would hold at the new tip; running the command again settles it.
+  When the command cannot read the ref, it hands on no commit and the check
+  resolves the ref itself; if the ref has become readable in between and its
+  settings name another `specs_root`, condition 6 can still end as
+  `host-failed`, and running again settles it.
 
 Codes: `spec-unreadable`, `status-not-proposed`, `probe-artefact-present`,
 `worktree-not-head`,
@@ -1136,7 +1134,7 @@ time, no absolute path, and nothing a host adapter threw.
 | `approve_reported` | true when an approving review stands on the head (condition 1 holds) and condition 5 is `approval-not-verifiable` or condition 6 is `approval-not-enforced`: an approve was seen, an approval is not claimed. Never true together with `approved` |
 | `head` | `HEAD` of the checkout: in the open mode the commit that was judged. After the merge that commit is `default_commit`, and condition 4 holds only when `head` equals it |
 | `reference` | the base commit that is compared with the base the host reports: `base` when given, else `default_commit`. No condition measures from it; conditions 4, 7 and 8 measure from the one merge base of `head` and `default_commit` |
-| `default_commit` | the commit `defaultRef` named when the check resolved it, the one resolution the whole check works from; the settings were read there. Without `base` it equals `reference` |
+| `default_commit` | the commit `defaultRef` named when the check, or the caller as `defaultCommit`, resolved it, the one resolution the whole check works from; the settings were read there. Without `base` it equals `reference` |
 | `digest` | the digest of the spec at the commit that was judged, or `null` |
 | `pull_request` | `number`, `author`, `head`, `base`, `target_ref` as the host reports them, or `null` when the host failed |
 | `merge` | after the merge, the merge as it was measured: `commit` (the merge commit the host reports), `first_parent`, `shape` (`merge-commit` or `single-commit`), `reviewed_base` (the merge base of the reviewed range, `null` for `merge-commit`), `commits` (how many first-parent steps were measured), `steps_from_record` (whether those steps are the ones the host's record of the target branch says the merge pushed, see "The ranges of the merge") and `ranges` (each with `from` and `to`: the steps, the last one first, then the reviewed range). `null` in the open mode, and after the merge when no range could be derived; conditions 2, 7 and 8 then say why |

@@ -92,9 +92,11 @@ function refusal(message: string): ApproveCheckRun {
 /**
  * The commit `--default-ref` names, read once for the whole command: the
  * spec root of the adapter comes from it and the check is handed the same
- * commit. A repository or a ref that cannot be read gives `undefined`; the
- * check then resolves the ref itself and refuses such an input with its own
- * message, before it asks the host anything.
+ * commit. A repository or a ref that cannot be read gives `undefined`: the
+ * check is handed no commit and resolves the ref itself, refusing an input
+ * it cannot read with its own message before it asks the host anything. A
+ * ref that has become readable by then is judged against its own settings
+ * while the adapter was made for the default spec root.
  */
 function defaultCommitOf(repo: string, defaultRef: string): string | undefined {
   try {

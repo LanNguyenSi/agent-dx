@@ -19,7 +19,13 @@ import {
   type HostAdapter,
 } from "../../src/host/index.js";
 import { REMOTE_MAIN } from "../lint/git-helpers.js";
-import { cond, hostFor } from "../approve/helpers.js";
+import {
+  cond,
+  hostFor,
+  land,
+  landedPull,
+  type Landed,
+} from "../approve/helpers.js";
 import { configWith, rooted, type Rooted } from "./helpers.js";
 
 const HOST = {} as unknown as HostAdapter;
@@ -139,10 +145,14 @@ describe("runApproveCheck: one default commit for the whole command", () => {
     expect(request).not.toHaveProperty("defaultCommit");
   });
 
+  type Mode = "open" | "with --base" | "with --merged";
+
   /** A real check on a host that answers for the paths the adapter was made for. */
   async function runMoving(
     s: Rooted,
     moveTo: string,
+    mode: Mode = "open",
+    landed?: Landed,
   ): Promise<{
     stdout: string;
     stderr: string;
@@ -157,11 +167,16 @@ describe("runApproveCheck: one default commit for the whole command", () => {
         defaultRef: REMOTE_MAIN,
         githubRepo: "acme/widgets",
         pr: "7",
+        ...(mode === "with --base" ? { base: s.c1 } : {}),
+        ...(mode === "with --merged" ? { merged: true } : {}),
       },
       { [TOKEN_VARIABLE]: "spec-gate-root-token-0d2c" },
       {
         createHost: (options) => {
           const host = hostFor(s, {
+            ...(landed === undefined
+              ? {}
+              : { pullRequest: landedPull(landed) }),
             enforcement: Object.fromEntries(
               reviewPathsOfOption(options.specsRoot).map((p) => [
                 p,
@@ -182,26 +197,44 @@ describe("runApproveCheck: one default commit for the whole command", () => {
     return { ...run, asked: made.flatMap((host) => host.calls) };
   }
 
-  it.each<{ name: string; files: Record<string, string>; code: string }>([
-    {
-      name: "the same settings",
-      files: { "README.md": "two\n" },
-      code: "default-ref-moved",
-    },
-    {
-      // The lint reads the ref itself, and its verdict is reported first.
-      name: "another specs_root",
-      files: { ".spec-gate/config.yaml": configWith("other/specs") },
-      code: "lint-errors",
-    },
-  ])(
-    "the ref moves to a commit with $name after the verb read it: not approved, $code, and the host is asked for the root the check worked from",
-    async ({ files, code }) => {
-      const s = await rooted("docs/specs");
-      await s.repo.checkout("moved", s.c1);
+  it("the ref does not move, with --merged: approved, so the rows below fail for the move alone", async () => {
+    const s = await rooted("docs/specs");
+    const m = await land(s, "merge-commit");
+    const run = await runMoving({ ...s, ...m }, m.landed, "with --merged", m);
+    expect(run.exitCode).toBe(0);
+  });
+
+  const MOVES: { name: string; files: Record<string, string>; code: string }[] =
+    [
+      {
+        name: "the same settings",
+        files: { "README.md": "two\n" },
+        code: "default-ref-moved",
+      },
+      {
+        // The lint reads the ref itself, and its verdict is reported first.
+        name: "another specs_root",
+        files: { ".spec-gate/config.yaml": configWith("other/specs") },
+        code: "lint-errors",
+      },
+    ];
+  const MODES: Mode[] = ["open", "with --base", "with --merged"];
+
+  it.each(MODES.flatMap((mode) => MOVES.map((move) => ({ mode, ...move }))))(
+    "$mode: the ref moves to a commit with $name after the verb read it: not approved, $code, and the host is asked for the root the check worked from",
+    async ({ mode, files, code }) => {
+      const rootedS = await rooted("docs/specs");
+      const m =
+        mode === "with --merged"
+          ? await land(rootedS, "merge-commit")
+          : undefined;
+      const s: Rooted = m === undefined ? rootedS : { ...rootedS, ...m };
+      const from = m === undefined ? s.c1 : m.landed;
+      const back = m === undefined ? "pr" : "main";
+      await s.repo.checkout("moved", from);
       const moved = await s.repo.commit(files, "the default branch moves on");
-      await s.repo.checkout("pr");
-      const run = await runMoving(s, moved);
+      await s.repo.checkout(back);
+      const run = await runMoving(s, moved, mode, m);
       expect(run.exitCode).toBe(1);
       const report = JSON.parse(run.stdout.split("\n")[0]!) as ApproveReport;
       expect(report.approved).toBe(false);
