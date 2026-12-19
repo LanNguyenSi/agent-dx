@@ -135,17 +135,39 @@ Every package that `publish-npm.yml` publishes is released the same way:
    turns a multi-tag push into one push event, and `publish-npm.yml` then
    publishes only one of the tags.
 6. Publishes of one package are serialised in a first-in-first-out queue
-   (`queue: max`, shared with the dist-tag and deprecate workflows),
-   and the publish run fails (with an
-   `::error::` naming the package, `latest` and the expected version) when
-   `latest` is not on the highest published stable version after the run,
-   also on a re-run of an already published version. If it does, run the
-   "Move an npm dist-tag" workflow (`.github/workflows/npm-dist-tag.yml`);
-   re-running the publish workflow does not repair it. A deprecated highest
-   version also trips the check: move the tag with the same workflow, or
-   un-deprecate the version. Push tags for one package one at a time and wait
-   for each run: a lower version published after a higher one cannot be
-   re-dispatched onto `latest`.
+   (`queue: max`, shared with the dist-tag and deprecate workflows). A
+   stable version is published without a `--tag`; a prerelease (a `-` in the
+   part before the first `+`, such as `0.2.0-rc.1`) is published under the
+   `next` dist-tag, because npm refuses a prerelease without an explicit
+   tag. After the publish the run waits for the registry: it reads the
+   version list and the dist-tags (21 reads, 545 seconds of waiting between
+   them, each npm call bounded to 10 seconds without internal retries), and
+   passes as soon as the version of the run is listed and `latest` is on the
+   highest published stable version. It does so also on a re-run of an
+   already published version, and for a backport, a listed version below
+   `latest`. If the version is still not listed at the end, the run fails
+   with an `::error::` naming the package and the version and saying that
+   npm may still be processing it: check `npm view <package> versions` and
+   re-run the workflow later, not right away, because a re-run while npm is
+   still processing the version tries to publish it again. If `latest` is
+   not on the highest published stable version after the run, the run fails
+   with an `::error::` naming the package, `latest` and the expected
+   version. Repair that with the "Move an npm dist-tag" workflow
+   (`.github/workflows/npm-dist-tag.yml`); re-running the publish workflow
+   does not repair it. A deprecated highest version also trips the check:
+   move the tag with the same workflow, or un-deprecate the version. The
+   same workflow promotes a prerelease from `next` to `latest`, with a
+   price: while the promoted prerelease is `latest`, the check of every
+   later publish of that package reports a mismatch with the repair hint,
+   until a higher stable version is `latest` again or the tag is moved back
+   to the highest stable version. A prerelease does not reach `latest` by
+   itself; a possible exception is the first version a package ever has,
+   where npm may set `latest` whatever the tag says (not measured; the check
+   passes that case). If all three `npm publish` attempts fail, npm may
+   still be processing an earlier upload: check `npm view <package>
+   versions` before changing anything. Push tags for one package one at a
+   time and wait for each run: a lower version published after a higher one
+   cannot be re-dispatched onto `latest`.
 
 slop-detector adds one step after its tag: a repository admin moves the
 action tag `v1` to the same commit, with a lease against the old tag object
