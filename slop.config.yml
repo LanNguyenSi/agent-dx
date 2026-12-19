@@ -128,6 +128,11 @@ placement:
     # bare-substring match, so this alone also catches the hyphenated
     # form; see CHANGELOG for the probe that confirmed it.
     - "lannguyensi"
+    # A private internal tool name: public instruction text must not carry it.
+    # Listed so the placement guard fails if it ever reappears in a shipped
+    # file, in any letter case and with or without a separator (markers are
+    # matched case-sensitively, so the classes spell that out).
+    - "[Bb][Aa][Tt][Cc][Hh][-_ \\u2010\\u2011]?[Kk][Ii][Tt]"
   allow:
     # The composite action's public `uses:` reference; the action is only
     # reachable under this owner path, so it cannot be made org-neutral.
