@@ -361,14 +361,15 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   git inputs. A ref that moves away and returns to the same commit, or moves
   after the comparison, is not seen.
   A move after the first read of the ref that changes `specs_root` never ends
-  as `host-failed`; it shows by moment. Before the lint reads the ref it is the lint's own verdict
-  (`lint-errors`, or `lint-failed` when the ref no longer exists or shares no
-  history with `HEAD`); after it, `default-ref-moved`; with `--merged`,
-  `checkout-not-default-tip` for a checkout that had already followed the ref
-  when the check started, `head-moved` for one that follows later. Where the spec
-  directory fits only the spec root of the new commit, the check refuses the
-  layout of the commit it works from. Such a move is reported even when the
-  spec would hold at the new tip; running the command again settles it.
+  as `host-failed`; it shows by moment. Before the lint reads the ref it is
+  the lint's own verdict (`lint-errors`, or `lint-failed` when the ref no
+  longer exists or shares no history with `HEAD`); after it,
+  `default-ref-moved`; with `--merged`, `checkout-not-default-tip` for a
+  checkout that had already followed the ref when the check started,
+  `head-moved` for one that follows later. Where the spec directory fits only
+  the spec root of the new commit, the check refuses the layout of the commit
+  it works from. Such a move is reported even when the spec would hold at the
+  new tip; running the command again settles it.
   When the command cannot read the ref, it hands on no commit and the check
   resolves the ref itself; if the ref has become readable in between and its
   settings name another `specs_root`, condition 6 can still end as
