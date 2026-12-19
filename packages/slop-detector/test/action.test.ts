@@ -199,6 +199,8 @@ describe("parseSummary", () => {
       [{ path: 1, reason: "x" }],
       [{ path: "a" }],
       [null],
+      {},
+      "x",
     ]) {
       expect(() =>
         parseSummary(JSON.stringify({ violations: [], notScanned: bad })),

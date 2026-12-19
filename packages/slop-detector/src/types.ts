@@ -358,9 +358,10 @@ export interface CheckSummary {
    * equals the number of arguments, holds for FILE arguments: a directory
    * argument counts every file below it in `filesScanned`, so it never lists
    * those files in `notScanned`, carries at most one entry (the directory
-   * itself, when nothing below it was scanned: its ignore reason when a list
-   * matches it, `no-files` otherwise), and no entry at all once at least one
-   * file below it was scanned. Two limits of that rule: a
+   * itself, when nothing below it was scanned, always with reason `no-files`,
+   * also when an ignore list is the cause), and no entry at all once at least
+   * one file below it was scanned. `checkFiles` names an oversized file handed in under
+   * two spellings once, by the first spelling. Two limits of that rule: a
    * `binary` file counts as scanned even though it is never opened, and a file
    * whose parse a parser refused still counts as scanned and is named in
    * `unparsed` rather than here. A config glob that went over the match bound

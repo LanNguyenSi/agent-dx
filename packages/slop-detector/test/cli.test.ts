@@ -1076,10 +1076,10 @@ describe("cli check notScanned reasons and accounting", () => {
       notScanned: [{ path: "dist/x.js", reason: "ignored-by-default" }],
     },
     {
-      name: "ignored-by-default for a directory a built-in entry matches itself",
+      name: "no-files for a directory a built-in entry matches itself",
       args: ["dist"],
       scanned: 0,
-      notScanned: [{ path: "dist", reason: "ignored-by-default" }],
+      notScanned: [{ path: "dist", reason: "no-files" }],
     },
     {
       name: "ignored-by-config when only the config ignores it",
@@ -1092,6 +1092,12 @@ describe("cli check notScanned reasons and accounting", () => {
       args: ["empty"],
       scanned: 0,
       notScanned: [{ path: "empty", reason: "no-files" }],
+    },
+    {
+      name: "no-files for an argument that is neither a regular file nor a directory",
+      args: ["/dev/null"],
+      scanned: 0,
+      notScanned: [{ path: "/dev/null", reason: "no-files" }],
     },
     {
       name: "too-large for an oversized file argument",

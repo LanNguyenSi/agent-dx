@@ -107,7 +107,8 @@ describe("scan size limit (bounded reads of repository files)", () => {
     }
 
     // The corpus and the file loop both meet the file, and a caller can give
-    // it twice. The two spellings name one file.
+    // it twice. The two spellings name one file, by the first spelling handed
+    // in (in the warning and in the `notScanned` entry).
     it.each([
       ["absolute", (p: string) => [p]],
       ["relative", (p: string) => [relative(process.cwd(), p)]],
@@ -118,7 +119,8 @@ describe("scan size limit (bounded reads of repository files)", () => {
       writeFileSync(big, OVER);
       const small = join(dir, "a.ts");
       writeFileSync(small, "export const x = 1;\n");
-      const summary = checkFiles([small, ...spell(big)], {
+      const bigArgs = spell(big);
+      const summary = checkFiles([small, ...bigArgs], {
         packs: [codeSlopPack],
         config: codeConfig(),
         corpusEnabled: true,
@@ -128,6 +130,13 @@ describe("scan size limit (bounded reads of repository files)", () => {
       );
       expect(sizeWarnings).toHaveLength(1);
       expect(summary.filesScanned).toBe(1); // only a.ts counted
+      // Named once, by the first spelling handed in: a file given twice as
+      // `big.txt` and `./big.txt` reads `big.txt`, so the `notScanned` entry
+      // and the warning both carry the argument the caller saw first.
+      expect(summary.notScanned).toEqual([
+        { path: bigArgs[0], reason: "too-large" },
+      ]);
+      expect(sizeWarnings[0]).toContain(bigArgs[0]);
     });
 
     it("rethrows a file it cannot read, as the base scan did", () => {
