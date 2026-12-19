@@ -128,7 +128,15 @@ only reads: `spec-gate plan-evidence <spec-dir> --phase baseline --repo <repo> -
 prints one JSON line that is the runner's input (per row the command, the
 selector, the `commands_digest` and the evidence file; a row it cannot plan is
 under `blocked`, exit 1). It runs no command and writes no file; the runner
-stays outside spec-gate. The light profile has no such step.
+stays outside spec-gate. A host without a runner of its own can use
+`agent-primitives verify` (a separate package, `npm i -g agent-primitives`),
+started by a person, a host script or CI, never by a model role or the main
+agent. It runs in a clean checkout at `base_commit` (a dirty work tree makes
+the envelope `dirty`, and no check counts a dirty one), with the evidence file
+outside that checkout; the package's `docs/example.md` has the commands, which
+were run against the example. The baseline envelope is what
+`propose` requires; `closure` does not count it. The light profile has no such
+step.
 
 ### [5] Lint (main agent)
 
@@ -236,6 +244,29 @@ implementation work is done and its evidence is in the spec directory,
 says per test-plan row whether the evidence proves it. Once the bindings and
 the evidence are committed, add `--at-head`: it also refuses bindings that were
 changed by hand instead of through `bind`.
+
+`closure` judges closing evidence, not the baseline: an envelope of phase
+`baseline` never counts. The host runner of step [4b] gathers the closing
+evidence, one run per commit, each with `--phase closure`, and
+`spec-gate plan-evidence <spec-dir> --phase closure --repo <repo> --default-ref <default-ref>`
+prints the rows to run (command, selector, `commands_digest`, evidence file).
+Give each run `--evidence-append`: it keeps the lines already in the evidence
+file, and a run without it replaces the file. Evidence is needed at these
+commits:
+
+- a `stays-green` row: a closure-phase `pass` at the `--start` commit itself;
+  a baseline envelope does not count there, and without that `pass` the row is
+  `unproven` with `no-pass-at-start`;
+- a `red-first` row: a `fail` at the test-only commit (a commit that changes
+  no production file), then a `pass` at the implementation commit;
+- a `static` row: a `pass`.
+
+The pull request that carries the work is merged by a merge commit or a
+rebase, not by a squash: a squash drops the test-only commit, and the `fail`
+recorded there is then ignored as `not-on-head`. An envelope of producer
+`local` adds a `self-reported` warning for its row in the lint. The package's
+`docs/example.md` (Step 9) takes the example through these runs and a
+`closure` report that proves both rows.
 
 ## Who writes what
 

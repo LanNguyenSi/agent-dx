@@ -229,6 +229,10 @@ it under "What is not checked"). The row needs a selector of its own: a
 reason `shared-selector`. The `red-first-shared-selector` lint rule flags the
 same overlap before closure runs.
 
+[example.md](example.md), Step 9, gathers the closing evidence of a `red-first`
+and a `stays-green` row with `agent-primitives verify` and shows the report that
+proves both.
+
 ## Report
 
 One JSON line, `spec-gate-closure/1`, fields in this order:
