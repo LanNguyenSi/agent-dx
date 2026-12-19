@@ -104,15 +104,16 @@ git switch -q -c spec/truncate-ellipsis
 cd ..
 ```
 
-The commit id in `base_commit` below comes from a fixed author and fixed dates. To get the same ids, export these before the `git commit`:
+The commit id in `base_commit` below comes from a fixed author and fixed dates.
+To get the same ids, export these before the `git commit`:
 `GIT_AUTHOR_NAME="Example Author"`, `GIT_AUTHOR_EMAIL=author@example.com`,
 `GIT_COMMITTER_NAME="Example Author"`, `GIT_COMMITTER_EMAIL=author@example.com`,
 and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` both `2000-01-01T00:00:00+0000`.
 With other values everything still works, and every commit id on this page is
 different. The ids of the later commits differ in any case: they hold evidence
-lines with the time of your run. Save the request shown above as `ticket.md` in `demo`, next to `toy`.
-Install `spec-gate` as shown in the README (`npm i -D @lannguyensi/spec-gate`
-and `npx`, or any other way to get it on your `PATH`).
+lines with the time of your run. Save the request shown above as `ticket.md` in
+`demo`, next to `toy`. Install `spec-gate` as shown in the README (`npm i -D
+@lannguyensi/spec-gate` and `npx`, or any other way to get it on your `PATH`).
 
 ## Step 0: intake (CLI)
 
