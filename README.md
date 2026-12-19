@@ -70,12 +70,12 @@ are published, private or documentation only.
 
 ## Quick start
 
-Requires Node.js >= 20; friction-log requires Node.js >= 22. CI runs on Node 22.
+Requires Node.js >= 20, except friction-log, slop-detector, spec-gate and orchestrator-workflow, which require Node.js >= 22. CI runs on Node 22.
 
 Try one of the published CLIs directly:
 
 ```bash
-npx orchestrator-workflow@0.65.0 init
+npx orchestrator-workflow@0.66.0 init
 npx okf-kit@0.30.2 check path/to/bundle
 ```
 

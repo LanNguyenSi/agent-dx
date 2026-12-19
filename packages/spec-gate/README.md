@@ -44,7 +44,7 @@ approved and merged) and the decision flow of `approve-check` are in
 ## Install and quickstart
 
 The package is on npm as `@lannguyensi/spec-gate`; the command it installs is
-`spec-gate`. It needs Node 20 or newer and a git repository whose remote has a
+`spec-gate`. It needs Node 22 or newer and a git repository whose remote has a
 default branch. In that repository:
 
 ```sh

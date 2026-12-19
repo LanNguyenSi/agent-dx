@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-19
+
 ### Changed
 
 - The run-marker reference (`references/run-state-and-harness.md`) no longer names a private tool where it compares `run check` with other readers of the markers; it says what such a tool does instead. The two differences to `grounding-mcp` stay named. SKILL.md step 4 no longer tells the orchestrator to resolve a repository-bound verification set before authorizing commands; it still says to read the detailed workflow before delegating, to give each implementer one narrow task, and to preserve independent task dependencies.
+- Node 20 is no longer supported: `engines.node` is `>=22`. Node 20 reached end of life, and no CI job of this repository runs it.
 
 ## [0.65.0] - 2026-12-18
 
