@@ -108,6 +108,32 @@ export interface RuleContext {
   scanRoot?: string;
 }
 
+/**
+ * Why one path handed to a scan was not scanned. A closed set; the strings are
+ * the published contract (the batch tool of a downstream task reads them), so a
+ * new value is a contract change. See `CheckSummary.notScanned`.
+ */
+export type NotScannedReason =
+  /** The built-in ignore list (`DEFAULT_IGNORES`) matches the path. */
+  | "ignored-by-default"
+  /** Only a `ignorePaths` entry the config added matches the path. */
+  | "ignored-by-config"
+  /** A regular file over the 5 MiB scan limit; see `docs/configuration.md`. */
+  | "too-large"
+  /** An explicit target spelled inside the working directory whose real path (a symbolic link) leaves it. */
+  | "outside-working-directory"
+  /** The same resolved path was handed in earlier in the same run. */
+  | "duplicate"
+  /** A directory, or an entry that is neither a regular file nor a directory, under which no file was scanned. */
+  | "no-files";
+
+/** One handed-in path that was not scanned, and why. */
+export interface NotScannedEntry {
+  /** The path exactly as it was handed in. */
+  path: string;
+  reason: NotScannedReason;
+}
+
 export interface Violation {
   ruleId: string;
   pack: PackId;
@@ -314,4 +340,34 @@ export interface CheckSummary {
    * it. Absent when no file was refused.
    */
   unparsed?: string[];
+  /**
+   * One entry per path handed to the scan that was not scanned, so a
+   * fail-closed caller can account for every path it passed. Each argument is
+   * either scanned (it contributes to `filesScanned`) or named here exactly
+   * once, and the list is never longer than the argument list. `reason` is one
+   * of `ignored-by-default` (the built-in ignore list matches it),
+   * `ignored-by-config` (only a config `ignorePaths` entry matches it; a path
+   * both lists match is `ignored-by-default`), `too-large` (a regular file over
+   * the 5 MiB limit), `outside-working-directory` (an explicit target spelled
+   * inside the working directory whose real path leaves it), `duplicate` (the
+   * same resolved path was handed in earlier), or `no-files` (a directory, or
+   * an entry that is neither a regular file nor a directory, under which no
+   * file was scanned).
+   *
+   * The accounting rule, that `filesScanned` plus the length of `notScanned`
+   * equals the number of arguments, holds for FILE arguments: a directory
+   * argument counts every file below it in `filesScanned`, so it never lists
+   * those files in `notScanned`, carries at most one entry (the directory
+   * itself, when nothing below it was scanned: its ignore reason when a list
+   * matches it, `no-files` otherwise), and no entry at all once at least one
+   * file below it was scanned. Two limits of that rule: a
+   * `binary` file counts as scanned even though it is never opened, and a file
+   * whose parse a parser refused still counts as scanned and is named in
+   * `unparsed` rather than here. A config glob that went over the match bound
+   * counts as not matching, so the file under it is scanned (and the run exits
+   * 2): that is no `notScanned` case. Absent (not just empty) when every
+   * handed-in path was scanned, so a run that scanned everything prints the
+   * same JSON as before the field existed.
+   */
+  notScanned?: NotScannedEntry[];
 }

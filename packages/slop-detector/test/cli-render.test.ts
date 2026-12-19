@@ -70,6 +70,31 @@ describe("cli-render/renderText", () => {
     expect(text).toMatch(/clean \(1 files scanned\)/);
   });
 
+  it("adds one not-scanned tally line with a count per reason when paths were skipped", () => {
+    const text = renderText(
+      summary({
+        filesScanned: 0,
+        notScanned: [
+          { path: "dist/x.js", reason: "ignored-by-default" },
+          { path: "vendor/v.md", reason: "ignored-by-config" },
+          { path: "empty", reason: "no-files" },
+        ],
+      }),
+      false,
+    );
+    expect(text).toContain(
+      "slop-detector: 3 path(s) not scanned (ignored-by-default 1, ignored-by-config 1, no-files 1)",
+    );
+    // The tally line sits above the clean line, and no path text is echoed.
+    expect(text.indexOf("not scanned")).toBeLessThan(text.indexOf("clean ("));
+    expect(text).not.toContain("dist/x.js");
+  });
+
+  it("prints no not-scanned line when every path was scanned", () => {
+    const text = renderText(summary(), false);
+    expect(text).not.toContain("not scanned");
+  });
+
   it("renders a run with a pattern over the bound and no violations as failed, not clean", () => {
     const text = renderText(
       summary({

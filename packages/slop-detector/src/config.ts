@@ -366,7 +366,13 @@ export const DEFAULT_REVIEW_ALLOW_PATHS = ["**/CHANGELOG.md"];
 // of the three matches any other default pattern (`.yaml` is scanned as
 // YAML code, `bun.lockb` falls through the extension tables to prose, so
 // without its entry a real binary would be scanned as text).
-const DEFAULT_IGNORES = [
+//
+// Exported so the engine can tell a match of this built-in list (reason
+// `ignored-by-default`) from one the config added (reason `ignored-by-config`)
+// when it names a handed-in path that was not scanned: `mergeConfig`
+// concatenates this list and the configured one into a single `ignorePaths`,
+// which loses the origin, so the built-in list is the one half it can name.
+export const DEFAULT_IGNORES = [
   "**/node_modules/**",
   "**/dist/**",
   "**/build/**",

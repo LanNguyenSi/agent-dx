@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A scan now names every path it was handed that it did not scan.** A file excluded by `ignorePaths` or the built-in ignore list, or an unreadable or empty directory, left a `check` with no trace at all: it was only missing from the `filesScanned` count, so a fail-closed caller could not tell it apart from a path that was checked and clean. The summary grows an optional `notScanned` field, a list of `{ "path", "reason" }` with one entry per handed-in path that was not scanned, where `path` is the argument exactly as it was handed in and `reason` is one of `ignored-by-default`, `ignored-by-config`, `too-large`, `outside-working-directory`, `duplicate` or `no-files`. Every argument is either scanned or named once, and for file arguments `filesScanned` plus the length of `notScanned` equals the number of arguments; a directory argument never lists the files below it (it carries at most one entry, for itself, when nothing below it was scanned). The field is absent when it would be empty, so a run that scans everything prints the same JSON as before; exit codes, `filesScanned`, violations and every existing `skipped ...` warning are unchanged. The text output and the `slop_check` MCP result add one line with the count per reason (a `path` the tool skips no longer reads as a plain clean scan), and the composite action prints the same tally as one plain log line without changing its exit code. `checkPath` and `checkFiles` return the field for their own target and oversized files, and `NotScannedReason` is exported from the package entry.
+
 ## [0.13.0] - 2026-12-18
 
 ### Security

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { describeNotScanned } from "../cli-render.js";
 import type { CheckSummary, Severity, Violation } from "../types.js";
 import { isInside, realPath } from "../util/path-containment.js";
 
@@ -174,6 +175,21 @@ export function parseSummary(stdout: string): CheckSummary {
       !s.warnings.every((w: unknown) => typeof w === "string"))
   ) {
     throw new Error("slop-detector output has a malformed warnings list");
+  }
+  // Accepted but not required: a summary without `notScanned` is valid. When
+  // present it must be a list of `{ path, reason }` entries so the tally line
+  // the action prints below cannot throw on a malformed producer.
+  if (s.notScanned !== undefined) {
+    if (
+      !Array.isArray(s.notScanned) ||
+      !s.notScanned.every((e: unknown) => {
+        if (e === null || typeof e !== "object") return false;
+        const o = e as Record<string, unknown>;
+        return typeof o.path === "string" && typeof o.reason === "string";
+      })
+    ) {
+      throw new Error("slop-detector output has a malformed notScanned list");
+    }
   }
   return s as CheckSummary;
 }
@@ -470,6 +486,10 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
   deps.write(
     `slop-detector: ${summary.filesScanned} file(s) scanned, ${summary.blockCount} block, ${summary.warnCount} warn, ${summary.infoCount} info (threshold: ${threshold})\n`,
   );
+  // The same tally the CLI text and the `slop_check` tool print, as one plain
+  // log line (not one annotation per path); it never changes the exit code.
+  const notScannedLine = describeNotScanned(summary);
+  if (notScannedLine !== undefined) deps.write(notScannedLine + "\n");
   if (overBoundSummary !== null) {
     return fail(
       `slop-detector run failed: ${(overBoundSummary.overBound ?? []).join("; ")}`,

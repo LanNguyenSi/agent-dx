@@ -2,6 +2,8 @@ export type {
   CheckSummary,
   FileKind,
   FileTarget,
+  NotScannedEntry,
+  NotScannedReason,
   PackDefinition,
   PackId,
   ResolvedConfig,

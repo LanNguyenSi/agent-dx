@@ -5,8 +5,44 @@
 // same reason `mcp-check.ts` is kept separate from `mcp.ts`'s stdio
 // transport wiring.
 
-import type { CheckSummary, Severity } from "./types.js";
+import type { CheckSummary, NotScannedReason, Severity } from "./types.js";
 import { sanitizeForLine as san } from "./util/terminal.js";
+
+/** The reason order the not-scanned tally prints its counts in. */
+const NOT_SCANNED_ORDER: NotScannedReason[] = [
+  "ignored-by-default",
+  "ignored-by-config",
+  "too-large",
+  "outside-working-directory",
+  "duplicate",
+  "no-files",
+];
+
+/**
+ * The one summary line naming how many handed-in paths were not scanned and the
+ * count per reason, or `undefined` when every path was scanned. Carried by the
+ * CLI text output, the `slop_check` tool text and the action log alike, so the
+ * same tally reads the same from each. The reason strings come from a closed
+ * enum and no path is quoted, so nothing here needs escaping.
+ */
+export function describeNotScanned(summary: CheckSummary): string | undefined {
+  const entries = summary.notScanned;
+  if (!entries || entries.length === 0) return undefined;
+  const counts = new Map<NotScannedReason, number>();
+  for (const entry of entries) {
+    counts.set(entry.reason, (counts.get(entry.reason) ?? 0) + 1);
+  }
+  const parts: string[] = [];
+  for (const reason of NOT_SCANNED_ORDER) {
+    const n = counts.get(reason);
+    if (n) parts.push(`${reason} ${n}`);
+  }
+  const seen = new Set(NOT_SCANNED_ORDER);
+  for (const reason of [...counts.keys()].sort()) {
+    if (!seen.has(reason)) parts.push(`${reason} ${counts.get(reason)}`);
+  }
+  return `slop-detector: ${entries.length} path(s) not scanned (${parts.join(", ")})`;
+}
 
 /**
  * What made a run without violations fail, for the "failed, not clean" line
@@ -39,6 +75,8 @@ export function renderText(summary: CheckSummary, explain: boolean): string {
   for (const warning of summary.warnings ?? []) {
     text += `slop-detector: warning: ${san(warning)}\n`;
   }
+  const notScanned = describeNotScanned(summary);
+  if (notScanned !== undefined) text += notScanned + "\n";
   if (summary.violations.length === 0) {
     const failure = describeFailure(summary);
     text +=

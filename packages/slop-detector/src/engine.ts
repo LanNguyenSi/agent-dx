@@ -6,6 +6,8 @@ import type {
   Corpus,
   CorpusExportEntry,
   FileTarget,
+  NotScannedEntry,
+  NotScannedReason,
   PackDefinition,
   PackId,
   ResolvedConfig,
@@ -13,7 +15,7 @@ import type {
   RuleContext,
   Violation,
 } from "./types.js";
-import { effectiveSeverity, isRuleEnabled } from "./config.js";
+import { DEFAULT_IGNORES, effectiveSeverity, isRuleEnabled } from "./config.js";
 import { allPacks } from "./packs/registry.js";
 import { detectFileKind, globsMatchBounded } from "./util/file-kind.js";
 import { MAX_FILE_BYTES, readCapped } from "./util/bounded-read.js";
@@ -337,6 +339,12 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
   // path, so a file met twice (by the corpus pass and this loop, or given
   // twice) is named once.
   const oversized = new Map<string, { path: string; size: number }>();
+  // The oversize entries of THIS caller's file list only (not a package.json or
+  // a corpus-only file below the scan), as the `notScanned` field: every file
+  // this list names is either scanned or too large, so this is the accounting
+  // for a direct `checkFiles` caller. `checkPath` overrides it for a directory
+  // target, whose oversized files below it are named only by their warning.
+  const listNotScanned = new Map<string, NotScannedEntry>();
   for (const filePath of files) {
     // Decide the kind before opening the file: a binary file is never read
     // at all, so it neither costs a read nor draws a size warning, and it
@@ -351,6 +359,10 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
       oversized.set(path.resolve(filePath), {
         path: filePath,
         size: read.size,
+      });
+      listNotScanned.set(path.resolve(filePath), {
+        path: filePath,
+        reason: "too-large",
       });
       continue;
     }
@@ -373,6 +385,8 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
     scanned++;
   }
   const summary = summarize(violations, scanned);
+  if (listNotScanned.size > 0)
+    summary.notScanned = [...listNotScanned.values()];
 
   const warnings: string[] = [];
   // Pre-pass and cross-file rules mismatched in either direction: say so
@@ -466,7 +480,7 @@ export function checkPath(
     options.config,
     () => {
       const files = walkDir(rootPath, options.config, options.configAnchor);
-      return checkFiles(files, {
+      const summary = checkFiles(files, {
         ...options,
         // `resolveScanRoot` collapses `rootPath` (or an explicit
         // `options.scanRoot`) down to an absolute DIRECTORY: when the target
@@ -477,6 +491,15 @@ export function checkPath(
         // even though scanning the same file's parent directory did.
         scanRoot: resolveScanRoot(options.scanRoot ?? rootPath),
       });
+      // One entry for the target itself at most: a caller handed the path to
+      // `checkPath`, so it accounts for that path, not for the files below it.
+      normalizeTargetNotScanned(
+        summary,
+        rootPath,
+        options.config,
+        options.configAnchor,
+      );
+      return summary;
     },
   );
   return withBoundReports(value, reports, unparsed);
@@ -1019,6 +1042,34 @@ function shouldIgnore(
    */
   anchor?: string,
 ): boolean {
+  return ignoreMatches(
+    config.ignorePaths,
+    filePath,
+    config,
+    isDirectory,
+    anchor,
+  );
+}
+
+/**
+ * Whether one glob list ignores `filePath`, with the same anchor rule, the
+ * same directory-candidate forms and the same bounded matching as
+ * `shouldIgnore` (which is `ignoreMatches` against `config.ignorePaths`, the
+ * merged list). Factored out so the origin of a match can be recovered: the
+ * engine names a not-scanned path `ignored-by-default` when the built-in list
+ * (`DEFAULT_IGNORES`) matches it and `ignored-by-config` when only a
+ * configured entry does. A pattern that went over the match bound is disabled
+ * by the earlier walk, so it matches here as it did there (as not matching),
+ * and a cheap built-in glob is matched without the bound; no over-bound glob
+ * is reported a second time.
+ */
+function ignoreMatches(
+  globs: readonly string[],
+  filePath: string,
+  config: ResolvedConfig,
+  isDirectory: boolean,
+  anchor?: string,
+): boolean {
   const spelled = filePath.split(path.sep).join("/");
   const normalized = anchor
     ? path.relative(anchor, path.resolve(filePath)).split(path.sep).join("/")
@@ -1027,12 +1078,7 @@ function shouldIgnore(
     ? [normalized, normalized + "/"]
     : [normalized];
   if (
-    globsMatchBounded(
-      config,
-      "ignorePaths",
-      config.ignorePaths,
-      candidates,
-    ).some(Boolean)
+    globsMatchBounded(config, "ignorePaths", globs, candidates).some(Boolean)
   ) {
     return true;
   }
@@ -1040,7 +1086,7 @@ function shouldIgnore(
   // matched under the configured glob's own text, so it is reported once,
   // under what the config says.
   if (!isDirectory) return false;
-  const sources = config.ignorePaths.filter((g) => g.endsWith("/**"));
+  const sources = globs.filter((g) => g.endsWith("/**"));
   return globsMatchBounded(
     config,
     "ignorePaths",
@@ -1048,4 +1094,61 @@ function shouldIgnore(
     [normalized],
     sources,
   ).some(Boolean);
+}
+
+/**
+ * The ignore origin of `filePath` as a reason, or null when no ignore list
+ * matches it. The built-in list is consulted first, so a path both the built-in
+ * list and the config match reads `ignored-by-default` (see `CheckSummary`'s
+ * `notScanned`). `isDirectory` follows the same candidate rule as
+ * `shouldIgnore`.
+ */
+function ignoreReason(
+  filePath: string,
+  config: ResolvedConfig,
+  isDirectory: boolean,
+  anchor?: string,
+): NotScannedReason | null {
+  if (ignoreMatches(DEFAULT_IGNORES, filePath, config, isDirectory, anchor)) {
+    return "ignored-by-default";
+  }
+  if (
+    ignoreMatches(config.ignorePaths, filePath, config, isDirectory, anchor)
+  ) {
+    return "ignored-by-config";
+  }
+  return null;
+}
+
+/**
+ * Reduce a directory or file target's own `notScanned` to at most one entry.
+ * `checkFiles` reports every oversized file of the list it was handed, which
+ * for a directory target is the walk expansion below it: those are named only
+ * by their existing size warning (see docs/configuration.md, "File size
+ * limit"), never listed here. So a target that scanned at least one file has no
+ * entry; a single-file target that was too large keeps the `too-large` entry
+ * `checkFiles` built for it (that file is the target); anything else gets one
+ * entry for the target itself: its ignore origin, or `no-files`.
+ *
+ * Runs inside `checkPath`'s bound-report scope, so a config glob that first
+ * goes over the bound while matching the target path (a directory root the walk
+ * never matched against itself) is reported once and fails the run, as any
+ * other over-bound pattern does.
+ */
+function normalizeTargetNotScanned(
+  summary: CheckSummary,
+  rootPath: string,
+  config: ResolvedConfig,
+  anchor?: string,
+): void {
+  if (summary.filesScanned > 0) {
+    delete summary.notScanned;
+    return;
+  }
+  const stat = fs.statSync(rootPath);
+  const isDirectory = stat.isDirectory();
+  if (stat.isFile() && (summary.notScanned?.length ?? 0) > 0) return;
+  const reason =
+    ignoreReason(rootPath, config, isDirectory, anchor) ?? "no-files";
+  summary.notScanned = [{ path: rootPath, reason }];
 }

@@ -88,6 +88,44 @@ describe("runSlopCheck — path input", () => {
   });
 });
 
+describe("runSlopCheck — notScanned for an ignored path", () => {
+  it("names an ignored path and does not read as a plain clean scan", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slop-mcp-nots-"));
+    try {
+      fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+      const file = path.join(dir, "dist", "x.md");
+      fs.writeFileSync(file, "Shipped the fix and ran the tests.\n");
+      const summary = runSlopCheck({ path: file }, { root: dir });
+      expect(summary.filesScanned).toBe(0);
+      expect(summary.notScanned).toEqual([
+        { path: file, reason: "ignored-by-default" },
+      ]);
+      const rendered = renderSummary(summary);
+      expect(rendered).toContain(
+        "slop-detector: 1 path(s) not scanned (ignored-by-default 1)",
+      );
+      expect(rendered).not.toBe(
+        renderSummary({ ...summary, notScanned: undefined }),
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a scanned path carries no notScanned and renders unchanged", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slop-mcp-nots-"));
+    try {
+      const file = path.join(dir, "note.md");
+      fs.writeFileSync(file, "Shipped the fix and ran the tests.\n");
+      const summary = runSlopCheck({ path: file }, { root: dir });
+      expect(summary.notScanned).toBeUndefined();
+      expect(renderSummary(summary)).not.toContain("not scanned");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("runSlopCheck: confinement to the root", () => {
   const SLOPPY = "We shipped it \u2014 and it worked.\n";
   const hasEmDash = (s: ReturnType<typeof runSlopCheck>) =>

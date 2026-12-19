@@ -187,7 +187,8 @@ Run `npm run build` first so `dist/mcp.js` exists.
 
 Input rules:
 
-- Several paths are scanned once each and folded into one result; the same file named twice (for example `a.md` and `./a.md`) is scanned once.
+- Several paths are scanned once each and folded into one result; the same file named twice (for example `a.md` and `./a.md`) is scanned once and the repeat is named in `notScanned` as a `duplicate`.
+- Every argument is accounted for: it is either scanned or named once in `notScanned` with a `reason` (see [JSON output](#cli-reference)). For file arguments, `filesScanned` plus the length of `notScanned` equals the number of arguments; a directory argument instead counts every file below it in `filesScanned` and yields at most one `notScanned` entry (itself) only when nothing below it was scanned. The reason is `ignored-by-default` or `ignored-by-config` when an ignore list matches the directory itself, and `no-files` otherwise (it is empty, cannot be read, or holds nothing that could be scanned); an oversized file below a directory is named only by its size warning, never as its own `notScanned` entry.
 - A path spelled inside the working directory whose real path (every symbolic link followed) lies outside it is skipped, not read, and named in the summary's `warnings` (`skipped <path>: resolves outside the working directory (symbolic link)`); the skip alone does not change the exit code. A path spelled outside the working directory (`/abs/file`, `../x`) is scanned as given, an in-tree link such as `AGENTS.md -> CLAUDE.md` is scanned, and a directory walk still never follows a symlink entry. The same rule applies to `--config`, except that such a config stops the run with exit `2` and a message that names the path without quoting the file.
 - No path, or a bare `-`, reads stdin. `--stdin-path` only names that content and never opens a file; passing it together with a path exits `2`.
 - Stdin with nothing to read exits `2`: a TTY, `< /dev/null`, an empty pipe, or a pipe that carries only whitespace.
@@ -223,7 +224,27 @@ Text output (and the `slop_check` MCP tool result) escapes control characters in
 }
 ```
 
-`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file), skipped targets (see Input rules) and files over the [size limit](configuration.md#file-size-limit) is present only when it is non-empty. An `overBound` array, present only when non-empty, lists the warnings for config patterns that went over the match time bound and for files a parser refused (see [Parse bounds](configuration.md#parse-bounds)); such a run exits `2` (see Exit codes), and the `slop_check` tool returns an error result with the same text. An `unparsed` array, present only when non-empty, lists the refused files among the `overBound` entries.
+`message` and `rationale` are shortened here. `endLine` and `endColumn` are optional per violation. A `warnings` array of configuration warnings (for example a glob that matched no file), skipped targets (see Input rules) and files over the [size limit](configuration.md#file-size-limit) is present only when it is non-empty. An `overBound` array, present only when non-empty, lists the warnings for config patterns that went over the match time bound and for files a parser refused (see [Parse bounds](configuration.md#parse-bounds)); such a run exits `2` (see Exit codes), and the `slop_check` tool returns an error result with the same text. An `unparsed` array, present only when non-empty, lists the refused files among the `overBound` entries. A `notScanned` array, present only when non-empty, names every path handed to the run that was not scanned, so a fail-closed caller accounts for each argument it passed; each entry is `{ "path": <the argument as handed in>, "reason": <one of the reasons below> }`:
+
+```json
+{
+  "filesScanned": 1,
+  "violations": [],
+  "blockCount": 0,
+  "warnCount": 0,
+  "infoCount": 0,
+  "notScanned": [
+    { "path": "dist/bundle.js", "reason": "ignored-by-default" },
+    { "path": "vendor/legacy.md", "reason": "ignored-by-config" },
+    { "path": "assets/blob.bin", "reason": "too-large" },
+    { "path": "link.md", "reason": "outside-working-directory" },
+    { "path": "./same.md", "reason": "duplicate" },
+    { "path": "empty-dir", "reason": "no-files" }
+  ]
+}
+```
+
+Every argument a `check` is given is either scanned (it adds to `filesScanned`) or appears exactly once in `notScanned`; the list is never longer than the argument list. The reasons are a closed set: `ignored-by-default` (the built-in ignore list matches it), `ignored-by-config` (only a config `ignorePaths` entry matches it; a path both lists match is `ignored-by-default`), `too-large` (a regular file over the [5 MiB limit](configuration.md#file-size-limit)), `outside-working-directory` (an explicit target spelled inside the working directory whose real path, a symbolic link, leaves it), `duplicate` (the same resolved path was handed in earlier in the run), and `no-files` (a directory, or an entry that is neither a regular file nor a directory, under which no file was scanned). The accounting rule that `filesScanned` plus the length of `notScanned` equals the number of arguments holds for FILE arguments; a directory argument counts every file below it in `filesScanned`, never lists those files here, and carries at most one entry (itself, when nothing below it was scanned: the ignore reason when a list matches the directory, `no-files` otherwise). Two limits follow: a `binary` file counts as scanned even though it is never opened, and a file whose parse a parser refused still counts as scanned and is named in `unparsed`, not here. A config glob that went over the match bound counts as not matching, so the file under it is scanned and the run exits `2`: that is not a `notScanned` case.
 
 ## Exit codes
 

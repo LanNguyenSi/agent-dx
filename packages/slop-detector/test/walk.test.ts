@@ -62,4 +62,36 @@ describe("walk + ignore globs", () => {
     expect(summary.filesScanned).toBe(1);
     expect(summary.violations).toHaveLength(1);
   });
+
+  // `notScanned` for a single target the library was handed: a target under a
+  // built-in ignore directory names itself with a reason instead of vanishing
+  // from the count, and an empty directory names itself as `no-files`. A target
+  // that scans files carries no `notScanned` at all (the scans above: `dist`
+  // above, `src/deep` here).
+  it("names a single-file target under a built-in ignore directory", () => {
+    fs.mkdirSync(path.join(tmp, "dist"), { recursive: true });
+    const target = path.join(tmp, "dist", "x.md");
+    fs.writeFileSync(target, "</result>");
+
+    const summary = checkPath(target, {
+      packs: allPacks,
+      config: defaultConfig(),
+    });
+    expect(summary.filesScanned).toBe(0);
+    expect(summary.notScanned).toEqual([
+      { path: target, reason: "ignored-by-default" },
+    ]);
+  });
+
+  it("names an empty directory target with no-files", () => {
+    const dir = path.join(tmp, "empty");
+    fs.mkdirSync(dir);
+
+    const summary = checkPath(dir, {
+      packs: allPacks,
+      config: defaultConfig(),
+    });
+    expect(summary.filesScanned).toBe(0);
+    expect(summary.notScanned).toEqual([{ path: dir, reason: "no-files" }]);
+  });
 });
