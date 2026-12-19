@@ -282,7 +282,9 @@ describe("every spec-gate verb in the assets is a command of the built CLI", () 
       for (const flag of unit.match(/--[a-z][a-z-]*/g) ?? []) {
         const named =
           known?.has(flag) === true ||
-          (tokens.length === 0 && RUNNER_OPTIONS.has(flag));
+          (rel === "assets/skill/SKILL.md" &&
+            tokens.length === 0 &&
+            RUNNER_OPTIONS.has(flag));
         expect(named, `${rel}: ${flag} in ${unit}`).toBe(true);
       }
     }
@@ -411,14 +413,16 @@ describe("the skill routes the pipeline", () => {
     expect(step).toContain("`--evidence-append`");
     expect(step).toContain("a run without it replaces the file");
     expect(step).toContain(
-      "a `stays-green` row: a closure-phase `pass` at the `--start` commit itself; a baseline envelope does not count there",
+      "a `stays-green` row: a closure-phase `pass` at the `--start` commit itself, and a `pass` as its latest counted envelope; a baseline envelope does not count there",
     );
     expect(step).toContain("`no-pass-at-start`");
     expect(step).toContain(
       "a `red-first` row: a `fail` at the test-only commit (a commit that changes no production file), then a `pass` at the implementation commit",
     );
     expect(step).toContain("a `static` row: a `pass`");
-    expect(step).toContain("not by a squash");
+    expect(step).toContain(
+      "is merged by a merge commit, not by a squash and not by a rebase merge",
+    );
   });
 
   it("step [5] leaves unproven and stale-evidence to the runner", () => {

@@ -49,9 +49,9 @@ relative entry no longer reaches the git child.
 
 Each git call times out after 30 seconds, after 15 seconds for the two intake
 verbs. The environment variable `SPEC_GATE_GIT_TIMEOUT` sets the limit of every
-git call of every one of these verbs, to a whole number of seconds from 1 to 3600 in plain decimal digits;
-the two intake verbs also take `--git-timeout <seconds>`, which wins over the
-variable. A value that is set but empty or out of range stops the verb with
+git call of every one of these verbs, to a whole number of seconds from 1 to
+3600 in plain decimal digits; the two intake verbs also take
+`--git-timeout <seconds>`, which wins over the variable. A value that is set but empty or out of range stops the verb with
 exit 2 before its first git call, and the message names the setting and not its
 value. A git call that runs past its limit fails as a git failure of the verb,
 and its message names the limit and the setting, and ends with a reason when

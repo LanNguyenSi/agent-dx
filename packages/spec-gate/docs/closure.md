@@ -347,14 +347,17 @@ host is asked.
   does, an envelope at a commit the head does not hold, such as a commit of a
   pull request branch before a squash merge, never counts. The merge method is
   therefore part of the evidence and not of the report: the work must reach the
-  default branch by a merge commit or a rebase, which keep the test-only commit
-  of a `red-first` row, and every commit its envelopes name, reachable from the
-  head, while a squash drops them out of that history. The symptom of a squash
-  is `not-on-head`: every envelope recorded at a commit of the branch is listed as ignored with that reason. The row falls to
-  `unproven` with reason `no-counted-evidence` when nothing was recorded at a
-  commit the head holds, and with reason `no-red` when a `pass` was recorded
-  again at the squashed commit or later (for example by CI on the default
-  branch), because nothing red is then counted.
+  default branch by a merge commit (or a fast-forward), which keeps the
+  test-only commit of a `red-first` row, and every commit its envelopes name,
+  reachable from the head. A squash drops those commits out of that history,
+  and a rebase merge replaces them by new commits with other ids. The symptom
+  of both is `not-on-head`: every envelope recorded at a commit of the branch
+  is listed as ignored with that reason. The row falls to `unproven` with
+  reason `no-counted-evidence` when nothing was recorded at a commit the head
+  holds, and with reason `no-red` when only a `pass` was recorded again at the
+  commit that landed or later (for example by CI on the default branch),
+  because nothing red is then counted. A branch that is rebased after its runs
+  loses them the same way and needs them again at the new commits.
 - What a CI run did: with `--github-repo` the run of a `producer: ci`
   envelope is checked (see "CI runs checked with the host") as to whether
   the host vouches that it ran at the envelope's commit and whether the

@@ -109,7 +109,8 @@ The commit id in `base_commit` below comes from a fixed author and fixed dates. 
 `GIT_COMMITTER_NAME="Example Author"`, `GIT_COMMITTER_EMAIL=author@example.com`,
 and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` both `2000-01-01T00:00:00+0000`.
 With other values everything still works, and every commit id on this page is
-different. Save the request shown above as `ticket.md` in `demo`, next to `toy`.
+different. The ids of the later commits differ in any case: they hold evidence
+lines with the time of your run. Save the request shown above as `ticket.md` in `demo`, next to `toy`.
 Install `spec-gate` as shown in the README (`npm i -D @lannguyensi/spec-gate`
 and `npx`, or any other way to get it on your `PATH`).
 
@@ -906,9 +907,11 @@ the test-only commit, and `closure` counts an envelope only when the head
 holds the commit it names. A squash merge drops the test-only commit from the
 default branch: the same report taken at a squashed commit lists both lines of
 `TP-1.jsonl` as ignored `not-on-head`, and `TP-1` is `unproven`
-(`no-counted-evidence`). So the pull request reaches the default branch by a
-merge commit or a rebase, never by a squash. The run of Step 8 merged only the
-spec; it is this pull request whose merge method keeps or drops the commits.
+(`no-counted-evidence`). A rebase merge writes the commits again with other
+ids and gives the same report. So the pull request reaches the default branch
+by a merge commit, never by a squash or a rebase merge. The run of Step 8
+merged only the spec; it is this pull request whose merge method keeps or drops
+the commits.
 
 ## What is in the spec directory
 

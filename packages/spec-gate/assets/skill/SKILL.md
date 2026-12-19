@@ -254,16 +254,19 @@ Give each run `--evidence-append`: it keeps the lines already in the evidence
 file, and a run without it replaces the file. Evidence is needed at these
 commits:
 
-- a `stays-green` row: a closure-phase `pass` at the `--start` commit itself;
-  a baseline envelope does not count there, and without that `pass` the row is
-  `unproven` with `no-pass-at-start`;
+- a `stays-green` row: a closure-phase `pass` at the `--start` commit itself,
+  and a `pass` as its latest counted envelope; a baseline envelope does not
+  count there, and without the `pass` at `--start` the row is `unproven` with
+  `no-pass-at-start`;
 - a `red-first` row: a `fail` at the test-only commit (a commit that changes
   no production file), then a `pass` at the implementation commit;
 - a `static` row: a `pass`.
 
-The pull request that carries the work is merged by a merge commit or a
-rebase, not by a squash: a squash drops the test-only commit, and the `fail`
-recorded there is then ignored as `not-on-head`. An envelope of producer
+The pull request that carries the work is merged by a merge commit, not by a
+squash and not by a rebase merge: both leave the recorded commits out of the
+history of the default branch, and every envelope that names one is then
+ignored as `not-on-head`. For the same reason a branch rebased after its runs
+needs them again at the new commits. An envelope of producer
 `local` adds a `self-reported` warning for its row in the lint. The package's
 `docs/example.md` (Step 9) takes the example through these runs and a
 `closure` report that proves both rows.
