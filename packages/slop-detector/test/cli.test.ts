@@ -269,7 +269,11 @@ describe("cli check [paths...]", () => {
     const twice = runCli(["check", file, file, "--pack", "review-slop"]);
     expect(once.stdout).toMatch(/1 files scanned/);
     expect(twice.stdout).toMatch(/1 files scanned/);
-    expect(twice.stdout).toBe(once.stdout);
+    // The repeated path is still scanned once (same counts and status); it is
+    // now additionally named once as a duplicate, on one line above the report.
+    expect(twice.stdout).toBe(
+      "slop-detector: 1 path(s) not scanned (duplicate 1)\n" + once.stdout,
+    );
     expect(twice.status).toBe(once.status);
   });
 
@@ -842,6 +846,7 @@ describe("cli check explicit targets and symbolic links", () => {
       filesScanned: number;
       blockCount: number;
       warnings?: string[];
+      notScanned?: { path: string; reason: string }[];
       violations: { path: string }[];
     };
     status: number | null;
@@ -875,6 +880,11 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.summary.warnings).toEqual([
       "skipped out-file.md: resolves outside the working directory (symbolic link)",
     ]);
+    // The warning is joined by a `notScanned` entry naming the argument, so a
+    // fail-closed caller accounts for the skipped path.
+    expect(r.summary.notScanned).toEqual([
+      { path: "out-file.md", reason: "outside-working-directory" },
+    ]);
   });
 
   it("a directory spelled inside that resolves outside is skipped with a warning, exit 0", () => {
@@ -884,6 +894,9 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.summary.warnings).toEqual([
       "skipped out-dir: resolves outside the working directory (symbolic link)",
     ]);
+    expect(r.summary.notScanned).toEqual([
+      { path: "out-dir", reason: "outside-working-directory" },
+    ]);
   });
 
   it("a file below a symlinked directory that leads outside is skipped", () => {
@@ -892,6 +905,9 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.summary.filesScanned).toBe(0);
     expect(r.summary.warnings).toEqual([
       "skipped out-dir/AGENTS.md: resolves outside the working directory (symbolic link)",
+    ]);
+    expect(r.summary.notScanned).toEqual([
+      { path: "out-dir/AGENTS.md", reason: "outside-working-directory" },
     ]);
   });
 
@@ -903,6 +919,17 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.summary.warnings).toEqual([
       "skipped out-file.md: resolves outside the working directory (symbolic link)",
     ]);
+    expect(r.summary.notScanned).toEqual([
+      { path: "out-file.md", reason: "outside-working-directory" },
+    ]);
+  });
+
+  it("the same resolved path handed in twice is scanned once and named as a duplicate", () => {
+    const r = runBuilt(["AGENTS.md", "./AGENTS.md"]);
+    expect(r.summary.filesScanned).toBe(1);
+    expect(r.summary.notScanned).toEqual([
+      { path: "./AGENTS.md", reason: "duplicate" },
+    ]);
   });
 
   it("a file spelled inside that resolves inside (AGENTS.md -> CLAUDE.md style) is scanned", () => {
@@ -910,6 +937,7 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.status).toBe(1);
     expect(r.summary.filesScanned).toBe(1);
     expect(r.summary.warnings).toBeUndefined();
+    expect(r.summary.notScanned).toBeUndefined();
   });
 
   it("a directory spelled inside that resolves inside is scanned", () => {
@@ -948,6 +976,219 @@ describe("cli check explicit targets and symbolic links", () => {
     expect(r.summary.warnings).toBeUndefined();
     expect(r.summary.violations.every((v) => !v.path.includes("outside"))).toBe(
       true,
+    );
+  });
+});
+
+// The notScanned accounting through the built CLI: a handed-in path that is not
+// scanned names itself with a reason, `filesScanned` plus `notScanned` accounts
+// for every FILE argument, a directory never lists what is below it, and a run
+// that scans everything prints no field at all. Benign content keeps the two
+// default packs quiet, so the only signal in a run is the accounting.
+describe("cli check notScanned reasons and accounting", () => {
+  const builtEntry = path.join(packageRoot, "dist", "cli.js");
+  let base: string;
+  let work: string;
+
+  beforeAll(() => {
+    ensureBuilt();
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cli-notscanned-"));
+    work = path.join(base, "work");
+    for (const d of [
+      "dist",
+      "vendor",
+      "empty",
+      "hasfiles",
+      "onlybig",
+      "mixdir",
+    ]) {
+      fs.mkdirSync(path.join(work, d), { recursive: true });
+    }
+    expect(spawnSync("mkfifo", [path.join(work, "yarn.lock")]).status).toBe(0);
+    fs.writeFileSync(path.join(work, "keep.md"), "A plain sentence.\n");
+    fs.writeFileSync(path.join(work, "dist", "x.js"), "// vendored\n");
+    fs.writeFileSync(path.join(work, "vendor", "v.md"), "# Vendored\n");
+    fs.writeFileSync(
+      path.join(work, "hasfiles", "a.md"),
+      "A plain sentence.\n",
+    );
+    fs.writeFileSync(
+      path.join(work, "big.md"),
+      Buffer.alloc(MAX_FILE_BYTES + 4096, 0x61),
+    );
+    fs.writeFileSync(
+      path.join(work, "onlybig", "big.md"),
+      Buffer.alloc(MAX_FILE_BYTES + 4096, 0x61),
+    );
+    fs.writeFileSync(path.join(work, "mixdir", "ok.md"), "A plain sentence.\n");
+    fs.writeFileSync(
+      path.join(work, "mixdir", "huge.md"),
+      Buffer.alloc(MAX_FILE_BYTES + 4096, 0x61),
+    );
+    fs.writeFileSync(
+      path.join(work, "cfg.yml"),
+      'ignorePaths:\n  - "vendor/**"\n',
+    );
+    fs.writeFileSync(
+      path.join(work, "both.yml"),
+      'ignorePaths:\n  - "**/dist/**"\n',
+    );
+  }, 180_000);
+
+  afterAll(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  function run(
+    args: string[],
+    format: "json" | "text" = "json",
+  ): {
+    status: number | null;
+    stdout: string;
+    summary: {
+      filesScanned: number;
+      notScanned?: { path: string; reason: string }[];
+      warnings?: string[];
+    };
+  } {
+    const r = spawnSync(
+      process.execPath,
+      [builtEntry, "check", "--format", format, ...args],
+      { cwd: work, encoding: "utf8" },
+    );
+    return {
+      status: r.status,
+      stdout: r.stdout,
+      summary:
+        format === "json" && r.stdout ? JSON.parse(r.stdout) : ({} as never),
+    };
+  }
+
+  const reasonCases: Array<{
+    name: string;
+    args: string[];
+    scanned: number;
+    notScanned: { path: string; reason: string }[];
+  }> = [
+    {
+      name: "ignored-by-default for a file under a built-in ignore directory",
+      args: ["dist/x.js"],
+      scanned: 0,
+      notScanned: [{ path: "dist/x.js", reason: "ignored-by-default" }],
+    },
+    {
+      name: "no-files for a directory a built-in entry matches itself",
+      args: ["dist"],
+      scanned: 0,
+      notScanned: [{ path: "dist", reason: "no-files" }],
+    },
+    {
+      name: "ignored-by-config when only the config ignores it",
+      args: ["-c", "cfg.yml", "vendor/v.md"],
+      scanned: 0,
+      notScanned: [{ path: "vendor/v.md", reason: "ignored-by-config" }],
+    },
+    {
+      name: "no-files for an empty directory",
+      args: ["empty"],
+      scanned: 0,
+      notScanned: [{ path: "empty", reason: "no-files" }],
+    },
+    {
+      // Named like a built-in ignore entry: a special file never asks the lists.
+      name: "no-files for a FIFO, whatever its name matches",
+      args: ["yarn.lock"],
+      scanned: 0,
+      notScanned: [{ path: "yarn.lock", reason: "no-files" }],
+    },
+    {
+      name: "too-large for an oversized file argument",
+      args: ["big.md"],
+      scanned: 0,
+      notScanned: [{ path: "big.md", reason: "too-large" }],
+    },
+    {
+      name: "ignored-by-default wins when the config also matches",
+      args: ["-c", "both.yml", "dist/x.js"],
+      scanned: 0,
+      notScanned: [{ path: "dist/x.js", reason: "ignored-by-default" }],
+    },
+  ];
+  for (const c of reasonCases) {
+    it(c.name, () => {
+      const r = run(c.args);
+      expect(r.status).toBe(0);
+      expect(r.summary.filesScanned).toBe(c.scanned);
+      expect(r.summary.notScanned).toEqual(c.notScanned);
+    });
+  }
+
+  it("accounts for every file argument: scanned plus notScanned equals the count", () => {
+    // keep.md scanned; dist default-ignored; vendor config-ignored; big oversized.
+    const r = run([
+      "-c",
+      "cfg.yml",
+      "keep.md",
+      "dist/x.js",
+      "vendor/v.md",
+      "big.md",
+    ]);
+    expect(r.summary.filesScanned).toBe(1);
+    expect(r.summary.notScanned).toEqual([
+      { path: "dist/x.js", reason: "ignored-by-default" },
+      { path: "vendor/v.md", reason: "ignored-by-config" },
+      { path: "big.md", reason: "too-large" },
+    ]);
+    expect(r.summary.filesScanned + (r.summary.notScanned?.length ?? 0)).toBe(
+      4,
+    );
+  });
+
+  it("a directory that scans at least one file yields no entry", () => {
+    const r = run(["hasfiles"]);
+    expect(r.summary.filesScanned).toBe(1);
+    expect(r.summary.notScanned).toBeUndefined();
+  });
+
+  it("a directory of only oversized files names the directory, not the file", () => {
+    const r = run(["onlybig"]);
+    expect(r.summary.filesScanned).toBe(0);
+    expect(r.summary.notScanned).toEqual([
+      { path: "onlybig", reason: "no-files" },
+    ]);
+    // The oversized file below is named only by its existing size warning.
+    expect(
+      (r.summary.warnings ?? []).some(
+        (w) => w.includes("onlybig/big.md") && w.includes("scan limit"),
+      ),
+    ).toBe(true);
+  });
+
+  it("a directory that scans one file but holds another oversized one lists no file", () => {
+    // A scanned file plus an oversized file below the same directory: the
+    // directory scanned, so it yields no entry, and the oversized file below
+    // is named only by its warning (never as its own `notScanned` entry).
+    const r = run(["mixdir"]);
+    expect(r.summary.filesScanned).toBe(1);
+    expect(r.summary.notScanned).toBeUndefined();
+    expect(
+      (r.summary.warnings ?? []).some(
+        (w) => w.includes("mixdir/huge.md") && w.includes("scan limit"),
+      ),
+    ).toBe(true);
+  });
+
+  it("a run that scans every argument prints no notScanned field", () => {
+    const r = run(["keep.md", "hasfiles/a.md"]);
+    expect(r.summary.filesScanned).toBe(2);
+    expect("notScanned" in r.summary).toBe(false);
+  });
+
+  it("text output adds one tally line only when a path was not scanned", () => {
+    expect(run(["keep.md"], "text").stdout).not.toContain("not scanned");
+    const skipped = run(["dist/x.js"], "text");
+    expect(skipped.stdout).toContain(
+      "slop-detector: 1 path(s) not scanned (ignored-by-default 1)",
     );
   });
 });

@@ -8,7 +8,7 @@ import path from "node:path";
 import { checkPath, checkText, summarize } from "./engine.js";
 import { defaultConfig, loadConfig } from "./config.js";
 import { packsByFilter } from "./packs/registry.js";
-import { describeFailure } from "./cli-render.js";
+import { describeFailure, describeNotScanned } from "./cli-render.js";
 import { sanitizeForLine } from "./util/terminal.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
 import { isInside, realPath, resolvesInside } from "./util/path-containment.js";
@@ -149,6 +149,8 @@ export function renderSummary(summary: CheckSummary): string {
   const lead: string[] = (summary.warnings ?? []).map(
     (w) => `slop-detector: warning: ${sanitizeForLine(w)}`,
   );
+  const notScanned = describeNotScanned(summary);
+  if (notScanned !== undefined) lead.push(notScanned);
   if (summary.violations.length === 0) {
     const failure = describeFailure(summary);
     lead.push(

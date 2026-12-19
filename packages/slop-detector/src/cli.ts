@@ -16,7 +16,7 @@ import {
   readStdin,
   stdinFirstByteTimeoutMs,
 } from "./stdin.js";
-import type { CheckSummary } from "./types.js";
+import type { CheckSummary, NotScannedEntry } from "./types.js";
 
 // A failed write to stdout is handled by kind, see ./stdout-error.ts: a
 // reader that went away ends the run with the verdict code and no output,
@@ -243,13 +243,22 @@ async function runCheck(
     const seen = new Set<string>();
     const perPath: CheckSummary[] = [];
     const skipWarnings: string[] = [];
+    // One entry per argument that was not scanned, in argument order, so a
+    // fail-closed caller accounts for every path it handed in. An argument is
+    // either scanned (it adds to `filesScanned`) or named here exactly once;
+    // `checkPath` reports its own target's entry, and the two skips below
+    // report theirs. The list is never longer than the argument list.
+    const notScanned: NotScannedEntry[] = [];
     const cwd = process.cwd();
     for (const rawPath of rawPaths) {
       if (!fs.existsSync(rawPath)) {
         throw new Error(`Path does not exist: ${rawPath}`);
       }
       const resolved = path.resolve(rawPath);
-      if (seen.has(resolved)) continue;
+      if (seen.has(resolved)) {
+        notScanned.push({ path: rawPath, reason: "duplicate" });
+        continue;
+      }
       seen.add(resolved);
       // A target spelled inside the working directory usually comes from
       // repository content (a changed-file list, a glob): when a symbolic
@@ -262,6 +271,7 @@ async function runCheck(
         skipWarnings.push(
           `skipped ${rawPath}: resolves outside the working directory (symbolic link)`,
         );
+        notScanned.push({ path: rawPath, reason: "outside-working-directory" });
         continue;
       }
       // Decided per target, not once for the whole invocation: an
@@ -272,15 +282,15 @@ async function runCheck(
       // util/pattern-anchor.ts:resolvePatternAnchor and
       // docs/configuration.md#path-pattern-anchor).
       const anchor = resolvePatternAnchor(opts.config, rawPath);
-      perPath.push(
-        checkPath(rawPath, {
-          packs,
-          config,
-          packFilter,
-          scanRoot: anchor,
-          configAnchor: anchor,
-        }),
-      );
+      const summary = checkPath(rawPath, {
+        packs,
+        config,
+        packFilter,
+        scanRoot: anchor,
+        configAnchor: anchor,
+      });
+      perPath.push(summary);
+      if (summary.notScanned) notScanned.push(...summary.notScanned);
     }
     const violations = perPath.flatMap((s) => s.violations);
     const filesScanned = perPath.reduce((sum, s) => sum + s.filesScanned, 0);
@@ -302,6 +312,9 @@ async function runCheck(
     if (overBound.length > 0) summary.overBound = overBound;
     const unparsed = perPath.flatMap((s) => s.unparsed ?? []);
     if (unparsed.length > 0) summary.unparsed = unparsed;
+    // Absent when empty, like `warnings`, `overBound` and `unparsed`: a run
+    // that scanned every argument prints the JSON it printed before.
+    if (notScanned.length > 0) summary.notScanned = notScanned;
   }
 
   if (opts.format === "json") {

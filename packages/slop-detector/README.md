@@ -12,7 +12,7 @@ Agents leave fingerprints in committed text: leaked `</result>` artefacts from M
 
 - Eight rule packs, 52 rules total: `agent-tics` and `prose-slop` on by default, six more opt-in (`comment-slop`, `code-slop`, `ui-slop`, `placement-slop`, `workflow-slop`, `review-slop`).
 - CLI (`slop-detector check`), stdio MCP server (`slop-detector-mcp`), and a programmatic API (`checkPath` / `checkFiles` / `checkText`).
-- Per-line and per-pack disable comments, JSON output (schema in the [CLI reference](docs/integration.md#cli-reference)), and a `--explain` mode.
+- Per-line and per-pack disable comments, JSON output (schema in the [CLI reference](docs/integration.md#cli-reference)) that names every handed-in path it did not scan and why (`notScanned`), and a `--explain` mode.
 - `workflow-slop` catches GitHub Actions expression injection into `run:` steps and executed action inputs; `placement-slop` catches org-, machine-, and time-bound evidence leaking into reusable instruction files.
 
 ## Install / quick start
@@ -79,7 +79,7 @@ Set `timeout-minutes` on the job that runs this action. The action installs and 
 | `severity-threshold` | `block` | Fail at or above this severity: `block`, `warn` or `info`. Any other value fails the step. |
 | `changed-files-only` | `false` | On `pull_request` and `pull_request_target` events, scan only files from `git diff --name-only <base>...<head>` that still exist as regular files inside the workspace (needs a checkout with enough history, for example `fetch-depth: 0`); a changed symbolic link is never followed and gets a `::warning` annotation, a file whose real path leaves the workspace gets a `::warning`, a non-regular entry such as a submodule gets a `::notice`, and none of them is scanned; on other events the input is ignored with a notice and the full `path` is scanned. |
 
-Each violation becomes a workflow annotation: `block` as `::error`, `warn` as `::warning`, `info` as `::notice`. The step exits 1 when any violation is at or above the threshold, 0 otherwise, and 2 (with an error annotation) when the CLI exits 2 or higher, its output is not parseable JSON or not a well-formed summary, `severity-threshold` is invalid, `pack` names an unknown pack, `git diff` fails (changed-files-only), or the event file is missing or unreadable or carries a base/head that is not a full commit SHA (changed-files-only), or the action hits any other unexpected error.
+Each violation becomes a workflow annotation: `block` as `::error`, `warn` as `::warning`, `info` as `::notice`. The step exits 1 when any violation is at or above the threshold, 0 otherwise, and 2 (with an error annotation) when the CLI exits 2 or higher, its output is not parseable JSON or not a well-formed summary, `severity-threshold` is invalid, `pack` names an unknown pack, `git diff` fails (changed-files-only), or the event file is missing or unreadable or carries a base/head that is not a full commit SHA (changed-files-only), or the action hits any other unexpected error. When the summary names paths it did not scan (the `notScanned` field), the action also prints one plain log line with the count per reason; it is not an annotation and never changes the exit code.
 
 The action runs `actions/setup-node` (Node 22), which changes `node` on the `PATH` for the later steps of the same job.
 

@@ -182,6 +182,31 @@ describe("parseSummary", () => {
       expect(() => parseSummary(json)).toThrow(/malformed warnings/);
     }
   });
+
+  // `notScanned` is accepted but never required: a summary without it stays
+  // valid, a well-formed list passes through, and a malformed list is refused
+  // so the tally line the action prints cannot throw on a bad producer.
+  it("accepts a well-formed notScanned list and rejects a malformed one", () => {
+    const ok = parseSummary(
+      JSON.stringify({
+        violations: [],
+        notScanned: [{ path: "empty", reason: "no-files" }],
+      }),
+    );
+    expect(ok.notScanned).toEqual([{ path: "empty", reason: "no-files" }]);
+    for (const bad of [
+      ["x"],
+      [{ path: 1, reason: "x" }],
+      [{ path: "a" }],
+      [null],
+      {},
+      "x",
+    ]) {
+      expect(() =>
+        parseSummary(JSON.stringify({ violations: [], notScanned: bad })),
+      ).toThrow(/malformed notScanned/);
+    }
+  });
 });
 
 describe("selectChangedFiles", () => {
@@ -657,6 +682,41 @@ describe("runAction exit codes", () => {
     const h = harness({ cli: { stdout } });
     runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps);
     expect(h.out.filter((l) => l.startsWith("::warning"))).toHaveLength(2);
+  });
+
+  it("prints the notScanned tally as one plain line and does not change the exit code", () => {
+    const stdout = JSON.stringify({
+      ...JSON.parse(cleanJson),
+      notScanned: [
+        { path: "dist/x.js", reason: "ignored-by-default" },
+        { path: "empty", reason: "no-files" },
+      ],
+    });
+    const h = harness({ cli: { stdout } });
+    expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(0);
+    const text = h.out.join("");
+    expect(text).toContain(
+      "slop-detector: 2 path(s) not scanned (ignored-by-default 1, no-files 1)",
+    );
+    // One plain log line, not one annotation per path.
+    expect(h.out.filter((l) => l.startsWith("::warning"))).toHaveLength(0);
+    expect(h.out.filter((l) => l.startsWith("::notice"))).toHaveLength(0);
+  });
+
+  it("keeps a block verdict at 1 even with notScanned entries", () => {
+    const stdout = JSON.stringify({
+      filesScanned: 1,
+      blockCount: 1,
+      warnCount: 0,
+      infoCount: 0,
+      violations: [violation("block")],
+      notScanned: [{ path: "big.ts", reason: "too-large" }],
+    });
+    const h = harness({ cli: { status: 1, stdout } });
+    expect(runAction({ GITHUB_WORKSPACE: "/w/repo" }, h.deps)).toBe(1);
+    expect(h.out.join("")).toContain(
+      "slop-detector: 1 path(s) not scanned (too-large 1)",
+    );
   });
 });
 

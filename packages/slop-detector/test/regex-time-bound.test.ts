@@ -301,6 +301,29 @@ describe("globs over the time bound", () => {
     expect(value.overBound).toEqual(reports);
   });
 
+  it("an empty directory argument is never matched against the ignore globs, so an over-bound glob leaves it a clean no-files run", () => {
+    // The directory's OWN name is the long one: the walk never matches a
+    // directory against itself, so a config glob that only goes over the match
+    // bound when matched against that name is never run here. The run does not
+    // fail: the empty directory argument gets one `no-files` entry, no
+    // overBound. (Had the target been an ordinary name the glob would not have
+    // gone over the bound and the run would stay clean whatever the code did,
+    // so the long directory name is what makes this prove anything.)
+    const root = scratchDir();
+    const dirGlob = "*a*a*a*a*a*a*b/**";
+    const longDir = path.join(root, "a".repeat(70));
+    fs.mkdirSync(longDir, { recursive: true });
+    const config = loadFrom(root, `ignorePaths:\n${yamlList([dirGlob])}\n`);
+    const { value, ms } = timed(() =>
+      checkPath(longDir, options(root, config, ["review-slop"])),
+    );
+    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(value.overBound).toBeUndefined();
+    expect(boundReports(value.warnings)).toHaveLength(0);
+    expect(value.filesScanned).toBe(0);
+    expect(value.notScanned).toEqual([{ path: longDir, reason: "no-files" }]);
+  });
+
   it("treatAsProse: reported once", () => {
     const root = fixture();
     const config = loadFrom(

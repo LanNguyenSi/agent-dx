@@ -49,6 +49,9 @@ describe("scan size limit (bounded reads of repository files)", () => {
       content: Buffer | string;
       expectWarn: boolean;
       scanned: number;
+      // `notScanned` reason for this one-file list, or null when the field is
+      // absent because the file was scanned (the binary and exact cases).
+      notScanned: string | null;
     }> = [
       {
         name: "oversized text file is warned about and not scanned",
@@ -56,6 +59,7 @@ describe("scan size limit (bounded reads of repository files)", () => {
         content: OVER,
         expectWarn: true,
         scanned: 0,
+        notScanned: "too-large",
       },
       {
         name: "a file of exactly the limit is read and scanned",
@@ -63,6 +67,7 @@ describe("scan size limit (bounded reads of repository files)", () => {
         content: EXACT,
         expectWarn: false,
         scanned: 1,
+        notScanned: null,
       },
       {
         name: "an oversized binary is not read and draws no warning",
@@ -70,6 +75,7 @@ describe("scan size limit (bounded reads of repository files)", () => {
         content: OVER,
         expectWarn: false,
         scanned: 1,
+        notScanned: null,
       },
     ];
     for (const c of cases) {
@@ -85,6 +91,12 @@ describe("scan size limit (bounded reads of repository files)", () => {
         );
         expect(sizeWarnings.length).toBe(c.expectWarn ? 1 : 0);
         expect(summary.filesScanned).toBe(c.scanned);
+        // The list this caller handed in is accounted for: the one oversized
+        // file is named once, and a scanned file (read or never-opened binary)
+        // leaves the field absent (AC9).
+        expect(summary.notScanned).toEqual(
+          c.notScanned === null ? undefined : [{ path, reason: c.notScanned }],
+        );
         if (c.expectWarn) {
           expect(sizeWarnings[0]).toContain(path);
           expect(sizeWarnings[0]).toContain(String(OVER.length));
@@ -95,7 +107,8 @@ describe("scan size limit (bounded reads of repository files)", () => {
     }
 
     // The corpus and the file loop both meet the file, and a caller can give
-    // it twice. The two spellings name one file.
+    // it twice. The two spellings name one file, by the first spelling handed
+    // in (in the warning and in the `notScanned` entry).
     it.each([
       ["absolute", (p: string) => [p]],
       ["relative", (p: string) => [relative(process.cwd(), p)]],
@@ -106,7 +119,8 @@ describe("scan size limit (bounded reads of repository files)", () => {
       writeFileSync(big, OVER);
       const small = join(dir, "a.ts");
       writeFileSync(small, "export const x = 1;\n");
-      const summary = checkFiles([small, ...spell(big)], {
+      const bigArgs = spell(big);
+      const summary = checkFiles([small, ...bigArgs], {
         packs: [codeSlopPack],
         config: codeConfig(),
         corpusEnabled: true,
@@ -116,6 +130,13 @@ describe("scan size limit (bounded reads of repository files)", () => {
       );
       expect(sizeWarnings).toHaveLength(1);
       expect(summary.filesScanned).toBe(1); // only a.ts counted
+      // Named once, by the first spelling handed in: a file given twice as
+      // `big.txt` and `./big.txt` reads `big.txt`, so the `notScanned` entry
+      // and the warning both carry the argument the caller saw first.
+      expect(summary.notScanned).toEqual([
+        { path: bigArgs[0], reason: "too-large" },
+      ]);
+      expect(sizeWarnings[0]).toContain(bigArgs[0]);
     });
 
     it("rethrows a file it cannot read, as the base scan did", () => {
