@@ -117,8 +117,9 @@ export interface DriftResult {
   headSha: string;
   /** The commit the diff actually started from: the merge-base of
    * `baseSha` and `headSha`. Equal to `baseSha` when `base` is an ancestor
-   * of `head`. */
-  mergeBase: string;
+   * of `head`; `null` when there is none (a warning says why, and the diff
+   * then starts at `baseSha`). */
+  mergeBase: string | null;
   removedIdentifiers: RemovedIdentifier[];
   /** Every ignored name and where the ignore came from: all of the
    * `ignoreIdentifiers` input (deduplicated, in the order first given) plus
@@ -522,9 +523,11 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   // resolves to. A plain `base..head` diff would also count every change
   // the base side made since the branch point as a removal on the head side.
   let diffBase: string;
+  let foundMergeBase: string | null = null;
   const mb = mergeBase(gitRoot, baseSha, headSha);
   if (mb.sha !== undefined) {
     diffBase = mb.sha;
+    foundMergeBase = mb.sha;
   } else {
     diffBase = baseSha;
     const cause = isShallowRepository(gitRoot)
@@ -759,7 +762,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
     head: options.head,
     baseSha,
     headSha,
-    mergeBase: diffBase,
+    mergeBase: foundMergeBase,
     removedIdentifiers: parsed.removed,
     ignoredIdentifiers,
     sites,

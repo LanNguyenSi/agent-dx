@@ -113,7 +113,7 @@ const ALIASES: Record<string, string[]> = {
 
 const GENERIC_HINTS: Record<string, string> = {
   git: "install git: https://git-scm.com/downloads",
-  node: "install Node.js >= 20: https://nodejs.org/",
+  node: "install Node.js >= 22: https://nodejs.org/",
   npm: "npm ships with Node.js: https://nodejs.org/",
   rg: "install ripgrep: https://github.com/BurntSushi/ripgrep#installation",
   "ast-grep":

@@ -521,7 +521,7 @@ export async function removeWorktree(
       const one = flags.gitlinkDirs.length === 1;
       const more = flags.gitlinkDirs.length - 3;
       throw new WorktreeRefusal(
-        `${target}: ${flags.gitlinkDirs.slice(0, 3).join(", ")}${more > 0 ? `, and ${String(more)} more` : ""} ${one ? "is" : "are"} tracked as a submodule but ${one ? "is a directory" : "are directories"} with files in ${one ? "it" : "them"} and no .git entry (no submodule checkout), so git status does not show what is in ${one ? "it" : "them"} and removing the worktree would delete ${one ? "it" : "them"} unseen; move or delete ${one ? "it" : "them"} first, or pass --force to remove the worktree with ${one ? "it" : "them"}`,
+        `${target}: ${flags.gitlinkDirs.slice(0, 3).join(", ")}${more > 0 ? `, and ${String(more)} more` : ""} ${one ? "is" : "are"} tracked as a submodule but ${one ? "is a directory" : "are directories"} with files in ${one ? "it" : "them"} and no .git directory or gitdir file (no submodule checkout), so git status does not show what is in ${one ? "it" : "them"} and removing the worktree would delete ${one ? "it" : "them"} unseen; move or delete ${one ? "it" : "them"} first, or pass --force to remove the worktree with ${one ? "it" : "them"}`,
         "worktree_dirty",
         { gitlinks: flags.gitlinkDirs.slice(0, DIRTY_DETAIL_LINES) },
       );

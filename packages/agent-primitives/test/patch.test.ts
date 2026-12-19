@@ -1164,11 +1164,11 @@ describe("patch: fuzzy matches change nothing outside the match", () => {
         "‘ (U+2018) -> '",
         "’ (U+2019) -> '",
         "– (U+2013) -> -",
-        "\u00A0 (U+00A0) ->  ",
+        "\u00A0 (U+00A0) -> U+0020 (space)",
         "trailing whitespace",
       ]),
     );
-    expect(chars.filter((c) => c.includes("U+0020"))).toEqual([]);
+    expect(chars.filter((c) => c.includes("(U+0020) ->"))).toEqual([]);
   });
 
   it("reports no space for a trailing_whitespace tier line with inner spaces", () => {

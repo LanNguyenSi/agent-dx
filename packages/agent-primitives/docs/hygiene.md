@@ -29,7 +29,9 @@ index, so it covers every commit since the branch point plus what is about to
 be committed; run it before `git commit` to refuse a bad commit, and again
 without `--staged` before handing back. The envelope names the resolved
 commits as `base_sha`, `head_sha` (`null` with `--staged` or `--worktree`)
-and `merge_base`. Renames are followed, so a moved test file is compared
+and `merge_base`, which is `null` when the two commits have no merge-base
+(the comparison then starts at `base_sha`, and the warning above says
+why). Renames are followed, so a moved test file is compared
 with its old content, not reported as a deletion plus an addition.
 
 ## Modes

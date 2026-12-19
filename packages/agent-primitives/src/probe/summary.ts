@@ -227,6 +227,9 @@ function mutantLine(
   /** The `test=` column, appended last so every column before it stays
    * where a plan naming one command has always printed it. */
   testCommand?: string,
+  /** How the `log=` path is printed: as it is, or shortened to a file
+   * name under the shared log directory (see `shareLogDirectory`). */
+  fmtLog: (logPath: string) => string = (logPath) => logPath,
 ): string {
   const rawFile = row.mutant?.file ?? row.file;
   const file =
@@ -281,7 +284,7 @@ function mutantLine(
     // passed, so an error-shaped line in its output is noise, and a
     // build-failed one never ran a test at all.
     `failing=${verdict === "killed" ? firstFailingLine(row.test) : "-"}`,
-    `log=${escapeLine(log || "-")}`,
+    `log=${escapeLine(log ? fmtLog(log) : "-")}`,
     ...(testCommand !== undefined ? [`test=${textLine(testCommand)}`] : []),
     // Last, after `test=`: the line a refused mutant's `-M` target was
     // looked for on, which the refusal's `line_content` quotes.
@@ -295,7 +298,11 @@ function mutantLine(
 /** One line per baseline of a plan naming more than one test command:
  * its position, its status (with the reason a failed one carries), the
  * mutants measured against it, its log, and its command, last. */
-function baselineLine(entry: SummaryBaselineLike, position: number): string {
+function baselineLine(
+  entry: SummaryBaselineLike,
+  position: number,
+  fmtLog: (logPath: string) => string = (logPath) => logPath,
+): string {
   const status = escapeLine(entry.status ?? "-");
   return [
     `baseline[${String(entry.index ?? position)}]`,
@@ -303,7 +310,7 @@ function baselineLine(entry: SummaryBaselineLike, position: number): string {
       ? `${status}(${escapeLine(entry.reason)})`
       : status,
     `entries=${entry.entries !== undefined && entry.entries.length > 0 ? entry.entries.join(",") : "-"}`,
-    `log=${escapeLine(entry.logPath ?? "-")}`,
+    `log=${escapeLine(entry.logPath === undefined ? "-" : fmtLog(entry.logPath))}`,
     `test=${textLine(entry.command ?? "-")}`,
   ].join(" | ");
 }
@@ -327,13 +334,117 @@ export function renderProbeSummary(
   input: SummaryInput,
   maxChars: number = Number.POSITIVE_INFINITY,
 ): string {
-  const lines: string[] = [];
-  const baselineLines: string[] = [];
+  const printedLogs: string[] = [];
+  const plain = renderSummaryAttempt(input, maxChars, undefined, printedLogs);
+  if (plain.omittedRows === 0) return plain.text;
+  // Mutant lines were dropped: the long log paths are the first thing to
+  // give. The directory most of them share is named on one line and the
+  // lines carry file names; a log elsewhere stays absolute.
+  const logDir = sharedLogDirectory(printedLogs);
+  if (logDir === undefined) return plain.text;
+  const shortened = renderSummaryAttempt(input, maxChars, logDir, []);
+  // The shortened form replaces the full one only when it keeps more mutant
+  // lines and prints everything the full one printed, apart from the
+  // markers that count omissions: every piece carries an identity (see
+  // `Piece`), and the identities the full text printed, with the directory
+  // line the file names need, must all be printed by the shortened one.
+  // The full result path is the exception: it is a pointer carried by the
+  // mutant-line marker, not content, so it is asked for only while the
+  // shortened text still has such a marker. A text that shows every row
+  // has none, and is not refused for lacking it.
+  const needed = [
+    ...[...plain.printed].filter(
+      (id) => id !== FULL_RESULT || shortened.omittedRows > 0,
+    ),
+    LOGS_DIRECTORY,
+  ];
+  return shortened.omittedRows < plain.omittedRows &&
+    needed.every((id) => shortened.printed.has(id))
+    ? shortened.text
+    : plain.text;
+}
+
+/** One printed piece of a summary. Its identity does not depend on its
+ * text, which a shortened form changes: a mutant row is `row:<position>`,
+ * an expected survivor `survivor:<n>`, and so on. `piece` is the only way
+ * to make a piece with text of its own, and takes the identity as a
+ * required argument; a line that only counts omissions is made by
+ * `omissionMarker` and names an identity only when it carries one (the full
+ * result path). The identities a rendered summary printed are collected
+ * from its pieces where they are put together, after every drop. */
+interface Piece {
+  readonly ids: readonly string[];
+  readonly text: string;
+}
+
+const piece = (id: string, text: string): Piece => ({ ids: [id], text });
+
+const omissionMarker = (
+  text: string,
+  carries: readonly string[] = [],
+): Piece => ({ ids: carries, text });
+
+const LOGS_DIRECTORY = "logs-directory";
+const FULL_RESULT = "full-result";
+
+/** The directory that holds the most of the printed log paths (the first
+ * one named wins a tie). Naming a directory that holds only one costs what
+ * it saves, so such a summary is never preferred to the full paths. */
+function sharedLogDirectory(logs: string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const log of logs) {
+    if (!path.isAbsolute(log)) continue;
+    const dir = path.dirname(log);
+    counts.set(dir, (counts.get(dir) ?? 0) + 1);
+  }
+  let best: string | undefined;
+  let bestCount = 0;
+  for (const [dir, count] of counts) {
+    if (count > bestCount) {
+      best = dir;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/** The one line that names the directory the shortened `log=` columns
+ * are under. */
+function logDirectoryLine(logDir: string, cwd: string | undefined): string {
+  return `logs: ${escapeLine(relativeTo(cwd, logDir) || ".")}`;
+}
+
+function renderSummaryAttempt(
+  input: SummaryInput,
+  maxChars: number,
+  /** When set, a log directly under it prints as its file name and one
+   * line names the directory. */
+  logDir: string | undefined,
+  /** Receives every log path the lines would print, as they are. */
+  printedLogs: string[],
+): {
+  text: string;
+  omittedRows: number;
+  /** The identity of every piece the text really prints. */
+  printed: ReadonlySet<string>;
+} {
+  const shorten = (logPath: string): string =>
+    logDir !== undefined &&
+    path.isAbsolute(logPath) &&
+    path.dirname(logPath) === logDir
+      ? path.basename(logPath)
+      : logPath;
+  const fmtLog = (logPath: string): string => {
+    printedLogs.push(logPath);
+    return shorten(logPath);
+  };
+  const lines: Piece[] = [];
+  const baselineLines: Piece[] = [];
   let counts: Record<string, number>;
   /** Plan rows that declared `expect: "pass"` and survived: counted as
    * met, listed on their own so they cannot hide among the met ones. */
-  let survivorHeading: string | undefined;
-  let survivorEntries: string[] = [];
+  let survivorHeading: Piece | undefined;
+  let survivorEntries: Piece[] = [];
   /** Killed rows whose output belongs to no toolchain the build-failure
    * detection speaks for. */
   let undetectedBuildFailures = 0;
@@ -375,8 +486,11 @@ export function renderProbeSummary(
         row.expect === "pass" && row.mutation_probe?.result === "survived",
     );
     if (survivors.length > 0) {
-      survivorHeading = `expected survivors (expect: pass, survived, counted as met): ${survivors.length}`;
-      survivorEntries = survivors.map((row) => {
+      survivorHeading = piece(
+        "survivor-heading",
+        `expected survivors (expect: pass, survived, counted as met): ${survivors.length}`,
+      );
+      survivorEntries = survivors.map((row, at) => {
         const rawFile = row.mutant?.file ?? row.file;
         const file =
           rawFile === undefined
@@ -385,7 +499,10 @@ export function renderProbeSummary(
         const where =
           row.mutant?.line !== undefined ? `${file}:${row.mutant.line}` : file;
         const id = row.index !== undefined ? `#${row.index} ${where}` : where;
-        return `  ${id} | reason: ${row.expect_reason !== undefined ? cappedReason(row.expect_reason) : "(no reason given)"}`;
+        return piece(
+          `survivor:${at}`,
+          `  ${id} | reason: ${row.expect_reason !== undefined ? cappedReason(row.expect_reason) : "(no reason given)"}`,
+        );
       });
     }
   }
@@ -401,19 +518,25 @@ export function renderProbeSummary(
           ? baselines[row.baseline_index]
           : undefined;
       lines.push(
-        mutantLine(
-          row,
-          group?.logPath ?? baselineLog,
-          input.cwd,
-          severalCommands
-            ? (row.test_command ?? group?.command ?? "-")
-            : undefined,
+        piece(
+          `row:${lines.length}`,
+          mutantLine(
+            row,
+            group?.logPath ?? baselineLog,
+            input.cwd,
+            severalCommands
+              ? (row.test_command ?? group?.command ?? "-")
+              : undefined,
+            fmtLog,
+          ),
         ),
       );
     }
     if (severalCommands) {
       for (const [position, entry] of baselines.entries()) {
-        baselineLines.push(baselineLine(entry, position));
+        baselineLines.push(
+          piece(`baseline:${position}`, baselineLine(entry, position, fmtLog)),
+        );
       }
     }
     const s = input.plan.summary ?? {};
@@ -432,16 +555,21 @@ export function renderProbeSummary(
       input.mutation_probe !== undefined || input.mutant !== undefined;
     if (hasMutant) {
       lines.push(
-        mutantLine(
-          {
-            mutant: input.mutant,
-            mutation_probe: input.mutation_probe,
-            test: input.test,
-            status: input.status,
-            reason: input.reason,
-          },
-          input.baseline?.logPath ?? "",
-          input.cwd,
+        piece(
+          "row:0",
+          mutantLine(
+            {
+              mutant: input.mutant,
+              mutation_probe: input.mutation_probe,
+              test: input.test,
+              status: input.status,
+              reason: input.reason,
+            },
+            input.baseline?.logPath ?? "",
+            input.cwd,
+            undefined,
+            fmtLog,
+          ),
         ),
       );
     }
@@ -487,13 +615,26 @@ export function renderProbeSummary(
     skippedBuildFailures > 0
       ? ` build_detection_skipped=${skippedBuildFailures}`
       : "";
-  const totals = `totals: ${head} total=${counts.total} killed=${counts.killed} survived=${counts.survived} inconclusive=${counts.inconclusive} not_run=${counts.not_run} met=${counts.met} violated=${counts.violated} build_failed=${counts.build_failed}${ambiguousTotal}${skippedTotal}`;
+  const totalsText = `totals: ${head} total=${counts.total} killed=${counts.killed} survived=${counts.survived} inconclusive=${counts.inconclusive} not_run=${counts.not_run} met=${counts.met} violated=${counts.violated} build_failed=${counts.build_failed}${ambiguousTotal}${skippedTotal}`;
+  const totals = piece("totals", totalsText);
   /** The whole printed summary with `extras` (the expected-survivors
    * block, the build-failure-detection line) ahead of the baseline lines. */
   const layout = (
-    extras: string[],
-  ): { text: string; intact: boolean; keptRows: number } => {
-    const tail: string[] = [...extras, ...baselineLines, totals];
+    extras: Piece[],
+  ): {
+    text: string;
+    intact: boolean;
+    keptRows: number;
+    printed: ReadonlySet<string>;
+  } => {
+    const tail: Piece[] = [
+      ...extras,
+      ...(logDir !== undefined
+        ? [piece(LOGS_DIRECTORY, logDirectoryLine(logDir, input.cwd))]
+        : []),
+      ...baselineLines,
+      totals,
+    ];
     // The `note:` is chosen by one precedence rule (see
     // `SummaryInput.refusal`): an explicit `message` first, then the
     // refusal's own text (carried explicitly, not looked for in
@@ -528,10 +669,10 @@ export function renderProbeSummary(
         linePart !== undefined ||
         input.reason === MUTANT_NOT_APPLICABLE)
     ) {
-      tail.push(`note: ${noteText}`);
+      tail.push(piece("note", `note: ${noteText}`));
     }
-    const size = (rows: string[]): number =>
-      rows.reduce((n, r) => n + r.length + 1, 0);
+    const size = (rows: readonly Piece[]): number =>
+      rows.reduce((n, r) => n + r.text.length + 1, 0);
     const tailLength = tail.length;
     // Drop the note, then the lines before the totals (last first), when
     // even the tail does not fit. The survivors heading is never dropped.
@@ -551,7 +692,7 @@ export function renderProbeSummary(
     // summary past -m. Otherwise a short hint says the path did not fit.
     const pathHint =
       input.fullResult !== undefined
-        ? `raise -m or read the full result: ${escapeLine(input.fullResult)}`
+        ? `raise -m or read the full result: ${escapeLine(shorten(input.fullResult))}`
         : undefined;
     const hint =
       pathHint !== undefined &&
@@ -560,13 +701,17 @@ export function renderProbeSummary(
         : input.fullResult !== undefined
           ? "raise -m; the full result path did not fit"
           : "raise -m (no full result file was written)";
-    const marker = (omitted: number): string => markerWith(omitted, hint);
+    const marker = (omitted: number): Piece =>
+      omissionMarker(
+        markerWith(omitted, hint),
+        hint === pathHint ? [FULL_RESULT] : [],
+      );
     let kept = lines.length;
     if (size(lines) + size(tail) > maxChars) {
       while (
         kept > 0 &&
         size(lines.slice(0, kept)) +
-          marker(lines.length - kept).length +
+          marker(lines.length - kept).text.length +
           1 +
           size(tail) >
           maxChars
@@ -576,21 +721,38 @@ export function renderProbeSummary(
     }
     const out = lines.slice(0, kept);
     if (kept < lines.length) out.push(marker(lines.length - kept));
+    const printedPieces = [...out, ...tail];
     return {
-      text: [...out, ...tail].join("\n") + "\n",
+      text: printedPieces.map((p) => p.text).join("\n") + "\n",
       intact: tail.length === tailLength,
       keptRows: kept,
+      printed: new Set(printedPieces.flatMap((p) => p.ids)),
     };
   };
   const detectionLine = [
     ...(undetectedBuildFailures > 0
-      ? [undetectedBuildFailureLine(undetectedBuildFailures)]
+      ? [
+          piece(
+            "detection:undetected",
+            undetectedBuildFailureLine(undetectedBuildFailures),
+          ),
+        ]
       : []),
     ...(ambiguousBuildFailures > 0
-      ? [ambiguousBuildFailureLine(ambiguousBuildFailures)]
+      ? [
+          piece(
+            "detection:ambiguous",
+            ambiguousBuildFailureLine(ambiguousBuildFailures),
+          ),
+        ]
       : []),
     ...(skippedBuildFailures > 0
-      ? [skippedBuildFailureLine(skippedBuildFailures)]
+      ? [
+          piece(
+            "detection:skipped",
+            skippedBuildFailureLine(skippedBuildFailures),
+          ),
+        ]
       : []),
   ];
   // How many leading mutant rows a candidate with survivor lines must
@@ -606,11 +768,13 @@ export function renderProbeSummary(
     }
   }
   const heading = survivorHeading !== undefined ? [survivorHeading] : [];
-  const omission = (omitted: number): string =>
-    `... ${omitted} expected-survivor line${omitted === 1 ? "" : "s"} omitted (-m ${maxChars})`;
+  const omission = (omitted: number): Piece =>
+    omissionMarker(
+      `... ${omitted} expected-survivor line${omitted === 1 ? "" : "s"} omitted (-m ${maxChars})`,
+    );
   /** The heading, the first `kept` survivor lines and, when some are left
    * out, the line counting them. */
-  const survivorBlock = (kept: number): string[] => [
+  const survivorBlock = (kept: number): Piece[] => [
     ...heading,
     ...survivorEntries.slice(0, kept),
     ...(kept < survivorEntries.length
@@ -636,7 +800,7 @@ export function renderProbeSummary(
   //    lines then runs past `-m`, the way the minimal form below does.
   // 5. The minimal form: heading and omission line, else the heading.
   interface Candidate {
-    extras: string[];
+    extras: Piece[];
     /** Every required row must be printed. */
     rows: boolean;
     /** The whole text must fit `-m`. */
@@ -673,10 +837,19 @@ export function renderProbeSummary(
       (!candidate.rows || attempt.keptRows >= requiredRows) &&
       (!candidate.fits || attempt.text.length <= maxChars)
     ) {
-      return attempt.text;
+      return {
+        text: attempt.text,
+        omittedRows: lines.length - attempt.keptRows,
+        printed: attempt.printed,
+      };
     }
   }
-  return layout(heading).text;
+  const fallback = layout(heading);
+  return {
+    text: fallback.text,
+    omittedRows: lines.length - fallback.keptRows,
+    printed: fallback.printed,
+  };
 }
 
 /** Longest printed `reason` of an expected survivor. */

@@ -942,6 +942,21 @@ describe("doctor: hints", () => {
     expect(result.hints.some((h) => h.includes("git-scm.com"))).toBe(true);
   });
 
+  it("names the Node floor of package.json engines in the install hint for a missing node", async () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { engines: { node: string } };
+    const floor = pkg.engines.node.replace(/^>=/, "");
+    const result = await doctor({
+      required: ["node"],
+      optional: [],
+      pathEnv: makeTmpDir(),
+    });
+    expect(result.hints.some((h) => h.includes(`Node.js >= ${floor}`))).toBe(
+      true,
+    );
+  });
+
   it("is empty when no required tool is missing", async () => {
     // Unlike every other case in this file, this assertion is exact
     // (`toBe(0)`, not `toBeGreaterThan(0)`), so it is the one case a

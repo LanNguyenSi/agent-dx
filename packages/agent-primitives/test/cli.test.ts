@@ -381,7 +381,13 @@ describe("cli", () => {
       summary.stdout,
     );
     expect(named, summary.stdout).not.toBeNull();
-    const savedPath = named?.[1] ?? "";
+    // A file in the directory the `logs:` line names is named by its file
+    // name; any other is named in full.
+    const namedPath = named?.[1] ?? "";
+    const logsLine = /^logs: (.+)$/m.exec(summary.stdout);
+    const savedPath = path.isAbsolute(namedPath)
+      ? namedPath
+      : path.join(logsLine?.[1] ?? "", namedPath);
     expect(path.isAbsolute(savedPath)).toBe(true);
     expect(path.basename(savedPath)).toMatch(/^result-full-.*\.json$/);
     expect(
@@ -7422,6 +7428,193 @@ describe("cli: probe --plan with a test command per mutant", () => {
       ["node fixture.test.js", 0],
     ]);
   }, 30000);
+
+  it("a plan with a long command per mutant that does not fit -m leaves test_command out of the results first, and the saved full result keeps it", async () => {
+    const { repo, logs } = initRepo();
+    const commands = [1, 2, 3].map(
+      (n) => `node fixture.test.js # ${String(n).repeat(1200)}`,
+    );
+    const run = await spawnCli([
+      "-C",
+      repo,
+      "-l",
+      logs,
+      "probe",
+      "--plan",
+      writePlan(logs, {
+        isolation: "inplace",
+        mutants: commands.map((test) => ({
+          file: "fixture.js",
+          line: 2,
+          replace: "  return false;",
+          test,
+        })),
+      }),
+    ]);
+    expect(run.code).toBe(0);
+    expect(run.stdout.trimEnd().length).toBeLessThanOrEqual(8000);
+    const parsed = JSON.parse(run.stdout);
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.warnings).toEqual([
+      expect.stringContaining("plan.results[].test_command left out"),
+    ]);
+    // Every result is still there with its group; only the repeated
+    // command went, and the table of commands still names each one.
+    expect(parsed.plan.results).toHaveLength(3);
+    for (const [i, result] of parsed.plan.results.entries()) {
+      expect(result).not.toHaveProperty("test_command");
+      expect(result.baseline_index).toBe(i);
+      expect(result.status).toBe("killed");
+    }
+    expect(
+      parsed.plan.baselines.map((b: { command: string }) =>
+        b.command.slice(0, 30),
+      ),
+    ).toEqual(commands.map((c) => c.slice(0, 30)));
+    // The complete result is what the envelope's `logs` names.
+    const fullPath = parsed.logs.find((l: string) =>
+      /result-full-.+\.json$/.test(l),
+    );
+    const full = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+    expect(
+      full.plan.results.map((r: { test_command: string }) => r.test_command),
+    ).toEqual(commands);
+    expect(full.warnings).toEqual([]);
+  }, 30000);
+
+  it.each([
+    // The note costs more than the drop saves: the plain reduction is what
+    // is printed, with its verdicts and without a note.
+    {
+      n: 20,
+      command: "short",
+      max: 8000,
+      minRows: 7,
+      minVerdicts: 7,
+      note: false,
+    },
+    {
+      n: 3,
+      command: "long",
+      max: 1200,
+      minRows: 2,
+      minVerdicts: 0,
+      note: false,
+    },
+    // The drop keeps something more: the note is there.
+    {
+      n: 6,
+      command: "long",
+      max: 8000,
+      minRows: 6,
+      minVerdicts: 6,
+      note: true,
+    },
+  ])(
+    "$n mutants with a $command command each at -m $max: at least $minRows results ($minVerdicts with a verdict), within -m, and the note is $note",
+    async ({ n, command, max, minRows, minVerdicts, note }) => {
+      // A short log directory: the numbers below are what the plain
+      // reduction keeps in this fixture (a long one leaves fewer rows).
+      const { repo } = initRepo();
+      const logs = fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "ap-"));
+      tmpDirs.push(logs);
+      const run = await spawnCli([
+        "-C",
+        repo,
+        "-l",
+        logs,
+        "-m",
+        String(max),
+        "probe",
+        "--plan",
+        writePlan(logs, {
+          isolation: "inplace",
+          mutants: Array.from({ length: n }, (_v, i) => ({
+            file: "fixture.js",
+            line: 2,
+            replace: `  return false; // ${String(i)}`,
+            test:
+              command === "short"
+                ? `node fixture.test.js --case ${String(i)}`
+                : `node fixture.test.js # ${String(i % 10).repeat(1200)} ${String(i)}`,
+          })),
+        }),
+      ]);
+      expect(run.stdout.trimEnd().length).toBeLessThanOrEqual(max);
+      const parsed = JSON.parse(run.stdout);
+      const results = ((parsed.plan.results ?? []) as unknown[]).filter(
+        (r): r is { mutation_probe?: { result?: string } } =>
+          typeof r === "object",
+      );
+      expect(results.length).toBeGreaterThanOrEqual(minRows);
+      expect(
+        results.filter((r) => r.mutation_probe?.result !== undefined).length,
+      ).toBeGreaterThanOrEqual(minVerdicts);
+      expect(parsed.plan.summary.total).toBe(n);
+      expect(parsed.expectation).toBe("met");
+      expect(
+        (parsed.warnings as string[]).some((w) =>
+          w.includes("test_command left out"),
+        ),
+      ).toBe(note);
+    },
+    120000,
+  );
+
+  it("--print reads the unreduced result, so the note about a field the reduction left out is not printed", async () => {
+    const { repo, logs } = initRepo();
+    const planPath = writePlan(logs, {
+      isolation: "inplace",
+      mutants: [1, 2, 3, 4, 5, 6].map((n) => ({
+        file: "fixture.js",
+        line: 2,
+        replace: `  return false; // ${String(n)}`,
+        test: `node fixture.test.js # ${String(n).repeat(1200)}`,
+      })),
+    });
+    const args = ["-C", repo, "-l", logs, "probe", "--plan", planPath];
+    const reduced = JSON.parse((await spawnCli(args)).stdout);
+    expect(reduced.warnings).toEqual([
+      expect.stringContaining("test_command left out"),
+    ]);
+    const printed = JSON.parse(
+      (await spawnCli([...args, "--print", "warnings,plan.summary"])).stdout,
+    );
+    expect(printed.warnings).toEqual([]);
+    expect(printed["plan.summary"]).toBeDefined();
+  }, 60000);
+
+  it("--summary of 3 killed mutants at a -m where they fit only with the directory line prints all three and no mutant-line marker", async () => {
+    const { repo, logs } = initRepo();
+    // The extra length keeps the full paths above -m also where the temp
+    // directory is short.
+    const longLogs = path.join(logs, "l".repeat(40));
+    const summary = await spawnCli([
+      "-C",
+      repo,
+      "-l",
+      longLogs,
+      "-m",
+      "740",
+      "probe",
+      "--plan",
+      writePlan(logs, {
+        isolation: "inplace",
+        test: "node fixture.test.js",
+        mutants: [0, 1, 2].map((i) => ({
+          file: "fixture.js",
+          line: 2,
+          replace: `  return false; // ${String(i)}`,
+        })),
+      }),
+      "--summary",
+    ]);
+    expect(summary.stdout.length).toBeLessThanOrEqual(740);
+    expect(summary.stdout.match(/^#\d/gm)).toHaveLength(3);
+    expect(summary.stdout).toContain("\nlogs: ");
+    expect(summary.stdout).not.toContain("more mutant line");
+    expect(summary.stdout).not.toContain("read the full result");
+  }, 60000);
 
   it("a plan naming two commands lists both baseline logs, in group order, before the result-full entry", async () => {
     const { repo, logs } = initRepo();

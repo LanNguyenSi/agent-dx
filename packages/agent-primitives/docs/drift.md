@@ -44,7 +44,8 @@ directly and a warning says so, naming a shallow clone as the likely cause
 when the repository is one (fetch more history, or `git fetch --unshallow`). The envelope carries `base` and `head`
 as given, plus `base_sha`, `head_sha` and `merge_base`, the commit the
 diff started from; it equals `base_sha` when `--base` is an ancestor of
-`--head`.
+`--head`, and is `null` when the two share no merge-base (the trees are
+then diffed from `base_sha` directly, as the warning says).
 
 Removed-identifier extraction is a regex over one diff line, not a
 parser, and is prototype scope: a top-level or exported TS/JS

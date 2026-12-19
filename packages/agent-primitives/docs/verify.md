@@ -495,6 +495,12 @@ A repeated check reports its runs merged into one row:
   sample rather than the story. A check that failed every run, and a check
   whose runs were bad in two different ways, are both not flaky: nothing
   passed.
+- `warnings` are the union of the runs' warnings, in first-seen order. A
+  warning that names the run's own log (`--pass-regex ... did not match
+  ...; see <log>`, and the two other `--pass-regex` warnings that end in
+  one) appears once when the runs' copies differ only in that path, and
+  names the first such run's log; warnings that differ in anything else
+  (an exit code, a pattern) stay separate.
 - `failures` is the union of the runs' failures, de-duplicated by
   file+line+message (a detector that locates nothing de-duplicates on the
   message alone), in first-seen order. `summary`, `exitCode` and `timedOut`

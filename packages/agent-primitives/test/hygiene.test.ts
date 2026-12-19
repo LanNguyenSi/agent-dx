@@ -1247,7 +1247,8 @@ describe("hygiene from the merge-base", () => {
     write(repo, "src/n.ts", "export const n = 1;\n");
     git(repo, ["add", "src/n.ts"]);
     const r = hygiene({ cwd: repo, base: main, staged: true });
-    expect(r.mergeBase).toBe(mainSha);
+    expect(r.mergeBase).toBeNull();
+    expect(r.baseSha).toBe(mainSha);
     expect(r.warnings).toEqual(
       expect.arrayContaining([
         expect.stringContaining("HEAD does not resolve to a commit"),
@@ -1296,7 +1297,7 @@ describe("hygiene from the merge-base", () => {
     ]);
   });
 
-  it("warns and compares the trees directly when there is no merge-base", () => {
+  it("warns and compares the trees directly when there is no merge-base", async () => {
     const { repo, main, mainSha } = movedBaseRepo();
     git(repo, ["checkout", "-q", "--orphan", "other"]);
     git(repo, ["rm", "-rq", "--cached", "."]);
@@ -1304,13 +1305,24 @@ describe("hygiene from the merge-base", () => {
     git(repo, ["add", "test/a.test.ts"]);
     git(repo, ["commit", "-q", "-m", "orphan"]);
     const r = hygiene({ cwd: repo, base: main });
-    expect(r.mergeBase).toBe(mainSha);
+    expect(r.mergeBase).toBeNull();
+    expect(r.baseSha).toBe(mainSha);
     expect(r.warnings).toEqual(
       expect.arrayContaining([
         expect.stringContaining("no merge-base between"),
       ]),
     );
     expect(r.warnings.join("\n")).toContain("no common ancestor");
+    const printed = await spawnCli([
+      "-C",
+      repo,
+      "hygiene",
+      "--base",
+      main,
+      "--print",
+      "merge_base",
+    ]);
+    expect(JSON.parse(printed.stdout)).toEqual({ merge_base: null });
     expect(r.findings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "test_cases_dropped", baseCases: 5 }),

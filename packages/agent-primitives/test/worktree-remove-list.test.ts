@@ -5336,7 +5336,7 @@ esac`,
       expect(listedWorktrees(f.repo)).toContain(wt);
     });
 
-    it("is unknown when git names something other than an object name for the commit HEAD points at", async () => {
+    it("is unknown when git names something other than an object name for the commit the listing names", async () => {
       const f = makeFixture({ refFormat: "reftable" });
       const { wt, sha } = makeUnpushed(f);
       // An answer the walk would read as an option that selects no commit,

@@ -1670,3 +1670,162 @@ describe("keepWhole: a named path is reported whole, never reduced", () => {
     ]);
   });
 });
+
+describe("dropFirst: a named copy leaves before anything else is cut", () => {
+  /** Rows that each repeat a long command also held once in `commands`. */
+  const COMMAND = "npm run test -- --reporter=verbose ".repeat(4).trim();
+  const payload = (rows: number): Record<string, unknown> => ({
+    commands: [COMMAND],
+    rows: Array.from({ length: rows }, (_v, i) => ({
+      index: i,
+      command: COMMAND,
+      note: `row ${String(i)}`,
+    })),
+  });
+  const base = {
+    version: "0.1.0",
+    command: "probe",
+    status: "killed",
+    durationMs: 10,
+    cwd: "/tmp",
+  };
+  const NOTE = "rows[].command left out to fit -m";
+
+  it("a reduced envelope loses the named field of every row first and keeps all the rows, and the full result keeps the field", () => {
+    const logDir = makeTmpDir();
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(6),
+      dropFirst: [{ path: "rows.*.command", note: NOTE }],
+      maxChars: 1000,
+      logDir,
+    });
+    expect(JSON.stringify(envelope).length).toBeLessThanOrEqual(1000);
+    expect(envelope.truncated).toBe(true);
+    expect(envelope.warnings).toEqual([NOTE]);
+    const rows = envelope.rows as Record<string, unknown>[];
+    expect(rows).toHaveLength(6);
+    for (const row of rows) expect(row).not.toHaveProperty("command");
+    expect(envelope.commands).toEqual([COMMAND]);
+    const full = JSON.parse(
+      fs.readFileSync(path.join(logDir, fs.readdirSync(logDir)[0]), "utf8"),
+    ) as { rows: { command: string }[]; warnings: string[] };
+    expect(full.rows.map((r) => r.command)).toEqual(Array(6).fill(COMMAND));
+    expect(full.warnings).toEqual([]);
+  });
+
+  it.each([
+    { name: "a path that is not in the payload", path: "rows.*.missing" },
+    { name: "a path that names no array element", path: "commands.*.command" },
+  ])("$name leaves nothing out and adds no warning", ({ path: dropPath }) => {
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(30),
+      dropFirst: [{ path: dropPath, note: NOTE }],
+      maxChars: 1000,
+    });
+    expect(envelope.truncated).toBe(true);
+    expect(envelope.warnings).not.toContain(NOTE);
+    expect(envelope.warnings).toEqual([]);
+  });
+
+  it.each([
+    { rows: 6, max: 1000 },
+    { rows: 10, max: 700 },
+    { rows: 30, max: 1000 },
+    { rows: 3, max: 500 },
+    { rows: 3, max: 400 },
+    { rows: 1, max: 288 },
+  ])(
+    "$rows rows at -m $max: never fewer rows than without the drop, never over -m where the plain form fits or the note is printed, and the note only on a form that is not the plain one",
+    ({ rows, max }) => {
+      const build = (withDrop: boolean) =>
+        buildEnvelope({
+          ...base,
+          extra: payload(rows),
+          ...(withDrop
+            ? { dropFirst: [{ path: "rows.*.command", note: NOTE }] }
+            : {}),
+          maxChars: max,
+        }).envelope;
+      const plain = build(false);
+      const dropped = build(true);
+      const rowCount = (e: Record<string, unknown>): number =>
+        ((e.rows ?? []) as unknown[]).filter((r) => typeof r === "object")
+          .length;
+      expect(rowCount(dropped)).toBeGreaterThanOrEqual(rowCount(plain));
+      // The note is part of what must fit.
+      if (
+        JSON.stringify(plain).length <= max ||
+        (dropped.warnings as string[]).includes(NOTE)
+      ) {
+        expect(JSON.stringify(dropped).length).toBeLessThanOrEqual(max);
+      }
+      if ((dropped.warnings as string[]).includes(NOTE)) {
+        expect(dropped).not.toEqual(plain);
+      } else {
+        expect(dropped).toEqual(plain);
+      }
+    },
+  );
+
+  it("the drop form is taken when it keeps a subtree the plain reduction pruned by depth", () => {
+    const nest = (depth: number, i: number): Record<string, unknown> =>
+      depth === 0
+        ? { leaf: `value ${String(i)}` }
+        : { level: nest(depth - 1, i) };
+    const extra = {
+      commands: [COMMAND],
+      rows: [0, 1].map((i) => ({
+        index: i,
+        command: COMMAND,
+        detail: nest(4, i),
+      })),
+    };
+    const build = (withDrop: boolean) =>
+      JSON.stringify(
+        buildEnvelope({
+          ...base,
+          extra,
+          ...(withDrop
+            ? { dropFirst: [{ path: "rows.*.command", note: NOTE }] }
+            : {}),
+          maxChars: 460,
+        }).envelope,
+      );
+    expect(build(false)).toContain("subtree pruned at depth");
+    const dropped = build(true);
+    expect(dropped).not.toContain("subtree pruned");
+    expect(dropped).toContain(NOTE);
+    expect(dropped.length).toBeLessThanOrEqual(460);
+  });
+
+  it("a path the payload does not hold changes nothing: the reduction and its warnings are those of the same input without dropFirst", () => {
+    const build = (dropFirst: { path: string; note: string }[] | undefined) =>
+      buildEnvelope({
+        ...base,
+        extra: payload(10),
+        ...(dropFirst === undefined ? {} : { dropFirst }),
+        maxChars: 700,
+      }).envelope;
+    expect(
+      build([
+        { path: "rows.*.nothing", note: NOTE },
+        { path: "missing.*.command", note: NOTE },
+      ]),
+    ).toEqual(build(undefined));
+  });
+
+  it("an envelope that fits is untouched: every row keeps the field and no warning is added", () => {
+    const { envelope } = buildEnvelope({
+      ...base,
+      extra: payload(2),
+      dropFirst: [{ path: "rows.*.command", note: NOTE }],
+      maxChars: 8000,
+    });
+    expect(envelope.truncated).toBe(false);
+    expect(envelope.warnings).toEqual([]);
+    const rows = envelope.rows as { command: string }[];
+    expect(rows.map((r) => r.command)).toEqual([COMMAND, COMMAND]);
+  });
+});

@@ -519,7 +519,8 @@ function failureKey(f: Failure): string {
  * non-pass occurred; `failures` is the de-duplicated union across the runs
  * in first-seen order; `summary`, `exitCode`, `timedOut` and `logPath` are
  * the LAST run's, and `durationMs` sums every run's. Warnings de-duplicate
- * (an identical per-run warning is one warning), and the run-level `logs`
+ * (an identical per-run warning is one warning, also when the runs' texts
+ * differ only in the run's own log path), and the run-level `logs`
  * carry the first run's log plus every failing run's.
  */
 function mergeRuns(
@@ -556,9 +557,19 @@ function mergeRuns(
   const warnings: string[] = [];
   const seenWarnings = new Set<string>();
   for (const run of runs) {
+    // A warning that names the run's own log differs from the same warning
+    // of the next run only by that path: the key leaves the path out, so
+    // the first run's wording (and its log) is the one reported.
+    const ownLogs = [
+      ...new Set([
+        ...run.logs,
+        ...(run.result.logPath === undefined ? [] : [run.result.logPath]),
+      ]),
+    ].filter((p) => p !== "");
     for (const w of run.warnings) {
-      if (seenWarnings.has(w)) continue;
-      seenWarnings.add(w);
+      const key = ownLogs.reduce((text, p) => text.split(p).join("\u0000"), w);
+      if (seenWarnings.has(key)) continue;
+      seenWarnings.add(key);
       warnings.push(w);
     }
   }
