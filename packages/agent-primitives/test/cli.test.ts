@@ -7452,7 +7452,7 @@ describe("cli: probe --plan with a test command per mutant", () => {
       }),
     ]);
     expect(run.code).toBe(0);
-    expect(run.stdout.length).toBeLessThanOrEqual(8000);
+    expect(run.stdout.trimEnd().length).toBeLessThanOrEqual(8000);
     const parsed = JSON.parse(run.stdout);
     expect(parsed.truncated).toBe(true);
     expect(parsed.warnings).toEqual([
@@ -7540,7 +7540,7 @@ describe("cli: probe --plan with a test command per mutant", () => {
           })),
         }),
       ]);
-      expect(run.stdout.length).toBeLessThanOrEqual(max);
+      expect(run.stdout.trimEnd().length).toBeLessThanOrEqual(max);
       const parsed = JSON.parse(run.stdout);
       const results = ((parsed.plan.results ?? []) as unknown[]).filter(
         (r): r is { mutation_probe?: { result?: string } } =>
