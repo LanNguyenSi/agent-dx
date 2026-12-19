@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-19
+
 ### Changed
 
 - **`hygiene` and `drift` report `merge_base: null` when there is no merge-base.** Unrelated histories, a shallow clone missing the history, and (for `hygiene`) a missing `HEAD` commit made the field carry `base_sha` instead, which read as a found merge-base. The comparison, the verdict, the exit code and the warning are unchanged, and `--print merge_base` prints the `null`. With a merge-base nothing changes.
