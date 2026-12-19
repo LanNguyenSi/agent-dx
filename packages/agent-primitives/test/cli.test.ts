@@ -381,7 +381,13 @@ describe("cli", () => {
       summary.stdout,
     );
     expect(named, summary.stdout).not.toBeNull();
-    const savedPath = named?.[1] ?? "";
+    // A file in the directory the `logs:` line names is named by its file
+    // name; any other is named in full.
+    const namedPath = named?.[1] ?? "";
+    const logsLine = /^logs: (.+)$/m.exec(summary.stdout);
+    const savedPath = path.isAbsolute(namedPath)
+      ? namedPath
+      : path.join(logsLine?.[1] ?? "", namedPath);
     expect(path.isAbsolute(savedPath)).toBe(true);
     expect(path.basename(savedPath)).toMatch(/^result-full-.*\.json$/);
     expect(

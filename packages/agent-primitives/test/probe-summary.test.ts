@@ -856,6 +856,51 @@ describe("summary helpers", () => {
       expect(text).toContain("| log=mutant-1.log\n");
     });
 
+    const otherDir = `/var/folders/8v/${"x".repeat(40)}/T/ap/${"z".repeat(90)}`;
+
+    it("the shortened form is not printed when it would cost a baseline line the full paths kept", () => {
+      const input = {
+        status: "killed",
+        plan: {
+          results: [1, 2].map((i) => ({
+            ...killedRow(i, `${longDir}/mutant-${i}.log`),
+            baseline_index: i - 1,
+          })),
+          baselines: [0, 1].map((k) => ({
+            index: k,
+            command: `cmd${k}`,
+            status: "passed",
+            logPath: `${otherDir}/b${k}.log`,
+            entries: [k],
+          })),
+          summary: { total: 2, killed: 2, met: 2 },
+        },
+      };
+      const text = renderProbeSummary(input, 457);
+      expect(text.length).toBeLessThanOrEqual(457);
+      // The directory form would keep one mutant line, at the cost of the
+      // baseline line, so the full-paths text is printed.
+      expect(text).toContain(
+        `baseline[0] | passed | entries=0 | log=${otherDir}/b0.log`,
+      );
+      expect(text).not.toContain("\nlogs: ");
+    });
+
+    it("the shortened form is not printed when it would cost the full result path the marker named", () => {
+      const input = {
+        ...planOf(
+          [1, 2, 3].map((i) => killedRow(i, `${longDir}/mutant-${i}.log`)),
+        ),
+        fullResult: `${otherDir}/result-full-abc.json`,
+      };
+      const text = renderProbeSummary(input, 446);
+      expect(text.length).toBeLessThanOrEqual(446);
+      expect(text).toContain(
+        `or read the full result: ${otherDir}/result-full-abc.json`,
+      );
+      expect(text).not.toContain("\nlogs: ");
+    });
+
     it("the marker still names the full result file when the shortened form keeps more lines, as the full paths did", () => {
       const input = {
         ...planOf(

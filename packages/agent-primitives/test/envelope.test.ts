@@ -1735,8 +1735,9 @@ describe("dropFirst: a named copy leaves before anything else is cut", () => {
     { rows: 30, max: 1000 },
     { rows: 3, max: 500 },
     { rows: 3, max: 400 },
+    { rows: 1, max: 288 },
   ])(
-    "$rows rows at -m $max: never fewer rows than without the drop, never over -m where the plain form fits, and the note only on a form that is not the plain one",
+    "$rows rows at -m $max: never fewer rows than without the drop, never over -m where the plain form fits or the note is printed, and the note only on a form that is not the plain one",
     ({ rows, max }) => {
       const build = (withDrop: boolean) =>
         buildEnvelope({
@@ -1753,7 +1754,11 @@ describe("dropFirst: a named copy leaves before anything else is cut", () => {
         ((e.rows ?? []) as unknown[]).filter((r) => typeof r === "object")
           .length;
       expect(rowCount(dropped)).toBeGreaterThanOrEqual(rowCount(plain));
-      if (JSON.stringify(plain).length <= max) {
+      // The note is part of what must fit.
+      if (
+        JSON.stringify(plain).length <= max ||
+        (dropped.warnings as string[]).includes(NOTE)
+      ) {
         expect(JSON.stringify(dropped).length).toBeLessThanOrEqual(max);
       }
       if ((dropped.warnings as string[]).includes(NOTE)) {
@@ -1763,6 +1768,22 @@ describe("dropFirst: a named copy leaves before anything else is cut", () => {
       }
     },
   );
+
+  it("a path the payload does not hold changes nothing: the reduction and its warnings are those of the same input without dropFirst", () => {
+    const build = (dropFirst: { path: string; note: string }[] | undefined) =>
+      buildEnvelope({
+        ...base,
+        extra: payload(10),
+        ...(dropFirst === undefined ? {} : { dropFirst }),
+        maxChars: 700,
+      }).envelope;
+    expect(
+      build([
+        { path: "rows.*.nothing", note: NOTE },
+        { path: "missing.*.command", note: NOTE },
+      ]),
+    ).toEqual(build(undefined));
+  });
 
   it("an envelope that fits is untouched: every row keeps the field and no warning is added", () => {
     const { envelope } = buildEnvelope({

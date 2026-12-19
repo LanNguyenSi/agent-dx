@@ -345,17 +345,14 @@ export function renderProbeSummary(
   const shortened = renderSummaryAttempt(input, maxChars, logDir, []);
   // The shortened form replaces the full one only when it keeps more mutant
   // lines and everything else the full one keeps: every build-failure
-  // detection line, as many expected-survivor lines, the full result path
-  // the marker names, and the baseline and note lines (an `intact` layout,
-  // which also has the directory line the file names need).
+  // detection line, the full result path the marker names, and the
+  // baseline and note lines (an `intact` layout, which also has the
+  // directory line the file names need).
   const detection = (lines: string[]): string[] =>
     lines.filter((line) => line.startsWith("build-failure detection"));
-  const survivors = (lines: string[]): number =>
-    lines.filter((line) => line.startsWith("  #")).length;
   const keepsOtherLines =
     shortened.intact &&
     detection(plain.extras).every((line) => shortened.extras.includes(line)) &&
-    survivors(shortened.extras) >= survivors(plain.extras) &&
     (!plain.namesFullResult || shortened.namesFullResult);
   return shortened.omittedRows < plain.omittedRows && keepsOtherLines
     ? shortened.text
