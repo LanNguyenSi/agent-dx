@@ -1,6 +1,6 @@
 {
   "name": "slop-detector",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Configurable AI-slop linter for PRs — catches the visible tells of AI-generated code, prose, and UIs",
   "main": "dist/index.js",
   "type": "module",
@@ -65,6 +65,6 @@
     "vitest": "^4.1.12"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

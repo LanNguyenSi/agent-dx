@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### Changed
 
 - The skill (steps [4b] and [8]) and `docs/example.md` give the path to baseline
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test-only commit, the implementation commit and a `closure` report that
   proves both rows. The five notes "not in 0.3.0" in `docs/commands.md`,
   `docs/digest.md` and `docs/lint.md` are removed.
+- Node 20 is no longer supported: `engines.node` is `>=22`. Node 20 reached end of life, and no CI job of this repository runs it.
 
 ### Fixed
 
@@ -28,9 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when `specs_root` differs: before the lint reads the ref it is the lint's own
   verdict, after it `default-ref-moved`. The comparison after the final lint is
   unchanged, so a commit handed in that the ref does not name is never
-  approved. A ref the command cannot read hands on no commit and the check
-  resolves it itself, as before, as does `checkApproval` without
-  `defaultCommit`.
+  approved. A spec directory that fits only the new root is refused for the
+  layout of the commit the command read. A ref the command cannot read hands
+  on no commit and the check resolves it itself, as before, as does
+  `checkApproval` without `defaultCommit`.
 
 ## [0.9.0] - 2026-12-18
 

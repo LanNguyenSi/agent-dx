@@ -55,7 +55,7 @@ tree.
 | `repo` | the trusted checkout root, as `--repo` of the lint: never discovered from the spec directory |
 | `specDir` | the spec directory, `<root>/<name>` inside `repo`, with `<root>` the spec root of the settings at the tip of the default branch (`specs` unless `specs_root` says otherwise; see [formats.md](formats.md), "config.yaml") |
 | `defaultRef` | the full name of the ref that holds the default branch in `repo` (for example `refs/remotes/origin/main`), as `--default-ref` of the lint; required |
-| `defaultCommit` | the full id of the commit `defaultRef` named when the caller resolved it; optional, for a caller that read the ref before it called the check (the command does). The check works from this commit and does not read the ref for it. It is validated like a commit the check resolved itself (the name of `defaultRef`, the commit in the repository, `base` on it), and the comparison after the final lint still asks that `defaultRef` names this very commit, so it never leads to an approval for another one (`default-ref-moved`; a ref that no longer exists shows as `lint-failed` in condition 4). Left out, the check resolves `defaultRef` itself. Not a string: refused; not the full id of a commit of the repository: refused |
+| `defaultCommit` | the full id of the commit `defaultRef` named when the caller resolved it; optional, for a caller that read the ref before it called the check (the command does). The check works from this commit and does not read the ref for it. It is validated like a commit the check resolved itself (the name of `defaultRef`, the commit in the repository, `base` on it), and the comparison after the final lint still asks that `defaultRef` names this very commit, so it never leads to an approval for another one (`default-ref-moved`; a ref that no longer exists shows as `lint-failed` in condition 4, or as `git-failed` when it went away after the lint). Left out, the check resolves `defaultRef` itself. Not a string: refused; not the full id of a commit of the repository: refused |
 | `base` | the full id of the pull request base commit; optional. It is only compared with the base the host reports, and no condition measures from it |
 | `merged` | `true` for the check after the merge (see "After the merge"); optional. Left out or `false`, an open pull request is judged. Any other value is refused |
 | `host` | the host adapter |
@@ -360,14 +360,16 @@ nothing is fetched), `review-digest-unavailable`, `digest-mismatch`,
   check (see the CLI section); for a direct call, at the validation of the
   git inputs. A ref that moves away and returns to the same commit, or moves
   after the comparison, is not seen.
-  A move that changes `specs_root` never ends as `host-failed`; it shows by
-  moment. Before the lint reads the ref it is the lint's own verdict
-  (`lint-errors`, or `lint-failed` when the ref no longer exists or shares no
-  history with `HEAD`); after it, `default-ref-moved`; with `--merged` and a
-  checkout that follows the ref, `checkout-not-default-tip`. Where the spec
-  directory fits only the spec root of the new commit, the check refuses the
-  layout of the commit it works from. Such a move is reported even when the
-  spec would hold at the new tip; running the command again settles it.
+  A move after the first read of the ref that changes `specs_root` never ends
+  as `host-failed`; it shows by moment. Before the lint reads the ref it is
+  the lint's own verdict (`lint-errors`, or `lint-failed` when the ref no
+  longer exists or shares no history with `HEAD`); after it,
+  `default-ref-moved`; with `--merged`, `checkout-not-default-tip` for a
+  checkout that had already followed the ref when the check started,
+  `head-moved` for one that follows later. Where the spec directory fits only
+  the spec root of the new commit, the check refuses the layout of the commit
+  it works from. Such a move is reported even when the spec would hold at the
+  new tip; running the command again settles it.
   When the command cannot read the ref, it hands on no commit and the check
   resolves the ref itself; if the ref has become readable in between and its
   settings name another `specs_root`, condition 6 can still end as
