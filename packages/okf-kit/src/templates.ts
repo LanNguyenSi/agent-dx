@@ -21,9 +21,11 @@ import type { SpecVersion } from "./types.js";
  * replaces it (spec v0.2: "timestamp is replaced by generated: { by, at }",
  * with `at` carrying the same instant semantics and `by` naming the
  * producer). The `human:<id>` placeholder matches the `human:<id>` shape
- * `generated-shape` accepts, so the scaffold checks clean and reads as an
- * obvious "replace me" marker, consistent with every other placeholder
- * here.
+ * `generated-shape` accepts, but its id is still the literal `<id>`, so
+ * `generated-shape` reports one placeholder warning per scaffold doc asking the
+ * author to replace it (a warning, so `check` still exits 0 without
+ * `--strict`); it reads as an obvious "replace me" marker, consistent with
+ * every other placeholder here.
  */
 function stampBlock(spec: SpecVersion, timestamp: string): string {
   return isV02OrLater(spec)

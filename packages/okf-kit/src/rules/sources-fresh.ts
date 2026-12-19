@@ -4,6 +4,7 @@ import { parseFrontmatter } from "../bundle.js";
 import { runGit as defaultRunGit } from "../git.js";
 import {
   dayStartUtcMs,
+  effectiveStampPhrase,
   getGeneratedAtValue,
   getRawTimestampString,
   getTimestampEpoch,
@@ -123,6 +124,7 @@ export const sourcesFreshRule: Rule = {
     const repoBound = makeBound(repoRoot);
     for (const { doc, sources } of docsWithSources) {
       const timestampEpoch = getTimestampEpoch(doc.frontmatter.parsed);
+      const stampPhrase = effectiveStampPhrase(doc.frontmatter.parsed);
       if (timestampEpoch === undefined) {
         findings.push({
           ruleId: RULE_ID,
@@ -308,7 +310,7 @@ export const sourcesFreshRule: Rule = {
             ruleId: RULE_ID,
             severity: "warning",
             file: doc.relPath,
-            message: `${STALE_MESSAGE_PREFIX} \`${source}\` changed ${epochToIso(commitEpoch)} after doc timestamp ${epochToIso(timestampEpoch)}`,
+            message: `${STALE_MESSAGE_PREFIX} \`${source}\` changed ${epochToIso(commitEpoch)} after doc ${stampPhrase} ${epochToIso(timestampEpoch)}`,
           });
         }
       }
@@ -374,6 +376,7 @@ export const sourcesFreshFutureRule: Rule = {
       ctx.freshnessFutureSkewSeconds ?? DEFAULT_FUTURE_SKEW_SECONDS;
 
     for (const { doc } of docsWithSources) {
+      const stampPhrase = effectiveStampPhrase(doc.frontmatter.parsed);
       const rawTimestamp = getRawTimestampString(doc.frontmatter.parsed);
       // OKF v0.3 section 5 admits a DATE-only stamp: the
       // instant it names is the start of that UTC day (dayStartUtcMs), and
@@ -467,7 +470,7 @@ export const sourcesFreshFutureRule: Rule = {
           ruleId: FUTURE_RULE_ID,
           severity: "warning",
           file: doc.relPath,
-          message: `FUTURE-DATED: doc timestamp ${epochToIso(timestampEpoch)} is after the doc's own last commit ${epochToIso(docCommitEpoch)} (skew allowance ${skewSeconds}s)`,
+          message: `FUTURE-DATED: doc ${stampPhrase} ${epochToIso(timestampEpoch)} is after the doc's own last commit ${epochToIso(docCommitEpoch)} (skew allowance ${skewSeconds}s)`,
         });
       }
     }

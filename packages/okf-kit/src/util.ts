@@ -343,6 +343,17 @@ function getEffectiveStampValue(parsed: unknown): Date | string | undefined {
 }
 
 /**
+ * How a message names the key the effective stamp came from. It follows the
+ * selection in `getEffectiveStampValue`, so an absent or unreadable
+ * `generated.at` reads as `timestamp` here too.
+ */
+export function effectiveStampPhrase(parsed: unknown): string {
+  return getGeneratedAtValue(parsed) !== undefined
+    ? "`generated.at`"
+    : "timestamp";
+}
+
+/**
  * The effective stamp value resolved to milliseconds since the epoch, or
  * undefined when it is not parseable to an instant (same undefined cases the
  * public helpers document). A DATE-only string (`isDateOnlyTimestamp`) is read

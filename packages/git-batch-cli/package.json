@@ -30,7 +30,7 @@
   },
   "homepage": "https://github.com/LanNguyenSi/agent-dx/tree/master/packages/git-batch-cli#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "keywords": [
     "git",

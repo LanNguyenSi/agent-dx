@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Node.js floor is `>=22` (was `>=20`) in `engines` and the package-lock,
+  matching the other packages and the CI runner.
+- `sources-fresh` and `sources-fresh-future` now name the frontmatter key the
+  compared stamp came from: a `STALE` or `FUTURE-DATED` finding on a doc stamped
+  with `generated.at` says ``doc `generated.at` `` instead of `doc timestamp`. A
+  doc stamped with `timestamp` keeps the previous wording byte-for-byte, and
+  every `STALE` message still begins with `STALE:`.
+- `generated-shape` warns when a well-shaped `generated.by` still carries the
+  `init --spec v0.2|v0.3` scaffold placeholder id (`human:<id>`, `process:<id>`,
+  and under v0.3 any `<scheme>:<id>`), asking for the real id. A filled-in id
+  such as `human:alice` gets nothing, a value never gets both this and the shape
+  warning, and the v0.1 scaffold (no `generated` block) is unchanged.
+
 ## [0.30.2] - 2026-12-18
 
 ### Fixed
