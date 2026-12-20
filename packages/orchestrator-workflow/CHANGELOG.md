@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A `--codex-catalog` file that cannot serve the selected Codex leaves (an invalid shape, a missing model, or an effort a model does not list) now ends `init`, `apply` and `apply --sync` with exit code 2, the code `setup` already used for it; they ended with 1 before. The message is unchanged, and nothing is written either way. A failure that is not about the catalog keeps exit code 1, and a catalog file that is not JSON keeps 2.
-- A `--routing` file whose Codex leaf names an internal class (`small`, `balanced` or `strong`) as its model is refused by `init`, `apply` and `setup` with exit code 2 and a message naming the leaf, before anything is written; those three words used to be written into the agent file and the manifest as if they were model ids. `--codex-models` still takes them as keys, and a stored manifest that already records one still reads.
+- **BREAKING:** a `--codex-catalog` file that cannot serve the selected Codex leaves (an invalid shape, a missing model, or an effort a model does not list) now ends `init`, `apply` and `apply --sync` with exit code 2, the code `setup` already used for it; they ended with 1 before. The message is unchanged, and nothing is written either way. A failure that is not about the catalog keeps exit code 1, and a catalog file that is not JSON keeps 2.
+- **BREAKING:** a `--routing` file whose Codex leaf names an internal class (`small`, `balanced` or `strong`) as its model is refused by `init`, `apply` and `setup` with exit code 2 and a message naming the leaf, before anything is written; those three words used to be written into the agent file and the manifest as if they were model ids. `--codex-models` still takes them as keys, and a stored manifest that already records one still reads.
 - The evaluation runner's process sweep passes `-n` to `lsof` off Linux. Without it `lsof` looked up host names for network sockets and one call took about ten seconds on macOS, so `test/eval-runner.test.ts` outlasted 170 seconds. The descriptor range (0 to 31) and the kill rules are unchanged.
 
 ## [0.66.0] - 2026-12-19

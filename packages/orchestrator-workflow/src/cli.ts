@@ -2236,8 +2236,8 @@ program.parseAsync(process.argv).catch((error: unknown) => {
  * that failure ends the command with exit code `2`, like every catalog failure
  * the option reading at the top of each command already reports, with the same
  * message and nothing written. The class tells it apart from every other
- * failure of the install (a missing target directory, an unknown harness, a
- * symbolic link below the target, a damaged manifest), which all keep exiting
+ * failure of the install (a missing target directory, a symbolic link below
+ * the target, a damaged manifest), which all keep exiting
  * `1`; `setup` needs no wrapper, it runs its own catalog check and already
  * exits `2` on it.
  */

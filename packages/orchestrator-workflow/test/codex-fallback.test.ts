@@ -1903,6 +1903,27 @@ describe("--codex-fallback on the command line", () => {
         "Codex catalog must be an array of models or an object with a models array",
     },
     {
+      name: "empty-slug",
+      catalog: catalog(model("")),
+      message: "Codex catalog model at index 0 must have a non-empty slug",
+    },
+    {
+      // The control character must reach the terminal escaped.
+      name: "duplicate-slug",
+      catalog: catalog(model("twice\u001b[31m"), model("twice\u001b[31m")),
+      message: 'Codex catalog contains duplicate model slug "twice\\u001b[31m"',
+    },
+    {
+      name: "malformed-effort-list",
+      catalog: [{ slug: SMALL, supported_reasoning_levels: "high" }],
+      message: `Codex catalog model "${SMALL}" has malformed supported_reasoning_levels`,
+    },
+    {
+      name: "malformed-effort-entry",
+      catalog: [{ slug: SMALL, supported_reasoning_levels: ["high"] }],
+      message: `Codex catalog model "${SMALL}" has malformed reasoning-effort support`,
+    },
+    {
       name: "missing-model",
       catalog: lacksStrong,
       message: STOP_TABLE[0],
