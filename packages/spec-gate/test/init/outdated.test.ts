@@ -82,21 +82,29 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
     expect(paths.map((p) => read(dir, p))).toEqual(before);
   });
 
-  it("0.1.2: only the files that changed since are outdated, from 0.1.2", () => {
-    const dir = scratch();
-    installOld(dir, "0.1.2", harness);
-    const stale = changedSince("0.1.2", harness);
-    expect(stale.length).toBeGreaterThan(0);
-    const report = ok(runInit({ harness, targetDir: dir }));
-    expect(report.status).toBe("outdated");
-    expect(report.targets).toEqual(
-      paths.map((p) =>
-        stale.includes(p)
-          ? { path: p, harness, status: "outdated", from_version: "0.1.2" }
-          : { path: p, harness, status: "unchanged" },
-      ),
-    );
-  });
+  it.each([
+    // from_version names the first release that rendered the text, so the
+    // translator of 0.10.0 reports 0.3.0, the release whose text it repeats.
+    ["0.1.2", "0.1.2"],
+    ["0.10.0", "0.3.0"],
+  ] as const)(
+    "%s: only the files that changed since are outdated, from %s",
+    (version, from) => {
+      const dir = scratch();
+      installOld(dir, version, harness);
+      const stale = changedSince(version, harness);
+      expect(stale.length).toBeGreaterThan(0);
+      const report = ok(runInit({ harness, targetDir: dir }));
+      expect(report.status).toBe("outdated");
+      expect(report.targets).toEqual(
+        paths.map((p) =>
+          stale.includes(p)
+            ? { path: p, harness, status: "outdated", from_version: from }
+            : { path: p, harness, status: "unchanged" },
+        ),
+      );
+    },
+  );
 
   it("a file of this release among files of an older one is unchanged: each file is looked up on its own", () => {
     const dir = scratch();

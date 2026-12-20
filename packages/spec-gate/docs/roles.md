@@ -128,6 +128,23 @@ the choice (its `reason` cites that line ID), or from a cited repository fact
 that settles it; the greenfield default is its own rule and is exempt.
 Otherwise it asks.
 
+Before it returns, in every pass and the first one too, the translator
+re-checks what its edits may have made false. For each id it added, changed or
+retired in the pass, including ids it edits to fix a lint error, it re-reads
+every test-plan row that covers it, every criterion those rows cover, and
+every criterion, default, decision and non-goal that names it. For a row it
+added or changed, it also re-reads every criterion, default and non-goal the
+row covers. When an edit adds, removes or renames a result, status or limit,
+it also re-reads every statement that lists or describes these results,
+whether or not it names the id. It compares three things: the same input has
+the same result in the criterion and in the row's input and expected value, a
+row still fails for an implementation that breaks the changed criterion, and
+no two statements give different results for the same input, while every full list
+of the same results names the same set. It fixes a mismatch in the same pass and checks
+the newly edited ids again; a mismatch only a person can settle becomes a
+question, not a silent choice. It names the edited ids and the rows and
+statements it re-checked in `summary`; the return has no field for this.
+
 ## The greenfield rule
 
 The discoverer reads `.spec-gate/commands.yaml` at `commands_ref` and records

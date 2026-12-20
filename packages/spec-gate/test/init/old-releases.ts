@@ -1,5 +1,5 @@
 /**
- * The assets of six earlier releases of the package, kept under
+ * The assets of seven earlier releases of the package, kept under
  * `test/init/history/<version>/` as they were released, so the ledger can be
  * checked against files an older `init` really wrote. 0.1.1 rendered what
  * 0.1.0 did and 0.7.0 what 0.6.0 did; neither has a copy.
@@ -19,6 +19,7 @@ export const OLD_VERSIONS = [
   "0.3.0",
   "0.6.0",
   "0.8.0",
+  "0.10.0",
 ] as const;
 export type OldVersion = (typeof OLD_VERSIONS)[number];
 

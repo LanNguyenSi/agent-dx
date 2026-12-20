@@ -99,6 +99,7 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
       "0.6.0",
       "0.8.0",
       "0.10.0",
+      "0.11.0",
     ]);
   });
 
@@ -132,7 +133,8 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ["0.3.0", oldAssetsDir("0.3.0")],
       ["0.6.0", oldAssetsDir("0.6.0")],
       ["0.8.0", oldAssetsDir("0.8.0")],
-      ["0.10.0", ASSETS],
+      ["0.10.0", oldAssetsDir("0.10.0")],
+      ["0.11.0", ASSETS],
     ] as const) {
       const r = await run([
         "--version",
@@ -357,7 +359,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
     fs.writeFileSync(file, JSON.stringify(ledger));
     const r = await run(["--version", next, "--file", file]);
     expect(r.code).toBe(0);
-    expect(shipped().entries.at(-1)!.version).toBe("0.10.0");
+    expect(shipped().entries.at(-1)!.version).toBe("0.11.0");
     const written = parseLedger(fs.readFileSync(file, "utf8"));
     expect(written.entries.map((e) => e.version)).toEqual([
       "0.1.0",
@@ -366,6 +368,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
       "0.3.0",
       "0.6.0",
       "0.8.0",
+      "0.10.0",
       next,
     ]);
   });
@@ -389,7 +392,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
     const file = path.join(scratch(), "ledger.json");
     const text = fs.readFileSync(packagedLedgerFile(), "utf8");
     fs.writeFileSync(file, text);
-    const r = await run(["--version", "0.10.0", "--file", file]);
+    const r = await run(["--version", "0.11.0", "--file", file]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("already holds");
     expect(fs.readFileSync(file, "utf8")).toBe(text);
