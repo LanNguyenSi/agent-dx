@@ -130,8 +130,8 @@ function readyFiles(over: Record<string, Change> = {}): Record<string, Change> {
 
 /**
  * A repository where only the `--default-ref` commit holds `refFiles`, and every
- * other place a read could wrongly go to (the merge base, HEAD and the work
- * tree) holds `elsewhere`: the default branch has moved on since HEAD left it.
+ * other place a read could wrongly go to (the merge base, HEAD, the work tree
+ * and a local main that is behind) holds `elsewhere`: the default branch has moved on since HEAD left it.
  */
 async function divergedRepo(
   refFiles: Record<string, Change>,
@@ -143,6 +143,7 @@ async function divergedRepo(
   await r.setRef(REMOTE_MAIN, await r.head());
   await r.checkout("work", base);
   await r.commit({ "work.md": "work\n" }, "on HEAD");
+  await r.setRef("refs/heads/main", base);
   expect(await r.sh("merge-base", "HEAD", REMOTE_MAIN)).toBe(base);
   return r;
 }
@@ -581,15 +582,21 @@ describe(
     it.each([
       [
         "valid there, invalid or absent elsewhere",
-        readyFiles(),
+        readyFiles({
+          ".spec-gate/config.yaml": `${CONFIG_OK}specs_root: there\n`,
+        }),
         { ".spec-gate/config.yaml": 'approvers: "alice"\n' },
         "met",
+        "there",
       ],
       [
         "absent there, valid elsewhere",
         { ".spec-gate/config.yaml": null, ".spec-gate/commands.yaml": null },
-        readyFiles(),
+        readyFiles({
+          ".spec-gate/config.yaml": `${CONFIG_OK}specs_root: elsewhere\n`,
+        }),
         "not-met",
+        "specs",
       ],
     ])(
       "read at the default ref, never at HEAD, the merge base or the work tree: %s",
@@ -598,6 +605,7 @@ describe(
         refFiles: Record<string, Change>,
         elsewhere: Record<string, Change>,
         expected: string,
+        root: string,
       ) => {
         const r = await divergedRepo(refFiles, elsewhere);
         const run = await doctor([
@@ -610,6 +618,9 @@ describe(
         expect(state(report, "settings")).toBe(expected);
         expect(state(report, "command_set")).toBe(expected);
         expect(state(report, "approver")).toBe(expected);
+        expect(reason(report, "bindings_log")).toContain(
+          ` ${root}/spec-gate-doctor/bindings.log `,
+        );
       },
     );
 
