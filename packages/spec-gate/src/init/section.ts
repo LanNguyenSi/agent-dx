@@ -13,14 +13,19 @@
  *   first line aside). A line that is a marker with other whitespace around it,
  *   or text that merely mentions a marker, is not a fence; the first of the two
  *   makes the file `malformed`, the second is plain text.
- * - Lines inside a fenced code block do not count, so an example in a code
- *   block is not a fence. A code block that is never closed is not taken for
- *   one: the file is read as if it had none, so a second run finds the fence a
- *   first run appended.
- * - Exactly one begin line and one end line, the begin first, with no other
- *   kit's marker (`<!-- name:begin -->` or `:end`) between them and none of
- *   them open around them. Anything else is `malformed`, never written, with
- *   or without `--force`.
+ * - Every spec-gate marker line counts, wherever it stands. The file has a
+ *   usable fence only with exactly one begin line and one end line, the begin
+ *   first, with no other kit's marker (`<!-- name:begin -->` or `:end`) between
+ *   them and none open around them, and with neither line inside a fenced code
+ *   block (a block that is never closed reaches to the end of the file). Any
+ *   other file that holds a marker line is `malformed`, never written, with or
+ *   without `--force`. Code blocks are used only to refuse: a marker is never
+ *   ignored for standing in one, and a block never picks the fence.
+ * - After the new text is computed it is scanned like any input; a plan is
+ *   returned only when that scan finds a usable fence whose body is the
+ *   section. A file that ends in an open code block or in another kit's open
+ *   section is therefore `malformed` on the first run, and a second run after
+ *   any write finds the fence.
  * - Only the lines between the two markers are replaced. The markers, every
  *   byte before the begin line and every byte after the end line stay.
  * - A file with no fence gets the fence appended after all of its bytes; a
@@ -107,34 +112,32 @@ function markOf(text: string): Mark | undefined {
   };
 }
 
-/** The mark of every line, and whether a code block is still open at the end. */
-function marksOf(
-  lines: readonly Line[],
-  trackCode: boolean,
-): { marks: (Mark | undefined)[]; open: boolean } {
-  const marks: (Mark | undefined)[] = [];
-  let code: { char: string; length: number } | undefined;
-  lines.forEach((line, index) => {
+interface Scanned {
+  mark: Mark | undefined;
+  /** The line lies inside a fenced code block, its closing fence line included. */
+  code: boolean;
+}
+
+/** The mark of every line, and whether the line is part of a fenced code block. */
+function scan(lines: readonly Line[]): Scanned[] {
+  let block: { char: string; length: number } | undefined;
+  return lines.map((line, index) => {
     const text = index === 0 ? line.text.replace(/^\uFEFF/, "") : line.text;
-    if (trackCode) {
-      if (code !== undefined) {
-        const close = CODE_CLOSE.exec(text);
-        const run = close?.[1] ?? "";
-        if (run[0] === code.char && run.length >= code.length) code = undefined;
-        marks.push(undefined);
-        return;
+    const inside = block !== undefined;
+    if (block !== undefined) {
+      const run = CODE_CLOSE.exec(text)?.[1] ?? "";
+      if (run[0] === block.char && run.length >= block.length) {
+        block = undefined;
       }
+    } else {
       const open = CODE_OPEN.exec(text);
       const run = open?.[1] ?? "";
       if (open !== null && !(run[0] === "`" && (open[2] ?? "").includes("`"))) {
-        code = { char: run[0] ?? "`", length: run.length };
-        marks.push(undefined);
-        return;
+        block = { char: run[0] ?? "`", length: run.length };
       }
     }
-    marks.push(markOf(text));
+    return { mark: markOf(text), code: inside };
   });
-  return { marks, open: code !== undefined };
 }
 
 type Found =
@@ -154,12 +157,10 @@ type Found =
 
 function findFence(text: string): Found {
   const lines = splitLines(text);
-  let scan = marksOf(lines, true);
-  if (scan.open) scan = marksOf(lines, false);
-  const { marks } = scan;
+  const scanned = scan(lines);
   const begins: number[] = [];
   const ends: number[] = [];
-  marks.forEach((mark, index) => {
+  scanned.forEach(({ mark }, index) => {
     if (mark?.kind === "begin") begins.push(index);
     if (mark?.kind === "end") ends.push(index);
   });
@@ -172,16 +173,22 @@ function findFence(text: string): Found {
     begin === undefined ||
     end === undefined ||
     end < begin ||
-    marks[begin]?.exact !== true ||
-    marks[end]?.exact !== true
+    scanned[begin]?.mark?.exact !== true ||
+    scanned[end]?.mark?.exact !== true ||
+    scanned[end]?.code !== false
   ) {
     return { kind: "malformed" };
   }
+  // A begin marker inside a code block needs no check of its own: the line
+  // that closes the block lies before the end marker, so every plan replaces
+  // it, and the closing check in `planSection` refuses the result. An end
+  // marker inside a block is the case that check does not see, because the
+  // line that opens the block is replaced.
   // Another kit's fence around ours, or its marker between ours: replacing
   // the lines in between would change its bytes.
   const open = new Set<string>();
-  for (let i = 0; i < marks.length; i += 1) {
-    const mark = marks[i];
+  for (let i = 0; i < scanned.length; i += 1) {
+    const mark = scanned[i]?.mark;
     if (mark === undefined) continue;
     if (mark.kind === "foreign-begin") {
       if (i > begin && i < end) return { kind: "malformed" };
@@ -221,6 +228,17 @@ function eolOf(text: string): "\n" | "\r\n" {
   return lf > 0 && text[lf - 1] === "\r" ? "\r\n" : "\n";
 }
 
+const MALFORMED = { state: "malformed" } as const;
+
+/**
+ * The closing check: the computed text, scanned like any input, has a usable
+ * fence whose body is the section. What fails it is never written.
+ */
+function holds(content: string, body: string): boolean {
+  const found = findFence(content);
+  return found.kind === "fence" && found.body === body;
+}
+
 /** What `init` does to `AGENTS.md`, and the full text it would write. */
 export type SectionPlan =
   /** No file: it is created holding the fence only. */
@@ -246,28 +264,24 @@ export function planSection(
   existing: string | undefined,
   body: string,
 ): SectionPlan {
-  if (sectionBodyProblem(body) !== undefined) return { state: "malformed" };
+  if (sectionBodyProblem(body) !== undefined) return MALFORMED;
   if (existing === undefined) {
     return { state: "create", content: block(body, "\n") };
   }
   const found = findFence(existing);
-  if (found.kind === "malformed") return { state: "malformed" };
+  if (found.kind === "malformed") return MALFORMED;
   if (found.kind === "none") {
     const eol = eolOf(existing);
     let separator: string;
     if (existing === "" || /\n[ \t]*\r?\n$/.test(existing)) separator = "";
     else if (existing.endsWith("\n")) separator = eol;
     else separator = `${eol}${eol}`;
-    return {
-      state: "append",
-      content: `${existing}${separator}${block(body, eol)}`,
-    };
+    const content = `${existing}${separator}${block(body, eol)}`;
+    return holds(content, body) ? { state: "append", content } : MALFORMED;
   }
   if (found.body === body) return { state: "unchanged" };
   const inner = `${body.split("\n").join(found.eol)}${found.eol}`;
-  return {
-    state: "differs",
-    found: found.body,
-    content: `${existing.slice(0, found.bodyStart)}${inner}${existing.slice(found.bodyEnd)}`,
-  };
+  const content = `${existing.slice(0, found.bodyStart)}${inner}${existing.slice(found.bodyEnd)}`;
+  if (!holds(content, body)) return MALFORMED;
+  return { state: "differs", found: found.body, content };
 }

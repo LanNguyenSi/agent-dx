@@ -670,9 +670,10 @@ it also installs the entry rule, when a request goes to spec-gate first, as a
 section between spec-gate's own markers in `AGENTS.md` of the target directory:
 the file is created or the section appended, only the lines between the markers
 are ever replaced (and only with `--force`, when the text differs), a fence that
-is not well-formed is `conflicted` and never written, and a link, a file that is
-not regular, not readable, over 1 MiB or not UTF-8 is refused (exit 2) before
-any file is written. Without the option `AGENTS.md` is neither read nor written.
+is not well-formed (a marker inside a code block included) is `conflicted` and
+never written, and a link, a file that is not regular, not readable, over 1 MiB
+(or grown past it by the section) or not UTF-8 is refused (exit 2) before any
+file is written. Without the option `AGENTS.md` is neither read nor written.
 Claude Code reads `AGENTS.md` only through an import in `CLAUDE.md`, which `init`
 does not write. It prints one JSON report line
 (`spec-gate-init/1`) with the status of each file, `AGENTS.md` last and without a

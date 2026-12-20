@@ -17,10 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<!-- spec-gate:begin -->` and `<!-- spec-gate:end -->`; the file is created,
   or the section is appended, and only the lines between the markers are ever
   replaced (a differing text is `outdated` or `conflicted` and replaced only
-  with `--force`; a fence that is broken, duplicated, reversed or entangled with
-  another kit's markers is `conflicted` and never written). A link, a file that
-  is not regular or not readable, a file over 1 MiB and a file that is not UTF-8
-  are refused with exit 2 before any file is written. The report lists
+  with `--force`; a fence that is broken, duplicated, reversed, entangled with
+  another kit's markers or inside a code block is `conflicted` and never
+  written, and so is a file that ends in a code block that is never closed or in
+  another kit's open section; the user closes the block or removes the marker
+  lines from the example and runs `init` again). A link, a file that is not
+  regular or not readable, a file over 1 MiB, a file that the section would grow
+  past 1 MiB and a file that is not UTF-8 are refused with exit 2 before any
+  file is written. The report lists
   `AGENTS.md` as one more target, last, with no `harness` field. The ledger
   entries gain an optional `sections` map with the digest of the section text;
   entries of earlier releases stay valid without it. Without the option `init`

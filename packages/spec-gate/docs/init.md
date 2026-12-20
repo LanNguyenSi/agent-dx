@@ -172,16 +172,26 @@ begin line and after the end line stays as it is.
 | a fence whose text differs otherwise | the file is left as it is (`conflicted`) | 1 |
 | a fence whose text differs, with `--force` | only the lines between the markers are replaced, and the file keeps its permission bits (`written`) | 0 |
 | a fence that is not well-formed (see below) | the file is left as it is (`conflicted`), with or without `--force` | 1 |
-| a link, anything that is not a regular file, a path that leaves the target, a file that cannot be read, a file over 1 MiB, a file that is not valid UTF-8 | refusal | 2 |
+| a link, anything that is not a regular file, a path that leaves the target, a file that cannot be read, a file over 1 MiB (or one the section would grow past it), a file that is not valid UTF-8 | refusal | 2 |
 
 - A fence is well-formed when the file has exactly one begin line and one end
-  line, the begin line first, each exactly the marker text. A marker counts
-  only as a whole line: text that merely mentions a marker is not a fence. A
-  line that is a marker with other whitespace around it, a second begin or end
-  line, a reversed pair and a lone marker are `conflicted`. Lines inside a
-  fenced code block (three or more backticks or tildes) do not count, so an
-  example of the markers in a code block is plain text; a code block that is
-  never closed is read as if it were not there.
+  line, the begin line first, each exactly the marker text, and neither inside
+  a fenced code block (three or more backticks or tildes; a block that is never
+  closed reaches to the end of the file). A marker counts only as a whole line:
+  text that merely mentions a marker is not a marker. Every marker line counts,
+  wherever it stands, so a line that is a marker with other whitespace around
+  it, a second begin or end line, a reversed pair, a lone marker and a marker
+  inside a code block make the file `conflicted`, with or without `--force`.
+  This includes an example of the markers in a code block: close the block, or
+  remove the marker lines from the example, and run `init` again.
+- A file with no spec-gate marker is `conflicted` as well when the section
+  could not be appended to it so that the next run finds it: a file that ends in
+  a code block that is never closed, or in another kit's begin marker without
+  its end marker, would swallow the section. Close the block or the other kit's
+  section, then run `init` again. Before it writes, `init` scans the text it
+  computed the same way it scans a file, and writes only when that scan finds
+  the fence with the section in it, so a run that wrote is always followed by
+  `unchanged`.
 - Another kit's section is a pair of lines `<!-- name:begin -->` and
   `<!-- name:end -->`. A fence of `init` that has such a marker between its own,
   or that lies inside such a pair, is `conflicted`: replacing the text between
@@ -194,10 +204,14 @@ begin line and after the end line stays as it is.
 - The file is read in full (at most 1 MiB), and read again right before its
   write, so a change made in between is part of what the section is appended
   to, or, when it breaks the fence, the reason the file is left alone. The
-  write goes through the same steps as every other file: a temporary file
-  renamed over the old one, a check of its real location and a read back. A
-  hard link at `AGENTS.md` is not detected: the rename leaves the other name
-  with the old content.
+  text to write is held to the same 1 MiB: a file that the section would grow
+  past it is refused (exit 2) before anything is written, so a run never leaves
+  a file that the next run refuses. The write goes through the same steps as
+  every other file: a temporary file renamed over the old one, a check of its
+  real location and a read back. One window stays: an edit made after that
+  second read and before the rename is lost, because the new file is built from
+  the bytes of the second read. A hard link at `AGENTS.md` is not detected: the
+  rename leaves the other name with the old content.
 - Every file of the run, `AGENTS.md` included, is inspected before the first is
   written, so a refusal leaves the tree as it was. A refusal names `AGENTS.md`
   and never holds its content.

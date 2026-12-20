@@ -137,24 +137,94 @@ const ROWS: Row[] = [
     ),
   },
   {
-    name: "marker lines inside a closed backtick code block are no fence",
+    name: "an example fence in a closed backtick code block and no real fence",
     before: `\`\`\`\n${fence(OLD)}\`\`\`\n`,
-    ...both("written", `\`\`\`\n${fence(OLD)}\`\`\`\n\n${fence(SECTION)}`),
+    ...stays("conflicted", `\`\`\`\n${fence(OLD)}\`\`\`\n`),
   },
   {
-    name: "marker lines inside a closed tilde code block are no fence",
+    name: "an example fence in a closed tilde code block and no real fence",
     before: `~~~~\n${fence(OLD)}~~~~\n`,
-    ...both("written", `~~~~\n${fence(OLD)}~~~~\n\n${fence(SECTION)}`),
+    ...stays("conflicted", `~~~~\n${fence(OLD)}~~~~\n`),
   },
   {
-    name: "an unclosed code block is read as none: nothing found, the fence is appended",
+    name: "an example fence in a closed code block, then the real fence",
+    before: `\`\`\`\n${fence(OLD)}\`\`\`\n\n${fence(SECTION)}`,
+    ...stays("conflicted", `\`\`\`\n${fence(OLD)}\`\`\`\n\n${fence(SECTION)}`),
+  },
+  {
+    name: "the real fence, then an example fence in a closed code block",
+    before: `${fence(OLD)}\n\`\`\`\n${fence(SECTION)}\`\`\`\n`,
+    ...stays("conflicted", `${fence(OLD)}\n\`\`\`\n${fence(SECTION)}\`\`\`\n`),
+  },
+  {
+    name: "only the begin marker of the example stands in a code block",
+    before: `\`\`\`\n${BEGIN}\n\`\`\`\n${OLD}\n${END}\n`,
+    ...stays("conflicted", `\`\`\`\n${BEGIN}\n\`\`\`\n${OLD}\n${END}\n`),
+  },
+  {
+    name: "only the end marker of the example stands in a code block",
+    before: `${BEGIN}\n${OLD}\n\`\`\`\n${END}\n\`\`\`\n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n\`\`\`\n${END}\n\`\`\`\n`),
+  },
+  {
+    name: "a file that ends in an open code block, no marker",
     before: "```\ncode\n",
-    ...both("written", `\`\`\`\ncode\n\n${fence(SECTION)}`),
+    ...stays("conflicted", "```\ncode\n"),
   },
   {
-    name: "an unclosed code block in front of a current fence: still found",
+    name: "a file that ends in an open tilde code block, no final line feed",
+    before: "# Notes\n~~~",
+    ...stays("conflicted", "# Notes\n~~~"),
+  },
+  {
+    name: "an unclosed code block in front of a current fence",
     before: `\`\`\`\ncode\n${fence(SECTION)}`,
-    ...stays("unchanged", `\`\`\`\ncode\n${fence(SECTION)}`),
+    ...stays("conflicted", `\`\`\`\ncode\n${fence(SECTION)}`),
+  },
+  {
+    name: "an unclosed code block in front of a current fence, closed after it",
+    before: `\`\`\`\ncode\n${fence(SECTION)}\`\`\`\n`,
+    ...stays("conflicted", `\`\`\`\ncode\n${fence(SECTION)}\`\`\`\n`),
+  },
+  {
+    name: "a code block in a list item that is not closed, then the fence",
+    before: `1. Step\n   \`\`\`\n   code\n\n${fence(SECTION)}`,
+    ...stays("conflicted", `1. Step\n   \`\`\`\n   code\n\n${fence(SECTION)}`),
+  },
+  {
+    name: "a lone begin marker of another kit",
+    before: `# Notes\n${OW_BEGIN}\nMine.\n`,
+    ...stays("conflicted", `# Notes\n${OW_BEGIN}\nMine.\n`),
+  },
+  {
+    name: "a lone begin marker of another kit in a code block still counts",
+    before: `\`\`\`\n${OW_BEGIN}\n\`\`\`\n`,
+    ...stays("conflicted", `\`\`\`\n${OW_BEGIN}\n\`\`\`\n`),
+  },
+  {
+    name: "a lone begin marker of another kit in front of a current fence",
+    before: `${OW_BEGIN}\n${fence(SECTION)}`,
+    ...stays("conflicted", `${OW_BEGIN}\n${fence(SECTION)}`),
+  },
+  {
+    name: "a lone end marker of another kit before ours is no open section",
+    before: `${OW_END}\nMine.\n`,
+    ...both("written", `${OW_END}\nMine.\n\n${fence(SECTION)}`),
+  },
+  {
+    name: "no fence, ends in a whitespace-only line",
+    before: "# Notes\n  \n",
+    ...both("written", `# Notes\n  \n${fence(SECTION)}`),
+  },
+  {
+    name: "no fence, ends in a whitespace-only line, CRLF",
+    before: "# Notes\r\n\t\r\n",
+    ...both("written", `# Notes\r\n\t\r\n${fence(SECTION, CRLF)}`),
+  },
+  {
+    name: "no fence, ends in a whitespace-only line without a line break",
+    before: "# Notes\n  ",
+    ...both("written", `# Notes\n  \n\n${fence(SECTION)}`),
   },
   {
     name: "current fence between text",
@@ -266,6 +336,21 @@ const ROWS: Row[] = [
     ...stays("conflicted", ` ${BEGIN}\n${OLD}\n${END}\n`),
   },
   {
+    name: "indented end marker",
+    before: `${BEGIN}\n${OLD}\n ${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n ${END}\n`),
+  },
+  {
+    name: "end marker after a tab",
+    before: `${BEGIN}\n${OLD}\n\t${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n\t${END}\n`),
+  },
+  {
+    name: "end marker with trailing whitespace",
+    before: `${BEGIN}\n${OLD}\n${END} \n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n${END} \n`),
+  },
+  {
     name: "begin marker with trailing text",
     before: `${BEGIN} \n${OLD}\n${END}\n`,
     ...stays("conflicted", `${BEGIN} \n${OLD}\n${END}\n`),
@@ -316,17 +401,26 @@ const ROWS: Row[] = [
     },
   },
   {
-    name: "a shorter backtick line does not close a longer code block",
+    name: "a shorter backtick line does not close a longer code block: the markers stay inside it",
     before: `\`\`\`\`\n\`\`\`\n${fence(OLD)}\`\`\`\`\n`,
-    ...both(
-      "written",
-      `\`\`\`\`\n\`\`\`\n${fence(OLD)}\`\`\`\`\n\n${fence(SECTION)}`,
-    ),
+    ...stays("conflicted", `\`\`\`\`\n\`\`\`\n${fence(OLD)}\`\`\`\`\n`),
   },
   {
-    name: "a backtick line does not close a tilde code block",
+    name: "a backtick line does not close a tilde code block: the markers stay inside it",
     before: `~~~\n\`\`\`\n${fence(OLD)}~~~\n`,
-    ...both("written", `~~~\n\`\`\`\n${fence(OLD)}~~~\n\n${fence(SECTION)}`),
+    ...stays("conflicted", `~~~\n\`\`\`\n${fence(OLD)}~~~\n`),
+  },
+  {
+    name: "a code block that is closed by a longer line of the same character",
+    before: `\`\`\`\ncode\n\`\`\`\`\n${fence(OLD)}`,
+    plain: {
+      status: "outdated",
+      after: `\`\`\`\ncode\n\`\`\`\`\n${fence(OLD)}`,
+    },
+    force: {
+      status: "written",
+      after: `\`\`\`\ncode\n\`\`\`\`\n${fence(SECTION)}`,
+    },
   },
   {
     name: "another kit's fence inside ours",
@@ -557,8 +651,41 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
 
   it("a file of exactly the size limit is read", () => {
     const dir = scratch();
-    fs.writeFileSync(file(dir), "a".repeat(MAX_AGENTS_MD_BYTES));
-    expect(agentsTarget(run(dir)).status).toBe("written");
+    const tail = fence(SECTION);
+    const filler = "a".repeat(
+      MAX_AGENTS_MD_BYTES - Buffer.byteLength(tail) - 1,
+    );
+    fs.writeFileSync(file(dir), `${filler}\n${tail}`);
+    expect(fs.statSync(file(dir)).size).toBe(MAX_AGENTS_MD_BYTES);
+    expect(agentsTarget(run(dir)).status).toBe("unchanged");
+  });
+
+  // The text to write is bound like the text read: a run never leaves a file
+  // that the next run refuses.
+  it.each([
+    ["fills the limit exactly", 0, true],
+    ["is one byte over the limit", 1, false],
+  ])("a section that %s", (_name, extra, fits) => {
+    const dir = scratch();
+    const added = 2 + Buffer.byteLength(fence(SECTION));
+    const filler = "a".repeat(MAX_AGENTS_MD_BYTES - added + extra);
+    fs.writeFileSync(file(dir), filler);
+    const before = tree(dir);
+    const first = run(dir);
+    if (fits) {
+      expect(agentsTarget(first).status).toBe("written");
+      expect(fs.statSync(file(dir)).size).toBe(MAX_AGENTS_MD_BYTES);
+      expect(agentsTarget(run(dir)).status).toBe("unchanged");
+    } else {
+      expect(first.ok).toBe(false);
+      if (!first.ok) {
+        expect(first.code).toBe("file_too_large");
+        expect(first.message).toContain("AGENTS.md");
+        expect(first.message).not.toContain("aaaa");
+      }
+      expect(tree(dir)).toEqual(before);
+      expect(fs.readFileSync(file(dir), "utf8")).toBe(filler);
+    }
   });
 
   it.skipIf(isRoot)(
@@ -570,7 +697,24 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
       fs.chmodSync(dir, 0o555);
       const absent = run(dir);
       expect(absent.ok).toBe(false);
-      if (!absent.ok) expect(absent.code).toBe("path_not_writable");
+      if (!absent.ok) {
+        expect(absent.code).toBe("path_not_writable");
+        expect(absent.message).toMatch(/^the target directory is not writable/);
+      }
+
+      const sealed = scratch();
+      expect(run(sealed).ok).toBe(true);
+      fs.writeFileSync(file(sealed), "# Notes\n");
+      fs.chmodSync(sealed, 0o555);
+      const inSealed = run(sealed);
+      expect(inSealed.ok).toBe(false);
+      if (!inSealed.ok) {
+        expect(inSealed.code).toBe("path_not_writable");
+        expect(inSealed.message).toMatch(
+          /^the target directory is not writable/,
+        );
+      }
+      expect(fs.readFileSync(file(sealed), "utf8")).toBe("# Notes\n");
 
       const other = scratch();
       expect(run(other).ok).toBe(true);
@@ -578,7 +722,10 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
       fs.chmodSync(file(other), 0o444);
       const readOnly = run(other);
       expect(readOnly.ok).toBe(false);
-      if (!readOnly.ok) expect(readOnly.code).toBe("path_not_writable");
+      if (!readOnly.ok) {
+        expect(readOnly.code).toBe("path_not_writable");
+        expect(readOnly.message).toMatch(/^AGENTS\.md is not writable/);
+      }
       expect(fs.readFileSync(file(other), "utf8")).toBe("# Notes\n");
 
       const stale = scratch();
@@ -753,6 +900,154 @@ describe("the section text of the assets", () => {
       agentsTarget(run(dir, { assetsDir: withSection("One line.\n\n\n") })),
     ).toMatchObject({ status: "written" });
     expect(fs.readFileSync(file(dir), "utf8")).toBe(fence("One line."));
+  });
+});
+
+/** A small seeded generator, so a failure names the file that caused it. */
+function prng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Lines that carry no marker and open no code block. */
+const PLAIN: readonly string[] = [
+  "Plain text",
+  "# Heading",
+  "- item",
+  "  continued",
+  "> quote",
+  "",
+  "",
+  "  ",
+  "\t",
+];
+/** Lines that are hostile on their own: markers, half-fences, code fences. */
+const HOSTILE: readonly string[] = [
+  BEGIN,
+  BEGIN,
+  END,
+  END,
+  ` ${BEGIN}`,
+  `${END} `,
+  `\t${END}`,
+  `${BEGIN}\t`,
+  OW_BEGIN,
+  OW_END,
+  "<!-- other:begin -->",
+  "<!-- other:end -->",
+  "```",
+  "~~~",
+  "````",
+  "```text",
+  "  ```",
+  "   ~~~",
+  "- ```",
+  "    ```",
+  `See ${BEGIN} for details`,
+  `${END} is the end marker`,
+];
+/** Whole units that are well-formed: fences of ours and of another kit, closed code. */
+const UNITS: readonly string[][] = [
+  [BEGIN, ...SECTION.split("\n"), END],
+  [BEGIN, ...OLD.split("\n"), END],
+  [BEGIN, EDITED, END],
+  [OW_BEGIN, "OW body", OW_END],
+  ["```", "code", "```"],
+  ["~~~~", BEGIN, "~~~~"],
+  ["```", OW_BEGIN, "```"],
+  ["1. Step", "   ```", "   code", "   ```"],
+];
+
+function generatedFile(random: () => number): string {
+  const pick = <T>(items: readonly T[]): T =>
+    items[Math.floor(random() * items.length)] as T;
+  const lines: string[] = [];
+  // Half of the files are drawn from well-formed units only, so the draw
+  // also reaches the files that are written; the rest is drawn from lines
+  // that break them.
+  const hostile = random() < 0.5;
+  const count = Math.floor(random() * 14);
+  for (let i = 0; i < count; i += 1) {
+    const roll = random();
+    if (roll < 0.25) lines.push(...pick(UNITS));
+    else if (hostile && roll < 0.5) lines.push(pick(HOSTILE));
+    else lines.push(pick(PLAIN));
+  }
+  const style = random();
+  let text = "";
+  lines.forEach((line, index) => {
+    const eol =
+      style < 0.5 ? "\n" : style < 0.8 ? CRLF : random() < 0.5 ? "\n" : CRLF;
+    text += index < lines.length - 1 || random() < 0.7 ? line + eol : line;
+  });
+  return random() < 0.15 ? `\uFEFF${text}` : text;
+}
+
+/** Where the lines that are exactly `marker` start and end (line feed included). */
+function wholeLines(
+  text: string,
+  marker: string,
+): { start: number; end: number }[] {
+  const hits: { start: number; end: number }[] = [];
+  let at = 0;
+  for (const raw of text.split("\n")) {
+    if (raw.replace(/\r$/, "").replace(/^\uFEFF/, "") === marker) {
+      hits.push({ start: at, end: at + raw.length + 1 });
+    }
+    at += raw.length + 1;
+  }
+  return hits;
+}
+
+describe("AGENTS.md over generated files", () => {
+  it("a run that wrote is followed by `unchanged`, only the fence range changes, and a file that is not written stays as it is", () => {
+    const random = prng(275);
+    const seen: Record<string, number> = {};
+    for (let n = 0; n < 90; n += 1) {
+      const before = generatedFile(random);
+      for (const force of [false, true]) {
+        const at = `file ${n}, force ${force}: ${JSON.stringify(before)}`;
+        const dir = scratch();
+        fs.writeFileSync(file(dir), before);
+        const status = agentsTarget(run(dir, { force })).status;
+        seen[status] = (seen[status] ?? 0) + 1;
+        const after = fs.readFileSync(file(dir), "utf8");
+        if (status !== "written") {
+          expect(after, at).toBe(before);
+          continue;
+        }
+        // a second run finds the file current and leaves its bytes alone
+        expect(agentsTarget(run(dir, { force })).status, at).toBe("unchanged");
+        expect(fs.readFileSync(file(dir), "utf8"), at).toBe(after);
+        if (after.startsWith(before)) {
+          // appended: the old bytes first, then the fence and nothing else
+          const added = after.slice(before.length).trim();
+          expect(added.startsWith(BEGIN) && added.endsWith(END), at).toBe(true);
+        } else {
+          // replaced: everything up to the end of the begin line and from
+          // the end line on is what it was
+          const begin = wholeLines(before, BEGIN);
+          const end = wholeLines(before, END);
+          expect(begin, at).toHaveLength(1);
+          expect(end, at).toHaveLength(1);
+          expect(after.startsWith(before.slice(0, begin[0]?.end)), at).toBe(
+            true,
+          );
+          expect(after.endsWith(before.slice(end[0]?.start)), at).toBe(true);
+        }
+      }
+    }
+    // the draw reaches every outcome, or the property proves nothing
+    expect(seen.written ?? 0).toBeGreaterThan(15);
+    expect(seen.unchanged ?? 0).toBeGreaterThan(3);
+    expect(seen.conflicted ?? 0).toBeGreaterThan(15);
+    expect(seen.outdated ?? 0).toBeGreaterThan(0);
   });
 });
 

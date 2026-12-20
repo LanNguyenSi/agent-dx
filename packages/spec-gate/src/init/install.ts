@@ -19,7 +19,10 @@
  *   `planSection` (`section.ts`) from those bytes and nowhere else. It is
  *   inspected before the first write like the rest and read again right
  *   before its own write, so an edit made in between is not lost; it goes
- *   through the same write and read-back as every other file.
+ *   through the same write and read-back as every other file. The text to
+ *   write is held to the same size bound as the text read. What stays: an edit
+ *   made after that second read and before the rename that replaces the file
+ *   is lost, because the new file is built from the bytes of the second read.
  * - Every file is inspected before the first one is written, so a refusal
  *   leaves the tree as it was. Each file is inspected again right before its
  *   own write; a path that turns into a link between the two is still
@@ -203,13 +206,14 @@ function checkEntry(
   }
 }
 
+/** `shown` is empty for the target directory itself. */
 function writable(p: string, shown: string): void {
   try {
     fs.accessSync(p, fs.constants.W_OK | fs.constants.X_OK);
   } catch (err) {
     throw new InitError(
       "path_not_writable",
-      `${shown} is not writable: ${errnoOf(err)}`,
+      `${shown === "" ? "the target directory" : shown} is not writable: ${errnoOf(err)}`,
     );
   }
 }
@@ -297,7 +301,7 @@ function locate(
     const nextShown = shownDir === "" ? segment : `${shownDir}/${segment}`;
     const stat = lstatOrUndefined(next, nextShown);
     if (stat === undefined) {
-      writable(dir, shownDir === "" ? "the target directory" : shownDir);
+      writable(dir, shownDir);
       return { found: false };
     }
     checkEntry(root, next, stat, nextShown);
@@ -386,6 +390,17 @@ function inspectSection(
   const found = locate(root, section.segments, shown);
   const tooLarge = (): InitError =>
     new InitError("file_too_large", `${shown} is larger than init reads`);
+  // The text to write is bound like the text read, so a file that fits is not
+  // grown past what the next run reads.
+  const grown = (content: string): string => {
+    if (Buffer.byteLength(content, "utf8") > MAX_AGENTS_MD_BYTES) {
+      throw new InitError(
+        "file_too_large",
+        `${shown} would be larger than init reads once the section is in it`,
+      );
+    }
+    return content;
+  };
   let existing: string | undefined;
   if (found.found) {
     const bytes = readRegular(found.target, shown, noFollow, (status) => {
@@ -410,10 +425,10 @@ function inspectSection(
     case "malformed":
       return { action: "conflicted" };
     case "create":
-      return { action: "create", content: plan.content };
+      return { action: "create", content: grown(plan.content) };
     case "append":
       if (found.found) assertReplaceable(found);
-      return { action: "replace", content: plan.content };
+      return { action: "replace", content: grown(plan.content) };
     case "differs": {
       if (!force) {
         const from =
@@ -425,7 +440,7 @@ function inspectSection(
           : { action: "outdated", from };
       }
       if (found.found) assertReplaceable(found);
-      return { action: "replace", content: plan.content };
+      return { action: "replace", content: grown(plan.content) };
     }
   }
 }
