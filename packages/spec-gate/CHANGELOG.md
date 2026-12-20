@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The translator role re-checks every pass what its edits may have made false:
-  for each id it added, changed or retired (lint fixes included), the rows
-  that cover it, the criteria those rows cover and every statement that names
-  it, the criteria a changed row covers, and every
+  for each id it added, changed or retired (lint fixes included), the rows that
+  cover it, the criteria those rows cover and every statement that names it; for
+  each row it added or changed, the statements the row covers; and every
   statement that lists a result, status or limit the pass added, removed or
   renamed. A mismatch is fixed in the same pass or becomes a question. The
   translator file of 0.10.0 is reported as `outdated` by `init`; the ledger
