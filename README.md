@@ -108,4 +108,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for issue and PR conventions, the dev set
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Experimental: each code package has its own version and its own entry in the shared CI matrix, and APIs may evolve at minor-version bumps.
+MIT, see [LICENSE](LICENSE), except for `packages/agentic-coding-playbook`, which is CC BY 4.0, see [its LICENSE](packages/agentic-coding-playbook/LICENSE). Experimental: each code package has its own version and its own entry in the shared CI matrix, and APIs may evolve at minor-version bumps.
