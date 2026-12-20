@@ -47,6 +47,16 @@ may set `specs_root`) from the request file and sets `base_commit` and
 `spec-gate intake file <path> --id <spec-id> --repo <repo> --check` tells
 whether the request file changed since.
 
+Before the first intake, `spec-gate doctor --repo <repo> --default-ref <default-ref>`
+prints one JSON line that reports, read-only and writing nothing, whether the
+repository is ready to hold an approved spec: the review the host enforces on
+the default branch, an approver that is not an agent identity, a `bindings.log`
+that git would not ignore, and a command set and settings present and valid at
+the default ref. Each entry reads `met`, `not-met` or `unknown`, and exit 0 only
+when every entry is met. Add `--github-repo <owner/name> --branch <branch>` (the
+token in `GITHUB_TOKEN`) to ask the host the review question; without those
+flags that one entry is `unknown`.
+
 ### [1] Discover (discoverer)
 
 The discoverer reads the request in `source/` and the repository at

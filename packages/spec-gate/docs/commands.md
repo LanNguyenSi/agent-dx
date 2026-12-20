@@ -22,7 +22,7 @@ that wrote it.
 ## The git calls of every verb
 
 Every verb that starts git (`intake file`, `intake github`, `digest`, `lint`,
-`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `export`, `closure`, `drift`, `plan-evidence` and
+`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `doctor`, `export`, `closure`, `drift`, `plan-evidence` and
 `approve-check`) starts it the same way. The program is the first `git` on
 `PATH` that is found at an absolute entry; an empty entry, `.` and any other
 relative entry of `PATH` are skipped, and no `git` is looked for in the
@@ -170,6 +170,7 @@ refused. For a checkout that fetched `develop` from `origin` that is
 - `spec-gate lint <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate propose <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate repo-check --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate doctor --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate export <spec-dir> --format ow --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate approve-check <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop --github-repo <owner/name> --pr <number>`
   (also with `--merged`)
@@ -414,6 +415,46 @@ diff base, of the default-branch tip or of `HEAD`) is `specs-root-moved`
 every pull request, not only on spec pull requests; it is described in
 [lint.md](lint.md) ("Repository check"), the code lives in
 `src/repo/`.
+
+## doctor
+
+`spec-gate doctor --repo <dir> --default-ref <ref> [--github-repo
+<owner/name> --branch <name> [--api-url <url>]]` reports, read-only and before
+the first intake, whether a repository is ready to hold an approved spec: one
+JSON report line (`spec-gate-doctor/1`) with one entry per prerequisite in a
+fixed order, each with a stable id, a state and a reason, an overall `ok`, and
+`gate_version` last. The entries, in order: `review_enforcement` (does the host
+enforce a review on the default branch), `approver` (is there an approver that
+is not an agent identity), `bindings_log` (would git ignore a new
+`<root>/*/bindings.log`, which `propose` needs to commit), `command_set` (is
+`.spec-gate/commands.yaml` present and valid at the default ref) and `settings`
+(is `.spec-gate/config.yaml` present and valid at the default ref). A state is
+`met` when a source was read and proved the prerequisite, `not-met` when a
+source was read and showed it is not met, and `unknown` when the source could
+not be read or did not answer; `ok` is true only when every entry is `met`. The
+one place a reader's result becomes a state defaults to `unknown`, so nothing
+shows up as `met` unless it was read and proved. The verb writes nothing,
+locally or on the host.
+
+The two git flags are required: `--repo <dir>` is the trusted checkout root and
+`--default-ref <ref>` the full ref name of the fetched default branch; the
+settings and the command set are read at that commit, never from the work tree
+(only the ignore question, like `propose` and the `bindings-log` rule, is asked
+of the working tree and the user's git configuration). The host flags are the
+optional add-on `init` has: with `--github-repo <owner/name>` and `--branch
+<name>` (and `--api-url <url>` only with them) the verb asks the same
+branch-level read `init --github-repo` asks and fills `review_enforcement`
+(`enforced` is `met`, `not-enforced` is `not-met`, `unknown` is `unknown`, and
+a branch with no ruleset and no classic protection reads as `unknown`); the
+token is read from the environment variable `GITHUB_TOKEN` only, as for
+`approve-check`, and no option takes it. Without the host flags the host is not
+asked and `review_enforcement` is `unknown`; a host that cannot be asked makes
+that one entry `unknown` and the others are still reported. Incomplete host
+flags, or host flags without a token, are refused before any request is sent.
+
+Exit codes: 0 when every entry is `met`, 1 when one is `not-met` or `unknown`,
+and 2 on a usage error or a refusal, with nothing on stdout. The code lives in
+`src/doctor/`.
 
 ## export
 

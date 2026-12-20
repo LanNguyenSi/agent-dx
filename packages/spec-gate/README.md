@@ -116,6 +116,7 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `propose` | refuses unless the judged files are committed, runs the final lint, sets `status: proposed`, creates `bindings.log` | [lint.md](docs/lint.md) |
 | `bind` | changes one binding of a proposed spec, logged | [lint.md](docs/lint.md) |
 | `repo-check` | checks the whole repository for protected specs that vanish or regress; CI runs it on every pull request | [lint.md](docs/lint.md) |
+| `doctor` | read-only, before the first intake: one JSON line reporting whether the repository is ready for an approved spec (enforced review, a non-agent approver, a log git would not ignore, a valid command set and settings at the default ref), each entry met/not-met/unknown | [commands.md](docs/commands.md) |
 | `questions` | lists the unanswered questions (`--comment-draft`: the same list as a comment draft in a new file) | [questions.md](docs/questions.md) |
 | `answer` | records one answer with its channel and author (`--provisional` for a working answer, `--confirm` to make it final) | [questions.md](docs/questions.md) |
 | `coldread archive` | moves `review/coldread.md` (or, with `--probe`, the probe artefact) of a draft spec to `review/history/coldread.r<n>.md` before the next round | [commands.md](docs/commands.md) |
@@ -135,6 +136,8 @@ spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--confi
                           [--probe-commands <path>]
 spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate repo-check --repo <dir> --default-ref <ref> [--base <commit>]
+spec-gate doctor --repo <dir> --default-ref <ref>
+                 [--github-repo <owner/name> --branch <name> [--api-url <url>]]
 spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
                         --github-repo <owner/name> --pr <number> [--api-url <url>] [--merged]
 spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
@@ -146,9 +149,9 @@ spec-gate init [--harness <list>] [--target-dir <dir>] [--force] [--agents-md]
 ```
 
 `--default-ref` takes the full name of the remote-tracking ref, for example
-`refs/remotes/origin/main`. The token for `approve-check`, `closure` and
-`init` with its host flags is read
-from the environment variable `GITHUB_TOKEN` only; no option takes it. The
+`refs/remotes/origin/main`. The token for `approve-check`, `closure`, `doctor`
+and `init` with its host flags is read from the environment variable
+`GITHUB_TOKEN` only; no option takes it. The
 time one request to the host may take is 10 seconds, set with
 `SPEC_GATE_GITHUB_TIMEOUT`. After
 the merge, `spec-gate approve-check --merged` checks that the spec on the

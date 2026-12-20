@@ -79,6 +79,13 @@ const GIT_VERBS: Record<string, string[]> = {
   ],
   "coldread archive": ["coldread", "archive", "specs/s1"],
   "repo-check": ["repo-check", "--repo", "."],
+  doctor: [
+    "doctor",
+    "--repo",
+    ".",
+    "--default-ref",
+    "refs/remotes/origin/main",
+  ],
   export: ["export", "specs/s1"],
   closure: [
     "closure",
