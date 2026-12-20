@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   translator file of 0.10.0 is reported as `outdated` by `init`; the ledger
   holds the new output under 0.11.0.
 
+### Docs
+
+- `docs/roles.md` states as a decision that a probe run (`--probe-commands`)
+  produces no evidence, neither baseline nor closing, and gives the reason:
+  evidence stands for a run of the commands people reviewed at `commands_ref`,
+  a probe set is an unreviewed file, and a second, marked kind of evidence
+  would have to be kept out of every gate without proving anything the gates
+  may use. The section says how to get evidence: merge the command set and
+  start again with a new intake of the same ticket file that carries the draft
+  over. The refusals it lists now include `drift`, which refuses with
+  `probe-artefact-present` when the default-branch commit holds a probe cold
+  read, and says it looks at that commit, not at the work tree.
+
 ## [0.10.0] - 2026-12-19
 
 ### Changed

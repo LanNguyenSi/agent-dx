@@ -206,17 +206,23 @@ What a probe run proves is that the spec reads, parses and lints cleanly
 against the command set it was given, that a cold reader could work from it,
 and that the cold read is of the digest that command set gives. What it never
 proves is that the command set is the repository's: nobody reviewed it, and no
-command ran. It gives no baseline evidence, because `evidence/` is written by
-the host runner, which this tool does not drive; stamping evidence as a probe
-is out of scope here. It is no proposal and no approval.
+command ran. A probe run produces no evidence at all, neither baseline nor
+closing. That is a decision, not a gap: evidence stands for a run of the
+commands people reviewed at `commands_ref`, and a probe set is an unreviewed
+file; a second, marked kind of evidence would have to be kept out of every
+gate without proving anything the gates may use. To get evidence, merge the
+command set and start again with a new intake of the same ticket file that
+carries the draft over, the real path at the end of this section. The probe
+run is no proposal and no approval.
 
 The gates do not take a probe run for the real one. `propose`, `approve-check`,
-`export --format ow` and `closure` refuse with `probe-artefact-present` while
-`review/coldread.probe.md` exists in the spec directory. The entry counts
+`export --format ow`, `closure` and `drift` refuse with `probe-artefact-present`
+while `review/coldread.probe.md` exists in the spec directory. The entry counts
 whatever it is: a regular file, a link or a directory, and a path that cannot be checked counts too. Only that name counts: a probe cold read archived with `spec-gate coldread archive --probe` sits under `review/history/` as `coldread.probe.r<n>.md` and stops nothing. `propose`, `export`
 and `closure` look at the work tree; `approve-check` looks at the commit it
 judges (the head of the pull request, or the tip of the default branch after
-the merge). The real path is the one of the greenfield rule: a pull request
+the merge); `drift` looks at the commit of the default branch, not at the work
+tree. The real path is the one of the greenfield rule: a pull request
 adds the command set, and after it merges a new intake of the same ticket
 file with `--carry-from <old-id>` starts the run again under a new spec id.
 The carry-over copies only the files it lists, so the probe file stays behind
