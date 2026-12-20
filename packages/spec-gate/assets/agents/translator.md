@@ -90,6 +90,18 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   so a person can answer it with `spec-gate answer <spec-dir> <QN> --accept-recommended`.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding. Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`), because a test file run for two rows cannot show which test was red.
+- Before you return, in every pass and the first one too, re-check what your
+  edits may have made false. For each id you added, changed or retired in this
+  pass, re-read every test-plan row that covers it, every criterion those rows
+  cover, and every criterion, default, decision and non-goal that names it.
+  When an edit adds, removes or renames a result, status or limit, also
+  re-read every statement that lists or describes these results, whether or
+  not it names the id. Compare two things: the same input has the same result
+  in the criterion and in the row's input and expected value, and a row still
+  fails for an implementation that breaks the changed criterion. Fix a
+  mismatch in the same pass and check the newly edited ids again; a mismatch
+  only a person can settle becomes a question, not a silent choice. Name the
+  edited ids and the rows and statements you re-checked in `summary`.
 - Run `spec-gate lint <spec-dir> --repo <repo> --default-ref
   refs/remotes/<remote>/<default>` yourself when you can and fix the errors
   that are yours before you return. `--default-ref` takes the full

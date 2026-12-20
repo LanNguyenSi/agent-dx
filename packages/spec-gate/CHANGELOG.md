@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The translator role re-checks every pass what its edits may have made false:
+  for each id it added, changed or retired, the rows that cover it, the
+  criteria those rows cover and every statement that names it, and every
+  statement that lists a result, status or limit the pass added, removed or
+  renamed. A mismatch is fixed in the same pass or becomes a question. The
+  translator file of 0.10.0 is reported as `outdated` by `init`; the ledger
+  holds the new output under 0.11.0.
+
 ## [0.10.0] - 2026-12-19
 
 ### Changed
