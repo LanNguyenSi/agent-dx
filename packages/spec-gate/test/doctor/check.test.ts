@@ -231,12 +231,19 @@ describe("spec-gate doctor: an output that holds the token is withheld", () => {
       },
       { GITHUB_TOKEN: TK },
       {
-        resolveRef: () => "deadbeef",
-        // A reader that fails and repeats the token it was handed: a report
-        // built from its detail would carry the token.
-        readEnforcement: () => {
-          throw new Error(`the request failed with ${TK}`);
-        },
+        resolveGit: () => ({
+          ok: true,
+          git: {
+            repo: "/repo",
+            reference: "deadbeef",
+            diffBase: "deadbeef",
+            head: "deadbeef",
+          },
+        }),
+        // A request that was sent and failed, and repeats the token it was
+        // handed: a report built from its detail would carry the token.
+        readEnforcement: () =>
+          Promise.reject(new Error(`the request failed with ${TK}`)),
         readers: DEFAULT_READERS,
       },
     );

@@ -138,7 +138,7 @@ function reviewEnforcement(
   if (answer.kind === "failed") {
     return {
       read: false,
-      reason: `the host could not be asked about the review enforcement of branch ${JSON.stringify(branch ?? "")} (the request failed: ${answer.detail}); a prerequisite the host would have to confirm is not met`,
+      reason: `the host could not be asked about the review enforcement of branch ${JSON.stringify(branch ?? "")} (the request failed: ${answer.detail}); the state is unknown, because the host was not reached: this prerequisite is neither confirmed nor denied`,
     };
   }
   const where = `on branch ${JSON.stringify(branch ?? "")}`;

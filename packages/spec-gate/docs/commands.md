@@ -423,34 +423,49 @@ every pull request, not only on spec pull requests; it is described in
 the first intake, whether a repository is ready to hold an approved spec: one
 JSON report line (`spec-gate-doctor/1`) with one entry per prerequisite in a
 fixed order, each with a stable id, a state and a reason, an overall `ok`, and
-`gate_version` last. The entries, in order: `review_enforcement` (does the host
-enforce a review on the default branch), `approver` (is there an approver that
-is not an agent identity), `bindings_log` (would git ignore a new
-`<root>/*/bindings.log`, which `propose` needs to commit), `command_set` (is
-`.spec-gate/commands.yaml` present and valid at the default ref) and `settings`
-(is `.spec-gate/config.yaml` present and valid at the default ref). A state is
-`met` when a source was read and proved the prerequisite, `not-met` when a
-source was read and showed it is not met, and `unknown` when the source could
-not be read or did not answer; `ok` is true only when every entry is `met`. The
-one place a reader's result becomes a state defaults to `unknown`, so nothing
-shows up as `met` unless it was read and proved. The verb writes nothing,
-locally or on the host.
+`gate_version` last. A state is `met` when a source was read and proved the
+prerequisite, `not-met` when a source was read and showed it is not met, and
+`unknown` when the source could not be read or did not answer; `ok` is true only
+when every entry is `met`. The one place a reader's result becomes a state
+defaults to `unknown`, so nothing shows up as `met` unless it was read and
+proved. The verb writes nothing, locally or on the host.
+
+The entries, in their fixed order, the source each is read from and where, and
+what gives each state:
+
+| entry | source, and where it is read | `met` | `not-met` | `unknown` |
+| --- | --- | --- | --- | --- |
+| `review_enforcement` | the host, asked for `<owner/name>` and `<branch>` (host) | the host enforces a review on the branch (`enforced`) | the host reads the branch's rules and none requires an approving review (`not-enforced`) | the host flags are absent, the request fails, or the host reads neither a ruleset nor classic protection, which a branch with no rule at all reads the same way |
+| `approver` | `.spec-gate/config.yaml` at the default ref | `approvers` and `agent_identities` are both non-empty and share no account | one of the two lists is empty, or an account is in both | the settings do not parse or cannot be read |
+| `bindings_log` | git, asked at the checkout top level of the working tree | git would not ignore a new `<root>/*/bindings.log` | git would ignore one (the reason names the ignore file, line and pattern) | git cannot answer, or the settings do not parse so the spec root is not known |
+| `command_set` | `.spec-gate/commands.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
+| `settings` | `.spec-gate/config.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
+
+The `approver` reason says that the verb reads the settings and cannot know which
+account an agent actually uses; a `settings` entry that does not parse leaves the
+`approver` and `bindings_log` entries `unknown`, because both depend on it. The
+ignore rules are read from the working tree and the user's git configuration
+while the settings are read at the default ref; a tracked log is never ignored,
+so the question is asked of a name that does not exist yet.
 
 The two git flags are required: `--repo <dir>` is the trusted checkout root and
-`--default-ref <ref>` the full ref name of the fetched default branch; the
-settings and the command set are read at that commit, never from the work tree
-(only the ignore question, like `propose` and the `bindings-log` rule, is asked
-of the working tree and the user's git configuration). The host flags are the
-optional add-on `init` has: with `--github-repo <owner/name>` and `--branch
-<name>` (and `--api-url <url>` only with them) the verb asks the same
-branch-level read `init --github-repo` asks and fills `review_enforcement`
-(`enforced` is `met`, `not-enforced` is `not-met`, `unknown` is `unknown`, and
-a branch with no ruleset and no classic protection reads as `unknown`); the
-token is read from the environment variable `GITHUB_TOKEN` only, as for
-`approve-check`, and no option takes it. Without the host flags the host is not
-asked and `review_enforcement` is `unknown`; a host that cannot be asked makes
-that one entry `unknown` and the others are still reported. Incomplete host
-flags, or host flags without a token, are refused before any request is sent.
+`--default-ref <ref>` the full ref name of the fetched default branch. `--repo`
+is resolved to the checkout top level once, as `repo-check` resolves it, so the
+ignore question is asked at the top level even when `--repo` names a directory
+below it; only the resolved repository and commit are read afterwards, and a
+resolution that refuses ends the run as a usage error. The settings and the
+command set are read at that commit, never from the work tree. The host flags are
+the optional add-on `init` has: with `--github-repo <owner/name>` and `--branch
+<name>` (and `--api-url <url>` only with them) the verb asks the same branch-level
+read `init --github-repo` asks and fills `review_enforcement`; the token is read
+from the environment variable `GITHUB_TOKEN` only, as for `approve-check`, and no
+option takes it. Without the host flags the host is not asked and
+`review_enforcement` is `unknown`; a request that was sent and failed makes that
+one entry `unknown` and the others are still reported. Incomplete host flags, host
+flags without a token, a malformed host option (a `--github-repo` that is not
+`<owner/name>`, a `--branch` that is no branch name, an `--api-url` that is no
+https URL, a token of a shape the adapter refuses) are all refused before any
+request is sent, as a usage error.
 
 Exit codes: 0 when every entry is `met`, 1 when one is `not-met` or `unknown`,
 and 2 on a usage error or a refusal, with nothing on stdout. The code lives in

@@ -6,14 +6,21 @@
  * The git flags `--repo` and `--default-ref` are required: every entry is read
  * at the commit the default ref names, never from the work tree (only the
  * ignore question, like `propose` and the `bindings-log` rule, is asked of the
- * working tree and the user's git configuration). The host flags `--github-repo`
- * and `--branch` (and `--api-url` only with them) are optional: given, the verb
- * asks the same branch-level read `init --github-repo` asks; absent, the review
- * enforcement entry is `unknown`. As in `init`, incomplete host flags and a
- * missing token are refused before any request is sent, the token comes from
- * the environment variable `GITHUB_TOKEN` and from nowhere else, and an output
- * that would hold it is withheld as a whole. Unlike `init`, a host that cannot
- * be asked does not end the run: that one entry reads `unknown` and the others
+ * working tree and the user's git configuration). `--repo` is resolved to the
+ * checkout top level once, the way `repo-check` resolves it, so an entry read
+ * from the work tree (the ignore question) is asked at the top level even when
+ * `--repo` names a directory below it; only the resolved repository and commit
+ * are used afterwards, and a resolution that refuses ends the run as a usage
+ * error. The host flags `--github-repo` and `--branch` (and `--api-url` only
+ * with them) are optional: given, the verb asks the same branch-level read
+ * `init --github-repo` asks; absent, the review enforcement entry is `unknown`.
+ * As in `init`, incomplete host flags and a missing token are refused before
+ * any request is sent, the token comes from the environment variable
+ * `GITHUB_TOKEN` and from nowhere else, and an output that would hold it is
+ * withheld as a whole. A host option that does not fit is a usage error like a
+ * malformed flag, refused before any request; only a request that was sent and
+ * failed leaves the entry `unknown`. Unlike `init`, a host that could not be
+ * reached does not end the run: that one entry reads `unknown` and the others
  * are still reported.
  *
  * Exit codes: 0 only when every entry is `met`, 1 when one is `not-met` or
@@ -31,7 +38,7 @@ import {
   type Enforcement,
   type GitHubBranchOptions,
 } from "../host/index.js";
-import { LintGitError, resolveRef } from "../lint/git/index.js";
+import { resolveGitInputs, type GitResolution } from "../lint/git/resolve.js";
 import {
   checkDoctor,
   DEFAULT_READERS,
@@ -65,7 +72,7 @@ export interface DoctorRun {
 export interface DoctorSeams {
   // The base no-unused-vars rule reads the names in a signature as variables.
   // eslint-disable-next-line no-unused-vars
-  resolveRef: (repo: string, ref: string) => string;
+  resolveGit: (repo: string, defaultRef: string) => GitResolution;
   // The base no-unused-vars rule reads the names in a signature as variables.
   // eslint-disable-next-line no-unused-vars
   readEnforcement: (options: GitHubBranchOptions) => Promise<Enforcement>;
@@ -94,15 +101,20 @@ async function attempt(
       "--default-ref <ref> is required: the full ref name of the default branch",
     );
   }
-  let commit: string;
-  try {
-    commit = seams.resolveRef(args.repo, args.defaultRef);
-  } catch (err) {
-    if (!(err instanceof LintGitError)) throw err;
+  // `--repo` is resolved to the checkout top level once, as `repo-check` does
+  // (`callerMeasures: true`: the verb measures no range, so a shallow clone or
+  // several merge bases are not refused here). Every read afterwards, the
+  // ignore question above all, uses the resolved repository and commit, never
+  // the directory as given. A resolution that refuses is a usage error.
+  const resolved = seams.resolveGit(args.repo, args.defaultRef);
+  if (!resolved.ok) return refusal(resolved.message);
+  if (resolved.git === undefined) {
     return refusal(
-      "the repository or the default ref could not be read: --repo must be a git checkout and --default-ref a full ref name under refs/ that resolves to a commit",
+      "--repo and --default-ref must name a git checkout and a full ref name under refs/ that resolves to a commit",
     );
   }
+  const repo = resolved.git.repo;
+  const commit = resolved.git.reference;
 
   const asksHost =
     args.githubRepo !== undefined ||
@@ -124,25 +136,42 @@ async function attempt(
     }
     const timeout = readHostTimeout(env);
     if (!timeout.ok) return refusal(timeout.message);
+    const options: GitHubBranchOptions = {
+      repository: args.githubRepo,
+      branch: args.branch,
+      token,
+      timeoutMs: timeout.timeoutMs,
+      ...(args.apiUrl !== undefined ? { apiUrl: args.apiUrl } : {}),
+    };
+    // The adapter keeps the two failures apart by where it fails: an option
+    // that does not fit (a repository that is not <owner>/<name>, a branch
+    // that is not a branch name, an apiUrl that is not an https URL, a token
+    // of a shape it refuses) throws synchronously, here, before it sends
+    // anything, and is a usage error like a malformed flag; a request that was
+    // sent and failed rejects the promise it returned, and only makes that one
+    // entry unknown. So the synchronous throw is refused with exit 2 and no
+    // request, while a rejected promise is a host that could not be reached.
+    let pending: Promise<Enforcement>;
     try {
-      const enforcement = await seams.readEnforcement({
-        repository: args.githubRepo,
-        branch: args.branch,
-        token,
-        timeoutMs: timeout.timeoutMs,
-        ...(args.apiUrl !== undefined ? { apiUrl: args.apiUrl } : {}),
-      });
+      pending = seams.readEnforcement(options);
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      return refusal(
+        `a host option is not valid, so no request was sent: ${text}`,
+      );
+    }
+    try {
+      const enforcement = await pending;
       host = { kind: "answer", enforcement };
     } catch (err) {
-      // The adapter names the option that does not fit or the request that
-      // failed; neither holds the token.
+      // The request was sent and failed; the detail holds no token.
       const text = err instanceof Error ? err.message : String(err);
       host = { kind: "failed", detail: text };
     }
   }
 
   const report: DoctorReport = checkDoctor(
-    args.repo,
+    repo,
     commit,
     args.branch,
     host,
@@ -177,7 +206,8 @@ export async function runDoctor(
   args: DoctorArgs,
   env: Readonly<Record<string, string | undefined>>,
   seams: DoctorSeams = {
-    resolveRef,
+    resolveGit: (repo, defaultRef) =>
+      resolveGitInputs(repo, { repo, defaultRef }, { callerMeasures: true }),
     readEnforcement: readBranchReviewEnforcement,
     readers: DEFAULT_READERS,
   },

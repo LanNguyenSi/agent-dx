@@ -73,6 +73,16 @@ function host(branch = "main"): string[] {
   ];
 }
 
+/** The complete host flags with one flag's value replaced (`over`). */
+function hostWith(over: Record<string, string>): string[] {
+  const base: Record<string, string> = {
+    "--github-repo": REPOSITORY,
+    "--branch": "main",
+    "--api-url": stub.url,
+  };
+  return Object.entries({ ...base, ...over }).flatMap(([k, v]) => [k, v]);
+}
+
 interface Entry {
   id: string;
   state: string;
@@ -352,6 +362,28 @@ describe("spec-gate doctor: bindings_log", { timeout: 60_000 }, () => {
     expect(state(reportOf(run), "bindings_log")).toBe("unknown");
     expect(reason(reportOf(run), "bindings_log")).toContain("spec root");
   });
+
+  it("the root ignore rule is read from the checkout top level, not from a subdirectory named by --repo", async () => {
+    // The rule is anchored at the repository root; a --repo naming a tracked
+    // subdirectory must still read it, because the ignore question is asked at
+    // the top level, not at the directory as given.
+    const r = await repo(
+      readyFiles({
+        ".gitignore": "/specs/*/bindings.log\n",
+        "sub/keep.md": "kept\n",
+      }),
+    );
+    const root = await doctor(["--repo", r.dir, "--default-ref", REMOTE_MAIN]);
+    expect(state(reportOf(root), "bindings_log")).toBe("not-met");
+    const sub = await doctor([
+      "--repo",
+      path.join(r.dir, "sub"),
+      "--default-ref",
+      REMOTE_MAIN,
+    ]);
+    expect(state(reportOf(sub), "bindings_log")).toBe("not-met");
+    expect(reason(reportOf(sub), "bindings_log")).toContain(".gitignore:1");
+  });
 });
 
 describe(
@@ -481,6 +513,50 @@ describe(
         expect(stub.hits).toEqual([]);
       },
     );
+
+    it.each([
+      [
+        "a --github-repo that is not <owner>/<name> (no slash)",
+        { "--github-repo": "nonsense" },
+      ],
+      [
+        "a --github-repo that is not <owner>/<name> (too many parts)",
+        { "--github-repo": "a/b/c" },
+      ],
+      ["a --branch that is no branch name", { "--branch": "bad branch" }],
+      [
+        "an --api-url that is not an https URL",
+        { "--api-url": "ftp://127.0.0.1" },
+      ],
+    ])(
+      "%s is a usage error: exit 2, no request, nothing on stdout",
+      async (_what, over) => {
+        stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
+        const r = await repo(readyFiles());
+        const run = await doctor(
+          ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...hostWith(over)],
+          { GITHUB_TOKEN: TOKEN },
+        );
+        expect(run.code).toBe(2);
+        expect(run.stdout).toBe("");
+        expect(run.stderr.startsWith("spec-gate: doctor: ")).toBe(true);
+        expect(stub.hits).toEqual([]);
+      },
+    );
+
+    it("a token of a shape the adapter refuses is a usage error: exit 2, no request, nothing on stdout", async () => {
+      stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
+      const r = await repo(readyFiles());
+      const badToken = "bad token with a space";
+      const run = await doctor(
+        ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...host()],
+        { GITHUB_TOKEN: badToken },
+      );
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).not.toContain(badToken);
+      expect(stub.hits).toEqual([]);
+    });
 
     it("complete host flags without a token: exit 2, the host is not asked", async () => {
       stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
