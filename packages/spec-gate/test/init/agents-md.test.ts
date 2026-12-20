@@ -1048,13 +1048,18 @@ describe("AGENTS.md over generated files", () => {
   it("a run that wrote is followed by `unchanged`, only the fence range changes, and a file that is not written stays as it is", () => {
     const random = prng(275);
     const seen: Record<string, number> = {};
+    // One directory and one ledger for all files: the cleanup starts a process
+    // for each directory, and hundreds of them pass the hook limit under load.
+    const dir = scratch();
+    const ledger = ledgerFile();
     for (let n = 0; n < 90; n += 1) {
       const before = generatedFile(random);
       for (const force of [false, true]) {
         const at = `file ${n}, force ${force}: ${JSON.stringify(before)}`;
-        const dir = scratch();
         fs.writeFileSync(file(dir), before);
-        const status = agentsTarget(run(dir, { force })).status;
+        const status = agentsTarget(
+          run(dir, { force, ledgerFile: ledger }),
+        ).status;
         seen[status] = (seen[status] ?? 0) + 1;
         const after = fs.readFileSync(file(dir), "utf8");
         if (status !== "written") {
@@ -1062,7 +1067,10 @@ describe("AGENTS.md over generated files", () => {
           continue;
         }
         // a second run finds the file current and leaves its bytes alone
-        expect(agentsTarget(run(dir, { force })).status, at).toBe("unchanged");
+        expect(
+          agentsTarget(run(dir, { force, ledgerFile: ledger })).status,
+          at,
+        ).toBe("unchanged");
         expect(fs.readFileSync(file(dir), "utf8"), at).toBe(after);
         if (after.startsWith(before)) {
           // appended: the old bytes first, then the fence and nothing else
