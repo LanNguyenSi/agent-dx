@@ -5,7 +5,9 @@
  * `assets/init-ledger.json` holds one entry per release in which the rendered
  * output of at least one file changed: the version that introduced it, and for
  * every harness and every target path the SHA-256 of the rendered bytes. A
- * release that changes no rendered file adds no entry. The last entry is the
+ * release that changes no rendered file adds no entry. An entry whose release
+ * shipped the `AGENTS.md` section also holds the SHA-256 of its text under
+ * `sections`, keyed by the path; the entries before it have none. The last entry is the
  * output of the assets in the tree; a test fails when it is not, and
  * `scripts/init-ledger.mjs` rewrites it. `docs/init.md` describes how the
  * install reads the ledger and `CONTRIBUTING.md` the release step.
@@ -18,7 +20,12 @@
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readHardenedFile } from "../hardened-file.js";
-import { ALL_HARNESSES, type Harness, type PlannedFile } from "./plan.js";
+import {
+  ALL_HARNESSES,
+  type Harness,
+  type PlannedFile,
+  type PlannedSection,
+} from "./plan.js";
 
 export const LEDGER_SCHEMA = "spec-gate-init-ledger/1";
 
@@ -28,10 +35,15 @@ export const MAX_LEDGER_BYTES = 1024 * 1024;
 /** Harness, then target path (as `init` reports it), then the digest. */
 export type LedgerFiles = Partial<Record<Harness, Record<string, string>>>;
 
+/** Path, then the digest of the text between the markers of that section. */
+export type LedgerSections = Record<string, string>;
+
 export interface LedgerEntry {
   /** The release that introduced this output; it stays in force until the next entry. */
   version: string;
   files: LedgerFiles;
+  /** Absent in the entries of releases that shipped no section. */
+  sections?: LedgerSections;
 }
 
 export interface Ledger {
@@ -88,6 +100,34 @@ export function ledgerFilesOf(files: readonly PlannedFile[]): LedgerFiles {
   return out;
 }
 
+/** The digest of the section text, or undefined when the assets carry none. */
+export function ledgerSectionsOf(
+  section: PlannedSection | undefined,
+): LedgerSections | undefined {
+  if (section === undefined) return undefined;
+  return { [section.segments.join("/")]: sha256Hex(section.content) };
+}
+
+/** What an entry renders: the files and the sections, in one comparable text. */
+function outputKey(
+  files: LedgerFiles,
+  sections: LedgerSections | undefined,
+): string {
+  return JSON.stringify({ files, sections: sections ?? null });
+}
+
+/** Whether the output `files` and `sections` is what `entry` holds. */
+export function entryHoldsOutput(
+  entry: LedgerEntry | undefined,
+  files: LedgerFiles,
+  sections: LedgerSections | undefined,
+): boolean {
+  return (
+    entry !== undefined &&
+    outputKey(entry.files, entry.sections) === outputKey(files, sections)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -105,6 +145,17 @@ function shapeProblem(value: unknown): string | undefined {
     const version = entry["version"];
     if (typeof version !== "string" || !VERSION.test(version)) {
       return "an entry has no x.y.z version";
+    }
+    const sections = entry["sections"];
+    if (sections !== undefined) {
+      if (!isRecord(sections) || Object.keys(sections).length === 0) {
+        return `entry ${version} has no paths for its sections`;
+      }
+      for (const digest of Object.values(sections)) {
+        if (typeof digest !== "string" || !DIGEST.test(digest)) {
+          return `entry ${version} has a section digest that is not 64 lowercase hex digits`;
+        }
+      }
     }
     const files = entry["files"];
     if (!isRecord(files)) return `entry ${version} has no files`;
@@ -151,7 +202,7 @@ export function ledgerInvariantProblems(ledger: Ledger): string[] {
     if (compareVersions(before.version, entry.version) >= 0) {
       problems.push(`${entry.version} does not come after ${before.version}`);
     }
-    if (JSON.stringify(before.files) === JSON.stringify(entry.files)) {
+    if (entryHoldsOutput(before, entry.files, entry.sections)) {
       problems.push(
         `${entry.version} renders the same as ${before.version}, so it adds nothing`,
       );
@@ -207,6 +258,25 @@ export function releaseOfDigest(
 }
 
 /**
+ * The first release in the ledger whose section at `path` has the digest
+ * `sha256`, or undefined when no entry does.
+ */
+export function releaseOfSectionDigest(
+  ledger: Ledger,
+  path: string,
+  sha256: string,
+): string | undefined {
+  let found: string | undefined;
+  for (const entry of ledger.entries) {
+    if (entry.sections?.[path] !== sha256) continue;
+    if (found === undefined || compareVersions(entry.version, found) < 0) {
+      found = entry.version;
+    }
+  }
+  return found;
+}
+
+/**
  * What keeps a ledger from being released with `packageVersion`: its last
  * entry names a release above the one being cut, a label no release carries.
  * Between releases such an entry is the pending one and fine, so this is only
@@ -247,17 +317,16 @@ export function recordOutput(
   version: string,
   files: LedgerFiles,
   released: string,
+  sections?: LedgerSections,
 ): Ledger {
   if (!VERSION.test(version)) throw new Error("the version is x.y.z");
-  const same = (a: LedgerFiles, b: LedgerFiles): boolean =>
-    JSON.stringify(a) === JSON.stringify(b);
   const entries = [...ledger.entries];
   const last = entries[entries.length - 1];
   const pending =
     last !== undefined && compareVersions(last.version, released) > 0;
   if (
     last !== undefined &&
-    same(last.files, files) &&
+    entryHoldsOutput(last, files, sections) &&
     (!pending || last.version === version)
   ) {
     return ledger;
@@ -276,9 +345,13 @@ export function recordOutput(
       `${version} does not come after ${before.version}, a release that has shipped`,
     );
   }
-  if (before !== undefined && same(before.files, files)) {
+  if (entryHoldsOutput(before, files, sections)) {
     return { schema: LEDGER_SCHEMA, entries };
   }
-  entries.push({ version, files });
+  entries.push({
+    version,
+    files,
+    ...(sections !== undefined ? { sections } : {}),
+  });
   return { schema: LEDGER_SCHEMA, entries };
 }

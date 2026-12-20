@@ -27,6 +27,8 @@ const roleFile = (role: Role): string => `assets/agents/${role}.md`;
 const ASSET_FILES = [SKILL, ...ROLES.map(roleFile)];
 const ROLES_DOC = "docs/roles.md";
 const TEXT_FILES = [...ASSET_FILES, ROLES_DOC];
+/** The text `init --agents-md` puts into the user's AGENTS.md: shipped prose, not a skill or a role. */
+const SECTION = "assets/agents-md/section.md";
 
 function read(rel: string): string {
   return fs.readFileSync(path.join(PKG_DIR, rel), "utf8");
@@ -1248,15 +1250,72 @@ describe("the assets stay functional and free of run data", () => {
     }
   });
 
-  it.each(TEXT_FILES)("%s has no run, task or finding id", (rel) => {
-    expect(read(rel)).not.toMatch(/\b(?:[FNPQD]|T)-\d+\b/);
+  it.each([...TEXT_FILES, SECTION])(
+    "%s has no run, task or finding id",
+    (rel) => {
+      expect(read(rel)).not.toMatch(/\b(?:[FNPQD]|T)-\d+\b/);
+    },
+  );
+
+  it.each([...TEXT_FILES, SECTION])(
+    "%s has no home path, date or em dash",
+    (rel) => {
+      const text = read(rel);
+      expect(text).not.toMatch(
+        /\/Users\/|\/home\/|\/private\/|[A-Za-z]:\\Users/,
+      );
+      expect(text).not.toMatch(/\b(?:19|20)\d\d-\d\d-\d\d\b/);
+      expect(text).not.toContain("—");
+    },
+  );
+});
+
+describe("the AGENTS.md section", () => {
+  const text = (): string => read(SECTION);
+
+  it("names spec-gate and the delivery workflow, and no organisation, path, person or other kit", () => {
+    expect(text()).toContain("spec-gate");
+    expect(text()).toContain("the delivery workflow");
+    expect(text()).not.toMatch(
+      /orchestrator|pandora|lannguyensi|agent-dx|\.ai\/|\.claude|~\/|\/Users\//i,
+    );
   });
 
-  it.each(TEXT_FILES)("%s has no home path, date or em dash", (rel) => {
-    const text = read(rel);
-    expect(text).not.toMatch(/\/Users\/|\/home\/|\/private\/|[A-Za-z]:\\Users/);
-    expect(text).not.toMatch(/\b(?:19|20)\d\d-\d\d-\d\d\b/);
-    expect(text).not.toContain("—");
+  it("states the entry rule: open questions to spec-gate, the rest directly, intake and triage when unsure, no-spec-needed back", () => {
+    const flat = text().replace(/\s+/g, " ");
+    expect(flat).toContain(
+      "New behaviour with open questions goes to spec-gate",
+    );
+    for (const kind of [
+      "already specified",
+      "bug fixes with a clear target",
+      "docs",
+      "releases",
+      "trivial changes",
+    ]) {
+      expect(flat, kind).toContain(kind);
+    }
+    expect(flat).toContain("directly to the delivery workflow");
+    expect(flat).toContain("not clear which of the two applies");
+    expect(flat).toContain("intake and the triage");
+    expect(flat).toContain(
+      "`no-spec-needed` goes back to the delivery workflow",
+    );
+  });
+
+  it("the verb and option it names exist in the built CLI", () => {
+    const spans = [
+      ...text().matchAll(/`spec-gate ([a-z-]+)((?: --[a-z-]+)*)`/g),
+    ];
+    expect(spans.length).toBeGreaterThan(0);
+    for (const [, verb = "", options = ""] of spans) {
+      expect(program.verbs.has(verb), verb).toBe(true);
+      for (const flag of options.match(/--[a-z-]+/g) ?? []) {
+        expect(program.options.get(verb)?.has(flag), `${verb} ${flag}`).toBe(
+          true,
+        );
+      }
+    }
   });
 });
 

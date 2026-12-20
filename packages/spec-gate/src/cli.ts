@@ -1232,7 +1232,7 @@ program
   .command("init")
   .description(
     "install the spec-gate skill and its three role files for Claude Code, Codex and opencode, " +
-      "and print one JSON report line (spec-gate-init/1); writes only new or unedited files, " +
+      "and print one JSON report line (spec-gate-init/1); with --agents-md also a fenced entry rule in AGENTS.md; writes only new or unedited files, " +
       "refuses a link and a path outside the target directory (a directory replaced by a link after its last check is followed; " +
       "each file is checked after its write for its real location and read back, and the run ends with write_failed for a file that lies outside, " +
       "cannot be read back or holds other bytes than planned; both checks are by path after the write, docs/init.md states what stays unnoticed); exits 0 when done, 1 when a file differs " +
@@ -1248,6 +1248,13 @@ program
     "the existing directory the files are installed under (default: the working directory)",
   )
   .option("--force", "replace a file whose content differs")
+  .option(
+    "--agents-md",
+    "also install the entry rule (when a request goes to spec-gate first) as a fenced section of AGENTS.md in the target directory: " +
+      "the file is created, or the section is appended, and only the lines between the spec-gate markers are ever replaced " +
+      "(with --force, and only when the fence is well-formed); without the option AGENTS.md is neither read nor written. " +
+      "Claude Code reads AGENTS.md only through an import in CLAUDE.md, which init does not write",
+  )
   .option(
     "--github-repo <owner/name>",
     "with --branch: ask this GitHub repository whether a review is enforced on the branch and add a proposal for " +
@@ -1270,6 +1277,7 @@ program
       harness: string;
       targetDir?: string;
       force?: boolean;
+      agentsMd?: boolean;
       githubRepo?: string;
       branch?: string;
       apiUrl?: string;
@@ -1281,6 +1289,7 @@ program
             ? { targetDir: options.targetDir }
             : {}),
           ...(options.force === true ? { force: true } : {}),
+          ...(options.agentsMd === true ? { agentsMd: true } : {}),
           ...(options.githubRepo !== undefined
             ? { githubRepo: options.githubRepo }
             : {}),

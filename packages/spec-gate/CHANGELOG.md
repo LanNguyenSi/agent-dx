@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `spec-gate init --agents-md` also installs the entry rule into `AGENTS.md` of
+  the target directory: new behaviour with open questions goes to spec-gate
+  first, specified tasks, bug fixes with a clear target, docs, releases and
+  trivial changes go directly to the delivery workflow, and a triage result of
+  `no-spec-needed` goes back to it. The text sits between the lines
+  `<!-- spec-gate:begin -->` and `<!-- spec-gate:end -->`; the file is created,
+  or the section is appended, and only the lines between the markers are ever
+  replaced (a differing text is `outdated` or `conflicted` and replaced only
+  with `--force`; a fence that is broken, duplicated, reversed or entangled with
+  another kit's markers is `conflicted` and never written). A link, a file that
+  is not regular or not readable, a file over 1 MiB and a file that is not UTF-8
+  are refused with exit 2 before any file is written. The report lists
+  `AGENTS.md` as one more target, last, with no `harness` field. The ledger
+  entries gain an optional `sections` map with the digest of the section text;
+  entries of earlier releases stay valid without it. Without the option `init`
+  does not touch `AGENTS.md` and nothing about its report changes. Claude Code
+  reads `AGENTS.md` only through an import in `CLAUDE.md`, which `init` does
+  not write.
+
 ### Changed
 
 - The translator role re-checks every pass what its edits may have made false:

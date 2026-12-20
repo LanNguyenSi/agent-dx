@@ -646,7 +646,7 @@ lives in `src/plan-evidence/`.
 
 ## init
 
-`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force]
+`spec-gate init [-H, --harness <list>] [-t, --target-dir <dir>] [--force] [--agents-md]
 [--github-repo <owner/name> --branch <name> [--api-url <url>]]`
 installs the skill and the three role files of the package for Claude Code,
 Codex and opencode (`all`, or a comma list of `claude`, `codex` and `opencode`;
@@ -665,8 +665,18 @@ can land outside the target; after each write `init` checks the real location
 of the file and reads it back, and reports `write_failed` for that file when it
 lies outside, cannot be read back, is not the file whose identity was taken or
 holds other bytes than planned; the checks are by path and do not cover every
-swap (see [init.md](init.md), which states what stays unnoticed). It prints one JSON report line
-(`spec-gate-init/1`) with the status of each file. With `--github-repo` and
+swap (see [init.md](init.md), which states what stays unnoticed). With `--agents-md`
+it also installs the entry rule, when a request goes to spec-gate first, as a
+section between spec-gate's own markers in `AGENTS.md` of the target directory:
+the file is created or the section appended, only the lines between the markers
+are ever replaced (and only with `--force`, when the text differs), a fence that
+is not well-formed is `conflicted` and never written, and a link, a file that is
+not regular, not readable, over 1 MiB or not UTF-8 is refused (exit 2) before
+any file is written. Without the option `AGENTS.md` is neither read nor written.
+Claude Code reads `AGENTS.md` only through an import in `CLAUDE.md`, which `init`
+does not write. It prints one JSON report line
+(`spec-gate-init/1`) with the status of each file, `AGENTS.md` last and without a
+`harness` field. With `--github-repo` and
 `--branch` (both, with the token in `GITHUB_TOKEN` as for `approve-check`) it
 first asks the host whether a review is enforced on that branch and adds a
 `proposal` to the report: `review_enforcement: require` when the host enforces

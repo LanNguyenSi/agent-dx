@@ -141,7 +141,7 @@ spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
 spec-gate plan-evidence <spec-dir> --phase <baseline|closure> --repo <dir> --default-ref <ref>
 spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--at-head]
 spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit> [--allow-unmerged]
-spec-gate init [--harness <list>] [--target-dir <dir>] [--force]
+spec-gate init [--harness <list>] [--target-dir <dir>] [--force] [--agents-md]
                [--github-repo <owner/name> --branch <name> [--api-url <url>]]
 ```
 
@@ -168,6 +168,12 @@ chain, and `spec-gate init` installs them below the target directory:
 
 What each role does and returns is in [docs/roles.md](docs/roles.md); the
 installer is described in [docs/init.md](docs/init.md).
+
+`spec-gate init --agents-md` also writes an entry rule into the `AGENTS.md` of
+the target directory, between spec-gate's own markers, so that an agent knows
+when a request goes to spec-gate first. Nothing outside the markers is ever
+changed, and without the option `AGENTS.md` is not read. Claude Code reads
+`AGENTS.md` only through an import in `CLAUDE.md`, which `init` does not write.
 
 ## More documentation
 

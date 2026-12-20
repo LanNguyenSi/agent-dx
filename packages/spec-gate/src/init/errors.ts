@@ -16,6 +16,8 @@ export type InitCode =
   | "path_not_a_regular_file"
   | "path_not_readable"
   | "path_not_writable"
+  | "file_too_large"
+  | "file_not_utf8"
   | "write_failed"
   | "platform_unsupported"
   | "asset_invalid"

@@ -6,17 +6,21 @@ import {
   compareVersions,
   ledgerFilesOf,
   ledgerInvariantProblems,
+  ledgerSectionsOf,
   LEDGER_SCHEMA,
   loadAssets,
   loadLedger,
   packagedLedgerFile,
   parseLedger,
+  planAgentsMd,
   planFiles,
   recordOutput,
   releaseOfDigest,
+  releaseOfSectionDigest,
   releaseProblems,
   type Ledger,
   type LedgerFiles,
+  type LedgerSections,
 } from "../../src/init/index.js";
 import { MAX_LEDGER_BYTES, sha256Hex } from "../../src/init/ledger.js";
 import { ASSETS, HARNESSES, PKG_DIR, scratch } from "./helpers.js";
@@ -27,6 +31,9 @@ const shipped = (): Ledger =>
   parseLedger(fs.readFileSync(packagedLedgerFile(), "utf8"));
 const rendered = (assetsDir: string): LedgerFiles =>
   ledgerFilesOf(planFiles(loadAssets(assetsDir), HARNESSES));
+
+const renderedSections = (assetsDir: string): LedgerSections | undefined =>
+  ledgerSectionsOf(planAgentsMd(loadAssets(assetsDir)));
 
 const D = (n: number): string => n.toString(16).padStart(64, "0");
 const files = (n: number): LedgerFiles => ({ claude: { "a/b.md": D(n) } });
@@ -67,6 +74,17 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
   it("ends in the output of the assets in the tree (run `npm run init-ledger` when this fails)", () => {
     const last = shipped().entries.at(-1)!;
     expect(last.files).toEqual(rendered(ASSETS));
+    expect(last.sections).toEqual(renderedSections(ASSETS));
+  });
+
+  it("records the section text of the last entry, and no entry of an earlier release holds one", () => {
+    const { entries } = shipped();
+    expect(entries.at(-1)!.sections).toEqual({
+      "AGENTS.md": sha256Hex(loadAssets(ASSETS).section!),
+    });
+    for (const entry of entries.slice(0, -1)) {
+      expect(entry.sections, entry.version).toBeUndefined();
+    }
   });
 
   it.each(HARNESSES)(
@@ -168,6 +186,36 @@ describe("the generator script", { timeout: 120_000 }, () => {
     expect(r.stderr).toContain(
       "the last entry is not the output of the assets",
     );
+  });
+
+  it("--check fails when the section text changes without a new record, and a record makes it pass again", async () => {
+    const assets = path.join(scratch(), "assets");
+    fs.cpSync(ASSETS, assets, { recursive: true });
+    const sectionFile = path.join(assets, "agents-md", "section.md");
+    fs.appendFileSync(sectionFile, "One more sentence.\n");
+    const stale = await run(["--check", "--assets", assets]);
+    expect(stale.code).toBe(1);
+    expect(stale.stderr).toContain(
+      "the last entry is not the output of the assets",
+    );
+
+    const file = path.join(scratch(), "ledger.json");
+    fs.copyFileSync(packagedLedgerFile(), file);
+    const record = await run([
+      "--version",
+      "0.11.0",
+      "--assets",
+      assets,
+      "--file",
+      file,
+    ]);
+    expect(record.code).toBe(0);
+    const entry = parseLedger(fs.readFileSync(file, "utf8")).entries.at(-1)!;
+    expect(entry.sections).toEqual(renderedSections(assets));
+    expect(entry.files).toEqual(rendered(ASSETS));
+    expect(
+      (await run(["--check", "--assets", assets, "--file", file])).code,
+    ).toBe(0);
   });
 
   it("--check fails on a broken rule in an earlier entry even when the last entry is current", async () => {
@@ -425,6 +473,8 @@ describe("compareVersions", () => {
 
 describe("parseLedger", () => {
   const good = JSON.stringify(ledgerOf(["0.1.0", 1]));
+  const withSections = (sections: string): string =>
+    good.replace(/\}\]\}$/, `,"sections":${sections}}]}`);
 
   it("takes a well formed ledger", () => {
     expect(parseLedger(good).entries).toHaveLength(1);
@@ -443,8 +493,31 @@ describe("parseLedger", () => {
       "a harness without paths",
       good.replace(/"claude":\{[^}]*\}/, '"claude":{}'),
     ],
+    ["sections without paths", withSections("{}")],
+    [
+      "a section digest of the wrong length",
+      withSections('{"AGENTS.md":"abc"}'),
+    ],
+    [
+      "an upper case section digest",
+      withSections(`{"AGENTS.md":"${"A".repeat(64)}"}`),
+    ],
+    ["sections that are not an object", withSections("[]")],
   ])("refuses %s", (_name, text) => {
     expect(() => parseLedger(text)).toThrow();
+  });
+
+  it("takes an entry with sections and an entry without", () => {
+    const ledger = parseLedger(
+      withSections(`{"AGENTS.md":"${D(7)}"}`).replace(
+        "]}",
+        `,{"version":"0.2.0","files":{"claude":{"a/b.md":"${D(2)}"}}}]}`,
+      ),
+    );
+    expect(ledger.entries.map((e) => e.sections)).toEqual([
+      { "AGENTS.md": D(7) },
+      undefined,
+    ]);
   });
 });
 
@@ -463,6 +536,23 @@ describe("ledgerInvariantProblems", () => {
     expect(
       ledgerInvariantProblems(ledgerOf(["0.2.0", 1], ["0.2.0", 2])),
     ).toEqual(["0.2.0 does not come after 0.2.0"]);
+  });
+  it("accepts neighbours whose files are equal and whose sections differ, and names equal sections", () => {
+    const entry = (version: string, section: number) => ({
+      version,
+      files: files(1),
+      sections: { "AGENTS.md": D(section) },
+    });
+    const ledger = (...entries: ReturnType<typeof entry>[]): Ledger => ({
+      schema: LEDGER_SCHEMA,
+      entries,
+    });
+    expect(
+      ledgerInvariantProblems(ledger(entry("0.1.0", 1), entry("0.2.0", 2))),
+    ).toEqual([]);
+    expect(
+      ledgerInvariantProblems(ledger(entry("0.1.0", 1), entry("0.2.0", 1))),
+    ).toEqual(["0.2.0 renders the same as 0.1.0, so it adds nothing"]);
   });
   it("names an entry equal to its predecessor", () => {
     expect(
@@ -499,6 +589,26 @@ describe("releaseOfDigest", () => {
   });
 });
 
+describe("releaseOfSectionDigest", () => {
+  const ledger: Ledger = {
+    schema: LEDGER_SCHEMA,
+    entries: [
+      { version: "0.1.0", files: files(1) },
+      { version: "0.2.0", files: files(2), sections: { "AGENTS.md": D(5) } },
+      { version: "0.3.0", files: files(3), sections: { "AGENTS.md": D(6) } },
+      { version: "0.4.0", files: files(4), sections: { "AGENTS.md": D(5) } },
+    ],
+  };
+  it.each<[string, string, string, string | undefined]>([
+    ["names the first release that held the text", "AGENTS.md", D(5), "0.2.0"],
+    ["names a release in the middle", "AGENTS.md", D(6), "0.3.0"],
+    ["knows no other digest", "AGENTS.md", D(9), undefined],
+    ["knows no other path", "docs/AGENTS.md", D(5), undefined],
+  ])("%s", (_name, path_, digest, expected) => {
+    expect(releaseOfSectionDigest(ledger, path_, digest)).toBe(expected);
+  });
+});
+
 describe("recordOutput", () => {
   it("starts a ledger", () => {
     expect(
@@ -513,6 +623,72 @@ describe("recordOutput", () => {
   it("leaves the ledger alone when the last entry already holds the output", () => {
     const ledger = ledgerOf(["0.1.0", 1], ["0.2.0", 2]);
     expect(recordOutput(ledger, "0.3.0", files(2), "0.2.0")).toBe(ledger);
+  });
+  describe("with sections", () => {
+    const sec = (n: number): LedgerSections => ({ "AGENTS.md": D(n) });
+    const entry = (version: string, n: number, section?: number) => ({
+      version,
+      files: files(n),
+      ...(section !== undefined ? { sections: sec(section) } : {}),
+    });
+    const ledger = (...entries: ReturnType<typeof entry>[]): Ledger => ({
+      schema: LEDGER_SCHEMA,
+      entries,
+    });
+
+    it("a change of the sections alone is a new output, appended after a release", () => {
+      expect(
+        recordOutput(
+          ledger(entry("0.2.0", 2, 1)),
+          "0.3.0",
+          files(2),
+          "0.2.0",
+          sec(2),
+        ),
+      ).toEqual(ledger(entry("0.2.0", 2, 1), entry("0.3.0", 2, 2)));
+    });
+    it("the first section is a new output, appended after a release without one", () => {
+      expect(
+        recordOutput(
+          ledger(entry("0.2.0", 2)),
+          "0.3.0",
+          files(2),
+          "0.2.0",
+          sec(1),
+        ),
+      ).toEqual(ledger(entry("0.2.0", 2), entry("0.3.0", 2, 1)));
+    });
+    it("dropping the section is a new output as well", () => {
+      expect(
+        recordOutput(ledger(entry("0.2.0", 2, 1)), "0.3.0", files(2), "0.2.0"),
+      ).toEqual(ledger(entry("0.2.0", 2, 1), entry("0.3.0", 2)));
+    });
+    it("the same files and sections leave the ledger alone", () => {
+      const held = ledger(entry("0.2.0", 2, 1));
+      expect(recordOutput(held, "0.3.0", files(2), "0.2.0", sec(1))).toBe(held);
+    });
+    it("a pending entry is replaced when only the sections changed", () => {
+      expect(
+        recordOutput(
+          ledger(entry("0.2.0", 2, 1), entry("0.3.0", 3, 1)),
+          "0.3.0",
+          files(3),
+          "0.2.0",
+          sec(2),
+        ),
+      ).toEqual(ledger(entry("0.2.0", 2, 1), entry("0.3.0", 3, 2)));
+    });
+    it("a pending entry is dropped when the output goes back to the one before it, sections included", () => {
+      expect(
+        recordOutput(
+          ledger(entry("0.2.0", 2, 1), entry("0.3.0", 2, 2)),
+          "0.3.0",
+          files(2),
+          "0.2.0",
+          sec(1),
+        ),
+      ).toEqual(ledger(entry("0.2.0", 2, 1)));
+    });
   });
   it("appends after a release", () => {
     expect(

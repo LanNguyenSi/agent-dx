@@ -10,6 +10,7 @@ working directory unless `--target-dir` names another.
 spec-gate init
 spec-gate init --harness claude,codex --target-dir /path/to/some/repo
 spec-gate init -H all --force
+spec-gate init --agents-md
 spec-gate init --github-repo acme/widgets --branch main
 ```
 
@@ -17,7 +18,8 @@ spec-gate init --github-repo acme/widgets --branch main
 |---|---|
 | `-H, --harness <list>` | `all`, or a comma separated list of `claude`, `codex` and `opencode`; default `claude`. Any other value is a usage error. |
 | `-t, --target-dir <dir>` | the directory the paths below are resolved under; it must exist. Default: the working directory. |
-| `--force` | replace a file whose content differs (`conflicted` or `outdated`). |
+| `--force` | replace a file whose content differs (`conflicted` or `outdated`); with `--agents-md`, the text between the spec-gate markers (see [The `AGENTS.md` section](#the-agentsmd-section)). |
+| `--agents-md` | also install the entry rule into `AGENTS.md` of the target directory, as a section between spec-gate's own markers. Without it `init` neither reads nor writes `AGENTS.md`. |
 | `--github-repo <owner/name>` | with `--branch`: ask this GitHub repository whether a review is enforced on the branch, and add a `proposal` for `review_enforcement` to the report (see [Proposing `review_enforcement`](#proposing-review_enforcement)). |
 | `--branch <name>` | with `--github-repo`: the branch that is asked about, usually the default branch. |
 | `--api-url <url>` | with `--github-repo`: the API root of the host; default `https://api.github.com`. `https`, or `http` for a loopback host. |
@@ -30,7 +32,9 @@ spec-gate init --github-repo acme/widgets --branch main
 | `codex` | `.agents/skills/spec-gate/SKILL.md` | `.codex/agents/spec-gate-<role>.toml` |
 | `opencode` | `.opencode/skills/spec-gate/SKILL.md` | `.opencode/agents/spec-gate-<role>.md` |
 
-These are the only paths `init` writes. The list of roles is read from
+These are the only paths `init` writes, and with `--agents-md` one more:
+`AGENTS.md` in the target directory (see [The `AGENTS.md` section](#the-agentsmd-section)).
+The list of roles is read from
 `assets/agents/`; the installer also knows what each role may do, and it
 refuses to run when the directory holds a role it does not know or lacks one
 it does.
@@ -59,7 +63,9 @@ it does.
 
 ## Write rules
 
-For each file, below the target directory:
+For each file, below the target directory (`AGENTS.md` has its own rules, in
+[The `AGENTS.md` section](#the-agentsmd-section), and is never replaced as a
+whole):
 
 | What is there | Result | Exit |
 |---|---|---|
@@ -133,6 +139,76 @@ For each file, below the target directory:
 - Option values are never echoed: an error names a path below the target
   directory, never the directory itself or a value that was typed.
 
+## The `AGENTS.md` section
+
+With `--agents-md`, `init` also puts an entry rule into `AGENTS.md` of the
+target directory, so that an agent knows when a request goes to spec-gate
+first: new behaviour with open questions goes to spec-gate; tasks that are
+already specified, bug fixes with a clear target, docs, releases and trivial
+changes go directly to the delivery workflow; when it is unclear, the intake
+and the triage of spec-gate decide, and a triage result of `no-spec-needed`
+goes back to the delivery workflow. The text is `assets/agents-md/section.md`.
+Without the option `init` neither reads nor writes `AGENTS.md`, and its report
+and exit codes are those of a run without this section.
+
+`AGENTS.md` belongs to the user and may hold sections of other kits, so `init`
+never writes the file as a whole. The section sits between two marker lines:
+
+```text
+<!-- spec-gate:begin -->
+...the section text...
+<!-- spec-gate:end -->
+```
+
+Only the lines between the markers are ever replaced; every byte before the
+begin line and after the end line stays as it is.
+
+| What is there | Result | Exit |
+|---|---|---|
+| no `AGENTS.md` | the file is created holding the section (`written`) | 0 |
+| a file without a fence, an empty file included | the section is appended after every existing byte (`written`); a missing final line feed is completed first and a blank line separates it from the text before | 0 |
+| a fence whose text is the section | nothing is done (`unchanged`) | 0 |
+| a fence whose text differs and is exactly what an earlier release wrote | the file is left as it is (`outdated`, with `from_version`) | 1 |
+| a fence whose text differs otherwise | the file is left as it is (`conflicted`) | 1 |
+| a fence whose text differs, with `--force` | only the lines between the markers are replaced, and the file keeps its permission bits (`written`) | 0 |
+| a fence that is not well-formed (see below) | the file is left as it is (`conflicted`), with or without `--force` | 1 |
+| a link, anything that is not a regular file, a path that leaves the target, a file that cannot be read, a file over 1 MiB, a file that is not valid UTF-8 | refusal | 2 |
+
+- A fence is well-formed when the file has exactly one begin line and one end
+  line, the begin line first, each exactly the marker text. A marker counts
+  only as a whole line: text that merely mentions a marker is not a fence. A
+  line that is a marker with other whitespace around it, a second begin or end
+  line, a reversed pair and a lone marker are `conflicted`. Lines inside a
+  fenced code block (three or more backticks or tildes) do not count, so an
+  example of the markers in a code block is plain text; a code block that is
+  never closed is read as if it were not there.
+- Another kit's section is a pair of lines `<!-- name:begin -->` and
+  `<!-- name:end -->`. A fence of `init` that has such a marker between its own,
+  or that lies inside such a pair, is `conflicted`: replacing the text between
+  the markers would change the other kit's bytes. Next to another kit's section,
+  installing or updating either one leaves every byte of the other as it is.
+- Line endings and a missing final line feed survive. The lines appended to a
+  file take the ending of its first line; the lines that replace the text of a
+  fence take the ending of its begin line. A leading byte order mark stays.
+  Text that is not valid UTF-8 is refused, never converted.
+- The file is read in full (at most 1 MiB), and read again right before its
+  write, so a change made in between is part of what the section is appended
+  to, or, when it breaks the fence, the reason the file is left alone. The
+  write goes through the same steps as every other file: a temporary file
+  renamed over the old one, a check of its real location and a read back. A
+  hard link at `AGENTS.md` is not detected: the rename leaves the other name
+  with the old content.
+- Every file of the run, `AGENTS.md` included, is inspected before the first is
+  written, so a refusal leaves the tree as it was. A refusal names `AGENTS.md`
+  and never holds its content.
+- Whether a fence that differs is `outdated` is read from the ledger, which
+  records the text of the section for every release that shipped one (see
+  [Updating](#updating)).
+- Claude Code reads `AGENTS.md` only through an import in `CLAUDE.md`, such as a
+  line `@AGENTS.md`. `init` does not write `CLAUDE.md`, so a Claude Code
+  project needs that line from a person; Codex and opencode read `AGENTS.md`
+  themselves.
+
 ## Output and exit codes
 
 One JSON line on stdout, `spec-gate-init/1`:
@@ -142,7 +218,11 @@ One JSON line on stdout, `spec-gate-init/1`:
 ```
 
 `gate_version` is the version of the spec-gate that wrote the report, always the
-last field. `status` is the worst of the targets (`conflicted`, then `outdated`,
+last field. With `--agents-md` the list holds one more target, last,
+`{"path":"AGENTS.md","status":"written"}`: it belongs to no harness, so it has no
+`harness` field (a reader of `spec-gate-init/1` that looks only at the targets
+it knows is not affected, and the schema string stays the same). It counts in
+`status`, `ok` and the exit code like every other target. `status` is the worst of the targets (`conflicted`, then `outdated`,
 then `written`, then `unchanged`); `ok` is false exactly when it is `conflicted`
 or `outdated`. A target with the status `outdated` also carries `from_version`,
 the first release in the ledger that rendered exactly its bytes for its path. When the
@@ -269,6 +349,12 @@ skill reports the role file as `outdated` and the skill as `unchanged`.
   no warning.
 - The ledger only tells a release's output from an edit by the bytes, so a file
   somebody edited into exactly the text of an old release is `outdated`.
-- The last entry is the output of the assets in the package; a test fails when
-  it is not. `npm run init-ledger -- --version <next release>` in
+- An entry also holds, under `sections`, the SHA-256 of the section text for
+  every release that shipped the `AGENTS.md` section (the text between the
+  markers, with LF between lines and no final line break); the entries of
+  earlier releases have none. A fence that differs is `outdated` when its text,
+  taken the same way (a CRLF file read with LF), is the digest of an earlier
+  release, and `conflicted` otherwise or when there is no ledger.
+- The last entry is the output of the assets in the package, the section
+  included; a test fails when it is not. `npm run init-ledger -- --version <next release>` in
   `packages/spec-gate` rewrites it, and `CONTRIBUTING.md` has the release step.
