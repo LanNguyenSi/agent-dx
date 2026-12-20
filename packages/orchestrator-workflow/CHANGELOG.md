@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-20
+
 ### Fixed
 
 - **BREAKING:** a `--codex-catalog` file that cannot serve the selected Codex leaves (an invalid shape, a missing model, or an effort a model does not list) now ends `init`, `apply` and `apply --sync` with exit code 2, the code `setup` already used for it; they ended with 1 before. The message is unchanged, and nothing is written either way. A failure that is not about the catalog keeps exit code 1, and a catalog file that is not JSON keeps 2.
