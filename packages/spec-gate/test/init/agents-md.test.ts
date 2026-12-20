@@ -411,6 +411,17 @@ const ROWS: Row[] = [
     ...stays("conflicted", `~~~\n\`\`\`\n${fence(OLD)}~~~\n`),
   },
   {
+    name: "an ordinary closed code block and no fence",
+    before: "```sh\nnpm test\n```\n",
+    ...both("written", `\`\`\`sh\nnpm test\n\`\`\`\n\n${fence(SECTION)}`),
+  },
+  {
+    name: "an ordinary closed code block in front of an outdated fence",
+    before: `~~~\ncode\n~~~\n${fence(OLD)}`,
+    plain: { status: "outdated", after: `~~~\ncode\n~~~\n${fence(OLD)}` },
+    force: { status: "written", after: `~~~\ncode\n~~~\n${fence(SECTION)}` },
+  },
+  {
     name: "a code block that is closed by a longer line of the same character",
     before: `\`\`\`\ncode\n\`\`\`\`\n${fence(OLD)}`,
     plain: {
@@ -599,6 +610,17 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
       },
     },
     {
+      // Nothing would be written here, so only the bound on the read refuses.
+      name: "a file over the size limit that holds the current section",
+      code: "file_too_large",
+      setup: (dir) => {
+        fs.writeFileSync(
+          file(dir),
+          `${"a".repeat(MAX_AGENTS_MD_BYTES)}\n${fence(SECTION)}`,
+        );
+      },
+    },
+    {
       name: "bytes that are not UTF-8 (0xff)",
       code: "file_not_utf8",
       setup: (dir) =>
@@ -662,30 +684,47 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
 
   // The text to write is bound like the text read: a run never leaves a file
   // that the next run refuses.
-  it.each([
-    ["fills the limit exactly", 0, true],
-    ["is one byte over the limit", 1, false],
-  ])("a section that %s", (_name, extra, fits) => {
-    const dir = scratch();
-    const added = 2 + Buffer.byteLength(fence(SECTION));
-    const filler = "a".repeat(MAX_AGENTS_MD_BYTES - added + extra);
-    fs.writeFileSync(file(dir), filler);
-    const before = tree(dir);
-    const first = run(dir);
-    if (fits) {
-      expect(agentsTarget(first).status).toBe("written");
-      expect(fs.statSync(file(dir)).size).toBe(MAX_AGENTS_MD_BYTES);
-      expect(agentsTarget(run(dir)).status).toBe("unchanged");
-    } else {
-      expect(first.ok).toBe(false);
-      if (!first.ok) {
-        expect(first.code).toBe("file_too_large");
-        expect(first.message).toContain("AGENTS.md");
-        expect(first.message).not.toContain("aaaa");
+  describe.each([
+    { how: "appended", unit: "a", old: "", force: false },
+    // two bytes for each character: the bound counts bytes
+    { how: "appended to multi-byte text", unit: "ä", old: "", force: false },
+    {
+      how: "put in place of a shorter one",
+      unit: "a",
+      old: `\n\n${fence(OLD)}`,
+      force: true,
+    },
+  ])("a section that is $how", ({ unit, old, force }) => {
+    it.each([
+      ["fills the limit exactly", 0, true],
+      ["goes one byte over the limit", 1, false],
+    ])("%s", (_name, extra, fits) => {
+      const dir = scratch();
+      const added = `\n\n${fence(SECTION)}`;
+      const size = MAX_AGENTS_MD_BYTES - Buffer.byteLength(added) + extra;
+      const width = Buffer.byteLength(unit);
+      const filler =
+        "a".repeat(size % width) + unit.repeat(Math.floor(size / width));
+      const content = `${filler}${old}`;
+      fs.writeFileSync(file(dir), content);
+      expect(fs.statSync(file(dir)).size).toBeLessThan(MAX_AGENTS_MD_BYTES);
+      const before = tree(dir);
+      const first = run(dir, { force });
+      if (fits) {
+        expect(agentsTarget(first).status).toBe("written");
+        expect(fs.statSync(file(dir)).size).toBe(MAX_AGENTS_MD_BYTES);
+        expect(agentsTarget(run(dir)).status).toBe("unchanged");
+      } else {
+        expect(first.ok).toBe(false);
+        if (!first.ok) {
+          expect(first.code).toBe("file_too_large");
+          expect(first.message).toContain("AGENTS.md");
+          expect(first.message).not.toContain(unit.repeat(4));
+        }
+        expect(tree(dir)).toEqual(before);
+        expect(fs.readFileSync(file(dir), "utf8") === content).toBe(true);
       }
-      expect(tree(dir)).toEqual(before);
-      expect(fs.readFileSync(file(dir), "utf8")).toBe(filler);
-    }
+    });
   });
 
   it.skipIf(isRoot)(

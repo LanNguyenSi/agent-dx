@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `--force`; a fence that is broken, duplicated, reversed, entangled with
   another kit's markers or inside a code block is `conflicted` and never
   written, and so is a file that ends in a code block that is never closed or in
-  another kit's open section; the user closes the block or removes the marker
-  lines from the example and runs `init` again). A link, a file that is not
+  another kit's open section; the user removes the marker lines of an example,
+  or closes the block or section that was left open, and runs `init` again). A
+  link, a file that is not
   regular or not readable, a file over 1 MiB, a file that the section would grow
   past 1 MiB and a file that is not UTF-8 are refused with exit 2 before any
   file is written. The report lists

@@ -167,6 +167,7 @@ begin line and after the end line stays as it is.
 |---|---|---|
 | no `AGENTS.md` | the file is created holding the section (`written`) | 0 |
 | a file without a fence, an empty file included | the section is appended after every existing byte (`written`); a missing final line feed is completed first and a blank line separates it from the text before | 0 |
+| a file without a fence that ends in an open code block or in another kit's open section | the file is left as it is (`conflicted`), with or without `--force` | 1 |
 | a fence whose text is the section | nothing is done (`unchanged`) | 0 |
 | a fence whose text differs and is exactly what an earlier release wrote | the file is left as it is (`outdated`, with `from_version`) | 1 |
 | a fence whose text differs otherwise | the file is left as it is (`conflicted`) | 1 |
@@ -182,8 +183,19 @@ begin line and after the end line stays as it is.
   wherever it stands, so a line that is a marker with other whitespace around
   it, a second begin or end line, a reversed pair, a lone marker and a marker
   inside a code block make the file `conflicted`, with or without `--force`.
-  This includes an example of the markers in a code block: close the block, or
-  remove the marker lines from the example, and run `init` again.
+  This includes an example of the markers in a code block, closed or not:
+  remove or reword the marker lines of the example. When the real section
+  stands behind a code block that was left open, close the block. Then run
+  `init` again.
+- Code blocks are read line by line, more simply than Markdown does. A block is
+  seen as closed only when its opening and its closing line of backticks or
+  tildes each stand on a line of their own, indented by at most three spaces. A
+  block whose opening line follows a list bullet or number, whose closing line
+  is indented further, or that ends only because its list item ends can
+  therefore read as open and make the file `conflicted`, and so can a line of
+  backticks in an HTML comment. Put both lines of the block on lines of their
+  own with at most three spaces in front, or take the backticks out of the
+  comment.
 - A file with no spec-gate marker is `conflicted` as well when the section
   could not be appended to it so that the next run finds it: a file that ends in
   a code block that is never closed, or in another kit's begin marker without
