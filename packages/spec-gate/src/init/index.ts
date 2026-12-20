@@ -16,13 +16,19 @@ import {
   type TargetStatus,
 } from "./install.js";
 import { loadLedger } from "./ledger.js";
-import { ALL_HARNESSES, planFiles, type Harness } from "./plan.js";
+import {
+  ALL_HARNESSES,
+  planAgentsMd,
+  planFiles,
+  type Harness,
+} from "./plan.js";
 import type { InitProposal } from "./proposal.js";
 
 export { InitError, type InitCode } from "./errors.js";
 export {
   ALL_HARNESSES,
   composeRole,
+  planAgentsMd,
   planFiles,
   ROLE_ACCESS,
   ROLE_PREFIX,
@@ -30,23 +36,28 @@ export {
 export { loadAssets, packagedAssetsDir } from "./assets.js";
 export {
   compareVersions,
+  entryHoldsOutput,
   ledgerFilesOf,
   ledgerInvariantProblems,
+  ledgerSectionsOf,
   LEDGER_SCHEMA,
   loadLedger,
   packagedLedgerFile,
   parseLedger,
   recordOutput,
   releaseOfDigest,
+  releaseOfSectionDigest,
   releaseProblems,
   sha256Hex,
   type Ledger,
   type LedgerEntry,
   type LedgerFiles,
+  type LedgerSections,
 } from "./ledger.js";
+export { planSection, SECTION_BEGIN, SECTION_END } from "./section.js";
 export { tomlString } from "./toml.js";
 export { proposalFor, type InitProposal } from "./proposal.js";
-export type { Harness, PlannedFile } from "./plan.js";
+export type { Harness, PlannedFile, PlannedSection } from "./plan.js";
 export type { TargetResult, TargetStatus } from "./install.js";
 
 export const INIT_SCHEMA = "spec-gate-init/1";
@@ -58,6 +69,11 @@ export interface InitOptions {
   targetDir?: string;
   /** Replace a file whose bytes differ. */
   force?: boolean;
+  /**
+   * Also install the fenced entry rule into `AGENTS.md` of the target
+   * directory. Without it that file is neither read nor written.
+   */
+  agentsMd?: boolean;
   /** Test seam: an `assets/` directory in place of the packaged one. */
   assetsDir?: string;
   /** Test seam: a ledger file in place of the packaged `assets/init-ledger.json`. */
@@ -170,12 +186,15 @@ export function runInit(options: InitOptions = {}): InitOutcome {
       options.ledgerFile === undefined
         ? loadLedger()
         : loadLedger(options.ledgerFile);
+    const section =
+      options.agentsMd === true ? planAgentsMd(assets) : undefined;
     const targets = installFiles(
       options.targetDir ?? workingDirectory(),
       files,
       options.force === true,
       options.hooks,
       ledger,
+      section,
     );
     const status = worst(targets);
     // The ledger only matters for a file that differs and is left alone; a

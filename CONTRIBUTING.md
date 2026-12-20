@@ -191,8 +191,9 @@ weekly and fails when a release forgot the move.
 
 okf-kit and agent-primitives add the package-specific steps below;
 friction-log needs nothing beyond these steps. spec-gate adds one: the text
-`spec-gate init` renders (`assets/skill/SKILL.md`, `assets/agents/*.md`, or how
-`src/init/plan.ts` composes them) is recorded in
+`spec-gate init` renders (`assets/skill/SKILL.md`, `assets/agents/*.md`, how
+`src/init/plan.ts` composes them, or the `AGENTS.md` section text in
+`assets/agents-md/section.md`, which the entry records as `sections`) is recorded in
 `packages/spec-gate/assets/init-ledger.json`, so that an unedited file of an
 earlier release is reported as `outdated` and not as `conflicted`. A change to
 that text updates the ledger in the same PR (a test in the package fails while
@@ -208,7 +209,7 @@ After step 1, run `npm run init-ledger -- --check --release` in
 bumped `package.json`, a label no release carries. It is a step here and not
 part of `scripts/check-release-changelogs.mjs`, which only reads changelogs.
 Commit the ledger with the release commit. A release that changes no
-rendered file adds nothing. orchestrator-workflow adds one:
+rendered file and not the section text adds nothing. orchestrator-workflow adds one:
 in the release commit, move every `npx orchestrator-workflow@<version>` pin in
 the files listed in `PIN_FILES` in
 `packages/orchestrator-workflow/test/root-readme-pin.test.ts` (the root

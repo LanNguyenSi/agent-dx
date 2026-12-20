@@ -172,12 +172,67 @@ describe("spec-gate init", { timeout: 60_000 }, () => {
     },
   );
 
+  it("--agents-md adds AGENTS.md as one target without a harness; exit 0 when written or unchanged, 1 for a fence that is not well-formed, 2 for a file that is refused", async () => {
+    const dir = scratch();
+    const first = await init(["--agents-md", "--target-dir", dir]);
+    expect(first.code).toBe(0);
+    const report = JSON.parse(first.stdout) as {
+      status: string;
+      targets: { path: string; harness?: string; status: string }[];
+      gate_version: string;
+    };
+    expect(report.targets.at(-1)).toEqual({
+      path: "AGENTS.md",
+      status: "written",
+    });
+    expect(Object.keys(report).at(-1)).toBe("gate_version");
+    expect(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")).toMatch(
+      /^<!-- spec-gate:begin -->\n[\s\S]*\n<!-- spec-gate:end -->\n$/,
+    );
+
+    const second = await init(["--agents-md", "--target-dir", dir]);
+    expect(second.code).toBe(0);
+    expect(JSON.parse(second.stdout)).toMatchObject({ status: "unchanged" });
+
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), "<!-- spec-gate:begin -->\n");
+    const broken = await init(["--agents-md", "--force", "--target-dir", dir]);
+    expect(broken.code).toBe(1);
+    expect(JSON.parse(broken.stdout)).toMatchObject({
+      ok: false,
+      status: "conflicted",
+    });
+
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), Buffer.from([0xff, 0x41]));
+    const refused = await init(["--agents-md", "--target-dir", dir]);
+    expect(refused.code).toBe(2);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toMatch(
+      /^spec-gate: init: file_not_utf8: AGENTS\.md is not valid UTF-8\n$/,
+    );
+
+    // without the option the same file is not looked at
+    const without = await init(["--target-dir", dir]);
+    expect(without.code).toBe(0);
+    expect(
+      (
+        JSON.parse(without.stdout) as { targets: { path: string }[] }
+      ).targets.map((t) => t.path),
+    ).not.toContain("AGENTS.md");
+  });
+
   it("the help names the options", async () => {
     const run = await runBounded(process.execPath, [CLI, "init", "--help"], {
       timeoutMs: 30_000,
     });
     expect(run.code).toBe(0);
-    for (const flag of ["--harness", "--target-dir", "--force", "-H,", "-t,"]) {
+    for (const flag of [
+      "--harness",
+      "--target-dir",
+      "--force",
+      "--agents-md",
+      "-H,",
+      "-t,",
+    ]) {
       expect(run.stdout).toContain(flag);
     }
   });

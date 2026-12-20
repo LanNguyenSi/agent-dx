@@ -183,6 +183,9 @@
           ".opencode/agents/spec-gate-discoverer.md": "f2149f4eb1cf6b0f7c85de50f0c16d2f6a23ecb77c0e9cdc3dc2e65627ece5fa",
           ".opencode/agents/spec-gate-translator.md": "f2bc7350be8f72c9440ecf12922b2c5c1c8f7dc8f637d8065e9316ff4cc81ac7"
         }
+      },
+      "sections": {
+        "AGENTS.md": "ec30cbe38388a6ad7cd4d9663b331c57f5b524ca86031e96c0c6639ad80a0da6"
       }
     }
   ]

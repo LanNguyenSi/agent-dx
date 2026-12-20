@@ -16,6 +16,8 @@
  *       unreleased, appends one after a release, and refuses to rewrite an
  *       entry at or below the version in package.json.
  *
+ * The output is the rendered files and, when the assets carry one, the text of
+ * the `AGENTS.md` section (`assets/agents-md/section.md`).
  * `--assets <dir>` renders another assets directory (the `assets/` of an
  * older tag, extracted with `git archive`) instead of the one in the tree, and
  * `--file <path>` names another ledger file; both are for recomputing history.
@@ -24,12 +26,15 @@
 import fs from "node:fs";
 import {
   ALL_HARNESSES,
+  entryHoldsOutput,
   ledgerFilesOf,
   ledgerInvariantProblems,
+  ledgerSectionsOf,
   LEDGER_SCHEMA,
   loadAssets,
   packagedLedgerFile,
   parseLedger,
+  planAgentsMd,
   planFiles,
   recordOutput,
   releaseProblems,
@@ -68,11 +73,11 @@ const ledgerFile = option("--file") ?? packagedLedgerFile();
 const pkg = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
-const rendered = ledgerFilesOf(
-  planFiles(
-    assetsDir === undefined ? loadAssets() : loadAssets(assetsDir),
-    ALL_HARNESSES,
-  ),
+const assets = assetsDir === undefined ? loadAssets() : loadAssets(assetsDir);
+const rendered = ledgerFilesOf(planFiles(assets, ALL_HARNESSES));
+// The assets of a release that shipped no AGENTS.md section render none.
+const renderedSections = ledgerSectionsOf(
+  assets.section === undefined ? undefined : planAgentsMd(assets),
 );
 
 let ledger;
@@ -88,7 +93,7 @@ try {
 if (check) {
   const problems = ledgerInvariantProblems(ledger);
   const last = ledger.entries[ledger.entries.length - 1];
-  if (JSON.stringify(last?.files) !== JSON.stringify(rendered)) {
+  if (!entryHoldsOutput(last, rendered, renderedSections)) {
     problems.push(
       "the last entry is not the output of the assets; run `npm run init-ledger -- --version <the release being prepared>`",
     );
@@ -100,7 +105,13 @@ if (check) {
   if (version === undefined) fail("--version <x.y.z> or --check is required");
   let next;
   try {
-    next = recordOutput(ledger, version, rendered, pkg.version);
+    next = recordOutput(
+      ledger,
+      version,
+      rendered,
+      pkg.version,
+      renderedSections,
+    );
   } catch (err) {
     fail(err.message);
   }

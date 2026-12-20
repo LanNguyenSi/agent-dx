@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { InitError } from "./errors.js";
+import { sectionBodyProblem } from "./section.js";
 
 export interface RoleAsset {
   /** The file name without `.md`, which is also the `name` of its frontmatter. */
@@ -23,6 +24,12 @@ export interface Assets {
   skill: string;
   /** Sorted by role name. */
   roles: RoleAsset[];
+  /**
+   * `assets/agents-md/section.md`: the text between the markers of the
+   * `AGENTS.md` section, with LF between lines and no final line break.
+   * Absent in the assets of a release that did not ship one.
+   */
+  section?: string;
 }
 
 /** `assets/` of the package, from `src/init/` and from `dist/init/` alike. */
@@ -99,6 +106,22 @@ function parseRole(rel: string, role: string, text: string): RoleAsset {
   return { role, description, body: match[2] ?? "" };
 }
 
+/** The section text, or undefined when the assets hold none; refused when it cannot be a fence body. */
+function loadSection(dir: string): string | undefined {
+  const rel = path.join("agents-md", "section.md");
+  try {
+    fs.lstatSync(path.join(dir, rel));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw invalid(rel, "not readable");
+  }
+  const body = readRegular(dir, rel).replace(/\n+$/, "");
+  const problem = sectionBodyProblem(body);
+  if (problem !== undefined) throw invalid(rel, `the text ${problem}`);
+  return body;
+}
+
 export function loadAssets(dir: string = packagedAssetsDir()): Assets {
   const skill = readRegular(dir, path.join("skill", "SKILL.md"));
   const agentsDir = path.join(dir, "agents");
@@ -117,5 +140,6 @@ export function loadAssets(dir: string = packagedAssetsDir()): Assets {
     return parseRole(rel, match[1] ?? "", readRegular(dir, rel));
   });
   if (roles.length === 0) throw invalid("agents", "no role file");
-  return { skill, roles };
+  const section = loadSection(dir);
+  return { skill, roles, ...(section !== undefined ? { section } : {}) };
 }

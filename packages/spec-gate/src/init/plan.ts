@@ -38,6 +38,28 @@ export interface PlannedFile {
   content: string;
 }
 
+/**
+ * The fenced section of the user's `AGENTS.md`: not a whole file and no
+ * harness's. `content` is the text between the markers.
+ */
+export interface PlannedSection {
+  segments: string[];
+  content: string;
+}
+
+export const AGENTS_MD_SEGMENTS: readonly string[] = ["AGENTS.md"];
+
+/** The section the assets carry, or `asset_invalid` when they carry none. */
+export function planAgentsMd(assets: Assets): PlannedSection {
+  if (assets.section === undefined) {
+    throw new InitError(
+      "asset_invalid",
+      "assets/agents-md/section.md is missing",
+    );
+  }
+  return { segments: [...AGENTS_MD_SEGMENTS], content: assets.section };
+}
+
 const SKILL_SEGMENTS: Record<Harness, string[]> = {
   claude: [".claude", "skills", "spec-gate", "SKILL.md"],
   codex: [".agents", "skills", "spec-gate", "SKILL.md"],

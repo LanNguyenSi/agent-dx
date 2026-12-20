@@ -46,6 +46,8 @@ export interface InitArgs {
   targetDir?: string;
   /** `--force`. */
   force?: boolean;
+  /** `--agents-md`. */
+  agentsMd?: boolean;
   /** `--github-repo`: `<owner>/<name>`. */
   githubRepo?: string;
   /** `--branch`: the branch whose review enforcement is asked for. */
@@ -88,6 +90,7 @@ function install(
     harness: args.harness,
     ...(args.targetDir !== undefined ? { targetDir: args.targetDir } : {}),
     ...(args.force === true ? { force: true } : {}),
+    ...(args.agentsMd === true ? { agentsMd: true } : {}),
   });
   if (!result.ok) return refusal(result.code, result.message);
   return {

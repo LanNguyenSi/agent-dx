@@ -12,6 +12,17 @@
  *   following a link, at most `MAX_HASHED_BYTES`) and looked up in the ledger
  *   (`ledger.ts`): the bytes of an earlier release make it `outdated`, anything
  *   else `conflicted`. Neither is written without `force`.
+ * - `AGENTS.md`, with `--agents-md`, is the one file that is not planted
+ *   whole: it belongs to the user, so it is read in full (at most
+ *   `MAX_AGENTS_MD_BYTES`, valid UTF-8, a regular file reached through the
+ *   same checks as every other path), and the text to write is computed by
+ *   `planSection` (`section.ts`) from those bytes and nowhere else. It is
+ *   inspected before the first write like the rest and read again right
+ *   before its own write, so an edit made in between is not lost; it goes
+ *   through the same write and read-back as every other file. The text to
+ *   write is held to the same size bound as the text read. What stays: an edit
+ *   made after that second read and before the rename that replaces the file
+ *   is lost, because the new file is built from the bytes of the second read.
  * - Every file is inspected before the first one is written, so a refusal
  *   leaves the tree as it was. Each file is inspected again right before its
  *   own write; a path that turns into a link between the two is still
@@ -44,15 +55,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { createFile, replaceFile } from "../state/write.js";
 import { InitError } from "./errors.js";
-import { releaseOfDigest, sha256Hex, type Ledger } from "./ledger.js";
-import type { Harness, PlannedFile } from "./plan.js";
+import {
+  releaseOfDigest,
+  releaseOfSectionDigest,
+  sha256Hex,
+  type Ledger,
+} from "./ledger.js";
+import type { Harness, PlannedFile, PlannedSection } from "./plan.js";
+import { MAX_AGENTS_MD_BYTES, planSection } from "./section.js";
 
 export type TargetStatus = "written" | "unchanged" | "outdated" | "conflicted";
 
 export interface TargetResult {
   /** Relative to the target directory, with `/` as the separator. */
   path: string;
-  harness: Harness;
+  /** Absent on a target that belongs to no harness: `AGENTS.md`. */
+  harness?: Harness;
   status: TargetStatus;
   /**
    * Only on `outdated`: the first release in the ledger that rendered exactly
@@ -74,9 +92,15 @@ interface Inspection {
   action: Action;
   /** With `outdated`: the release the ledger names. */
   from?: string;
+  /** With `create` and `replace`: the whole text the file is to hold. */
+  content?: string;
 }
 
-function display(file: PlannedFile): string {
+/** What is installed: a file in whole, or the section of `AGENTS.md`. */
+type Target =
+  ({ section: false } & PlannedFile) | ({ section: true } & PlannedSection);
+
+function display(file: { segments: string[] }): string {
   return file.segments.join("/");
 }
 
@@ -182,13 +206,14 @@ function checkEntry(
   }
 }
 
+/** `shown` is empty for the target directory itself. */
 function writable(p: string, shown: string): void {
   try {
     fs.accessSync(p, fs.constants.W_OK | fs.constants.X_OK);
   } catch (err) {
     throw new InitError(
       "path_not_writable",
-      `${shown} is not writable: ${errnoOf(err)}`,
+      `${shown === "" ? "the target directory" : shown} is not writable: ${errnoOf(err)}`,
     );
   }
 }
@@ -244,20 +269,31 @@ export function readRegular(
   }
 }
 
+/** Where the entry for a path is: not there yet, or a regular file that was checked. */
+type Located =
+  | { found: false }
+  | {
+      found: true;
+      dir: string;
+      shownDir: string;
+      target: string;
+      shown: string;
+      stat: fs.Stats;
+    };
+
 /**
- * Decides what a write of `file` would do, and refuses what must not be
- * written to. Reads and checks only; it creates nothing.
+ * Walks the path below `root`, refusing a link, an escape and a file where a
+ * directory belongs, and checks that the entry at the end, when there is one,
+ * is a regular file. A missing directory or file must be creatable in the
+ * nearest directory that exists. Reads nothing; creates nothing.
  */
-function inspect(
+function locate(
   root: string,
-  file: PlannedFile,
-  force: boolean,
-  noFollow: number,
-  ledger: Ledger | undefined,
-): Inspection {
-  const shown = display(file);
-  const dirSegments = file.segments.slice(0, -1);
-  const name = file.segments[file.segments.length - 1] ?? "";
+  segments: readonly string[],
+  shown: string,
+): Located {
+  const dirSegments = segments.slice(0, -1);
+  const name = segments[segments.length - 1] ?? "";
   let dir = root;
   let shownDir = "";
   for (const segment of dirSegments) {
@@ -265,8 +301,8 @@ function inspect(
     const nextShown = shownDir === "" ? segment : `${shownDir}/${segment}`;
     const stat = lstatOrUndefined(next, nextShown);
     if (stat === undefined) {
-      writable(dir, shownDir === "" ? "the target directory" : shownDir);
-      return { action: "create" };
+      writable(dir, shownDir);
+      return { found: false };
     }
     checkEntry(root, next, stat, nextShown);
     if (!stat.isDirectory()) {
@@ -282,7 +318,7 @@ function inspect(
   const stat = lstatOrUndefined(target, shown);
   if (stat === undefined) {
     writable(dir, shownDir);
-    return { action: "create" };
+    return { found: false };
   }
   checkEntry(root, target, stat, shown);
   if (!stat.isFile()) {
@@ -291,6 +327,37 @@ function inspect(
       `${shown} is not a regular file`,
     );
   }
+  return { found: true, dir, shownDir, target, shown, stat };
+}
+
+/** The file may be replaced: it and its directory are writable. */
+function assertReplaceable(found: Extract<Located, { found: true }>): void {
+  try {
+    fs.accessSync(found.target, fs.constants.W_OK);
+  } catch (err) {
+    throw new InitError(
+      "path_not_writable",
+      `${found.shown} is not writable: ${errnoOf(err)}`,
+    );
+  }
+  writable(found.dir, found.shownDir);
+}
+
+/**
+ * Decides what a write of `file` would do, and refuses what must not be
+ * written to. Reads and checks only; it creates nothing.
+ */
+function inspect(
+  root: string,
+  file: PlannedFile,
+  force: boolean,
+  noFollow: number,
+  ledger: Ledger | undefined,
+): Inspection {
+  const shown = display(file);
+  const found = locate(root, file.segments, shown);
+  if (!found.found) return { action: "create", content: file.content };
+  const { target, stat } = found;
   const want = Buffer.from(file.content, "utf8");
   // A file of another size cannot be identical: it is not read to find that out.
   let have: Buffer | undefined;
@@ -301,16 +368,81 @@ function inspect(
   if (!force) {
     return classify(file, shown, target, have, noFollow, ledger);
   }
-  try {
-    fs.accessSync(target, fs.constants.W_OK);
-  } catch (err) {
-    throw new InitError(
-      "path_not_writable",
-      `${shown} is not writable: ${errnoOf(err)}`,
-    );
+  assertReplaceable(found);
+  return { action: "replace", content: file.content };
+}
+
+/**
+ * Decides what a write of the section into `AGENTS.md` would do. The file is
+ * read in full, whatever its size relative to the text, because the text
+ * comes from `planSection` and not from the file's bytes. A file over the
+ * bound or that is not UTF-8 is refused (exit 2); a fence that is not
+ * well-formed is `conflicted` and never written, with or without `force`.
+ */
+function inspectSection(
+  root: string,
+  section: PlannedSection,
+  force: boolean,
+  noFollow: number,
+  ledger: Ledger | undefined,
+): Inspection {
+  const shown = display(section);
+  const found = locate(root, section.segments, shown);
+  const tooLarge = (): InitError =>
+    new InitError("file_too_large", `${shown} is larger than init reads`);
+  // The text to write is bound like the text read, so a file that fits is not
+  // grown past what the next run reads.
+  const grown = (content: string): string => {
+    if (Buffer.byteLength(content, "utf8") > MAX_AGENTS_MD_BYTES) {
+      throw new InitError(
+        "file_too_large",
+        `${shown} would be larger than init reads once the section is in it`,
+      );
+    }
+    return content;
+  };
+  let existing: string | undefined;
+  if (found.found) {
+    const bytes = readRegular(found.target, shown, noFollow, (status) => {
+      if (status.size > MAX_AGENTS_MD_BYTES) throw tooLarge();
+    });
+    if (bytes === undefined || bytes.length > MAX_AGENTS_MD_BYTES) {
+      throw tooLarge();
+    }
+    try {
+      existing = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(bytes);
+    } catch {
+      throw new InitError("file_not_utf8", `${shown} is not valid UTF-8`);
+    }
   }
-  writable(dir, shownDir);
-  return { action: "replace" };
+  const plan = planSection(existing, section.content);
+  switch (plan.state) {
+    case "unchanged":
+      return { action: "unchanged" };
+    case "malformed":
+      return { action: "conflicted" };
+    case "create":
+      return { action: "create", content: grown(plan.content) };
+    case "append":
+      if (found.found) assertReplaceable(found);
+      return { action: "replace", content: grown(plan.content) };
+    case "differs": {
+      if (!force) {
+        const from =
+          ledger === undefined
+            ? undefined
+            : releaseOfSectionDigest(ledger, shown, sha256Hex(plan.found));
+        return from === undefined
+          ? { action: "conflicted" }
+          : { action: "outdated", from };
+      }
+      if (found.found) assertReplaceable(found);
+      return { action: "replace", content: grown(plan.content) };
+    }
+  }
 }
 
 /**
@@ -357,7 +489,7 @@ function classify(
  * after it exists. A parent replaced by a link in between is followed by the
  * `mkdir`; the check then refuses it, but the directory outside stays.
  */
-function ensureDirs(root: string, file: PlannedFile): string {
+function ensureDirs(root: string, file: { segments: string[] }): string {
   let dir = root;
   let shownDir = "";
   for (const segment of file.segments.slice(0, -1)) {
@@ -483,28 +615,38 @@ function assertReadBack(
 }
 
 /**
+ * What a hook sees of the target it runs for: its path, and the text the file
+ * is to hold (for `AGENTS.md`, the section before the inspection and the whole
+ * file after it).
+ */
+export interface HookTarget {
+  segments: string[];
+  content: string;
+}
+
+/**
  * Test seams: they run in the gaps of one file's inspection and write. The
  * base no-unused-vars rule reads the names in a signature as variables.
  */
 export interface InstallHooks {
   /** Before the inspection that precedes each write, after the first pass. */
   // eslint-disable-next-line no-unused-vars
-  beforeReinspect?: (file: PlannedFile) => void;
+  beforeReinspect?: (file: HookTarget) => void;
   /** Between that inspection and the creation of the directories. */
   // eslint-disable-next-line no-unused-vars
-  afterInspect?: (file: PlannedFile) => void;
+  afterInspect?: (file: HookTarget) => void;
   /** After the directories exist, right before the file is written. */
   // eslint-disable-next-line no-unused-vars
-  afterEnsureDirs?: (file: PlannedFile) => void;
+  afterEnsureDirs?: (file: HookTarget) => void;
   /** After the file is written, before the checks that follow the write. */
   // eslint-disable-next-line no-unused-vars
-  afterWrite?: (file: PlannedFile) => void;
+  afterWrite?: (file: HookTarget) => void;
 }
 
 /**
- * Installs `files` below `targetDir`. Returns one result per file; throws an
- * `InitError` on the first refusal, before any write when the refusal is
- * known up front.
+ * Installs `files` below `targetDir`, and with `section` the fenced section of
+ * `AGENTS.md` after them. Returns one result per target; throws an `InitError`
+ * on the first refusal, before any write when the refusal is known up front.
  */
 export function installFiles(
   targetDir: string,
@@ -512,25 +654,36 @@ export function installFiles(
   force: boolean,
   hooks: InstallHooks = {},
   ledger?: Ledger,
+  section?: PlannedSection,
 ): TargetResult[] {
   const noFollow = assertNoFollowSupported();
   const root = resolveRoot(targetDir);
-  for (const file of files) inspect(root, file, force, noFollow, ledger);
+  const targets: Target[] = [
+    ...files.map((file): Target => ({ ...file, section: false })),
+    ...(section !== undefined
+      ? [{ ...section, section: true } satisfies Target]
+      : []),
+  ];
+  const look = (target: Target): Inspection =>
+    target.section
+      ? inspectSection(root, target, force, noFollow, ledger)
+      : inspect(root, target, force, noFollow, ledger);
+  for (const target of targets) look(target);
 
   const results: TargetResult[] = [];
-  for (const file of files) {
-    const shown = display(file);
+  for (const target of targets) {
+    const shown = display(target);
     const done = (status: TargetStatus, from?: string): void => {
       results.push({
         path: shown,
-        harness: file.harness,
+        ...(!target.section ? { harness: target.harness } : {}),
         status,
         ...(from !== undefined ? { from_version: from } : {}),
       });
     };
     try {
-      hooks.beforeReinspect?.(file);
-      const { action, from } = inspect(root, file, force, noFollow, ledger);
+      hooks.beforeReinspect?.(target);
+      const { action, from, content = target.content } = look(target);
       if (
         action === "unchanged" ||
         action === "conflicted" ||
@@ -539,20 +692,21 @@ export function installFiles(
         done(action, from);
         continue;
       }
-      hooks.afterInspect?.(file);
-      const dir = ensureDirs(root, file);
-      hooks.afterEnsureDirs?.(file);
-      const name = file.segments[file.segments.length - 1] ?? "";
+      const planned = { segments: target.segments, content };
+      hooks.afterInspect?.(planned);
+      const dir = ensureDirs(root, target);
+      hooks.afterEnsureDirs?.(planned);
+      const name = target.segments[target.segments.length - 1] ?? "";
       const written =
         action === "create"
-          ? createFile(dir, name, file.content)
-          : replaceFile(dir, name, file.content);
+          ? createFile(dir, name, content)
+          : replaceFile(dir, name, content);
       if (!written.ok) {
         throw new InitError("write_failed", `${shown}: ${written.message}`);
       }
-      hooks.afterWrite?.(file);
+      hooks.afterWrite?.(planned);
       const checked = assertWrittenInside(root, dir, name, shown);
-      assertReadBack(dir, name, shown, file.content, noFollow, checked);
+      assertReadBack(dir, name, shown, content, noFollow, checked);
       done("written");
     } catch (err) {
       if (err instanceof InitError && results.length > 0) {
