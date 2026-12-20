@@ -2,6 +2,7 @@ import type { Role, Tier } from "./models.js";
 import { ROLES, ROLE_TIERS } from "./models.js";
 import {
   CODEX_MODEL_ALIASES,
+  CodexCatalogError,
   codexLeafEffortWarning,
   normalizeCodexCatalog,
   parseRouting,
@@ -402,12 +403,13 @@ export function formatCodexFallbackRow(row: CodexFallbackRow): string {
 
 /**
  * The error of an install that stops over unavailable models: the models,
- * then the substitution table `degrade` would apply, one line per leaf. The
- * lines are kept apart in {@link CodexFallbackError.lines} so a terminal
- * printer can escape each one on its own: a line feed inside a model name
- * stays inside its line, only the table's own breaks separate lines.
+ * then the substitution table `degrade` would apply, one line per leaf. It is
+ * a {@link CodexCatalogError}, so a command treats it like any other catalog
+ * failure. The lines are kept apart in {@link CodexFallbackError.lines} so a
+ * terminal printer can escape each one on its own: a line feed inside a model
+ * name stays inside its line, only the table's own breaks separate lines.
  */
-export class CodexFallbackError extends Error {
+export class CodexFallbackError extends CodexCatalogError {
   readonly lines: string[];
 
   constructor(lines: string[]) {

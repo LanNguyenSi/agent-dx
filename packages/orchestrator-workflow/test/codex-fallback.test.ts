@@ -7,6 +7,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1884,6 +1885,187 @@ describe("--codex-fallback on the command line", () => {
     expect(stderrLines(result.stderr)).toEqual(STOP_TABLE);
   });
 
+  /**
+   * A supplied catalog that cannot serve the selected Codex leaves: an
+   * invalid shape, a missing model (under `stop`, and under `degrade` when a
+   * leaf has no substitute), and an effort a model does not list.
+   */
+  const catalogFailures: {
+    name: string;
+    catalog: unknown;
+    message: string;
+    args?: string[];
+  }[] = [
+    {
+      name: "invalid-shape",
+      catalog: { malformed: true },
+      message:
+        "Codex catalog must be an array of models or an object with a models array",
+    },
+    {
+      name: "missing-model",
+      catalog: lacksStrong,
+      message: STOP_TABLE[0],
+    },
+    {
+      name: "missing-model-without-substitute",
+      catalog: catalog(model(SMALL)),
+      args: ["--codex-fallback", "degrade"],
+      message: "--codex-fallback degrade cannot proceed:",
+    },
+    {
+      name: "missing-effort",
+      catalog: catalog(
+        model(SMALL, ["low"]),
+        model(BALANCED, ["low"]),
+        model(STRONG, ["low"]),
+      ),
+      message: `Codex model "${SMALL}" does not support reasoning effort "high" selected for explorer/low`,
+    },
+  ];
+
+  /** Every command that installs or stores defaults; `apply --sync` is
+   * `apply` with its `--sync` option, sourcing the operator defaults. */
+  const catalogCommands: { name: string; argv: (dir: string) => string[] }[] = [
+    { name: "init", argv: (dir) => ["init", dir, ...codexInit] },
+    { name: "setup", argv: () => ["setup", ...codexInit] },
+    { name: "apply", argv: (dir) => ["apply", "--target", dir, "--yes"] },
+    {
+      name: "apply-sync",
+      argv: (dir) => ["apply", "--target", dir, "--yes", "--sync"],
+    },
+  ];
+
+  it.each(
+    catalogCommands.flatMap(({ name: command, argv }) =>
+      catalogFailures.map((failure) => ({
+        command,
+        argv,
+        id: `${command}-${failure.name}`,
+        ...failure,
+      })),
+    ),
+  )(
+    "$command with a catalog that is $name exits 2 and writes nothing",
+    ({ command, argv, id, args, catalog: catalogValue, message }) => {
+      home = join(directory, `operator-${id}`);
+      // `apply` and `apply --sync` project the operator defaults, so they
+      // need a stored default set to fail against; the failure itself must
+      // leave it untouched.
+      if (command.startsWith("apply")) {
+        expect(run("setup", ...codexInit).status).toBe(0);
+      }
+      const manifestPath = join(home, "manifest.json");
+      const before = existsSync(manifestPath)
+        ? readFileSync(manifestPath, "utf8")
+        : undefined;
+      const result = run(
+        ...argv(target),
+        ...(args ?? []),
+        "--codex-catalog",
+        jsonFile(id, catalogValue),
+      );
+      expect(result.status, result.stderr).toBe(2);
+      expect(result.stderr).toContain(message);
+      expect(readdirSync(target)).toEqual([]);
+      const after = existsSync(manifestPath)
+        ? readFileSync(manifestPath, "utf8")
+        : undefined;
+      expect(after).toBe(before);
+      if (command === "setup") expect(after).toBeUndefined();
+    },
+    60_000,
+  );
+
+  it.each(["init", "setup", "apply"])(
+    "%s with Codex not selected is not ended by a catalog that lacks every model",
+    (command) => {
+      home = join(directory, `operator-no-codex-${command}`);
+      const claudeOnly = ["--yes", "--harness", "claude"];
+      if (command === "apply") {
+        expect(run("setup", ...claudeOnly).status).toBe(0);
+      }
+      const result = run(
+        ...(command === "init"
+          ? ["init", target, ...claudeOnly]
+          : command === "setup"
+            ? ["setup", ...claudeOnly]
+            : ["apply", "--target", target, "--yes"]),
+        "--codex-catalog",
+        jsonFile(`${command}-empty-catalog`, catalog()),
+      );
+      expect(result.status, result.stderr).toBe(0);
+    },
+  );
+
+  /** Every failure that is not a catalog failure keeps exit 1, and a catalog
+   * file that is not JSON at all keeps exit 2. */
+  it.each([
+    {
+      case: "a missing target directory",
+      status: 1,
+      message: "Target is not a directory",
+      argv: () => ["init", join(directory, "no-such-dir"), ...codexInit],
+    },
+    {
+      case: "an unknown harness",
+      status: 1,
+      message: 'Unknown harness "bogus"',
+      argv: () => ["init", target, ...codexInit, "--harness", "bogus"],
+    },
+    {
+      case: "a symbolic link at the target's harness directory",
+      status: 1,
+      message: "Refusing to follow the symbolic link",
+      // Thrown out of `runInit` itself: the wrapper must let it through.
+      argv: () => {
+        const outside = join(directory, "outside");
+        mkdirSync(outside);
+        symlinkSync(outside, join(target, ".claude"));
+        return ["init", target, "--yes", "--harness", "claude"];
+      },
+    },
+    {
+      case: "a symbolic link at the target's install record",
+      status: 1,
+      message: "Refusing to follow the symbolic link",
+      // Thrown while the command reads the previous install, before any
+      // catalog check runs.
+      argv: () => {
+        const linked = join(directory, "linked-target");
+        const outside = join(directory, "outside");
+        mkdirSync(linked);
+        mkdirSync(outside);
+        symlinkSync(outside, join(linked, ".ai"));
+        return ["init", linked, ...codexInit];
+      },
+    },
+    {
+      case: "a missing operator manifest for apply",
+      status: 1,
+      message: "No operator setup found",
+      argv: () => ["apply", "--target", target, "--yes"],
+    },
+    {
+      case: "a catalog file that is not JSON",
+      status: 2,
+      message: "Could not read --codex-catalog JSON file",
+      argv: () => {
+        const path = join(directory, "not-json.json");
+        writeFileSync(path, "not JSON");
+        return ["init", target, ...codexInit, "--codex-catalog", path];
+      },
+    },
+  ])(
+    "$case keeps exit $status",
+    ({ status, message, argv }) => {
+      const result = run(...argv());
+      expect(result.status, result.stderr).toBe(status);
+      expect(result.stderr).toContain(message);
+    },
+    60_000,
+  );
+
   it.each(["init", "setup", "apply"])(
     "%s prints an option error whose path holds a line feed as one escaped line",
     (command) => {
@@ -1929,7 +2111,7 @@ describe("--codex-fallback on the command line", () => {
       "--codex-catalog",
       lacking,
     );
-    expect(stopped.status).toBe(1);
+    expect(stopped.status).toBe(2);
     expect(stderrLines(stopped.stderr)).toEqual(STOP_TABLE);
     expect(readdirSync(target)).toEqual([]);
 
@@ -2227,7 +2409,7 @@ describe("--codex-fallback on the command line", () => {
       "--codex-fallback",
       "degrade",
     );
-    expect(applied.status).toBe(1);
+    expect(applied.status).toBe(2);
     expect(applied.stderr).toContain(
       "--codex-fallback degrade cannot proceed:",
     );
@@ -2250,7 +2432,7 @@ describe("--codex-fallback on the command line", () => {
       "--codex-catalog",
       lacking,
     );
-    expect(stopped.status).toBe(1);
+    expect(stopped.status).toBe(2);
     expect(stderrLines(stopped.stderr)).toEqual(STOP_TABLE);
     expect(readdirSync(target)).toEqual([]);
 

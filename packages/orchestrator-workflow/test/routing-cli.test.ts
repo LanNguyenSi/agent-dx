@@ -166,6 +166,97 @@ describe("routing command flags", () => {
     },
   );
 
+  it.each(
+    ["small", "balanced", "strong"].flatMap((model) =>
+      ["init", "setup", "apply"].map((command) => ({ model, command })),
+    ),
+  )(
+    "rejects a --routing Codex leaf that names the class $model on $command, and writes nothing",
+    ({ model, command }) => {
+      home = join(directory, `operator-class-${command}-${model}`);
+      const routing = jsonFile(`class-${command}-${model}`, {
+        codex: { implementer: { medium: leaf(model) } },
+      });
+      // `apply` runs against a real stored default set, so the refusal is
+      // shown to leave that record alone too.
+      if (command === "apply") ok("setup", "--harness", "codex");
+      const manifestPath = join(home, "manifest.json");
+      const before = existsSync(manifestPath)
+        ? readFileSync(manifestPath, "utf8")
+        : undefined;
+      const result = run(
+        ...(command === "init"
+          ? ["init", target, "--harness", "codex"]
+          : command === "setup"
+            ? ["setup", "--harness", "codex"]
+            : ["apply", "--target", target, "--harness", "codex"]),
+        "--routing",
+        routing,
+      );
+      expect(result.status, result.stderr).toBe(2);
+      expect(result.stderr).toContain(
+        "routing.codex.implementer.medium.model must not use an internal Codex alias",
+      );
+      expect(readdirSync(target)).toEqual([]);
+      const after = existsSync(manifestPath)
+        ? readFileSync(manifestPath, "utf8")
+        : undefined;
+      expect(after).toBe(before);
+      if (command === "setup") expect(after).toBeUndefined();
+    },
+  );
+
+  it.each([
+    {
+      case: "an operator manifest",
+      exercise: () => {
+        updateOperatorManifest(home, () =>
+          createOperatorManifest({
+            harnesses: ["codex"],
+            profile: "minimal",
+            tiers: false,
+            models: { ...DEFAULT_MODELS },
+            routing: { codex: { implementer: { medium: leaf("balanced") } } },
+          }),
+        );
+        ok("apply", "--target", target);
+        expect(
+          JSON.parse(readFileSync(join(home, "manifest.json"), "utf8")).defaults
+            .routing.codex.implementer.medium,
+        ).toEqual({ model: "balanced", effort: "high" });
+        expect(
+          readInstalledManifest(target)?.routing?.codex?.implementer?.medium,
+        ).toEqual({ model: "balanced", effort: "high" });
+      },
+    },
+    {
+      case: "a repository manifest",
+      exercise: () => {
+        ok(
+          "init",
+          target,
+          "--harness",
+          "codex",
+          "--profile",
+          "minimal",
+          "--no-tiers",
+        );
+        const manifestPath = join(target, MANIFEST_PATH);
+        const recorded = JSON.parse(readFileSync(manifestPath, "utf8"));
+        recorded.routing.codex.implementer.medium.model = "balanced";
+        writeFileSync(manifestPath, JSON.stringify(recorded));
+        ok("init", target);
+        expect(
+          readInstalledManifest(target)?.routing?.codex?.implementer?.medium
+            ?.model,
+        ).toBe("balanced");
+      },
+    },
+  ])(
+    "still reads $case that records a Codex class name as a leaf model",
+    ({ exercise }) => exercise(),
+  );
+
   it("uses aliases in setup and apply without replacing omitted legacy pins", () => {
     const balanced = jsonFile("balanced-alias", { balanced: "gpt-balanced" });
     const small = jsonFile("small-alias", { small: "gpt-small" });

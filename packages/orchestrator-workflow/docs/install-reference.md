@@ -122,11 +122,14 @@ version is skipped before its entry is touched). The rules:
 
 `init`, `setup`, and `apply` exit `2` when an option file (`--routing`,
 `--codex-models`, `--codex-catalog`) cannot be read or parsed as JSON, or
-when a `--routing` or `--codex-models` file fails validation, or when `--codex-fallback` is neither `stop` nor `degrade`; `apply` also
+when a `--routing` or `--codex-models` file fails validation (a `--routing`
+Codex leaf that names an internal class, `small`, `balanced` or `strong`, as
+its model is such a failure), or when `--codex-fallback` is neither `stop` nor
+`degrade`; `apply` also
 exits `2` for `--pin` combined with `--unpin`, or for a `--pin` value that is
 empty or contains whitespace. When Codex is a selected harness, a
 `--codex-catalog` file with an invalid shape, or one missing a selected Codex
-model or effort, exits `2` for `setup` and `1` for `init` and `apply` (a missing model does not end the run when `--codex-fallback degrade` finds a substitute for every affected leaf); without
+model or effort, exits `2` for all three commands (a missing model does not end the run when `--codex-fallback degrade` finds a substitute for every affected leaf); without
 Codex the catalog is parsed but not checked. Any other failure exits
 `1`, for example a missing target directory, an unknown harness or profile,
 a missing or unreadable operator manifest for `apply`, a symbolic link on a
