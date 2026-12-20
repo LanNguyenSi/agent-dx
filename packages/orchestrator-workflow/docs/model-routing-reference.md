@@ -124,8 +124,11 @@ leaf must name a tier its role supports (see [Effort tiers](#effort-tiers))
 and contain exactly `model` and `effort`, with `effort` one of `low`, `medium`,
 `high`, or `xhigh`. A model is a plain id without whitespace. opencode leaves
 need a `provider/model` id, and Codex leaves cannot use a Claude alias
-(`sonnet`, `opus`, `haiku`, `fable`). Any other key is rejected, and the error names
-the valid values.
+(`sonnet`, `opus`, `haiku`, `fable`). A Codex leaf names a concrete Codex model
+id: the internal class names `small`, `balanced` and `strong` are inputs of
+`--codex-models`, which maps them to ids, and a `--routing` leaf that names one
+is rejected like any other invalid leaf, with the error naming that leaf. Any
+other key is rejected, and the error names the valid values.
 
 An omitted `--routing` preserves the exact persisted map on a re-install.
 Changing one leaf leaves the others intact, which makes a previous manifest a
@@ -184,7 +187,8 @@ view describes what the binary knows and does not prove account entitlement.
 The bundled `assets/codex-models.json` maps the internal aliases `small`,
 `balanced`, and `strong` to the shipped concrete IDs. These aliases are
 installer inputs only: native agent files and manifests always record the
-resolved concrete ID. To migrate only selected classes, pass a sparse JSON
+resolved concrete ID, and `--routing` accepts the concrete IDs only, never a
+class name. To migrate only selected classes, pass a sparse JSON
 file through `--codex-models <json-file>`, for example
 `{"balanced":"gpt-example"}`. It creates complete routing leaves with each
 matching leaf's default effort from the table above; it does not alter omitted aliases or a plain

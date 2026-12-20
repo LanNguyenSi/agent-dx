@@ -1,5 +1,6 @@
 # Bundle log
 
+- 2026-12-20T15:09:01Z, exit code 2 for a Codex catalog mismatch on every command, and `--routing` refuses the internal class names: `init` and `apply` call the install through a small wrapper in `src/cli.ts`, so the cited call changed its text and the citations below it moved (re-pointed with okf-kit repoint, one by hand). The bundle names no exit code for a catalog mismatch; no statement changed. Re-stamped install-fence-mechanics.md, model-preselection.md, operator-install-and-registry.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
 - 2026-12-19T13:44:45Z, re-verified after one new [Unreleased] entry in CHANGELOG.md (the evaluation sweep calls lsof without host name lookups): the docs cite the changelog by version heading only, no statement changed.
 - 2026-12-19T10:58:50Z, Re-stamped five docs after the 0.66.0 release cut: the cited lines of `README.md` and `INSTALL-AGENT.md` did not move, only the pinned version, the Node floor and the changelog heading changed.
 - 2026-12-19T09:52:46Z, Re-verified model-preselection, review-gate-and-waivers, run-state-lifecycle-and-markers and subagent-contracts-superset after a wording change in the marker comparison of run-state-and-harness.md and in the header comment of run-state.ts; no cited line moved and no claim changed.

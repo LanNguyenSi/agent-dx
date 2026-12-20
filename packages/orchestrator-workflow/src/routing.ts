@@ -279,6 +279,11 @@ function parseSelection(
  * Parses one strict, sparse routing layer. It deliberately never drops
  * unrecognised data: a typo in a harness, role, tier, or selection is an
  * error so configuration can be fixed before an installation changes files.
+ *
+ * A Codex leaf may name an internal alias class here: this parser is also how
+ * a stored manifest is read, and one that already recorded such a value has to
+ * stay readable. The `--routing` option file is what refuses them, see
+ * {@link parseRoutingOption}.
  */
 export function parseRouting(value: unknown): HarnessRouting {
   if (!isRecord(value)) {
@@ -325,6 +330,28 @@ export function parseRouting(value: unknown): HarnessRouting {
     result[harnessName] = roleRouting;
   }
   return result;
+}
+
+/**
+ * Parses the file behind `--routing`: {@link parseRouting} with every Codex
+ * leaf additionally required to name a concrete model id. The internal alias
+ * classes (`small`, `balanced`, `strong`) name a class, not a model, and only
+ * `--codex-models` maps them to ids, so a leaf that named one would record and
+ * render that word as the model of the installed file. The check is on this
+ * option file alone, never in {@link parseRouting}, so a stored manifest that
+ * already records such a value keeps reading as before.
+ */
+export function parseRoutingOption(value: unknown): HarnessRouting {
+  const routing = parseRouting(value);
+  for (const [roleName, tiers] of Object.entries(routing.codex ?? {})) {
+    for (const [tierName, selection] of Object.entries(tiers ?? {})) {
+      assertConcreteCodexModelId(
+        selection.model,
+        `routing.codex.${roleName}.${tierName}`,
+      );
+    }
+  }
+  return routing;
 }
 
 /** Deeply merges sparse routing layers without mutating any input layer. */
@@ -495,6 +522,20 @@ export interface CatalogModel {
   supportWarning?: string;
 }
 
+/**
+ * Why a supplied Codex capability catalog cannot serve the install: its
+ * shape, a model it does not offer at all, or a reasoning effort it does not
+ * list. The kind, not the message text, is what makes a command end with the
+ * catalog's exit code, so every failure that comes out of a catalog check
+ * carries this class (`CodexFallbackError`, the stop table, extends it).
+ */
+export class CodexCatalogError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CodexCatalogError";
+  }
+}
+
 export function normalizeCodexCatalog(
   catalog: unknown,
 ): Map<string, CatalogModel> {
@@ -504,7 +545,7 @@ export function normalizeCodexCatalog(
       ? catalog.models
       : undefined;
   if (!Array.isArray(modelsValue)) {
-    throw new Error(
+    throw new CodexCatalogError(
       "Codex catalog must be an array of models or an object with a models array",
     );
   }
@@ -516,12 +557,12 @@ export function normalizeCodexCatalog(
       typeof modelValue.slug !== "string" ||
       modelValue.slug.trim() === ""
     ) {
-      throw new Error(
+      throw new CodexCatalogError(
         `Codex catalog model at index ${index} must have a non-empty slug`,
       );
     }
     if (models.has(modelValue.slug)) {
-      throw new Error(
+      throw new CodexCatalogError(
         `Codex catalog contains duplicate model slug "${modelValue.slug}"`,
       );
     }
@@ -535,14 +576,14 @@ export function normalizeCodexCatalog(
       continue;
     }
     if (!Array.isArray(support)) {
-      throw new Error(
+      throw new CodexCatalogError(
         `Codex catalog model "${modelValue.slug}" has malformed supported_reasoning_levels`,
       );
     }
     const efforts = new Set<string>();
     for (const level of support) {
       if (!isRecord(level) || typeof level.effort !== "string") {
-        throw new Error(
+        throw new CodexCatalogError(
           `Codex catalog model "${modelValue.slug}" has malformed reasoning-effort support`,
         );
       }
@@ -578,7 +619,7 @@ export function validateCodexCatalog(
       if (selection === undefined) continue;
       const model = models.get(selection.model);
       if (model === undefined) {
-        throw new Error(
+        throw new CodexCatalogError(
           `Codex model "${selection.model}" selected for ${role}/${tier} is unavailable in the supplied catalog`,
         );
       }
@@ -602,7 +643,7 @@ export function codexLeafEffortWarning(
 ): string | undefined {
   if (model.supportWarning !== undefined) return model.supportWarning;
   if (!model.supportedEfforts?.has(selection.effort)) {
-    throw new Error(
+    throw new CodexCatalogError(
       `Codex model "${selection.model}" does not support reasoning effort "${selection.effort}" selected for ${role}/${tier}`,
     );
   }

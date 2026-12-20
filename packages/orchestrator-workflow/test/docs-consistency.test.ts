@@ -3161,7 +3161,7 @@ describe("operator-install-and-registry.md's apply section states the pin gate's
       /cli\.ts:\d+(?:-\d+)?#"Repository is pinned at"/,
     );
     const runInitCitation = applySection.search(
-      /cli\.ts:\d+(?:-\d+)?#"const report = runInit\(\{"/,
+      /cli\.ts:\d+(?:-\d+)?#"const report = runInitExitOnCatalogFailure\(\{"/,
     );
     expect(gateCitation, "pin-gate citation missing").toBeGreaterThanOrEqual(0);
     expect(runInitCitation, "runInit citation missing").toBeGreaterThan(
@@ -3197,7 +3197,7 @@ describe("operator-install-and-registry.md's apply section states the pin gate's
     ).toBeGreaterThan(pinGateIfIndex);
 
     const runInitIndex = cliSource.indexOf(
-      "const report = runInit({",
+      "const report = runInitExitOnCatalogFailure({",
       pinGateIfIndex,
     );
     expect(
@@ -5224,8 +5224,8 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     doc: "operator-install-and-registry.md",
     kind: "duplicate-citation",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 1627,
-    end: 1638,
+    start: 1634,
+    end: 1645,
     anchorKey: "3378a4b9",
     paragraphLine: 339,
     secondCitationLine: 347,
@@ -5800,61 +5800,61 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     doc: "operator-install-and-registry.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 1113,
-    end: 1113,
+    start: 1120,
+    end: 1120,
     anchorKey: "39280272",
     paragraphLine: 181,
-    uncitedLines: [1639],
+    uncitedLines: [1646],
     claim:
-      "the sentence describes the `apply` command registering its target; line 1113 is `apply`'s own `upsertOperatorTarget` call, while uncited 1639 is the byte-identical call inside the `adopt` command, a different command the sentence does not name.",
+      "the sentence describes the `apply` command registering its target; line 1120 is `apply`'s own `upsertOperatorTarget` call, while uncited 1646 is the byte-identical call inside the `adopt` command, a different command the sentence does not name.",
   },
   {
     doc: "operator-install-and-registry.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 1054,
-    end: 1054,
-    anchorKey: "6e2a7d4e",
+    start: 1060,
+    end: 1060,
+    anchorKey: "ea995141",
     paragraphLine: 235,
-    uncitedLines: [329],
+    uncitedLines: [334],
     claim:
-      "the sentence describes the pin gate sitting above `apply`'s own `runInit` call; line 1054 is `apply`'s own call, while uncited 329 is the byte-identical call inside the plain `init` command, a different command with no pin gate that the sentence does not name.",
+      "the sentence describes the pin gate sitting above `apply`'s own `runInit` call; line 1060 is `apply`'s own call, while uncited 334 is the byte-identical call inside the plain `init` command, a different command with no pin gate that the sentence does not name.",
   },
   {
     doc: "operator-install-and-registry.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 897,
-    end: 897,
+    start: 903,
+    end: 903,
     anchorKey: "ff006a49",
     paragraphLine: 241,
-    uncitedLines: [1282, 1671],
+    uncitedLines: [1289, 1678],
     claim:
-      'line 897 cites ``Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; b…`; uncited 1282 and 1671 is instead line 1282 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`; and line 1671 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`, a different site the citing sentence never names.',
+      'line 903 cites ``Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; b…`; uncited 1289 and 1678 is instead line 1289 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`; and line 1678 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`, a different site the citing sentence never names.',
   },
   {
     doc: "operator-install-and-registry.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 904,
-    end: 904,
+    start: 910,
+    end: 910,
     anchorKey: "16d2e79a",
     paragraphLine: 242,
-    uncitedLines: [1271],
+    uncitedLines: [1278],
     claim:
-      "the sentence describes `apply`'s own absent-operator-manifest error path; line 904 is that command's console.error call, while uncited 1271 is the byte-identical message inside `doctor`'s own no-operator-manifest error path, a different command the sentence does not name.",
+      "the sentence describes `apply`'s own absent-operator-manifest error path; line 910 is that command's console.error call, while uncited 1278 is the byte-identical message inside `doctor`'s own no-operator-manifest error path, a different command the sentence does not name.",
   },
   {
     doc: "operator-install-and-registry.md",
     kind: "distant-duplicate-anchor",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 109,
-    end: 112,
+    start: 110,
+    end: 113,
     anchorKey: "b74f7510",
     paragraphLine: 243,
-    uncitedLines: [1521],
+    uncitedLines: [1528],
     claim:
-      "line 112 cites `console.error(`Target is not a directory: ${esc(targetDir)}`);`; uncited 1521 is instead line 1521 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
+      "line 113 cites `console.error(`Target is not a directory: ${esc(targetDir)}`);`; uncited 1528 is instead line 1528 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
   },
   {
     doc: "review-gate-and-waivers.md",

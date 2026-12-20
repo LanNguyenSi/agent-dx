@@ -22,10 +22,11 @@ import { DEFAULT_MODELS, PROFILES } from "./models.js";
 import { MANIFEST_PATH, readInstalledManifest, runInit } from "./init.js";
 import type { Manifest } from "./init.js";
 import {
+  CodexCatalogError,
   codexModelsRoutingPatch,
   mergeRouting,
   parseCodexModelCandidates,
-  parseRouting,
+  parseRoutingOption,
 } from "./routing.js";
 import {
   codexCatalogWarnings,
@@ -125,10 +126,14 @@ function readJsonOption(path: string, option: string): unknown {
   }
 }
 
+/**
+ * The `--routing` file, refused when a Codex leaf names an internal alias
+ * class instead of a model id; see `parseRoutingOption`.
+ */
 function routingOption(path: string | undefined): HarnessRouting | undefined {
   return path === undefined
     ? undefined
-    : parseRouting(readJsonOption(path, "--routing"));
+    : parseRoutingOption(readJsonOption(path, "--routing"));
 }
 
 /**
@@ -326,7 +331,7 @@ program
         process.stderr.write(`${esc(w)}\n`);
       }
 
-      const report = runInit({
+      const report = runInitExitOnCatalogFailure({
         targetDir,
         harnesses,
         models,
@@ -341,6 +346,7 @@ program
         codexFallback: codexFallback.fallback,
         codexModelCandidates: codexFallback.candidates,
       });
+      if (!report) return;
 
       showPaths("Created", report.written);
       showPaths("Updated", report.updated);
@@ -1051,7 +1057,7 @@ program
             ? PACKAGE_VERSION
             : undefined;
 
-      const report = runInit({
+      const report = runInitExitOnCatalogFailure({
         targetDir,
         harnesses,
         models,
@@ -1067,6 +1073,7 @@ program
         codexModelCandidates: codexFallback.candidates,
         pin,
       });
+      if (!report) return;
 
       showPaths("Created", report.written);
       showPaths("Updated", report.updated);
@@ -2221,6 +2228,31 @@ program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(errorText(error));
   process.exitCode = 1;
 });
+
+/**
+ * `runInit` for `init` and `apply`. A catalog that cannot serve the selected
+ * Codex leaves (an invalid shape, a model it lacks, an effort a model does not
+ * list) throws a {@link CodexCatalogError} out of it, before its first write:
+ * that failure ends the command with exit code `2`, like every catalog failure
+ * the option reading at the top of each command already reports, with the same
+ * message and nothing written. The class tells it apart from every other
+ * failure of the install (a missing target directory, a symbolic link below
+ * the target, a damaged manifest), which all keep exiting
+ * `1`; `setup` needs no wrapper, it runs its own catalog check and already
+ * exits `2` on it.
+ */
+function runInitExitOnCatalogFailure(
+  options: Parameters<typeof runInit>[0],
+): ReturnType<typeof runInit> | undefined {
+  try {
+    return runInit(options);
+  } catch (error) {
+    if (!(error instanceof CodexCatalogError)) throw error;
+    console.error(errorText(error));
+    process.exitCode = 2;
+    return undefined;
+  }
+}
 
 function codexModelsOption(
   path: string | undefined,
