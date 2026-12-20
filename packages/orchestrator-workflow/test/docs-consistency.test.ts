@@ -3161,7 +3161,7 @@ describe("operator-install-and-registry.md's apply section states the pin gate's
       /cli\.ts:\d+(?:-\d+)?#"Repository is pinned at"/,
     );
     const runInitCitation = applySection.search(
-      /cli\.ts:\d+(?:-\d+)?#"const report = runInit\(\{"/,
+      /cli\.ts:\d+(?:-\d+)?#"const report = runInitExitOnCatalogFailure\(\{"/,
     );
     expect(gateCitation, "pin-gate citation missing").toBeGreaterThanOrEqual(0);
     expect(runInitCitation, "runInit citation missing").toBeGreaterThan(
@@ -3197,7 +3197,7 @@ describe("operator-install-and-registry.md's apply section states the pin gate's
     ).toBeGreaterThan(pinGateIfIndex);
 
     const runInitIndex = cliSource.indexOf(
-      "const report = runInit({",
+      "const report = runInitExitOnCatalogFailure({",
       pinGateIfIndex,
     );
     expect(
@@ -5224,8 +5224,8 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     doc: "operator-install-and-registry.md",
     kind: "duplicate-citation",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 1627,
-    end: 1638,
+    start: 1634,
+    end: 1645,
     anchorKey: "3378a4b9",
     paragraphLine: 339,
     secondCitationLine: 347,
