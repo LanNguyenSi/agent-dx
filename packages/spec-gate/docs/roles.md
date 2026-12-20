@@ -139,8 +139,8 @@ it also re-reads every statement that lists or describes these results,
 whether or not it names the id. It compares three things: the same input has
 the same result in the criterion and in the row's input and expected value, a
 row still fails for an implementation that breaks the changed criterion, and
-no two statements give different results for the same input, while every list
-of results names the same set. It fixes a mismatch in the same pass and checks
+no two statements give different results for the same input, while every full list
+of the same results names the same set. It fixes a mismatch in the same pass and checks
 the newly edited ids again; a mismatch only a person can settle becomes a
 question, not a silent choice. It names the edited ids and the rows and
 statements it re-checked in `summary`; the return has no field for this.

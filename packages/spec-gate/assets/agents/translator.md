@@ -101,8 +101,8 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   not it names the id. Compare three things: the same input has the same
   result in the criterion and in the row's input and expected value, a row
   still fails for an implementation that breaks the changed criterion, and no
-  two statements give different results for the same input, while every list
-  of results names the same set. Fix a mismatch in the same pass and check
+  two statements give different results for the same input, while every full list
+  of the same results names the same set. Fix a mismatch in the same pass and check
   the newly edited ids again; a mismatch only a person can settle becomes a
   question, not a silent choice. Name the edited ids and the rows and
   statements you re-checked in `summary`.
