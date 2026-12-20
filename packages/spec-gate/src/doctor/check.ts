@@ -193,7 +193,7 @@ function approver(config: ConfigState): Read {
   const agents = config.kind === "ok" ? config.value.agent_identities : [];
   const disabled =
     config.kind === "ok" && config.value.approval === "none"
-      ? " The settings say approval: none: approve-check never reports an approval for such a repository."
+      ? "; the settings say approval: none, so approve-check never reports an approval for such a repository"
       : "";
   if (agents.length === 0) {
     return {
@@ -312,7 +312,7 @@ function commandSet(
 function settings(config: ConfigState): Read {
   const disabled =
     config.kind === "ok" && config.value.approval === "none"
-      ? " The settings say approval: none: approve-check never reports an approval for such a repository."
+      ? "; the settings say approval: none, so approve-check never reports an approval for such a repository"
       : "";
   switch (config.kind) {
     case "ok":

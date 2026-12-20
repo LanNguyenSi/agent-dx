@@ -129,16 +129,21 @@ function readyFiles(over: Record<string, Change> = {}): Record<string, Change> {
 }
 
 /**
- * A repository whose `--default-ref` commit holds `refFiles` and whose HEAD
- * holds `headFiles` on top: the two differ, so a read that went to HEAD or to
- * the merge base instead of the default ref shows up.
+ * A repository where only the `--default-ref` commit holds `refFiles`, and every
+ * other place a read could wrongly go to (the merge base, HEAD and the work
+ * tree) holds `elsewhere`: the default branch has moved on since HEAD left it.
  */
-async function splitRepo(
+async function divergedRepo(
   refFiles: Record<string, Change>,
-  headFiles: Record<string, Change>,
+  elsewhere: Record<string, Change>,
 ): Promise<Repo> {
-  const r = await repo(refFiles);
-  await r.commit(headFiles, "on HEAD");
+  const r = await repo(elsewhere);
+  const base = await r.head();
+  await r.commit(refFiles, "the default branch moves on");
+  await r.setRef(REMOTE_MAIN, await r.head());
+  await r.checkout("work", base);
+  await r.commit({ "work.md": "work\n" }, "on HEAD");
+  expect(await r.sh("merge-base", "HEAD", REMOTE_MAIN)).toBe(base);
   return r;
 }
 
@@ -402,14 +407,14 @@ describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
     );
     expect(state).toBe("met");
     expect(why).toContain("approval: none");
-    // The only claim about that setting is the one approve-check makes: it
-    // never reports an approval for such a repository.
-    expect(why).toContain("approve-check never reports an approval");
-    expect(why.match(/\.$/)).not.toBeNull();
-    const settingsWhy = reason(report, "settings");
-    expect(settingsWhy).toContain("approve-check never reports an approval");
-    expect(settingsWhy.match(/\.$/)).not.toBeNull();
-    expect(settingsWhy).not.toContain("other entries");
+    // Both reasons that name the setting end with the one true claim about it,
+    // joined to the sentence before.
+    const named =
+      "; the settings say approval: none, so approve-check never reports an approval for such a repository";
+    expect(why.endsWith(`actually uses${named}`)).toBe(true);
+    expect(reason(report, "settings")).toBe(
+      `.spec-gate/config.yaml at the default ref is present and valid${named}`,
+    );
   });
 
   it("an invalid settings file leaves the approver unknown, not met", async () => {
@@ -575,29 +580,26 @@ describe(
 
     it.each([
       [
-        "valid at the default ref and invalid or absent at HEAD",
+        "valid there, invalid or absent elsewhere",
         readyFiles(),
-        {
-          ".spec-gate/config.yaml": 'approvers: "alice"\n',
-          ".spec-gate/commands.yaml": null,
-        },
+        { ".spec-gate/config.yaml": 'approvers: "alice"\n' },
         "met",
       ],
       [
-        "absent at the default ref and valid at HEAD",
-        {},
+        "absent there, valid elsewhere",
+        { ".spec-gate/config.yaml": null, ".spec-gate/commands.yaml": null },
         readyFiles(),
         "not-met",
       ],
     ])(
-      "read at the default ref, never at HEAD: %s",
+      "read at the default ref, never at HEAD, the merge base or the work tree: %s",
       async (
         _what: string,
         refFiles: Record<string, Change>,
-        headFiles: Record<string, Change>,
+        elsewhere: Record<string, Change>,
         expected: string,
       ) => {
-        const r = await splitRepo(refFiles, headFiles);
+        const r = await divergedRepo(refFiles, elsewhere);
         const run = await doctor([
           "--repo",
           r.dir,
@@ -838,10 +840,10 @@ describe("spec-gate doctor: it writes nothing", { timeout: 60_000 }, () => {
     const r = await repo(
       readyFiles({ ".gitignore": "specs/*/bindings.log\n" }),
     );
-    // Warm the index before the listing: a git command of the run may refresh
-    // stat data in .git/index, and an index that is already up to date leaves
-    // nothing to write.
-    await git(r.dir, ["status", "--porcelain"]);
+    // The index holds stale stat data of this file, so a git command of the
+    // run that refreshes the index would rewrite .git/index and show up.
+    const stale = new Date("2001-01-01T00:00:00Z");
+    fs.utimesSync(path.join(r.dir, "README.md"), stale, stale);
     const before = listing(r.dir);
     const run = await doctor(
       ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...host()],

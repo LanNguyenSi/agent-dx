@@ -4,8 +4,9 @@
  * of the five has a reader outcome that makes it `unknown` and never one that
  * makes it `met`. The readers are replaced here, so every unreadable source is
  * shown to the check directly; the end-to-end form of the same states is in
- * `cli.test.ts`. The last two tests show that a run whose output would hold
- * the token is withheld whole, on stdout and on stderr.
+ * `cli.test.ts`. Two more blocks show that a run whose output would hold the
+ * token is withheld whole, on stdout and on stderr, and that the time limit
+ * reaches the host adapter.
  */
 import { describe, expect, it } from "vitest";
 import { LintGitError, type IgnoreVerdict } from "../../src/lint/git/exec.js";
