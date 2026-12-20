@@ -66,4 +66,4 @@ These artifacts are tool-agnostic and bilingual. Adapt them to your harness, CI 
 
 This is a living document. Feedback, corrections and additions are welcome via Issues and Pull Requests.
 
-**License:** CC BY 4.0
+**License:** CC BY 4.0, see [LICENSE](LICENSE).

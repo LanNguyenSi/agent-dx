@@ -9,6 +9,8 @@ an agent safe, narrow versions of those jobs. Every command prints one short
 JSON result and a stable exit code, so the agent reads a verdict instead of a
 log. People can read the same output, but the primary caller is another agent.
 
+`agent-primitives` is a command-line tool only: it has no supported library API.
+
 ## What it does
 
 The commands, grouped by the job they do:

@@ -32,6 +32,7 @@ The monorepo is mixed:
 
 - **`git-batch-cli`** is plain JavaScript without a build step: `cd agent-dx/packages/git-batch-cli && npm install && npm test`.
 
+- **OKF bundle**: the repository root has no OKF bundle on purpose; the one maintained bundle is `packages/orchestrator-workflow/docs/okf`.
 - **Doc-only packages** (`agentic-coding-playbook`, `agent-engineering-playbook`): no install step to edit Markdown. Pull requests that touch them build the playbook site, which fails on a relative link whose target does not exist; to check locally, run `cd site && npm ci && npm run build` (see [Repo layout](docs/repo-layout.md#playbook-site)). The `placement-guard` job also checks Markdown in `agentic-coding-playbook` and every package README (see [CI checks](docs/ci-checks.md)).
 
 Each package is self-contained, no root install.

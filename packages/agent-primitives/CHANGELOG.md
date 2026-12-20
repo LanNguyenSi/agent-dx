@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The README states that the package is a command-line tool with no supported library API**, and `docs/output-shape.md` no longer invites a library caller to import `dist/index.js`. The bare import still does not resolve and files still resolve through the `./*` entry.
+
 ## [0.27.0] - 2026-12-19
 
 ### Changed

@@ -17,8 +17,8 @@ name: workflow-guard
 # 40-hex SHA (it asserts `job.workflow_ref` is `<job.workflow_repository>/.github/workflows/<file>@<job.workflow_sha>`), so a
 # branch-pinned `uses:` cannot silently run the branch head. A composite
 # action under packages/slop-detector/action already exists for steps inside a
-# caller's own job; it runs with the caller job's permissions and needs the
-# caller to supply checkout and Node steps. This workflow runs in its own job
+# caller's own job; it runs in the caller's job with that job's permissions,
+# needs the caller's checkout, and sets up Node itself. This workflow runs in its own job
 # with `contents: read` only and sets up Node itself.
 #
 # Contexts used, all documented in GitHub's "Contexts" reference
