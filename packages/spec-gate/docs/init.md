@@ -64,8 +64,8 @@ it does.
 ## Write rules
 
 For each file, below the target directory (`AGENTS.md` has its own rules, in
-[The `AGENTS.md` section](#the-agentsmd-section), and is never replaced as a
-whole):
+[The `AGENTS.md` section](#the-agentsmd-section); `init` never writes the
+planned text over it as a whole):
 
 | What is there | Result | Exit |
 |---|---|---|
@@ -330,10 +330,10 @@ every run without `--force`, and `conflicted` files are worth a comparison with
 the asset first.
 
 The ledger is `assets/init-ledger.json`, shipped with the package. It holds,
-for each release in which the rendered text of any file changed, the version
-that introduced it and the SHA-256 of the rendered bytes for every harness and
-every path in the table above. A release that changes no rendered file adds no
-entry; the entry of an earlier release stays in force until the next one. Each
+for each release in which the rendered text of any file or the `AGENTS.md`
+section changed, the version that introduced it and the SHA-256 of the rendered
+bytes for every harness and every path in the table above. A release that
+changes neither adds no entry; the entry of an earlier release stays in force until the next one. Each
 file is looked up on its own, so a tree with one old role file and a current
 skill reports the role file as `outdated` and the skill as `unchanged`.
 

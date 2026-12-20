@@ -4,11 +4,12 @@
  *
  * `assets/init-ledger.json` holds one entry per release in which the rendered
  * output of at least one file changed: the version that introduced it, and for
- * every harness and every target path the SHA-256 of the rendered bytes. A
- * release that changes no rendered file adds no entry. An entry whose release
- * shipped the `AGENTS.md` section also holds the SHA-256 of its text under
- * `sections`, keyed by the path; the entries before it have none. The last entry is the
- * output of the assets in the tree; a test fails when it is not, and
+ * every harness and every target path the SHA-256 of the rendered bytes. An
+ * entry whose release shipped the `AGENTS.md` section also holds the SHA-256 of
+ * its text under `sections`, keyed by the path; the entries of earlier
+ * releases have none. A release that changes neither a rendered file nor the
+ * section adds no entry. The last entry is the output of the assets in the
+ * tree; a test fails when it is not, and
  * `scripts/init-ledger.mjs` rewrites it. `docs/init.md` describes how the
  * install reads the ledger and `CONTRIBUTING.md` the release step.
  *

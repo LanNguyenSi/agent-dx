@@ -209,7 +209,7 @@ After step 1, run `npm run init-ledger -- --check --release` in
 bumped `package.json`, a label no release carries. It is a step here and not
 part of `scripts/check-release-changelogs.mjs`, which only reads changelogs.
 Commit the ledger with the release commit. A release that changes no
-rendered file adds nothing. orchestrator-workflow adds one:
+rendered file and not the section text adds nothing. orchestrator-workflow adds one:
 in the release commit, move every `npx orchestrator-workflow@<version>` pin in
 the files listed in `PIN_FILES` in
 `packages/orchestrator-workflow/test/root-readme-pin.test.ts` (the root
