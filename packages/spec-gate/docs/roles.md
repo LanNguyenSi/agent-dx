@@ -218,11 +218,11 @@ run is no proposal and no approval.
 The gates do not take a probe run for the real one. `propose`, `approve-check`,
 `export --format ow`, `closure` and `drift` refuse with `probe-artefact-present`
 while `review/coldread.probe.md` exists in the spec directory. The entry counts
-whatever it is: a regular file, a link or a directory, and a path that cannot be checked counts too. Only that name counts: a probe cold read archived with `spec-gate coldread archive --probe` sits under `review/history/` as `coldread.probe.r<n>.md` and stops nothing. `propose`, `export`
-and `closure` look at the work tree; `approve-check` looks at the commit it
+whatever it is: a regular file, a link or a directory, and a path that cannot be checked counts too. Only that name counts: a probe cold read archived with `spec-gate coldread archive --probe` sits under `review/history/` as `coldread.probe.r<n>.md` and stops nothing. `propose`, `export`,
+`closure` and `drift` look at the work tree; `approve-check` looks at the commit it
 judges (the head of the pull request, or the tip of the default branch after
-the merge); `drift` looks at the commit of the default branch, not at the work
-tree. The real path is the one of the greenfield rule: a pull request
+the merge), and `drift --allow-unmerged` at the commit of the default branch
+alone. The real path is the one of the greenfield rule: a pull request
 adds the command set, and after it merges a new intake of the same ticket
 file with `--carry-from <old-id>` starts the run again under a new spec id.
 The carry-over copies only the files it lists, so the probe file stays behind
