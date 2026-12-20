@@ -7,6 +7,7 @@ import { runApproveCheck } from "./approve/index.js";
 import { holdsToken, readToken, TOKEN_VARIABLE } from "./cli-host.js";
 import { maskOptionValues } from "./cli-output.js";
 import { closureNotice, runClosure } from "./closure/index.js";
+import { runDoctor } from "./doctor/verb.js";
 import { runDrift } from "./drift/index.js";
 import {
   DigestError,
@@ -77,6 +78,7 @@ const GIT_VERBS: ReadonlySet<string> = new Set([
   "export",
   "closure",
   "drift",
+  "doctor",
   "plan-evidence",
   "approve-check",
 ]);
@@ -1304,6 +1306,67 @@ program
     },
   );
 
+// `doctor` follows the exit codes of `repo-check`: 0 only when every
+// prerequisite is met, 1 when one is not-met or unknown, and 2 for a usage
+// error or a refusal, with nothing on stdout. It is read-only and writes
+// nothing, locally or on the host. The two git flags are required; the host
+// flags are the optional add-on `init` has, and the token is read from
+// `GITHUB_TOKEN` only (there is no option for it, so a `--token` given by
+// mistake is an unknown option, its value masked, and the verb exits 2).
+program
+  .command("doctor")
+  .description(
+    "print one JSON report line (spec-gate-doctor/1) that says, before the first intake, whether a repository is ready for an approved spec: a review the host enforces on the default branch, an approver that is not an agent identity, a bindings.log that git does not ignore, and a command set and settings present and valid at the default ref; one entry per prerequisite in a fixed order, each met, not-met or unknown with a reason, and an overall ok; read-only, it writes nothing. With --github-repo and --branch it asks the host the review-enforcement question init asks, the token read from GITHUB_TOKEN only; without them that entry is unknown. Exits 0 only when every entry is met, 1 when one is not-met or unknown, 2 on a usage error or refusal",
+  )
+  .requiredOption(
+    "--repo <dir>",
+    "the trusted checkout root, as for lint; the settings and command set are read at the --default-ref commit of this repository, never from the work tree",
+  )
+  .requiredOption(
+    "--default-ref <ref>",
+    "full ref name of the fetched default branch, as for lint; the settings and command set are read at its commit",
+  )
+  .option(
+    "--github-repo <owner/name>",
+    "with --branch: ask this GitHub repository whether a review is enforced on the branch; the token is read from the environment variable GITHUB_TOKEN only",
+  )
+  .option(
+    "--branch <name>",
+    "with --github-repo: the branch whose review enforcement is asked for, usually the default branch",
+  )
+  .option(
+    "--api-url <url>",
+    "with --github-repo: the API root of the host (default: https://api.github.com); https, or http for a loopback host",
+  )
+  .exitOverride((err: CommanderError) => {
+    throw err;
+  })
+  .action(
+    async (options: {
+      repo: string;
+      defaultRef: string;
+      githubRepo?: string;
+      branch?: string;
+      apiUrl?: string;
+    }) => {
+      const run = await runDoctor(
+        {
+          repo: options.repo,
+          defaultRef: options.defaultRef,
+          ...(options.githubRepo !== undefined
+            ? { githubRepo: options.githubRepo }
+            : {}),
+          ...(options.branch !== undefined ? { branch: options.branch } : {}),
+          ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
+        },
+        process.env,
+      );
+      if (run.stdout !== "") process.stdout.write(run.stdout);
+      if (run.stderr !== "") process.stderr.write(run.stderr);
+      process.exitCode = run.exitCode;
+    },
+  );
+
 // `approve-check` exits 0 only for a report that says approved, 1 for a
 // report that does not, and 2 for a usage error, a refusal or an exception.
 // The token is read from the environment and has no option. An option the
@@ -1397,7 +1460,7 @@ try {
   await program.parseAsync();
 } catch (err) {
   // Only `intake file`, `intake github`, `digest`, `triage`, `lint`, `lint-ack`, `propose`, `bind`,
-  // `repo-check`, `export`, `questions`, `answer`, `coldread archive`, `status`, `approve-check`, `closure`, `drift`, `plan-evidence` and
+  // `repo-check`, `export`, `questions`, `answer`, `coldread archive`, `status`, `approve-check`, `closure`, `drift`, `plan-evidence`, `doctor` and
   // `init` have exitOverride, so every CommanderError comes from one of them: help and
   // version keep their exit code 0, a usage error exits 2; anything else is
   // an unexpected exception and also exits 2.

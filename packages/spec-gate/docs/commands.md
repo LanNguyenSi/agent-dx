@@ -22,7 +22,7 @@ that wrote it.
 ## The git calls of every verb
 
 Every verb that starts git (`intake file`, `intake github`, `digest`, `lint`,
-`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `export`, `closure`, `drift`, `plan-evidence` and
+`propose`, `bind`, `answer`, `coldread archive`, `repo-check`, `doctor`, `export`, `closure`, `drift`, `plan-evidence` and
 `approve-check`) starts it the same way. The program is the first `git` on
 `PATH` that is found at an absolute entry; an empty entry, `.` and any other
 relative entry of `PATH` are skipped, and no `git` is looked for in the
@@ -170,6 +170,7 @@ refused. For a checkout that fetched `develop` from `origin` that is
 - `spec-gate lint <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate propose <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate repo-check --repo <dir> --default-ref refs/remotes/origin/develop`
+- `spec-gate doctor --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate export <spec-dir> --format ow --repo <dir> --default-ref refs/remotes/origin/develop`
 - `spec-gate approve-check <spec-dir> --repo <dir> --default-ref refs/remotes/origin/develop --github-repo <owner/name> --pr <number>`
   (also with `--merged`)
@@ -414,6 +415,69 @@ diff base, of the default-branch tip or of `HEAD`) is `specs-root-moved`
 every pull request, not only on spec pull requests; it is described in
 [lint.md](lint.md) ("Repository check"), the code lives in
 `src/repo/`.
+
+## doctor
+
+`spec-gate doctor --repo <dir> --default-ref <ref> [--github-repo
+<owner/name> --branch <name> [--api-url <url>]]` reports, read-only and before
+the first intake, whether a repository is ready to hold an approved spec: one
+JSON report line (`spec-gate-doctor/1`) with one entry per prerequisite in a
+fixed order, each with a stable id, a state and a reason, an overall `ok`, and
+`gate_version` last. A state is `met` when a source was read and proved the
+prerequisite, `not-met` when a source was read and showed it is not met, and
+`unknown` when the source could not be read or did not answer; `ok` is true only
+when every entry is `met`. The one place a reader's result becomes a state
+defaults to `unknown`, so nothing shows up as `met` unless it was read and
+proved. The verb writes nothing, locally or on the host.
+
+The entries, in their fixed order, the source each is read from and where, and
+what gives each state:
+
+| entry | source, and where it is read | `met` | `not-met` | `unknown` |
+| --- | --- | --- | --- | --- |
+| `review_enforcement` | the host, asked for `<owner/name>` and `<branch>` (host) | the host enforces a review on the branch (`enforced`) | the host reads the branch's rules and none requires an approving review (`not-enforced`) | the host flags are absent, the request fails, or the host reads neither a ruleset nor classic protection, which a branch with no rule at all reads the same way |
+| `approver` | `.spec-gate/config.yaml` at the default ref | `approvers` and `agent_identities` are both non-empty and share no account | one of the two lists is empty, or an account is in both | the settings do not parse or cannot be read |
+| `bindings_log` | git, asked at the checkout top level of the working tree | git was asked about one new log under the root, `<root>/spec-gate-doctor/bindings.log`, and would not ignore it | git would ignore that path (the reason names the ignore file, line and pattern) | git cannot answer, or the settings do not parse so the spec root is not known |
+| `command_set` | `.spec-gate/commands.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
+| `settings` | `.spec-gate/config.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
+
+The `approver` reason says that the verb reads the settings and cannot know which
+account an agent actually uses; a `settings` entry that does not parse leaves the
+`approver` and `bindings_log` entries `unknown`, because both depend on it. An
+entry that cannot be read names the known cause of the failed read (the fixed
+text of the git reader, never a path outside the repository or git's own output).
+With `approval: none` in the settings the entries are still reported as they
+read, and the `approver` and `settings` reasons say that `approve-check` never
+reports an approval for such a repository. The ignore rules are read from the
+working tree and the user's git configuration while the settings are read at the
+default ref; a tracked log is never ignored, so the question is asked of a name
+that does not exist yet. Only that one path is asked, so an ignore rule that
+matches only particular spec names is not seen; the reason says so, and a rule
+that covers the whole spec directory is not undone by the advised exception
+alone, which is why the reason advises removing the rule as well.
+
+The two git flags are required: `--repo <dir>` is the trusted checkout root and
+`--default-ref <ref>` the full ref name of the fetched default branch. `--repo`
+is resolved to the checkout top level once, as `repo-check` resolves it, so the
+ignore question is asked at the top level even when `--repo` names a directory
+below it; only the resolved repository and commit are read afterwards, and a
+resolution that refuses ends the run as a usage error. The settings and the
+command set are read at that commit, never from the work tree. The host flags are
+the optional add-on `init` has: with `--github-repo <owner/name>` and `--branch
+<name>` (and `--api-url <url>` only with them) the verb asks the same branch-level
+read `init --github-repo` asks and fills `review_enforcement`; the token is read
+from the environment variable `GITHUB_TOKEN` only, as for `approve-check`, and no
+option takes it. Without the host flags the host is not asked and
+`review_enforcement` is `unknown`; a request that was sent and failed makes that
+one entry `unknown` and the others are still reported. Incomplete host flags, host
+flags without a token, a malformed host option (a `--github-repo` that is not
+`<owner/name>`, a `--branch` that is no branch name, an `--api-url` that is no
+https URL, a token of a shape the adapter refuses) are all refused before any
+request is sent, as a usage error.
+
+Exit codes: 0 when every entry is `met`, 1 when one is `not-met` or `unknown`,
+and 2 on a usage error or a refusal, with nothing on stdout. The code lives in
+`src/doctor/`.
 
 ## export
 

@@ -85,6 +85,9 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
   it.each([
     // from_version names the first release that rendered the text, so the
     // translator of 0.10.0 reports 0.3.0, the release whose text it repeats.
+    // The skill of 0.10.0 rewrote its steps, so a 0.10.0 SKILL.md first
+    // rendered at 0.10.0; with the skill changed again since, that file is
+    // outdated too and reports 0.10.0 rather than the shared 0.3.0.
     ["0.1.2", "0.1.2"],
     ["0.10.0", "0.3.0"],
   ] as const)(
@@ -99,7 +102,15 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
       expect(report.targets).toEqual(
         paths.map((p) =>
           stale.includes(p)
-            ? { path: p, harness, status: "outdated", from_version: from }
+            ? {
+                path: p,
+                harness,
+                status: "outdated",
+                from_version:
+                  version === "0.10.0" && p.endsWith("/SKILL.md")
+                    ? "0.10.0"
+                    : from,
+              }
             : { path: p, harness, status: "unchanged" },
         ),
       );

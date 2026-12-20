@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not touch `AGENTS.md` and nothing about its report changes. Claude Code
   reads `AGENTS.md` only through an import in `CLAUDE.md`, which `init` does
   not write.
+- `spec-gate doctor --repo <repo> --default-ref <ref>` reads the repository
+  before the first intake and prints one JSON report line
+  (`spec-gate-doctor/1`) that says whether the repository is ready to hold an
+  approved spec: the review the host enforces on the default branch, an approver
+  that is not an agent identity, a `bindings.log` that git would not ignore, and
+  a command set and settings present and valid at the default ref. It is
+  read-only, writes nothing, and each entry is `met`, `not-met` or `unknown`
+  with a reason, `unknown` whenever a source cannot be read; exit 0 only when
+  every entry is met. With `--github-repo` and `--branch` (token in
+  `GITHUB_TOKEN`, as for `approve-check`) it asks the host the review question
+  `init` asks; without them that entry is `unknown`. The code lives in
+  `src/doctor/`.
 
 ### Changed
 
