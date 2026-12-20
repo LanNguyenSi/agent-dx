@@ -201,9 +201,11 @@ describe("the generator script", { timeout: 120_000 }, () => {
 
     const file = path.join(scratch(), "ledger.json");
     fs.copyFileSync(packagedLedgerFile(), file);
+    // a version above every release, so the record is allowed both while the
+    // last entry is pending and once it has shipped
     const record = await run([
       "--version",
-      "0.11.0",
+      "99.0.0",
       "--assets",
       assets,
       "--file",
