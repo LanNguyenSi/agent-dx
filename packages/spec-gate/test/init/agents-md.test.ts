@@ -284,6 +284,51 @@ const ROWS: Row[] = [
     ...stays("conflicted", `${OW_BEGIN}\n${fence(OLD)}${OW_END}\n`),
   },
   {
+    name: "a lone begin marker of another kit inside ours",
+    before: `${BEGIN}\n${OW_BEGIN}\n${OLD}\n${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${OW_BEGIN}\n${OLD}\n${END}\n`),
+  },
+  {
+    name: "a lone end marker of another kit inside ours",
+    before: `${BEGIN}\n${OLD}\n${OW_END}\n${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n${OW_END}\n${END}\n`),
+  },
+  {
+    name: "one begin line and two end lines",
+    before: `${BEGIN}\n${OLD}\n${END}\n${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${OLD}\n${END}\n${END}\n`),
+  },
+  {
+    name: "two begin lines and one end line",
+    before: `${BEGIN}\n${BEGIN}\n${OLD}\n${END}\n`,
+    ...stays("conflicted", `${BEGIN}\n${BEGIN}\n${OLD}\n${END}\n`),
+  },
+  {
+    name: "a backtick line with a backtick in its info string opens no code block",
+    before: `\`\`\`x\`\`\`\n${fence(OLD)}\`\`\`\n`,
+    plain: {
+      status: "outdated",
+      after: `\`\`\`x\`\`\`\n${fence(OLD)}\`\`\`\n`,
+    },
+    force: {
+      status: "written",
+      after: `\`\`\`x\`\`\`\n${fence(SECTION)}\`\`\`\n`,
+    },
+  },
+  {
+    name: "a shorter backtick line does not close a longer code block",
+    before: `\`\`\`\`\n\`\`\`\n${fence(OLD)}\`\`\`\`\n`,
+    ...both(
+      "written",
+      `\`\`\`\`\n\`\`\`\n${fence(OLD)}\`\`\`\`\n\n${fence(SECTION)}`,
+    ),
+  },
+  {
+    name: "a backtick line does not close a tilde code block",
+    before: `~~~\n\`\`\`\n${fence(OLD)}~~~\n`,
+    ...both("written", `~~~\n\`\`\`\n${fence(OLD)}~~~\n\n${fence(SECTION)}`),
+  },
+  {
     name: "another kit's fence inside ours",
     before: `${BEGIN}\n${ow()}${END}\n`,
     ...stays("conflicted", `${BEGIN}\n${ow()}${END}\n`),
@@ -535,6 +580,15 @@ describe("AGENTS.md refusals (exit 2), decided before any file is written", () =
       expect(readOnly.ok).toBe(false);
       if (!readOnly.ok) expect(readOnly.code).toBe("path_not_writable");
       expect(fs.readFileSync(file(other), "utf8")).toBe("# Notes\n");
+
+      const stale = scratch();
+      expect(run(stale).ok).toBe(true);
+      fs.writeFileSync(file(stale), fence(OLD));
+      fs.chmodSync(file(stale), 0o444);
+      const replace = run(stale, { force: true });
+      expect(replace.ok).toBe(false);
+      if (!replace.ok) expect(replace.code).toBe("path_not_writable");
+      expect(fs.readFileSync(file(stale), "utf8")).toBe(fence(OLD));
     },
   );
 });

@@ -388,7 +388,6 @@ function inspectSection(
     new InitError("file_too_large", `${shown} is larger than init reads`);
   let existing: string | undefined;
   if (found.found) {
-    if (found.stat.size > MAX_AGENTS_MD_BYTES) throw tooLarge();
     const bytes = readRegular(found.target, shown, noFollow, (status) => {
       if (status.size > MAX_AGENTS_MD_BYTES) throw tooLarge();
     });
