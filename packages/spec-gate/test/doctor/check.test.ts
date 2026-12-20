@@ -4,8 +4,8 @@
  * of the five has a reader outcome that makes it `unknown` and never one that
  * makes it `met`. The readers are replaced here, so every unreadable source is
  * shown to the check directly; the end-to-end form of the same states is in
- * `cli.test.ts`. The last test shows that a report that would hold the token is
- * withheld whole.
+ * `cli.test.ts`. The last two tests show that a run whose output would hold
+ * the token is withheld whole, on stdout and on stderr.
  */
 import { describe, expect, it } from "vitest";
 import { LintGitError, type IgnoreVerdict } from "../../src/lint/git/exec.js";
@@ -79,13 +79,44 @@ function state(
   return Object.fromEntries(report.entries.map((e) => [e.id, e.state]));
 }
 
-const MET = {
-  review_enforcement: "met",
-  approver: "met",
-  bindings_log: "met",
-  command_set: "met",
-  settings: "met",
+/** The states the settings source alone decides, for `approver` and `settings`. */
+const FROM_CONFIG: Record<Source, { approver: string; settings: string }> = {
+  ok: { approver: "met", settings: "met" },
+  absent: { approver: "not-met", settings: "not-met" },
+  invalid: { approver: "unknown", settings: "not-met" },
+  unreadable: { approver: "unknown", settings: "unknown" },
 };
+
+/** The state a command-set source decides for `command_set`. */
+const FROM_COMMANDS: Record<Source, string> = {
+  ok: "met",
+  absent: "not-met",
+  invalid: "not-met",
+  unreadable: "unknown",
+};
+
+/** The state an ignore answer decides for `bindings_log`, once the root is known. */
+const FROM_IGNORE: Record<Ignore, string> = {
+  met: "met",
+  ignored: "not-met",
+  error: "unknown",
+};
+
+/** The whole expected report of one combination of sources. */
+function expected(
+  config: Source,
+  commands: Source,
+  ignore: Ignore,
+): Record<string, string> {
+  const rootKnown = config === "ok" || config === "absent";
+  return {
+    review_enforcement: "unknown",
+    approver: FROM_CONFIG[config].approver,
+    bindings_log: rootKnown ? FROM_IGNORE[ignore] : "unknown",
+    command_set: FROM_COMMANDS[commands],
+    settings: FROM_CONFIG[config].settings,
+  };
+}
 
 describe("spec-gate doctor: the one mapping to states", () => {
   it("everything read and proved: every entry met and ok", () => {
@@ -132,14 +163,58 @@ describe("spec-gate doctor: the one mapping to states", () => {
   });
 
   it("a settings source that cannot be read makes settings, approver and the log unknown, never met", () => {
-    const unreadable = state("unreadable", "ok", "met", host());
-    expect(unreadable).toMatchObject({
+    const report = checkDoctor(
+      "/repo",
+      "deadbeef",
+      "main",
+      host(),
+      readersFor("unreadable", "ok", "met"),
+    );
+    const states = Object.fromEntries(
+      report.entries.map((e) => [e.id, e.state]),
+    );
+    expect(states).toMatchObject({
       settings: "unknown",
       approver: "unknown",
       bindings_log: "unknown",
     });
     // But the command set is read on its own and stays met.
-    expect(unreadable.command_set).toBe("met");
+    expect(states.command_set).toBe("met");
+    // The reason carries the known cause of the failed read.
+    for (const id of ["settings", "approver", "bindings_log"]) {
+      expect(report.entries.find((e) => e.id === id)!.reason).toContain(
+        "git could not be read",
+      );
+    }
+  });
+
+  it("a cause that is no LintGitError is named as a failed read, its own text not carried", () => {
+    const readers: DoctorReaders = {
+      ...readersFor(),
+      readBlob: (_repo, _commit, repoPath) => {
+        if (repoPath.endsWith("config.yaml")) {
+          throw new Error("no such file /home/person/private/config.yaml");
+        }
+        return OK_COMMANDS;
+      },
+    };
+    const report = checkDoctor("/repo", "deadbeef", "main", host(), readers);
+    const states = Object.fromEntries(
+      report.entries.map((e) => [e.id, e.state]),
+    );
+    expect(states).toMatchObject({
+      settings: "unknown",
+      approver: "unknown",
+      bindings_log: "unknown",
+      command_set: "met",
+    });
+    // A message of an unknown error never reaches the report: it could hold a
+    // path outside the repository.
+    for (const id of ["settings", "approver", "bindings_log"]) {
+      const entry = report.entries.find((e) => e.id === id)!;
+      expect(entry.reason).not.toContain("/home/person");
+      expect(entry.reason).toContain("the read failed");
+    }
   });
 
   it("an absent settings file is read as no approvers and the default spec root", () => {
@@ -162,18 +237,42 @@ describe("spec-gate doctor: the one mapping to states", () => {
   });
 
   it("a command set that cannot be read is unknown while the settings are met", () => {
-    expect(state("ok", "unreadable", "met", host())).toMatchObject({
+    const unreadable = checkDoctor(
+      "/repo",
+      "deadbeef",
+      "main",
+      host(),
+      readersFor("ok", "unreadable", "met"),
+    );
+    expect(
+      Object.fromEntries(unreadable.entries.map((e) => [e.id, e.state])),
+    ).toMatchObject({
       command_set: "unknown",
       settings: "met",
     });
+    expect(
+      unreadable.entries.find((e) => e.id === "command_set")!.reason,
+    ).toContain("git could not be read");
     expect(state("ok", "absent", "met", host()).command_set).toBe("not-met");
   });
 
   it("an ignore answer that cannot be read leaves the log unknown while the settings are met", () => {
-    expect(state("ok", "ok", "error", host())).toMatchObject({
+    const errored = checkDoctor(
+      "/repo",
+      "deadbeef",
+      "main",
+      host(),
+      readersFor("ok", "ok", "error"),
+    );
+    expect(
+      Object.fromEntries(errored.entries.map((e) => [e.id, e.state])),
+    ).toMatchObject({
       bindings_log: "unknown",
       settings: "met",
     });
+    expect(
+      errored.entries.find((e) => e.id === "bindings_log")!.reason,
+    ).toContain("git could not check the ignore rules");
     expect(state("ok", "ok", "ignored", host()).bindings_log).toBe("not-met");
   });
 
@@ -193,7 +292,7 @@ describe("spec-gate doctor: the one mapping to states", () => {
     }
   });
 
-  it("no combination of unreadable sources ever yields an entry that is met on an unread source", () => {
+  it("every combination of sources reads as its own expected state, never met on an unread source", () => {
     const sources: Source[] = ["ok", "absent", "invalid", "unreadable"];
     const ignores: Ignore[] = ["met", "ignored", "error"];
     for (const config of sources) {
@@ -206,11 +305,12 @@ describe("spec-gate doctor: the one mapping to states", () => {
             host({ kind: "no-flags" }),
             readersFor(config, commands, ignore),
           );
-          // The host was never asked here, so its entry can never be met.
-          const review = report.entries.find(
-            (e) => e.id === "review_enforcement",
-          )!;
-          expect(review.state).toBe("unknown");
+          // Every entry, not only the review: the host was never asked here,
+          // and each source has its own expected state (an unreadable one is
+          // never met, an absent or invalid one is judged as read).
+          expect(
+            Object.fromEntries(report.entries.map((e) => [e.id, e.state])),
+          ).toEqual(expected(config, commands, ignore));
           expect(report.ok).toBe(false);
         }
       }
@@ -218,9 +318,9 @@ describe("spec-gate doctor: the one mapping to states", () => {
   });
 });
 
-describe("spec-gate doctor: an output that holds the token is withheld", () => {
-  const TK = "token-that-must-not-leak-9c51";
+const TK = "token-that-must-not-leak-9c51";
 
+describe("spec-gate doctor: an output that holds the token is withheld", () => {
   it("a failed host read that would echo the token ends as exit 2 with nothing on stdout", async () => {
     const run = await runDoctor(
       {
@@ -252,8 +352,76 @@ describe("spec-gate doctor: an output that holds the token is withheld", () => {
     expect(run.stderr.includes(TK)).toBe(false);
     expect(run.stderr).toContain("withheld");
   });
+
+  it("a host option refused synchronously with the token in its message is withheld on stderr, not only on stdout", async () => {
+    const run = await runDoctor(
+      {
+        repo: "/repo",
+        defaultRef: "refs/remotes/origin/main",
+        githubRepo: "acme/widgets",
+        branch: "main",
+      },
+      { GITHUB_TOKEN: TK },
+      {
+        resolveGit: () => ({
+          ok: true,
+          git: {
+            repo: "/repo",
+            reference: "deadbeef",
+            diffBase: "deadbeef",
+            head: "deadbeef",
+          },
+        }),
+        // An option that does not fit: the adapter throws before it sends
+        // anything, and its message repeats the token it was handed, so the
+        // refusal that names the cause writes the token to stderr.
+        readEnforcement: () => {
+          throw new Error(`the token ${TK} is not valid`);
+        },
+        readers: readersFor(),
+      },
+    );
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr.includes(TK)).toBe(false);
+    expect(run.stderr).toContain("withheld");
+  });
 });
 
-// The default readers are the real ones; asserting they exist keeps the seam honest.
-void DEFAULT_READERS;
-void MET;
+describe("spec-gate doctor: the time limit of a request", () => {
+  it.each([
+    ["1", 1_000],
+    ["3600", 3_600_000],
+  ])(
+    "SPEC_GATE_GITHUB_TIMEOUT=%s reaches the host adapter",
+    async (value, expectedMs) => {
+      const limits: number[] = [];
+      await runDoctor(
+        {
+          repo: "/repo",
+          defaultRef: "refs/remotes/origin/main",
+          githubRepo: "acme/widgets",
+          branch: "main",
+        },
+        { GITHUB_TOKEN: TK, SPEC_GATE_GITHUB_TIMEOUT: value },
+        {
+          resolveGit: () => ({
+            ok: true,
+            git: {
+              repo: "/repo",
+              reference: "deadbeef",
+              diffBase: "deadbeef",
+              head: "deadbeef",
+            },
+          }),
+          readEnforcement: (options) => {
+            limits.push(options.timeoutMs ?? -1);
+            return Promise.reject(new Error("not asked here"));
+          },
+          readers: readersFor(),
+        },
+      );
+      expect(limits).toEqual([expectedMs]);
+    },
+  );
+});

@@ -48,11 +48,12 @@ export const COMMANDS_PATH = ".spec-gate/commands.yaml";
 const BINDINGS_LOG = "bindings.log";
 
 /**
- * A spec-directory name that does not exist in any real repository, used to
- * ask git whether a new `<root>/<name>/bindings.log` below the spec root would
- * be ignored. A name shaped like a real spec id, so an ignore rule that
- * matches it is one that would match a real spec's log too; a name that is not
- * tracked, because a tracked log is never reported as ignored.
+ * The one spec-directory name the ignore question is asked under: git is
+ * asked about `<root>/spec-gate-doctor/bindings.log` and about no other path,
+ * so the answer is about that one path. A rule that matches only particular
+ * spec names (one real spec directory, say, or a list of them) is not seen by
+ * it. The name is shaped like a spec id and is never tracked, because a
+ * tracked log is never reported as ignored.
  */
 const PROBE_SPEC = "spec-gate-doctor";
 
@@ -82,7 +83,17 @@ type ConfigState =
   | { kind: "ok"; value: SpecGateConfig }
   | { kind: "absent" }
   | { kind: "invalid" }
-  | { kind: "unreadable" };
+  | { kind: "unreadable"; detail: string };
+
+/**
+ * The known cause of an unread source, for a reason: the fixed message of a
+ * `LintGitError` (fixed text per code, never a path or git's output), and one
+ * fixed text for anything else, so no message of an unknown error reaches the
+ * report.
+ */
+function gitCause(err: unknown): string {
+  return err instanceof LintGitError ? err.message : "the read failed";
+}
 
 /** What the host said about review enforcement, as `verb.ts` reports it. */
 export type HostAnswer =
@@ -117,7 +128,7 @@ function loadConfig(
     if (err instanceof LintGitError && err.code === "path-missing") {
       return { kind: "absent" };
     }
-    return { kind: "unreadable" };
+    return { kind: "unreadable", detail: gitCause(err) };
   }
   const parsed = parseConfig(text);
   return parsed.ok ? { kind: "ok", value: parsed.value } : { kind: "invalid" };
@@ -138,7 +149,7 @@ function reviewEnforcement(
   if (answer.kind === "failed") {
     return {
       read: false,
-      reason: `the host could not be asked about the review enforcement of branch ${JSON.stringify(branch ?? "")} (the request failed: ${answer.detail}); the state is unknown, because the host was not reached: this prerequisite is neither confirmed nor denied`,
+      reason: `the request about the review enforcement of branch ${JSON.stringify(branch ?? "")} failed or its answer could not be used (${answer.detail}); the state is unknown: this prerequisite is neither confirmed nor denied`,
     };
   }
   const where = `on branch ${JSON.stringify(branch ?? "")}`;
@@ -169,7 +180,7 @@ function approver(config: ConfigState): Read {
   if (config.kind === "unreadable") {
     return {
       read: false,
-      reason: `${CONFIG_PATH} at the default ref could not be read, so the approvers and agent identities could not be compared`,
+      reason: `${CONFIG_PATH} at the default ref could not be read (${config.detail}), so the approvers and agent identities could not be compared`,
     };
   }
   if (config.kind === "invalid") {
@@ -182,7 +193,7 @@ function approver(config: ConfigState): Read {
   const agents = config.kind === "ok" ? config.value.agent_identities : [];
   const disabled =
     config.kind === "ok" && config.value.approval === "none"
-      ? " The settings say approval: none; the entries are reported as they read and that setting is named here."
+      ? " The settings say approval: none: approve-check never reports an approval for such a repository."
       : "";
   if (agents.length === 0) {
     return {
@@ -224,7 +235,7 @@ function bindingsLog(
   if (config.kind === "unreadable") {
     return {
       read: false,
-      reason: `${CONFIG_PATH} at the default ref could not be read, so the spec root the log lies under is not known`,
+      reason: `${CONFIG_PATH} at the default ref could not be read (${config.detail}), so the spec root the log lies under is not known`,
     };
   }
   if (config.kind === "invalid") {
@@ -236,26 +247,26 @@ function bindingsLog(
   const root =
     config.kind === "ok" ? config.value.specs_root : DEFAULT_SPECS_ROOT;
   const probe = `${root}/${PROBE_SPEC}/${BINDINGS_LOG}`;
-  const from =
-    "(the ignore rules are read from the working tree and the user's git configuration, while the settings are read at the default ref)";
+  const caveat =
+    "(only this one path is asked, so a rule that matches only particular spec names is not seen; the ignore rules are read from the working tree and the user's git configuration, while the settings are read at the default ref)";
   try {
     const verdict = readers.ignoreVerdict(repo, probe);
     if (verdict.ignored) {
       return {
         read: true,
         met: false,
-        reason: `a new <spec root>/*/${BINDINGS_LOG} would be ignored by git (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception such as !${root}/*/${BINDINGS_LOG} ${from}`,
+        reason: `the new log ${probe} would be ignored by git (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception such as !${root}/*/${BINDINGS_LOG} or remove the rule ${caveat}`,
       };
     }
     return {
       read: true,
       met: true,
-      reason: `git would not ignore a new ${BINDINGS_LOG} below the spec root ${root}/ ${from}`,
+      reason: `git was asked about the new log ${probe} and would not ignore it ${caveat}`,
     };
-  } catch {
+  } catch (err) {
     return {
       read: false,
-      reason: `whether a new ${BINDINGS_LOG} below the spec root ${root}/ is ignored could not be read from git`,
+      reason: `whether the new log ${probe} is ignored could not be read from git (${gitCause(err)})`,
     };
   }
 }
@@ -279,7 +290,7 @@ function commandSet(
     }
     return {
       read: false,
-      reason: `${COMMANDS_PATH} at the default ref could not be read`,
+      reason: `${COMMANDS_PATH} at the default ref could not be read (${gitCause(err)})`,
     };
   }
   const parsed = parseCommandSet(text);
@@ -301,7 +312,7 @@ function commandSet(
 function settings(config: ConfigState): Read {
   const disabled =
     config.kind === "ok" && config.value.approval === "none"
-      ? " The settings say approval: none; the other entries are reported as they read and that setting is named in their reasons."
+      ? " The settings say approval: none: approve-check never reports an approval for such a repository."
       : "";
   switch (config.kind) {
     case "ok":
@@ -325,7 +336,7 @@ function settings(config: ConfigState): Read {
     default:
       return {
         read: false,
-        reason: `${CONFIG_PATH} at the default ref could not be read`,
+        reason: `${CONFIG_PATH} at the default ref could not be read (${config.detail})`,
       };
   }
 }

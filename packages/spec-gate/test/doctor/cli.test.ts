@@ -5,6 +5,7 @@
  * sent, that the token is in no output, and that the run writes nothing. No
  * test talks to the real API.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -24,6 +25,7 @@ import {
   Repo,
   type Change,
 } from "../lint/git-helpers.js";
+import { scratch } from "../lint/helpers.js";
 import { PKG_DIR } from "../init/helpers.js";
 import { DOCTOR_ENTRY_IDS } from "../../src/doctor/index.js";
 
@@ -126,6 +128,46 @@ function readyFiles(over: Record<string, Change> = {}): Record<string, Change> {
   };
 }
 
+/**
+ * A repository whose `--default-ref` commit holds `refFiles` and whose HEAD
+ * holds `headFiles` on top: the two differ, so a read that went to HEAD or to
+ * the merge base instead of the default ref shows up.
+ */
+async function splitRepo(
+  refFiles: Record<string, Change>,
+  headFiles: Record<string, Change>,
+): Promise<Repo> {
+  const r = await repo(refFiles);
+  await r.commit(headFiles, "on HEAD");
+  return r;
+}
+
+/** Bytes that are not valid UTF-8: a blob no reader can hand on as text. */
+const NOT_UTF8 = Buffer.from([0xff, 0xfe, 0x00, 0x01, 0xfd]);
+
+/**
+ * A repository whose default-ref commit holds `raw` (bytes written straight
+ * into the index, so they stay as given) at those paths, on top of the text
+ * `files`; the work tree keeps the text version.
+ */
+async function repoRawBytes(
+  files: Record<string, Change>,
+  raw: Record<string, Buffer>,
+): Promise<Repo> {
+  const r = await repo(files);
+  for (const [rel, bytes] of Object.entries(raw)) {
+    const blob = path.join(scratch(), `raw-${rel.replace(/[^a-z0-9]/gi, "-")}`);
+    fs.writeFileSync(blob, bytes);
+    const id = await r.sh("hash-object", "-w", blob);
+    await r.sh("update-index", "--add", "--cacheinfo", `100644,${id},${rel}`);
+  }
+  if (Object.keys(raw).length > 0) {
+    await r.sh("commit", "-q", "--allow-empty", "-m", "raw bytes");
+  }
+  await r.setRef(REMOTE_MAIN, await r.head());
+  return r;
+}
+
 const paths = (): string[] => stub.hits.map((hit) => hit.path);
 
 describe("spec-gate doctor: the report shape", { timeout: 60_000 }, () => {
@@ -149,6 +191,25 @@ describe("spec-gate doctor: the report shape", { timeout: 60_000 }, () => {
       expect(entry.reason.length).toBeGreaterThan(0);
     }
     expect(report.ok).toBe(report.entries.every((e) => e.state === "met"));
+  });
+
+  it("a depth-1 clone over the file protocol still gets a report: the verb measures no range", async () => {
+    // A caller that measured a range would refuse a shallow repository at the
+    // resolution, as a usage error with exit 2; the verb reads no range, so a
+    // shallow checkout of the default branch reads like any other.
+    const r = await repo(readyFiles());
+    const base = scratch();
+    const dir = fs.mkdtempSync(path.join(base, "shallow-"));
+    await git(base, ["clone", "-q", "--depth", "1", `file://${r.dir}`, dir]);
+    expect(
+      (await git(dir, ["rev-parse", "--is-shallow-repository"])) === "true",
+    ).toBe(true);
+    const run = await doctor(["--repo", dir, "--default-ref", REMOTE_MAIN]);
+    expect(run.code).toBe(1); // review_enforcement is unknown without host flags
+    const report = reportOf(run);
+    expect(state(report, "settings")).toBe("met");
+    expect(state(report, "command_set")).toBe("met");
+    expect(state(report, "approver")).toBe("met");
   });
 });
 
@@ -222,6 +283,11 @@ describe("spec-gate doctor: review_enforcement", { timeout: 60_000 }, () => {
     expect(run.code).toBe(1);
     const report = reportOf(run);
     expect(state(report, "review_enforcement")).toBe("unknown");
+    // The reason says what happened (the request failed or its answer could
+    // not be used) and never claims the host was not reached: a 500 answers.
+    const why = reason(report, "review_enforcement");
+    expect(why).toContain("failed or its answer could not be used");
+    expect(why).not.toContain("was not reached");
     // The other prerequisites are still read and reported.
     expect(state(report, "approver")).toBe("met");
     expect(state(report, "settings")).toBe("met");
@@ -236,6 +302,42 @@ describe("spec-gate doctor: review_enforcement", { timeout: 60_000 }, () => {
       "the host was not asked",
     );
   });
+
+  it("SPEC_GATE_GITHUB_TIMEOUT bounds the request: a host that never answers gives unknown", async () => {
+    stub.on(RULES_PATH, { hang: "before-headers" });
+    stub.on(PROTECTION_PATH, { hang: "before-headers" });
+    const r = await repo(local);
+    const run = await doctor(
+      ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...host()],
+      { GITHUB_TOKEN: TOKEN, SPEC_GATE_GITHUB_TIMEOUT: "1" },
+    );
+    expect(run.code).toBe(1);
+    expect(state(reportOf(run), "review_enforcement")).toBe("unknown");
+    // That the value of the variable is the limit is shown in check.test.ts,
+    // without a wall-clock bound that a loaded machine could break.
+    expect(reason(reportOf(run), "review_enforcement")).toContain("timed out");
+  });
+
+  it.each([
+    ["0 (below the range)", "0"],
+    ["3601 (above the range)", "3601"],
+    ["not a number", "10s"],
+    ["set but empty", ""],
+  ])(
+    "SPEC_GATE_GITHUB_TIMEOUT of %s: exit 2 that names the variable, no request",
+    async (_what, value) => {
+      stub.on(RULES_PATH, { json: [pullRequestRule(1)] });
+      const r = await repo(local);
+      const run = await doctor(
+        ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...host()],
+        { GITHUB_TOKEN: TOKEN, SPEC_GATE_GITHUB_TIMEOUT: value },
+      );
+      expect(run.code).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("SPEC_GATE_GITHUB_TIMEOUT");
+      expect(stub.hits).toEqual([]);
+    },
+  );
 });
 
 describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
@@ -243,7 +345,7 @@ describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
 
   async function approverState(
     config: string | Change,
-  ): Promise<{ state: string; reason: string }> {
+  ): Promise<{ state: string; reason: string; report: Report }> {
     const r = await repo({
       ...base,
       ".spec-gate/config.yaml": config,
@@ -253,6 +355,7 @@ describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
     return {
       state: state(report, "approver"),
       reason: reason(report, "approver"),
+      report,
     };
   }
 
@@ -290,11 +393,23 @@ describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
   });
 
   it("the settings say approval: none: reported as they read and the setting is named", async () => {
-    const { state, reason } = await approverState(
+    const {
+      state,
+      reason: why,
+      report,
+    } = await approverState(
       "approval: none\napprovers: [alice]\nagent_identities: [spec-bot]\n",
     );
     expect(state).toBe("met");
-    expect(reason).toContain("approval: none");
+    expect(why).toContain("approval: none");
+    // The only claim about that setting is the one approve-check makes: it
+    // never reports an approval for such a repository.
+    expect(why).toContain("approve-check never reports an approval");
+    expect(why.match(/\.$/)).not.toBeNull();
+    const settingsWhy = reason(report, "settings");
+    expect(settingsWhy).toContain("approve-check never reports an approval");
+    expect(settingsWhy.match(/\.$/)).not.toBeNull();
+    expect(settingsWhy).not.toContain("other entries");
   });
 
   it("an invalid settings file leaves the approver unknown, not met", async () => {
@@ -315,10 +430,13 @@ describe("spec-gate doctor: approver", { timeout: 60_000 }, () => {
 });
 
 describe("spec-gate doctor: bindings_log", { timeout: 60_000 }, () => {
-  it("not ignored: met", async () => {
+  it("not ignored: met, naming the one path that was asked", async () => {
     const r = await repo(readyFiles());
     const run = await doctor(["--repo", r.dir, "--default-ref", REMOTE_MAIN]);
     expect(state(reportOf(run), "bindings_log")).toBe("met");
+    const why = reason(reportOf(run), "bindings_log");
+    expect(why).toContain("specs/spec-gate-doctor/bindings.log");
+    expect(why).toContain("a rule that matches only particular spec names");
   });
 
   it("a gitignore rule that would ignore a new log: not-met, naming the file, line and pattern", async () => {
@@ -331,6 +449,19 @@ describe("spec-gate doctor: bindings_log", { timeout: 60_000 }, () => {
     const why = reason(reportOf(run), "bindings_log");
     expect(why).toContain(".gitignore:1");
     expect(why).toContain("specs/*/bindings.log");
+    // A directory rule such as specs/ is not undone by the advised exception
+    // alone, so the reason offers removing the rule too, as propose does.
+    expect(why).toContain("or remove the rule");
+    expect(why).toContain("specs/spec-gate-doctor/bindings.log");
+  });
+
+  it("a rule on the whole spec directory advises removing it: a new exception alone would not help", async () => {
+    const r = await repo(readyFiles({ ".gitignore": "specs/\n" }));
+    const run = await doctor(["--repo", r.dir, "--default-ref", REMOTE_MAIN]);
+    expect(state(reportOf(run), "bindings_log")).toBe("not-met");
+    const why = reason(reportOf(run), "bindings_log");
+    expect(why).toContain(".gitignore:1 (pattern specs/)");
+    expect(why).toContain("or remove the rule");
   });
 
   it("the spec root the settings name is the root the log is asked under", async () => {
@@ -441,6 +572,100 @@ describe(
       expect(state(reportOf(run), "settings")).toBe("not-met");
       expect(state(reportOf(run), "command_set")).toBe("met");
     });
+
+    it.each([
+      [
+        "valid at the default ref and invalid or absent at HEAD",
+        readyFiles(),
+        {
+          ".spec-gate/config.yaml": 'approvers: "alice"\n',
+          ".spec-gate/commands.yaml": null,
+        },
+        "met",
+      ],
+      [
+        "absent at the default ref and valid at HEAD",
+        {},
+        readyFiles(),
+        "not-met",
+      ],
+    ])(
+      "read at the default ref, never at HEAD: %s",
+      async (
+        _what: string,
+        refFiles: Record<string, Change>,
+        headFiles: Record<string, Change>,
+        expected: string,
+      ) => {
+        const r = await splitRepo(refFiles, headFiles);
+        const run = await doctor([
+          "--repo",
+          r.dir,
+          "--default-ref",
+          REMOTE_MAIN,
+        ]);
+        const report = reportOf(run);
+        expect(state(report, "settings")).toBe(expected);
+        expect(state(report, "command_set")).toBe(expected);
+        expect(state(report, "approver")).toBe(expected);
+      },
+    );
+
+    it.each([
+      [
+        "a symlinked .spec-gate/config.yaml",
+        ".spec-gate/config.yaml",
+        "symlink",
+        "a path is not a regular file",
+      ],
+      [
+        "a .spec-gate/config.yaml that is not valid UTF-8",
+        ".spec-gate/config.yaml",
+        "not-utf8",
+        "a file is not valid UTF-8",
+      ],
+      [
+        "a symlinked .spec-gate/commands.yaml",
+        ".spec-gate/commands.yaml",
+        "symlink",
+        "a path is not a regular file",
+      ],
+      [
+        "a .spec-gate/commands.yaml that is not valid UTF-8",
+        ".spec-gate/commands.yaml",
+        "not-utf8",
+        "a file is not valid UTF-8",
+      ],
+    ])(
+      "%s in the default-ref commit: the entry is unknown, never read as absent",
+      async (_what: string, file: string, shape: string, cause: string) => {
+        const files = readyFiles();
+        const raw: Record<string, Buffer> = {};
+        if (shape === "symlink") files[file] = { linkTo: "README.md" };
+        else raw[file] = NOT_UTF8;
+        const r = await repoRawBytes(files, raw);
+        const run = await doctor([
+          "--repo",
+          r.dir,
+          "--default-ref",
+          REMOTE_MAIN,
+        ]);
+        const report = reportOf(run);
+        const onConfig = file.endsWith("config.yaml");
+        const entry = onConfig ? "settings" : "command_set";
+        expect(state(report, entry)).toBe("unknown");
+        // The reason names the known cause, so a symlink or an unreadable file
+        // cannot be reported as an absent one.
+        expect(reason(report, entry)).toContain(cause);
+        // The settings file carries the approver and the spec root, so an
+        // unreadable one leaves both of those entries unknown as well; the
+        // command set is read on its own.
+        expect(state(report, "approver")).toBe(onConfig ? "unknown" : "met");
+        expect(state(report, "bindings_log")).toBe(
+          onConfig ? "unknown" : "met",
+        );
+      },
+    );
   },
 );
 
@@ -577,13 +802,35 @@ describe(
 );
 
 describe("spec-gate doctor: it writes nothing", { timeout: 60_000 }, () => {
-  async function fingerprint(dir: string): Promise<string> {
-    return [
-      await git(dir, ["status", "--porcelain"]),
-      await git(dir, ["rev-parse", "HEAD"]),
-      await git(dir, ["for-each-ref"]),
-      fs.readdirSync(dir).sort().join(","),
-    ].join("\n");
+  /**
+   * A listing of the whole checkout, `.git` included: one line per path with
+   * its kind, mode, link target or the hash of its bytes, read with fs only.
+   * No git command runs here, so the fingerprint can neither miss a file the
+   * run left in `.git` nor refresh the index itself.
+   */
+  function listing(dir: string): string[] {
+    const lines: string[] = [];
+    const walk = (rel: string): void => {
+      for (const name of fs.readdirSync(path.join(dir, rel))) {
+        const relPath = rel === "" ? name : `${rel}/${name}`;
+        const abs = path.join(dir, relPath);
+        const st = fs.lstatSync(abs);
+        if (st.isDirectory()) {
+          lines.push(`d ${relPath}`);
+          walk(relPath);
+        } else if (st.isSymbolicLink()) {
+          lines.push(`l ${relPath} ${fs.readlinkSync(abs)}`);
+        } else {
+          const hash = crypto
+            .createHash("sha256")
+            .update(fs.readFileSync(abs))
+            .digest("hex");
+          lines.push(`f ${relPath} ${(st.mode & 0o777).toString(8)} ${hash}`);
+        }
+      }
+    };
+    walk("");
+    return lines.sort();
   }
 
   it("the working tree, the index, HEAD and the refs are unchanged after a full read-only run", async () => {
@@ -591,13 +838,17 @@ describe("spec-gate doctor: it writes nothing", { timeout: 60_000 }, () => {
     const r = await repo(
       readyFiles({ ".gitignore": "specs/*/bindings.log\n" }),
     );
-    const before = await fingerprint(r.dir);
+    // Warm the index before the listing: a git command of the run may refresh
+    // stat data in .git/index, and an index that is already up to date leaves
+    // nothing to write.
+    await git(r.dir, ["status", "--porcelain"]);
+    const before = listing(r.dir);
     const run = await doctor(
       ["--repo", r.dir, "--default-ref", REMOTE_MAIN, ...host()],
       { GITHUB_TOKEN: TOKEN },
     );
     expect(run.code).toBe(1); // bindings_log is not-met
-    expect(await fingerprint(r.dir)).toBe(before);
+    expect(listing(r.dir)).toEqual(before);
     expect(stub.hits.every((hit) => hit.method === "GET")).toBe(true);
   });
 });

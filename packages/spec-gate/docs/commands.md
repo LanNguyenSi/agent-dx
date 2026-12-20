@@ -437,16 +437,24 @@ what gives each state:
 | --- | --- | --- | --- | --- |
 | `review_enforcement` | the host, asked for `<owner/name>` and `<branch>` (host) | the host enforces a review on the branch (`enforced`) | the host reads the branch's rules and none requires an approving review (`not-enforced`) | the host flags are absent, the request fails, or the host reads neither a ruleset nor classic protection, which a branch with no rule at all reads the same way |
 | `approver` | `.spec-gate/config.yaml` at the default ref | `approvers` and `agent_identities` are both non-empty and share no account | one of the two lists is empty, or an account is in both | the settings do not parse or cannot be read |
-| `bindings_log` | git, asked at the checkout top level of the working tree | git would not ignore a new `<root>/*/bindings.log` | git would ignore one (the reason names the ignore file, line and pattern) | git cannot answer, or the settings do not parse so the spec root is not known |
+| `bindings_log` | git, asked at the checkout top level of the working tree | git was asked about one new log under the root, `<root>/spec-gate-doctor/bindings.log`, and would not ignore it | git would ignore that path (the reason names the ignore file, line and pattern) | git cannot answer, or the settings do not parse so the spec root is not known |
 | `command_set` | `.spec-gate/commands.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
 | `settings` | `.spec-gate/config.yaml` at the default ref | present and valid | absent, or present and invalid | it cannot be read |
 
 The `approver` reason says that the verb reads the settings and cannot know which
 account an agent actually uses; a `settings` entry that does not parse leaves the
-`approver` and `bindings_log` entries `unknown`, because both depend on it. The
-ignore rules are read from the working tree and the user's git configuration
-while the settings are read at the default ref; a tracked log is never ignored,
-so the question is asked of a name that does not exist yet.
+`approver` and `bindings_log` entries `unknown`, because both depend on it. An
+entry that cannot be read names the known cause of the failed read (the fixed
+text of the git reader, never a path outside the repository or git's own output).
+With `approval: none` in the settings the entries are still reported as they
+read, and the `approver` and `settings` reasons say that `approve-check` never
+reports an approval for such a repository. The ignore rules are read from the
+working tree and the user's git configuration while the settings are read at the
+default ref; a tracked log is never ignored, so the question is asked of a name
+that does not exist yet. Only that one path is asked, so an ignore rule that
+matches only particular spec names is not seen; the reason says so, and a rule
+that covers the whole spec directory is not undone by the advised exception
+alone, which is why the reason advises removing the rule as well.
 
 The two git flags are required: `--repo <dir>` is the trusted checkout root and
 `--default-ref <ref>` the full ref name of the fetched default branch. `--repo`

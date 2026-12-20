@@ -19,9 +19,9 @@
  * `GITHUB_TOKEN` and from nowhere else, and an output that would hold it is
  * withheld as a whole. A host option that does not fit is a usage error like a
  * malformed flag, refused before any request; only a request that was sent and
- * failed leaves the entry `unknown`. Unlike `init`, a host that could not be
- * reached does not end the run: that one entry reads `unknown` and the others
- * are still reported.
+ * failed, or answered in a way the adapter could not use, leaves the entry
+ * `unknown`. Unlike `init`, such a failed request does not end the run: that
+ * one entry reads `unknown` and the others are still reported.
  *
  * Exit codes: 0 only when every entry is `met`, 1 when one is `not-met` or
  * `unknown`, 2 on a usage error or a refusal, with nothing on stdout.
@@ -148,9 +148,10 @@ async function attempt(
     // that is not a branch name, an apiUrl that is not an https URL, a token
     // of a shape it refuses) throws synchronously, here, before it sends
     // anything, and is a usage error like a malformed flag; a request that was
-    // sent and failed rejects the promise it returned, and only makes that one
-    // entry unknown. So the synchronous throw is refused with exit 2 and no
-    // request, while a rejected promise is a host that could not be reached.
+    // sent and failed, or answered in a way the adapter could not use, rejects
+    // the promise it returned, and only makes that one entry unknown. So the
+    // synchronous throw is refused with exit 2 and no request, while a rejected
+    // promise is a request that failed.
     let pending: Promise<Enforcement>;
     try {
       pending = seams.readEnforcement(options);
