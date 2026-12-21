@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   binding must now pass `--clear <field>` instead. `--clear` of a field the row
   does not have is not an error; `--clear` of a field that is also given, or of
   a name that is not one of the four, is refused with exit 2 and writes nothing.
+- `intake file` records in `source/meta.json` an `origin` that no longer
+  publishes a local path outside the repository: the source file's path
+  relative to the target repository, with forward slashes (the same value for
+  an absolute and for a relative argument, and from whatever directory the
+  command runs), or the file name alone when the file is outside the
+  repository. `origin` is informative only and nothing reads it: files written
+  by earlier releases are not rewritten and stay valid, also when their
+  `origin` is an absolute path, and `--check` and `--carry-from` keep working
+  against them.
 
 ## [0.11.0] - 2026-12-20
 
