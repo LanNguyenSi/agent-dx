@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.67.1] - 2026-12-21
+
 ### Fixed
 
 - `doctor --prune` no longer starts `git` while it holds the lock on the operator manifest. The search for run pointers runs `git` with a limit of 30 seconds per call, and the lock counts as stale after 30 seconds, so one slow repository could let a second process take the lock over while the first still wrote. The search now runs after the lock is released. The report, the pruned targets, the backup and the exit code are unchanged.
