@@ -23,6 +23,8 @@ import { reportUnparsed, runWithBoundReports } from "./util/bounded-match.js";
 import { ParseRefusedError } from "./util/bounded-parse.js";
 import {
   findUnmatchedAllowExpressions,
+  findUnmatchedAuditGateTemplates,
+  isAuditWorkflowFile,
   isRunScannedFile,
 } from "./packs/workflow-slop.js";
 import { buildDisableMap } from "./util/disable-comments.js";
@@ -455,6 +457,42 @@ function _checkFiles(files: string[], options: CheckOptions): CheckSummary {
       ...unmatched.map(
         (expr) =>
           `workflow.allowExpressions entry "${expr}" matched no scanned run: expression, check for a typo, extra whitespace, or that the file is actually a workflow file under .github/workflows/ or a composite action's action.yml`,
+      ),
+    );
+  }
+  const auditGateTemplates = options.config.workflow?.auditGateTemplates ?? [];
+  // Scoped like the `allowExpressions` warning: silent when no audit workflow
+  // file was read, and when one was left out, where a template may match only.
+  const auditWorkflowScanned = workflowFiles.some((file) =>
+    isAuditWorkflowFile(file),
+  );
+  const auditWorkflowLeftOut = [...oversized.values()].some((skipped) =>
+    isAuditWorkflowFile({ path: skipped.path }),
+  );
+  if (
+    auditGateTemplates.length > 0 &&
+    auditWorkflowScanned &&
+    !auditWorkflowLeftOut &&
+    isPackSelected("workflow-slop", options)
+  ) {
+    // An audit workflow file whose parse was refused is like one that was not
+    // read: a template may match only a gate block there, so nothing is said
+    // about unmatched templates, and the file is reported (once, however many
+    // rules and checks met it).
+    let unmatchedTemplates: string[] = [];
+    try {
+      unmatchedTemplates = findUnmatchedAuditGateTemplates(
+        workflowFiles,
+        options.config,
+      );
+    } catch (err) {
+      if (!(err instanceof ParseRefusedError)) throw err;
+      reportUnparsed(options.config, err.message);
+    }
+    warnings.push(
+      ...unmatchedTemplates.map(
+        (name) =>
+          `workflow.auditGateTemplates entry "${name}" matched no gate block in the scanned audit workflow files: check for a typo, or for a block that was rewritten or removed since it was registered`,
       ),
     );
   }
