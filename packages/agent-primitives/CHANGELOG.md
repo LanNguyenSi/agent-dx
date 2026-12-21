@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`probe` and `verify` refuse a `.agent-primitives.json` that is a symbolic link**, dangling or not, with `reason: "defaults_file_not_readable"` and a message saying it is a symbolic link. A repository that links this file must replace the link by a file. A missing file is still no error and a regular file is read as before.
-
 - **The README states that the package is a command-line tool with no supported library API**, and `docs/output-shape.md` no longer invites a library caller to import `dist/index.js`. The bare import still does not resolve and files still resolve through the `./*` entry.
 
 ## [0.27.0] - 2026-12-19

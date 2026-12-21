@@ -70,19 +70,20 @@ export type DefaultsFileReadResult =
     };
 
 /**
- * Reads and validates `.agent-primitives.json` at `root`. Absent is not
- * an error -- most repositories have none -- and reads as `present:
- * false`, `links: []`. Present but a symbolic link (dangling or not), not a regular file, over the size
- * cap, unreadable, not valid JSON, not a JSON object, carrying an
- * unknown key, whose `link` is not an array of valid link strings (see
- * `linkEntryUsageError`, applied to each entry the same as a `--plan`
- * file's own `link` field), or whose `verify` is not a valid preset (see
- * `parseVerifyPreset`) is refused by `reason` and a `message` naming the
- * path (and, for an unknown key, the key itself).
- * Entries are returned unresolved, relative to `root` (this file's own
- * location IS the root, so its paths are portable across the invocation
- * cwd within the repo) -- the caller resolves and merges them with the
- * plan's and `--link`'s own values via `mergeLinkSources`.
+ * Reads and validates `.agent-primitives.json` at `root`. Absent is
+ * not an error -- most repositories have none -- and reads as
+ * `present: false`, `links: []`. Present but a symbolic link (dangling
+ * or not), not a regular file, over the size cap, unreadable, not
+ * valid JSON, not a JSON object, carrying an unknown key, whose `link`
+ * is not an array of valid link strings (see `linkEntryUsageError`,
+ * applied to each entry the same as a `--plan` file's own `link`
+ * field), or whose `verify` is not a valid preset (see
+ * `parseVerifyPreset`) is refused by `reason` and a `message` naming
+ * the path (and, for an unknown key, the key itself). Entries are
+ * returned unresolved, relative to `root` (this file's own location IS
+ * the root, so its paths are portable across the invocation cwd within
+ * the repo) -- the caller resolves and merges them with the plan's and
+ * `--link`'s own values via `mergeLinkSources`.
  */
 export function readDefaultsFile(root: string): DefaultsFileReadResult {
   const filePath = path.join(root, DEFAULTS_FILE_NAME);
