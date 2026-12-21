@@ -916,11 +916,154 @@ it("without --repo the git toplevel of the current directory is the target", asy
   expect([fromNested.code, fromNested.stderr]).toEqual([0, ""]);
   expect(metaExists(fx.repo, "sg-toplevel")).toBe(true);
   expect(metaExists(fx.repo, "sg-toplevel-nested")).toBe(true);
-  // The origin is recorded exactly as given.
-  expect(readMeta(fx.repo, "sg-toplevel-nested").origin).toBe(
-    "../../ticket.txt",
-  );
+  // The origin is the path relative to the repository, not the path as given.
+  expect(readMeta(fx.repo, "sg-toplevel-nested").origin).toBe("ticket.txt");
 });
+
+// `origin` publishes no local path outside the repository: it is the file's
+// path relative to the target repository, with forward slashes, and its name
+// only when the file is outside. Real paths are compared, so a repository
+// reached through a linked directory behaves as the real one, and a linked
+// directory inside the repository is followed to its real place.
+const originCases: {
+  what: string;
+  id: string;
+  origin: string;
+  // eslint-disable-next-line no-unused-vars
+  run: (fx: Fixture) => Promise<{ args: string[]; cwd: string }>;
+}[] = [
+  {
+    what: "a relative argument from a nested directory, with subdirectories",
+    id: "sg-origin-nested",
+    origin: "deep/nest/ticket.txt",
+    run: async (fx) => {
+      const nested = path.join(fx.repo, "deep", "nest");
+      fs.mkdirSync(nested, { recursive: true });
+      fs.writeFileSync(path.join(nested, "ticket.txt"), TICKET);
+      return {
+        args: ["deep/nest/ticket.txt", "--id", "sg-origin-nested"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    what: "a relative argument from a nested directory to a sibling directory",
+    id: "sg-origin-sibling",
+    origin: "deep/other/ticket.txt",
+    run: async (fx) => {
+      const nested = path.join(fx.repo, "deep", "nest");
+      fs.mkdirSync(nested, { recursive: true });
+      fs.mkdirSync(path.join(fx.repo, "deep", "other"));
+      fs.writeFileSync(
+        path.join(fx.repo, "deep", "other", "ticket.txt"),
+        TICKET,
+      );
+      return {
+        args: ["../other/ticket.txt", "--id", "sg-origin-sibling"],
+        cwd: nested,
+      };
+    },
+  },
+  {
+    // At the repository root, so that the first segment starts with two dots
+    // and the file name alone would be a different value.
+    what: "a directory whose name starts with two dots is no climb out",
+    id: "sg-origin-dots",
+    origin: "..notes/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "..notes"));
+      fs.writeFileSync(path.join(fx.repo, "..notes", "ticket.txt"), TICKET);
+      return {
+        args: ["..notes/ticket.txt", "--id", "sg-origin-dots"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    what: "the ticket outside the repository, given absolute",
+    id: "sg-origin-out-abs",
+    origin: "outside.txt",
+    run: async (fx) => {
+      const outside = path.join(fx.root, "outside.txt");
+      fs.writeFileSync(outside, TICKET);
+      return {
+        args: [outside, "--id", "sg-origin-out-abs", "--repo", fx.repo],
+        cwd: fx.root,
+      };
+    },
+  },
+  {
+    what: "the ticket outside the repository, given as a relative climb",
+    id: "sg-origin-out-rel",
+    origin: "outside.txt",
+    run: async (fx) => {
+      fs.writeFileSync(path.join(fx.root, "outside.txt"), TICKET);
+      return {
+        args: ["../outside.txt", "--id", "sg-origin-out-rel"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    what: "a file below a linked directory inside the repository that leaves it",
+    id: "sg-origin-link-out",
+    origin: "ticket.txt",
+    run: async (fx) => {
+      const real = path.join(fx.root, "real-outside");
+      fs.mkdirSync(real);
+      fs.writeFileSync(path.join(real, "ticket.txt"), TICKET);
+      fs.symlinkSync(real, path.join(fx.repo, "alias"), "dir");
+      return {
+        args: ["alias/ticket.txt", "--id", "sg-origin-link-out"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    what: "a linked directory inside the repository that stays inside",
+    id: "sg-origin-link-in",
+    origin: "docs/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "docs", "ticket.txt"), TICKET);
+      fs.symlinkSync("docs", path.join(fx.repo, "alias"), "dir");
+      return {
+        args: ["alias/ticket.txt", "--id", "sg-origin-link-in"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    what: "the repository itself reached through a linked directory",
+    id: "sg-origin-linked-repo",
+    origin: "docs/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "docs", "ticket.txt"), TICKET);
+      const link = path.join(fx.root, "link-to-repo");
+      fs.symlinkSync(fx.repo, link, "dir");
+      return {
+        args: [
+          path.join(fx.repo, "docs", "ticket.txt"),
+          "--id",
+          "sg-origin-linked-repo",
+          "--repo",
+          link,
+        ],
+        cwd: fx.root,
+      };
+    },
+  },
+];
+for (const c of originCases) {
+  it(`origin of intake file: ${c.what}`, async () => {
+    const fx = await makeFixture();
+    const { args, cwd } = await c.run(fx);
+    const run = await runCli(["intake", "file", ...args], cwd);
+    expect([run.code, run.stderr]).toEqual([0, ""]);
+    expect(readMeta(fx.repo, c.id).origin).toBe(c.origin);
+  });
+}
 
 it("--repo selects the target repository", async () => {
   const fx = await makeFixture();
@@ -941,6 +1084,8 @@ it("--repo selects the target repository", async () => {
   expect([run.code, run.stderr]).toEqual([0, ""]);
   expect(metaExists(fx.repo, "sg-repo")).toBe(true);
   expect(fs.existsSync(path.join(fx.root, "specs"))).toBe(false);
+  // The absolute argument is recorded as the repository-relative path.
+  expect(readMeta(fx.repo, "sg-repo").origin).toBe("ticket.txt");
 });
 
 it("--remote selects which remote sets base_commit and commands_ref", async () => {

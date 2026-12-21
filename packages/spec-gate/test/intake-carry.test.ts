@@ -500,6 +500,37 @@ describe("a carry-over that is written", () => {
     expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
     expect(fs.existsSync(path.join(c.newDir, "spec.md"))).toBe(true);
   });
+
+  it("a meta.json of an older release with an absolute origin is still checked and carried, and is not rewritten", async () => {
+    const c = await greenfield();
+    const metaPath = path.join(c.oldDir, "source", "meta.json");
+    // An `origin` as a release before the repository-relative rule recorded
+    // it: the absolute path of the source file, in an otherwise unchanged
+    // `meta.json`.
+    const old = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    old["origin"] = c.ticket;
+    fs.writeFileSync(metaPath, `${JSON.stringify(old, null, 2)}\n`);
+    const metaBefore = fs.readFileSync(metaPath);
+
+    const check = await runCli(
+      ["intake", "file", c.ticket, "--id", OLD, "--check", "--repo", c.repo],
+      c.root,
+    );
+    expect([check.code, check.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(check.stdout)).toMatchObject({ status: "ok" });
+    expect(fs.readFileSync(metaPath)).toEqual(metaBefore);
+
+    const run = await intakeFile(carryOptions(c));
+    expect(run).toEqual({ stdout: "", exitCode: 0 });
+    expect(fs.readFileSync(metaPath)).toEqual(metaBefore);
+    const newMeta = JSON.parse(
+      fs.readFileSync(path.join(c.newDir, "source", "meta.json"), "utf8"),
+    ) as { origin: string };
+    expect(newMeta.origin).toBe("ticket.txt");
+  });
 });
 
 describe("carry-source-invalid", () => {

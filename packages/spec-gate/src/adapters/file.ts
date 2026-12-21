@@ -173,6 +173,41 @@ function collectAttachments(paths: readonly string[]): SourceAttachment[] {
   });
 }
 
+/**
+ * The `origin` recorded in `meta.json`: the source file's path relative to
+ * the target repository, with forward slashes, or its file name alone when
+ * it is outside the repository. Nothing a user typed is published: the
+ * recorded value is the same for an absolute argument and for a relative one
+ * from any directory, and it holds no `..` segment and no absolute path.
+ * Both sides are compared by their real paths: git reports the resolved
+ * toplevel, a `--repo` path or the source's directories may run through a
+ * link, and a plain comparison would call a file reached through a link an
+ * outside one. A file below the repository path whose real directory is
+ * outside counts as outside. The file itself is never a link, one above it
+ * may be (`readSourceFile` refuses a link at the name only). A climb out of
+ * the repository is the segment `..`, not two leading dots: a file named
+ * `..notes.md` inside the repository keeps its name. Error messages still
+ * show the path as given; they are not committed.
+ */
+function recordedOrigin(sourcePath: string, repoDir: string): string {
+  const abs = path.resolve(sourcePath);
+  const name = path.basename(abs);
+  let realSource: string;
+  let realRepo: string;
+  try {
+    realSource = fs.realpathSync.native(abs);
+    realRepo = fs.realpathSync.native(repoDir);
+  } catch {
+    return name;
+  }
+  const rel = path.relative(realRepo, realSource);
+  const segments = rel.split(path.sep);
+  if (rel === "" || path.isAbsolute(rel) || segments[0] === "..") {
+    return name;
+  }
+  return segments.join("/");
+}
+
 async function resolveRepoDir(
   repo: string | undefined,
   timeoutMs: number,
@@ -451,7 +486,7 @@ async function runIntakeFile(
 
   const meta: SourceMeta = {
     adapter: "file",
-    origin: options.sourcePath,
+    origin: recordedOrigin(options.sourcePath, repoDir),
     fetched_at: new Date().toISOString(),
     sha256,
     trust: "untrusted",
