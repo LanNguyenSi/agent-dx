@@ -24,6 +24,7 @@ import {
   noteIncompleteOutput,
   redactEnvOverrides,
   restoreAndVerify,
+  backupLocationClause,
   restoreFailedRebuildClause,
   runPreThenTest,
   startRunArgvTracked,
@@ -332,7 +333,7 @@ export async function runMutantAttempt(
     test?: TestPhaseField,
   ): MutantAttemptOutcome => {
     warnings.push(
-      `restore failed; the original content is preserved at backup path ${target.session.backupPath}` +
+      `restore failed; ${backupLocationClause(target.session.backupPath)}` +
         restoreFailedRebuildClause(rt),
     );
     return {

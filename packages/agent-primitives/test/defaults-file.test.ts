@@ -127,6 +127,29 @@ describe("readDefaultsFile", () => {
     expect(result.message).toContain("not a regular file");
   });
 
+  it.each([
+    { name: "a link to a regular file", make: "file" },
+    { name: "a dangling link", make: "dangling" },
+  ])(
+    "refuses $name at the defaults-file path as a symbolic link",
+    ({ make }) => {
+      const root = makeTmpDir();
+      const link = path.join(root, DEFAULTS_FILE_NAME);
+      if (make === "file") {
+        const real = path.join(root, "real.json");
+        fs.writeFileSync(real, JSON.stringify({ link: ["vendor"] }));
+        fs.symlinkSync(real, link);
+      } else {
+        fs.symlinkSync(path.join(root, "no-such-file.json"), link);
+      }
+      const result = readDefaultsFile(root);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.reason).toBe("defaults_file_not_readable");
+      expect(result.message).toContain("symbolic link");
+    },
+  );
+
   it("refuses a file over the size cap as not readable", () => {
     const root = makeTmpDir();
     writeDefaultsFile(

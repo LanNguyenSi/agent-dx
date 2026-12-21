@@ -35,6 +35,7 @@ import {
   type IsolationMode,
   redactEnvOverrides,
   REFUSAL_RESULT_SHAPE,
+  backupLocationClause,
   finalRebuildOrWarn,
   restoreFailedRebuildClause,
   type MutantField,
@@ -1360,7 +1361,7 @@ async function runProbePipeline(
         const refusal =
           `restore failed after an unexpected error${
             causeMessage ? ` (${causeMessage})` : ""
-          }; the original content is preserved at backup path ${state.backupPath}` +
+          }; ${backupLocationClause(state.backupPath)}` +
           restoreFailedRebuildClause(
             capturedRt ?? {
               preCommand: opts.preCommand,
@@ -2485,7 +2486,7 @@ async function runProbePlanPipeline(
           status: "inconclusive",
           reason: "target_not_restored",
           warnings: [
-            `${target.displayFile} was not at its pre-mutation content when this mutant was about to be applied; nothing further was applied, and the original content is preserved at backup path ${target.session.backupPath}` +
+            `${target.displayFile} was not at its pre-mutation content when this mutant was about to be applied; nothing further was applied, and ${backupLocationClause(target.session.backupPath)}` +
               restoreFailedRebuildClause(rt),
           ],
           logs: [],
@@ -2730,7 +2731,7 @@ async function runProbePlanPipeline(
         const refusal =
           `restore failed after an unexpected error${
             causeMessage ? ` (${causeMessage})` : ""
-          }; the original content is preserved at backup path ${state.backupPath}` +
+          }; ${backupLocationClause(state.backupPath)}` +
           restoreFailedRebuildClause(
             capturedRt ?? {
               preCommand: opts.preCommand,

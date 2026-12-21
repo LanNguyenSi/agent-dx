@@ -191,7 +191,7 @@ Precedence, and what runs:
 | `verify` key absent  | the built-in list, exactly as before this option existed                                                                                                                                                                               |
 | `checks` empty       | nothing runs: `status: "usage_error"`, `reason: "empty_preset"`, exit `2`                                                                                                                                                              |
 | file absent          | unchanged: the built-in list                                                                                                                                                                                                           |
-| invalid file         | nothing runs: `status: "usage_error"`, `reason: "defaults_file_invalid"` (or `defaults_file_not_readable` for a directory, an unreadable file or one over the 64 KiB cap), exit `2`, the message naming the path and the offending key |
+| invalid file         | nothing runs: `status: "usage_error"`, `reason: "defaults_file_invalid"` (or `defaults_file_not_readable` for a directory, a symbolic link, an unreadable file or one over the 64 KiB cap), exit `2`, the message naming the path and the offending key |
 
 A preset key must be a check name, must not look like an integer (a JSON
 object reorders such keys, so the file's own order could not be honoured)

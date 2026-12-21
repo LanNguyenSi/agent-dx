@@ -696,57 +696,68 @@ describe("probePlan(): the target is restored between mutants (I2)", () => {
     expect(await sha256File(target)).toBe(beforeHash);
   }, 30000);
 
-  it("stops the plan when the target is not back at its pre-mutation content, instead of applying the next mutant on top of it", async () => {
-    useLockDir();
-    const { repo } = initRepo();
-    const target = path.join(repo, "fixture.js");
-    const originalContent = fs.readFileSync(target, "utf8");
+  it.each([
+    { backupGone: false, expected: "the original content is preserved" },
+    { backupGone: true, expected: "the backup is missing" },
+  ])(
+    "stops the plan when the target is not back at its pre-mutation content, instead of applying the next mutant on top of it (backup gone: $backupGone)",
+    async ({ backupGone, expected }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      const target = path.join(repo, "fixture.js");
+      const originalContent = fs.readFileSync(target, "utf8");
 
-    // A session whose restore verifies against a decoy copy while the
-    // real target keeps whatever the mutant wrote: exactly the state the
-    // between-mutants hash check exists for (a restore that "verified"
-    // but not on the file the next mutant would land on).
-    const decoy = path.join(makeTmpDir(), "decoy.js");
-    vi.mocked(beginInplace).mockImplementationOnce(
-      (targetPath, logDir, boundRoot) => {
-        const real = beginInplace(targetPath, logDir, boundRoot);
-        fs.copyFileSync(targetPath, decoy);
-        return {
-          backupPath: real.backupPath,
-          targetPath: decoy,
-          takeRestoreWarnings: () => [],
-          restore: () => {
-            fs.copyFileSync(real.backupPath, decoy);
-            return true;
-          },
-        };
-      },
-    );
+      // A session whose restore verifies against a decoy copy while the
+      // real target keeps whatever the mutant wrote: exactly the state the
+      // between-mutants hash check exists for (a restore that "verified"
+      // but not on the file the next mutant would land on).
+      const decoy = path.join(makeTmpDir(), "decoy.js");
+      vi.mocked(beginInplace).mockImplementationOnce(
+        (targetPath, logDir, boundRoot) => {
+          const real = beginInplace(targetPath, logDir, boundRoot);
+          fs.copyFileSync(targetPath, decoy);
+          return {
+            backupPath: real.backupPath,
+            targetPath: decoy,
+            takeRestoreWarnings: () => [],
+            restore: () => {
+              fs.copyFileSync(real.backupPath, decoy);
+              if (backupGone) fs.rmSync(real.backupPath, { force: true });
+              return true;
+            },
+          };
+        },
+      );
 
-    const result = await probePlan(
-      planOptions(repo, [
-        replaceMutant(2, "  return false;"),
-        replaceMutant(5, "  return true;"),
-        replaceMutant(7, "module.exports = {};"),
-      ]),
-    );
+      const result = await probePlan(
+        planOptions(repo, [
+          replaceMutant(2, "  return false;"),
+          replaceMutant(5, "  return true;"),
+          replaceMutant(7, "module.exports = {};"),
+        ]),
+      );
 
-    expect(result.status).toBe("inconclusive");
-    expect(result.reason).toBe("target_not_restored");
-    expect(result.results[0].status).toBe("killed");
-    expect(result.results[1].status).toBe("inconclusive");
-    expect(result.results[1].reason).toBe("target_not_restored");
-    expect(result.results[1].warnings.join(" ")).toContain("backup path");
-    // Nothing further was applied: the third mutant never ran, and the
-    // file still carries the FIRST mutant, never the second's content.
-    expect(result.results[2].status).toBe("not_run");
-    expect(fs.readFileSync(target, "utf8")).toContain("  return false;");
-    expect(fs.readFileSync(target, "utf8")).not.toContain("  return true;");
-    // Only the baseline and the first mutant ever ran the test command.
-    expect(runsSeen(repo)).toHaveLength(2);
+      expect(result.status).toBe("inconclusive");
+      expect(result.reason).toBe("target_not_restored");
+      expect(result.results[0].status).toBe("killed");
+      expect(result.results[1].status).toBe("inconclusive");
+      expect(result.results[1].reason).toBe("target_not_restored");
+      const stopWarning = result.results[1].warnings.join(" ");
+      expect(stopWarning).toContain(`and ${expected}`);
+      expect(stopWarning).toMatch(/backup path \S+(?: |$)/);
+      if (backupGone) expect(stopWarning).not.toContain("preserved");
+      // Nothing further was applied: the third mutant never ran, and the
+      // file still carries the FIRST mutant, never the second's content.
+      expect(result.results[2].status).toBe("not_run");
+      expect(fs.readFileSync(target, "utf8")).toContain("  return false;");
+      expect(fs.readFileSync(target, "utf8")).not.toContain("  return true;");
+      // Only the baseline and the first mutant ever ran the test command.
+      expect(runsSeen(repo)).toHaveLength(2);
 
-    fs.writeFileSync(target, originalContent);
-  }, 30000);
+      fs.writeFileSync(target, originalContent);
+    },
+    30000,
+  );
 });
 
 describe("probePlan(): the final rebuild after the last mutant is restored", () => {
@@ -1226,82 +1237,102 @@ describe("probePlan(): a failing baseline applies no mutant at all", () => {
 });
 
 describe("probePlan(): a restore failure is terminal (I3)", () => {
-  it("reports restore_failed, applies nothing further, reports the rest not_run, and keeps the marker and the backup", async () => {
-    useLockDir();
-    const { repo } = initRepo();
-    // The test command replaces the target with a directory once it sees
-    // the first mutant, so only the restore step fails (the baseline run
-    // is a no-op).
-    fs.writeFileSync(
-      path.join(repo, "fixture.test.js"),
-      [
-        "const fs = require('node:fs');",
-        "const content = fs.readFileSync('fixture.js', 'utf8');",
-        "fs.appendFileSync('runs.txt', 'run\\n');",
-        "if (content.includes('CORRUPT_MARKER')) {",
-        "  fs.rmSync('fixture.js', { force: true });",
-        "  fs.mkdirSync('fixture.js');",
-        "}",
-        "",
-      ].join("\n"),
-    );
-    git(repo, ["add", "-A"]);
-    git(repo, [
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-q",
-      "-m",
-      "corrupting test",
-    ]);
+  it.each([
+    { backupGone: false, expected: "the original content is preserved" },
+    { backupGone: true, expected: "the backup is missing" },
+  ])(
+    "reports restore_failed, applies nothing further, reports the rest not_run, and keeps the marker (backup gone: $backupGone)",
+    async ({ backupGone, expected }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      const logDir = makeTmpDir();
+      const backupPath = path.join(logDir, "backup-fixture.js");
+      // The test command replaces the target with a directory once it sees
+      // the first mutant, so only the restore step fails (the baseline run
+      // is a no-op).
+      fs.writeFileSync(
+        path.join(repo, "fixture.test.js"),
+        [
+          "const fs = require('node:fs');",
+          "const content = fs.readFileSync('fixture.js', 'utf8');",
+          "fs.appendFileSync('runs.txt', 'run\\n');",
+          "if (content.includes('CORRUPT_MARKER')) {",
+          "  fs.rmSync('fixture.js', { force: true });",
+          "  fs.mkdirSync('fixture.js');",
+          ...(backupGone
+            ? [`  fs.rmSync(${JSON.stringify(backupPath)}, { force: true });`]
+            : []),
+          "}",
+          "",
+        ].join("\n"),
+      );
+      git(repo, ["add", "-A"]);
+      git(repo, [
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "corrupting test",
+      ]);
 
-    const result = await probePlan(
-      planOptions(repo, [
-        replaceMutant(2, "  return false; // CORRUPT_MARKER"),
-        replaceMutant(5, "  return true;"),
-        replaceMutant(7, "module.exports = {};"),
-      ]),
-    );
+      const result = await probePlan(
+        planOptions(
+          repo,
+          [
+            replaceMutant(2, "  return false; // CORRUPT_MARKER"),
+            replaceMutant(5, "  return true;"),
+            replaceMutant(7, "module.exports = {};"),
+          ],
+          { logDir },
+        ),
+      );
 
-    expect(result.status).toBe("inconclusive");
-    expect(result.reason).toBe("restore_failed");
-    expect(result.results[0].status).toBe("inconclusive");
-    expect(result.results[0].reason).toBe("restore_failed");
-    expect(result.results[0].mutation_probe?.result).toBe("inconclusive");
-    expect(result.results[0].mutation_probe?.restored_verified).toBe(false);
-    expect(result.results.slice(1).map((r) => r.status)).toEqual([
-      "not_run",
-      "not_run",
-    ]);
-    expect(result.summary).toEqual({
-      total: 3,
-      killed: 0,
-      survived: 0,
-      inconclusive: 1,
-      not_run: 2,
-      build_failed: 0,
-      build_detection_ambiguous: 0,
-      build_detection_skipped: 0,
-      met: 0,
-      violated: 0,
-    });
-    // The test command ran for the baseline and the first mutant only.
-    expect(runsSeen(repo)).toHaveLength(2);
+      expect(result.status).toBe("inconclusive");
+      expect(result.reason).toBe("restore_failed");
+      expect(result.results[0].status).toBe("inconclusive");
+      expect(result.results[0].reason).toBe("restore_failed");
+      expect(result.results[0].mutation_probe?.result).toBe("inconclusive");
+      expect(result.results[0].mutation_probe?.restored_verified).toBe(false);
+      expect(result.results.slice(1).map((r) => r.status)).toEqual([
+        "not_run",
+        "not_run",
+      ]);
+      expect(result.summary).toEqual({
+        total: 3,
+        killed: 0,
+        survived: 0,
+        inconclusive: 1,
+        not_run: 2,
+        build_failed: 0,
+        build_detection_ambiguous: 0,
+        build_detection_skipped: 0,
+        met: 0,
+        violated: 0,
+      });
+      // The test command ran for the baseline and the first mutant only.
+      expect(runsSeen(repo)).toHaveLength(2);
 
-    // The marker and the backup stay, exactly as the single probe leaves
-    // them, so a human (or `doctor`) can recover the target.
-    const marker = readMarkerFor(
-      fs.realpathSync(path.join(repo, "fixture.js")),
-    );
-    expect(marker).toBeDefined();
-    const backupWarning = result.results[0].warnings.find((w) =>
-      w.includes("backup path"),
-    );
-    expect(backupWarning).toBeDefined();
-    const backupPath = /backup path (\S+)/.exec(backupWarning ?? "")?.[1];
-    expect(backupPath).toBeDefined();
-    if (backupPath) expect(fs.existsSync(backupPath)).toBe(true);
-  }, 30000);
+      // The marker and the backup stay, exactly as the single probe leaves
+      // them, so a human (or `doctor`) can recover the target.
+      const marker = readMarkerFor(
+        fs.realpathSync(path.join(repo, "fixture.js")),
+      );
+      expect(marker).toBeDefined();
+      const backupWarning = result.results[0].warnings.find((w) =>
+        w.includes("backup path"),
+      );
+      expect(backupWarning).toBeDefined();
+      expect(backupWarning).toContain(`restore failed; ${expected}`);
+      const warnedPath = /backup path (\S+)(?: |$)/.exec(
+        backupWarning ?? "",
+      )?.[1];
+      expect(warnedPath).toBe(backupPath);
+      expect(fs.existsSync(backupPath)).toBe(!backupGone);
+      if (backupGone) expect(backupWarning).not.toContain("preserved");
+    },
+    30000,
+  );
 });
 
 describe("probePlan(): the worktree is synced once and cleaned up once (I4)", () => {
@@ -1877,92 +1908,115 @@ describe("probePlan(): a target the baseline itself rewrote", () => {
 });
 
 describe("probePlan(): an unexpected error while a mutant is applied", () => {
-  it("reports the verdicts it already collected, the in-flight mutant as restore_failed, and only the unreached mutants not_run", async () => {
-    useLockDir();
-    const { repo } = initRepo();
-    const target = path.join(repo, "fixture.js");
-    const actualExec =
-      await vi.importActual<typeof import("../src/exec.js")>("../src/exec.js");
-    // The middle mutant is the in-flight one this test drives into the
-    // emergency-restore path; a `patch` form (rather than `replace`,
-    // used for the other two) is what gives it its own non-empty `logs`
-    // to assert (`replace`/`match` never produce a dry-run log at all,
-    // per `computeMutant`), applied via `git apply` directly (not
-    // `execCommand`, so it does not shift which invocation the mock
-    // below throws on).
-    const patchPath = realDiffPatch(
-      repo,
-      "fixture.js",
-      FIXTURE_JS.replace("  return n < 0;", "  return true;"),
-    );
-    // The third command this plan runs is the SECOND mutant's test (the
-    // baseline is the first): it destroys the target, so no restore can
-    // succeed, and then fails the way an unexpected internal error does
-    // -- by throwing, which is the only way into the emergency-restore
-    // path in `finally`.
-    let commands = 0;
-    vi.mocked(execCommand).mockImplementation((cmd, options) => {
-      commands += 1;
-      if (commands === 3) {
-        fs.rmSync(target, { force: true });
-        fs.mkdirSync(target);
-        throw new Error("exec exploded");
+  it.each([
+    { backupGone: false, expected: "the original content is preserved" },
+    { backupGone: true, expected: "the backup is missing" },
+  ])(
+    "reports the verdicts it already collected, the in-flight mutant as restore_failed, and only the unreached mutants not_run (backup gone: $backupGone)",
+    async ({ backupGone, expected }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      const target = path.join(repo, "fixture.js");
+      const logDir = makeTmpDir();
+      const actualExec =
+        await vi.importActual<typeof import("../src/exec.js")>(
+          "../src/exec.js",
+        );
+      // The middle mutant is the in-flight one this test drives into the
+      // emergency-restore path; a `patch` form (rather than `replace`,
+      // used for the other two) is what gives it its own non-empty `logs`
+      // to assert (`replace`/`match` never produce a dry-run log at all,
+      // per `computeMutant`), applied via `git apply` directly (not
+      // `execCommand`, so it does not shift which invocation the mock
+      // below throws on).
+      const patchPath = realDiffPatch(
+        repo,
+        "fixture.js",
+        FIXTURE_JS.replace("  return n < 0;", "  return true;"),
+      );
+      // The third command this plan runs is the SECOND mutant's test (the
+      // baseline is the first): it destroys the target, so no restore can
+      // succeed, and then fails the way an unexpected internal error does
+      // -- by throwing, which is the only way into the emergency-restore
+      // path in `finally`.
+      let commands = 0;
+      vi.mocked(execCommand).mockImplementation((cmd, options) => {
+        commands += 1;
+        if (commands === 3) {
+          fs.rmSync(target, { force: true });
+          fs.mkdirSync(target);
+          if (backupGone) {
+            fs.rmSync(path.join(logDir, "backup-fixture.js"), { force: true });
+          }
+          throw new Error("exec exploded");
+        }
+        return actualExec.execCommand(cmd, options);
+      });
+
+      const result = await probePlan(
+        planOptions(
+          repo,
+          [
+            replaceMutant(2, "  return false;"),
+            { file: "fixture.js", form: "patch", patchPath },
+            replaceMutant(7, "module.exports = {};"),
+          ],
+          { logDir },
+        ),
+      );
+
+      expect(result.status).toBe("inconclusive");
+      expect(result.reason).toBe("restore_failed");
+      expect(result.warnings.join(" ")).toContain(
+        "restore failed after an unexpected error",
+      );
+      const emergency = result.warnings.find((w) =>
+        w.includes("restore failed after an unexpected error"),
+      );
+      expect(emergency).toContain(`; ${expected}`);
+      expect(emergency).toMatch(/backup path \S+(?: |$)/);
+      if (backupGone) expect(emergency).not.toContain("preserved");
+      expect(result.warnings.join(" ")).toContain("exec exploded");
+      // The verdict the plan had already reached is reported, not thrown
+      // away: the first mutant really was killed.
+      expect(result.results[0].status).toBe("killed");
+      expect(result.results[0].mutation_probe?.result).toBe("killed");
+      // The mutant that was applied when the error hit is reported as
+      // applied-and-not-restored, never as `not_run`.
+      expect(result.results[1].status).toBe("inconclusive");
+      expect(result.results[1].reason).toBe("restore_failed");
+      expect(result.results[1].mutation_probe?.restored_verified).toBe(false);
+      // Only the mutant the plan never reached is `not_run`.
+      expect(result.results[2].status).toBe("not_run");
+      expect(result.summary).toEqual({
+        total: 3,
+        killed: 1,
+        survived: 0,
+        inconclusive: 1,
+        not_run: 1,
+        build_failed: 0,
+        build_detection_ambiguous: 0,
+        build_detection_skipped: 0,
+        met: 1,
+        violated: 0,
+      });
+      // The baseline is still reported, and so is the log path of the
+      // baseline run, which the emergency path used to drop.
+      expect(result.baseline?.exitCode).toBe(0);
+      expect(typeof result.baseline?.logPath).toBe("string");
+      expect(fs.existsSync(result.baseline?.logPath ?? "")).toBe(true);
+      // The in-flight (second) mutant's own dry-run logs (its `patch`
+      // form's numstat and dry-run `git apply`, computed before the
+      // mutant was ever applied) are carried on its own result rather
+      // than dropped by the emergency path, the same way the baseline's
+      // own log path above survives it.
+      expect(result.results[1].logs.length).toBeGreaterThan(0);
+      for (const logPath of result.results[1].logs) {
+        expect(fs.existsSync(logPath)).toBe(true);
       }
-      return actualExec.execCommand(cmd, options);
-    });
-
-    const result = await probePlan(
-      planOptions(repo, [
-        replaceMutant(2, "  return false;"),
-        { file: "fixture.js", form: "patch", patchPath },
-        replaceMutant(7, "module.exports = {};"),
-      ]),
-    );
-
-    expect(result.status).toBe("inconclusive");
-    expect(result.reason).toBe("restore_failed");
-    expect(result.warnings.join(" ")).toContain(
-      "restore failed after an unexpected error",
-    );
-    expect(result.warnings.join(" ")).toContain("exec exploded");
-    // The verdict the plan had already reached is reported, not thrown
-    // away: the first mutant really was killed.
-    expect(result.results[0].status).toBe("killed");
-    expect(result.results[0].mutation_probe?.result).toBe("killed");
-    // The mutant that was applied when the error hit is reported as
-    // applied-and-not-restored, never as `not_run`.
-    expect(result.results[1].status).toBe("inconclusive");
-    expect(result.results[1].reason).toBe("restore_failed");
-    expect(result.results[1].mutation_probe?.restored_verified).toBe(false);
-    // Only the mutant the plan never reached is `not_run`.
-    expect(result.results[2].status).toBe("not_run");
-    expect(result.summary).toEqual({
-      total: 3,
-      killed: 1,
-      survived: 0,
-      inconclusive: 1,
-      not_run: 1,
-      build_failed: 0,
-      build_detection_ambiguous: 0,
-      build_detection_skipped: 0,
-      met: 1,
-      violated: 0,
-    });
-    // The baseline is still reported, and so is the log path of the
-    // baseline run, which the emergency path used to drop.
-    expect(result.baseline?.exitCode).toBe(0);
-    expect(typeof result.baseline?.logPath).toBe("string");
-    expect(fs.existsSync(result.baseline?.logPath ?? "")).toBe(true);
-    // The in-flight (second) mutant's own dry-run logs (its `patch`
-    // form's numstat and dry-run `git apply`, computed before the
-    // mutant was ever applied) are carried on its own result rather
-    // than dropped by the emergency path, the same way the baseline's
-    // own log path above survives it.
-    expect(result.results[1].logs.length).toBeGreaterThan(0);
-    for (const logPath of result.results[1].logs) {
-      expect(fs.existsSync(logPath)).toBe(true);
-    }
-  }, 30000);
+    },
+    30000,
+  );
 });
 
 describe("probePlan(): a target that was never synced into the worktree", () => {
