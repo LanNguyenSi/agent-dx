@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-21
+
 ### Fixed
 
 - **A failed restore no longer says the original content is preserved at a backup path where no file exists.** When the test command removed the log directory, the `restore_failed` warning named a backup that was gone. It now says `the backup is missing at backup path <path>` when no regular file is there, and keeps the old sentence, byte for byte, when one is. Single probe and plan, the ordinary restore, the emergency restore after an unexpected error and a plan's `target_not_restored` stop all use the one text; status, reason, exit `2`, `restored_verified: false`, the stale build output note and the in-flight marker are unchanged.

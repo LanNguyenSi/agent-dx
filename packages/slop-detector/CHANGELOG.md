@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
 ### Added
 
 - **A registered `workflow.auditGateTemplates` entry that matches nothing now gives a warning.** A `workflow-slop` scan that reads an audit workflow file (`.github/workflows/audit.yml` or `audit.yaml`) names every registered template whose digest matches no gate block in those files, for example after a typo or after the block was rewritten into a form a built-in shape accepts. Findings and exit code do not change. Nothing is said when the pack is not selected, when no audit workflow file was scanned, or when one was left out for its size or could not be parsed. A deleted or renamed `audit.yml` is not reported. See `docs/workflow-slop.md` ("Registering a gate template").
