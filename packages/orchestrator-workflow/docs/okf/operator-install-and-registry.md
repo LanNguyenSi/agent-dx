@@ -3,7 +3,7 @@ type: module
 title: Operator install and target registry
 description: The operator-level home, manifest schema, locked write API, target registry, and the setup/apply/doctor/adopt commands built on top of it.
 tags: [operator, manifest, registry, lock, doctor, adopt, pin, cli]
-timestamp: 2026-12-20T15:34:55Z
+timestamp: 2026-12-21T14:49:23Z
 sources:
   - packages/orchestrator-workflow/src/operator-manifest.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -258,16 +258,16 @@ the kit already installed but the target unregistered
 
 `doctor` walks every entry in the operator manifest's registry and reports
 each target's status against the operator's defaults; the citation below is
-the plain path, and under `--prune` the same per-target walk runs inside
-the locked read-modify-write described further down
+the plain path, and under `--prune` the same per-target walk runs inside the
+locked read-modify-write described further down, its run-pointer search moved out of that lock and after it (the `pointerWarnings` key below says why)
 (cli.ts:1175-1176#"Report each operator-registered target's status",
-doctor.ts:1132-1134#"state.manifest,").
+doctor.ts:1168-1170#"state.manifest,").
 The vocabulary is a seven-member union, `TargetStatus`
 (doctor.ts:51#"export type TargetStatus ="): `clean`, `divergent`,
 `version-lag`, `drift`, `missing`, `no-manifest`, `unverifiable`.
 Precedence is fixed: `drift` outranks `divergent`, which outranks
 `version-lag`, which outranks `clean`
-(doctor.ts:875-880#"else if (versionLag) {"); `unverifiable` is a distinct
+(doctor.ts:887-892#"else if (versionLag) {"); `unverifiable` is a distinct
 case from both `missing` and `no-manifest`: it means the target directory or
 its repo manifest could not even be *checked* (a stat failure other than
 ENOENT, or a manifest file present but unreadable), so nothing is actually
@@ -279,11 +279,11 @@ subset of `TargetReport`'s fields is part of the `--json` contract,
 doctor.ts:178-201#"reason: report.reason,"); the fields outside that
 contract exist only for the human-output printer in `cli.ts`, to render
 detail lines without recomputing values `inspectTarget` already worked out
-(doctor.ts:68-73#"render detail lines without recomputing values"). The contract's optional `knowledgeWarnings` key carries the knowledge-bundle warnings (a configured `path` or `repoRoot` that is not a directory, a malformed manifest `knowledge` entry ignored on read, a non-empty list omitting an existing `docs/okf/`) and is omitted when there is none (doctor.ts:190#"? { knowledgeWarnings: report.knowledgeWarnings }"); the human output prints each one as a `knowledge:` detail line under any status (cli.ts:1386#"knowledge: ${esc(warning)}"), and they never change the status or the exit code. The contract's optional `codexWarnings` key (doctor.ts:193#"? { codexWarnings: report.codexWarnings }") likewise carries at most one Codex instruction-budget warning per codex-selecting target, decided without fall-through by the highest config layer that sets `project_doc_max_bytes` (the project config, the user config, or the 32768 default). Each layer's file is parsed whole with `@iarna/toml` (doctor.ts:468#"function readCodexProjectDocMaxBytes"), never line-scanned, and that parser implements TOML 0.5 while Codex reads TOML 1.1, so doctor never claims Codex rejects a file the parser refuses: such a file is reported as a layer whose budget is unknown, with the parser's first message line quoted back (doctor.ts:487#"function parseTomlFirstLine"), Codex noted as possibly loading it, and the AGENTS.md size and the default budget given for context. Only the top-level key counts, a key inside a `[table]` header is a different key. A parsed value is used only when it is an integer from 0 up to 9223372036854775807 (doctor.ts:508#"function decideCodexBudgetValue"): the deciding budget below the file's size (`AGENTS.override.md` when it is a regular file, else `AGENTS.md`) warns that Codex silently truncates it to the budget; the deciding value `0` warns that Codex loads no project instruction file at all; a value Codex cannot use (a string, a boolean, an array, a table, a negative or fractional number) warns that Codex refuses to load the file, naming the reason; and an unknown layer (an unreadable file, or a `BigInt` the parser returns for any integer literal outside the safe JS range, narrowed to 64 bits with the high bits dropped, doctor.ts:517#"outside the range doctor can read exactly") warns that the budget is unknown -- every one of these with no size comparison, and the check assumes Codex trusts the project. Two known mismatches are not detected: an integer-valued float like `65536.0` is indistinguishable from that integer in JavaScript and reads as the budget although Codex rejects it (a test pins it), and a file the TOML 0.5 parser accepts but Codex rejects whole (stricter TOML 1.x rules, a wrong-typed other key) still yields its budget. With profiles, the system layer, managed layers and `-c` session flags not considered, it prints as a `codex:` detail line (cli.ts:1391#"codex: ${esc(warning)}") and never changes the status or the exit code either. The contract's optional `pointerWarnings` key (doctor.ts:196#"? { pointerWarnings: report.pointerWarnings }") carries one warning per `.ai/run` pointer the strict run-pointer reader refuses, in the target's top level or in a work tree `git worktree list` names for it; the human output prints each as a `pointer:` detail line; every value of the `doctor` and `adopt` human output that comes from the target repository or the registry (every detail line, the status path, the messages `adopt` prints around them) passes through `escapeControlChars`, so a control character in it is shown as an escape and never reaches the terminal (cli.ts:1395#"pointer: ${esc(warning)}"), and these never change the status or the exit code either.
+(doctor.ts:68-73#"render detail lines without recomputing values"). The contract's optional `knowledgeWarnings` key carries the knowledge-bundle warnings (a configured `path` or `repoRoot` that is not a directory, a malformed manifest `knowledge` entry ignored on read, a non-empty list omitting an existing `docs/okf/`) and is omitted when there is none (doctor.ts:190#"? { knowledgeWarnings: report.knowledgeWarnings }"); the human output prints each one as a `knowledge:` detail line under any status (cli.ts:1386#"knowledge: ${esc(warning)}"), and they never change the status or the exit code. The contract's optional `codexWarnings` key (doctor.ts:193#"? { codexWarnings: report.codexWarnings }") likewise carries at most one Codex instruction-budget warning per codex-selecting target, decided without fall-through by the highest config layer that sets `project_doc_max_bytes` (the project config, the user config, or the 32768 default). Each layer's file is parsed whole with `@iarna/toml` (doctor.ts:468#"function readCodexProjectDocMaxBytes"), never line-scanned, and that parser implements TOML 0.5 while Codex reads TOML 1.1, so doctor never claims Codex rejects a file the parser refuses: such a file is reported as a layer whose budget is unknown, with the parser's first message line quoted back (doctor.ts:487#"function parseTomlFirstLine"), Codex noted as possibly loading it, and the AGENTS.md size and the default budget given for context. Only the top-level key counts, a key inside a `[table]` header is a different key. A parsed value is used only when it is an integer from 0 up to 9223372036854775807 (doctor.ts:508#"function decideCodexBudgetValue"): the deciding budget below the file's size (`AGENTS.override.md` when it is a regular file, else `AGENTS.md`) warns that Codex silently truncates it to the budget; the deciding value `0` warns that Codex loads no project instruction file at all; a value Codex cannot use (a string, a boolean, an array, a table, a negative or fractional number) warns that Codex refuses to load the file, naming the reason; and an unknown layer (an unreadable file, or a `BigInt` the parser returns for any integer literal outside the safe JS range, narrowed to 64 bits with the high bits dropped, doctor.ts:517#"outside the range doctor can read exactly") warns that the budget is unknown -- every one of these with no size comparison, and the check assumes Codex trusts the project. Two known mismatches are not detected: an integer-valued float like `65536.0` is indistinguishable from that integer in JavaScript and reads as the budget although Codex rejects it (a test pins it), and a file the TOML 0.5 parser accepts but Codex rejects whole (stricter TOML 1.x rules, a wrong-typed other key) still yields its budget. With profiles, the system layer, managed layers and `-c` session flags not considered, it prints as a `codex:` detail line (cli.ts:1391#"codex: ${esc(warning)}") and never changes the status or the exit code either. The contract's optional `pointerWarnings` key (doctor.ts:196#"? { pointerWarnings: report.pointerWarnings }") carries one warning per `.ai/run` pointer the strict run-pointer reader refuses, in the target's top level or in a work tree `git worktree list` names for it; the human output prints each as a `pointer:` detail line; every value of the `doctor` and `adopt` human output that comes from the target repository or the registry (every detail line, the status path, the messages `adopt` prints around them) passes through `escapeControlChars`, so a control character in it is shown as an escape and never reaches the terminal (cli.ts:1395#"pointer: ${esc(warning)}"), and these never change the status or the exit code either. That search is the only part of a target inspection that starts a child process (`git`, up to two calls per target, each capped at 30 s by `run-pointer.ts`), so under `--prune` it does not run while the operator-manifest lock is held (see the `--prune` paragraph below): the warnings it produces decide neither a status nor what is pruned, so running it after the lock yields the same `pointerWarnings` for the same target, and a status the plain path never scans (`missing`, `no-manifest`, `unverifiable`) is never scanned by the deferred search either (see the `--prune` paragraph below).
 
 Exit codes: `2` when no operator manifest exists at all (nothing else is
 evaluated), whether the file is simply absent or present-but-unreadable
-(doctor.ts:1007-1018#"a possibly-fine targets array sitting next to the unreadable");
+(doctor.ts:1040-1051#"a possibly-fine targets array sitting next to the unreadable");
 also `2`, via a separate path in `cli.ts` rather than in `runDoctor` itself,
 when a `--prune` run's locked read-modify-write throws instead of returning
 a report (a foreign lock held past its timeout, or any other error
@@ -294,7 +294,7 @@ differently-shaped JSON object with `error: "operator-manifest-locked"` or
 `unvalidatedDropped` field at all (cli.ts:1206-1234#"error: doctorError,").
 Otherwise: `1` if any remaining target (after an optional prune) is
 `drift`, `missing`, `no-manifest`, or `unverifiable`; else `0`
-(doctor.ts:1141-1149#": 0;"). Outside that thrown-lock-error path, `--json`
+(doctor.ts:1177-1185#": 0;"). Outside that thrown-lock-error path, `--json`
 prints the `DoctorReport` as one JSON object with each target projected to
 its `TargetReportJson` subset
 (cli.ts:1265#"targets: report.targets.map(targetReportToJson),"), including the
@@ -315,13 +315,13 @@ form; `unverifiable` targets are never removed by it, since an unreadable
 target might still be perfectly fine and dropping its row on that basis would
 be an unrecoverable guess
 (cli.ts:1184#"remove missing and no-manifest targets from the operator registry",
-doctor.ts:909#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([").
-The prune's own re-read, recompute, and write run inside
-`updateOperatorManifest`'s single locked section, the same as every other
-registry write.
+doctor.ts:921#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>([").
+The prune's own re-read, per-target inspection, prune decision, backup and rewrite run inside `updateOperatorManifest`'s single locked section, the same as every other registry write, except for the run-pointer search: it starts `git` with a limit of 30 s per call, and the lock counts as stale after 30 s, so one slow repository could let a second process take the lock over.
+`runDoctor` therefore switches that search off for every target it inspects under the lock (doctor.ts:1091#"skipPointerWarnings: true,") and runs it over the targets the prune kept only after the lock was released (doctor.ts:1165#".map(attachPointerWarnings);"), so a `--prune` run starts no `git` process while it holds the lock and still reports exactly the pointer warnings of the plain path.
+A status the plain path never scans (`missing`, `no-manifest`, `unverifiable`) is not scanned by the deferred search either (doctor.ts:982#"const NO_POINTER_SEARCH_STATUSES: ReadonlySet<TargetStatus> =").
 Inside that locked section `--prune` copies the current file to `manifest.json.bak`
 first (one generation; a failed copy aborts with exit 2, manifest unchanged;
-doctor.ts:1076#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
+doctor.ts:1111#"const backup = backupOperatorManifestUnlocked(home);"). Dropped or reset `defaults`
 values and unknown keys get one `warning:` stderr line naming the field path, never the value
 (operator-manifest.ts:966#"export function describeOperatorManifestDrops"); dropped target entries stay in `unvalidatedDropped`.
 `setup`, `apply` and `adopt` share that rule through `updateManifestWithBackup`, a wrapper around
@@ -356,11 +356,11 @@ test/adopt.test.ts:941-942#"maps all seven TargetStatus values to adopt").
 This three-way, per-status split is deliberately finer than `doctor`'s own
 two-way `0`/`1` aggregate exit code over all registered targets (above),
 which never derives a `2` from any individual target's status
-(doctor.ts:1141-1149#": 0;"). The same `adoptExitCodeForStatus` mapping also
+(doctor.ts:1177-1185#": 0;"). The same `adoptExitCodeForStatus` mapping also
 drives whether the success line is suppressed
 (doctor.ts:243-244#"return adoptExitCodeForStatus(status) === 2;") and
 whether the `--json` output carries an `unexpected-target-status` error key
-(doctor.ts:1203-1206#"return adoptExitCodeForStatus(status) === 2"), both
+(doctor.ts:1239-1242#"return adoptExitCodeForStatus(status) === 2"), both
 wired into `adopt`'s own action
 (cli.ts:1718-1719#"const unexpectedStatus = suppressSuccessLine(targetReport.status);").
 Every failure `adopt` can report before it has a target report to return
@@ -388,7 +388,7 @@ version differ (someone changed the pin without reapplying, or the installed
 version drifted some other way), the target is still reported `version-lag`
 even though it carries a pin; with no pin at all, `version-lag` compares the
 installed version against the running kit version instead
-(doctor.ts:847-859#": manifest.version !== kitVersion;").
+(doctor.ts:857-869#": manifest.version !== kitVersion;").
 
 ## Uninstall does not touch the registry
 
@@ -399,7 +399,7 @@ operator manifest at all
 therefore stays registered until a `doctor` run reclassifies it: once its
 `.ai/workflow/manifest.json` is gone, `inspectTarget` reports it
 `no-manifest`, and only `doctor --prune` actually removes that row from the
-registry (doctor.ts:909#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>(["). A target directory removed outright reports `missing`
+registry (doctor.ts:921#"const REMOVE_ON_PRUNE: ReadonlySet<TargetStatus> = new Set<TargetStatus>(["). A target directory removed outright reports `missing`
 instead, pruned by the exact same mechanism.
 
 See [index.md](index.md) for the rest of this bundle.

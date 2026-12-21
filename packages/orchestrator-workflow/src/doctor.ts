@@ -767,6 +767,15 @@ export function statOrClassify(
   }
 }
 
+export interface InspectTargetOptions {
+  /**
+   * Leave the run-pointer search out. Set by a caller that holds the
+   * operator-manifest lock, because the search starts `git` (see
+   * `runDoctor`); it then runs {@link attachPointerWarnings} afterwards.
+   */
+  skipPointerWarnings?: boolean;
+}
+
 /**
  * Computes one target's status against the operator's registry. Pure
  * read-only I/O (existence checks, file hashing, reading the target's own
@@ -781,6 +790,7 @@ export function inspectTarget(
   operator: OperatorManifest,
   kitVersion: string,
   codexInputs?: CodexBudgetInputs,
+  options?: InspectTargetOptions,
 ): TargetReport {
   const dirStat = statOrClassify(target.path);
   if (dirStat.kind === "enoent") {
@@ -865,7 +875,9 @@ export function inspectTarget(
     codexInputs ?? { homeDir: homedir(), env: process.env },
   );
 
-  const pointerWarnings = computePointerWarnings(target.path);
+  const pointerWarnings = options?.skipPointerWarnings
+    ? []
+    : computePointerWarnings(target.path);
 
   let status: TargetStatus;
   if (driftFiles.length > 0) {
@@ -963,6 +975,21 @@ function computePointerWarnings(targetPath: string): string[] {
 }
 
 /**
+ * The statuses `inspectTarget` returns before it reaches the run-pointer
+ * search. The deferred search skips them too, so `--prune` and plain `doctor`
+ * report the same warnings.
+ */
+const NO_POINTER_SEARCH_STATUSES: ReadonlySet<TargetStatus> =
+  new Set<TargetStatus>(["missing", "no-manifest", "unverifiable"]);
+
+/** Runs the search a `skipPointerWarnings` inspection left out. */
+function attachPointerWarnings(report: TargetReport): TargetReport {
+  if (NO_POINTER_SEARCH_STATUSES.has(report.status)) return report;
+  const pointerWarnings = computePointerWarnings(report.path);
+  return pointerWarnings.length > 0 ? { ...report, pointerWarnings } : report;
+}
+
+/**
  * Walks the operator manifest's target registry at `home` and reports each
  * target's status. No printing, no `process.exit`: `cli.ts` turns this
  * into human or `--json` output and applies `exitCode` itself.
@@ -983,6 +1010,12 @@ function computePointerWarnings(targetPath: string): string[] {
  * here rather than doctor keeping a second, unlocked read-modify-write path
  * of its own), so a concurrent `apply`/`setup`/another `doctor --prune`
  * cannot land its own write in between this read and this write.
+ *
+ * Inside the lock run the re-read of the manifest, every inspection except
+ * its run-pointer search, the prune decision, the backup and the rewrite.
+ * The search starts `git` with a limit of 30 s per call, and the lock counts
+ * as stale after 30 s, so it runs after the lock is released, for the targets
+ * that stay registered. No child process may start inside the lock.
  *
  * `options.lockOptions` is exposed only so tests can shrink
  * `updateOperatorManifest`'s lock-acquire timeout/staleness/poll windows
@@ -1054,7 +1087,9 @@ export function runDoctor(
           return undefined;
         }
         const reports = current.targets.map((target) =>
-          inspectTarget(target, current, PACKAGE_VERSION, options.codexInputs),
+          inspectTarget(target, current, PACKAGE_VERSION, options.codexInputs, {
+            skipPointerWarnings: true,
+          }),
         );
         computedReports = reports;
 
@@ -1123,10 +1158,11 @@ export function runDoctor(
     }
 
     // `result.state.kind === "ok"` means `mutate` above ran with a truthy
-    // `current`, so `computedReports` was always assigned.
-    targets = (computedReports as TargetReport[]).filter(
-      (report) => !pruned.includes(report.path),
-    );
+    // `current`, so `computedReports` was always assigned. The run-pointer
+    // search that `mutate` left out runs here, after the lock is released.
+    targets = (computedReports as TargetReport[])
+      .filter((report) => !pruned.includes(report.path))
+      .map(attachPointerWarnings);
   } else {
     targets = state.manifest.targets.map((target) =>
       inspectTarget(

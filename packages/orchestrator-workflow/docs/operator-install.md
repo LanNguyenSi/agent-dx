@@ -172,7 +172,9 @@ one that names no existing directory, one whose path is not the
 directory's real path (a symbolic link on the way), and one whose
 directory holds no regular `00-goal.md`. Each warning names the pointer
 file and the reason. A work tree without a pointer is not a warning.
-These warnings never change the status or the exit code. The pointer's
+These warnings never change the status or the exit code.
+`doctor --prune` reports the same warnings; it looks for the pointers after it
+has released the lock on the operator manifest, because the search starts `git`. The pointer's
 rules are in the skill reference `run-state-and-harness.md`.
 For a target whose manifest selects the `codex` harness, doctor also
 checks the Codex instruction budget: when the root instruction file Codex

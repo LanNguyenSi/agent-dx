@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -2873,6 +2873,116 @@ describe("runDoctor: run-pointer warnings", () => {
     expect(human.stdout).toContain(
       `  pointer: ${file} does not hold an absolute path`,
     );
+  });
+
+  /** The `targets` entry of a parsed `--json` report for `path`. */
+  function targetOf(parsed: unknown, path: string): Record<string, unknown> {
+    const targets = (parsed as { targets: Record<string, unknown>[] }).targets;
+    const found = targets.find((target) => target["path"] === path);
+    if (found === undefined) throw new Error(`no report row for ${path}`);
+    return found;
+  }
+
+  it("--prune reports the same pointer warnings as doctor without --prune, in JSON and human output", () => {
+    const { repo, worktree } = makeGitRepoWithWorktree();
+    const missingRepo = makeRepo();
+    registerHome(defaults(), [repo, missingRepo]);
+    rmSync(missingRepo, { recursive: true, force: true });
+    const file = writePointer(worktree, "relative\n");
+    const warning = `${file} does not hold an absolute path`;
+
+    const before = runCli("--json");
+    expect(before.status).toBe(1); // `missingRepo` is still registered
+    const beforeTarget = targetOf(JSON.parse(before.stdout), repo);
+    expect(beforeTarget["pointerWarnings"]).toEqual([warning]);
+
+    const after = runCli("--prune", "--json");
+    expect(after.status).toBe(0);
+    const afterParsed = JSON.parse(after.stdout);
+    expect(afterParsed.pruned).toEqual([missingRepo]);
+    const afterTarget = targetOf(afterParsed, repo);
+    // Same warnings, same whole report row, same key order in the JSON.
+    expect(afterTarget["pointerWarnings"]).toEqual([warning]);
+    expect(afterTarget).toEqual(beforeTarget);
+    expect(Object.keys(afterTarget)).toEqual(Object.keys(beforeTarget));
+
+    for (const args of [[], ["--prune"]] as const) {
+      const human = runCli(...args);
+      expect(human.stdout).toContain(`  pointer: ${warning}`);
+    }
+  });
+
+  it("--prune reports no pointer warning for an unverifiable target, as doctor without --prune does", () => {
+    const { repo, worktree } = makeGitRepoWithWorktree();
+    const missingRepo = makeRepo();
+    registerHome(defaults(), [repo, missingRepo]);
+    corruptManifest(repo);
+    writePointer(repo, "relative\n");
+    writePointer(worktree, "relative\n");
+    rmSync(missingRepo, { recursive: true, force: true });
+
+    expect(runDoctor(home, {}).targets).toHaveLength(2);
+    expect(runDoctor(home, {}).targets[0].status).toBe("unverifiable");
+    expect(runDoctor(home, {}).targets[0].pointerWarnings).toBeUndefined();
+
+    const report = runDoctor(home, { prune: true });
+    expect(report.pruned).toEqual([missingRepo]);
+    expect(report.targets).toHaveLength(1);
+    expect(report.targets[0].status).toBe("unverifiable");
+    expect(report.targets[0].pointerWarnings).toBeUndefined();
+  });
+
+  it("starts no git while the operator manifest lock is held (--prune)", () => {
+    const { repo } = makeGitRepoWithWorktree();
+    const missingRepo = makeRepo();
+    registerHome(defaults(), [repo, missingRepo]);
+    rmSync(missingRepo, { recursive: true, force: true });
+
+    const scratch = mkdtempSync(join(tmpdir(), "ow-doctor-git-shim-"));
+    try {
+      const shimDir = join(scratch, "bin");
+      mkdirSync(shimDir);
+      const calls = join(scratch, "git-calls.txt");
+      const lockDir = join(home, ".manifest.lock");
+      const realGit = (process.env["PATH"] ?? "")
+        .split(delimiter)
+        .map((dir) => join(dir, "git"))
+        .find((candidate) => existsSync(candidate));
+      if (realGit === undefined) throw new Error("no git on PATH");
+      // A stand-in that records, for every call, whether the lock of the
+      // operator manifest is held right then, and passes on to the real git
+      // so the run behaves exactly as it does without the stand-in.
+      writeFileSync(
+        join(shimDir, "git"),
+        [
+          "#!/bin/sh",
+          `if [ -e "${lockDir}" ]; then echo held >>"${calls}"`,
+          `else echo free >>"${calls}"; fi`,
+          `exec "${realGit}" "$@"`,
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      chmodSync(join(shimDir, "git"), 0o755);
+
+      const result = runCliWithEnv(
+        { PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}` },
+        "--prune",
+        "--json",
+      );
+      expect(result.status).toBe(0);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.pruned).toEqual([missingRepo]);
+      expect(parsed.targets).toHaveLength(1);
+
+      expect(existsSync(calls)).toBe(true);
+      const lines = readFileSync(calls, "utf8").split("\n").filter(Boolean);
+      // The stand-in was reached at all, so the check below is not vacuous.
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.filter((line) => line === "held")).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
 
