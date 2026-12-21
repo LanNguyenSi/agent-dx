@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import { checkText, checkFiles, checkPath } from "../src/engine.js";
 import { defaultConfig, mergeConfig } from "../src/config.js";
 import { allPacks } from "../src/packs/registry.js";
 import { isActionMetadataFile } from "../src/packs/workflow-slop.js";
+import { MAX_FILE_BYTES } from "../src/util/bounded-read.js";
 
 const WORKFLOW_PATH = ".github/workflows/publish.yml";
 
@@ -1006,6 +1007,319 @@ describe("workflow-slop/run-expression", () => {
         summary.warnings?.some((w) => w.includes("allowExpressions")),
       ).toBeFalsy();
     });
+  });
+});
+
+// ───────── workflow.auditGateTemplates unmatched-template warning ─────────
+//
+// A registered template whose digest matches no gate block in any scanned
+// audit workflow (a stale or mistyped entry) is surfaced once per run in
+// `CheckSummary.warnings`, the same channel the `allowExpressions`
+// unmatched-entry warning above uses. Every case drives it through
+// `checkFiles` (the production entry the CLI and the library use); a single
+// document (`checkText`) has no warnings channel, so it is not exercised.
+
+describe("workflow.auditGateTemplates unmatched-template warning", () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-gate-tpl-"));
+  });
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  function write(rel: string, text: string): string {
+    const file = path.join(tmp, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  }
+
+  function run(
+    files: string[],
+    config: ReturnType<typeof mergeConfig>,
+    packFilter: string[] = ["workflow-slop"],
+  ) {
+    return checkFiles(files, { packs: allPacks, config, packFilter });
+  }
+
+  const gateWarnings = (s: { warnings?: string[] }): string[] =>
+    (s.warnings ?? []).filter((w) => w.includes("auditGateTemplates"));
+
+  const BARE = ["npm audit --audit-level=high"];
+  type GateTemplate = { name: string; sha256?: string; statements?: string[] };
+  const withTemplates = (templates: GateTemplate[]) =>
+    mergeConfig({ workflow: { auditGateTemplates: templates } });
+
+  // AC1: one warning per unmatched template, naming it and saying it matched
+  // no gate block; covers the sha256 and the statement-list entry forms.
+  it("warns once per registered template that matched no gate block, naming each", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      auditYml(gateStep(BARE)),
+    );
+    const s = run(
+      [audit],
+      withTemplates([
+        { name: "stale-sha-form", sha256: "0".repeat(64) },
+        {
+          name: "stale-statements-form",
+          statements: ["npm audit --audit-level=low"],
+        },
+      ]),
+    );
+    const gw = gateWarnings(s);
+    expect(gw).toHaveLength(2);
+    expect(
+      gw.some((w) =>
+        w.includes(
+          'workflow.auditGateTemplates entry "stale-sha-form" matched no gate block',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      gw.some((w) =>
+        w.includes(
+          'workflow.auditGateTemplates entry "stale-statements-form" matched no gate block',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  // AC4: the warning is neither a finding nor an over-bound entry, so the
+  // findings and the run's pass/fail signal are exactly what a scan with the
+  // same files and no templates would produce.
+  it("is a warning only: the findings and the pass/fail signal are unchanged", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      auditYml(gateStep(BARE)),
+    );
+    const withT = run(
+      [audit],
+      withTemplates([{ name: "stale", sha256: "0".repeat(64) }]),
+    );
+    const without = run([audit], defaultConfig());
+    expect(withT.violations).toEqual(without.violations);
+    expect(gateWarnings(withT)).toHaveLength(1);
+    expect(gateWarnings(without)).toHaveLength(0);
+    expect(withT.overBound).toBeUndefined();
+    expect(withT.unparsed).toBeUndefined();
+  });
+
+  // AC2: a template that matches a gate block gives no warning, whether the
+  // block needed the template or was reported for something else.
+  it.each([
+    ["passes a built-in shape by itself", BARE, [], false],
+    ["is reported for its non-bash shell", BARE, ["shell: pwsh"], true],
+    [
+      "is reported for a continue-on-error",
+      BARE,
+      ["continue-on-error: true"],
+      true,
+    ],
+  ])(
+    "gives no warning when the matching gate block %s",
+    (_why, body, stepKeys, reported) => {
+      const audit = write(
+        ".github/workflows/audit.yml",
+        auditYml(gateStep(body, stepKeys)),
+      );
+      const s = run(
+        [audit],
+        withTemplates([{ name: "matched", statements: body }]),
+      );
+      const shape = s.violations.filter(
+        (v) => v.ruleId === "workflow-slop/audit-gate-shape",
+      );
+      if (reported) expect(shape.length).toBeGreaterThan(0);
+      else expect(shape).toHaveLength(0);
+      expect(gateWarnings(s)).toEqual([]);
+    },
+  );
+
+  it("gives no warning for the canonical gate block that no shape can model", () => {
+    const audit = write(".github/workflows/audit.yml", REAL_FLEET_AUDIT_YML);
+    const s = run([audit], withFleetTemplate());
+    expect(
+      s.violations.filter((v) => v.ruleId === "workflow-slop/audit-gate-shape"),
+    ).toHaveLength(0);
+    expect(gateWarnings(s)).toEqual([]);
+  });
+
+  it("matches one template by a block in one file and warns only about the other", () => {
+    const a = write(
+      "pkg/a/.github/workflows/audit.yml",
+      auditYml(gateStep(["npm audit --audit-level=high"])),
+    );
+    const b = write(
+      "pkg/b/.github/workflows/audit.yml",
+      auditYml(gateStep(["timeout 60s npm audit --audit-level=high"])),
+    );
+    const s = run(
+      [a, b],
+      withTemplates([
+        {
+          name: "b-canonical",
+          statements: ["timeout 60s npm audit --audit-level=high"],
+        },
+        { name: "absent", sha256: "0".repeat(64) },
+      ]),
+    );
+    const gw = gateWarnings(s);
+    expect(gw).toHaveLength(1);
+    expect(gw[0]).toContain('entry "absent" matched no gate block');
+    expect(gw.some((w) => w.includes("b-canonical"))).toBe(false);
+  });
+
+  it("matches only audit workflow files, never a gate-shaped block in another workflow", () => {
+    const ci = write(
+      ".github/workflows/ci.yml",
+      [
+        "on: push",
+        "jobs:",
+        "  j:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: not an audit workflow",
+        "        run: |",
+        "          npm audit --audit-level=high",
+      ].join("\n"),
+    );
+    const audit = write(
+      ".github/workflows/audit.yml",
+      auditYml(gateStep(["npm audit --audit-level=critical"])),
+    );
+    // The template's block sits in ci.yml (not an audit workflow) and the
+    // scanned audit.yml carries a different gate, so the template matched no
+    // gate block in the files it is scoped to.
+    const s = run(
+      [ci, audit],
+      withTemplates([{ name: "tpl", statements: BARE }]),
+    );
+    const gw = gateWarnings(s);
+    expect(gw).toHaveLength(1);
+    expect(gw[0]).toContain('entry "tpl" matched no gate block');
+  });
+
+  it("still warns when only a step that is no gate block has the digest", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      `${auditYml(gateStep(BARE)).trimEnd()}\n      - name: other step\n        run: |\n          echo hi\n`,
+    );
+    const s = run(
+      [audit],
+      withTemplates([
+        { name: "other-step", statements: ["echo hi"] },
+        { name: "gate", statements: BARE },
+      ]),
+    );
+    const gw = gateWarnings(s);
+    expect(gw).toHaveLength(1);
+    expect(gw[0]).toContain('entry "other-step" matched no gate block');
+  });
+
+  it("clears every template that claims a matched digest, not just the first", () => {
+    const block = ["timeout 60s npm audit --audit-level=high"];
+    const audit = write(
+      ".github/workflows/audit.yml",
+      auditYml(gateStep(block)),
+    );
+    // Two entries describe the same block and so claim the same digest; one
+    // matching gate block must clear BOTH, not the first that happened to be
+    // checked (a per-name match would leave the second warned).
+    const s = run(
+      [audit],
+      withTemplates([
+        { name: "dup-a", statements: block },
+        { name: "dup-b", statements: block },
+      ]),
+    );
+    expect(gateWarnings(s)).toEqual([]);
+  });
+
+  // AC3: silence in every case where the scan cannot actually see a gate
+  // block for the template to match.
+  it("says nothing when the workflow-slop pack is not selected", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      auditYml(gateStep(BARE)),
+    );
+    const s = run(
+      [audit],
+      withTemplates([{ name: "stale", sha256: "0".repeat(64) }]),
+      ["prose-slop"],
+    );
+    expect(gateWarnings(s)).toEqual([]);
+  });
+
+  it("says nothing when no audit workflow file is among the scanned files", () => {
+    const ci = write(
+      ".github/workflows/ci.yml",
+      [
+        "on: push",
+        "jobs:",
+        "  j:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: echo hi",
+      ].join("\n"),
+    );
+    const s = run(
+      [ci],
+      withTemplates([{ name: "stale", sha256: "0".repeat(64) }]),
+    );
+    expect(gateWarnings(s)).toEqual([]);
+  });
+
+  it("says nothing when the audit workflow file was left out for its size", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      `# ${"x".repeat(MAX_FILE_BYTES)}`,
+    );
+    const s = run(
+      [audit],
+      withTemplates([{ name: "stale", sha256: "0".repeat(64) }]),
+    );
+    expect(gateWarnings(s)).toEqual([]);
+    expect(
+      (s.warnings ?? []).some(
+        (w) => w.includes("audit.yml") && w.includes("scan limit"),
+      ),
+    ).toBe(true);
+  });
+
+  it("says nothing when one audit workflow file was read and another was left out for its size", () => {
+    const read = write(
+      "pkg/a/.github/workflows/audit.yml",
+      auditYml(gateStep(BARE)),
+    );
+    const leftOut = write(
+      "pkg/b/.github/workflows/audit.yml",
+      `# ${"x".repeat(MAX_FILE_BYTES)}`,
+    );
+    const s = run(
+      [read, leftOut],
+      withTemplates([{ name: "maybe-in-b", sha256: "0".repeat(64) }]),
+    );
+    expect(gateWarnings(s)).toEqual([]);
+  });
+
+  it("says nothing when the audit workflow file could not be parsed, and reports that file once", () => {
+    // A workflow over the 1 MiB parse limit is read (< 5 MiB) but refused on
+    // parse; a template may match a gate block only there, so nothing is
+    // warned about it, and the refusal is named once for the whole run.
+    const audit = write(
+      ".github/workflows/audit.yml",
+      `${auditYml(gateStep(BARE))}\n# ${"x".repeat(1024 * 1024)}\n`,
+    );
+    const s = run(
+      [audit],
+      withTemplates([{ name: "stale", sha256: "0".repeat(64) }]),
+    );
+    expect(gateWarnings(s)).toEqual([]);
+    expect(
+      (s.unparsed ?? []).filter((u) => u.includes("audit.yml")),
+    ).toHaveLength(1);
   });
 });
 

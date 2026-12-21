@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import YAML from "yaml";
 import type {
+  AuditGateTemplate,
   FileTarget,
   PackDefinition,
   ResolvedConfig,
@@ -1425,6 +1426,39 @@ export function findUnmatchedAllowExpressions(
   return extra.filter((e) => !seen.has(e));
 }
 
+/**
+ * The names of the `config.workflow.auditGateTemplates` entries whose digest
+ * equals that of no gate block in the audit workflow files among `files`
+ * (a mistyped entry, or a block since rewritten). Reads the digest and the
+ * selection of gate blocks `audit-gate-shape` itself uses, over all files, so
+ * a block clears a template also when it did not need it. `checkFiles` in
+ * engine.ts turns the names into warnings. Throws `ParseRefusedError` for an
+ * audit file the parser refused, like `findUnmatchedAllowExpressions`.
+ */
+export function findUnmatchedAuditGateTemplates(
+  files: Array<{ path: string; text: string }>,
+  config: ResolvedConfig,
+): string[] {
+  const templates = config.workflow?.auditGateTemplates ?? [];
+  if (templates.length === 0) return [];
+  const digests = new Set<string>();
+  for (const file of files) {
+    if (!isAuditWorkflowFile(file)) continue;
+    for (const digest of refuseOnThrow(file, () =>
+      collectAuditStepBlocks(file).flatMap((entry) =>
+        isGateStepEntry(entry) ? [templateDigest(entry.block.statements)] : [],
+      ),
+    ))
+      digests.add(digest);
+  }
+  return templates
+    .filter((template) => {
+      const expected = templateExpectedDigest(template);
+      return expected === undefined || !digests.has(expected.toLowerCase());
+    })
+    .map((template) => template.name);
+}
+
 const runExpression: Rule = {
   id: "workflow-slop/run-expression",
   pack: "workflow-slop",
@@ -1763,7 +1797,12 @@ const node20ActionMajor: Rule = {
 
 const AUDIT_WORKFLOW_FILE_RE = /(^|\/)\.github\/workflows\/audit\.ya?ml$/;
 
-function isAuditWorkflowFile(file: FileTarget): boolean {
+// Exported (like `isRunScannedFile`) so `engine.ts` can tell whether any
+// audit workflow file took part in a scan before deciding whether to warn
+// about an unmatched `workflow.auditGateTemplates` entry, without
+// re-deriving this pattern there. Takes only `{ path }` for the same reason
+// `isRunScannedFile` does.
+export function isAuditWorkflowFile(file: { path: string }): boolean {
   const normalized = file.path.split("\\").join("/");
   return AUDIT_WORKFLOW_FILE_RE.test(normalized);
 }
@@ -3388,6 +3427,28 @@ function templateDigest(statements: NormalizedStatement[]): string {
 }
 
 /**
+ * The digest a registered template claims: its `sha256` when given one,
+ * else the sha256 of its `statements` (each trimmed, joined by newlines,
+ * no separator prefixes: the statement-list form describes a
+ * newline-separated block). `undefined` for a template the config schema
+ * would never admit (neither form). THE one place this is computed, read
+ * by `matchingTemplate` and by `findUnmatchedAuditGateTemplates` alike, so
+ * the two can never disagree about what a template means.
+ */
+function templateExpectedDigest(
+  template: AuditGateTemplate,
+): string | undefined {
+  return (
+    template.sha256 ??
+    (template.statements
+      ? createHash("sha256")
+          .update(template.statements.map((s) => s.trim()).join("\n"))
+          .digest("hex")
+      : undefined)
+  );
+}
+
+/**
  * The name of the registered template this block's statements match, if
  * any. A template is an exact match on that digest, and a matched
  * template is trusted AS IS: registering one is a deliberate operator
@@ -3405,13 +3466,7 @@ function matchingTemplate(
   if (templates.length === 0) return undefined;
   const digest = templateDigest(statements);
   for (const template of templates) {
-    const expected =
-      template.sha256 ??
-      (template.statements
-        ? createHash("sha256")
-            .update(template.statements.map((s) => s.trim()).join("\n"))
-            .digest("hex")
-        : undefined);
+    const expected = templateExpectedDigest(template);
     if (expected && expected.toLowerCase() === digest) return template.name;
   }
   return undefined;
@@ -3834,7 +3889,7 @@ interface AuditStepBlock {
   fileReason?: string;
 }
 
-function collectAuditStepBlocks(file: FileTarget): AuditStepBlock[] {
+function collectAuditStepBlocks(file: WorkflowSource): AuditStepBlock[] {
   const loaded = loadWorkflowDocument(file);
   const steps: StepRunInfo[] = [];
   collectStepRuns(file.text, loaded.contents, steps);
@@ -3853,6 +3908,23 @@ function collectAuditStepBlocks(file: FileTarget): AuditStepBlock[] {
       fileReason,
     };
   });
+}
+
+/**
+ * Whether one collected audit step is a GATE STEP: the block whose
+ * normalised statements `audit-gate-shape` reads, either because the
+ * normalised statement list carries the gate command (`certifiableGate`),
+ * or because a non-analysable scalar's raw text still mentions the gate,
+ * so a gate rewritten as a folded scalar is reported rather than skipped.
+ * THE one predicate: both `audit-gate-shape`'s own pass and the
+ * unmatched-template collector below select gate blocks with it, so "which
+ * blocks count as gate blocks" cannot drift between the two.
+ */
+function isGateStepEntry(entry: AuditStepBlock): boolean {
+  return (
+    entry.certifiableGate ||
+    (entry.step.style === "other" && entry.rawMentionsGate)
+  );
 }
 
 // The YAML 1.2 core-schema spellings of boolean false.
@@ -4027,11 +4099,7 @@ const auditGateShape: Rule = {
   check(ctx: RuleContext): Violation[] {
     const { file, config } = ctx;
     const blocks = collectAuditStepBlocks(file);
-    const gateSteps = blocks.filter(
-      (entry) =>
-        entry.certifiableGate ||
-        (entry.step.style === "other" && entry.rawMentionsGate),
-    );
+    const gateSteps = blocks.filter(isGateStepEntry);
     const violations: Violation[] = [];
     for (const entry of gateSteps) {
       for (const finding of continueOnErrorFindings(entry.step)) {
