@@ -34,7 +34,7 @@ spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--confi
 spec-gate lint-ack <spec-dir> <rule> <id>... --reason <text>
 spec-gate propose <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
 spec-gate bind <spec-dir> <tp-id> --status <new|existing> [--selector <s>] [--file <path>]
-               [--fixtures <path>]... [--notes <text>]
+               [--fixtures <path>]... [--notes <text>] [--clear <field>]...
 ```
 
 `propose` and `bind` change the state of a spec and are described under
@@ -235,9 +235,18 @@ run stopped between the two leaves a proposed spec without a log, which
 binding changes after `proposed`. It refuses, writing nothing, unless the
 status is `proposed`, the TP ID is a row of `testplan.yaml` and already a key
 of `bindings.yaml` (no ID is added or renamed), `bindings.log` parses, the new
-binding (built from `--status`, `--selector`, `--file`, every `--fixtures`
-and `--notes`; an option left out is absent from the binding) passes the
-bindings parser, and its status suits the row's kind: a kind with binding
+binding (built field by field from the row's current binding in `bindings.yaml`
+and the options of the call: an option given (`--status`, `--selector`,
+`--file`, every `--fixtures` (which replaces the whole list), `--notes`)
+replaces that one field, an option not given keeps the value the row has, and
+`--clear` with one of `selector`, `file`, `fixtures` or `notes` removes a field
+(an empty `--fixtures` list keeps the list; only `--clear fixtures` empties it).
+A kept value is read from `bindings.yaml` as it is in the work tree, so a hand
+edit of that row is taken over into the next entry, which the lint reports
+before the bind; `--clear` of a field the row does not have is not an error,
+while `--clear` of a field that is also given, or of a name that is not one of
+the four, is a refusal) passes the bindings parser, and its status suits the
+row's kind: a kind with binding
 status `existing` at `proposed` takes `existing` only, `any` takes either,
 `none` takes no binding, and `new` (red-first) may move on to `existing` once
 the test exists but never back. It appends one bind entry with the full new

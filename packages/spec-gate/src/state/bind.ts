@@ -10,6 +10,18 @@
  * binding, to `bindings.log` and rewrites `bindings.yaml` with it, each file
  * through a temporary file and a rename in the spec directory.
  *
+ * The new binding is built from the row's current binding in `bindings.yaml`
+ * and the options of this call, field by field: a field the call gives
+ * (`--selector`, `--file`, `--fixtures`, `--notes`; an empty `--fixtures`
+ * list counts as not given) replaces that one field, a field it does not give
+ * keeps the value the row has, and a field named by `--clear` is removed.
+ * `--status` is required and always replaces. A kept value is read from
+ * `bindings.yaml` as it is in the work tree, so a hand edit of the same row
+ * is carried into the next bind entry; the lint reports that edit before the
+ * bind. Removing a field is therefore an explicit `--clear <field>`, never a
+ * field left out, and the entry written to the log holds the whole merged
+ * binding, never a delta.
+ *
  * Write order: `bindings.log` first, then `bindings.yaml`. A run stopped
  * between the two leaves a log one entry ahead of the file, which the
  * bindings-log rule reports as a replay that differs from `bindings.yaml`;
@@ -53,6 +65,20 @@ export interface BindRequest {
   file?: string;
   fixtures?: string[];
   notes?: string;
+  /**
+   * Fields to remove from the new binding: any of `selector`, `file`,
+   * `fixtures`, `notes`. A field named here must not also be given.
+   */
+  clear?: string[];
+}
+
+// The optional fields of a binding that `--clear` can remove; `status` is
+// required and always replaced, so it is not clearable.
+const CLEARABLE_FIELDS = ["selector", "file", "fixtures", "notes"] as const;
+type ClearableField = (typeof CLEARABLE_FIELDS)[number];
+
+function isClearable(field: string): field is ClearableField {
+  return (CLEARABLE_FIELDS as readonly string[]).includes(field);
 }
 
 export type BindResult =
@@ -154,13 +180,48 @@ export function bindSpecDir(
   });
   if (!log.ok) return refuse(log.message);
 
+  const clear = request.clear ?? [];
+  for (const field of clear) {
+    if (!isClearable(field)) {
+      return refuse(
+        `--clear ${JSON.stringify(field)} is not a clearable field; the clearable fields are ${CLEARABLE_FIELDS.join(", ")}`,
+      );
+    }
+  }
+  const given: Record<ClearableField, boolean> = {
+    selector: request.selector !== undefined,
+    file: request.file !== undefined,
+    // an empty `--fixtures` list (the CLI default) means "not given"
+    fixtures: request.fixtures !== undefined && request.fixtures.length > 0,
+    notes: request.notes !== undefined,
+  };
+  for (const field of clear) {
+    if (isClearable(field) && given[field]) {
+      return refuse(
+        `--clear ${field} and --${field} cannot be given together; give one or the other`,
+      );
+    }
+  }
+
+  // Merge the row's current binding with this call, field by field: a given
+  // field replaces, a field named by --clear is dropped, one that is neither
+  // keeps its current value. The merged binding is then validated as a whole.
+  const cleared = new Set<string>(clear);
   const raw: Record<string, unknown> = { status: request.status };
   if (request.selector !== undefined) raw["selector"] = request.selector;
-  if (request.file !== undefined) raw["file"] = request.file;
-  if (request.fixtures !== undefined && request.fixtures.length > 0) {
-    raw["fixtures"] = request.fixtures;
+  else if (!cleared.has("selector") && old.selector !== undefined) {
+    raw["selector"] = old.selector;
   }
+  if (request.file !== undefined) raw["file"] = request.file;
+  else if (!cleared.has("file") && old.file !== undefined) {
+    raw["file"] = old.file;
+  }
+  if (given.fixtures) raw["fixtures"] = request.fixtures;
+  else if (!cleared.has("fixtures")) raw["fixtures"] = old.fixtures;
   if (request.notes !== undefined) raw["notes"] = request.notes;
+  else if (!cleared.has("notes") && old.notes !== undefined) {
+    raw["notes"] = old.notes;
+  }
   const checked = validateBindings({ [tp]: raw });
   if (!checked.ok) {
     const first = checked.errors[0]!;
