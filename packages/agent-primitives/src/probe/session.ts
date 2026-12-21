@@ -883,6 +883,30 @@ export async function runFinalRebuild(
 }
 
 /**
+ * The one clause every restore-failed warning uses to say where the
+ * original content is. When a regular file sits at `backupPath` it is
+ * the long-standing "the original content is preserved at backup path
+ * X"; when none does (the test command removed the log directory, the
+ * path is a directory, the look itself fails) it says the backup is
+ * missing instead, so a reader is not sent to search for a file that is
+ * gone. Only existence is looked at, never content, and the look never
+ * throws: any error counts as "not there". The path is followed by a
+ * space or the end of the text in both wordings, so a
+ * `/backup path (\S+)/` extraction stops where it always did.
+ */
+export function backupLocationClause(backupPath: string): string {
+  let present = false;
+  try {
+    present = fs.statSync(backupPath).isFile();
+  } catch {
+    present = false;
+  }
+  return present
+    ? `the original content is preserved at backup path ${backupPath}`
+    : `the backup is missing at backup path ${backupPath}`;
+}
+
+/**
  * The one shared sentence appended to a restore-failed-adjacent warning
  * when `runFinalRebuild` above was skipped BECAUSE of that same
  * failure: without it, a warning that only says "the original content

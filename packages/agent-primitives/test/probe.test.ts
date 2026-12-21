@@ -812,6 +812,13 @@ describe("probe(): restore failure is terminal", () => {
       expect(result.mutation_probe?.restored_verified).toBe(false);
       const marker = readMarkerFor(fs.realpathSync(target));
       expect(marker).toBeDefined();
+      // The backup is gone, so the warning must say so rather than
+      // claim the original is preserved.
+      const missing = result.warnings.find((w) => w.includes("backup path"));
+      expect(missing).toMatch(
+        /^restore failed; the backup is missing at backup path \S+(?: |$)/,
+      );
+      expect(missing).not.toContain("preserved");
     } finally {
       mockComputeMutant.mockImplementation(
         (...args: Parameters<typeof computeMutant>) =>
@@ -842,6 +849,11 @@ describe("probe(): restore failure is terminal", () => {
       fs.realpathSync(path.join(repo, "fixture.js")),
     );
     expect(marker).toBeDefined();
+    const missing = result.warnings.find((w) => w.includes("backup path"));
+    expect(missing).toContain(
+      `restore failed; the backup is missing at backup path ${backupPath}`,
+    );
+    expect(missing).not.toContain("preserved");
   });
 });
 
@@ -1502,47 +1514,64 @@ describe("probe(): restore in the pipeline's finally", () => {
     }
   });
 
-  it("resolves inconclusive/restore_failed (never rejects) and leaves the marker in place when the finally's own emergency restore also fails", async () => {
-    useLockDir();
-    const { repo } = initRepo();
-    const target = path.join(repo, "fixture.js");
+  it.each([
+    { backupGone: false, expected: "the original content is preserved" },
+    { backupGone: true, expected: "the backup is missing" },
+  ])(
+    "resolves inconclusive/restore_failed (never rejects) and leaves the marker in place when the finally's own emergency restore also fails (backup gone: $backupGone)",
+    async ({ backupGone, expected }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      const target = path.join(repo, "fixture.js");
+      const logDir = makeTmpDir();
+      const backupPath = path.join(logDir, "backup-fixture.js");
 
-    const actualExec =
-      await vi.importActual<typeof import("../src/exec.js")>("../src/exec.js");
-    const mockExec = vi.mocked(execCommand);
-    let callCount = 0;
-    mockExec.mockImplementation((...args: Parameters<typeof execCommand>) => {
-      callCount += 1;
-      // Same forced rejection as above, but this time the target is
-      // also corrupted (turned into a directory) right before the
-      // rejection, so the finally's own emergency restore fails too.
-      if (callCount === 2) {
-        fs.rmSync(target, { force: true });
-        fs.mkdirSync(target);
-        return Promise.reject(
-          new Error(
-            "forced rejection: simulated exec failure during the mutant-phase run",
-          ),
+      const actualExec =
+        await vi.importActual<typeof import("../src/exec.js")>(
+          "../src/exec.js",
+        );
+      const mockExec = vi.mocked(execCommand);
+      let callCount = 0;
+      mockExec.mockImplementation((...args: Parameters<typeof execCommand>) => {
+        callCount += 1;
+        // Same forced rejection as above, but this time the target is
+        // also corrupted (turned into a directory) right before the
+        // rejection, so the finally's own emergency restore fails too.
+        if (callCount === 2) {
+          fs.rmSync(target, { force: true });
+          fs.mkdirSync(target);
+          if (backupGone) fs.rmSync(backupPath, { force: true });
+          return Promise.reject(
+            new Error(
+              "forced rejection: simulated exec failure during the mutant-phase run",
+            ),
+          );
+        }
+        return actualExec.execCommand(...args);
+      });
+
+      try {
+        const result = await probe(baseOptions(repo, { logDir }));
+        expect(result.status).toBe("inconclusive");
+        expect(result.reason).toBe("restore_failed");
+        expect(
+          result.warnings.some((w) => w.includes("forced rejection")),
+        ).toBe(true);
+        const emergency = result.warnings.find((w) =>
+          w.includes("restore failed after an unexpected error"),
+        );
+        expect(emergency).toContain(`; ${expected}`);
+        expect(emergency).toMatch(/backup path \S+(?: |$)/);
+        if (backupGone) expect(emergency).not.toContain("preserved");
+        const marker = readMarkerFor(fs.realpathSync(target));
+        expect(marker).toBeDefined();
+      } finally {
+        mockExec.mockImplementation((...args: Parameters<typeof execCommand>) =>
+          actualExec.execCommand(...args),
         );
       }
-      return actualExec.execCommand(...args);
-    });
-
-    try {
-      const result = await probe(baseOptions(repo));
-      expect(result.status).toBe("inconclusive");
-      expect(result.reason).toBe("restore_failed");
-      expect(result.warnings.some((w) => w.includes("forced rejection"))).toBe(
-        true,
-      );
-      const marker = readMarkerFor(fs.realpathSync(target));
-      expect(marker).toBeDefined();
-    } finally {
-      mockExec.mockImplementation((...args: Parameters<typeof execCommand>) =>
-        actualExec.execCommand(...args),
-      );
-    }
-  });
+    },
+  );
 });
 
 describe("probe(): --pre/-t run in the invocation cwd, not the containment root", () => {

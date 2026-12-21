@@ -1773,7 +1773,10 @@ nothing), and a present-but-unparsable file (not JSON, not a JSON
 object, `link` not an array of valid link strings, `verify` not a valid
 preset) is a usage error
 naming the path. A file that is not a regular file, exceeds 64&nbsp;KiB,
-or cannot be read is `reason: "defaults_file_not_readable"`. An absent
+or cannot be read is `reason: "defaults_file_not_readable"`. A symbolic
+link at that path, dangling or not, is refused with the same reason and
+a message saying it is a symbolic link; it is never followed, so a
+repository that links this file must replace the link by a file. An absent
 file is not an error: nothing to add. Every
 `link` entry is checked the same way `--link`/a plan's own `link` is
 (non-empty, no `$(...)` or backtick), and, like a plan's own `link` and
@@ -2448,7 +2451,13 @@ probe's own).
 A failed restore (the backup or the target became unwritable) is
 terminal: `status: "inconclusive"`, `reason: "restore_failed"`, exit `2`,
 never a `killed`/`survived` verdict, with a warning naming the absolute
-backup path; the in-flight marker is left in place on a failed restore
+backup path. When a regular file is at that path the warning says the
+original content is preserved there; when none is (the test command
+removed the log directory, say) it says `the backup is missing at backup
+path <path>` and does not claim anything is preserved. Both wordings
+hold for the ordinary restore, the emergency restore after an unexpected
+error, and a plan's stop with `reason: "target_not_restored"`; only
+existence is looked at, never content. The in-flight marker is left in place on a failed restore
 (deliberately, for the same manual recovery described above) and removed
 only once a restore is hash-verified.
 
