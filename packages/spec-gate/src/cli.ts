@@ -586,7 +586,7 @@ program
     "change the binding of one test-plan row of a proposed spec: append the full new binding to " +
       "bindings.log and rewrite bindings.yaml. A field given (--selector, --file, --fixtures, " +
       "--notes) replaces that field; a field not given keeps the value it has in bindings.yaml as " +
-      "it is in the work tree; --clear <field> removes one. exits 0 when written, 2 on any refusal",
+      "it is in the work tree; --clear <field> removes one. Exits 0 when written, 2 on any refusal",
   )
   .argument(
     "<spec-dir>",

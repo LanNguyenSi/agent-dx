@@ -437,9 +437,9 @@ describe(
         },
       },
       {
-        name: "--clear of a field the row does not have is not an error",
+        name: "--clear of a field the row does not have, or twice, is not an error",
         bindings: NO_NOTES_BINDINGS,
-        args: ["--status", "new", "--clear", "notes"],
+        args: ["--status", "new", "--clear", "notes", "--clear", "notes"],
         expect: {
           status: "new",
           selector: FULL_TP1["selector"],
@@ -489,6 +489,16 @@ describe(
           message: /--clear file and --file cannot be given together/,
         },
         {
+          name: "--clear fixtures with --fixtures is refused",
+          args: ["--clear", "fixtures", "--fixtures", "test/g.json"],
+          message: /--clear fixtures and --fixtures cannot be given together/,
+        },
+        {
+          name: "--clear notes with --notes is refused",
+          args: ["--clear", "notes", "--notes", "a new note"],
+          message: /--clear notes and --notes cannot be given together/,
+        },
+        {
           name: "an empty --selector stays refused",
           args: ["--selector", ""],
           message: /the new binding is not valid/,
@@ -531,10 +541,12 @@ describe(
       expect(lintGit(repo).errors).toEqual([]);
     });
 
-    it("repairs a bind stopped after the log write, also when it relies on kept fields", async () => {
+    it("repairs a bind stopped after the log write, also when it relies on kept and cleared fields", async () => {
       const { repo } = await proposedRepo({ "bindings.yaml": FULL_BINDINGS });
       const yaml = path.join(repo.spec, "bindings.yaml");
       const before = readSpec(repo, "bindings.yaml");
+      const rest = { ...FULL_TP1 };
+      delete rest["notes"];
       fs.chmodSync(yaml, 0o444);
       try {
         const run = await runCli([
@@ -543,6 +555,8 @@ describe(
           "TP-1",
           "--status",
           "new",
+          "--clear",
+          "notes",
         ]);
         expect(run.code).toBe(2);
         expect(run.stderr).toMatch(
@@ -550,7 +564,7 @@ describe(
         );
         const mid = parseBindingsLog(readSpec(repo, "bindings.log"));
         expect(mid.ok && mid.value.binds.length).toBe(1);
-        if (mid.ok) expect(mid.value.binds[0]!.binding).toEqual(FULL_TP1);
+        if (mid.ok) expect(mid.value.binds[0]!.binding).toEqual(rest);
         expect(readSpec(repo, "bindings.yaml")).toBe(before);
       } finally {
         fs.chmodSync(yaml, 0o644);
@@ -561,6 +575,8 @@ describe(
         "TP-1",
         "--status",
         "new",
+        "--clear",
+        "notes",
       ]);
       expect(again).toEqual({
         code: 0,
@@ -568,7 +584,7 @@ describe(
         stderr: "",
       });
       const parsed = parseBindings(readSpec(repo, "bindings.yaml"));
-      expect(parsed.ok && parsed.value["TP-1"]).toEqual(FULL_TP1);
+      expect(parsed.ok && parsed.value["TP-1"]).toEqual(rest);
       await commitSpec(repo, "repaired");
       expect(lintGit(repo).errors).toEqual([]);
     });
