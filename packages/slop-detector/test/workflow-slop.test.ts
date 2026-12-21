@@ -1201,6 +1201,23 @@ describe("workflow.auditGateTemplates unmatched-template warning", () => {
     expect(gw[0]).toContain('entry "tpl" matched no gate block');
   });
 
+  it("still warns when only a step that is no gate block has the digest", () => {
+    const audit = write(
+      ".github/workflows/audit.yml",
+      `${auditYml(gateStep(BARE)).trimEnd()}\n      - name: other step\n        run: |\n          echo hi\n`,
+    );
+    const s = run(
+      [audit],
+      withTemplates([
+        { name: "other-step", statements: ["echo hi"] },
+        { name: "gate", statements: BARE },
+      ]),
+    );
+    const gw = gateWarnings(s);
+    expect(gw).toHaveLength(1);
+    expect(gw[0]).toContain('entry "other-step" matched no gate block');
+  });
+
   it("clears every template that claims a matched digest, not just the first", () => {
     const block = ["timeout 60s npm audit --audit-level=high"];
     const audit = write(
