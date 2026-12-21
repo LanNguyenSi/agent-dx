@@ -947,14 +947,34 @@ const originCases: {
     },
   },
   {
-    what: "a file whose name starts with two dots is no climb out",
-    id: "sg-origin-dots",
-    origin: "docs/..notes.md",
+    what: "a relative argument from a nested directory to a sibling directory",
+    id: "sg-origin-sibling",
+    origin: "deep/other/ticket.txt",
     run: async (fx) => {
-      fs.mkdirSync(path.join(fx.repo, "docs"));
-      fs.writeFileSync(path.join(fx.repo, "docs", "..notes.md"), TICKET);
+      const nested = path.join(fx.repo, "deep", "nest");
+      fs.mkdirSync(nested, { recursive: true });
+      fs.mkdirSync(path.join(fx.repo, "deep", "other"));
+      fs.writeFileSync(
+        path.join(fx.repo, "deep", "other", "ticket.txt"),
+        TICKET,
+      );
       return {
-        args: ["docs/..notes.md", "--id", "sg-origin-dots"],
+        args: ["../other/ticket.txt", "--id", "sg-origin-sibling"],
+        cwd: nested,
+      };
+    },
+  },
+  {
+    // At the repository root, so that the first segment starts with two dots
+    // and the file name alone would be a different value.
+    what: "a directory whose name starts with two dots is no climb out",
+    id: "sg-origin-dots",
+    origin: "..notes/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "..notes"));
+      fs.writeFileSync(path.join(fx.repo, "..notes", "ticket.txt"), TICKET);
+      return {
+        args: ["..notes/ticket.txt", "--id", "sg-origin-dots"],
         cwd: fx.repo,
       };
     },

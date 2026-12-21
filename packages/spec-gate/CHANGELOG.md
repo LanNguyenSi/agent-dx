@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repository. `origin` is informative only and nothing reads it: files written
   by earlier releases are not rewritten and stay valid, also when their
   `origin` is an absolute path, and `--check` and `--carry-from` keep working
-  against them.
+  against them. A local path in an already committed `meta.json` stays there
+  until you edit that field by hand.
 
 ## [0.11.0] - 2026-12-20
 
