@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `spec-gate bind` now builds the new binding from the row's current binding in
+  `bindings.yaml` and the options of the call: a field the call gives replaces
+  that field, a field it does not give keeps the value the row has (read from
+  `bindings.yaml` as it is in the work tree), and a new repeatable
+  `--clear <field>` (`selector`, `file`, `fixtures` or `notes`) removes one. A
+  script that relied on leaving an option out to drop that field from the
+  binding must now pass `--clear <field>` instead. `--clear` of a field the row
+  does not have is not an error; `--clear` of a field that is also given, or of
+  a name that is not one of the four, is refused with exit 2 and writes nothing.
+
 ## [0.11.0] - 2026-12-20
 
 ### Added

@@ -386,9 +386,18 @@ otherwise).
 
 `spec-gate bind <spec-dir> <tp-id> --status
 <new|existing> [--selector <s>] [--file <path>] [--fixtures <path>]...
-[--notes <text>]` changes one binding of a proposed spec, appending the full
-new binding to `bindings.log` and rewriting `bindings.yaml`; it exits 0 when
-written and 2 on any refusal. The spec directory must be `<root>/<name>`, as
+[--notes <text>] [--clear <field>]...` changes one binding of a proposed spec,
+appending the full new binding to `bindings.log` and rewriting `bindings.yaml`;
+it exits 0 when written and 2 on any refusal. A field the call gives replaces
+that field of the row's current binding, a field it does not give keeps the
+value it has in `bindings.yaml` as it is in the work tree, and
+`--clear <field>` (one of `selector`, `file`, `fixtures` or `notes`) removes
+one; an empty `--fixtures` list keeps the list and only `--clear fixtures`
+empties it, `--clear` of a field the row does not have is not an error, and
+`--clear` of a field that is also given or of a name that is not one of the
+four is refused. A kept value is read from the work tree, so the lint reports a
+hand edit of the row before the next bind carries it into an entry. The spec
+directory must be `<root>/<name>`, as
 for `answer`: the root is the `specs_root` of `.spec-gate/config.yaml` in the
 work tree (default `specs`), read for the place only. A `bind` that changes the
 selector leaves the baseline envelopes of that row with the old selector (any

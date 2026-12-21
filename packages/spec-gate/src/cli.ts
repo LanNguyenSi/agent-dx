@@ -584,7 +584,9 @@ program
   .command("bind")
   .description(
     "change the binding of one test-plan row of a proposed spec: append the full new binding to " +
-      "bindings.log and rewrite bindings.yaml; exits 0 when written, 2 on any refusal",
+      "bindings.log and rewrite bindings.yaml. A field given (--selector, --file, --fixtures, " +
+      "--notes) replaces that field; a field not given keeps the value it has in bindings.yaml as " +
+      "it is in the work tree; --clear <field> removes one. Exits 0 when written, 2 on any refusal",
   )
   .argument(
     "<spec-dir>",
@@ -599,11 +601,17 @@ program
   .option("--file <path>", "the repo-relative test file")
   .option(
     "--fixtures <path>",
-    "a repo-relative fixture path; repeatable",
+    "a repo-relative fixture path; repeatable; replaces the whole list, not given keeps it",
     collectPath,
     [],
   )
   .option("--notes <text>", "a free note on the binding")
+  .option(
+    "--clear <field>",
+    "remove selector, file, fixtures or notes from the new binding; repeatable",
+    collectPath,
+    [],
+  )
   .exitOverride((err: CommanderError) => {
     throw err;
   })
@@ -617,6 +625,7 @@ program
         file?: string;
         fixtures: string[];
         notes?: string;
+        clear: string[];
       },
     ) => {
       const result = bindSpecDir(specDir, tp, options);

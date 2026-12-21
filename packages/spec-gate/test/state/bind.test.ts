@@ -319,6 +319,8 @@ describe("spec-gate bind", { timeout: 60_000 }, () => {
     expect(bindings.ok && bindings.value["TP-1"]).toEqual({
       status: "new",
       selector: "rejects a stale token",
+      // the bind does not give --file, so the row keeps the file it has
+      file: "test/auth.test.ts",
       fixtures: ["a.json", "b.json"],
       notes: "renamed",
     });
@@ -337,3 +339,254 @@ describe("spec-gate bind", { timeout: 60_000 }, () => {
     expect(usage.stdout).toBe("");
   });
 });
+
+// A proposed spec whose red-first row TP-1 carries all four optional binding
+// fields, so keep, replace and clear can be seen on each of them through the
+// CLI. TP-2 stays as the stays-green row with its baseline.
+const FULL_BINDINGS =
+  "TP-1:\n  status: new\n  selector: rejects old token\n  file: test/auth.test.ts\n  fixtures: [test/f1.json, test/f2.json]\n  notes: keep me\n" +
+  "TP-2:\n  status: existing\n  selector: login works\n";
+const NO_NOTES_BINDINGS =
+  "TP-1:\n  status: new\n  selector: rejects old token\n  file: test/auth.test.ts\n  fixtures: [test/f1.json, test/f2.json]\n" +
+  "TP-2:\n  status: existing\n  selector: login works\n";
+// The whole binding of TP-1 once every field is kept: a status-only bind.
+const FULL_TP1 = {
+  status: "new",
+  selector: "rejects old token",
+  file: "test/auth.test.ts",
+  fixtures: ["test/f1.json", "test/f2.json"],
+  notes: "keep me",
+} as Record<string, unknown>;
+
+describe(
+  "spec-gate bind keeps, replaces and clears fields",
+  { timeout: 120_000 },
+  () => {
+    // One row per input combination; `expect` is the whole TP-1 binding that
+    // bindings.yaml and the appended log entry must both hold afterwards.
+    const cases: {
+      name: string;
+      bindings?: string;
+      args: string[];
+      expect: Record<string, unknown>;
+    }[] = [
+      {
+        name: "status only keeps all four fields",
+        args: ["--status", "new"],
+        expect: { ...FULL_TP1 },
+      },
+      {
+        name: "--selector replaces only the selector",
+        args: ["--status", "new", "--selector", "rejects a fresh token"],
+        expect: { ...FULL_TP1, selector: "rejects a fresh token" },
+      },
+      {
+        name: "--file replaces only the file",
+        args: ["--status", "new", "--file", "test/new.test.ts"],
+        expect: { ...FULL_TP1, file: "test/new.test.ts" },
+      },
+      {
+        name: "--fixtures replaces the whole list, not appended",
+        args: ["--status", "new", "--fixtures", "test/g.json"],
+        expect: { ...FULL_TP1, fixtures: ["test/g.json"] },
+      },
+      {
+        name: "--notes replaces only the notes",
+        args: ["--status", "new", "--notes", "a new note"],
+        expect: { ...FULL_TP1, notes: "a new note" },
+      },
+      {
+        name: "--clear selector drops the selector, keeps the rest",
+        args: ["--status", "new", "--clear", "selector"],
+        expect: {
+          status: "new",
+          file: FULL_TP1["file"],
+          fixtures: FULL_TP1["fixtures"],
+          notes: FULL_TP1["notes"],
+        },
+      },
+      {
+        name: "--clear file drops the file, keeps the rest",
+        args: ["--status", "new", "--clear", "file"],
+        expect: {
+          status: "new",
+          selector: FULL_TP1["selector"],
+          fixtures: FULL_TP1["fixtures"],
+          notes: FULL_TP1["notes"],
+        },
+      },
+      {
+        name: "--clear fixtures empties the list, keeps the rest",
+        args: ["--status", "new", "--clear", "fixtures"],
+        expect: {
+          status: "new",
+          selector: FULL_TP1["selector"],
+          file: FULL_TP1["file"],
+          fixtures: [],
+          notes: FULL_TP1["notes"],
+        },
+      },
+      {
+        name: "--clear notes drops the notes, keeps the rest",
+        args: ["--status", "new", "--clear", "notes"],
+        expect: {
+          status: "new",
+          selector: FULL_TP1["selector"],
+          file: FULL_TP1["file"],
+          fixtures: FULL_TP1["fixtures"],
+        },
+      },
+      {
+        name: "--clear of a field the row does not have, or twice, is not an error",
+        bindings: NO_NOTES_BINDINGS,
+        args: ["--status", "new", "--clear", "notes", "--clear", "notes"],
+        expect: {
+          status: "new",
+          selector: FULL_TP1["selector"],
+          file: FULL_TP1["file"],
+          fixtures: FULL_TP1["fixtures"],
+        },
+      },
+    ];
+
+    it("keeps a field it is not given, replaces one it gives, clears one with --clear", async () => {
+      const { repo } = await proposedRepo({ "bindings.yaml": FULL_BINDINGS });
+      for (const c of cases) {
+        writeSpec(repo, "bindings.yaml", c.bindings ?? FULL_BINDINGS);
+        const run = await runCli(["bind", repo.spec, "TP-1", ...c.args]);
+        expect(run.code, c.name).toBe(0);
+        expect(run.stderr, c.name).toBe("");
+        expect(run.stdout, c.name).toMatch(/^bound TP-1 \(entry \d+\)\n$/);
+        const parsed = parseBindings(readSpec(repo, "bindings.yaml"));
+        expect(parsed.ok, c.name).toBe(true);
+        if (parsed.ok) expect(parsed.value["TP-1"], c.name).toEqual(c.expect);
+        const log = parseBindingsLog(readSpec(repo, "bindings.log"));
+        expect(log.ok, c.name).toBe(true);
+        if (log.ok) {
+          const last = log.value.binds[log.value.binds.length - 1]!;
+          expect(last.tp, c.name).toBe("TP-1");
+          expect(last.binding, c.name).toEqual(c.expect);
+        }
+      }
+    });
+
+    it("refuses an unknown --clear value and a --clear of a field that is also given, writing nothing", async () => {
+      const { repo } = await proposedRepo({ "bindings.yaml": FULL_BINDINGS });
+      const refusals: { name: string; args: string[]; message: RegExp }[] = [
+        {
+          name: "unknown --clear value names the field",
+          args: ["--clear", "bogus"],
+          message: /--clear "bogus" is not a clearable field/,
+        },
+        {
+          name: "--clear selector with --selector is refused",
+          args: ["--clear", "selector", "--selector", "a valid selector"],
+          message: /--clear selector and --selector cannot be given together/,
+        },
+        {
+          name: "--clear file with --file is refused",
+          args: ["--clear", "file", "--file", "test/x.test.ts"],
+          message: /--clear file and --file cannot be given together/,
+        },
+        {
+          name: "--clear fixtures with --fixtures is refused",
+          args: ["--clear", "fixtures", "--fixtures", "test/g.json"],
+          message: /--clear fixtures and --fixtures cannot be given together/,
+        },
+        {
+          name: "--clear notes with --notes is refused",
+          args: ["--clear", "notes", "--notes", "a new note"],
+          message: /--clear notes and --notes cannot be given together/,
+        },
+        {
+          name: "an empty --selector stays refused",
+          args: ["--selector", ""],
+          message: /the new binding is not valid/,
+        },
+      ];
+      for (const c of refusals) {
+        const before = snapshot(repo.spec);
+        const run = await runCli([
+          "bind",
+          repo.spec,
+          "TP-1",
+          "--status",
+          "new",
+          ...c.args,
+        ]);
+        expect(run.code, c.name).toBe(2);
+        expect(run.stdout, c.name).toBe("");
+        expect(run.stderr, c.name).toMatch(c.message);
+        expect(snapshot(repo.spec), c.name).toEqual(before);
+      }
+    });
+
+    it("keeps the four fields a status-only bind does not give in both files, and the committed lint stays clean", async () => {
+      const { repo } = await proposedRepo({ "bindings.yaml": FULL_BINDINGS });
+      const run = await runCli(["bind", repo.spec, "TP-1", "--status", "new"]);
+      expect(run).toEqual({
+        code: 0,
+        stdout: "bound TP-1 (entry 2)\n",
+        stderr: "",
+      });
+      const parsed = parseBindings(readSpec(repo, "bindings.yaml"));
+      expect(parsed.ok && parsed.value["TP-1"]).toEqual(FULL_TP1);
+      const log = parseBindingsLog(readSpec(repo, "bindings.log"));
+      expect(log.ok).toBe(true);
+      if (log.ok)
+        expect(log.value.binds[log.value.binds.length - 1]!.binding).toEqual(
+          FULL_TP1,
+        );
+      await commitSpec(repo, "status-only bind");
+      expect(lintGit(repo).errors).toEqual([]);
+    });
+
+    it("repairs a bind stopped after the log write, also when it relies on kept and cleared fields", async () => {
+      const { repo } = await proposedRepo({ "bindings.yaml": FULL_BINDINGS });
+      const yaml = path.join(repo.spec, "bindings.yaml");
+      const before = readSpec(repo, "bindings.yaml");
+      const rest = { ...FULL_TP1 };
+      delete rest["notes"];
+      fs.chmodSync(yaml, 0o444);
+      try {
+        const run = await runCli([
+          "bind",
+          repo.spec,
+          "TP-1",
+          "--status",
+          "new",
+          "--clear",
+          "notes",
+        ]);
+        expect(run.code).toBe(2);
+        expect(run.stderr).toMatch(
+          /already holds the entry, run the same bind/,
+        );
+        const mid = parseBindingsLog(readSpec(repo, "bindings.log"));
+        expect(mid.ok && mid.value.binds.length).toBe(1);
+        if (mid.ok) expect(mid.value.binds[0]!.binding).toEqual(rest);
+        expect(readSpec(repo, "bindings.yaml")).toBe(before);
+      } finally {
+        fs.chmodSync(yaml, 0o644);
+      }
+      const again = await runCli([
+        "bind",
+        repo.spec,
+        "TP-1",
+        "--status",
+        "new",
+        "--clear",
+        "notes",
+      ]);
+      expect(again).toEqual({
+        code: 0,
+        stdout: "bound TP-1 (entry 3)\n",
+        stderr: "",
+      });
+      const parsed = parseBindings(readSpec(repo, "bindings.yaml"));
+      expect(parsed.ok && parsed.value["TP-1"]).toEqual(rest);
+      await commitSpec(repo, "repaired");
+      expect(lintGit(repo).errors).toEqual([]);
+    });
+  },
+);
