@@ -105,6 +105,16 @@ program
     [] as string[],
   )
   .option("-f, --format <fmt>", "Output format: text | json", "text")
+  .option(
+    "--fail-on <level>",
+    // Refused in `normalizeFailOn`, not through commander's
+    // `choices()`: a `choices()` rejection is one of commander's own
+    // parse errors and exits 1, while every refused value of this
+    // command (unknown pack, unusable config, empty stdin) exits 2 as
+    // a usage error.
+    "Severity that fails the run: block | warn",
+    "block",
+  )
   .option("--explain", "Print rule rationale alongside each violation")
   .option(
     "--stdin-path <path>",
@@ -159,6 +169,7 @@ interface CheckOpts {
   config?: string;
   pack?: string[];
   format: "text" | "json";
+  failOn: "block" | "warn";
   explain?: boolean;
   stdinPath: string;
 }
@@ -339,7 +350,18 @@ async function runCheck(
     process.exitCode = 2;
     return;
   }
-  process.exitCode = summary.blockCount > 0 ? 1 : 0;
+  // The verdict itself, scaled by `--fail-on`: with the default
+  // `block`, a `block` finding alone ends the run with 1 (today's
+  // behaviour); with `warn`, a `warn` finding ends it with 1 as well.
+  // Only violation severities count here: the summary's `warnings`
+  // list (skipped targets, unmatched globs) is not a finding, and
+  // `info` never fails a run whatever the option says. The over-bound
+  // and refused-parse exit 2 above this line keeps winning: such a
+  // run exits 2 whatever the option says.
+  process.exitCode =
+    summary.blockCount > 0 || (opts.failOn === "warn" && summary.warnCount > 0)
+      ? 1
+      : 0;
 }
 
 /**
@@ -374,9 +396,25 @@ function normalizeOpts(raw: unknown): CheckOpts {
     config: typeof r.config === "string" ? r.config : undefined,
     pack: packs && packs.length > 0 ? packs : undefined,
     format: r.format === "json" ? "json" : "text",
+    failOn: normalizeFailOn(r.failOn),
     explain: Boolean(r.explain),
     stdinPath: typeof r.stdinPath === "string" ? r.stdinPath : "<stdin>",
   };
+}
+
+/**
+ * The closed value set of `--fail-on`, decided on every call of
+ * `normalizeOpts` so an unknown value leaves through the same path as
+ * every other refused value of `check`: an Error out of `runCheck`,
+ * one stderr line, exit 2, nothing scanned. Unlike `format`, an
+ * unknown value is never silently turned into a working one.
+ */
+function normalizeFailOn(value: unknown): "block" | "warn" {
+  if (value === undefined || value === "block") return "block";
+  if (value === "warn") return "warn";
+  throw new Error(
+    `invalid --fail-on "${String(value)}": expected one of block, warn`,
+  );
 }
 
 function readVersion(): string {

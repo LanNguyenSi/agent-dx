@@ -543,6 +543,157 @@ describe("the argv shapes the orchestrator-workflow implementer prompt prescribe
   });
 });
 
+// `check --fail-on <block|warn>` chooses the severity that ends the run
+// with exit 1. `block` (the default, and the explicit value) keeps
+// today's verdict: only `block` findings fail the run. `warn` also fails
+// a run whose findings are all warnings. Each row of the verdict table
+// below is one input combination (finding severity x option value) and
+// pins the exit code plus the summary counts in the same JSON run, so a
+// row cannot silently gain a second finding and still pass. A refused
+// value (unknown, differently cased, empty, or `info`, which only the
+// action's `severity-threshold` accepts) ends as a usage error with exit
+// 2 and nothing scanned, like the unknown `--pack` cases above; the
+// existing suite pins the option's absence from the default verdict and
+// the output identity of the run.
+describe("cli check --fail-on", () => {
+  function warnOnlyArgs(): string[] {
+    const file = path.join(tmp, "warn-only.md");
+    fs.writeFileSync(file, "It is important to note that this fails.\n");
+    return ["check", file, "--pack", "prose-slop"];
+  }
+  function infoOnlyArgs(): string[] {
+    const file = path.join(tmp, "info-only.txt");
+    fs.writeFileSync(file, "Co-Authored-By: Claude <noreply@anthropic.com>\n");
+    const cfg = path.join(tmp, "info.config.yml");
+    fs.writeFileSync(
+      cfg,
+      "rules:\n  agent-tics/coauthored-by-claude:\n    enabled: true\n",
+    );
+    return ["check", file, "--pack", "agent-tics", "--config", cfg];
+  }
+  function blockOnlyArgs(): string[] {
+    const file = path.join(tmp, "block-only.md");
+    fs.writeFileSync(file, "F1 landed in review round 2.\n");
+    return ["check", file, "--pack", "review-slop"];
+  }
+
+  type Summary = {
+    blockCount: number;
+    warnCount: number;
+    infoCount: number;
+    warnings?: string[];
+  };
+
+  const OPTION_FORMS: Array<{ label: string; argv: string[] }> = [
+    { label: "without the option", argv: [] },
+    { label: "with --fail-on block", argv: ["--fail-on", "block"] },
+    { label: "with --fail-on warn", argv: ["--fail-on", "warn"] },
+  ];
+
+  const verdictRows: Array<{
+    label: string;
+    args: () => string[];
+    counts: Pick<Summary, "blockCount" | "warnCount" | "infoCount">;
+    exit: [number, number, number];
+  }> = [
+    {
+      label: "warn-only finding exits 0 by default and 1 under --fail-on warn",
+      args: warnOnlyArgs,
+      counts: { blockCount: 0, warnCount: 1, infoCount: 0 },
+      exit: [0, 0, 1],
+    },
+    {
+      label: "info-only finding exits 0 whatever the option says",
+      args: infoOnlyArgs,
+      counts: { blockCount: 0, warnCount: 0, infoCount: 1 },
+      exit: [0, 0, 0],
+    },
+    {
+      label: "block findings exit 1 whatever the option says",
+      args: blockOnlyArgs,
+      counts: { blockCount: 2, warnCount: 0, infoCount: 0 },
+      exit: [1, 1, 1],
+    },
+  ];
+
+  for (const row of verdictRows) {
+    OPTION_FORMS.forEach((form, i) => {
+      it(`${row.label} (${form.label})`, () => {
+        const { stdout, stderr, status } = runCli([
+          ...row.args(),
+          ...form.argv,
+          "-f",
+          "json",
+        ]);
+        expect(stderr).toBe("");
+        const summary = JSON.parse(stdout) as Summary;
+        expect(summary.blockCount).toBe(row.counts.blockCount);
+        expect(summary.warnCount).toBe(row.counts.warnCount);
+        expect(summary.infoCount).toBe(row.counts.infoCount);
+        expect(status).toBe(row.exit[i]);
+      });
+    });
+  }
+
+  for (const value of ["bogus", "info", "info,warn", "WARN", ""]) {
+    it(`--fail-on ${value === "" ? "(empty)" : `"${value}"`} is a usage error (exit 2) naming the option, nothing scanned`, () => {
+      const { stdout, stderr, status } = runCli([
+        ...warnOnlyArgs(),
+        "--fail-on",
+        value,
+      ]);
+      expect(status).toBe(2);
+      expect(stdout).toBe("");
+      expect(stderr).toContain(`--fail-on "${value}"`);
+      expect(stderr).toMatch(/expected one of block, warn/);
+      expect(stderr.trimEnd().split("\n")).toHaveLength(1);
+    });
+  }
+
+  it("a summary warning (unmatched glob) is not a finding: exit 0 under --fail-on warn", () => {
+    const file = path.join(tmp, "quiet.md");
+    fs.writeFileSync(file, "A plain sentence.\n");
+    const cfg = path.join(tmp, "globs.config.yml");
+    fs.writeFileSync(
+      cfg,
+      'placement:\n  instructionGlobs:\n    - "NOSUCH-*.md"\n',
+    );
+    const { stdout, status } = runCli([
+      "check",
+      file,
+      "--pack",
+      "placement-slop",
+      "--config",
+      cfg,
+      "--fail-on",
+      "warn",
+      "-f",
+      "json",
+    ]);
+    const summary = JSON.parse(stdout) as Summary;
+    expect(summary.warnCount).toBe(0);
+    expect(
+      (summary.warnings ?? []).some((w) => w.includes("matched no scanned")),
+    ).toBe(true);
+    expect(status).toBe(0);
+  });
+
+  it("the usage-error exit 2 wins over the option: unknown --pack alongside --fail-on warn", () => {
+    const file = path.join(tmp, "warn-only.md");
+    fs.writeFileSync(file, "It is important to note that this fails.\n");
+    const { stderr, status } = runCli([
+      "check",
+      file,
+      "--pack",
+      "ui-slp",
+      "--fail-on",
+      "warn",
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain('unknown pack "ui-slp"');
+  });
+});
+
 // A payload larger than the pipe buffer, written to a real pipe whose reader
 // starts late, is delivered whole: the CLI must not exit before its stdout
 // has drained. Runs the built `dist/cli.js`, since the cut-off comes from the
