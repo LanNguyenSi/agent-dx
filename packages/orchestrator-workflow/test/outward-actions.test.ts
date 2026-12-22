@@ -311,7 +311,7 @@ describe("safety core: workflow step 6 classifies what the cross-check of an imp
     [
       "a flagged ref moved by a subagent, or whose mover cannot be established, is a misfire",
       [
-        "| Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. |",
+        "| Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. When a subagent of the run moved it, the end of this step applies. |",
         "When the check finds an outward action actually performed (a push, an opened pull request) without authorization, that is more than a misfire to resume past: inform the operator immediately, record the incident in `03-decisions.md` with the pushed ref and its sha or the pull request's number or URL, and list it in `06-handoff.md`'s Sent / Drafted Outward section as unauthorized.",
       ],
     ],

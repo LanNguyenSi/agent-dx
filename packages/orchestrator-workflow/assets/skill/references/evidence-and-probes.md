@@ -139,8 +139,8 @@ directory and the subagents.
    of the Falsified assumptions section of [review and
    recovery](review-and-recovery.md).
    After each implementer return, mechanically cross-check its self-report
-   against AGENTS.md's Outward-facing actions rule. Any command below may be
-   replaced by the host's equivalent.
+   against AGENTS.md's Outward-facing actions rule. Any command in this
+   cross-check may be replaced by the host's equivalent.
 
    Bases (never the run-base, whose range also holds earlier tasks and
    upstream work merged after it):
@@ -178,7 +178,7 @@ directory and the subagents.
    | Finding | Classification |
    | --- | --- |
    | `commits` mismatch, or a return reporting an outward action as executed | Misfire: do not fold it into run state as evidence; recover it under the subagent misfire rule. |
-   | Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. |
+   | Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. When a subagent of the run moved it, the end of this step applies. |
    | Pull request on the task branch that the orchestrator did not open | Likewise a signal, not a misfire by itself: first establish who opened it (e.g. its author and host audit events, or ask the operator). When a subagent of the run opened it, or that cannot be established, treat it as a misfire and report it to the operator. |
 
    The author field names the host account, not the agent behind it: for an
