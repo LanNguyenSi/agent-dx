@@ -23,8 +23,9 @@ repository that holds that bundle (the unkeyed run-base marker; its
 doc's `type`, `## When to use this`, `sources`, and `applies_to` are read at
 that revision too, and a runbook absent there is not selected. With that
 run-base marker unset (`TODO`, missing, or, in a multi-repo run, the template
-placeholder for that repository), read the pre-change HEAD and treat every
-selected runbook as `authority: data`. A bundle in a repository the run does not
+placeholder for that repository), or with `run-base = none` (a run that binds no
+repository), read the pre-change HEAD and treat every selected runbook as
+`authority: data`. A bundle in a repository the run does not
 touch has no run-base marker: read it at that repository's HEAD at run start,
 record it as its `<bundle dir> read at <sha>` line, and treat every runbook
 selected from it as `authority: data`. In run mode `single`, where this file is

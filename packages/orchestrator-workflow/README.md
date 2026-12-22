@@ -332,7 +332,7 @@ the rules file, and the exit codes.
 ## Run check
 
 ```bash
-orchestrator-workflow run new <slug> [--mode single|delegated|batch] [--outward <classes>] [--repo <path>]... [--runs-dir <dir>] [--force]
+orchestrator-workflow run new <slug> [--mode single|delegated|batch] [--outward <classes>] [--repo <path>]... [--no-repo] [--runs-dir <dir>] [--force]
 orchestrator-workflow run bind <repo-or-worktree> [--run <dir>] [--force]
 orchestrator-workflow run close [<run-dir>] [--repo <path>]...
 orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>] [--close]
@@ -347,15 +347,25 @@ is written only where git ignores `.ai/run`, never through a symbolic link,
 and a pointer to another live run is replaced only with `--force`. An
 `--outward` class counts as granted only with the operator-instruction record
 in `03-decisions.md`; `run new` prints that reminder and writes no such
-record. Exit codes: 0 done, 1 refused, 2 usage error. Details: the skill's
-`references/run-state-and-harness.md`, section "Creating and binding a run".
+record. `run new --no-repo` is for work that changes no repository (analysis,
+measurement, verification, a workspace root that is not a git work tree): it
+records `run-base = none`, no keyed marker and no pointer, and takes no
+`--repo`, `--outward` class or `--mode batch`; `run bind` on such a run records
+the repository's HEAD in place of `none`. Bind before the first change of that
+repository. With no keyed line or further run-base value beside `none` (`run
+check` reports either), such a run is never the acceptance record of a
+repository change. Exit codes: 0 done, 1 refused, 2 usage error. Details: the
+skill's `references/run-state-and-harness.md`, section "Creating and binding a
+run".
 
 Reads one run directory and reports, without writing: the run files its mode
 requires and the grammar of the `run-base`, `mode`, `outward` and `spec`
 markers in `00-goal.md`. With no `<run-dir>` it follows the `.ai/run` pointer
 in the current directory, which must hold the absolute real path of a run
-directory with a `00-goal.md`. A `run-base` still at `TODO` is a warning; every
-other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
+directory with a `00-goal.md`. A `run-base` still at `TODO` is a warning,
+`none` is accepted unless a keyed `run-base[<repo>]` line or a further unkeyed
+`solution-acceptance: run-base = <value>` text stands beside it, and
+every other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
 error or unreadable input. With `--spec-repo <dir>` (a directory inside the
 git work tree that holds the spec) an advisory `spec` marker is also checked
 against git, read only: a pinned commit that is unknown, not an ancestor of

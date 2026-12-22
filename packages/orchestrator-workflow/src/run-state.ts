@@ -9,7 +9,7 @@
  * a finding, never silently read as a default.
  *
  * ```text
- * <!-- solution-acceptance: run-base = TODO | <40 lower-case hex> -->       exactly one
+ * <!-- solution-acceptance: run-base = TODO | none | <40 lower-case hex> --> exactly one
  * <!-- solution-acceptance: run-base[<repo>] = <40 lower-case hex> -->      none or more, one per repo
  * <!-- solution-acceptance: mode = single | delegated | batch -->           exactly one
  * <!-- outward: classes = none | push-branch | open-pr | push-branch, open-pr -->   exactly one
@@ -21,21 +21,34 @@
  * the template ships) is ignored. Lines inside fenced code blocks and lines
  * that start inside a multi-line HTML comment are not markers.
  *
+ * `run-base = none` marks a run that binds no repository (`run new
+ * --no-repo`). Beside it two things are findings, in a fence or a comment too,
+ * because grounding-mcp's completeness reader reads the whole file and would
+ * bind a repository by them: every line with the shape of a keyed marker, and
+ * every other `solution-acceptance: run-base = <value>` text, also inside a
+ * line, in inline code or across lines.
+ *
  * Deviations from the other readers, on purpose. Stricter here: a missing or
  * unrecognised `mode`, a malformed or unknown `outward` value and a malformed
  * `spec` line are findings, where the kit text lets a consumer fall back to a
  * default; another reader may ignore unknown tokens, this one reports them (a
  * candidate is `outward` at a word boundary); grounding-mcp's
  * solution-verdict.ts accepts 7 to 40 hex of either case for the unkeyed
- * run-base, this one only 40 lower-case. Looser here: a reader that scans the
- * whole file counts keyed run-base markers inside fences and HTML comments,
- * this one skips them; grounding-mcp's completeness reader blocks a near-miss
- * run-base line (a list bullet, another letter case, extra dashes) as
- * malformed, this one does not read such a line as a marker at all.
+ * run-base, this one only 40 lower-case (beside `TODO` and `none`). That
+ * reader knows no `none` and blocks it as a malformed run-base, so a `none`
+ * run without a finding here never accepts a repository change. Looser here:
+ * a reader that scans the whole file counts run-base values inside fences and
+ * HTML comments, this one skips them (except beside `none`); grounding-mcp's
+ * completeness reader blocks a near-miss run-base line (a list bullet, another
+ * letter case, extra dashes) as malformed, this one does not read such a line
+ * as a marker at all.
  */
 
 export const RUN_MODES = ["single", "delegated", "batch"] as const;
 export type RunMode = (typeof RUN_MODES)[number];
+
+/** The unkeyed run-base of a run that binds no repository. */
+export const NO_REPO_BASE = "none";
 
 /** The only outward classes a run marker may grant. */
 export const GRANTABLE_OUTWARD_CLASSES = ["push-branch", "open-pr"] as const;
@@ -163,21 +176,45 @@ function issue(
 const RUN_BASE_CANDIDATE = /^<!--\s*solution-acceptance:\s*run-base(?![\w-])/;
 const KEYED_CANDIDATE = /^<!--\s*solution-acceptance:\s*run-base\[/;
 const RUN_BASE_LINE =
-  /^<!-- solution-acceptance: run-base = (TODO|[0-9a-f]{40}) -->$/;
+  /^<!-- solution-acceptance: run-base = (TODO|none|[0-9a-f]{40}) -->$/;
 const KEYED_LINE =
   /^<!-- solution-acceptance: run-base\[([^\s[\]]+)\] = (\S+) -->$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PLACEHOLDER_KEY = /^<[^<>]*>$/;
+// grounding-mcp's completeness reader takes the first match of this pattern
+// anywhere in the file: inside a line, a fence, a comment, or across lines.
+const UNKEYED_VALUE = /solution-acceptance:\s*run-base\s*=\s*\S+/g;
 
 export interface RunBase {
-  /** `TODO`, a 40-hex sha, or null when no valid single marker exists. */
+  /** `TODO`, `none`, a 40-hex sha, or null when no valid single marker exists. */
   value: string | null;
   /** The valid keyed markers: repository key to sha. */
   keyed: Record<string, string>;
 }
 
-/** The unkeyed and the keyed run-base markers. */
-export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
+/** A keyed line whose key is the template's `<...>` placeholder. */
+function isPlaceholderLine(text: string): boolean {
+  const match = KEYED_LINE.exec(text);
+  return match !== null && PLACEHOLDER_KEY.test(match[1]);
+}
+
+/** The lines on which an unkeyed run-base value starts, quoted ones included. */
+function unkeyedValueLines(everyLine: readonly SourceLine[]): SourceLine[] {
+  const text = everyLine.map((line) => line.text).join("\n");
+  return Array.from(
+    text.matchAll(UNKEYED_VALUE),
+    (match) => everyLine[text.slice(0, match.index).split("\n").length - 1],
+  );
+}
+
+/**
+ * The unkeyed and the keyed run-base markers. `lines` are the marker lines,
+ * `everyLine` all lines of the file, quoted ones included.
+ */
+export function parseRunBase(
+  lines: readonly SourceLine[],
+  everyLine: readonly SourceLine[],
+): Parsed<RunBase> {
   const issues: MarkerIssue[] = [];
   const unkeyed = lines.filter(
     (line) =>
@@ -193,7 +230,7 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
         "run-base-missing",
         "run-base",
         null,
-        "no `<!-- solution-acceptance: run-base = <sha or TODO> -->` marker; exactly one is required",
+        "no `<!-- solution-acceptance: run-base = <sha, TODO or none> -->` marker; exactly one is required",
       ),
     );
   } else if (unkeyed.length > 1) {
@@ -216,7 +253,7 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
           "run-base-malformed",
           "run-base",
           line.number,
-          "run-base marker is not `<!-- solution-acceptance: run-base = TODO -->` or `... = <40 lower-case hex> -->`",
+          "run-base marker is not `<!-- solution-acceptance: run-base = TODO -->`, `... = none -->` or `... = <40 lower-case hex> -->`",
         ),
       );
     } else if (unkeyed.length === 1) {
@@ -281,6 +318,38 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
       continue;
     }
     keyed[key] = sha;
+  }
+
+  const noneMarkers = new Set(
+    unkeyed
+      .filter((line) => RUN_BASE_LINE.exec(line.text)?.[1] === NO_REPO_BASE)
+      .map((line) => line.number),
+  );
+  const bindsNothing = unkeyed.some((line) => noneMarkers.has(line.number));
+  const beside = bindsNothing
+    ? [
+        ...everyLine.filter(
+          (line) =>
+            KEYED_CANDIDATE.test(line.text) && !isPlaceholderLine(line.text),
+        ),
+        ...unkeyedValueLines(everyLine).filter(
+          (line) => !noneMarkers.has(line.number),
+        ),
+      ]
+    : [];
+  if (beside.length > 0) {
+    const numbers = [...new Set(beside.map((line) => line.number))].sort(
+      (a, b) => a - b,
+    );
+    issues.push(
+      issue(
+        "finding",
+        "run-base-none-value",
+        "run-base",
+        numbers[0],
+        `run-base is none (the run binds no repository) but keyed run-base lines or further unkeyed run-base values stand beside it (lines ${numbers.join(", ")}); grounding-mcp's completeness reader can take one as a binding. Remove or reword them, those in a code fence, comment or inline code too`,
+      ),
+    );
   }
   return { value: { value, keyed }, issues };
 }
@@ -510,7 +579,10 @@ export interface GoalMarkers {
 /** Reads every run marker of a `00-goal.md` text. */
 export function parseGoalMarkers(text: string): GoalMarkers {
   const lines = markerLines(text);
-  const runBase = parseRunBase(lines);
+  const everyLine = text
+    .split("\n")
+    .map((line, index) => ({ number: index + 1, text: line.trim() }));
+  const runBase = parseRunBase(lines, everyLine);
   const mode = parseMode(lines);
   const outward = parseOutward(lines);
   const spec = parseSpec(lines);

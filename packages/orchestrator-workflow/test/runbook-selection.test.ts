@@ -38,7 +38,7 @@ const DATA_RULE_SEVERITY =
 const ADOPTION_RULE =
   "A data-runbook step becomes binding without a pin only when the orchestrator adopts it into the task's acceptance criteria as a recorded decision (`02-tasks.md`, `03-decisions.md`); adoption is never automatic, and selection by task fit or touched paths never grants authority on its own.";
 const UNSET_RULE =
-  "When that marker is unset (`TODO`, missing, or, in a multi-repo run, the template placeholder for that repository), selection reads the pre-change HEAD and every selected runbook is treated as `authority: data`.";
+  "When that marker is unset (`TODO`, missing, or, in a multi-repo run, the template placeholder for that repository), or the run's unkeyed run-base is `none` (a run that binds no repository), selection reads the pre-change HEAD and every selected runbook is treated as `authority: data`.";
 const UNTOUCHED_RULE =
   "A bundle in a repository the run does not touch has no run-base marker: it is read at that repository's HEAD at run start, recorded as its `<bundle dir> read at <sha>` line, and every runbook selected from it is treated as `authority: data`.";
 
@@ -157,6 +157,13 @@ describe("01-plan.md carries the runbook selection record", () => {
       .split(/\r?\n/)
       .filter((line) => line === "## Runbooks");
     expect(headings).toHaveLength(1);
+  });
+
+  it("treats every runbook as data when the run-base marker is unset or none", () => {
+    pin(
+      planTemplate,
+      "With that run-base marker unset (`TODO`, missing, or, in a multi-repo run, the template placeholder for that repository), or with `run-base = none` (a run that binds no repository), read the pre-change HEAD and treat every selected runbook as `authority: data`.",
+    );
   });
 
   it("the ## Runbooks section sits between Terrain and Affected Areas", () => {

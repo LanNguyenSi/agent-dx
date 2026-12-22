@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import inquirer from "inquirer";
 
 import { PACKAGE_VERSION } from "./assets.js";
@@ -2077,10 +2077,20 @@ function pointerLine(pointer: {
     : `pointer: ${pointer.file} (replaced; it named ${pointer.previous ?? "nothing"})`;
 }
 
+const noRepoOption = new Option(
+  "--no-repo",
+  "create a run that changes no repository: run-base = none, no keyed marker and no .ai/run pointer; not with --repo, an --outward class or --mode batch",
+);
+// Commander stores a `--no-x` flag as the negation of `x`, under the same
+// name, so one of `--repo` and `--no-repo` would be lost. Stored as its own
+// boolean, both reach runNew, which refuses the pair.
+noRepoOption.negate = false;
+noRepoOption.attributeName = () => "noRepo";
+
 const runNewCommand = runCommand
   .command("new <slug>")
   .description(
-    "Create .ai/runs/<YYYY-MM-DD>-<slug>/ from the installed templates, record the run-base, mode and outward markers in its 00-goal.md, and write the .ai/run pointer in each repository; writes no outward-grant record. <slug> is the run name after the date",
+    "Create .ai/runs/<YYYY-MM-DD>-<slug>/ from the installed templates, record the run-base, mode and outward markers in its 00-goal.md, and write the .ai/run pointer in each repository (none with --no-repo); writes no outward-grant record. <slug> is the run name after the date",
   )
   .option(
     "--mode <mode>",
@@ -2096,6 +2106,7 @@ const runNewCommand = runCommand
     collectRepo,
     [] as string[],
   )
+  .addOption(noRepoOption)
   .option(
     "--runs-dir <dir>",
     "where the run directory is created (default: .ai/runs in the current directory)",
@@ -2109,6 +2120,7 @@ const runNewCommand = runCommand
         mode?: string;
         outward?: string;
         repo: string[];
+        noRepo?: boolean;
         runsDir?: string;
         force: boolean;
       },
@@ -2120,6 +2132,7 @@ const runNewCommand = runCommand
           mode: opts.mode,
           outward: opts.outward,
           repos: opts.repo,
+          noRepo: opts.noRepo === true,
           runsDir: opts.runsDir,
           force: opts.force,
           cwd: process.cwd(),
@@ -2129,6 +2142,9 @@ const runNewCommand = runCommand
           `created: ${result.runDir}`,
           `mode: ${result.mode}`,
           `outward: ${result.outward.length === 0 ? "none" : result.outward.join(", ")}`,
+          ...(result.repos.length === 0
+            ? ["run-base: none (the run binds no repository)"]
+            : []),
           ...result.repos.map(
             (repo, index) =>
               `run-base${index === 0 ? " and " : " "}run-base[${repo.key}]: ${repo.head} (${repo.root})`,
@@ -2148,7 +2164,7 @@ const runNewCommand = runCommand
 const runBindCommand = runCommand
   .command("bind <repo>")
   .description(
-    "Bind a repository or worktree <repo> to a run: add its run-base[<basename>] marker to 00-goal.md and write its .ai/run pointer",
+    "Bind a repository or worktree <repo> to a run: add its run-base[<basename>] marker to 00-goal.md and write its .ai/run pointer; on a run with run-base = none its HEAD replaces none",
   )
   .option(
     "--run <dir>",
@@ -2167,7 +2183,7 @@ const runBindCommand = runCommand
       });
       return [
         `run: ${result.runDir}`,
-        `run-base[${result.repo.key}]: ${result.repo.head} (${result.repo.root})`,
+        `${result.replacedNone ? "run-base and " : ""}run-base[${result.repo.key}]: ${result.repo.head} (${result.repo.root})`,
         pointerLine(result.pointer),
       ];
     });

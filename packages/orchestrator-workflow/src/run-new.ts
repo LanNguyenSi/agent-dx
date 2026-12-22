@@ -3,7 +3,8 @@
  * group. They create a run directory from the installed templates, record the
  * run-base, mode and outward markers in its `00-goal.md` in the grammar of
  * `run-state.ts`, and write or remove the `.ai/run` pointers that bind
- * worktrees to it (`run-pointer.ts`).
+ * worktrees to it (`run-pointer.ts`). `run new --no-repo` binds none: the run
+ * records `run-base = none` until `run bind` names a repository.
  */
 import {
   copyFileSync,
@@ -35,6 +36,7 @@ import {
 } from "./run-pointer.js";
 import {
   GRANTABLE_OUTWARD_CLASSES,
+  NO_REPO_BASE,
   RUN_FILES,
   RUN_MODES,
   markerLines,
@@ -73,9 +75,10 @@ export interface BoundRepo {
 /**
  * The work-tree root (real path) of `path`, its key (the root's basename) and
  * its HEAD commit. Exit 1 when `path` is not a directory, not inside a git
- * work tree, or the HEAD is unborn.
+ * work tree, or the HEAD is unborn. `outsideHint` ends the message of the
+ * work-tree refusal.
  */
-export function resolveRepo(path: string): BoundRepo {
+export function resolveRepo(path: string, outsideHint = ""): BoundRepo {
   let isDir = false;
   try {
     isDir = statSync(path).isDirectory();
@@ -87,7 +90,7 @@ export function resolveRepo(path: string): BoundRepo {
   const topText = top.stdout.trim();
   if (top.error !== undefined || top.status !== 0 || topText === "") {
     throw new RunCommandError(
-      `${path} is not inside a git work tree${top.error !== undefined ? ` (${top.error})` : ""}`,
+      `${path} is not inside a git work tree${top.error !== undefined ? ` (${top.error})` : ""}${outsideHint}`,
     );
   }
   const root = realpathSync(topText);
@@ -187,7 +190,7 @@ export function fillGoalTemplate(
     singleMarkerIndex(lines, candidates, TEMPLATE_OUTWARD, "outward"),
     outwardLine(outward),
   );
-  setLine(lines, unkeyed, unkeyedLine(repos[0].head));
+  setLine(lines, unkeyed, unkeyedLine(repos[0]?.head ?? NO_REPO_BASE));
   const keyed = repos.map((repo) => keyedLine(repo.key, repo.head));
   const placeholder = lines.findIndex(
     (line, index) =>
@@ -235,6 +238,8 @@ export interface RunNewOptions {
   mode?: string;
   outward?: string;
   repos: readonly string[];
+  /** Create a run that binds no repository. */
+  noRepo: boolean;
   runsDir?: string;
   force: boolean;
   cwd: string;
@@ -318,6 +323,24 @@ export function runNew(options: RunNewOptions): RunNewResult {
   }
   const mode = parseMode(options.mode);
   const outward = parseOutwardOption(options.outward);
+  if (options.noRepo && options.repos.length > 0) {
+    throw new RunCommandError(
+      "--no-repo creates a run that binds no repository; it cannot be combined with --repo",
+      2,
+    );
+  }
+  if (options.noRepo && outward.length > 0) {
+    throw new RunCommandError(
+      "--no-repo cannot be combined with an --outward class: a run that binds no repository has no task branch to push or to open a pull request from",
+      2,
+    );
+  }
+  if (options.noRepo && mode === "batch") {
+    throw new RunCommandError(
+      "--no-repo cannot be combined with --mode batch: batch implementers work in worktrees of a repository",
+      2,
+    );
+  }
 
   const templates = join(options.cwd, TEMPLATES_REL);
   let templateNames: string[];
@@ -335,10 +358,15 @@ export function runNew(options: RunNewOptions): RunNewResult {
     );
   }
 
-  const repoArgs = options.repos.length > 0 ? options.repos : [options.cwd];
+  const fromCwd = options.noRepo ? [] : [options.cwd];
+  const repoArgs = options.repos.length > 0 ? options.repos : fromCwd;
+  const outsideHint =
+    options.repos.length > 0
+      ? ""
+      : "; name the repository the run changes with --repo <path>, or pass --no-repo for a run that changes none";
   const repos: BoundRepo[] = [];
   for (const arg of repoArgs) {
-    const repo = resolveRepo(resolve(options.cwd, arg));
+    const repo = resolveRepo(resolve(options.cwd, arg), outsideHint);
     const same = repos.find((r) => r.root === repo.root);
     if (same !== undefined) continue;
     const clash = repos.find((r) => r.key === repo.key);
@@ -377,7 +405,8 @@ export function runNew(options: RunNewOptions): RunNewResult {
     outward,
   );
   const keyed = Object.fromEntries(repos.map((r) => [r.key, r.head]));
-  verifyGoal(goal, { unkeyed: repos[0].head, keyed, mode, outward });
+  const base = repos[0]?.head ?? NO_REPO_BASE;
+  verifyGoal(goal, { unkeyed: base, keyed, mode, outward });
 
   const plans = planAll(repos, runDir, options.force);
 
@@ -478,12 +507,16 @@ export interface RunBindResult {
   runDir: string;
   repo: BoundRepo;
   pointer: PointerOutcome;
+  /** The unkeyed run-base was `none` and is now the repository's HEAD. */
+  replacedNone: boolean;
 }
 
 /**
  * Adds `run-base[<key>]` for one repository to an existing run (after the
- * run-base lines) and writes that repository's pointer. Exit 1 when the run
- * already has a marker for the key.
+ * run-base lines) and writes that repository's pointer. On a run with
+ * `run-base = none` the repository's HEAD replaces `none` too. Exit 1 when the
+ * run already has a marker for the key, or is a `none` run with other run-base
+ * text beside `none`.
  */
 export function runBind(options: RunBindOptions): RunBindResult {
   let runDir: string;
@@ -508,6 +541,11 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const repo = resolveRepo(resolve(options.cwd, options.repo));
   const text = readFileSync(goalPath, "utf8");
   const before = parseGoalMarkers(text);
+  // Replacing `none` would end the finding and keep what it reported.
+  const beside = before.issues.find((i) => i.code === "run-base-none-value");
+  if (beside !== undefined) {
+    throw new RunCommandError(`${goalPath}: ${beside.message}`);
+  }
   const lines = text.split("\n");
   const candidates = markerLines(text);
   const prefix = `<!-- solution-acceptance: run-base[${repo.key}]`;
@@ -531,6 +569,13 @@ export function runBind(options: RunBindOptions): RunBindResult {
   let insertAt = unkeyed.number;
   const numbers = new Set(runBaseLines.map((line) => line.number));
   while (numbers.has(insertAt + 1)) insertAt += 1;
+  // Left in place, `none` would stand beside a keyed value that binds.
+  if (before.runBase.value === NO_REPO_BASE) {
+    const none = candidates.find(
+      (line) => line.text === unkeyedLine(NO_REPO_BASE),
+    )!;
+    setLine(lines, none.number - 1, unkeyedLine(repo.head));
+  }
   lines.splice(insertAt, 0, keyedLine(repo.key, repo.head));
   const updated = lines.join("\n");
   const after = parseGoalMarkers(updated);
@@ -552,7 +597,8 @@ export function runBind(options: RunBindOptions): RunBindResult {
     writeFileSync(goalPath, text);
     throw error;
   }
-  return { runDir, repo, pointer: outcomes([plan])[0] };
+  const replacedNone = before.runBase.value === NO_REPO_BASE;
+  return { runDir, repo, pointer: outcomes([plan])[0], replacedNone };
 }
 
 export interface RunCloseOptions {

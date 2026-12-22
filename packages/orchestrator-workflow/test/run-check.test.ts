@@ -30,12 +30,15 @@ const SHA_A = "a".repeat(40);
 const SHA_B = "0123456789abcdef0123456789abcdef01234567";
 
 const UNKEYED = "<!-- solution-acceptance: run-base = TODO -->";
+const NONE = "<!-- solution-acceptance: run-base = none -->";
 const KEYED_PLACEHOLDER =
   "<!-- solution-acceptance: run-base[<repo-basename>] = <sha> -->";
 const MODE = "<!-- solution-acceptance: mode = delegated -->";
 const OUTWARD = "<!-- outward: classes = none -->";
 const SPEC = "<!-- spec: ref = none -->";
 
+const unkeyed = (value: string) =>
+  `<!-- solution-acceptance: run-base = ${value} -->`;
 const keyed = (key: string, value: string) =>
   `<!-- solution-acceptance: run-base[${key}] = ${value} -->`;
 const outward = (value: string) => `<!-- outward: classes = ${value} -->`;
@@ -169,6 +172,8 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     edit: (goal: string) => string;
     code: string | null;
     line?: number;
+    /** When given, the warning codes the report must carry. */
+    warnings?: string[];
   }> = [
     {
       name: "40-hex unkeyed run-base",
@@ -233,6 +238,141 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           `${keyed("agent-dx", SHA_A)}\n${keyed("agent-dx", SHA_B)}`,
         ),
       code: "run-base-keyed-duplicate",
+    },
+    {
+      name: "unkeyed run-base none beside the placeholder",
+      edit: (g) => replaceOnce(g, UNKEYED, NONE),
+      code: null,
+      warnings: [],
+    },
+    {
+      name: "unkeyed run-base none and no keyed line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          `${KEYED_PLACEHOLDER}\n`,
+          "",
+        ),
+      code: null,
+      warnings: [],
+    },
+    {
+      name: "run-base none beside a keyed line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          KEYED_PLACEHOLDER,
+          keyed("agent-dx", SHA_B),
+        ),
+      code: "run-base-none-value",
+      line: 4,
+    },
+    {
+      name: "run-base none beside a keyed TODO line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          KEYED_PLACEHOLDER,
+          keyed("agent-dx", "TODO"),
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none beside a keyed line in the old colon form",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          KEYED_PLACEHOLDER,
+          `<!-- solution-acceptance: run-base[agent-dx]: ${SHA_A} -->`,
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none beside a keyed line in a code fence",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n${fenced(keyed("agent-dx", SHA_B))}`,
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none beside a keyed line in a multi-line HTML comment",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n<!--\n${keyed("agent-dx", SHA_B)}\n-->`,
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none repeated, beside a keyed line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, `${NONE}\n${NONE}`),
+          KEYED_PLACEHOLDER,
+          keyed("agent-dx", SHA_B),
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none beside an indented keyed line in a code fence",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n${fenced(`\t${keyed("agent-dx", SHA_B)}`)}`,
+        ),
+      code: "run-base-none-value",
+    },
+    // The completeness reader takes the first unkeyed value anywhere in the
+    // file, so one beside `none` is a finding wherever it stands.
+    {
+      name: "run-base none below an unkeyed sha in a code fence, above a keyed line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, `${fenced(unkeyed(SHA_A))}\n${NONE}`),
+          KEYED_PLACEHOLDER,
+          keyed("agent-dx", SHA_B),
+        ),
+      code: "run-base-none-value",
+      line: 4,
+    },
+    {
+      name: "run-base none below an unkeyed TODO in inline code in prose",
+      edit: (g) =>
+        replaceOnce(g, UNKEYED, `Write \`${unkeyed("TODO")}\` first.\n${NONE}`),
+      code: "run-base-none-value",
+      line: 3,
+    },
+    {
+      name: "run-base none beside an unkeyed sha without spaces in a multi-line HTML comment",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n<!--\nsolution-acceptance:run-base=${SHA_A}\n-->`,
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base none beside an unkeyed value split over three lines",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\nsolution-acceptance:\nrun-base =\n${SHA_A}`,
+        ),
+      code: "run-base-none-value",
+    },
+    {
+      name: "run-base TODO beside a keyed line in a code fence",
+      edit: (g) =>
+        replaceOnce(g, SPEC, `${SPEC}\n${fenced(keyed("agent-dx", SHA_B))}`),
+      code: null,
+      warnings: ["run-base-todo"],
     },
     {
       name: "keyed markers for two repositories",
@@ -492,8 +632,11 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     expect(parseGoalMarkers(goal(SPEC)).spec).toEqual({ bound: false });
   });
 
-  it.each(markerRows)("markers: $name", ({ edit, code, line }) => {
+  it.each(markerRows)("markers: $name", ({ edit, code, line, warnings }) => {
     const { status, report } = check(makeRun(edit));
+    if (warnings !== undefined) {
+      expect(codes(report.warnings)).toEqual(warnings);
+    }
     if (code === null) {
       expect(status).toBe(0);
       expect(report.findings).toEqual([]);
@@ -983,11 +1126,12 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     /** A run whose two closing files are edited; the defaults close it cleanly. */
     function closing(
       edit: {
+        goal?: (text: string) => string;
         review?: (text: string) => string;
         handoff?: (text: string) => string;
       } = {},
     ): string {
-      const dir = makeRun();
+      const dir = makeRun(edit.goal);
       const reviewPath = join(dir, "05-review-findings.md");
       const handoffPath = join(dir, "06-handoff.md");
       let review = readFileSync(reviewPath, "utf8");
@@ -1034,9 +1178,14 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
     // Each row edits the handoff or the review of a cleanly closed run.
     const rows: Array<{
       name: string;
-      edit: { review?: (t: string) => string; handoff?: (t: string) => string };
+      edit: Parameters<typeof closing>[0];
       codes: string[];
     }> = [
+      {
+        name: "a run that binds no repository",
+        edit: { goal: (t: string) => replaceOnce(t, UNKEYED, NONE) },
+        codes: [],
+      },
       ...[
         ["accepted_with_notes", []],
         ["Accepted", []],
