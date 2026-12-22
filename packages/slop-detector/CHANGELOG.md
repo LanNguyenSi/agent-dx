@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-22
+
 ### Added
 
 - **`check --fail-on warn` makes `warn`-severity findings fail the run.** `slop-detector check` takes a new `--fail-on <block|warn>` option, default `block`, which keeps today's verdict unchanged. With `warn`, a run that holds no `block` violation but at least one `warn` violation exits `1`; `block` violations still fail whatever the option says. Only violation severities count: `info` findings never change the exit code, and neither does the summary's `warnings` list (skipped targets, unmatched globs). A run whose pattern went over the match time bound or whose parser refused a file still exits `2`, and an unknown value is a usage error that exits `2` with nothing scanned, like an unknown pack id. The option never changes the output, only the exit code. The composite GitHub action keeps its own `severity-threshold` input and is unchanged.
