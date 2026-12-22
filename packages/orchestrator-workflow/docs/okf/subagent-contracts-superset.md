@@ -38,7 +38,7 @@ The canonical role list is code, not just prose: `ROLES` at
 `packages/orchestrator-workflow/src/models.ts:4#"export const ROLES: Role[] = ["` (`Role` type at `packages/orchestrator-workflow/src/models.ts:1#"export type Role ="`)
 = `explorer, task-slicer, implementer, reviewer, advisor` (five since
 0.21.0, four before it), narratively mirrored at
-`packages/orchestrator-workflow/assets/skill/SKILL.md:23#"slicer, implementer, reviewer, and advisor responsibilities"` (`## Intent and roles`).
+`packages/orchestrator-workflow/assets/skill/SKILL.md:24#"slicer, implementer, reviewer, and advisor responsibilities"` (`## Intent and roles`).
 The advisor role is qualitatively different from the other four: it is
 escalation-only, spawned only at defined triggers rather than at a fixed
 point in every run, and installed only under the `full` profile, never
@@ -70,7 +70,7 @@ Where the harness supports subagent definitions, `SKILL.md` tells the
 orchestrator to spawn the installed prompts under
 `packages/orchestrator-workflow/assets/agents/{explorer,task-slicer,implementer,reviewer,advisor}.md`
 instead of improvising role text
-(`packages/orchestrator-workflow/assets/skill/SKILL.md:25#"role definitions where available rather than improvising prompts."`). Per-role
+(`packages/orchestrator-workflow/assets/skill/SKILL.md:26#"role definitions where available rather than improvising prompts."`). Per-role
 default models (`DEFAULT_MODELS`,
 `packages/orchestrator-workflow/src/models.ts:298-303#"as Record<Role, string>;"`) are out of this doc's
 lane; see [model-preselection.md](model-preselection.md).
