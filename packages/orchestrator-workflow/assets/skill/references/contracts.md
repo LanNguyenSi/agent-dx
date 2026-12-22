@@ -348,7 +348,13 @@ only: an argument-parsing error or an unrecognized `--format` value still
 prints plain text to stderr, except an unreadable file, which still emits
 the JSON envelope on stdout. The check is structural only: it never
 judges semantic adequacy, cannot waive a finding, and passing it is never
-orchestrator acceptance.
+orchestrator acceptance. For a valid return with a `recurrence: repeated`
+finding whose `introduced_by_delta` is `yes` or `unknown`, the output also
+carries one notice (the `notice` field under `--format json`) naming those
+findings by position: the Round-2 halt rule may apply, so decide split or
+redesign in `03-decisions.md` before the next implementer spawn. It is a
+hint, neither a finding nor an authorization: whether an earlier fix already
+addressed the class stays the orchestrator's judgment.
 
 `recurrence` classifies each finding against earlier rounds on the same
 task: `new` for a defect class not previously found here, `repeated` for

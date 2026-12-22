@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `validate-review-report` prints a notice for a valid return with a `recurrence: repeated` finding whose `introduced_by_delta` is `yes` or `unknown`: the Round-2 halt rule may apply, with the findings named by position. It is a hint, not a finding or an authorization; `--format json` carries it as `notice`. Exit codes are unchanged, and the output of a return without a match is unchanged.
+
 ## [0.68.0] - 2026-12-22
 
 ### Changed

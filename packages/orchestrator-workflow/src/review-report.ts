@@ -97,6 +97,12 @@ export interface ValidationResult {
   diagnostics: Diagnostic[];
   /** Non-fatal observations, e.g. prose found after the fenced block. */
   warnings: string[];
+  /**
+   * Positions in `findings` that are `recurrence: repeated` with
+   * `introduced_by_delta` `yes` or `unknown`. Set only for a valid return
+   * with at least one of them.
+   */
+  haltRuleCandidates?: number[];
 }
 
 /**
@@ -900,7 +906,36 @@ export function validateReviewReport(raw: string): ValidationResult {
     TOP_LEVEL_CHECKS[field](parsed, diagnostics);
   }
 
-  return { valid: diagnostics.length === 0, diagnostics, warnings };
+  const result: ValidationResult = {
+    valid: diagnostics.length === 0,
+    diagnostics,
+    warnings,
+  };
+  if (result.valid) {
+    const candidates = findHaltRuleCandidates(parsed.findings);
+    if (candidates.length > 0) result.haltRuleCandidates = candidates;
+  }
+  return result;
+}
+
+/** Expects the `findings` of a return that passed every check. */
+function findHaltRuleCandidates(findings: unknown): number[] {
+  return (findings as Record<string, unknown>[]).flatMap((finding, index) =>
+    finding.recurrence === "repeated" &&
+    (finding.introduced_by_delta === "yes" ||
+      finding.introduced_by_delta === "unknown")
+      ? [index]
+      : [],
+  );
+}
+
+/**
+ * Built from positions only, so no text of the return reaches it. A hint:
+ * one return does not show whether an earlier fix addressed the class.
+ */
+function haltRuleNotice(candidates: number[]): string {
+  const positions = candidates.map((index) => `findings[${index}]`).join(", ");
+  return `Hint: the Round-2 halt rule may apply to ${positions} (recurrence: repeated, introduced_by_delta: yes or unknown). If it does, decide split or redesign in 03-decisions.md before the next implementer spawn. This hint is neither a finding nor an authorization: whether the class was addressed before stays the orchestrator's judgment.`;
 }
 
 /** The lines a caller prints for one run, per stream. */
@@ -920,12 +955,17 @@ function jsonLine(value: unknown): string {
  * supplied (warnings, `path`, `expected`, `got`) with
  * {@link escapeControlChars}; JSON output is one line that passes through
  * {@link escapeJsonOutput}, which loses nothing: it parses to the same
- * value. Mirrors `renderBriefingResult`.
+ * value. Mirrors `renderBriefingResult`. The halt-rule notice goes to
+ * stdout beside the verdict, not into `warnings`, which report a problem
+ * with the input.
  */
 export function renderReviewReportResult(
   result: ValidationResult,
   format: ReviewReportOutputFormat,
 ): ReviewReportOutput {
+  const notice = result.haltRuleCandidates
+    ? haltRuleNotice(result.haltRuleCandidates)
+    : undefined;
   if (format === "json") {
     return {
       stdout: [
@@ -934,6 +974,8 @@ export function renderReviewReportResult(
           diagnostics: result.diagnostics,
           warnings: result.warnings,
           note: STRUCTURAL_ONLY_NOTE,
+          // Left out of the object by `JSON.stringify` when undefined.
+          notice,
         }),
       ],
       stderr: [],
@@ -957,6 +999,7 @@ export function renderReviewReportResult(
       stdout.push(`  ${path}: expected ${expected}, got ${got}`);
     }
   }
+  if (notice !== undefined) stdout.push(notice);
   stdout.push(STRUCTURAL_ONLY_NOTE);
   return { stdout, stderr };
 }
