@@ -139,104 +139,90 @@ directory and the subagents.
    of the Falsified assumptions section of [review and
    recovery](review-and-recovery.md).
    After each implementer return, mechanically cross-check its self-report
-   against the outward-actions rule (see AGENTS.md's Outward-facing actions
-   section). The `commits` comparison starts from the round's task base,
-   which the orchestrator names in this round's assignment as the
-   implementer's `<base>` (the sha the task branch started from on the
-   task's first round, or the previous round's reviewed head on a later
-   round); the ref check starts from the task's first-round base, so a ref
-   at an earlier round's commit stays covered. Neither starts from the
-   run-base, whose range also holds earlier tasks and upstream work merged
-   after it. When handing a round over, record its task base and the remote
-   default branch's sha at that moment (for example `git rev-parse
-   <remote>/<default-branch>` right after `git fetch <remote>`, or the
-   host's equivalent). Compare `git rev-list --reverse
-   <task-base>..<task-branch>` (or the host's equivalent) against the
-   returned `commits` field. List the remote's refs (for example `git
-   ls-remote <remote>`, or the host's equivalent) and flag every branch or
-   tag whose sha, peeled for an annotated tag, lies in the
-   `<first-round-base>..<task-branch>` range and is not reachable from the
-   remote default branch's sha recorded at this round's handover (for
-   example, every sha that `git rev-list <task-branch> ^<first-round-base>
-   ^<recorded-default-sha>` lists), unless the orchestrator moved that ref
-   to that sha itself (its own push, or a host-side merge it performed).
-   Reachability is judged from the recorded sha rather than the default
-   branch's current one, so a push of the task's commits to the default
-   branch is still flagged, while upstream work the task branch took in from
-   the recorded default branch is not. A round therefore takes in upstream
-   work only up to its recorded sha: a ref at a commit that reached the
-   default branch after the handover is flagged like one at the task's own
-   commits. Without a recorded sha, judge reachability from the first-round
-   base itself, which errs
-   toward a flag. Compare an existing task-branch ref
-   with the sha the orchestrator last pushed there, rather than treating the
-   ref's existence as a misfire; and confirm no pull request exists on the
-   task branch that the orchestrator did not open itself (for example `gh pr
-   list --head <branch>`, or the host's equivalent). A `commits` mismatch,
-   or a return that reports an outward action as executed, is a misfire:
-   do not fold it into run state as evidence, and recover it under the
-   subagent misfire rule. A pull request on the task branch that the
-   orchestrator did not open is, like a flagged ref, a signal to
-   investigate, not a misfire by itself: before treating it as one, the
-   orchestrator establishes who opened it (for example from the pull
-   request's author and the host's audit events, or by asking the
-   operator). The pull request's author field identifies the host account
-   that opened it, not the agent that acted through it; when the author is
-   an account the run's subagents can act through (for example the
-   orchestrator's or operator's own host account, or a shared bot or
-   service account), the author alone does not establish a third party, so
-   the orchestrator either confirms the opener with the operator or
-   otherwise treats the opener as not established. When a subagent of the
-   run opened it, or when that cannot be established, it treats the pull
-   request as a misfire and reports it to the operator. A pull request a
-   third party opened is recorded once in `03-decisions.md`, naming its
-   number or URL, and is not treated as a new finding again in a later
-   round.
-   Any further outward action on a recorded third-party pull request that a
-   subagent of the run performed, or whose actor cannot be established (for
-   example an edit of its title or body, a change of its base branch, marking
-   it ready for review, an approval, enabling auto-merge, a push to its branch,
-   or reopening it), whether a return reports it or the host's events show it,
-   is a new incident, recorded and listed in `06-handoff.md` like any other. A
-   pull request the run's own subagent opened, or whose opener could not be
-   established, is recorded as an incident as the end of this step describes,
-   naming its number or URL. While it stays open, until the
-   operator closes it or an operator decision about it is recorded in
-   `03-decisions.md`, it is not exempt: the orchestrator re-checks it in
-   every later round, re-flags it as a misfire, records each re-flag in
-   `03-decisions.md` as a misfire that refers to the existing incident
-   decision by its D-ID instead of as a new incident decision, and reports
-   it to the operator again and asks the operator to close it or decide. The
-   re-flag concerns only the pull request's continued existence, not the
-   round's return: the implementer return is still evaluated on its own
-   merits, so the recorded pull request alone does not make that return a
-   misfire. Any further outward action on that pull request that a subagent
-   of the run performed, or whose actor cannot be established (for example
-   an edit of its title or body, a change of its base branch, marking it
-   ready for review, an approval, enabling auto-merge, a push to its branch,
-   or reopening it), whether a return reports it or the host's events show
-   it, is a new incident, recorded and listed in `06-handoff.md` like any
-   other. A
-   flagged ref is a signal to investigate, not a misfire by itself: before
-   treating it as one, the orchestrator establishes who moved the ref (for
-   example from the host's push or audit events, or by asking the
-   operator). When that cannot be established, it treats the ref as a
-   misfire and reports it to the operator. A ref a third party moved, or
-   one already recorded as an incident in an earlier round, is recorded
-   once in `03-decisions.md`, naming the ref and the sha it was recorded
-   at, and is not treated as a new finding again while it stays at that
-   sha; a later move of such a ref is investigated like any other flagged
-   ref. The ref check is a heuristic next to the
-   subagent's mandatory self-report, not a complete detector: for example,
-   it cannot see a deleted ref, a rewound default branch, a ref at an
-   already public sha, a ref at a commit a rebase dropped from the task
-   branch, or a pushed merge or squash of the task branch. When the check
-   finds an outward action was actually performed (a push, an opened pull
-   request) without authorization, that is more than a misfire to resume
-   past: the orchestrator informs the operator immediately, records the
-   incident in `03-decisions.md`, naming the pushed ref and its sha or the
-   pull request's number or URL, and lists it in `06-handoff.md`'s Sent /
-   Drafted Outward section as unauthorized.
+   against AGENTS.md's Outward-facing actions rule. Any command in this
+   cross-check may be replaced by the host's equivalent.
+
+   Bases (never the run-base, whose range also holds earlier tasks and
+   upstream work merged after it):
+
+   - `commits` comparison: the round's task base, which this round's assignment
+     names as the implementer's `<base>` (first round: the sha the task branch
+     started from; later round: the previous round's reviewed head).
+   - Ref check: the task's first-round base, so a ref at an earlier round's
+     commit stays covered.
+   - When handing a round over, record its task base and the remote default
+     branch's sha at that moment (`git rev-parse <remote>/<default-branch>`
+     right after `git fetch <remote>`).
+
+   Checks:
+
+   - Compare `git rev-list --reverse <task-base>..<task-branch>` with the
+     returned `commits` field.
+   - List the remote's refs (`git ls-remote <remote>`). Flag every branch or
+     tag whose sha (peeled for an annotated tag) lies in
+     `<first-round-base>..<task-branch>` and is not reachable from the
+     default-branch sha recorded at this round's handover (e.g. the shas `git
+     rev-list <task-branch> ^<first-round-base> ^<recorded-default-sha>` lists),
+     unless the orchestrator moved that ref to that sha itself (its own push, or
+     a host-side merge it performed). The recorded sha decides, not the current
+     default branch: task commits pushed to the default branch are still
+     flagged, upstream work the task branch took in up to that sha is not, and
+     a ref at a commit that reached the default branch after the handover is
+     flagged like one at the task's own commits. Without a recorded sha, judge
+     reachability from the first-round base, which errs toward a flag.
+   - Compare an existing task-branch ref with the sha the orchestrator last
+     pushed there; its existence alone is not a misfire.
+   - Confirm no pull request exists on the task branch that the orchestrator
+     did not open itself (`gh pr list --head <branch>`).
+
+   | Finding | Classification |
+   | --- | --- |
+   | `commits` mismatch, or a return reporting an outward action as executed | Misfire: do not fold it into run state as evidence; recover it under the subagent misfire rule. |
+   | Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. When a subagent of the run moved it, the end of this step applies. |
+   | Pull request on the task branch that the orchestrator did not open | Likewise a signal, not a misfire by itself: first establish who opened it (e.g. its author and host audit events, or ask the operator). When a subagent of the run opened it, or that cannot be established, treat it as a misfire and report it to the operator. |
+
+   The author field names the host account, not the agent behind it: for an
+   account the run's subagents can act through (e.g. the orchestrator's or
+   operator's, or a shared bot or service account), the author alone does not
+   establish a third party, so confirm the opener with the operator or treat it
+   as not established.
+
+   Records in `03-decisions.md`:
+
+   - A third party's pull request: once, with its number or URL; no new finding
+     in a later round.
+   - A ref a third party moved, or already recorded as an incident in an
+     earlier round: once, naming the ref and the sha it was recorded at; no new
+     finding while it stays at that sha, and a later move is investigated like
+     any other flagged ref.
+   - A pull request the run's own subagent opened, or whose opener could not be
+     established, is recorded as an incident (end of this step) with its number
+     or URL. While it stays open, until the operator closes it or an operator
+     decision about it is recorded there, it is not exempt: in every later
+     round, re-check it and re-flag it as a misfire, record each re-flag as a
+     misfire referring to the existing incident decision by its D-ID (not as a
+     new incident decision), report it to the operator again and ask them to
+     close it or decide. The re-flag concerns only the pull request's continued
+     existence: the round's return is still evaluated on its own merits, and
+     that pull request alone does not make that return a misfire.
+   - On a recorded third-party or incident pull request, any further outward
+     action that a subagent of the run performed, or whose actor cannot be
+     established, is a new incident, recorded and listed in `06-handoff.md`
+     like any other, whether a return reports it or host events show it (for
+     example a title or body edit, a base-branch change, marking it ready for
+     review, an approval, enabling auto-merge, a push to its branch, or
+     reopening it).
+
+   The ref check is a heuristic next to the subagent's mandatory self-report,
+   not a complete detector: it cannot see, for example, a deleted ref, a
+   rewound default branch, a ref at an already public sha, a ref at a commit a
+   rebase dropped from the task branch, or a pushed merge or squash of the
+   task branch. When the check finds an outward action actually performed (a push,
+   an opened pull request) without authorization, that is more than a misfire
+   to resume past: inform the operator immediately, record the incident in
+   `03-decisions.md` with the pushed ref and its sha or the pull request's
+   number or URL, and list it in `06-handoff.md`'s Sent / Drafted Outward
+   section as unauthorized.
 7. **Delegate review.** Send the diff to the reviewer subagent, naming in the
    briefing the base and head revision the diff was generated from. Also name the runbooks selected
    for the task in the briefing's `runbooks` field, as contracts.md defines;

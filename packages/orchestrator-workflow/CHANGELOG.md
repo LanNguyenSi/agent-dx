@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The cross-check of an implementer return in workflow step 6 (`references/evidence-and-probes.md`) is written as short lists and a table of findings instead of one long paragraph. The rules are unchanged.
+
 ## [0.67.1] - 2026-12-21
 
 ### Fixed

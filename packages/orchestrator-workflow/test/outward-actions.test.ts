@@ -11,7 +11,9 @@ import { readAsset } from "../src/assets.js";
 // reviewer, explorer, advisor, task-slicer) carries its own subagent-side sentence (never perform one, report
 // one that happened), pinned at the end of this file because a subagent sees
 // only its prompt. What stays elsewhere is the contract of the run templates
-// and the marker grammar the 00-goal.md reader applies.
+// and the marker grammar the 00-goal.md reader applies. The classification of
+// what the cross-check of an implementer return finds is pinned at workflow
+// step 6.
 
 const agentsMdSection = readAsset("agents-md-section.md");
 const trustAndOutward = readAsset("skill/references/trust-and-outward.md");
@@ -288,6 +290,40 @@ describe("06-handoff.md has the Sent / Drafted Outward section", () => {
     expect(docImpact).toBeGreaterThan(-1);
     expect(sentDrafted).toBeGreaterThan(docImpact);
     expect(followUps).toBeGreaterThan(sentDrafted);
+  });
+});
+
+// Workflow step 6 classifies what the orchestrator's cross-check of an
+// implementer return finds. One row per finding: the classification, and the
+// strict side it falls on when the actor cannot be established.
+describe("safety core: workflow step 6 classifies what the cross-check of an implementer return finds", () => {
+  const evidenceAndProbes = readAsset(
+    "skill/references/evidence-and-probes.md",
+  );
+
+  it.each([
+    [
+      "a commits mismatch is a misfire",
+      [
+        "| `commits` mismatch, or a return reporting an outward action as executed | Misfire: do not fold it into run state as evidence; recover it under the subagent misfire rule. |",
+      ],
+    ],
+    [
+      "a flagged ref moved by a subagent, or whose mover cannot be established, is a misfire",
+      [
+        "| Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. When a subagent of the run moved it, the end of this step applies. |",
+        "When the check finds an outward action actually performed (a push, an opened pull request) without authorization, that is more than a misfire to resume past: inform the operator immediately, record the incident in `03-decisions.md` with the pushed ref and its sha or the pull request's number or URL, and list it in `06-handoff.md`'s Sent / Drafted Outward section as unauthorized.",
+      ],
+    ],
+    [
+      "an unexpected pull request opened by a subagent, or whose opener cannot be established, is a misfire",
+      [
+        "| Pull request on the task branch that the orchestrator did not open | Likewise a signal, not a misfire by itself: first establish who opened it (e.g. its author and host audit events, or ask the operator). When a subagent of the run opened it, or that cannot be established, treat it as a misfire and report it to the operator. |",
+        "for an account the run's subagents can act through (e.g. the orchestrator's or operator's, or a shared bot or service account), the author alone does not establish a third party, so confirm the opener with the operator or treat it as not established.",
+      ],
+    ],
+  ])("%s", (_rule, sentences) => {
+    for (const sentence of sentences) pin(evidenceAndProbes, sentence);
   });
 });
 
