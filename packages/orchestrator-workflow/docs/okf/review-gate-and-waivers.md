@@ -3,7 +3,7 @@ type: invariant
 title: Review gate and waiver semantics
 description: Review is never skipped; the severity ladder, waiver rules, and the Decision-column vocabulary that gate acceptance across policy, skill, and templates.
 tags: [review-gate, waivers, severity-ladder, decision-legend, misfire-rule]
-timestamp: 2026-12-22T08:11:59Z
+timestamp: 2026-12-22T08:57:53Z
 sources:
   - packages/orchestrator-workflow/assets/agents-md-section.md
   - packages/orchestrator-workflow/assets/agents/reviewer.md
@@ -32,9 +32,9 @@ bulk changes"
 lets a trivial change be reviewed by the orchestrator itself
 instead of a spawned reviewer subagent, but restates the same floor: "review
 judgment is never skipped" (`packages/orchestrator-workflow/assets/skill/SKILL.md:17#"and reviewed directly by the orchestrator, but review judgment is never"`).
-`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:22#"the apparatus changes. When tier variants are"` carries the
-identical invariant for ceremony-scaling: "Review judgment still applies to
-every change; only the size of the apparatus changes."
+The run state and harness reference does not restate this floor: its Intent
+section points at `SKILL.md` and the detailed workflow for the trivial-change
+rule (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:8#"The trivial-change rule is in"`).
 
 ## Severity ladder and what blocks
 
@@ -144,7 +144,7 @@ below.
   recorded in `03-decisions.md` and listed under Accepted Waivers in
   `06-handoff.md`, with `Finding` naming the delta the review covered,
   `Severity` `n/a` and `Approved By` the operator
-  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:214#"spawning, the reviewer role runs inline"`);
+  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:182#"spawning, the reviewer role runs inline"`);
   the reviewer is never a missing role that could be run inline without that
   agreement.
 

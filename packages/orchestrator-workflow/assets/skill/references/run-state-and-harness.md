@@ -1,13 +1,3 @@
----
-name: orchestrator-workflow
-description: "Orchestrator-led delivery workflow: understand the goal, plan, slice tasks, delegate implementation and review to narrow subagents, persist run state under .ai/runs/, and hand off to the operator. Use for feature work, refactoring, bug fixing, and architectural changes."
----
-
-# Skill: Orchestrator Workflow
-
-Use this skill when the operator asks for feature planning, implementation,
-refactoring, bug fixing, architectural changes, or review.
-
 ## Intent
 
 Keep the main agent focused on orchestration while delegating narrow execution
@@ -15,52 +5,30 @@ tasks to specialized subagents. The goal is to improve quality, reduce
 context-window pressure, and keep the operator informed through structured
 handoffs.
 
-Scale the ceremony to the task. Who implements non-trivial work depends on the run mode (see Run mode, the last section). The workflow below is the default for
-non-trivial work; a trivial change (a typo, a one-line fix) may be done
-directly by the orchestrator and reviewed by it, without slicing or spawning
-subagents. Slicing and, in run modes `delegated` and `batch`, implementer subagents are for non-trivial work: multiple files, real logic, or anything that benefits from decomposition or a fresh context. Review judgment still applies to every change; only the size of
-the apparatus changes. When tier variants are installed, this same
-per-task discretion applies to every subagent spawn, including Discover
-and Slice tasks, not just the Delegate implementation and Delegate review
-steps below that name it explicitly; those two steps are instances of the
-rule, not its full scope.
+The trivial-change rule is in `SKILL.md` and the
+[detailed workflow](evidence-and-probes.md). Slicing and, in run modes
+`delegated` and `batch`, implementer subagents are for non-trivial work:
+multiple files, real logic, or anything that benefits from decomposition or a
+fresh context. When tier variants are installed, per-task tier discretion applies
+to every subagent spawn, Discover and Slice included, not only to the Delegate
+implementation and Delegate review steps that name it.
 
 ## Roles
 
-- **Operator**: the human requester. Provides goal and constraints, approves or
-  redirects when needed, receives the final handoff.
-- **Orchestrator**: the primary agent (you). Understands the goal, plans,
-  validates task slices, assigns implementation and review, decides acceptance,
-  reports back. The orchestrator must not become a passive transcript
-  collector; it maintains compact run state.
-- **Explorer** (optional, read-only): maps the relevant terrain before
-  planning when the goal or solution is unclear or the codebase is unfamiliar.
-  Reports what exists, how it connects, the constraints to respect, and the
-  viable options. Never writes code.
-- **Task slicer** (optional): breaks a large change into small, testable tasks
-  with dependencies and risk markers.
-- **Implementer**: implements exactly one narrow task, touches only relevant
-  files, adds or updates tests, returns structured evidence.
-- **Reviewer**: skeptical technical review against goal, spec, architecture,
-  tests, security, and edge cases. Classifies severity, recommends fixes,
-  avoids unsolicited rewrites.
-- **Advisor** (optional, read-only, `full` profile only): consulted only at
-  defined escalation triggers (architectural uncertainty, conflicting
-  requirements, a high-commitment fork among valid solution paths, repeated
-  implementation failures, a review deadlock, a high-risk decision). Reads
-  the situation and recommends; never decides and never writes code. Not a
-  standard pipeline step; spawning it is the orchestrator's judgment call,
-  the same discretion already used for tier choice.
+The operator's and the orchestrator's part is in `SKILL.md`. The task and limits
+of every other role are in its installed role definition and, for a role this
+install lacks, in [contracts](contracts.md) and the
+[detailed workflow](evidence-and-probes.md). In addition:
 
-Where the harness supports subagent definitions, the explorer, slicer,
-implementer, reviewer, and advisor roles are installed as named subagents
-(Claude Code: `.claude/agents/`, Codex: `.codex/agents/`, opencode:
-`.opencode/agents/`) with preselected models and pinned effort.
+- The **operator** provides constraints, and approves or redirects when needed.
+- The **orchestrator** must not become a passive transcript collector.
+- The **advisor** is read-only and never writes code; when and how it is used:
+  [delegation and tiers](delegation-and-tiers.md).
+
 Only the roles this install's profile carries exist as named subagents (see
 `profile` in `.ai/workflow/manifest.json`); run any missing role inline with
 the same contract. The reviewer is never a missing role: a review runs inline
 only under the inline review exception in the Harness notes.
-Spawn the installed roles instead of improvising role prompts.
 Extended role prompts live in
 the [agentic-coding-playbook skills](https://github.com/LanNguyenSi/agent-dx/tree/master/packages/agentic-coding-playbook/skills).
 
@@ -260,7 +228,7 @@ from an implementer that starts without the orchestrator's assumptions.
 `batch` fits when several such slices have no dependency on each other and
 touch disjoint files, so that running them at the same time is real
 parallelism. When two modes fit, prefer the one with fewer moving parts. The
-trivial-change rule in Intent is independent of the mode.
+trivial-change rule that Intent points to is independent of the mode.
 
 Run files per mode: `single` requires `00-goal.md`, `03-decisions.md`,
 `04-implementation-summary.md`, `05-review-findings.md`, and `06-handoff.md`;
