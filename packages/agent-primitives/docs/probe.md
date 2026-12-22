@@ -2775,10 +2775,11 @@ compile" above). They are counted in `killed` as well, and a run without
 one prints neither key. `isolation=<mode>` ends the line, after those,
 only when the run used another isolation mode than the one it asked for
 (the `-i` flag, else a `--plan` file's `isolation`, else `worktree`).
-Outside a git work tree a `worktree` run falls back to `inplace`, so the
-mutant was applied to the working tree itself and the line ends in
-`isolation=inplace`; an explicit `inplace` run prints no such key, and
-neither does a run refused before the fallback. It is on the `totals:`
+Outside a git work tree a `worktree` run falls back to `inplace`, so every
+mutant that ran was applied to the working tree itself and the line ends
+in `isolation=inplace`. A run that stopped after the fallback without
+applying a mutant ends in it too; an explicit `inplace` run prints no such
+key, and neither does a run refused before the fallback. It is on the `totals:`
 line so that no `-m` drops it. `failing=` is the first line of the
 test's captured output tails that looks like a failing test (`FAIL`,
 `not ok`, `AssertionError`, a leading cross mark and similar), `-` when
