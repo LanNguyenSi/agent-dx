@@ -552,9 +552,7 @@ describe("the argv shapes the orchestrator-workflow implementer prompt prescribe
 // row cannot silently gain a second finding and still pass. A refused
 // value (unknown, differently cased, empty, or `info`, which only the
 // action's `severity-threshold` accepts) ends as a usage error with exit
-// 2 and nothing scanned, like the unknown `--pack` cases above; the
-// existing suite pins the option's absence from the default verdict and
-// the output identity of the run.
+// 2 and nothing scanned, like the unknown `--pack` cases above.
 describe("cli check --fail-on", () => {
   function warnOnlyArgs(): string[] {
     const file = path.join(tmp, "warn-only.md");
@@ -575,6 +573,22 @@ describe("cli check --fail-on", () => {
     const file = path.join(tmp, "block-only.md");
     fs.writeFileSync(file, "F1 landed in review round 2.\n");
     return ["check", file, "--pack", "review-slop"];
+  }
+  // A workflow file over `MAX_WORKFLOW_PARSE_BYTES` (1 MiB in
+  // src/packs/workflow-slop.ts): its parse is refused on size before the
+  // text is parsed, so it lands in `overBound` and the run exits 2 at the
+  // over-bound branch, ahead of the `--fail-on` verdict. The header keeps
+  // it a workflow file (`.github/workflows/*.yml`); the padding only has
+  // to push the byte count past the limit, which is checked before the
+  // parse. Written here, never committed as a fixture.
+  function overBoundWorkflowPath(): string {
+    const dir = path.join(tmp, ".github", "workflows");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "big.yml");
+    const header =
+      "name: big\non:\n  workflow_dispatch: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n";
+    fs.writeFileSync(file, `${header}# ${"x".repeat(1024 * 1024 + 1024)}\n`);
+    return file;
   }
 
   type Summary = {
@@ -691,6 +705,74 @@ describe("cli check --fail-on", () => {
     ]);
     expect(status).toBe(2);
     expect(stderr).toContain('unknown pack "ui-slp"');
+  });
+
+  // The over-bound / refused-parse exit 2 (the branch above the verdict in
+  // src/cli.ts) is decided before the verdict and must win over the
+  // option: an over-bound workflow file exits 2 under --fail-on warn
+  // whether or not the run also carries a warn finding (which on its own
+  // would be a 1).
+  it("an over-bound workflow file exits 2 under --fail-on warn (over-bound wins over the verdict)", () => {
+    const { stderr, status } = runCli([
+      "check",
+      overBoundWorkflowPath(),
+      "--pack",
+      "workflow-slop",
+      "--fail-on",
+      "warn",
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain(
+      "over the 1048576-byte (1 MiB) parse limit for a workflow file",
+    );
+  });
+
+  it("an over-bound workflow file still exits 2 under --fail-on warn when the run also has a warn finding", () => {
+    const warnFile = path.join(tmp, "warn-alongside.md");
+    fs.writeFileSync(warnFile, "It is important to note that this fails.\n");
+    const { stderr, status } = runCli([
+      "check",
+      overBoundWorkflowPath(),
+      warnFile,
+      "--pack",
+      "workflow-slop",
+      "--pack",
+      "prose-slop",
+      "--fail-on",
+      "warn",
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain(
+      "over the 1048576-byte (1 MiB) parse limit for a workflow file",
+    );
+  });
+
+  // The report text is what a human or a log reader sees; the option only
+  // scales the exit code, so a warn-only run prints the identical report
+  // with and without --fail-on warn, and the report is not empty.
+  it("a warn-only text report is identical with and without --fail-on warn, and not empty", () => {
+    const without = runCli(warnOnlyArgs());
+    const withWarn = runCli([...warnOnlyArgs(), "--fail-on", "warn"]);
+    expect(without.stdout).not.toBe("");
+    expect(withWarn.stdout).toBe(without.stdout);
+    expect(withWarn.stderr).toBe(without.stderr);
+  });
+
+  // The verdict (and so the option) is computed the same way for stdin as
+  // for a file path: warn-only text on stdin fails under --fail-on warn.
+  it("warn-only text on stdin fails under --fail-on warn (the verdict counts stdin too)", () => {
+    const args = [
+      "check",
+      "--stdin-path",
+      "COMMIT_MSG",
+      "--pack",
+      "prose-slop",
+    ];
+    const input = "It is important to note that this fails.\n";
+    const without = runCli(args, { input });
+    const withWarn = runCli([...args, "--fail-on", "warn"], { input });
+    expect(without.status).toBe(0);
+    expect(withWarn.status).toBe(1);
   });
 });
 
