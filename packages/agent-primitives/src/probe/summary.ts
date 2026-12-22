@@ -1,6 +1,7 @@
 import path from "node:path";
 import { combinedOutput } from "../exec.js";
 import { FAILURE_LINE, recognizesBuildToolchain } from "./build-failure.js";
+import type { IsolationMode } from "./session.js";
 import {
   capLine,
   cutEscaped,
@@ -155,6 +156,9 @@ export interface SummaryInput {
    * `--summary` note of a refused run. */
   refusal?: string;
   warnings?: string[];
+  /** The isolation mode the run asked for (flag, plan file or default) and
+   * the one it used. */
+  isolation?: { requested: IsolationMode; effective: IsolationMode };
   expectation?: string;
   mutant?: SummaryMutantLike["mutant"];
   /** See `SummaryMutantLike.line_content`: the single form's own
@@ -324,7 +328,9 @@ function baselineLine(
  * line per baseline above the totals; a plan naming one prints neither.
  * The totals line ends in `build_detection_ambiguous=N` and
  * `build_detection_skipped=N`, each only when non-zero: the killed rows
- * build-failure detection could not settle.
+ * build-failure detection could not settle. It then ends in
+ * `isolation=<mode>`, only when the run used a mode other than the one it
+ * asked for.
  *
  * `maxChars` bounds the mutant lines only: the totals line (and the note
  * and baseline lines, when they fit) always survive, and a marker line
@@ -615,7 +621,15 @@ function renderSummaryAttempt(
     skippedBuildFailures > 0
       ? ` build_detection_skipped=${skippedBuildFailures}`
       : "";
-  const totalsText = `totals: ${head} total=${counts.total} killed=${counts.killed} survived=${counts.survived} inconclusive=${counts.inconclusive} not_run=${counts.not_run} met=${counts.met} violated=${counts.violated} build_failed=${counts.build_failed}${ambiguousTotal}${skippedTotal}`;
+  // On the totals line for the same reason: a run that fell back to another
+  // isolation mode has no note line once a mutant was counted, and a note
+  // is the first line a short budget drops.
+  const isolationTotal =
+    input.isolation !== undefined &&
+    input.isolation.effective !== input.isolation.requested
+      ? ` isolation=${input.isolation.effective}`
+      : "";
+  const totalsText = `totals: ${head} total=${counts.total} killed=${counts.killed} survived=${counts.survived} inconclusive=${counts.inconclusive} not_run=${counts.not_run} met=${counts.met} violated=${counts.violated} build_failed=${counts.build_failed}${ambiguousTotal}${skippedTotal}${isolationTotal}`;
   const totals = piece("totals", totalsText);
   /** The whole printed summary with `extras` (the expected-survivors
    * block, the build-failure-detection line) ahead of the baseline lines. */

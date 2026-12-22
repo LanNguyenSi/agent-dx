@@ -2415,6 +2415,17 @@ describe("renderProbeSummary(): the totals line counts the kills build detection
       );
     });
 
+    it("a run in another isolation mode than requested: isolation= follows both keys", () => {
+      const input = killedPlan([marked(0, "ambiguous"), marked(1, "skipped")]);
+      const isolation = {
+        requested: "worktree",
+        effective: "inplace",
+      } as const;
+      expect(totalsOf(renderProbeSummary({ ...input, isolation }))).toBe(
+        `${PLAIN_TOTALS(2)} build_detection_ambiguous=1 build_detection_skipped=1 isolation=inplace`,
+      );
+    });
+
     for (const state of ["ambiguous", "skipped"]) {
       it(`single form, ${state}: the one killed mutant is counted`, () => {
         const row = marked(0, state);

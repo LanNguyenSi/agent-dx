@@ -333,6 +333,128 @@ describe("probe --summary (CLI)", { timeout: 60000 }, () => {
   });
 });
 
+/** `makeRepo`'s fixture in a directory that is in no git work tree, where
+ * a `worktree` run falls back to `inplace`. */
+function makePlainDir(): { dir: string; logs: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ap-summary-plain-"));
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), "ap-summary-logs-"));
+  tmpDirs.push(dir, logs);
+  fs.writeFileSync(path.join(dir, "fixture.js"), "module.exports = true;\n");
+  return { dir, logs };
+}
+
+describe(
+  "probe --summary outside a git work tree (CLI)",
+  { timeout: 60000 },
+  () => {
+    const BASE_TOTALS =
+      "totals: status=killed total=1 killed=1 survived=0 inconclusive=0 not_run=0 met=1 violated=0 build_failed=0";
+
+    /** `plan` present runs a one-mutant plan file, with that `isolation`
+     * key when it is a string; absent runs the single form. The flag wins
+     * over the plan file, which wins over the `worktree` default. */
+    it.each<{
+      name: string;
+      flag?: string;
+      plan?: { isolation?: string };
+      suffix: string;
+    }>([
+      { name: "single, default", suffix: " isolation=inplace" },
+      {
+        name: "single, -i worktree",
+        flag: "worktree",
+        suffix: " isolation=inplace",
+      },
+      { name: "single, -i inplace", flag: "inplace", suffix: "" },
+      { name: "plan, default", plan: {}, suffix: " isolation=inplace" },
+      {
+        name: "plan file inplace",
+        plan: { isolation: "inplace" },
+        suffix: "",
+      },
+      {
+        name: "plan file inplace, -i worktree",
+        plan: { isolation: "inplace" },
+        flag: "worktree",
+        suffix: " isolation=inplace",
+      },
+      {
+        name: "plan file worktree, -i inplace",
+        plan: { isolation: "worktree" },
+        flag: "inplace",
+        suffix: "",
+      },
+    ])(
+      "$name: the totals line ends in '$suffix'",
+      async ({ flag, plan, suffix }) => {
+        const { dir, logs } = makePlainDir();
+        let probeArgs = KILLED_ARGS;
+        if (plan !== undefined) {
+          const file = path.join(dir, "plan.json");
+          const mutants = [
+            {
+              file: "fixture.js",
+              line: 1,
+              replace: "module.exports = false;",
+            },
+          ];
+          fs.writeFileSync(
+            file,
+            JSON.stringify({ test: TEST_CMD, ...plan, mutants }),
+          );
+          probeArgs = ["--plan", file];
+        }
+        const run = await spawnCli([
+          "-C",
+          dir,
+          "-l",
+          logs,
+          "probe",
+          "--summary",
+          ...(flag !== undefined ? ["-i", flag] : []),
+          ...probeArgs,
+        ]);
+        expect(run.code).toBe(0);
+        const lines = run.stdout.trimEnd().split("\n");
+        expect(lines).toHaveLength(3);
+        expect(lines[0]).toMatch(
+          /fixture\.js:1 \| killed \| expectation=met \| restored=true \| failing=FAIL fixture is false \| log=\S+\.log$/,
+        );
+        expect(lines[1]).toBe(detectionLine(1));
+        expect(lines[2]).toBe(BASE_TOTALS + suffix);
+      },
+    );
+
+    it("a small -m keeps the statement on the totals line while mutant lines are dropped", async () => {
+      const { dir, logs } = makePlainDir();
+      const file = path.join(dir, "plan.json");
+      const mutants = Array.from({ length: 6 }, () => ({
+        file: "fixture.js",
+        line: 1,
+        replace: "module.exports = false;",
+      }));
+      fs.writeFileSync(file, JSON.stringify({ test: TEST_CMD, mutants }));
+      const run = await spawnCli([
+        "-C",
+        dir,
+        "-l",
+        logs,
+        "-m",
+        "200",
+        "probe",
+        "--summary",
+        "--plan",
+        file,
+      ]);
+      expect(run.code).toBe(0);
+      expect(run.stdout).toMatch(/\.\.\. 6 more mutant lines omitted/);
+      expect(run.stdout.trimEnd().split("\n").pop()).toBe(
+        "totals: status=killed total=6 killed=6 survived=0 inconclusive=0 not_run=0 met=6 violated=0 build_failed=0 isolation=inplace",
+      );
+    });
+  },
+);
+
 describe("probe --print (CLI)", { timeout: 60000 }, () => {
   it("prints the selected fields, dotted paths descend, exit code unchanged", async () => {
     const { repo, logs } = makeRepo();
