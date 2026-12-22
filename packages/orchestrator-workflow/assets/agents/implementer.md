@@ -139,6 +139,8 @@ Rules:
     --staged`.
   - The slop check of the changed files: `slop-detector check <changed file>
     [<changed file> ...] --pack review-slop [--config <repo config>]`.
+  - Separately, outside the chain call below: the slop check of the draft commit
+    message, as described under the slop checks.
 
   Before handback:
   - The hygiene check over the committed range, without `--staged`.

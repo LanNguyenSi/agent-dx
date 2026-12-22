@@ -15,7 +15,10 @@ implementation and Delegate review steps that name it.
 
 ## Roles
 
-Each role's task and limits are in its role definition. In addition:
+The operator's and the orchestrator's part is in `SKILL.md`. The task and limits
+of every other role are in its installed role definition and, for a role this
+install lacks, in [contracts](contracts.md) and the
+[detailed workflow](evidence-and-probes.md). In addition:
 
 - The **operator** provides constraints, and approves or redirects when needed.
 - The **orchestrator** must not become a passive transcript collector.
@@ -225,7 +228,7 @@ from an implementer that starts without the orchestrator's assumptions.
 `batch` fits when several such slices have no dependency on each other and
 touch disjoint files, so that running them at the same time is real
 parallelism. When two modes fit, prefer the one with fewer moving parts. The
-trivial-change rule in Intent is independent of the mode.
+trivial-change rule that Intent points to is independent of the mode.
 
 Run files per mode: `single` requires `00-goal.md`, `03-decisions.md`,
 `04-implementation-summary.md`, `05-review-findings.md`, and `06-handoff.md`;

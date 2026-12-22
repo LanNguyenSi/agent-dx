@@ -144,7 +144,7 @@ below.
   recorded in `03-decisions.md` and listed under Accepted Waivers in
   `06-handoff.md`, with `Finding` naming the delta the review covered,
   `Severity` `n/a` and `Approved By` the operator
-  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:179#"spawning, the reviewer role runs inline"`);
+  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:182#"spawning, the reviewer role runs inline"`);
   the reviewer is never a missing role that could be run inline without that
   agreement.
 

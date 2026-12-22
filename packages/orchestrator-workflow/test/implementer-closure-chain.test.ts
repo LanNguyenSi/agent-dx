@@ -85,8 +85,9 @@ describe("implementer handback checks", () => {
     const point = firstPoint();
     expect(point).toContain("hygiene check with `--staged`");
     expect(point).toContain("slop check of the changed files");
+    expect(point).toContain("slop check of the draft commit message");
     expect(chain()).toContain(
-      "The first chain adds the verify checks the acceptance criteria name",
+      "The first chain adds the verify checks the acceptance criteria name. The second runs after the last commit, immediately before handback, and adds",
     );
   });
 
