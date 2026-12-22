@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file name or a matched text that contains `##[` can no longer start a command of the GitHub runner when the text report or an error line is printed in a job log. The text output of the CLI, the `slop_check` MCP tool result, the error lines on stderr and the argument errors of the command parser show the sequence as `#\x23[`. `--format json` is unchanged and carries the raw text.
 
+### Changed
+
+- Tests only: the refused config parse test and the equal-copy line index test limit processor time instead of wall time, so a slow or busy runner no longer fails them.
+
 ## [0.16.0] - 2026-12-22
 
 ### Added
