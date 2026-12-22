@@ -1,7 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   MATCH_TIMEOUT_MS,
   boundMs,
+  compiledPattern,
   describePattern,
   execAllBounded,
   regexPattern,
@@ -13,18 +14,36 @@ import { globsMatchBounded, isCheapGlob } from "../src/util/file-kind.js";
 import { findAllRegex } from "../src/util/text.js";
 import { defaultConfig } from "../src/config.js";
 
+// The processor clock the bound reads, replaced for the tests that need one (a
+// busy machine cannot be arranged in a test). Unset, the real clock is read.
+const clock = vi.hoisted(() => ({
+  cpuMs: undefined as (() => number) | undefined,
+}));
+vi.mock("../src/util/bounded-parse.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../src/util/bounded-parse.js")>();
+  const runParseBounded: typeof actual.runParseBounded = (ms, begin, hooks) =>
+    actual.runParseBounded(ms, begin, { cpuMs: clock.cpuMs, ...hooks });
+  return { ...actual, runParseBounded };
+});
+
+// On a busy machine a call may take up to 21 times its bound in wall time.
+vi.setConfig({ testTimeout: 60_000 });
+
 // A call that runs out of time costs the bound once for the batch and once
-// more for the pattern that is run alone; this leaves room for a loaded
-// machine on top of that.
-const RUN_BOUND_MS = MATCH_TIMEOUT_MS * 10;
+// more for the pattern that is run alone. The assertions count processor time,
+// which waiting for a processor does not add to; this leaves room for the
+// further attempts of a starved call and for a slow core.
+const RUN_CPU_MS = MATCH_TIMEOUT_MS * 10;
 
 const HEAVY_INPUT = `${"a".repeat(50_000)}b`;
 const OVER_BOUND_SHAPES = ["(a|a)*x", "((a|)(a|))+x", "a+a+x", "((a+){2}){2}x"];
 
-function timed<T>(run: () => T): { value: T; ms: number } {
-  const t0 = performance.now();
+function timed<T>(run: () => T): { value: T; cpuMs: number } {
+  const before = process.cpuUsage();
   const value = run();
-  return { value, ms: performance.now() - t0 };
+  const used = process.cpuUsage(before);
+  return { value, cpuMs: (used.user + used.system) / 1000 };
 }
 
 describe("testEachBounded", () => {
@@ -75,7 +94,7 @@ describe("testEachBounded", () => {
     expect(first.value.reports).toHaveLength(1);
     expect(first.value.reports[0]).toContain("review.allow pattern");
     expect(first.value.reports[0]).toContain(OVER_BOUND_SHAPES[0]);
-    expect(first.ms).toBeLessThan(RUN_BOUND_MS);
+    expect(first.cpuMs).toBeLessThan(RUN_CPU_MS);
 
     // The pattern is disabled for the rest of the config's life: no second
     // report, and no second wait.
@@ -86,14 +105,15 @@ describe("testEachBounded", () => {
     );
     expect(second.value.value).toEqual([false, true]);
     expect(second.value.reports).toEqual([]);
-    expect(second.ms).toBeLessThan(MATCH_TIMEOUT_MS);
+    // A second wait would show as most of a bound of processor time.
+    expect(second.cpuMs).toBeLessThan(MATCH_TIMEOUT_MS / 2);
   });
 
   it("reports each of two over-bound patterns, and a pattern listed twice once", () => {
     const config = defaultConfig();
     const a = regexPattern("review.allow", OVER_BOUND_SHAPES[0], "");
     const b = regexPattern("review.allow", OVER_BOUND_SHAPES[2], "");
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       runWithBoundReports(config, () =>
         testEachBounded(config, [a, b, a], [HEAVY_INPUT]),
       ),
@@ -102,7 +122,7 @@ describe("testEachBounded", () => {
     expect(value.reports).toHaveLength(2);
     expect(value.reports.filter((r) => r.includes("(a|a)*x"))).toHaveLength(1);
     expect(value.reports.filter((r) => r.includes("a+a+x"))).toHaveLength(1);
-    expect(ms).toBeLessThan(RUN_BOUND_MS * 2);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS * 2);
   });
 
   it("reports the same pattern in two fields separately", () => {
@@ -127,7 +147,7 @@ describe("testEachBounded", () => {
 
   it.each(OVER_BOUND_SHAPES)("stops %s inside the bound", (shape) => {
     const config = defaultConfig();
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       runWithBoundReports(config, () =>
         testEachBounded(
           config,
@@ -138,7 +158,7 @@ describe("testEachBounded", () => {
     );
     expect(value.value).toEqual([false]);
     expect(value.reports).toHaveLength(1);
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
   });
 
   it("keeps the engine synchronous: the call returns a plain array", () => {
@@ -284,7 +304,7 @@ describe("execAllBounded", () => {
 
   it("gives a pattern that does not finish no matches and keeps the others", () => {
     const config = defaultConfig();
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       runWithBoundReports(config, () =>
         execAllBounded(
           config,
@@ -300,7 +320,7 @@ describe("execAllBounded", () => {
     expect(value.value[1].map((m) => m.input)).toEqual([0, 1]);
     expect(value.reports).toHaveLength(1);
     expect(value.reports[0]).toContain("placement.markers pattern");
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
   });
 
   it("scans many inputs with one pattern without reporting it", () => {
@@ -325,11 +345,179 @@ describe("testStandalone", () => {
   });
 
   it("reports a test that does not finish", () => {
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       testStandalone(new RegExp(OVER_BOUND_SHAPES[0]), HEAVY_INPUT),
     );
     expect(value).toBe("timeout");
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
+  });
+});
+
+describe("the match bound counts processor time", () => {
+  afterEach(() => {
+    clock.cpuMs = undefined;
+  });
+
+  /**
+   * `/ab/` whose calls of `exec` (which `test` goes through) stand in for a
+   * match that waits for a processor: call number n spins for `waits[n][0]` ms
+   * of wall time, for which the clock counts `waits[n][1]` ms.
+   */
+  function waitingPattern(flags: "" | "g", waits: Array<[number, number]>) {
+    const re = new RegExp("ab", flags);
+    let calls = 0;
+    let used = 0;
+    clock.cpuMs = () => used;
+    re.exec = (input) => {
+      const [wallMs, processorMs] = waits[calls++] ?? [0, 0];
+      used += processorMs;
+      const end = Date.now() + wallMs;
+      while (Date.now() < end) {
+        // waiting
+      }
+      return RegExp.prototype.exec.call(re, input);
+    };
+    const pattern = compiledPattern("review.allow", "ab", re);
+    return { re, pattern, calls: () => calls };
+  }
+  type Waiting = ReturnType<typeof waitingPattern>;
+
+  describe.each([
+    {
+      user: "testEachBounded",
+      flags: "" as const,
+      match: (config: object, w: Waiting): unknown =>
+        testEachBounded(config, [w.pattern], ["ab"]),
+      finished: [true] as unknown,
+      overBound: [false] as unknown,
+      reports: 1,
+      execsPerMatch: 1,
+    },
+    {
+      user: "execAllBounded",
+      flags: "g" as const,
+      match: (config: object, w: Waiting): unknown =>
+        execAllBounded(config, [w.pattern], ["ab"]),
+      finished: [[{ input: 0, index: 0, match: "ab" }]],
+      overBound: [[]],
+      reports: 1,
+      // The match, then the call that finds no further one.
+      execsPerMatch: 2,
+    },
+    {
+      // The empty-string test at config load: no run, so no report.
+      user: "testStandalone",
+      flags: "" as const,
+      match: (_config: object, w: Waiting): unknown =>
+        testStandalone(w.re, "ab"),
+      finished: true,
+      overBound: "timeout",
+      reports: 0,
+      execsPerMatch: 1,
+    },
+  ])("$user", (row) => {
+    it.each<[string, Array<[number, number]>, number, boolean]>([
+      // [name, [wall ms, processor ms] per interrupted attempt, how many are
+      // interrupted, whether a later attempt finishes]. The bound is 251 ms;
+      // the second attempt of a starved call gets four times that.
+      ["waited for a processor, then finishes", [[600, 10]], 1, true],
+      ["had its processor time", [[2000, 250]], 1, false],
+      [
+        "does not finish while the processor clock barely moves",
+        [
+          [8000, 1],
+          [8000, 1],
+          [8000, 1],
+        ],
+        3,
+        false,
+      ],
+    ])("a match that %s", (_name, waits, interrupted, finishes) => {
+      const config = defaultConfig();
+      const waiting = waitingPattern(row.flags, waits);
+      const run = () =>
+        runWithBoundReports(config, () => row.match(config, waiting));
+      const first = run();
+      expect(first.value).toEqual(finishes ? row.finished : row.overBound);
+      expect(first.reports).toHaveLength(finishes ? 0 : row.reports);
+      expect(waiting.calls()).toBe(
+        interrupted + (finishes ? row.execsPerMatch : 0),
+      );
+      if (finishes || row.reports === 0) return;
+      expect(first.reports[0]).toContain(
+        `review.allow pattern "ab" did not finish within the ${MATCH_TIMEOUT_MS} ms match bound`,
+      );
+      // Disabled for the rest of the run: not matched again.
+      const second = run();
+      expect(second.value).toEqual(row.overBound);
+      expect(second.reports).toEqual([]);
+      expect(waiting.calls()).toBe(interrupted);
+    });
+  });
+
+  it.each<
+    [string, Array<[number, number]>, (w: Waiting, config: object) => unknown]
+  >([
+    [
+      "the batch",
+      [],
+      (w, config) => testEachBounded(config, [w.pattern], ["ab"]),
+    ],
+    [
+      "a pattern run alone",
+      // The batch is over the bound first, so each pattern is then run alone.
+      [[2000, 250]],
+      (w, config) =>
+        testEachBounded(
+          config,
+          [w.pattern, regexPattern("review.allow", "b", "")],
+          ["ab"],
+        ),
+    ],
+    ["testStandalone", [], (w) => testStandalone(w.re, "ab")],
+  ])("passes on what a match throws in %s", (_name, waits, match) => {
+    const config = defaultConfig();
+    const waiting = waitingPattern("", waits);
+    const exec = waiting.re.exec;
+    let calls = 0;
+    waiting.re.exec = (input) => {
+      if (calls++ < waits.length) return exec.call(waiting.re, input);
+      throw new RangeError("from the match");
+    };
+    expect(() =>
+      runWithBoundReports(config, () => match(waiting, config)),
+    ).toThrow("from the match");
+  });
+
+  it("returns the matches of an undisturbed call when it starts a match again, none twice", () => {
+    const inputs = ["ab ab", "ab"];
+    // The first attempt is interrupted on the second input, after it has
+    // collected the matches of the other pattern and of the first input.
+    const waiting = waitingPattern("g", [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [600, 10],
+    ]);
+    const got = execAllBounded(
+      defaultConfig(),
+      [regexPattern("placement.markers", "a", "g"), waiting.pattern],
+      inputs,
+    );
+    // Four calls before the interruption, then all five again.
+    expect(waiting.calls()).toBe(9);
+    expect(got).toEqual([
+      [
+        { input: 0, index: 0, match: "a" },
+        { input: 0, index: 3, match: "a" },
+        { input: 1, index: 0, match: "a" },
+      ],
+      [
+        { input: 0, index: 0, match: "ab" },
+        { input: 0, index: 3, match: "ab" },
+        { input: 1, index: 0, match: "ab" },
+      ],
+    ]);
   });
 });
 
@@ -418,7 +606,7 @@ describe("globsMatchBounded", () => {
 
   it("stops a glob at the wildcard cap on a long name inside the bound", () => {
     const config = defaultConfig();
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       runWithBoundReports(config, () =>
         globsMatchBounded(
           config,
@@ -433,7 +621,7 @@ describe("globsMatchBounded", () => {
     expect(value.reports[0]).toContain(
       `ignorePaths pattern "${eightWildcards}"`,
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
   });
 
   it("answers a glob that runs long but finishes", () => {
@@ -500,10 +688,10 @@ describe("isCheapGlob", () => {
       let n = 0;
       while (isCheapGlob(wildcards, n + 1)) n++;
       const config = defaultConfig();
-      const { ms } = timed(() =>
+      const { cpuMs } = timed(() =>
         globsMatchBounded(config, "ignorePaths", [glob], ["a".repeat(n)]),
       );
-      expect(ms, `${glob} at ${n}`).toBeLessThan(MATCH_TIMEOUT_MS);
+      expect(cpuMs, `${glob} at ${n}`).toBeLessThan(MATCH_TIMEOUT_MS);
     }
   });
 });

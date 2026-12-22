@@ -203,7 +203,8 @@ export interface BoundedParseHooks {
 
 /**
  * Runs a parse within `boundMs` of processor time and returns its value, or
- * `{ finished: false }` when it did not finish.
+ * `{ finished: false }` when it did not finish. The match bound
+ * (`bounded-match.ts`) runs its calls through it too.
  *
  * `begin` is called before every attempt, outside the bound, and returns the
  * call to bound, which should be the bare parser call: nothing in it runs
