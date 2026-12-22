@@ -12,16 +12,20 @@ const CONTROL_CHARS = new RegExp(
 
 /**
  * Replace each control character with a visible escape: `\xNN` for C0 and
- * DEL, `\uNNNN` for C1 and the Unicode separators. Newline and tab and every
- * other character are returned unchanged.
+ * DEL, `\uNNNN` for C1 and the Unicode separators. Each `##[`, the older
+ * form of a workflow command that the GitHub runner reads anywhere in a log
+ * line, becomes `#\x23[`. Newline and tab and every other character are
+ * returned unchanged.
  */
 export function sanitizeForTerminal(s: string): string {
-  return s.replace(CONTROL_CHARS, (ch) => {
-    const code = ch.charCodeAt(0);
-    return code < 0x80
-      ? `\\x${code.toString(16).padStart(2, "0")}`
-      : `\\u${code.toString(16).padStart(4, "0")}`;
-  });
+  return s
+    .replace(CONTROL_CHARS, (ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 0x80
+        ? `\\x${code.toString(16).padStart(2, "0")}`
+        : `\\u${code.toString(16).padStart(4, "0")}`;
+    })
+    .replace(/##\[/g, "#\\x23[");
 }
 
 /**

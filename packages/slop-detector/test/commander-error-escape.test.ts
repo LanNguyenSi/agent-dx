@@ -38,7 +38,10 @@ function hasRawControl(s: string): boolean {
   return false;
 }
 
-function run(args: string[]): {
+function run(
+  args: string[],
+  input = "",
+): {
   stdout: string;
   stderr: string;
   status: number | null;
@@ -46,7 +49,7 @@ function run(args: string[]): {
   const r = spawnSync(process.execPath, [distCli, ...args], {
     cwd: packageRoot,
     encoding: "utf8",
-    input: "",
+    input,
   });
   return { stdout: r.stdout, stderr: r.stderr, status: r.status };
 }
@@ -94,6 +97,32 @@ describe("commander parse-error stderr is sanitised", () => {
     expect(r.stderr).toContain("unknown command 'chek'");
     expect(r.stderr).toContain("(Did you mean check?)");
     expect(r.stderr.trimEnd().split("\n")).toHaveLength(2);
+  });
+});
+
+describe("the older ##[ workflow command form", () => {
+  it.each([
+    ["an argument error", ["--x##[group]"], "--x#\\x23[group]", 1],
+    [
+      "an error line of check",
+      ["check", "##[group]nope"],
+      "#\\x23[group]nope",
+      2,
+    ],
+  ])("is broken up on stderr in %s", (_name, args, shown, status) => {
+    const r = run(args);
+    expect(r.status).toBe(status);
+    expect(r.stderr).toContain(shown);
+    expect(r.stderr).not.toContain("##[");
+  });
+
+  it("stays raw in --format json", () => {
+    const r = run(
+      ["check", "--format", "json", "--stdin-path", "##[error].md"],
+      "</invoke>\n",
+    );
+    const summary = JSON.parse(r.stdout);
+    expect(summary.violations[0].path).toBe("##[error].md");
   });
 });
 

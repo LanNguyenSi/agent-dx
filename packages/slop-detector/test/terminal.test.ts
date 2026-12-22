@@ -42,7 +42,8 @@ describe("util/terminal sanitizeForTerminal", () => {
   });
 
   it("returns ordinary text, punctuation and non-ASCII unchanged", () => {
-    const text = 'plain `code` <invoke name="x"> äöü 日本語 🤖    ';
+    const text =
+      'plain `code` <invoke name="x"> äöü 日本語 🤖    ## Title [x](y) # #[a] ##x[';
     expect(sanitizeForTerminal(text)).toBe(text);
   });
 });
