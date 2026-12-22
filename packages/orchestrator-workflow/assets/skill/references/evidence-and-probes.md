@@ -10,9 +10,9 @@ the work directly, review it, and still leave a short handoff; skip the run
 directory and the subagents.
 
 1. **Understand the goal.** Create the run directory and fill `00-goal.md`,
-   including the run-base marker (see Run state): operator request, goal,
+   including the run-base marker (see the Run state section of [run state and harness](run-state-and-harness.md)): operator request, goal,
    non-goals, constraints, assumptions, open questions. Write the `.ai/run`
-   pointer (see Run state) in every worktree the run touches. `orchestrator-workflow run new` and `run bind` do both.
+   pointer (same section) in every worktree the run touches. `orchestrator-workflow run new` and `run bind` do both.
    If the task can proceed on reasonable assumptions, proceed without blocking.
 2. **Discover (optional, read-only).** When the goal, the solution, or the
    terrain is unclear, send the explorer subagent before planning. Have it
@@ -32,7 +32,7 @@ directory and the subagents.
    rollback considerations where relevant. Also select the runbooks that
    apply and record the selection, as the runbook selection section of
    [trust and outward](trust-and-outward.md) defines.
-4. **Slice tasks.** (Steps 3 to 6 are written for the default run mode; Run mode section of run-state and harness says what changes in the other two modes.) For non-trivial changes, fill `02-tasks.md`. Delegate to
+4. **Slice tasks.** (Steps 3 to 6 are written for the default run mode; the Run mode section of [run state and harness](run-state-and-harness.md) says what changes in the other two modes.) For non-trivial changes, fill `02-tasks.md`. Delegate to
    the task-slicer subagent when the change is large enough to benefit. Each
    task carries: id, title, goal, acceptance criteria,
    relevant files, relevant docs, constraints, suggested tests, allowed changes, forbidden
@@ -65,7 +65,7 @@ directory and the subagents.
    enough, testable, ordered correctly, and aligned with the goal. Fix the
    slicing before any implementation starts.
 6. **Delegate implementation.** Send each implementer subagent one narrow task
-   contract (format below). Name the runbooks selected for the task in its
+   contract (format: the Subagent input contract section of [contracts](contracts.md)). Name the runbooks selected for the task in its
    `runbooks` field, as contracts.md defines. Name the checks the implementer
    runs in the briefing (`acceptance_criteria` for what must pass,
    `constraints` for the exact command), and treat any repository command as
@@ -187,6 +187,8 @@ directory and the subagents.
    establish a third party, so confirm the opener with the operator or treat it
    as not established.
 
+   The subagent misfire rule is in [review and recovery](review-and-recovery.md).
+
    Records in `03-decisions.md`:
 
    - A third party's pull request: once, with its number or URL; no new finding
@@ -286,7 +288,7 @@ directory and the subagents.
    first review round, name the round number in the briefing; the reviewer
    marks each finding's `recurrence` as `new` or `repeated` against the earlier
    rounds it was told about, which is what lets the orchestrator detect the
-   Review-round escalation budget's trigger (see below) without re-deriving it
+   Review-round escalation budget's trigger (in [review and recovery](review-and-recovery.md)) without re-deriving it
    by hand. The reviewer classifies every finding with the `introduced_by_delta` field (`yes`, `no`, or `unknown`); it sets `no` only after naming a base build and replaying the same reproduction in `reproduction`, and transfers it through the ordinary gate (not bounded-round guidance, which considers only `yes`/`unknown`). When findings are transferred, record the classification parenthetically in the `Description` field as `(introduced_by_delta: yes|no|unknown)`. When the implementer's report replays a prior round's mutation
    probe, the orchestrator's reviewer briefing names the replayed probes the
    implementer reports as killed together with their mutant definition
@@ -343,11 +345,11 @@ directory and the subagents.
    The docs-only closure is in [review and recovery](review-and-recovery.md).
    Halt at the first
    `recurrence: repeated` finding whose class a previous round's fix already addressed and
-   whose `introduced_by_delta` is `yes` or `unknown` (see Round-2 halt rule below): before any
+   whose `introduced_by_delta` is `yes` or `unknown` (see the Round-2 halt rule section of [review and recovery](review-and-recovery.md)): before any
    further implementer spawn on that task, name split or redesign in `03-decisions.md`. By the
    second round-2 halt signal or the third `fix_required`
    review round on the same task, apply the Review-round escalation budget
-   (see below) instead of running another round unaided. When a fix round's review meets the trigger of the Fix-regression decision point (defined only in [review and recovery](review-and-recovery.md), not restated here), record the Fix-regression decision point before another fix round starts. The advisor triggers and the advisor tier are in
+   (in [review and recovery](review-and-recovery.md)) instead of running another round unaided. When a fix round's review meets the trigger of the Fix-regression decision point (defined only in [review and recovery](review-and-recovery.md), not restated here), record the Fix-regression decision point before another fix round starts. The advisor triggers and the advisor tier are in
    [delegation and tiers](delegation-and-tiers.md); the advisor recommends,
    the orchestrator still decides.
 9. **Hand off.** Bundle docs whose sources a task changes are listed in its

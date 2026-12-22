@@ -3,7 +3,7 @@ type: module
 title: Model preselection and routing
 description: How legacy role models and harness-specific role/tier selections flow through the CLI and manifests into agent definitions.
 tags: [models, routing, cli, manifest, per-role, harness-adapters]
-timestamp: 2026-12-22T08:57:53Z
+timestamp: 2026-12-22T09:19:40Z
 sources:
   - packages/orchestrator-workflow/src/models.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -587,7 +587,7 @@ validate native definitions; the reviewer is the exception and runs inline only 
 ## Orchestrator-runs-on-session-model policy
 
 The skill's `references/delegation-and-tiers.md` carries a `### Models`
-subsection (`assets/skill/references/delegation-and-tiers.md:164#"implementer, reviewer, advisor) are recorded in"`):
+subsection (`assets/skill/references/delegation-and-tiers.md:162#"implementer, reviewer, advisor) are recorded in"`):
 the orchestrator stays on the session model while exact role/tier routing is
 recorded in the repo manifest and agent definitions. Its further bullet makes
 upgrades deliberate and retains prior routing as rollback input. The three

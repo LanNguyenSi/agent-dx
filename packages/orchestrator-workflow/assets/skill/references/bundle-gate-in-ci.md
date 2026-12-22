@@ -8,9 +8,10 @@ example host; the same steps work on any CI that can check out full history and
 run a shell step. The kit ships no CI files and generates none; copy and adapt
 the example.
 
-The examples use `okf-kit` as the bundle checker, the validator the hand-off
-step names. A different checker works the same way as long as it can report
-findings per rule in a machine-readable form.
+The examples use `okf-kit` as the bundle checker, the validator that
+step 9 of the [detailed workflow](evidence-and-probes.md) names. A different
+checker works the same way as long as it can report findings per rule in a
+machine-readable form.
 
 ### Which bundles
 

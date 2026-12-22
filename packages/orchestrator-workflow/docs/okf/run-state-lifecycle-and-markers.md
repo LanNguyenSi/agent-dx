@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-12-22T08:57:53Z
+timestamp: 2026-12-22T09:33:56Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -67,16 +67,16 @@ HEAD (`git rev-parse HEAD`), recorded before the run's first implementation
 commit (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:103#"recorded before the first implementation commit of the"). Despite sharing the `solution-acceptance:` prefix
 with the two verdict markers below, run-base is not a verdict: it is a
 change-binding signal for run-completeness readers, and it fails **open**
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:106#"it does not block anything, the reader just falls back"). Left as `TODO` it does not block anything, the reader
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:107#"it does not block anything, the reader just falls back"). Left as `TODO` it does not block anything, the reader
 just falls back to a tolerant day-granular date heuristic. When filled, the
 recorded sha must resolve in the repo, be an ancestor of HEAD, and must not
 lie behind the fork point of the change (the merge-base with the remote
-default branch) (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:109#"change (the merge-base with the remote default branch);"). The in-repo changelog entry adds the
+default branch) (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:110#"change (the merge-base with the remote default branch);"). The in-repo changelog entry adds the
 consumer's malformed-value behavior: a valid sha gets an exact binding, a
 malformed value blocks explicitly via a 7-40 hex guard, and only a bare
 `TODO` falls back to the date heuristic
 (`packages/orchestrator-workflow/CHANGELOG.md:#[0.9.0]#"grounding-mcp 0.6.0 reads this marker"`;
-packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:110#"gate's documentation (grounding-mcp) for the full" points to "the
+packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:111#"gate's documentation (grounding-mcp) for the full" points to "the
 consuming gate's documentation (grounding-mcp) for the full consumer
 semantics" (0.24.0 placement pass dropped the pinned `0.6.0` version
 number from this pointer; the CHANGELOG's 0.9.0 entry above still carries
@@ -134,8 +134,8 @@ Step 1 of the Workflow carries the matching instruction to write the pointer
 in every worktree the run touches
 (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:15#"in every worktree the run touches."), and each of the
 three per-harness bullets under Harness notes repeats that the pointer rule
-applies unchanged regardless of harness (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:170#"applies unchanged.";
-packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:173#"pointer rule from Run state applies unchanged."; packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:195#"pointer rule from Run state applies unchanged.").
+applies unchanged regardless of harness (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:171#"applies unchanged.";
+packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:174#"pointer rule from Run state applies unchanged."; packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:196#"pointer rule from Run state applies unchanged.").
 The policy section installed into `AGENTS.md` no longer repeats the pointer or
 the keyed `run-base[<repo-basename>]` marker: it is a short charter, and the
 Run state section of the reference above is their one site.
@@ -148,7 +148,7 @@ repository's basename for a linked worktree) and the value is that
 repository's pre-change HEAD. Write the marker exactly in that form, on its
 own line: a deviating line is either rejected (it blocks the run) or not
 recognised at all (the binding for that repository is silently missing)
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:120#"for that repository is silently missing)."). The consumer's own tests
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:121#"for that repository is silently missing)."). The consumer's own tests
 measure both halves of that generalisation: a rejected line is `malformed`
 (uppercase field name, whitespace before the colon, and extra dashes in the
 comment opener are each their own malformed-blocker test), and a marker
@@ -158,7 +158,7 @@ placeholder example directly below the unkeyed run-base marker
 (packages/orchestrator-workflow/assets/templates/00-goal.md:4#"<!-- solution-acceptance: run-base[<repo-basename>] = <sha> -->"),
 and readers ignore a placeholder key of the literal shape `<repo-basename>`
 as a documentation example, until the placeholder key is actually replaced
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:117#"until the placeholder key is replaced"). A real key left with
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:118#"until the placeholder key is replaced"). A real key left with
 the placeholder value `<sha>` is not ignored the same way: the value is
 read as-is and the verdict layer blocks it, since `<sha>` is not a commit
 sha. Unlike the pointer, this marker line is written into a
@@ -218,10 +218,10 @@ SKILL.md's closing instruction: "replace the `TODO` in each
 `<!-- solution-acceptance: ... = TODO -->` marker with the chosen enum
 value. That marker line is the machine-readable signal the harness
 solution-acceptance run-gate reads, so leaving it as `TODO` keeps the run
-non-accepting (fail-closed)" (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:378#"non-accepting (fail-closed)."). A freshly-copied run is
+non-accepting (fail-closed)" (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:380#"non-accepting (fail-closed)."). A freshly-copied run is
 therefore non-accepting by construction; this contract shipped in 0.7.0
 (`CHANGELOG.md:#[0.7.0]`). Consumer is "the harness solution-acceptance
-run-gate" per packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:376#"value. That marker line is the machine-readable signal"; this doc cites that in-repo statement only, it
+run-gate" per packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:378#"value. That marker line is the machine-readable signal"; this doc cites that in-repo statement only, it
 does not assert the external gate's internals. Pinned by
 template-markers.test.ts:32-34#"/solution-acceptance:\s*acceptance-recommendation\s*=\s*" (regexes) and template-markers.test.ts:37-38#"const matches = [...handoffTemplate.matchAll(finalStatusRe)];" and template-markers.test.ts:43-44#"const matches = [...reviewTemplate.matchAll(recommendationRe)];" (one marker per
 template, default `TODO`).
@@ -282,7 +282,7 @@ replace the row when transferring findings, or delete it outright for a
 genuine zero-findings review (a header row with no data rows is valid;
 leaving the legend row next to real finding rows is also fine), and
 SKILL.md's step 7 carries the same one-sentence rule
-(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:266#"rows as the template never having been filled in. When"). The runtime half (grounding-mcp's reader treating a
+(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:268#"rows as the template never having been filled in. When"). The runtime half (grounding-mcp's reader treating a
 survived, unaccompanied placeholder row as an explicit format blocker,
 instead of silently reporting zero findings) is a lockstep sibling change in
 the grounding-mcp repo, out of scope for this bundle; this doc, like the
@@ -322,16 +322,16 @@ applying this guidance before filling the file: check whether the change
 touched any path a bundle doc claims as a `sources:` entry, and if so either
 update the affected docs (re-verify and re-stamp) or record a follow-up
 task, running the bundle validator when one is available (for example
-`okf-kit check`) (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:363#"validator when one is available (for example"). It is explicitly non-gating: "apply
+`okf-kit check`) (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:365#"validator when one is available (for example"). It is explicitly non-gating: "apply
 this optional guidance" and "Repos without a bundle are unaffected"
-(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:357#"guidance: when the repo carries a curated knowledge"; packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:364#"without a bundle are unaffected"). Step 9 is a safety net for sources
+(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:359#"guidance: when the repo carries a curated knowledge"; packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:366#"without a bundle are unaffected"). Step 9 is a safety net for sources
 the task list missed: bundle docs whose sources a task changes are listed in
 that task's `relevant_docs` at slicing and re-stamped by that task, so the
 hand-off check covers only sources no task re-stamped
-(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:353-355#"hand-off check is a safety net for sources the task list missed. Before"). Since 0.24.0 (placement rule) step 9 also
+(packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:355-357#"hand-off check is a safety net for sources the task list missed. Before"). Since 0.24.0 (placement rule) step 9 also
 carries a one-sentence placement check for the orchestrator: before handing
 off, check that no org-, machine- or point-in-time-bound evidence was added
-to a reusable instruction file (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:370#"or the consuming workspace, with a pointer left behind."); the fix is to move the
+to a reusable instruction file (packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:372#"or the consuming workspace, with a pointer left behind."); the fix is to move the
 evidence to the changelog, the run files, or the consuming workspace, with a
 pointer left behind. `reviewer.md`'s "Check, at minimum" list carries a
 matching check for the same thing on the implementer side of a run. This is
@@ -409,19 +409,19 @@ run-base lines, shipped with its default value instead of a `TODO`
 (packages/orchestrator-workflow/assets/templates/00-goal.md:5#"<!-- solution-acceptance: mode = delegated -->").
 The value is `single`, `delegated`, or `batch`, and a missing or unrecognised
 value means `delegated`
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:208#"The marker is a record for the orchestrator, the reviewer,"),
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:209#"The marker is a record for the orchestrator, the reviewer,"),
 so a run created from an older template is a `delegated` run without any
 edit. Only `run check` reads the marker, and it reports an unusable value as a finding; every other consumer still treats it as a record
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:209#"and the operator; only"):
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:210#"and the operator; only"):
 it tells the reviewer and the operator who implemented, and it is what a
 briefing quotes. The three definitions, the selection rule by the shape of
 the work, the run files each mode requires, and the rule that a mode switch
 is a D-ID row and never a new run are stated once, in the reference's last
 section
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:203#"## Run mode");
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:204#"## Run mode");
 `SKILL.md` and the reference's Intent only point there. `single` makes
 `01-plan.md` and `02-tasks.md` optional (it records its runbook selection in `03-decisions.md` instead of `01-plan.md`'s `## Runbooks` section) and keeps `04-implementation-summary.md`
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:233#"Run files per mode:"),
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:234#"Run files per mode:"),
 because the verification checks, the mutation probes, and the run's own runbook consultation record
 (packages/orchestrator-workflow/assets/templates/04-implementation-summary.md:63#"## Runbooks Consulted")
 live there; `batch` adds an Integration section to the same template
@@ -463,13 +463,13 @@ ignored and reported while a grantable token next to it keeps its grant; and
 a missing marker, more than one `outward` line, or a malformed line means
 `none`, so every outward action falls back to per-action operator
 confirmation
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:133-142#"need per-action operator confirmation."). `run check` reads the same marker and reports an unknown or malformed outward value as a finding (packages/orchestrator-workflow/src/run-state.ts:422#"outward-unknown-token"); it grants nothing either. Unlike `run-base`,
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:134-143#"need per-action operator confirmation."). `run check` reads the same marker and reports an unknown or malformed outward value as a finding (packages/orchestrator-workflow/src/run-state.ts:422#"outward-unknown-token"); it grants nothing either. Unlike `run-base`,
 `acceptance-recommendation`, `final-status`, and `mode`, this marker
 deliberately does not share the `solution-acceptance:` prefix; the reason is
 a namespace one, to keep an authorization grant out of the acceptance-verdict
 reader's key space altogether rather than depend on that reader's own
 tolerance of an unknown key
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:124-129#"to stay silent about it."). The chosen shape mirrors the kit's other
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:125-130#"to stay silent about it."). The chosen shape mirrors the kit's other
 plain-record marker, `03-decisions.md`'s
 `<!-- review-round-escalation: choice = n/a -->`, rather than inventing a
 third comment grammar.
@@ -504,7 +504,7 @@ subsection of run-state-and-harness.md points to both. The value grammar
 follows the
 one-normative-place pattern of the run mode marker above instead: that
 subsection is its one definition site
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:133#"This subsection is the one definition site of the marker's value grammar."),
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:134#"This subsection is the one definition site of the marker's value grammar."),
 and the charter states the orchestrator-only
 scope. AGENTS.md's Outward-facing actions section
 defines an outward action itself by boundary (any write to a system outside

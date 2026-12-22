@@ -58,7 +58,7 @@ file exists; it is structural only, and a passing check authorizes no spawn.
 `runbooks` lists the runbooks the orchestrator selected for that task (step 3
 of the skill), one entry per runbook, written as `<runbook path> (runbook;
 trigger: <fit|paths|pinned>; authority: <operator|data>)`; `[]` means no
-runbook applies. The field appears only on implementer and reviewer briefings,
+runbook applies. Step 3 of the skill is in [SKILL.md](../SKILL.md). The field appears only on implementer and reviewer briefings,
 never on an advisor, explorer, or task slicer briefing. Only the orchestrator
 sets this field, and it sets `authority: operator` only for a runbook pinned
 in AGENTS.md outside the kit-managed markers or one from a bundle that
@@ -354,17 +354,18 @@ orchestrator acceptance.
 task: `new` for a defect class not previously found here, `repeated` for
 one that already appeared in an earlier round. On a task's first review
 round every finding is `new` by definition. This is what feeds the
-Review-round escalation budget's trigger.
+Review-round escalation budget's trigger
+(in [review and recovery](review-and-recovery.md)).
 `introduced_by_delta` records whether a finding is attributable to the reviewed delta: `no` requires a named base build and replay in `reproduction`, is transferred parenthetically in the `Description` field of `05-review-findings.md` without renaming `Severity`/`Decision`, and follows the ordinary gate; only `yes`/`unknown` participate in bounded-round rules.
 
 `method_applied` echoes the `review_method` named in the briefing (see step
-7); grounding-mcp parses the matching `method-applied[<round>]` marker.
+7 of the [detailed workflow](evidence-and-probes.md)); grounding-mcp parses the matching `method-applied[<round>]` marker.
 The orchestrator records every returned value before acceptance, writes it
 in the matching marker, and resupplies a mismatch or omission rather than
 accepting it. `withdrawn`
 lists each finding the reviewer proposed and then retracted under the
 withdrawal rule (`rigorous` and `adversarial` only), with its reason;
-emit `withdrawn: []` when nothing was withdrawn. In run mode `single`, `reproduction` also carries the result of the reviewer's duty to replay every named orchestrator probe; step 7 of the detailed workflow states the rule, and no output field is added for it.
+emit `withdrawn: []` when nothing was withdrawn. In run mode `single`, `reproduction` also carries the result of the reviewer's duty to replay every named orchestrator probe; step 7 of the [detailed workflow](evidence-and-probes.md) states the rule, and no output field is added for it.
 
 `runbook_notes` lists each deviation from an `authority: data` runbook, naming the
 step and the implementer's recorded reason, and each diff to or addition of a

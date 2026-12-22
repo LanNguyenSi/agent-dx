@@ -28,8 +28,8 @@ Implementer (T1-T5):
   regression. If one exists, add a row to it or add nothing. Extend the
   existing file and harness; a new test file needs a one-line reason. Each
   input combination is one table row, not one test function. A test that pins
-  prose follows the Pinned-prose changes section of the
-  review-and-recovery reference, not this rule.
+  prose follows the Pinned-prose changes section of
+  [review and recovery](review-and-recovery.md), not this rule.
 - T4 No test-only exports, flags or wrappers in production code. Allowed: a
   documented injection point for an environment dependency (clock,
   environment, platform, file system, process runner, paths), and the test-only
