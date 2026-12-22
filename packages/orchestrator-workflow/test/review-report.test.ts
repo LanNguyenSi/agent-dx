@@ -1203,6 +1203,63 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
     expect(result.stderr).toBe("");
   });
 
+  const hint = (positions: string) =>
+    `Hint: the Round-2 halt rule may apply to ${positions} (recurrence: repeated, introduced_by_delta: yes or unknown). If it does, decide split or redesign in 03-decisions.md before the next implementer spawn. This hint is neither a finding nor an authorization: whether the class was addressed before stays the orchestrator's judgment.`;
+
+  it.each<[string, Array<[string, string]>, string | undefined, string?]>([
+    ["repeated with yes", [["repeated", "yes"]], "findings[0]"],
+    ["repeated with unknown", [["repeated", "unknown"]], "findings[0]"],
+    ["repeated with no", [["repeated", "no"]], undefined],
+    ["new", [["new", "yes"]], undefined],
+    [
+      "several matching findings",
+      [
+        ["new", "unknown"],
+        ["repeated", "yes"],
+        ["repeated", "no"],
+        ["repeated", "unknown"],
+      ],
+      "findings[1], findings[3]",
+    ],
+    [
+      "a match in an invalid return",
+      [["repeated", "yes"]],
+      undefined,
+      "looks-fine",
+    ],
+  ])(
+    "halt-rule notice: %s",
+    (_name, pairs, positions, invalidRecommendation) => {
+      const doc = validDoc();
+      const [base] = doc.findings as Array<Record<string, unknown>>;
+      doc.findings = pairs.map(([recurrence, introduced_by_delta]) => ({
+        ...base,
+        description: "MARKER-FROM-THE-RETURN",
+        recurrence,
+        introduced_by_delta,
+      }));
+      if (invalidRecommendation) {
+        doc.acceptance_recommendation = invalidRecommendation;
+      }
+      const input = stringifyYaml(doc);
+      const status = invalidRecommendation ? 1 : 0;
+
+      const text = run(["-"], input);
+      expect(text.status).toBe(status);
+      expect(text.stderr).toBe("");
+      expect(
+        text.stdout.split("\n").filter((l) => l.includes("Hint:")),
+      ).toEqual(positions ? [hint(positions)] : []);
+      expect(text.stdout).not.toContain("MARKER-FROM-THE-RETURN");
+
+      const json = run(["-", "--format", "json"], input);
+      expect(json.status).toBe(status);
+      const parsed = JSON.parse(json.stdout) as Record<string, unknown>;
+      expect(parsed.notice).toBe(positions ? hint(positions) : undefined);
+      expect(json.stdout).not.toContain("MARKER-FROM-THE-RETURN");
+    },
+  );
+
   it("reads from stdin when given -", () => {
     const result = run(["-"], fixture("valid.yaml"));
     expect(result.status).toBe(0);

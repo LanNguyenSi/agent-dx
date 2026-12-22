@@ -72,3 +72,15 @@ and pinned against the contract block itself by
 schema edit fails the suite instead of drifting silently; every field
 listed there is dispatched to its own checker, so an entry added to the
 list without a checker fails to typecheck rather than passing unchecked.
+
+For a structurally valid return with at least one finding that is
+`recurrence: repeated` with `introduced_by_delta` `yes` or `unknown`, the
+output carries one notice that names those findings by position
+(`findings[0]`) and says the Round-2 halt rule (see
+`assets/skill/references/review-and-recovery.md`) may apply: decide split or
+redesign in `03-decisions.md` before the next implementer spawn. Text output
+prints it as one line on stdout; `--format json` carries it as the `notice`
+field, which is absent otherwise. It is a hint, neither a finding nor an
+authorization: whether an earlier fix already addressed the class stays the
+orchestrator's judgment. It echoes no text of the return and does not change
+the exit code.
