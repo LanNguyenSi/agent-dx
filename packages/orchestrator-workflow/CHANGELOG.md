@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-22
+
 ### Changed
 
 - The implementer prompt runs the slop check of a commit message twice: without `--pack`, so the default packs, changed by the repository's config, report for example a leaked tool-call tag, and with `--pack review-slop` as before. It also says that `review.allow` clears only `review-slop` findings. The check of changed files is unchanged.

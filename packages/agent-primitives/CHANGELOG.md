@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-22
+
 ### Fixed
 
 - **The skill has one rule for `--help` and names the `-p` and `--plan` forms by their flag.** The `SKILL.md` introduction no longer tells the reader to run `agent-primitives <command> --help`; it now points to the Invocation templates section, which carries the one rule (copy a template, and reach for `--help` only for an option a template does not show). Where `SKILL.md` and `docs/probe.md` called the patch form "the third form" and the plan form "the fourth form", they now name them `-p` and `--plan`; those ordinals did not match the order of the commands in the template lists they sat under.
