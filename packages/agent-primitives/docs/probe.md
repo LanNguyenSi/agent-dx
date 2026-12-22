@@ -2757,7 +2757,7 @@ value cannot carry. `hygiene`, `drift` and `verify` have `--summary` and
 
 ```text
 <file>:<line> | <verdict> | expectation=<met|violated|-> | restored=<true|false|-> | failing=<first failing test line|-> | log=<path>
-totals: status=<status> [reason=<reason>] total=N killed=N survived=N inconclusive=N not_run=N met=N violated=N build_failed=N [build_detection_ambiguous=N] [build_detection_skipped=N]
+totals: status=<status> [reason=<reason>] total=N killed=N survived=N inconclusive=N not_run=N met=N violated=N build_failed=N [build_detection_ambiguous=N] [build_detection_skipped=N] [isolation=<mode>]
 ```
 
 `<file>` is relative to `-C` when it lies under it. A `--plan` line is
@@ -2772,7 +2772,14 @@ totals line ends in `build_detection_ambiguous=N` and
 `build_detection_skipped=N`, each only when non-zero: the killed mutants
 build-failure detection could not settle (see "Mutants that do not
 compile" above). They are counted in `killed` as well, and a run without
-one prints neither key. `failing=` is the first line of the
+one prints neither key. `isolation=<mode>` ends the line, after those,
+only when the run used another isolation mode than the one it asked for
+(the `-i` flag, else a `--plan` file's `isolation`, else `worktree`).
+Outside a git work tree a `worktree` run falls back to `inplace`, so the
+mutant was applied to the working tree itself and the line ends in
+`isolation=inplace`; an explicit `inplace` run prints no such key, and
+neither does a run refused before the fallback. It is on the `totals:`
+line so that no `-m` drops it. `failing=` is the first line of the
 test's captured output tails that looks like a failing test (`FAIL`,
 `not ok`, `AssertionError`, a leading cross mark and similar), `-` when
 none does or the verdict is not `killed` (a survived mutant passed, so

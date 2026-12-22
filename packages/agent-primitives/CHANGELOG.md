@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`probe --summary` says when the mutant ran in place instead of in a worktree.** Outside a git work tree a `worktree` run falls back to `inplace`, and only the full JSON result said so. The `totals:` line, for a single probe and for `--plan`, now ends in `isolation=inplace` in that case. It is absent when the run used the mode it asked for; exit codes are unchanged.
+
 ## [0.28.1] - 2026-12-22
 
 ### Fixed

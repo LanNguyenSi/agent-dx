@@ -2580,6 +2580,7 @@ async function runProbePlanCommand(
       expectation: result.expectation,
       refusal: result.refusal,
       warnings: result.warnings,
+      isolation: { requested: isolation, effective: result.isolation.mode },
       plan: {
         baseline: result.baseline,
         baselines: result.baselines,
@@ -2859,6 +2860,10 @@ program
         reason: result.reason,
         refusal: result.refusal,
         warnings: result.warnings,
+        isolation: {
+          requested: opts.isolation,
+          effective: result.isolation.mode,
+        },
         mutant: result.mutant,
         mutation_probe: result.mutation_probe,
         test: result.test,
