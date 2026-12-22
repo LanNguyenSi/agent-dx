@@ -75,9 +75,10 @@ describe("offsetToLineCol", () => {
     // using the copy must be answered by identity after the first one.
     // Processor time is compared with a run on one object in the same
     // process, so runner speed cancels out and waiting for a processor does
-    // not count. Noise only adds time, so the fastest of a few interleaved
-    // rounds is taken on each side; the gap between the two is about two
-    // orders of magnitude when the cache keeps the stale object.
+    // not count. The fastest round on the one object is the measure, and every
+    // round on the copy must stay near it, so a cache that is stale only at
+    // first is seen too. The gap between the two is about two orders of
+    // magnitude when the cache keeps the stale object.
     const lines = [];
     for (let i = 0; i < 20000; i++) lines.push("      - run: echo ${{ x }}");
     const text = lines.join("\n");
@@ -91,13 +92,13 @@ describe("offsetToLineCol", () => {
     };
     offsetToLineCol(text, 0); // the cache holds `text`
     let fastestSame = Infinity;
-    let fastestCopy = Infinity;
+    let slowestCopy = 0;
     for (let round = 0; round < 3; round++) {
       fastestSame = Math.min(fastestSame, timeCalls(text));
-      fastestCopy = Math.min(fastestCopy, timeCalls(copy));
+      slowestCopy = Math.max(slowestCopy, timeCalls(copy));
     }
     expect(offsetToLineCol(copy, 30)).toEqual(offsetToLineCol(text, 30));
-    expect(fastestCopy).toBeLessThan(20 * Math.max(fastestSame, 5));
+    expect(slowestCopy).toBeLessThan(20 * Math.max(fastestSame, 5));
   });
 
   it("builds the index once for many lookups on one text", () => {
