@@ -369,12 +369,15 @@ describe("a config file whose YAML parse does not finish", () => {
     "is refused by loadConfig, which names the file, the parser and the bound, and ends near the bound",
     () => {
       const file = configFile(scratchDir());
-      const started = Date.now();
+      const started = process.cpuUsage();
       expect(() => loadConfig(file)).toThrow(
         configReport(file, SLOW_CONFIG_BOUND_MS, SLOW_CONFIG.length),
       );
-      // The parse alone takes some 40 s unbounded; the limit is generous.
-      expect(Date.now() - started).toBeLessThan(25_000);
+      const used = process.cpuUsage(started);
+      // Processor time, as a busy machine stretches wall time far more. On one
+      // machine a starved refusal used up to 12 s of it and a parse run to its
+      // end 40 s, so a machine twice as fast would need a lower limit.
+      expect((used.user + used.system) / 1000).toBeLessThan(20_000);
     },
     TRIP_TIMEOUT_MS,
   );

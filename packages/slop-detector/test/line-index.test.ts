@@ -73,24 +73,32 @@ describe("offsetToLineCol", () => {
     // A copy with the same content is a different string object. Comparing
     // it with the cached one reads the whole text, so lookups that keep
     // using the copy must be answered by identity after the first one.
-    // Time is compared with a run on one object in the same process, so
-    // runner speed cancels out; the gap between the two is about two orders
-    // of magnitude when the cache keeps the stale object.
+    // Processor time is compared with a run on one object in the same
+    // process, so runner speed cancels out and waiting for a processor does
+    // not count. The fastest round on the one object is the measure, and every
+    // round on the copy must stay near it, so a cache that is stale only at
+    // first is seen too. The gap between the two is about two orders of
+    // magnitude when the cache keeps the stale object.
     const lines = [];
     for (let i = 0; i < 20000; i++) lines.push("      - run: echo ${{ x }}");
     const text = lines.join("\n");
     const copy = (" " + text).slice(1);
     const calls = 40000;
     const timeCalls = (target: string): number => {
-      const started = performance.now();
+      const started = process.cpuUsage();
       for (let i = 0; i < calls; i++) offsetToLineCol(target, i * 10);
-      return performance.now() - started;
+      const used = process.cpuUsage(started);
+      return (used.user + used.system) / 1000;
     };
     offsetToLineCol(text, 0); // the cache holds `text`
-    const sameObject = Math.max(timeCalls(text), 5);
-    const equalCopy = timeCalls(copy);
+    let fastestSame = Infinity;
+    let slowestCopy = 0;
+    for (let round = 0; round < 3; round++) {
+      fastestSame = Math.min(fastestSame, timeCalls(text));
+      slowestCopy = Math.max(slowestCopy, timeCalls(copy));
+    }
     expect(offsetToLineCol(copy, 30)).toEqual(offsetToLineCol(text, 30));
-    expect(equalCopy).toBeLessThan(20 * sameObject);
+    expect(slowestCopy).toBeLessThan(20 * Math.max(fastestSame, 5));
   });
 
   it("builds the index once for many lookups on one text", () => {
