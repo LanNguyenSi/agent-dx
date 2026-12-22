@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A match that waits for a processor on a busy machine is started again instead of failing the check.** The match time bound (250 ms, plus 1 ms for every 50,000 characters of input times patterns) counted wall time, so a harmless regex or glob that waited for a processor was reported as over-bound and `check` exited `2`. The bound now counts processor time, by the rule of the parse bound: a call that ran out of wall time having used less than four fifths of its bound in processor time is started again with more wall time, at most twice. A pattern that does not finish is still over-bound, with the same report and exit code. On a busy machine finding that out takes longer: one call can cost up to 21 times its bound. This also covers the empty-string test a pattern gets when the config loads. See `docs/configuration.md` ("Regex and glob bounds").
+
 ### Security
 
 - A file name or a matched text that contains `##[` can no longer start a command of the GitHub runner when the text report or an error line is printed in a job log. The text output of the CLI, the `slop_check` MCP tool result, the error lines on stderr and the argument errors of the command parser show the sequence as `#\x23[`. `--format json` is unchanged and carries the raw text.

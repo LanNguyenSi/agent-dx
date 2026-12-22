@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,9 +25,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // and the rest of the scan carries on without it.
 
 // One over-bound pattern costs the bound for the batch it sits in and once
-// more for the run that finds it alone; ten times the bound leaves room for a
-// loaded machine without letting a pattern that is paid for twice through.
-const RUN_BOUND_MS = MATCH_TIMEOUT_MS * 10;
+// more for the run that finds it alone. The assertions count processor time,
+// which waiting for a processor does not add to; ten times the bound leaves
+// room for the further attempts of a starved call and for a slow core, without
+// letting a pattern that is waited for in every file through.
+const RUN_CPU_MS = MATCH_TIMEOUT_MS * 10;
+
+// On a busy machine a call may take up to 21 times its bound in wall time, so
+// a test, and a spawned run, count as stalled only well after that.
+const STALL_MS = 60_000;
+vi.setConfig({ testTimeout: STALL_MS });
 
 const SHAPES = ["(a|a)*x", "((a|)(a|))+x", "a+a+x", "((a+){2}){2}x"];
 
@@ -81,10 +88,11 @@ function options(
   };
 }
 
-function timed<T>(run: () => T): { value: T; ms: number } {
-  const t0 = performance.now();
+function timed<T>(run: () => T): { value: T; cpuMs: number } {
+  const before = process.cpuUsage();
   const value = run();
-  return { value, ms: performance.now() - t0 };
+  const used = process.cpuUsage(before);
+  return { value, cpuMs: (used.user + used.system) / 1000 };
 }
 
 function boundReports(warnings: string[] | undefined): string[] {
@@ -100,10 +108,10 @@ describe("placement.markers over the time bound", () => {
       root,
       `placement:\n  markers:\n${yamlList([shape, "ZZMARK"])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["placement-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(`placement.markers pattern "${shape}"`);
@@ -123,10 +131,10 @@ describe("placement.markers over the time bound", () => {
       root,
       `placement:\n  markers:\n${yamlList(["^(a|b)+c"])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["placement-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     expect(value.warnings).toBeUndefined();
     expect(value.overBound).toBeUndefined();
     expect(value.violations).toEqual([]);
@@ -141,12 +149,12 @@ describe("placement.markers over the time bound", () => {
       root,
       `placement:\n  markers:\n${yamlList([SHAPES[2]])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["placement-slop"])),
     );
     expect(boundReports(value.warnings)).toHaveLength(1);
     // Twelve files each paying the bound again would take well over this.
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
   });
 
   it("reports two different over-bound patterns, one report each", () => {
@@ -156,14 +164,14 @@ describe("placement.markers over the time bound", () => {
       root,
       `placement:\n  markers:\n${yamlList([SHAPES[0], SHAPES[2]])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["placement-slop"])),
     );
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(2);
     expect(reports.some((r) => r.includes(`"${SHAPES[0]}"`))).toBe(true);
     expect(reports.some((r) => r.includes(`"${SHAPES[2]}"`))).toBe(true);
-    expect(ms).toBeLessThan(RUN_BOUND_MS * 2);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS * 2);
   });
 
   it("reports one pattern listed twice once", () => {
@@ -193,10 +201,10 @@ describe("placement.allow over the time bound", () => {
         root,
         `placement:\n  allow:\n${yamlList([shape])}\n`,
       );
-      const { value, ms } = timed(() =>
+      const { value, cpuMs } = timed(() =>
         checkPath(root, options(root, config, ["placement-slop"])),
       );
-      expect(ms).toBeLessThan(RUN_BOUND_MS);
+      expect(cpuMs).toBeLessThan(RUN_CPU_MS);
       const reports = boundReports(value.warnings);
       expect(reports).toHaveLength(1);
       expect(reports[0]).toContain(`placement.allow pattern "${shape}"`);
@@ -223,10 +231,10 @@ describe("review.allow over the time bound", () => {
         root,
         `review:\n  allow:\n${yamlList([shape])}\n`,
       );
-      const { value, ms } = timed(() =>
+      const { value, cpuMs } = timed(() =>
         checkPath(root, options(root, config, ["review-slop"])),
       );
-      expect(ms).toBeLessThan(RUN_BOUND_MS);
+      expect(cpuMs).toBeLessThan(RUN_CPU_MS);
       const reports = boundReports(value.warnings);
       expect(reports).toHaveLength(1);
       expect(reports[0]).toContain(`review.allow pattern "${shape}"`);
@@ -272,10 +280,10 @@ describe("globs over the time bound", () => {
       root,
       `ignorePaths:\n${yamlList([eightWildcards])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["review-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(`ignorePaths pattern "${eightWildcards}"`);
@@ -291,10 +299,10 @@ describe("globs over the time bound", () => {
     write(root, `${"a".repeat(70)}/inner.md`, "plain text\n");
     write(root, "other.md", "F1 was fixed\n");
     const config = loadFrom(root, `ignorePaths:\n${yamlList([dirGlob])}\n`);
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["review-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(`ignorePaths pattern "${dirGlob}"`);
@@ -314,10 +322,10 @@ describe("globs over the time bound", () => {
     const longDir = path.join(root, "a".repeat(70));
     fs.mkdirSync(longDir, { recursive: true });
     const config = loadFrom(root, `ignorePaths:\n${yamlList([dirGlob])}\n`);
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(longDir, options(root, config, ["review-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     expect(value.overBound).toBeUndefined();
     expect(boundReports(value.warnings)).toHaveLength(0);
     expect(value.filesScanned).toBe(0);
@@ -330,10 +338,10 @@ describe("globs over the time bound", () => {
       root,
       `treatAsProse:\n${yamlList([eightWildcards])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["review-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(`treatAsProse pattern "${eightWildcards}"`);
@@ -359,10 +367,10 @@ describe("globs over the time bound", () => {
       root,
       `placement:\n  instructionGlobs:\n${yamlList([eightWildcards])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["placement-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(
@@ -377,10 +385,10 @@ describe("globs over the time bound", () => {
       root,
       `review:\n  allowPaths:\n${yamlList([eightWildcards])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(root, options(root, config, ["review-slop"])),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain(
@@ -396,13 +404,13 @@ describe("globs over the time bound", () => {
       root,
       `entrypointGlobs:\n${yamlList([eightWildcards])}\n`,
     );
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       checkPath(
         root,
         options(root, config, ["code-slop"], { corpusEnabled: true }),
       ),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     expect(boundReports(value.warnings)).toHaveLength(1);
     expect(boundReports(value.warnings)[0]).toContain(
       `entrypointGlobs pattern "${eightWildcards}"`,
@@ -439,7 +447,8 @@ describe("one config, several runs", () => {
       checkPath(root, options(root, config, ["placement-slop"])),
     );
     expect(second.value.warnings).toBeUndefined();
-    expect(second.ms).toBeLessThan(MATCH_TIMEOUT_MS);
+    // A second wait would show as most of a bound of processor time.
+    expect(second.cpuMs).toBeLessThan(MATCH_TIMEOUT_MS / 2);
   });
 
   it("a fresh config object reports again", () => {
@@ -472,7 +481,7 @@ describe("one config, several runs", () => {
 describe("checkText over the time bound", () => {
   it("fails with the field and the pattern, once, inside the bound", () => {
     const config = mergeConfig({ placement: { markers: [SHAPES[2]] } });
-    const { value, ms } = timed(() => {
+    const { value, cpuMs } = timed(() => {
       try {
         checkText(`${HEAVY}\n`, "x/AGENTS.md", {
           packs: allPacks,
@@ -484,7 +493,7 @@ describe("checkText over the time bound", () => {
         return (err as Error).message;
       }
     });
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     expect(value).not.toBeNull();
     expect(value).toContain(`placement.markers pattern "${SHAPES[2]}"`);
     expect(value!.match(/match bound/g)).toHaveLength(1);
@@ -588,13 +597,13 @@ describe("the slop_check tool", () => {
     const root = scratchDir();
     write(root, "AGENTS.md", `${HEAVY}\n`);
     write(root, "slop.config.yml", configYaml);
-    const { value, ms } = timed(() =>
+    const { value, cpuMs } = timed(() =>
       runSlopCheck(
         { path: ".", configPath: "slop.config.yml", packs: ["placement-slop"] },
         { root },
       ),
     );
-    expect(ms).toBeLessThan(RUN_BOUND_MS);
+    expect(cpuMs).toBeLessThan(RUN_CPU_MS);
     const reports = boundReports(value.warnings);
     expect(reports).toHaveLength(1);
     expect(renderSummary(value)).toContain(
@@ -663,9 +672,9 @@ describe("the slop_check tool", () => {
   });
 });
 
-// The kill timer of a spawned run is RUN_BOUND_MS * 4; the test timeout sits
-// above it, so a stalled run is killed by its timer before the test fails.
-describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
+// The kill timer of a spawned run is STALL_MS; the test timeout sits above it,
+// so a stalled run is killed by its timer before the test fails.
+describe("the built CLI", { timeout: STALL_MS * 2 }, () => {
   // The scan runs in its own process group, killed as a whole when the
   // timer passes or when a test ends with the run still going, so a run that
   // stalls cannot outlive the test.
@@ -685,11 +694,12 @@ describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
     args: string[],
     cwd: string,
     input?: string,
+    nodeArgs: string[] = [],
   ): Promise<{ status: number | null; stdout: string; stderr: string }> {
     ensureBuilt();
     const cli = path.resolve(here, "..", "dist", "cli.js");
     return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [cli, ...args], {
+      const child = spawn(process.execPath, [...nodeArgs, cli, ...args], {
         cwd,
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
@@ -708,7 +718,7 @@ describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
           // already gone
         }
         reject(new Error(`slop-detector did not finish: ${args.join(" ")}`));
-      }, RUN_BOUND_MS * 4);
+      }, STALL_MS);
       child.on("error", (err) => {
         clearTimeout(timer);
         reject(err);
@@ -730,14 +740,11 @@ describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
     write(root, "one/AGENTS.md", `${HEAVY}\n`);
     write(root, "two/AGENTS.md", `${HEAVY}\n`);
     write(root, "slop.config.yml", marker(SHAPES[2]));
-    const t0 = performance.now();
     const res = await runCli(
       ["check", "one", "two", "--config", "slop.config.yml"],
       root,
     );
-    const ms = performance.now() - t0;
     expect(res.status).toBe(2);
-    expect(ms).toBeLessThan(RUN_BOUND_MS * 2);
     const lines = res.stdout
       .split("\n")
       .filter((l) => l.includes("match bound"));
@@ -750,6 +757,30 @@ describe("the built CLI", { timeout: RUN_BOUND_MS * 5 }, () => {
     // No violations, but the run is not reported as clean.
     expect(res.stdout).not.toContain("slop-detector: clean");
     expect(res.stdout).toContain("failed, not clean");
+  });
+
+  // The processor clock of this run stands still, as on a machine that gives
+  // the scan no processor: the runaway pattern is still given up on.
+  it("exits 2 for a runaway pattern when the processor clock shows no time", async () => {
+    const root = scratchDir();
+    write(root, "AGENTS.md", `${HEAVY}\n`);
+    write(root, "slop.config.yml", marker(SHAPES[2]));
+    const stopClock =
+      "process.cpuUsage = () => ({ user: 0, system: 0 }); if (process.threadCpuUsage) process.threadCpuUsage = process.cpuUsage;";
+    const t0 = performance.now();
+    const res = await runCli(
+      ["check", ".", "--config", "slop.config.yml"],
+      root,
+      undefined,
+      ["--import", `data:text/javascript,${encodeURIComponent(stopClock)}`],
+    );
+    // Three attempts, of 1, 4 and 16 times the bound.
+    expect(performance.now() - t0).toBeGreaterThan(MATCH_TIMEOUT_MS * 20);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain(
+      `placement.markers pattern "${SHAPES[2]}" did not finish within the ${MATCH_TIMEOUT_MS} ms match bound`,
+    );
+    expect(res.stdout).not.toContain("slop-detector: clean");
   });
 
   it("exits 2 in JSON mode too, with the full report on stdout", async () => {

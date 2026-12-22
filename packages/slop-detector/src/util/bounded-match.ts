@@ -7,7 +7,8 @@
 // structural check in `regex-safety.ts` refuses the common shapes at load
 // time; this module is the runtime bound behind it. Every run of a config
 // pattern against text goes through one of the functions below, which run the
-// match inside a reused `vm` context with `runInContext({ timeout })`:
+// match inside a reused `vm` context under `runParseBounded` (a
+// `runInContext({ timeout })` whose bound is read as processor time):
 //
 //   - one `vm.Script` per call shape (`TEST_EACH`, `EXEC_ALL`), compiled once;
 //     the patterns and the inputs reach it as context values, never
@@ -20,8 +21,11 @@
 //     of time, each pattern in it is run alone to find the over-bound one.
 //
 // A pattern that does not finish within its bound (`MATCH_TIMEOUT_MS` plus one
-// millisecond per `CHARS_PER_EXTRA_MS` characters of work) is over-bound: it
-// is reported once per (field, pattern) and treated as not matching from then
+// millisecond per `CHARS_PER_EXTRA_MS` characters of work) is over-bound. The
+// timeout counts wall time, so a call that ran out of it while waiting for a
+// processor is started again, by the rule and within the limits of the parse
+// bound (`bounded-parse.ts`, `runParseBounded`). An over-bound pattern is
+// reported once per (field, pattern) and treated as not matching from then
 // on. The state lives per config object (`stateOf`), so a CLI run that checks
 // several paths with one loaded config reports a pattern, and waits for it,
 // once. The reports reach the caller through `runWithBoundReports`, which the
@@ -32,6 +36,7 @@
 // cap.
 
 import vm from "node:vm";
+import { runParseBounded } from "./bounded-parse.js";
 
 /** Time one bounded call may take before a pattern in it counts as over-bound. */
 export const MATCH_TIMEOUT_MS = 250;
@@ -187,16 +192,11 @@ const EXEC_ALL = new vm.Script(
   { filename: "slop-detector-bounded-exec.js" },
 );
 
-function isTimeout(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { code?: unknown }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT"
-  );
-}
+/** Thrown by `runScript` for a call that did not finish within its bound. */
+class OverBoundError extends Error {}
 
 /**
- * The time one call may take: the base bound plus one millisecond per
+ * The processor time one call may take: the base bound plus one millisecond per
  * `CHARS_PER_EXTRA_MS` characters of work (inputs times patterns).
  */
 export function boundMs(chars: number, patternCount: number): number {
@@ -218,9 +218,15 @@ function runScript(
   ctx.__inputs = inputs;
   ctx.__max = max;
   try {
-    return script.runInContext(context, {
-      timeout: boundMs(chars, patterns.length),
-    });
+    // An interrupted script leaves nothing behind (its results are local to
+    // the call, and each input gets its `lastIndex` reset), so a new attempt
+    // answers as an undisturbed first one would.
+    const outcome = runParseBounded<unknown>(
+      boundMs(chars, patterns.length),
+      () => () => script.runInContext(context),
+    );
+    if (!outcome.finished) throw new OverBoundError();
+    return outcome.value;
   } finally {
     ctx.__res = undefined;
     ctx.__inputs = undefined;
@@ -287,7 +293,7 @@ function guarded<R>(
   try {
     return call(idx);
   } catch (err) {
-    if (!isTimeout(err)) throw err;
+    if (!(err instanceof OverBoundError)) throw err;
     if (idx.length === 1) {
       markOverBound(state, patterns[idx[0]]);
       return [empty];
@@ -296,7 +302,7 @@ function guarded<R>(
       try {
         return call([i])[0];
       } catch (single) {
-        if (!isTimeout(single)) throw single;
+        if (!(single instanceof OverBoundError)) throw single;
         markOverBound(state, patterns[i]);
         return empty;
       }
@@ -419,7 +425,7 @@ export function testStandalone(re: RegExp, input: string): boolean | "timeout" {
     ) as boolean[];
     return Boolean(out[0]);
   } catch (err) {
-    if (isTimeout(err)) return "timeout";
+    if (err instanceof OverBoundError) return "timeout";
     throw err;
   }
 }
