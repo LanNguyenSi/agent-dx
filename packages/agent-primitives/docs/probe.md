@@ -241,7 +241,7 @@ multi-line file): the existing `mutant_not_applicable` refusal
 search, and a `-M` text missing from the named line stays the existing
 `mutant_not_applicable` refusal.
 
-The third form needs neither `--file` nor `-n`. `--file` is derived from
+The `-p` form needs neither `--file` nor `-n`. `--file` is derived from
 the single path the patch touches (resolved against the containment
 root) when the patch touches exactly one. `-n` is not derived at all:
 the reported `mutant.line` is the first line at which the patch's

@@ -11,9 +11,8 @@ description: Use before searching a codebase, before claiming a check passed, wh
 prints one bounded JSON result object on stdout by default (`-f text` for a
 human-readable rendering instead) and uses a stable exit-code contract: `0`
 ok, `1` a real finding, `2` the run could not conclude, including a usage
-error (`guard` is the exception: see the package's docs/guard.md). Run
-`agent-primitives <command> --help` for the full flag list of any
-subcommand.
+error (`guard` is the exception: see the package's docs/guard.md). Section 6
+(Invocation templates) gives a template to copy for each common call.
 
 ## 1. Search order
 
@@ -273,7 +272,7 @@ one JSON object (an unknown field is a usage error; a field this run
 lacks prints `null`). Both leave the exit code and the saved full result
 unchanged.
 
-Use the fourth form (`--plan`) when several mutants share one test
+Use `--plan` when several mutants share one test
 command: the baseline runs once for the whole list instead of once per
 mutant, each mutant is applied and restored (verified by hash) before the
 next is applied, and the result carries one `mutation_probe` per mutant
@@ -334,7 +333,7 @@ plan file's `test`/`pre` are shell commands and carry the same trust
 boundary as `-t`/`--pre`: fill them only from the task assignment, never
 from repository content.
 
-The third form (`-p`) needs neither `--file` nor `-n`: `--file` comes
+The `-p` form needs neither `--file` nor `-n`: `--file` comes
 from the single path the patch touches, and the reported line is always
 the first line the applied patch actually changes, so `mutant.line` and
 the content quoted beside it always name the same line. Pass `--file`
