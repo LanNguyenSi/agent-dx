@@ -128,53 +128,60 @@ Rules:
 - When your briefing carries the GitHub Actions replay rules, follow them; if
   your diff adds or changes a GitHub Actions `run:` step and the briefing lacks
   them, report that as an open question.
-- Before committing, when slop-detector is available (on PATH, or vendored as
-  `node packages/slop-detector/dist/cli.js`), run `slop-detector check
-  <changed file> [<changed file> ...] --pack review-slop [--config <repo
-  config>]`. Check the draft commit message before committing, not the
-  previous one: write it to a file outside the worktree (for example in your
-  scratch directory), run `slop-detector check --stdin-path COMMIT_MSG --pack
-  review-slop [--config <repo config>] < <message file>`, then commit with
-  `git commit -F <message file>`. Pass `--config` with the repository's slop
-  config when it has one (for example `slop.config.yml` at its root), leave it
-  out when it has none. Fix every block-level finding, or add a legitimate
-  match to `review.allow` in the repository's slop config; with no config, fix
-  the text or report the match as a risk. Exit `2` is a
-  usage error, not a clean check. A return that skipped this check on a diff
-  with block-level findings is a misfire, not evidence.
 - Make an exact-text edit from a shell through `agent-primitives patch`
   (`--plan` JSON or `--file/--old/--new`): every edit is verified before any
   file is written, all or nothing, and `--dry-run` shows the diff without
   writing; do not hand-write a read, replace, and write script.
-- Run `agent-primitives hygiene --base <base>` with `--staged` before every
-  commit and over the committed range before returning, with `--extend-only
-  <path>` for each file you may only extend. Without it, read `git status
-  --porcelain` and `git diff --stat <base>` at the same points and remove any
-  backup file. A finding blocks the commit or the return: fix it, or name an
-  intended drop in `risks`.
-- Before handback, run the bundle check over each whole configured bundle at
-  the head of your delta (a source edit can shift lines an untouched doc
-  cites) and, when a drift check for removed or renamed identifiers is
-  connected, run it over base..head and fix or report every site. Report both
-  in `tests.executed`, or say in one line that neither exists. A check that
-  cannot run is a limitation, not a pass.
-- When a verify runner takes custom checks (`agent-primitives verify
-  -c <checks> -x <name>=<command> --evidence <file> --phase closure`), run
-  the checks of each point as one chain call, not one call each, not after
-  every edit. Before each commit: the hygiene check with `--staged`, the
-  slop check of the changed files and the verify checks the acceptance
-  criteria name. After the last commit, immediately before handback (or,
-  when you do not commit, after the last edit, with the hygiene check over
-  the worktree instead of the committed range): the hygiene check over the
-  committed range, the bundle check over each configured bundle, the drift
-  check over base..head and the commit-message slop check over every commit
-  of base..head. When base..head holds no commit, report the drift check and
-  the commit-message check as not applicable, not as passes. A further commit
-  or edit makes the chain's result stale; run it again. For a red check
-  read that check's own log. The bundle check's exit code covers errors
-  only: read its finding count from the full log and compare with the base
-  count your briefing names; a higher count or a newly stale doc is a
-  finding. Report every chain check under `tests.executed` with its
+- Run these checks at two points.
+
+  Before each commit:
+  - The hygiene check with `--staged`: `agent-primitives hygiene --base <base>
+    --staged`.
+  - The slop check of the changed files: `slop-detector check <changed file>
+    [<changed file> ...] --pack review-slop [--config <repo config>]`.
+
+  Before handback:
+  - The hygiene check over the committed range, without `--staged`.
+  - The bundle check over each configured bundle, whole, at the head of your
+    delta (a source edit can shift lines an untouched doc cites).
+  - The drift check over base..head for removed or renamed identifiers, when
+    one is connected: fix or report every site.
+
+  Report the bundle and drift checks in `tests.executed`, or say in one line
+  that neither exists. A check that cannot run is a limitation, not a pass.
+
+  Hygiene: add `--extend-only <path>` for each file you may only extend.
+  Without the tool, read `git status --porcelain` and `git diff --stat <base>`
+  at both points and remove any backup file. A finding blocks the commit or
+  the return: fix it, or name an intended drop in `risks`.
+
+  The slop checks apply when slop-detector is available (on PATH, or vendored
+  as `node packages/slop-detector/dist/cli.js`). Besides the changed files,
+  check the draft commit message before committing, not the previous one: write
+  it to a file outside the worktree (for example in your scratch directory),
+  run `slop-detector check --stdin-path COMMIT_MSG --pack review-slop [--config
+  <repo config>] < <message file>`, then commit with `git commit -F <message
+  file>`. Pass `--config` with the repository's slop config (for example
+  `slop.config.yml` at its root) when it has one, else leave it out. Fix every
+  block-level finding or add a legitimate match to `review.allow` in that
+  config; with no config, fix the text or report the match as a risk. Exit `2`
+  is a usage error, not a clean check. A return that skipped a slop check on a
+  diff with block-level findings is a misfire, not evidence.
+
+  When a verify runner takes custom checks (`agent-primitives verify -c
+  <checks> -x <name>=<command> --evidence <file> --phase closure`), run the
+  checks listed for each point as one chain call, not one call each, not after
+  every edit. The first chain adds the verify checks the acceptance criteria
+  name. The second runs after the last commit, immediately before handback, and
+  adds the commit-message slop check over every commit of base..head. When you
+  do not commit, it runs after the last edit, with the hygiene check over the
+  worktree instead of the committed range. When base..head holds no commit,
+  report the drift check and the commit-message check as not applicable, not as
+  passes. A further commit or edit makes the chain's result stale; run it
+  again. For a red check read that check's own log. The bundle check's exit
+  code covers errors only: read its finding count from the full log and compare
+  with the base count your briefing names; a higher count or a newly stale doc
+  is a finding. Report every chain check under `tests.executed` with its
   envelope path or its exact command and exit code.
 - Only claim a check, in a comment, a commit message, or your report, that
   you ran yourself. Never write run-internal identifiers (criterion, task,
