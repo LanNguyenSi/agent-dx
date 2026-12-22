@@ -83,5 +83,7 @@ reader, each the stricter or the simpler reading:
   findings nor the exit code.
 - No run-base binding and no active-run resolution: `run check` checks the
   markers of `00-goal.md`, and the run directory is the one named to the
-  command.
+  command. A run with `run-base = none` (it binds no repository) closes like
+  any other; that it accepts no repository change is for the completeness
+  reader to enforce.
 - Findings carry a line number where the file has one to name.

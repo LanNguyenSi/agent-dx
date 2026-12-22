@@ -9,7 +9,7 @@
  * a finding, never silently read as a default.
  *
  * ```text
- * <!-- solution-acceptance: run-base = TODO | <40 lower-case hex> -->       exactly one
+ * <!-- solution-acceptance: run-base = TODO | none | <40 lower-case hex> --> exactly one
  * <!-- solution-acceptance: run-base[<repo>] = <40 lower-case hex> -->      none or more, one per repo
  * <!-- solution-acceptance: mode = single | delegated | batch -->           exactly one
  * <!-- outward: classes = none | push-branch | open-pr | push-branch, open-pr -->   exactly one
@@ -21,21 +21,32 @@
  * the template ships) is ignored. Lines inside fenced code blocks and lines
  * that start inside a multi-line HTML comment are not markers.
  *
+ * `run-base = none` marks a run that binds no repository (`run new
+ * --no-repo`). Beside it every line with the shape of a keyed marker is a
+ * finding, in a fence or a comment too: a reader of the whole file takes its
+ * value and would bind that repository.
+ *
  * Deviations from the other readers, on purpose. Stricter here: a missing or
  * unrecognised `mode`, a malformed or unknown `outward` value and a malformed
  * `spec` line are findings, where the kit text lets a consumer fall back to a
  * default; another reader may ignore unknown tokens, this one reports them (a
  * candidate is `outward` at a word boundary); grounding-mcp's
  * solution-verdict.ts accepts 7 to 40 hex of either case for the unkeyed
- * run-base, this one only 40 lower-case. Looser here: a reader that scans the
+ * run-base, this one only 40 lower-case (beside `TODO` and `none`). That
+ * reader knows no `none` and blocks it as a malformed run-base, so such a run
+ * never accepts a repository change. Looser here: a reader that scans the
  * whole file counts keyed run-base markers inside fences and HTML comments,
- * this one skips them; grounding-mcp's completeness reader blocks a near-miss
- * run-base line (a list bullet, another letter case, extra dashes) as
- * malformed, this one does not read such a line as a marker at all.
+ * this one skips them (except beside `none`); grounding-mcp's completeness
+ * reader blocks a near-miss run-base line (a list bullet, another letter case,
+ * extra dashes) as malformed, this one does not read such a line as a marker
+ * at all.
  */
 
 export const RUN_MODES = ["single", "delegated", "batch"] as const;
 export type RunMode = (typeof RUN_MODES)[number];
+
+/** The unkeyed run-base of a run that binds no repository. */
+export const NO_REPO_BASE = "none";
 
 /** The only outward classes a run marker may grant. */
 export const GRANTABLE_OUTWARD_CLASSES = ["push-branch", "open-pr"] as const;
@@ -163,21 +174,33 @@ function issue(
 const RUN_BASE_CANDIDATE = /^<!--\s*solution-acceptance:\s*run-base(?![\w-])/;
 const KEYED_CANDIDATE = /^<!--\s*solution-acceptance:\s*run-base\[/;
 const RUN_BASE_LINE =
-  /^<!-- solution-acceptance: run-base = (TODO|[0-9a-f]{40}) -->$/;
+  /^<!-- solution-acceptance: run-base = (TODO|none|[0-9a-f]{40}) -->$/;
 const KEYED_LINE =
   /^<!-- solution-acceptance: run-base\[([^\s[\]]+)\] = (\S+) -->$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PLACEHOLDER_KEY = /^<[^<>]*>$/;
 
 export interface RunBase {
-  /** `TODO`, a 40-hex sha, or null when no valid single marker exists. */
+  /** `TODO`, `none`, a 40-hex sha, or null when no valid single marker exists. */
   value: string | null;
   /** The valid keyed markers: repository key to sha. */
   keyed: Record<string, string>;
 }
 
-/** The unkeyed and the keyed run-base markers. */
-export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
+/** A keyed line whose key is the template's `<...>` placeholder. */
+function isPlaceholderLine(text: string): boolean {
+  const match = KEYED_LINE.exec(text);
+  return match !== null && PLACEHOLDER_KEY.test(match[1]);
+}
+
+/**
+ * The unkeyed and the keyed run-base markers. `lines` are the marker lines,
+ * `everyLine` all lines of the file, quoted ones included.
+ */
+export function parseRunBase(
+  lines: readonly SourceLine[],
+  everyLine: readonly SourceLine[],
+): Parsed<RunBase> {
   const issues: MarkerIssue[] = [];
   const unkeyed = lines.filter(
     (line) =>
@@ -193,7 +216,7 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
         "run-base-missing",
         "run-base",
         null,
-        "no `<!-- solution-acceptance: run-base = <sha or TODO> -->` marker; exactly one is required",
+        "no `<!-- solution-acceptance: run-base = <sha, TODO or none> -->` marker; exactly one is required",
       ),
     );
   } else if (unkeyed.length > 1) {
@@ -216,7 +239,7 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
           "run-base-malformed",
           "run-base",
           line.number,
-          "run-base marker is not `<!-- solution-acceptance: run-base = TODO -->` or `... = <40 lower-case hex> -->`",
+          "run-base marker is not `<!-- solution-acceptance: run-base = TODO -->`, `... = none -->` or `... = <40 lower-case hex> -->`",
         ),
       );
     } else if (unkeyed.length === 1) {
@@ -281,6 +304,27 @@ export function parseRunBase(lines: readonly SourceLine[]): Parsed<RunBase> {
       continue;
     }
     keyed[key] = sha;
+  }
+
+  const bindsNothing = unkeyed.some(
+    (line) => RUN_BASE_LINE.exec(line.text)?.[1] === NO_REPO_BASE,
+  );
+  const beside = bindsNothing
+    ? everyLine.filter(
+        (line) =>
+          KEYED_CANDIDATE.test(line.text) && !isPlaceholderLine(line.text),
+      )
+    : [];
+  if (beside.length > 0) {
+    issues.push(
+      issue(
+        "finding",
+        "run-base-none-keyed",
+        "run-base",
+        beside[0].number,
+        `run-base is none (the run binds no repository) but keyed run-base lines stand beside it (lines ${beside.map((l) => l.number).join(", ")}); a keyed value binds a repository. Remove them, those quoted in a code fence or comment too`,
+      ),
+    );
   }
   return { value: { value, keyed }, issues };
 }
@@ -510,7 +554,10 @@ export interface GoalMarkers {
 /** Reads every run marker of a `00-goal.md` text. */
 export function parseGoalMarkers(text: string): GoalMarkers {
   const lines = markerLines(text);
-  const runBase = parseRunBase(lines);
+  const everyLine = text
+    .split("\n")
+    .map((line, index) => ({ number: index + 1, text: line.trim() }));
+  const runBase = parseRunBase(lines, everyLine);
   const mode = parseMode(lines);
   const outward = parseOutward(lines);
   const spec = parseSpec(lines);

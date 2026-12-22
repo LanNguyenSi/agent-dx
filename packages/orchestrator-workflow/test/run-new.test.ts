@@ -198,6 +198,28 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       ],
       note: false,
     },
+    {
+      name: "--no-repo outside a git work tree",
+      repos: [],
+      flags: ["--no-repo"],
+      markers: () => [
+        "<!-- solution-acceptance: run-base = none -->",
+        "<!-- solution-acceptance: mode = delegated -->",
+        "<!-- outward: classes = none -->",
+      ],
+      note: false,
+    },
+    {
+      name: "--no-repo with single mode and an explicit outward none",
+      repos: [],
+      flags: ["--no-repo", "--mode", "single", "--outward", "none"],
+      markers: () => [
+        "<!-- solution-acceptance: run-base = none -->",
+        "<!-- solution-acceptance: mode = single -->",
+        "<!-- outward: classes = none -->",
+      ],
+      note: false,
+    },
   ];
 
   it.each(rows)(
@@ -222,6 +244,8 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
         expect(readPointer(dir)).toBe(`${runDir}\n`);
         expect(statSync(pointerOf(dir)).mode & 0o777).toBe(0o600);
       }
+      expect(readPointer(ws)).toBeNull();
+      expect(result.stdout.includes("run-base: none")).toBe(repos.length === 0);
       expect(result.stdout.includes("ACTION REQUIRED")).toBe(note);
       if (note) expect(result.stdout).toContain("03-decisions.md");
       const check = checkJson(runDir, ws);
@@ -246,6 +270,63 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
     expect(check.status).toBe(0);
     expect(check.stdout).toContain(`run: ${runDir}`);
   });
+
+  // --no-repo inside a git work tree resolves no repository: whatever state
+  // the repository or its pointer is in, both stay as they are.
+  const noRepoRows: Array<{
+    name: string;
+    options?: { commit?: boolean; ignore?: boolean };
+    existing: (ws: string) => string | null;
+    flags: string[];
+  }> = [
+    { name: "no pointer", existing: () => null, flags: [] },
+    {
+      name: "a pointer to a live run",
+      existing: (ws) => `${liveRun(ws, "other")}\n`,
+      flags: [],
+    },
+    {
+      name: "a pointer to a deleted run and --force",
+      existing: (ws) => `${join(ws, "gone")}\n`,
+      flags: ["--force"],
+    },
+    {
+      name: "a repository that does not ignore the pointer",
+      options: { ignore: false },
+      existing: () => null,
+      flags: [],
+    },
+    {
+      name: "an unborn HEAD",
+      options: { commit: false },
+      existing: () => null,
+      flags: [],
+    },
+  ];
+
+  it.each(noRepoRows)(
+    "--no-repo in a git work tree with $name: run-base none, pointer untouched",
+    ({ options, existing, flags }) => {
+      const ws = workspace();
+      const dir = repo(ws, "alpha", options);
+      cpSync(join(ws, ".ai", "workflow"), join(dir, ".ai", "workflow"), {
+        recursive: true,
+      });
+      const content = existing(ws);
+      if (content !== null) writeFileSync(pointerOf(dir), content);
+      const result = cli(
+        ["run", "new", "analysis", "--no-repo", ...flags],
+        dir,
+      );
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(goalMarkers(createdRun(result.stdout))[0]).toBe(
+        "<!-- solution-acceptance: run-base = none -->",
+      );
+      expect(readPointer(dir)).toBe(content);
+      expect(result.stdout).not.toContain("pointer:");
+    },
+  );
 
   it("creates the run under --runs-dir", () => {
     const ws = workspace();
@@ -390,6 +471,8 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
     };
     status: number;
     message: string;
+    /** Text the message must not carry. */
+    absent?: string;
     skip?: string;
   }> = [
     {
@@ -439,6 +522,49 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       },
       status: 1,
       message: "is not inside a git work tree",
+      // The way out named for a run without --repo is not offered here.
+      absent: "--no-repo",
+    },
+    {
+      name: "no --repo outside a git work tree",
+      setup: () => ({ args: [] }),
+      status: 1,
+      message:
+        "name the repository the run changes with --repo <path>, or pass --no-repo",
+    },
+    {
+      name: "--repo before --no-repo",
+      setup: (ws) => ({ args: ["--repo", repo(ws, "alpha"), "--no-repo"] }),
+      status: 2,
+      message: "cannot be combined with --repo",
+    },
+    {
+      name: "--no-repo before --repo",
+      setup: (ws) => ({ args: ["--no-repo", "--repo", repo(ws, "alpha")] }),
+      status: 2,
+      message: "cannot be combined with --repo",
+    },
+    {
+      name: "--no-repo with an outward class",
+      setup: () => ({ args: ["--no-repo", "--outward", "push-branch"] }),
+      status: 2,
+      message: "cannot be combined with an --outward class",
+    },
+    {
+      name: "--no-repo with --mode batch",
+      setup: () => ({ args: ["--no-repo", "--mode", "batch"] }),
+      status: 2,
+      message: "cannot be combined with --mode batch",
+    },
+    {
+      // The flag conflict is reported before the templates are looked at.
+      name: "--no-repo with --repo and installed templates missing",
+      setup: (ws) => {
+        unlinkSync(join(ws, ".ai", "workflow", "templates", "02-tasks.md"));
+        return { args: ["--no-repo", "--repo", join(ws, "nowhere")] };
+      },
+      status: 2,
+      message: "cannot be combined with --repo",
     },
     {
       name: "a pointer that is not ignored",
@@ -581,7 +707,7 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
 
   it.for(refusals)(
     "refuses $name (exit $status) and leaves nothing behind",
-    ({ setup, status, message, skip }, context) => {
+    ({ setup, status, message, absent, skip }, context) => {
       context.skip(skip !== undefined, skip);
       const ws = workspace();
       const { args, pointerDir, unchanged = [] } = setup(ws);
@@ -604,6 +730,7 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
       expect(result.status).toBe(status);
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain(message);
+      if (absent !== undefined) expect(result.stderr).not.toContain(absent);
       expect(runsIn(ws)).toEqual(runsBefore);
       expect(readdirSync(ws).sort()).toEqual(wsBefore);
       expect(unchanged.map((dir) => readdirSync(dir).sort())).toEqual(
@@ -648,6 +775,68 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       warnings: [],
     });
   });
+
+  // `start` is the run's unkeyed run-base before the bind, `after` the one it
+  // must carry afterwards: only `none` gives way to the bound repository.
+  const bindRows: Array<{
+    start: string;
+    create: (alpha: string) => string[];
+    edit?: (goal: string) => string;
+    after: (sha: { alpha: string; beta: string }) => string[];
+  }> = [
+    {
+      start: "none",
+      create: () => ["--no-repo"],
+      after: ({ beta }) => [
+        `<!-- solution-acceptance: run-base = ${beta} -->`,
+        `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
+      ],
+    },
+    {
+      start: "TODO",
+      create: () => ["--no-repo"],
+      edit: (goal) => goal.replace("run-base = none", "run-base = TODO"),
+      after: ({ beta }) => [
+        "<!-- solution-acceptance: run-base = TODO -->",
+        `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
+      ],
+    },
+    {
+      start: "a sha",
+      create: (alpha) => ["--repo", alpha],
+      after: ({ alpha, beta }) => [
+        `<!-- solution-acceptance: run-base = ${alpha} -->`,
+        `<!-- solution-acceptance: run-base[alpha] = ${alpha} -->`,
+        `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
+      ],
+    },
+  ];
+
+  it.each(bindRows)(
+    "on a run with run-base $start: records the unkeyed and keyed run-base",
+    ({ create, edit, after }) => {
+      const ws = workspace();
+      const alpha = repo(ws, "alpha");
+      const beta = repo(ws, "beta");
+      // Two empty commits made in the same second share a sha.
+      git(beta, "commit", "-q", "--allow-empty", "-m", "second");
+      const runDir = createdRun(
+        cli(["run", "new", "demo", ...create(alpha)], ws).stdout,
+      );
+      const goalPath = join(runDir, "00-goal.md");
+      if (edit !== undefined) {
+        writeFileSync(goalPath, edit(readFileSync(goalPath, "utf8")));
+      }
+      const result = cli(["run", "bind", beta, "--run", runDir], ws);
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(goalMarkers(runDir).slice(0, -2)).toEqual(
+        after({ alpha: head(alpha), beta: head(beta) }),
+      );
+      expect(readPointer(beta)).toBe(`${runDir}\n`);
+      expect(checkJson(runDir, ws).report.findings).toEqual([]);
+    },
+  );
 
   it("leaves a pointer that already names the run as it is", () => {
     const ws = workspace();
@@ -697,6 +886,8 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     status: number;
     message: string;
     skip?: string;
+    /** The run is created with --no-repo instead of bound to `bound`. */
+    noRepo?: boolean;
   }> = [
     {
       name: "a repository already bound",
@@ -733,16 +924,50 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       message: "cannot write",
       skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
     },
+    {
+      name: "a pointer to another live run, on a run with run-base none",
+      noRepo: true,
+      args: (ws, runDir) => {
+        const beta = repo(ws, "beta");
+        mkdirSync(join(beta, ".ai"));
+        writeFileSync(pointerOf(beta), `${liveRun(ws, "other")}\n`);
+        return [beta, "--run", runDir];
+      },
+      status: 1,
+      message: "already names the live run",
+    },
+    {
+      name: "a pointer that cannot be replaced, on a run with run-base none",
+      noRepo: true,
+      args: (ws, runDir) => {
+        const beta = repo(ws, "beta");
+        mkdirSync(join(beta, ".ai"));
+        writeFileSync(pointerOf(beta), `${join(ws, "gone")}\n`);
+        makeImmutable(pointerOf(beta));
+        return [beta, "--run", runDir];
+      },
+      status: 1,
+      message: "cannot write",
+      skip: hasUchg ? undefined : "needs chflags uchg (macOS, not root)",
+    },
   ];
 
   it.for(refusals)(
     "refuses $name (exit $status) and leaves 00-goal.md as it was",
-    ({ args, status, message, skip }, context) => {
+    ({ args, status, message, skip, noRepo }, context) => {
       context.skip(skip !== undefined, skip);
       const ws = workspace();
       const bound = repo(ws, "alpha");
       const runDir = createdRun(
-        cli(["run", "new", "demo", "--repo", bound], ws).stdout,
+        cli(
+          [
+            "run",
+            "new",
+            "demo",
+            ...(noRepo === true ? ["--no-repo"] : ["--repo", bound]),
+          ],
+          ws,
+        ).stdout,
       );
       const goal = readFileSync(join(runDir, "00-goal.md"), "utf8");
       const result = cli(["run", "bind", ...args(ws, runDir, bound)], ws);
