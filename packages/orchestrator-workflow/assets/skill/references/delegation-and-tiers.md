@@ -47,14 +47,12 @@ briefing, before spawning the advisor, and before changing a model.
   one of those three excludes `implementer-low`, and the task runs on the
   unsuffixed implementer or higher, even when the change looks mechanical (a
   bugfix included); when it is unclear whether a criterion demands a run,
-  exclude `implementer-low`. This rule is anchored by an A/B measurement; the
-  data and the model caveat are recorded in the orchestrator-workflow
-  CHANGELOG (0.23.0). The measurement was taken on a `-low` leaf that ran a
-  small model; the rule stays in force for the current `-low` leaf, whatever
-  model class it runs.
+  exclude `implementer-low`. The rule holds for the current `-low` leaf,
+  whatever model class it runs (evidence: orchestrator-workflow CHANGELOG
+  0.23.0).
 - For the explorer and the task-slicer, the `-low` leaf still suits narrowly
-  scoped, mechanical work whatever model class it runs; no equivalent
-  measurement exists for those two roles, so their rule is unchanged.
+  scoped, mechanical work whatever model class it runs; the implementer
+  exclusion does not change their rule.
 - Not every role gets every tier: `-xhigh` exists only for the implementer,
   the reviewer, and the advisor. The reviewer's downshift is `-medium` rather
   than `-low`, since its default already sits at high. The advisor has no

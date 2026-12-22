@@ -26,16 +26,13 @@ completed step. For the near-instant, no-tool-activity signal specifically,
 prefer resume over a fresh respawn: send the same subagent a message that
 explicitly repeats the original assignment rather than a generic retry,
 since resume keeps the subagent's prior turn in context while a fresh spawn
-starts cold and risks the same misfire again. Every incident of this exact
-signal (a return within seconds, zero tool calls, harness or system
-boilerplate instead of the output contract) whose outcome was recorded has
-resolved on the first resume attempt; fall back to a fresh respawn only if
-the resume attempt itself misfires the same way. This resume-over-respawn
-preference does not extend to a structurally different misfire class: a
-mid-run watchdog stall (the subagent goes idle partway through a run rather
-than returning near-instantly) did not resolve on resume; only a fresh,
-explicitly constrained respawn produced a contract-valid review; treat a
-watchdog stall as outside this preference. Record every misfire in
+starts cold and risks the same misfire again. With that signal
+(a return within seconds, zero tool calls, harness or system boilerplate
+instead of the output contract), fall back to a fresh respawn only if the
+resume attempt itself misfires the same way. A mid-run watchdog stall (the
+subagent goes idle partway through a run rather than returning
+near-instantly) is outside this resume-over-respawn preference: answer it
+with a fresh, explicitly constrained respawn. Record every misfire in
 `03-decisions.md`. This matters most for review: a misfired review is not a
 review and never satisfies the review gate, since review is never skipped.
 A pull request that step 6 of the [detailed workflow](evidence-and-probes.md)
@@ -83,7 +80,7 @@ cases. Ship the healthy half on its own verification, and refile the
 removed half as its own task carrying the measurement history that led to
 the split. Acceptance criteria that cannot be satisfied this way go to the
 operator as a merge-hold (hold the change unmerged and hand the decision to
-the operator). Step 8 of the detailed workflow states the operational
+the operator). Step 8 of the [detailed workflow](evidence-and-probes.md) states the operational
 halt: stop at the first `recurrence: repeated` finding whose class a
 previous round's fix already addressed and whose `introduced_by_delta`
 is `yes` or `unknown`, before any further implementer spawn on the

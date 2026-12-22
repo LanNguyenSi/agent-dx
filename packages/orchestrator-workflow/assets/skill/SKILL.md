@@ -58,7 +58,7 @@ role definitions where available rather than improvising prompts.
 
 ## Orchestration sequence
 
-1. **Understand.** Create and bind run state, choose and record the run mode (see the Run mode section of run-state and harness). Read
+1. **Understand.** Create and bind run state, choose and record the run mode (see the Run mode section of [run-state and harness](references/run-state-and-harness.md)). Read
    [run-state and harness](references/run-state-and-harness.md) and
    [contracts](references/contracts.md).
 2. **Discover.** When terrain or solution is unclear, use the read-only
@@ -73,7 +73,7 @@ role definitions where available rather than improvising prompts.
    runbooks that apply, record the selection, and name the selected runbooks
    in each task's briefing as the runbook selection section of
    [trust and outward](references/trust-and-outward.md) defines. Read
-   [contracts](references/contracts.md). Steps 3 and 4 are written for the default run mode; the Run mode section of run-state and harness says what changes in the other two modes.
+   [contracts](references/contracts.md). Steps 3 and 4 are written for the default run mode; the Run mode section of [run-state and harness](references/run-state-and-harness.md) says what changes in the other two modes.
 4. **Implement and prove.** Read the detailed workflow before delegating each
    implementer one narrow task and preserve independent task dependencies;
    collect required result artifacts. Before each spawn, check the briefing

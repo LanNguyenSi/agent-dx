@@ -55,7 +55,7 @@ first `recurrence: repeated` finding whose class a previous round's fix already 
 (`packages/orchestrator-workflow/assets/skill/references/evidence-and-probes.md:344#"Halt at the first"`),
 and the Round-2 halt rule's own cross-reference to step 8 states the
 identical scope, both clauses
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:86#"Step 8 of the detailed workflow states the operational"`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:83#"states the operational"`),
 and no test pins the two sites against each other; review covers the
 wording.
 Full field-shape treatment of the implementer-side `class_closure` field
@@ -144,7 +144,7 @@ below.
   recorded in `03-decisions.md` and listed under Accepted Waivers in
   `06-handoff.md`, with `Finding` naming the delta the review covered,
   `Severity` `n/a` and `Approved By` the operator
-  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:182#"spawning, the reviewer role runs inline"`);
+  (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:183#"spawning, the reviewer role runs inline"`);
   the reviewer is never a missing role that could be run inline without that
   agreement.
 
@@ -156,14 +156,14 @@ explanatory documentation, comments, or citations. It excludes source- and
 test-file edits and semantic changes to executable commands, configuration,
 policy, instructions, or behavior; it applies only to low/medium
 documentation or maintainability findings and never to high/critical or any
-other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:357#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
+other ineligible finding (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:354#"closes a high/critical or other ineligible finding, and records the concrete"`). This is a closing
 option after review, not an exception to the review requirement or the waiver
 rules above.
 
 For an eligible closure, record the concrete verification in a
 `05-review-findings.md` row without changing its Severity or Decision headers,
 and set the row's Decision to `accepted`
-(`review-and-recovery.md:359#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
+(`review-and-recovery.md:356#"unchanged and Decision"`; `05-review-findings.md:16#"| Severity | Category | Description | Suggested Fix | Decision |"`).
 No reader or template schema changes: the existing Decision legend and all
 high/critical waiver and escalation rules continue to apply. The rule moved
 out of the always-loaded charter into the review and recovery reference, which
@@ -178,13 +178,13 @@ reads as data (comment directives, a bundle's `sources:` frontmatter, markers,
 pinned sentences) is configuration, not explanatory text, while citations stay
 explanatory text, and a source or test file edit, comment-only ones included,
 takes a reviewer round
-(`review-and-recovery.md:354#"has no source- or test-file edits"`,
-`review-and-recovery.md:361#"Text that a tool or test reads as"`).
+(`review-and-recovery.md:351#"has no source- or test-file edits"`,
+`review-and-recovery.md:358#"Text that a tool or test reads as"`).
 Such a closure is not a review round, so it counts toward neither the
 test-adequacy cap, the Round-2 halt rule, the Review-round escalation budget
 nor the Fix-regression decision point, and it is unavailable on a task whose
 delta, or any round of it, was of the `adversarial` class
-(`review-and-recovery.md:359#"Such a closure is not a review round and is"`).
+(`review-and-recovery.md:356#"Such a closure is not a review round and is"`).
 The clauses are pinned as whole sentences in
 `test/docs-consistency.test.ts:9624#"safety core: the docs-only closure is the only closing option at the review and recovery reference"`,
 and their single site in
@@ -271,11 +271,11 @@ Added in 0.11.0 after a live incident: a reviewer subagent spawn returned in
 reviewer output contract (`CHANGELOG.md:#[0.11.0]`). The Subagent misfire rule
 states the review-specific consequence: "a misfired review is not a
 review and never satisfies the review gate, since review is never skipped"
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:40#"review and never satisfies the review gate, since"`), not pinned by any test. Since
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:37#"review and never satisfies the review gate, since"`), not pinned by any test. Since
 0.18.0 the rule also names resume over a fresh respawn as the preferred
 response for the near-instant, no-tool-activity signal specifically (scoped
-away from a separately measured mid-run watchdog-stall class where resume
-did not work). Full misfire mechanics (detection signals, the
+away from a mid-run watchdog stall, which is answered with a fresh,
+explicitly constrained respawn). Full misfire mechanics (detection signals, the
 resume-over-respawn preference and its scope, the `03-decisions.md` record)
 are out of scope here; see
 [subagent-contracts-superset.md](subagent-contracts-superset.md).
@@ -347,12 +347,12 @@ single defect-class recurrence within one task, but nothing previously
 forced a choice once that stopping, or `fix_required` review rounds, kept
 recurring on the same task. This budget applies in addition to the halt
 rule's split-or-redesign response, not instead of it:
-`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:103#"## Review-round escalation budget"` triggers "by the second
+`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:100#"## Review-round escalation budget"` triggers "by the second
 round-2 halt signal on the same task, or by the third `fix_required`
 review round on the same task, whichever comes first", at which point the
 orchestrator picks one of three named escalations
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:116#"**Tier or model escalation**"`,
-`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:128#"**Advisor spawn**"`, `packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:139#"**Merge-hold**"`: raise
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:113#"**Tier or model escalation**"`,
+`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:125#"**Advisor spawn**"`, `packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:136#"**Merge-hold**"`: raise
 the implementer to at least `-xhigh` where installed or to the strongest
 available model, an advisor spawn asked "redesign, split, or hold?", or an
 operator merge-hold). A negative round has an `acceptance_recommendation` of
@@ -361,14 +361,14 @@ options state (under the `full` profile the advisor is preferred over tier
 escalation unless the task already has a diagnosis and there is no materially
 new evidence, which a second consult on a task also needs); that one
 is picked and recorded is not
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:142#"Within the limits the options state, judgment governs which of the three to"`).
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:139#"Within the limits the options state, judgment governs which of the three to"`).
 The charter no longer carries the rule or a short form of it; it only points
 to the reference
 (`agents-md-section.md:44#"The docs-only closure rule and the escalation budget are in the skill's"`),
 so the budget has this one site.
 
 The `single` branch is defined in the normative tier-or-model option
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:116#"**Tier or model escalation**"`).
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:113#"**Tier or model escalation**"`).
 
 The choice is recorded in `03-decisions.md`'s new named section
 (`03-decisions.md:16#"## Review-round escalation"`), a one-row-per-task
@@ -404,11 +404,11 @@ here, see
 The halt rule and the budget both need something to repeat (a defect
 class, or negative rounds). A third, earlier rule covers a fix round whose
 review shows that the fix itself broke something, without any repetition
-yet (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:251#"## Fix-regression decision point"`):
+yet (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:248#"## Fix-regression decision point"`):
 the trigger, in the review of a fix round, is at least one `high` or
 `critical` finding that the previous round's review did not report, with
 `introduced_by_delta: yes`
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:254#"reports at least one"`);
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:251#"reports at least one"`);
 the qualifier is read off the findings of the two reviews, not off
 `recurrence`, so a `recurrence: repeated` finding the previous round did
 not report still triggers it. `unknown` and `no` do not trigger it;
@@ -418,9 +418,9 @@ orchestrator names in one sentence why the fix could introduce the defect
 (the structural cause, or the statement that there is none) and records one of
 four outcomes in `03-decisions.md`: continue with the stated reason,
 redesign, split, or hold
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:268#"record one of four outcomes as a decision in"`);
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:265#"record one of four outcomes as a decision in"`);
 an advisor spawn is optional. It is a decision point and not a halt
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:272#"This is a decision point, not a halt"`):
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:269#"This is a decision point, not a halt"`):
 continuing is a valid outcome, it is no round-2 halt signal, it adds
 nothing to the budget's count, and it never replaces a review round; when
 the same review also fires the Round-2 halt signal, the halt rule governs.
@@ -436,21 +436,21 @@ is routed from the entrypoint.
 
 A fix round or re-review after a task's first round whose assignment is
 limited to named findings of the last review is a narrow round
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:153#"## Narrow rounds"`).
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:150#"## Narrow rounds"`).
 Narrow limits what the round may change and which findings it answers; the
 re-review still covers the round's whole delta
-(`review-and-recovery.md:158#"re-review still covers the round's whole delta. A"`).
+(`review-and-recovery.md:155#"re-review still covers the round's whole delta. A"`).
 A redesign round, a split round, a round after a signal of that reference
 (the Round-2 halt rule, the escalation budget, the Fix-regression decision
 point) whose decision is not yet recorded, the re-entry after a misfire, and
 the round after a verified return on a falsified assumption are not narrow, and a doubt counts as not narrow
-(`review-and-recovery.md:163#"When in doubt, the round is not"`).
+(`review-and-recovery.md:160#"When in doubt, the round is not"`).
 The briefing declares the round with the optional `narrow_round` field of the
 input contract: the findings, a time budget and the mandatory probes, and
 optionally the replay scope, the checks the round may leave out (`skip`, a
 closed list of two) and the shared shapes it changes (`shape_change`) with the
 callers' tests to still run (`still_run`)
-(`review-and-recovery.md:167#"The briefing of a narrow round declares it with the"`).
+(`review-and-recovery.md:164#"The briefing of a narrow round declares it with the"`).
 A briefing without the field is not a narrow round, and a `constraints` line in
 the old text form is a finding of `validate-briefing`; the `time budget:` line
 is the exception, because a round that is not narrow states its budget there.
@@ -466,13 +466,13 @@ run mode `single` is open, recommends at most `accept_with_notes` or
 nor a negative round for the escalation budget, the orchestrator spawns a
 follow-up round with the open items, and findings the review reports count
 as they would without the checkpoint
-(`review-and-recovery.md:235#"The stop by itself is neither a misfire"`).
+(`review-and-recovery.md:232#"The stop by itself is neither a misfire"`).
 Under any budget the round keeps the probe per fixed finding,
 `class_closure`, the touched tests, the bundle check, the hygiene checks,
 the reviewer's `review_method` duties, and its probe replay in run mode
 `single`; a check that was not run is missing evidence, and the full suite
 runs before acceptance against the accepted head
-(`review-and-recovery.md:240#"Never droppable under a time budget, in a narrow round or any other: the"`).
+(`review-and-recovery.md:237#"Never droppable under a time budget, in a narrow round or any other: the"`).
 
 The section is pinned as a whole. `test/docs-consistency.test.ts` records
 its text in the constant `NARROW_ROUNDS_SECTION`, one entry per heading,
@@ -511,21 +511,21 @@ re-install.
 
 Two rules scale ceremony without touching the gate above.
 
-Review method and tier by risk class (`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:85#"### Review method and reviewer tier by risk class"`):
+Review method and tier by risk class (`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:83#"### Review method and reviewer tier by risk class"`):
 the section maps a change class to a method and a reviewer tier in three rows and is
 the one place that does so. `adversarial` on the unsuffixed reviewer or
 `reviewer-xhigh` covers security judgment, sandbox or isolation code, installers
 and install or deploy scripts, hand-edited lockfiles, cross-major overrides, a
 change to the safety rules the repository declares as its core, and anything the
-operator flags high-risk (`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:92#"on the unsuffixed reviewer (high) or"`).
+operator flags high-risk (`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:90#"on the unsuffixed reviewer (high) or"`).
 `rigorous` on `reviewer-medium` covers all other code changes, tests and
 behaviour-changing configuration included, and all other changes to instruction,
 prompt, template, or policy files. `normal` on `reviewer-medium` covers a delta
 that "contains only explanatory documentation, comments, or citations and contains no source- or test-file edits and no semantic change to executable commands, configuration, policy, instructions, or behavior",
 and a delta that touches an instruction, policy, template, or prompt file is never docs-only for this mapping
-(`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:100#"a delta that contains only explanatory"`).
+(`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:98#"a delta that contains only explanatory"`).
 The rules under the rows: the tier a row names is the class default (a higher tier is the recorded non-default choice, a lower one is never chosen), and for the `adversarial` row, which names two tiers, the unsuffixed reviewer is the default and `reviewer-xhigh` the higher, recorded choice
-(`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:113#"tiers: the unsuffixed reviewer (high) is that row's default, and"`), a delta spanning classes takes its highest class and a
+(`packages/orchestrator-workflow/assets/skill/references/delegation-and-tiers.md:111#"tiers: the unsuffixed reviewer (high) is that row's default, and"`), a delta spanning classes takes its highest class and a
 doubt goes up, fix and delta rounds keep the task's class, the operator flag only
 raises, the docs-only closure in `review-and-recovery.md` is not a review round and is
 governed there, and the safety core is the one each repository declares, the kit's installed
@@ -533,7 +533,7 @@ trust boundary, outward-action, review-gate, and reviewer read-only rules includ
 The charter states none of this; it sits in `delegation-and-tiers.md`, and step 7
 of the detailed workflow points there.
 
-Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:316#"## Pinned-prose changes"`)
+Pinned-prose changes (`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:313#"## Pinned-prose changes"`)
 cover a change to documentation wording that a test pins or could pin. The
 section is installed into every consumer repository, so it states the pin
 model generically: tests pin the machine contract (return field names, enums
@@ -545,14 +545,14 @@ are listed in the header comment above the safety-core tests of
 `test/docs-consistency.test.ts` and in the CHANGELOG. The reason given for the
 bound is that
 "A prose mutant survives exactly when its bytes sit in no assertion"
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:320#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:317#"when its bytes sit in no assertion, so for prose outside the pinned set a"`),
 so rounds that hunt for the next unpinned sentence do not converge. The
 briefing's claim list is the contract plus the declared safety core, and it
 bounds the reviewer's prose mutant space; a survivor outside the list is a
 scope note in `residual_risks`, not a finding, unless the reviewer shows the
 sentence is load-bearing. The cap stays: "Cap test-adequacy review rounds on
 the change at two."
-(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:335#"Cap test-adequacy review rounds on the change at two."`),
+(`packages/orchestrator-workflow/assets/skill/references/review-and-recovery.md:332#"Cap test-adequacy review rounds on the change at two."`),
 where a test-adequacy round returns only `tests` findings of severity `low`
 or `medium` about pin gaps, and a round returning any other finding is an
 ordinary round outside the cap. Semantic findings are exempt from the bound

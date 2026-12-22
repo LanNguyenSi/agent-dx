@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -125,6 +125,33 @@ describe("packaged skill references", () => {
         expect(installedRules).toMatch(label);
       }
     }
+  });
+
+  it("points every linked section pointer at a heading of the linked file", () => {
+    const skill = join(ASSETS_DIR, "skill");
+    const files = [
+      join(skill, "SKILL.md"),
+      ...listSkillReferenceNames().map((n) => join(skill, "references", n)),
+    ];
+    const pointer = /section of(?: the)? \[[^\]]*\]\(([^)]+\.md)\)/g;
+    let found = 0;
+    const missing: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8").replace(/\s+/g, " ");
+      for (const match of text.matchAll(pointer)) {
+        found += 1;
+        const before = text.slice(0, match.index).toLowerCase().trimEnd();
+        const headings = readFileSync(join(dirname(file), match[1]!), "utf8")
+          .split("\n")
+          .filter((line) => /^#{1,4} /.test(line))
+          .map((line) => line.replace(/^#+ /, "").trim().toLowerCase());
+        if (!headings.some((heading) => before.endsWith(heading))) {
+          missing.push(`${file}: ${before.slice(-60)} -> ${match[1]}`);
+        }
+      }
+    }
+    expect(found).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
   });
 
   it("updates unedited references from the hash ledger", () => {

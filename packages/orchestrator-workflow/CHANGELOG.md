@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The cross-check of an implementer return in workflow step 6 (`references/evidence-and-probes.md`) is written as short lists and a table of findings instead of one long paragraph. The rules are unchanged.
 - Three more texts are shorter. The implementer prompt lists the slop, hygiene, bundle and drift checks once each, under "Before each commit" or "Before handback". The run-state reference starts at its Intent section and no longer repeats what `SKILL.md` and the role definitions say. The section on run-internal identifiers keeps the rule and the identifier formats; the documented check script for them is gone and nothing replaces it, so prompts and review are what finds such an identifier. The other rules are unchanged.
+- Section and step pointers in `SKILL.md` and `references/` that lead into another file now link to it, so a reader of one file can follow them; a test checks that a pointer of the form "the X section of" a linked file names a heading of that file. The `implementer-low` exclusion and the subagent misfire rule say what to do without retelling how they were measured; the measurements stay in the earlier entries of this changelog. No rule changes.
 
 ## [0.67.1] - 2026-12-21
 

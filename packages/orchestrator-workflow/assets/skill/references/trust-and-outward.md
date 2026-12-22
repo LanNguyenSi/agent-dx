@@ -5,7 +5,7 @@ outward-facing actions rule. This reference holds the detail behind both: how
 a runbook is selected and gets its authority, and the full outward-action
 list with the records around it. It builds on the charter and does not
 restate it; where it needs a charter rule it says so. Read it before any
-outward action, when selecting runbooks (step 3 of the skill), and whenever a
+outward action, when selecting runbooks (step 3 of [SKILL.md](../SKILL.md)), and whenever a
 runbook, a pin, or other repository content bears on how to work.
 
 ### Runbook selection

@@ -158,4 +158,4 @@ commit is not decided here.
 ### Test file of a red-first row
 
 A red-first row that needs a selector of its own is a valid reason for a new
-test file under T3 of the test rules.
+test file under T3 of the [test rules](test-rules.md).

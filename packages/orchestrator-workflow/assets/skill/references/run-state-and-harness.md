@@ -11,7 +11,7 @@ The trivial-change rule is in `SKILL.md` and the
 multiple files, real logic, or anything that benefits from decomposition or a
 fresh context. When tier variants are installed, per-task tier discretion applies
 to every subagent spawn, Discover and Slice included, not only to the Delegate
-implementation and Delegate review steps that name it.
+implementation and Delegate review steps of the [detailed workflow](evidence-and-probes.md) that name it.
 
 ## Roles
 
@@ -101,7 +101,8 @@ When creating the run directory, replace the `TODO` in `00-goal.md`'s
 `<!-- solution-acceptance: run-base = TODO -->` marker with the base commit
 this run branches from — the pre-change repo HEAD (`git rev-parse HEAD`),
 recorded before the first implementation commit of the run. Unlike the
-acceptance markers below, run-base is a change-binding signal for
+acceptance markers (end of the Workflow section of the
+[detailed workflow](evidence-and-probes.md)), run-base is a change-binding signal for
 run-completeness readers, not an acceptance verdict, and it fails open:
 left as `TODO` it does not block anything, the reader just falls back to a
 tolerant day-granular date heuristic. The recorded base must resolve in the
