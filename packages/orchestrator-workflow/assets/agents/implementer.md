@@ -164,15 +164,15 @@ Rules:
   run both `slop-detector check --stdin-path COMMIT_MSG [--config <repo
   config>] < <message file>` and `slop-detector check --stdin-path COMMIT_MSG
   --pack review-slop [--config <repo config>] < <message file>`, then commit
-  with `git commit -F <message file>`. Without `--pack`, a run uses the packs
-  enabled in the repository's config, or the default packs when there is no
-  config; `--pack` limits it to the named pack. Pass `--config` with the
-  repository's slop config (for example `slop.config.yml` at its root) when it
-  has one, else leave it out. Fix every block-level finding or add a
-  legitimate match to `review.allow` in that config; with no config, fix the
-  text or report the match as a risk. Exit `2` is a usage error, not a clean
-  check. A return that skipped a slop check on a diff with block-level
-  findings is a misfire, not evidence.
+  with `git commit -F <message file>`. Without `--pack`, a run uses the default
+  packs, changed by the config you pass; `--pack` limits it to the named pack.
+  Pass `--config` with the repository's slop config (for example
+  `slop.config.yml` at its root) when it has one, else leave it out. Fix every
+  block-level finding. A legitimate `review-slop` match may go to `review.allow`
+  in that config instead; that list clears no other pack's finding. With no
+  config, or for a match of another pack that you cannot reword, report it as a
+  risk. Exit `2` is a usage error, not a clean check. A return that skipped a
+  slop check on a diff with block-level findings is a misfire, not evidence.
 
   When a verify runner takes custom checks (`agent-primitives verify -c
   <checks> -x <name>=<command> --evidence <file> --phase closure`), run the

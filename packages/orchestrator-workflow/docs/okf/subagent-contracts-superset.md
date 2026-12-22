@@ -777,8 +777,8 @@ under the output structure; the rule is now part of the bullet that lists the
 checks before each commit and before handback): before committing, run `slop-detector`'s `review-slop` pack
 over every changed file and the commit message and fix every block-level
 finding first. The draft commit message is checked twice: without `--pack`
-(the packs the repository's config enables, or the default packs without a
-config, which is where a leaked tool-call tag is reported) and with `--pack
+(the default packs, changed by the repository's config,
+which is where a leaked tool-call tag is reported) and with `--pack
 review-slop`; the chain call before handback covers both for the commits of
 base..head
 (`packages/orchestrator-workflow/assets/agents/implementer.md:160#"The slop checks apply when slop-detector is available"`);

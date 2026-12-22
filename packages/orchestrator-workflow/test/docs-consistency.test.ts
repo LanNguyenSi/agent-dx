@@ -1543,7 +1543,7 @@ describe("the implementer prompt prescribes the slop-detector argv shapes the sl
 
   it("names the draft commit-message shape without --pack", () => {
     expect(implementerMd).toContain(
-      "`slop-detector check --stdin-path COMMIT_MSG [--config <repo config>] < <message file>`",
+      "run both `slop-detector check --stdin-path COMMIT_MSG [--config <repo config>] < <message file>` and `slop-detector",
     );
   });
 
