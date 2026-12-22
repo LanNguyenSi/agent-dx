@@ -37,6 +37,8 @@ const MODE = "<!-- solution-acceptance: mode = delegated -->";
 const OUTWARD = "<!-- outward: classes = none -->";
 const SPEC = "<!-- spec: ref = none -->";
 
+const unkeyed = (value: string) =>
+  `<!-- solution-acceptance: run-base = ${value} -->`;
 const keyed = (key: string, value: string) =>
   `<!-- solution-acceptance: run-base[${key}] = ${value} -->`;
 const outward = (value: string) => `<!-- outward: classes = ${value} -->`;
@@ -312,6 +314,56 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           replaceOnce(g, UNKEYED, `${NONE}\n${NONE}`),
           KEYED_PLACEHOLDER,
           keyed("agent-dx", SHA_B),
+        ),
+      code: "run-base-none-keyed",
+    },
+    {
+      name: "run-base none beside an indented keyed line in a code fence",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n${fenced(`\t${keyed("agent-dx", SHA_B)}`)}`,
+        ),
+      code: "run-base-none-keyed",
+    },
+    // The completeness reader takes the first unkeyed value anywhere in the
+    // file, so one beside `none` is a finding wherever it stands.
+    {
+      name: "run-base none below an unkeyed sha in a code fence, above a keyed line",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, `${fenced(unkeyed(SHA_A))}\n${NONE}`),
+          KEYED_PLACEHOLDER,
+          keyed("agent-dx", SHA_B),
+        ),
+      code: "run-base-none-keyed",
+      line: 4,
+    },
+    {
+      name: "run-base none below an unkeyed TODO in inline code in prose",
+      edit: (g) =>
+        replaceOnce(g, UNKEYED, `Write \`${unkeyed("TODO")}\` first.\n${NONE}`),
+      code: "run-base-none-keyed",
+      line: 3,
+    },
+    {
+      name: "run-base none beside an unkeyed sha in a multi-line HTML comment",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\n<!--\n${unkeyed(SHA_A)}\n-->`,
+        ),
+      code: "run-base-none-keyed",
+    },
+    {
+      name: "run-base none beside an unkeyed value split over three lines",
+      edit: (g) =>
+        replaceOnce(
+          replaceOnce(g, UNKEYED, NONE),
+          SPEC,
+          `${SPEC}\nsolution-acceptance:\nrun-base =\n${SHA_A}`,
         ),
       code: "run-base-none-keyed",
     },

@@ -783,10 +783,13 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     create: (alpha: string) => string[];
     edit?: (goal: string) => string;
     after: (sha: { alpha: string; beta: string }) => string[];
+    /** What precedes `run-base[beta]` on the output line. */
+    printed: string;
   }> = [
     {
       start: "none",
       create: () => ["--no-repo"],
+      printed: "run-base and ",
       after: ({ beta }) => [
         `<!-- solution-acceptance: run-base = ${beta} -->`,
         `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
@@ -796,6 +799,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       start: "TODO",
       create: () => ["--no-repo"],
       edit: (goal) => goal.replace("run-base = none", "run-base = TODO"),
+      printed: "",
       after: ({ beta }) => [
         "<!-- solution-acceptance: run-base = TODO -->",
         `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
@@ -804,6 +808,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     {
       start: "a sha",
       create: (alpha) => ["--repo", alpha],
+      printed: "",
       after: ({ alpha, beta }) => [
         `<!-- solution-acceptance: run-base = ${alpha} -->`,
         `<!-- solution-acceptance: run-base[alpha] = ${alpha} -->`,
@@ -814,7 +819,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
 
   it.each(bindRows)(
     "on a run with run-base $start: records the unkeyed and keyed run-base",
-    ({ create, edit, after }) => {
+    ({ create, edit, after, printed }) => {
       const ws = workspace();
       const alpha = repo(ws, "alpha");
       const beta = repo(ws, "beta");
@@ -830,6 +835,9 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       const result = cli(["run", "bind", beta, "--run", runDir], ws);
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
+      expect(result.stdout).toContain(
+        `\n${printed}run-base[beta]: ${head(beta)} (`,
+      );
       expect(goalMarkers(runDir).slice(0, -2)).toEqual(
         after({ alpha: head(alpha), beta: head(beta) }),
       );
@@ -888,7 +896,34 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     skip?: string;
     /** The run is created with --no-repo instead of bound to `bound`. */
     noRepo?: boolean;
+    /** A hand edit of 00-goal.md before the bind. */
+    edit?: (goal: string) => string;
   }> = [
+    {
+      // The bind would replace `none` and so end the finding unseen.
+      name: "a none run with a keyed line for another repository",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          `run-base = none -->\n<!-- solution-acceptance: run-base[alpha] = ${"a".repeat(40)} -->`,
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "beside it (lines 4)",
+    },
+    {
+      name: "a none run with a quoted unkeyed run-base",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none -->\n`solution-acceptance: run-base = TODO`",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "beside it (lines 4)",
+    },
     {
       name: "a repository already bound",
       args: (_ws, runDir, bound) => [bound, "--run", runDir],
@@ -954,7 +989,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
 
   it.for(refusals)(
     "refuses $name (exit $status) and leaves 00-goal.md as it was",
-    ({ args, status, message, skip, noRepo }, context) => {
+    ({ args, status, message, skip, noRepo, edit }, context) => {
       context.skip(skip !== undefined, skip);
       const ws = workspace();
       const bound = repo(ws, "alpha");
@@ -969,11 +1004,18 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
           ws,
         ).stdout,
       );
-      const goal = readFileSync(join(runDir, "00-goal.md"), "utf8");
+      const goalPath = join(runDir, "00-goal.md");
+      if (edit !== undefined) {
+        writeFileSync(goalPath, edit(readFileSync(goalPath, "utf8")));
+      }
+      const goal = readFileSync(goalPath, "utf8");
       const result = cli(["run", "bind", ...args(ws, runDir, bound)], ws);
       expect(result.status).toBe(status);
       expect(result.stderr).toContain(message);
       expect(readFileSync(join(runDir, "00-goal.md"), "utf8")).toBe(goal);
+      if (edit !== undefined) {
+        expect(existsSync(pointerOf(join(ws, "beta")))).toBe(false);
+      }
     },
   );
 });

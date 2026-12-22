@@ -507,13 +507,16 @@ export interface RunBindResult {
   runDir: string;
   repo: BoundRepo;
   pointer: PointerOutcome;
+  /** The unkeyed run-base was `none` and is now the repository's HEAD. */
+  replacedNone: boolean;
 }
 
 /**
  * Adds `run-base[<key>]` for one repository to an existing run (after the
  * run-base lines) and writes that repository's pointer. On a run with
  * `run-base = none` the repository's HEAD replaces `none` too. Exit 1 when the
- * run already has a marker for the key.
+ * run already has a marker for the key, or is a `none` run with other run-base
+ * text beside `none`.
  */
 export function runBind(options: RunBindOptions): RunBindResult {
   let runDir: string;
@@ -538,6 +541,11 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const repo = resolveRepo(resolve(options.cwd, options.repo));
   const text = readFileSync(goalPath, "utf8");
   const before = parseGoalMarkers(text);
+  // Replacing `none` would end the finding and keep what it reported.
+  const beside = before.issues.find((i) => i.code === "run-base-none-keyed");
+  if (beside !== undefined) {
+    throw new RunCommandError(`${goalPath}: ${beside.message}`);
+  }
   const lines = text.split("\n");
   const candidates = markerLines(text);
   const prefix = `<!-- solution-acceptance: run-base[${repo.key}]`;
@@ -589,7 +597,8 @@ export function runBind(options: RunBindOptions): RunBindResult {
     writeFileSync(goalPath, text);
     throw error;
   }
-  return { runDir, repo, pointer: outcomes([plan])[0] };
+  const replacedNone = before.runBase.value === NO_REPO_BASE;
+  return { runDir, repo, pointer: outcomes([plan])[0], replacedNone };
 }
 
 export interface RunCloseOptions {

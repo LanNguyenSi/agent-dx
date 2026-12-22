@@ -123,14 +123,19 @@ for that repository is silently missing).
 A run that changes no repository (analysis, measurement, verification, or work
 in a workspace root that is not a git work tree) records
 `<!-- solution-acceptance: run-base = none -->` instead; `run new --no-repo`
-writes it, with no keyed line and no pointer. Such a run never counts as the
-acceptance record of a repository change: `none` is no commit, so grounding-mcp's
-completeness reader blocks a change it finds this run for, also when the run
-merely sorts newest in that repository's own `.ai/runs/` and no pointer names
-another one. No keyed line stands beside `none`, because a keyed value would
-bind that repository; `run check` reports one. When such a run comes to change a
-repository after all, `run bind` records that repository's HEAD in place of
-`none`.
+writes it, with no keyed line and no pointer. grounding-mcp's completeness
+reader reads the whole file, so beside `none` no keyed line stands and no
+further `solution-acceptance: run-base = <value>` text, not in a code fence,
+comment or inline code either: the reader can take one as a binding. `run check`
+reports both, and `run bind` refuses a run that has either. A `none` run without
+that finding never counts as the acceptance record of a repository change:
+`none` is no commit, so the reader blocks a change it finds this run for, also
+when the run merely sorts newest in that repository's own `.ai/runs/` and no
+pointer names another one. When such a run comes to change a repository after
+all, `run bind` comes before the first change of that repository and records its
+HEAD in place of `none`. A verdict recorded before the bind does not cover that
+change: reset the acceptance markers in `05-review-findings.md` and
+`06-handoff.md` to `TODO` and have the change reviewed.
 
 ### Outward marker
 
@@ -296,7 +301,10 @@ done; 1: refused (the message names the reason); 2: usage error.
   lines of an existing run (default: the run the pointer in the current
   directory names) and writes its pointer. A key the run already has is
   refused. On a run with `run-base = none` that HEAD also replaces `none` as
-  the unkeyed run-base.
+  the unkeyed run-base, and the output says so; such a run with other run-base
+  text beside `none` is refused. Bind before the first change of the repository:
+  a verdict recorded earlier does not cover that change, so reset it and have
+  the change reviewed.
 - `orchestrator-workflow run close [<run-dir>] [--repo <path>]...` removes
   every pointer whose first non-empty line names the run (default: the run
   the pointer in the current directory names), in the `--repo` directories,
@@ -333,7 +341,7 @@ the strictest the readers share:
 
 | Marker line (whole line, single spaces) | Count | Finding when |
 |---|---|---|
-| `<!-- solution-acceptance: run-base = TODO -->`, `... = none -->` or `... = <40 lower-case hex> -->` | exactly one | missing, repeated, any other value; `TODO` is a warning, not a finding; `none` (the run binds no repository) is neither |
+| `<!-- solution-acceptance: run-base = TODO -->`, `... = none -->` or `... = <40 lower-case hex> -->` | exactly one | missing, repeated, any other value; `TODO` is a warning, not a finding; `none` (the run binds no repository) is neither; beside `none`, every other `solution-acceptance: run-base = <value>` text anywhere in the file |
 | `<!-- solution-acceptance: run-base[<repo>] = <40 lower-case hex> -->` | one per repository, none allowed | repeated key, value not 40 lower-case hex (`TODO` included), any other shape; a key of the form `<...>` is the template's placeholder and is ignored; beside `run-base = none` every other line of this shape, quoted in a code fence or HTML comment too |
 | `<!-- solution-acceptance: mode = single\|delegated\|batch -->` | exactly one | missing, repeated, any other value |
 | `<!-- outward: classes = none -->` or `... = push-branch, open-pr -->` (a comma-separated subset) | exactly one | missing, repeated, an empty entry, an unknown class, `none` next to another entry |
@@ -372,8 +380,9 @@ outward marker; apart from `TODO` and `none`, the unkeyed run-base takes only
 of either case (that reader knows no `none` and blocks it as a malformed
 run-base). The check is looser in two places: it skips keyed run-base markers
 inside fences and HTML comments, which a reader that scans the whole file for
-them would count (beside `run-base = none` it reports them), and it reports
-nothing for a near-miss run-base line (a list bullet, another letter case, extra
-dashes) that grounding-mcp's completeness reader blocks as malformed. Passing it
+them would count (beside `run-base = none` it reports them, and every further
+unkeyed run-base value too), and it reports nothing for a near-miss run-base
+line (a list bullet, another letter case, extra dashes) that grounding-mcp's
+completeness reader blocks as malformed. Passing it
 does not make a class granted; the grant conditions stay in
 [trust and outward](trust-and-outward.md).

@@ -22,9 +22,11 @@
  * that start inside a multi-line HTML comment are not markers.
  *
  * `run-base = none` marks a run that binds no repository (`run new
- * --no-repo`). Beside it every line with the shape of a keyed marker is a
- * finding, in a fence or a comment too: a reader of the whole file takes its
- * value and would bind that repository.
+ * --no-repo`). Beside it two things are findings, in a fence or a comment too,
+ * because grounding-mcp's completeness reader reads the whole file and would
+ * bind a repository by them: every line with the shape of a keyed marker, and
+ * every other `solution-acceptance: run-base = <value>` text, also inside a
+ * line, in inline code or across lines.
  *
  * Deviations from the other readers, on purpose. Stricter here: a missing or
  * unrecognised `mode`, a malformed or unknown `outward` value and a malformed
@@ -33,13 +35,13 @@
  * candidate is `outward` at a word boundary); grounding-mcp's
  * solution-verdict.ts accepts 7 to 40 hex of either case for the unkeyed
  * run-base, this one only 40 lower-case (beside `TODO` and `none`). That
- * reader knows no `none` and blocks it as a malformed run-base, so such a run
- * never accepts a repository change. Looser here: a reader that scans the
- * whole file counts keyed run-base markers inside fences and HTML comments,
- * this one skips them (except beside `none`); grounding-mcp's completeness
- * reader blocks a near-miss run-base line (a list bullet, another letter case,
- * extra dashes) as malformed, this one does not read such a line as a marker
- * at all.
+ * reader knows no `none` and blocks it as a malformed run-base, so a `none`
+ * run without a finding here never accepts a repository change. Looser here:
+ * a reader that scans the whole file counts run-base values inside fences and
+ * HTML comments, this one skips them (except beside `none`); grounding-mcp's
+ * completeness reader blocks a near-miss run-base line (a list bullet, another
+ * letter case, extra dashes) as malformed, this one does not read such a line
+ * as a marker at all.
  */
 
 export const RUN_MODES = ["single", "delegated", "batch"] as const;
@@ -179,6 +181,9 @@ const KEYED_LINE =
   /^<!-- solution-acceptance: run-base\[([^\s[\]]+)\] = (\S+) -->$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PLACEHOLDER_KEY = /^<[^<>]*>$/;
+// grounding-mcp's completeness reader takes the first match of this pattern
+// anywhere in the file: inside a line, a fence, a comment, or across lines.
+const UNKEYED_VALUE = /solution-acceptance:\s*run-base\s*=\s*\S+/g;
 
 export interface RunBase {
   /** `TODO`, `none`, a 40-hex sha, or null when no valid single marker exists. */
@@ -191,6 +196,15 @@ export interface RunBase {
 function isPlaceholderLine(text: string): boolean {
   const match = KEYED_LINE.exec(text);
   return match !== null && PLACEHOLDER_KEY.test(match[1]);
+}
+
+/** The lines on which an unkeyed run-base value starts, quoted ones included. */
+function unkeyedValueLines(everyLine: readonly SourceLine[]): SourceLine[] {
+  const text = everyLine.map((line) => line.text).join("\n");
+  return Array.from(
+    text.matchAll(UNKEYED_VALUE),
+    (match) => everyLine[text.slice(0, match.index).split("\n").length - 1],
+  );
 }
 
 /**
@@ -306,23 +320,34 @@ export function parseRunBase(
     keyed[key] = sha;
   }
 
-  const bindsNothing = unkeyed.some(
-    (line) => RUN_BASE_LINE.exec(line.text)?.[1] === NO_REPO_BASE,
+  const noneMarkers = new Set(
+    unkeyed
+      .filter((line) => RUN_BASE_LINE.exec(line.text)?.[1] === NO_REPO_BASE)
+      .map((line) => line.number),
   );
+  const bindsNothing = unkeyed.some((line) => noneMarkers.has(line.number));
   const beside = bindsNothing
-    ? everyLine.filter(
-        (line) =>
-          KEYED_CANDIDATE.test(line.text) && !isPlaceholderLine(line.text),
-      )
+    ? [
+        ...everyLine.filter(
+          (line) =>
+            KEYED_CANDIDATE.test(line.text) && !isPlaceholderLine(line.text),
+        ),
+        ...unkeyedValueLines(everyLine).filter(
+          (line) => !noneMarkers.has(line.number),
+        ),
+      ]
     : [];
   if (beside.length > 0) {
+    const numbers = [...new Set(beside.map((line) => line.number))].sort(
+      (a, b) => a - b,
+    );
     issues.push(
       issue(
         "finding",
         "run-base-none-keyed",
         "run-base",
-        beside[0].number,
-        `run-base is none (the run binds no repository) but keyed run-base lines stand beside it (lines ${beside.map((l) => l.number).join(", ")}); a keyed value binds a repository. Remove them, those quoted in a code fence or comment too`,
+        numbers[0],
+        `run-base is none (the run binds no repository) but keyed run-base lines or further unkeyed run-base values stand beside it (lines ${numbers.join(", ")}); grounding-mcp's completeness reader can take one as a binding. Remove or reword them, those in a code fence, comment or inline code too`,
       ),
     );
   }

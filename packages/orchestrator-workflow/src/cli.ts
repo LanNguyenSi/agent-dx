@@ -2183,7 +2183,7 @@ const runBindCommand = runCommand
       });
       return [
         `run: ${result.runDir}`,
-        `run-base[${result.repo.key}]: ${result.repo.head} (${result.repo.root})`,
+        `${result.replacedNone ? "run-base and " : ""}run-base[${result.repo.key}]: ${result.repo.head} (${result.repo.root})`,
         pointerLine(result.pointer),
       ];
     });
