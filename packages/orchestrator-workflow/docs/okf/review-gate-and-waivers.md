@@ -3,7 +3,7 @@ type: invariant
 title: Review gate and waiver semantics
 description: Review is never skipped; the severity ladder, waiver rules, and the Decision-column vocabulary that gate acceptance across policy, skill, and templates.
 tags: [review-gate, waivers, severity-ladder, decision-legend, misfire-rule]
-timestamp: 2026-12-22T09:33:56Z
+timestamp: 2026-12-22T09:41:36Z
 sources:
   - packages/orchestrator-workflow/assets/agents-md-section.md
   - packages/orchestrator-workflow/assets/agents/reviewer.md
@@ -31,7 +31,7 @@ bulk changes"
 (`packages/orchestrator-workflow/assets/agents-md-section.md:26#"not even for docs or bulk changes."`). The skill's entrypoint
 lets a trivial change be reviewed by the orchestrator itself
 instead of a spawned reviewer subagent, but restates the same floor: "review
-judgment is never skipped" (`packages/orchestrator-workflow/assets/skill/SKILL.md:17#"and reviewed directly by the orchestrator, but review judgment is never"`).
+judgment is never skipped" (`packages/orchestrator-workflow/assets/skill/SKILL.md:18#"and reviewed directly by the orchestrator, but review judgment is never"`).
 The run state and harness reference does not restate this floor: its Intent
 section points at `SKILL.md` and the detailed workflow for the trivial-change
 rule (`packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:8#"The trivial-change rule is in"`).

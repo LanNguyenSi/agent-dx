@@ -12,7 +12,8 @@ installed beside this file under `references/` and are part of this skill.
 
 ## Intent and roles
 
-Keep the primary agent focused on orchestration and delegate narrow execution.
+The primary agent plans, decides acceptance and hands off in every run mode; the
+Run mode section of [run-state and harness](references/run-state-and-harness.md) says who implements.
 Scale ceremony to the task: a trivial typo or one-line fix may be implemented
 and reviewed directly by the orchestrator, but review judgment is never
 skipped. For role boundaries, profile availability, and pinned model/effort

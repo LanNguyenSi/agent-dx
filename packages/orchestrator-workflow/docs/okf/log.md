@@ -1,5 +1,6 @@
 # Bundle log
 
+- 2026-12-22T09:41:36Z, re-verified after the two intent sentences on delegation were changed to follow the run mode (`model-preselection.md`, `review-gate-and-waivers.md`, `run-state-lifecycle-and-markers.md`, `subagent-contracts-superset.md`): no doc quotes them, only moved citations.
 - 2026-12-22T09:31:01Z, re-verified after the review of the pointer change: the misfire rule names the watchdog stall as its own misfire class again, citations moved (`install-fence-mechanics.md`, `review-gate-and-waivers.md`, `run-state-lifecycle-and-markers.md`, `subagent-contracts-superset.md`).
 - 2026-12-22T09:19:40Z, re-verified after the section and step pointers of the skill files became links and two passages dropped the story of their measurement (`install-fence-mechanics.md`, `model-preselection.md`, `review-gate-and-waivers.md`, `run-state-lifecycle-and-markers.md`, `subagent-contracts-superset.md`): moved citations follow their text, the misfire paragraphs quote the new wording.
 - 2026-12-22T08:57:53Z, re-verified after the review of the shortened texts: the Roles section says where each role is stated and the first check list names the draft commit message; citations below re-pointed with okf-kit repoint (`model-preselection.md`, `review-gate-and-waivers.md`, `run-state-lifecycle-and-markers.md`, `subagent-contracts-superset.md`).
