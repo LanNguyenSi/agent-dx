@@ -97,7 +97,7 @@ describe("implementer handback checks", () => {
     expect(point).toContain("bundle check over each configured bundle");
     expect(point).toContain("drift check over base..head");
     expect(chain()).toContain(
-      "adds the commit-message slop check over every commit of base..head",
+      "adds the commit-message slop check over every commit of base..head, both with and without `--pack review-slop`.",
     );
   });
 

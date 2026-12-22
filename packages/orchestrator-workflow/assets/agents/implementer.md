@@ -161,30 +161,35 @@ Rules:
   as `node packages/slop-detector/dist/cli.js`). Besides the changed files,
   check the draft commit message before committing, not the previous one: write
   it to a file outside the worktree (for example in your scratch directory),
-  run `slop-detector check --stdin-path COMMIT_MSG --pack review-slop [--config
-  <repo config>] < <message file>`, then commit with `git commit -F <message
-  file>`. Pass `--config` with the repository's slop config (for example
-  `slop.config.yml` at its root) when it has one, else leave it out. Fix every
-  block-level finding or add a legitimate match to `review.allow` in that
-  config; with no config, fix the text or report the match as a risk. Exit `2`
-  is a usage error, not a clean check. A return that skipped a slop check on a
-  diff with block-level findings is a misfire, not evidence.
+  run both `slop-detector check --stdin-path COMMIT_MSG [--config <repo
+  config>] < <message file>` and `slop-detector check --stdin-path COMMIT_MSG
+  --pack review-slop [--config <repo config>] < <message file>`, then commit
+  with `git commit -F <message file>`. Without `--pack`, a run uses the packs
+  enabled in the repository's config, or the default packs when there is no
+  config; `--pack` limits it to the named pack. Pass `--config` with the
+  repository's slop config (for example `slop.config.yml` at its root) when it
+  has one, else leave it out. Fix every block-level finding or add a
+  legitimate match to `review.allow` in that config; with no config, fix the
+  text or report the match as a risk. Exit `2` is a usage error, not a clean
+  check. A return that skipped a slop check on a diff with block-level
+  findings is a misfire, not evidence.
 
   When a verify runner takes custom checks (`agent-primitives verify -c
   <checks> -x <name>=<command> --evidence <file> --phase closure`), run the
   checks listed for each point as one chain call, not one call each, not after
   every edit. The first chain adds the verify checks the acceptance criteria
-  name. The second runs after the last commit, immediately before handback, and
-  adds the commit-message slop check over every commit of base..head. When you
-  do not commit, it runs after the last edit, with the hygiene check over the
-  worktree instead of the committed range. When base..head holds no commit,
-  report the drift check and the commit-message check as not applicable, not as
-  passes. A further commit or edit makes the chain's result stale; run it
-  again. For a red check read that check's own log. The bundle check's exit
-  code covers errors only: read its finding count from the full log and compare
-  with the base count your briefing names; a higher count or a newly stale doc
-  is a finding. Report every chain check under `tests.executed` with its
-  envelope path or its exact command and exit code.
+  name. The second runs after the last commit, immediately before handback,
+  and adds the commit-message slop check over every commit of base..head, both
+  with and without `--pack review-slop`. When you do not commit, it runs after
+  the last edit, with the hygiene check over the worktree instead of the
+  committed range. When base..head holds no commit, report the drift check and
+  the commit-message check as not applicable, not as passes. A further commit
+  or edit makes the chain's result stale; run it again. For a red check read
+  that check's own log. The bundle check's exit code covers errors only: read
+  its finding count from the full log and compare with the base count your
+  briefing names; a higher count or a newly stale doc is a finding. Report
+  every chain check under `tests.executed` with its envelope path or its exact
+  command and exit code.
 - Only claim a check, in a comment, a commit message, or your report, that
   you ran yourself. Never write run-internal identifiers (criterion, task,
   decision, or review round IDs from the run files) into code, comments,

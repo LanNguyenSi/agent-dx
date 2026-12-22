@@ -541,6 +541,35 @@ describe("the argv shapes the orchestrator-workflow implementer prompt prescribe
     expect(withConfig.stdout).not.toContain("F1");
     expect(withConfig.status).toBe(0);
   });
+
+  it("`check --stdin-path COMMIT_MSG < <message file>` reports a leaked tool-call tag that the `--pack review-slop` shape misses", () => {
+    const message = path.join(tmp, "msg.txt");
+    fs.writeFileSync(message, "fix(pack): tidy the scan\n\n</invoke>\n");
+    const args = ["check", "--stdin-path", "COMMIT_MSG"];
+    const all = runCli(args, { stdinFromFile: message });
+    expect(all.stdout).toContain("agent-tics/stray-invoke-tag");
+    expect(all.status).toBe(1);
+
+    const limited = runCli([...args, "--pack", "review-slop"], {
+      stdinFromFile: message,
+    });
+    expect(limited.stdout).not.toContain("agent-tics");
+    expect(limited.status).toBe(0);
+  });
+
+  it("`check --stdin-path COMMIT_MSG --config <repo config> < <message file>` runs the packs the config enables", () => {
+    const message = path.join(tmp, "msg.txt");
+    fs.writeFileSync(message, "fix(pack): address F1\n\n</invoke>\n");
+    const cfg = path.join(tmp, "repo-slop.config.yml");
+    fs.writeFileSync(cfg, "packs:\n  review-slop: true\n");
+    const { stdout, status } = runCli(
+      ["check", "--stdin-path", "COMMIT_MSG", "--config", cfg],
+      { stdinFromFile: message },
+    );
+    expect(stdout).toContain("agent-tics/stray-invoke-tag");
+    expect(stdout).toContain("F1");
+    expect(status).toBe(1);
+  });
 });
 
 // `check --fail-on <block|warn>` chooses the severity that ends the run
