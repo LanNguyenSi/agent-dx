@@ -182,6 +182,7 @@ Run `npm run build` first so `dist/mcp.js` exists.
 | `-c, --config <file>` | built-in defaults | Path to a `slop.config.yml` / `.json`. |
 | `-p, --pack <pack>` | the packs enabled in the config (`agent-tics` and `prose-slop` without one) | Only run this pack. Repeat the flag, or pass a comma-separated list, for more than one. A named pack runs even when it is off by default. An unknown pack id exits `2`. |
 | `-f, --format <fmt>` | `text` | `text` or `json`. |
+| `--fail-on <level>` | `block` | Severity that ends the run with exit `1`: `block` or `warn`. With `warn`, a run that holds no `block` finding but at least one `warn` finding also exits `1`. `info` findings never fail the run. An unknown value is a usage error and exits `2`. |
 | `--explain` | off | Print each rule's rationale alongside its violation. |
 | `--stdin-path <path>` | `<stdin>` | Filename assumed for content read from stdin, used for prose-vs-code detection and path globs. |
 
@@ -250,11 +251,11 @@ Every argument a `check` is given is either scanned (it adds to `filesScanned`) 
 
 | Code | Meaning                                                                                 |
 | ---- | --------------------------------------------------------------------------------------- |
-| 0    | No `block`-severity violations. `warn` and `info` are reported but do not fail the run. |
-| 1    | At least one `block`-severity violation.                                                |
-| 2    | CLI usage or input error: a missing or invalid config, a path that does not exist, an unknown pack id, `--stdin-path` given together with a path, or stdin with nothing to read; or the report could not be written to stdout for a reason other than a closed reader (a full disk, a bad descriptor); or a config regex or glob did not finish within the match time bound (`docs/configuration.md`, "Regex and glob bounds"), in which case the scan still ran to the end and the report is complete, with the over-bound patterns listed in `warnings` and `overBound` and named on one stderr line; or a parser refused a scanned file (`docs/configuration.md`, "Parse bounds": a parse that did not finish within the parse time bound, or a workflow file over the workflow parse limit), reported the same way and listed in `unparsed` as well. The composite action treats this exit code as a failure of the CLI; when stdout carries a well-formed summary with a non-empty `overBound`, it first prints the warnings and the violation annotations, then fails with an `::error` that names the patterns and files. |
+| 0    | No violation at or above the `--fail-on` threshold (default `block`). With the default, `warn` and `info` are reported but do not fail the run; with `--fail-on warn`, only `info` is reported without failing. |
+| 1    | At least one violation at or above the `--fail-on` threshold (default `block`).         |
+| 2    | CLI usage or input error: a missing or invalid config, a path that does not exist, an unknown pack id, an unknown `--fail-on` value, `--stdin-path` given together with a path, or stdin with nothing to read; or the report could not be written to stdout for a reason other than a closed reader (a full disk, a bad descriptor); or a config regex or glob did not finish within the match time bound (`docs/configuration.md`, "Regex and glob bounds"), in which case the scan still ran to the end and the report is complete, with the over-bound patterns listed in `warnings` and `overBound` and named on one stderr line; or a parser refused a scanned file (`docs/configuration.md`, "Parse bounds": a parse that did not finish within the parse time bound, or a workflow file over the workflow parse limit), reported the same way and listed in `unparsed` as well. The composite action treats this exit code as a failure of the CLI; when stdout carries a well-formed summary with a non-empty `overBound`, it first prints the warnings and the violation annotations, then fails with an `::error` that names the patterns and files. |
 
-A reader that closes early (`slop-detector check . -f json | head -c 10`) does not change the exit code: the run still ends with 0 or 1 by its verdict.
+A reader that closes early (`slop-detector check . -f json | head -c 10`) does not change the exit code: the run still ends with 0 or 1 by its verdict. The exit 2 of a usage, over-bound or refused-parse error wins over the `--fail-on` verdict: such a run exits `2` whatever the option says.
 
 ## Roadmap
 

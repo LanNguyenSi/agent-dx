@@ -7,7 +7,7 @@ Full `slop.config.yml` schema, severity overrides, the path-pattern anchor rule,
 Each rule has a default severity:
 
 - `block`: exits non-zero in CLI, fails pre-commit / CI checks. Used where a match is almost never legitimate: leaked tool-call tags, machine-bound paths and configured org markers in instruction files, all six `workflow-slop` rules, and run-local review finding ids and round references. `slop-detector list-rules` shows each rule's default.
-- `warn`: surfaced but does not fail. Default for stylistic rules.
+- `warn`: surfaced but does not fail by default. Default for stylistic rules. A caller that treats warnings as mandatory runs `slop-detector check --fail-on warn`: a run then exits `1` as well when it holds at least one `warn` finding (`block` being the other value and the default; see the [CLI reference](integration.md#cli-reference)).
 - `info`: listed but treated as advisory. Used for rules that have legitimate counter-examples.
 
 Promote any rule to `block` (or downgrade to `info`) per repo:

@@ -543,6 +543,242 @@ describe("the argv shapes the orchestrator-workflow implementer prompt prescribe
   });
 });
 
+// `check --fail-on <block|warn>` chooses the severity that ends the run
+// with exit 1. `block` (the default, and the explicit value) keeps
+// today's verdict: only `block` findings fail the run. `warn` also fails
+// a run whose findings are all warnings. Each row of the verdict table
+// below is one input combination (finding severity x option value) and
+// pins the exit code plus the summary counts in the same JSON run, so a
+// row cannot silently gain a second finding and still pass. A refused
+// value (unknown, differently cased, empty, or `info`, which only the
+// action's `severity-threshold` accepts) ends as a usage error with exit
+// 2 and nothing scanned, like the unknown `--pack` cases above.
+describe("cli check --fail-on", () => {
+  function warnOnlyArgs(): string[] {
+    const file = path.join(tmp, "warn-only.md");
+    fs.writeFileSync(file, "It is important to note that this fails.\n");
+    return ["check", file, "--pack", "prose-slop"];
+  }
+  function infoOnlyArgs(): string[] {
+    const file = path.join(tmp, "info-only.txt");
+    fs.writeFileSync(file, "Co-Authored-By: Claude <noreply@anthropic.com>\n");
+    const cfg = path.join(tmp, "info.config.yml");
+    fs.writeFileSync(
+      cfg,
+      "rules:\n  agent-tics/coauthored-by-claude:\n    enabled: true\n",
+    );
+    return ["check", file, "--pack", "agent-tics", "--config", cfg];
+  }
+  function blockOnlyArgs(): string[] {
+    const file = path.join(tmp, "block-only.md");
+    fs.writeFileSync(file, "F1 landed in review round 2.\n");
+    return ["check", file, "--pack", "review-slop"];
+  }
+  // A workflow file over `MAX_WORKFLOW_PARSE_BYTES` (1 MiB in
+  // src/packs/workflow-slop.ts): its parse is refused on size before the
+  // text is parsed, so it lands in `overBound` and the run exits 2 at the
+  // over-bound branch, ahead of the `--fail-on` verdict. The header keeps
+  // it a workflow file (`.github/workflows/*.yml`); the padding only has
+  // to push the byte count past the limit, which is checked before the
+  // parse. Written here, never committed as a fixture.
+  function overBoundWorkflowPath(): string {
+    const dir = path.join(tmp, ".github", "workflows");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "big.yml");
+    const header =
+      "name: big\non:\n  workflow_dispatch: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n";
+    fs.writeFileSync(file, `${header}# ${"x".repeat(1024 * 1024 + 1024)}\n`);
+    return file;
+  }
+
+  type Summary = {
+    blockCount: number;
+    warnCount: number;
+    infoCount: number;
+    warnings?: string[];
+  };
+
+  const OPTION_FORMS: Array<{ label: string; argv: string[] }> = [
+    { label: "without the option", argv: [] },
+    { label: "with --fail-on block", argv: ["--fail-on", "block"] },
+    { label: "with --fail-on warn", argv: ["--fail-on", "warn"] },
+  ];
+
+  const verdictRows: Array<{
+    label: string;
+    args: () => string[];
+    counts: Pick<Summary, "blockCount" | "warnCount" | "infoCount">;
+    exit: [number, number, number];
+  }> = [
+    {
+      label: "warn-only finding exits 0 by default and 1 under --fail-on warn",
+      args: warnOnlyArgs,
+      counts: { blockCount: 0, warnCount: 1, infoCount: 0 },
+      exit: [0, 0, 1],
+    },
+    {
+      label: "info-only finding exits 0 whatever the option says",
+      args: infoOnlyArgs,
+      counts: { blockCount: 0, warnCount: 0, infoCount: 1 },
+      exit: [0, 0, 0],
+    },
+    {
+      label: "block findings exit 1 whatever the option says",
+      args: blockOnlyArgs,
+      counts: { blockCount: 2, warnCount: 0, infoCount: 0 },
+      exit: [1, 1, 1],
+    },
+  ];
+
+  for (const row of verdictRows) {
+    OPTION_FORMS.forEach((form, i) => {
+      it(`${row.label} (${form.label})`, () => {
+        const { stdout, stderr, status } = runCli([
+          ...row.args(),
+          ...form.argv,
+          "-f",
+          "json",
+        ]);
+        expect(stderr).toBe("");
+        const summary = JSON.parse(stdout) as Summary;
+        expect(summary.blockCount).toBe(row.counts.blockCount);
+        expect(summary.warnCount).toBe(row.counts.warnCount);
+        expect(summary.infoCount).toBe(row.counts.infoCount);
+        expect(status).toBe(row.exit[i]);
+      });
+    });
+  }
+
+  for (const value of ["bogus", "info", "info,warn", "WARN", ""]) {
+    it(`--fail-on ${value === "" ? "(empty)" : `"${value}"`} is a usage error (exit 2) naming the option, nothing scanned`, () => {
+      const { stdout, stderr, status } = runCli([
+        ...warnOnlyArgs(),
+        "--fail-on",
+        value,
+      ]);
+      expect(status).toBe(2);
+      expect(stdout).toBe("");
+      expect(stderr).toContain(`--fail-on "${value}"`);
+      expect(stderr).toMatch(/expected one of block, warn/);
+      expect(stderr.trimEnd().split("\n")).toHaveLength(1);
+    });
+  }
+
+  it("a summary warning (unmatched glob) is not a finding: exit 0 under --fail-on warn", () => {
+    const file = path.join(tmp, "quiet.md");
+    fs.writeFileSync(file, "A plain sentence.\n");
+    const cfg = path.join(tmp, "globs.config.yml");
+    fs.writeFileSync(
+      cfg,
+      'placement:\n  instructionGlobs:\n    - "NOSUCH-*.md"\n',
+    );
+    const { stdout, status } = runCli([
+      "check",
+      file,
+      "--pack",
+      "placement-slop",
+      "--config",
+      cfg,
+      "--fail-on",
+      "warn",
+      "-f",
+      "json",
+    ]);
+    const summary = JSON.parse(stdout) as Summary;
+    expect(summary.warnCount).toBe(0);
+    expect(
+      (summary.warnings ?? []).some((w) => w.includes("matched no scanned")),
+    ).toBe(true);
+    expect(status).toBe(0);
+  });
+
+  it("the usage-error exit 2 wins over the option: unknown --pack alongside --fail-on warn", () => {
+    const file = path.join(tmp, "warn-only.md");
+    fs.writeFileSync(file, "It is important to note that this fails.\n");
+    const { stderr, status } = runCli([
+      "check",
+      file,
+      "--pack",
+      "ui-slp",
+      "--fail-on",
+      "warn",
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain('unknown pack "ui-slp"');
+  });
+
+  // The over-bound / refused-parse exit 2 (the branch above the verdict in
+  // src/cli.ts) is decided before the verdict and must win over the
+  // option: an over-bound workflow file exits 2 under --fail-on warn
+  // whether or not the run also carries a warn finding (which on its own
+  // would be a 1).
+  it("an over-bound workflow file exits 2 under --fail-on warn (over-bound wins over the verdict)", () => {
+    const { stderr, status } = runCli([
+      "check",
+      overBoundWorkflowPath(),
+      "--pack",
+      "workflow-slop",
+      "--fail-on",
+      "warn",
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain(
+      "over the 1048576-byte (1 MiB) parse limit for a workflow file",
+    );
+  });
+
+  it("an over-bound workflow file still exits 2 under --fail-on warn when the run also has a warn finding", () => {
+    const warnFile = path.join(tmp, "warn-alongside.md");
+    fs.writeFileSync(warnFile, "It is important to note that this fails.\n");
+    const { stdout, stderr, status } = runCli([
+      "check",
+      overBoundWorkflowPath(),
+      warnFile,
+      "--pack",
+      "workflow-slop",
+      "--pack",
+      "prose-slop",
+      "--fail-on",
+      "warn",
+    ]);
+    // The run does hold a warn finding, so exit 1 is a real alternative.
+    expect(stdout).toContain("warn-alongside.md");
+    expect(stdout).toContain("prose-slop/");
+    expect(status).toBe(2);
+    expect(stderr).toContain(
+      "over the 1048576-byte (1 MiB) parse limit for a workflow file",
+    );
+  });
+
+  // The report text is what a human or a log reader sees; the option only
+  // scales the exit code, so a warn-only run prints the identical report
+  // with and without --fail-on warn, and the report is not empty.
+  it("a warn-only text report is identical with and without --fail-on warn, and not empty", () => {
+    const without = runCli(warnOnlyArgs());
+    const withWarn = runCli([...warnOnlyArgs(), "--fail-on", "warn"]);
+    expect(without.stdout).not.toBe("");
+    expect(withWarn.stdout).toBe(without.stdout);
+    expect(withWarn.stderr).toBe(without.stderr);
+  });
+
+  // The verdict (and so the option) is computed the same way for stdin as
+  // for a file path: warn-only text on stdin fails under --fail-on warn.
+  it("warn-only text on stdin fails under --fail-on warn (the verdict counts stdin too)", () => {
+    const args = [
+      "check",
+      "--stdin-path",
+      "COMMIT_MSG",
+      "--pack",
+      "prose-slop",
+    ];
+    const input = "It is important to note that this fails.\n";
+    const without = runCli(args, { input });
+    const withWarn = runCli([...args, "--fail-on", "warn"], { input });
+    expect(without.status).toBe(0);
+    expect(withWarn.status).toBe(1);
+  });
+});
+
 // A payload larger than the pipe buffer, written to a real pipe whose reader
 // starts late, is delivered whole: the CLI must not exit before its stdout
 // has drained. Runs the built `dist/cli.js`, since the cut-off comes from the
