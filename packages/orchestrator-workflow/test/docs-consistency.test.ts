@@ -1517,13 +1517,13 @@ describe("the explorer output contract is byte-identical between explorer.md and
 });
 
 /**
- * The implementer prompt's pre-return review-slop bullet prescribes two argv
+ * The implementer prompt's pre-return review-slop bullet prescribes argv
  * shapes of the slop-detector CLI. Another package consumes them: its CLI
  * source and its CLI test run exactly these shapes end to end, and name this
- * prompt as the origin of the interface. So the two shapes are a published
+ * prompt as the origin of the interface. So these shapes are a published
  * interface and are pinned here, without the prose around them.
  */
-describe("the implementer prompt prescribes the two slop-detector argv shapes the slop-detector package runs", () => {
+describe("the implementer prompt prescribes the slop-detector argv shapes the slop-detector package runs", () => {
   const implementerMd = unwrap(readAsset("agents/implementer.md"));
 
   it("names the changed-files shape", () => {
@@ -1535,6 +1535,15 @@ describe("the implementer prompt prescribes the two slop-detector argv shapes th
   it("names the draft commit-message shape", () => {
     expect(implementerMd).toContain(
       "`slop-detector check --stdin-path COMMIT_MSG --pack review-slop [--config <repo config>] < <message file>`",
+    );
+    expect(implementerMd).toContain(
+      "then commit with `git commit -F <message file>`",
+    );
+  });
+
+  it("names the draft commit-message shape without --pack", () => {
+    expect(implementerMd).toContain(
+      "run both `slop-detector check --stdin-path COMMIT_MSG [--config <repo config>] < <message file>` and `slop-detector",
     );
   });
 
