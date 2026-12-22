@@ -730,7 +730,7 @@ describe("cli check --fail-on", () => {
   it("an over-bound workflow file still exits 2 under --fail-on warn when the run also has a warn finding", () => {
     const warnFile = path.join(tmp, "warn-alongside.md");
     fs.writeFileSync(warnFile, "It is important to note that this fails.\n");
-    const { stderr, status } = runCli([
+    const { stdout, stderr, status } = runCli([
       "check",
       overBoundWorkflowPath(),
       warnFile,
@@ -741,6 +741,9 @@ describe("cli check --fail-on", () => {
       "--fail-on",
       "warn",
     ]);
+    // The run does hold a warn finding, so exit 1 is a real alternative.
+    expect(stdout).toContain("warn-alongside.md");
+    expect(stdout).toContain("prose-slop/");
     expect(status).toBe(2);
     expect(stderr).toContain(
       "over the 1048576-byte (1 MiB) parse limit for a workflow file",
