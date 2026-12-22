@@ -542,7 +542,7 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const text = readFileSync(goalPath, "utf8");
   const before = parseGoalMarkers(text);
   // Replacing `none` would end the finding and keep what it reported.
-  const beside = before.issues.find((i) => i.code === "run-base-none-keyed");
+  const beside = before.issues.find((i) => i.code === "run-base-none-value");
   if (beside !== undefined) {
     throw new RunCommandError(`${goalPath}: ${beside.message}`);
   }

@@ -106,7 +106,7 @@ grounding-mcp's completeness reader blocks a change it finds the run for
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:132#"reader blocks a change it finds this run for").
 `run check` reports a keyed line or a further unkeyed run-base value beside
 `none`, one quoted in a code fence, comment or inline code included
-(packages/orchestrator-workflow/src/run-state.ts:347#"run-base-none-keyed"),
+(packages/orchestrator-workflow/src/run-state.ts:347#"run-base-none-value"),
 and `run bind` refuses such a run; otherwise it replaces `none` with the bound
 repository's HEAD.
 

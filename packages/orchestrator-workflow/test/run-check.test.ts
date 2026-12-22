@@ -264,7 +264,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           KEYED_PLACEHOLDER,
           keyed("agent-dx", SHA_B),
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
       line: 4,
     },
     {
@@ -275,7 +275,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           KEYED_PLACEHOLDER,
           keyed("agent-dx", "TODO"),
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none beside a keyed line in the old colon form",
@@ -285,7 +285,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           KEYED_PLACEHOLDER,
           `<!-- solution-acceptance: run-base[agent-dx]: ${SHA_A} -->`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none beside a keyed line in a code fence",
@@ -295,7 +295,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           SPEC,
           `${SPEC}\n${fenced(keyed("agent-dx", SHA_B))}`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none beside a keyed line in a multi-line HTML comment",
@@ -305,7 +305,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           SPEC,
           `${SPEC}\n<!--\n${keyed("agent-dx", SHA_B)}\n-->`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none repeated, beside a keyed line",
@@ -315,7 +315,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           KEYED_PLACEHOLDER,
           keyed("agent-dx", SHA_B),
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none beside an indented keyed line in a code fence",
@@ -325,7 +325,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           SPEC,
           `${SPEC}\n${fenced(`\t${keyed("agent-dx", SHA_B)}`)}`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     // The completeness reader takes the first unkeyed value anywhere in the
     // file, so one beside `none` is a finding wherever it stands.
@@ -337,14 +337,14 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           KEYED_PLACEHOLDER,
           keyed("agent-dx", SHA_B),
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
       line: 4,
     },
     {
       name: "run-base none below an unkeyed TODO in inline code in prose",
       edit: (g) =>
         replaceOnce(g, UNKEYED, `Write \`${unkeyed("TODO")}\` first.\n${NONE}`),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
       line: 3,
     },
     {
@@ -355,7 +355,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           SPEC,
           `${SPEC}\n<!--\n${unkeyed(SHA_A)}\n-->`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base none beside an unkeyed value split over three lines",
@@ -365,7 +365,7 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
           SPEC,
           `${SPEC}\nsolution-acceptance:\nrun-base =\n${SHA_A}`,
         ),
-      code: "run-base-none-keyed",
+      code: "run-base-none-value",
     },
     {
       name: "run-base TODO beside a keyed line in a code fence",

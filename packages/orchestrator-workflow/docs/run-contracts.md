@@ -85,5 +85,6 @@ reader, each the stricter or the simpler reading:
   markers of `00-goal.md`, and the run directory is the one named to the
   command. A run with `run-base = none` (it binds no repository) closes like
   any other; that it accepts no repository change is for the completeness
-  reader to enforce.
+  reader to enforce, which holds only while no other run-base value stands
+  beside `none` (`run check` reports one as a finding).
 - Findings carry a line number where the file has one to name.

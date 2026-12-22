@@ -344,7 +344,7 @@ export function parseRunBase(
     issues.push(
       issue(
         "finding",
-        "run-base-none-keyed",
+        "run-base-none-value",
         "run-base",
         numbers[0],
         `run-base is none (the run binds no repository) but keyed run-base lines or further unkeyed run-base values stand beside it (lines ${numbers.join(", ")}); grounding-mcp's completeness reader can take one as a binding. Remove or reword them, those in a code fence, comment or inline code too`,
