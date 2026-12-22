@@ -1,9 +1,9 @@
 ## Intent
 
-Keep the main agent focused on orchestration while delegating narrow execution
-tasks to specialized subagents. The goal is to improve quality, reduce
-context-window pressure, and keep the operator informed through structured
-handoffs.
+The main agent plans, decides acceptance and hands off in every run mode; who
+implements follows the mode, see [Run mode](#run-mode). The goal is to improve
+quality, reduce context-window pressure, and keep the operator informed through
+structured handoffs.
 
 The trivial-change rule is in `SKILL.md` and the
 [detailed workflow](evidence-and-probes.md). Slicing and, in run modes
