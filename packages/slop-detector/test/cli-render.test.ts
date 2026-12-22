@@ -234,6 +234,31 @@ describe("cli-render/renderText terminal escapes", () => {
     });
   }
 
+  // The GitHub runner reads `##[command]` anywhere in a log line, so no text
+  // field may carry the sequence through. The path has it twice.
+  it("breaks up every ##[ in a path, rule id, message, rationale and warning", () => {
+    const text = renderText(
+      summary({
+        warnings: ["w ##[warning]"],
+        violations: [
+          violation({
+            path: "##[error]d/##[group].md",
+            ruleId: "r##[debug]",
+            message: "m ##[command]",
+            rationale: "why ###[section]",
+          }),
+        ],
+        blockCount: 1,
+      }),
+      true,
+    );
+    expect(text).toContain("warning: w #\\x23[warning]\n");
+    expect(text).toContain("\n#\\x23[error]d/#\\x23[group].md\n");
+    expect(text).toContain("  r#\\x23[debug]  m #\\x23[command]\n");
+    expect(text).toContain("↪ why ##\\x23[section]\n");
+    expect(text).not.toContain("##[");
+  });
+
   it("keeps a line feed in a warning on its own line", () => {
     const text = renderText(summary({ warnings: ["w\nFORGED"] }), false);
     expect(text).toContain("warning: w\\nFORGED\n");
