@@ -348,12 +348,12 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       line: 3,
     },
     {
-      name: "run-base none beside an unkeyed sha in a multi-line HTML comment",
+      name: "run-base none beside an unkeyed sha without spaces in a multi-line HTML comment",
       edit: (g) =>
         replaceOnce(
           replaceOnce(g, UNKEYED, NONE),
           SPEC,
-          `${SPEC}\n<!--\n${unkeyed(SHA_A)}\n-->`,
+          `${SPEC}\n<!--\nsolution-acceptance:run-base=${SHA_A}\n-->`,
         ),
       code: "run-base-none-value",
     },

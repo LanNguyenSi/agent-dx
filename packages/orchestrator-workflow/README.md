@@ -355,8 +355,8 @@ the repository's HEAD in place of `none`. Bind before the first change of that
 repository. With no keyed line or further run-base value beside `none` (`run
 check` reports either), such a run is never the acceptance record of a
 repository change. Exit codes: 0 done, 1 refused, 2 usage error. Details: the
-skill's
-`references/run-state-and-harness.md`, section "Creating and binding a run".
+skill's `references/run-state-and-harness.md`, section "Creating and binding a
+run".
 
 Reads one run directory and reports, without writing: the run files its mode
 requires and the grammar of the `run-base`, `mode`, `outward` and `spec`
