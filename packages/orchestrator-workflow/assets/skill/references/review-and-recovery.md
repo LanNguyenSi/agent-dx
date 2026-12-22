@@ -26,13 +26,13 @@ completed step. For the near-instant, no-tool-activity signal specifically,
 prefer resume over a fresh respawn: send the same subagent a message that
 explicitly repeats the original assignment rather than a generic retry,
 since resume keeps the subagent's prior turn in context while a fresh spawn
-starts cold and risks the same misfire again. With that signal
-(a return within seconds, zero tool calls, harness or system boilerplate
-instead of the output contract), fall back to a fresh respawn only if the
-resume attempt itself misfires the same way. A mid-run watchdog stall (the
-subagent goes idle partway through a run rather than returning
-near-instantly) is outside this resume-over-respawn preference: answer it
-with a fresh, explicitly constrained respawn. Record every misfire in
+starts cold and risks the same misfire again. That signal is a return within
+seconds, zero tool calls, harness or system boilerplate instead of the output
+contract. Fall back to a fresh respawn only if the resume attempt itself
+misfires the same way. A mid-run watchdog stall (the subagent goes idle partway
+through a run rather than returning near-instantly) is a structurally different
+misfire class, outside this resume-over-respawn preference: answer it with a
+fresh, explicitly constrained respawn. Record every misfire in
 `03-decisions.md`. This matters most for review: a misfired review is not a
 review and never satisfies the review gate, since review is never skipped.
 A pull request that step 6 of the [detailed workflow](evidence-and-probes.md)

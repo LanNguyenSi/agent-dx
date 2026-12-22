@@ -127,13 +127,15 @@ describe("packaged skill references", () => {
     }
   });
 
+  // Covers the form "the X section of [title](file.md)" only.
   it("points every linked section pointer at a heading of the linked file", () => {
     const skill = join(ASSETS_DIR, "skill");
     const files = [
       join(skill, "SKILL.md"),
       ...listSkillReferenceNames().map((n) => join(skill, "references", n)),
     ];
-    const pointer = /section of(?: the)? \[[^\]]*\]\(([^)]+\.md)\)/g;
+    const pointer =
+      /section of(?: the)? \[[^\]]*\]\(([^)#]+\.md)(?:#[^)]*)?\)/g;
     let found = 0;
     const missing: string[] = [];
     for (const file of files) {
@@ -145,12 +147,12 @@ describe("packaged skill references", () => {
           .split("\n")
           .filter((line) => /^#{1,4} /.test(line))
           .map((line) => line.replace(/^#+ /, "").trim().toLowerCase());
-        if (!headings.some((heading) => before.endsWith(heading))) {
+        if (!headings.some((heading) => before.endsWith(`the ${heading}`))) {
           missing.push(`${file}: ${before.slice(-60)} -> ${match[1]}`);
         }
       }
     }
-    expect(found).toBeGreaterThan(0);
+    expect(found).toBeGreaterThanOrEqual(18);
     expect(missing).toEqual([]);
   });
 

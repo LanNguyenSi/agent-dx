@@ -181,11 +181,13 @@ directory and the subagents.
    | Flagged ref | A signal to investigate, not a misfire by itself: first establish who moved it (e.g. host push or audit events, or ask the operator). When that cannot be established, treat the ref as a misfire and report it to the operator. When a subagent of the run moved it, the end of this step applies. |
    | Pull request on the task branch that the orchestrator did not open | Likewise a signal, not a misfire by itself: first establish who opened it (e.g. its author and host audit events, or ask the operator). When a subagent of the run opened it, or that cannot be established, treat it as a misfire and report it to the operator. |
 
-   The subagent misfire rule is in [review and recovery](review-and-recovery.md). The author field names the host account, not the agent behind it: for an
+   The author field names the host account, not the agent behind it: for an
    account the run's subagents can act through (e.g. the orchestrator's or
    operator's, or a shared bot or service account), the author alone does not
    establish a third party, so confirm the opener with the operator or treat it
    as not established.
+
+   The subagent misfire rule is in [review and recovery](review-and-recovery.md).
 
    Records in `03-decisions.md`:
 
