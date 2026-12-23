@@ -164,6 +164,8 @@ describe("config", () => {
       // left out: it is what carries the scanned text raw, and it is what the
       // warning would otherwise put at the start of a line.
       expect(stderr).not.toContain("^^");
+      // Nor the colon that led into it.
+      expect(stderr).not.toMatch(/:$/m);
       expect(stderr).not.toContain("##[");
       expect(stderr).not.toContain("::error::hi: !foo a");
     },

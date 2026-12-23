@@ -498,24 +498,33 @@ describe("code-slop/phantom-import", () => {
       ["actually-phantom"],
       1,
     ],
+    [
+      "sits in a directory whose name puts the :: command form on a new line",
+      `packages:\n  - "packages/*"\nbad: [ !a x, !b x, !c x, !d x, !e x, !f x ]\n`,
+      ["actually-phantom"],
+      6,
+      "d\n::error::dir",
+    ],
   ])(
     "phantom-import reads a pnpm-workspace.yaml that %s",
-    (_name, manifest, flagged, warningLines) => {
+    (_name, manifest, flagged, warningLines, rootName = "") => {
+      const root = join(tmpDir, rootName);
+      mkdirSync(root, { recursive: true });
       writeFileSync(
-        join(tmpDir, "package.json"),
+        join(root, "package.json"),
         JSON.stringify({ name: "root", private: true }),
       );
-      const workspace = join(tmpDir, "pnpm-workspace.yaml");
+      const workspace = join(root, "pnpm-workspace.yaml");
       writeFileSync(workspace, manifest);
       for (const name of ["sib", "app"]) {
-        const dir = join(tmpDir, "packages", name);
+        const dir = join(root, "packages", name);
         mkdirSync(dir, { recursive: true });
         writeFileSync(
           join(dir, "package.json"),
           JSON.stringify({ name: `@ws/${name}` }),
         );
       }
-      const filePath = join(tmpDir, "packages", "app", "x.ts");
+      const filePath = join(root, "packages", "app", "x.ts");
       const source = `import s from "@ws/sib";\nimport q from "actually-phantom";\n`;
       writeFileSync(filePath, source);
       // The parser warns about the workspace manifest with `emitWarning`,
@@ -546,9 +555,17 @@ describe("code-slop/phantom-import", () => {
       const stderrLines = stderr === "" ? [] : stderr.trimEnd().split("\n");
       expect(stderrLines).toHaveLength(warningLines);
       if (warningLines === 0) return;
+      // The path as the report shows it: the line feed flattened and the
+      // second colon of the pair it would have put at a line start escaped.
+      const shown = workspace.replace("\n::", "\\n:\\x3a:");
       expect(stderr).toContain(
-        `slop-detector: warning: ${workspace}: the YAML parser: `,
+        `slop-detector: warning: ${shown}: the YAML parser: `,
       );
+      if (rootName !== "") {
+        expect(stderr).toContain(
+          `slop-detector: warning: ${shown}: the YAML parser: 1 further warning(s) not shown\n`,
+        );
+      }
       expect(stderr).not.toMatch(
         /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
       );

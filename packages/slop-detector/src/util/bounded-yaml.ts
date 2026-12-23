@@ -51,7 +51,8 @@ function warningLine(filePath: string, warning: unknown): string {
     warning instanceof Error
       ? `${warning.name}: ${warning.message}`
       : String(warning);
-  const firstLine = (text.split("\n", 1)[0] ?? "").trim();
+  // The colon that led into the excerpt goes with it.
+  const firstLine = (text.split("\n", 1)[0] ?? "").trim().replace(/:$/, "");
   const shown = sanitizeForLine(firstLine) || "warning";
   return `slop-detector: warning: ${sanitizeForLine(filePath)}: the YAML parser: ${shown}\n`;
 }
