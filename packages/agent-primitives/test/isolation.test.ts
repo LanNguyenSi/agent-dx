@@ -880,12 +880,12 @@ describe("beginWorktree / cleanupWorktree", () => {
     expect(calls).toHaveLength(8);
     // The registry listing taken before `worktree add` is the first call
     // and a read-only one.
-    expect(calls[0]![1].slice(6, 9)).toEqual([
+    expect(calls[0]![1].slice(8, 11)).toEqual([
       "worktree",
       "list",
       "--porcelain",
     ]);
-    expect(calls.slice(-2).map((call) => call[1].slice(6))).toEqual([
+    expect(calls.slice(-2).map((call) => call[1].slice(8))).toEqual([
       ["rev-parse", "--git-dir"],
       ["rev-parse", "--git-common-dir"],
     ]);
@@ -898,6 +898,7 @@ describe("beginWorktree / cleanupWorktree", () => {
         "-c",
         "gc.auto=0",
       ]);
+      expect(args.slice(6, 8)).toEqual(["-c", "core.fsmonitor=false"]);
     }
     const contentWriteCalls = calls
       .map((call) => call[1])
@@ -908,7 +909,7 @@ describe("beginWorktree / cleanupWorktree", () => {
       );
     expect(contentWriteCalls).toHaveLength(2);
     for (const args of contentWriteCalls) {
-      expect(args.slice(6, 10)).toEqual([
+      expect(args.slice(8, 12)).toEqual([
         "-c",
         "core.autocrlf=false",
         "-c",
@@ -1116,7 +1117,7 @@ describe("beginWorktree / cleanupWorktree", () => {
       // signal.
       const calls = gitCalls();
       expect(calls.length).toBe(8);
-      expect(calls[0]![1].slice(6, 9)).toEqual([
+      expect(calls[0]![1].slice(8, 11)).toEqual([
         "worktree",
         "list",
         "--porcelain",

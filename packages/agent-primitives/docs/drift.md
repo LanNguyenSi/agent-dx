@@ -47,6 +47,35 @@ diff started from; it equals `base_sha` when `--base` is an ancestor of
 `--head`, and is `null` when the two share no merge-base (the trees are
 then diffed from `base_sha` directly, as the warning says).
 
+## How git is run
+
+`drift` answers about the repository that contains `-C`, `--cwd`. The
+variables that would point git at another repository or ref store are not
+handed to it: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`,
+`GIT_REF_STORAGE_FORMAT` and `GIT_REFERENCE_BACKEND`, nor are the four
+`GIT_*_PATHSPECS` switches. Other `GIT_*` variables (`GIT_CONFIG_*`
+included) are kept. Objects that are visible only through one of these
+variables (the quarantine of a receive hook, say) are therefore not found.
+
+No configured diff program is run. The range diff is taken with
+`--no-ext-diff --no-textconv --submodule=short`, so `diff.external`,
+`diff.<driver>.command`, `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF`
+are neither started nor able to change the result. `--submodule=short` is
+git's default; with `diff.submodule=diff` the changes inside a submodule
+are therefore not read, only the change of its commit id. A program named
+in `core.fsmonitor` is not started.
+
+Each git call is limited to 300 s. A call that reaches the limit ends the
+command with a `usage_error` (exit `2`) that names the git subcommand and
+the limit; it is never read as "not found" or turned into a warning. The
+limit is per call, not for the command as a whole. git runs in a process
+group of its own, which is killed at the limit and when the CLI process is
+killed. For the same reason Ctrl-C does not reach a running git call, and
+neither `SIGINT` nor `SIGTERM` sent to the CLI cuts the run short: it goes
+on until its git calls have returned or one has reached its limit.
+
 Removed-identifier extraction is a regex over one diff line, not a
 parser, and is prototype scope: a top-level or exported TS/JS
 declaration (`export? default? declare? abstract? async?
@@ -243,8 +272,8 @@ trailing `...` marker when longer - and on an allowlisted entry
 `status` reuses the package's own verify-shaped values rather than
 inventing new ones: `ok` (no site reported, exit `0`), `fail` (at least
 one site reported, exit `1`), `usage_error` (`cwd` outside a git work
-tree, `--base`/`--head` not a real revision, or `git diff` itself
-failed, exit `2`).
+tree, `--base`/`--head` not a real revision, `git diff` itself
+failed, or a git call reached its limit, exit `2`).
 
 Known limits, on top of the ones named above: only tracked content at
 `--head` is ever scanned (`git grep` on that revision), so an untracked

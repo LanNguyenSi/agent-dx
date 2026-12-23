@@ -1034,7 +1034,10 @@ function gitArgv(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<RunArgvResult> {
-  return runArgv("git", gitDirArgs(cwd, probeGitArgv(args)), {
+  // No program named in `core.fsmonitor` is started. The `-c` also reaches
+  // the git children of these calls (`worktree add` checks out through one).
+  const argv = probeGitArgv(["-c", "core.fsmonitor=false", ...args]);
+  return runArgv("git", gitDirArgs(cwd, argv), {
     cwd: gitChildCwd(),
     logDir: runDir,
     logFileName,
@@ -1382,8 +1385,20 @@ export async function beginWorktree(
       worktreePath,
     };
   }
+  // No diff program the repository or the environment names is run, so the
+  // file holds a patch `git apply` can read and not the program's output.
+  // `--submodule=short` (git's default) keeps `diff.submodule=diff` from
+  // starting a second `git diff` in a submodule, which takes neither flag.
   const diffResult = await runGit(
-    ["diff", "HEAD", "--binary", `--output=${diffPath}`],
+    [
+      "diff",
+      "HEAD",
+      "--binary",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--submodule=short",
+      `--output=${diffPath}`,
+    ],
     "tracked-diff.log",
     root,
   );

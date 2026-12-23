@@ -80,7 +80,8 @@ untracked files match a test or backup pattern and are not compared; git
 add them to include them`) because adding them would put them in range;
 other untracked files are ignored. If `git status` (or, with `--worktree`,
 `git ls-files`) fails, a warning says so and the result, status and exit
-code stay as the comparison found them.
+code stay as the comparison found them. A call that reaches its limit is
+not such a failure; it ends the command (see "How git is run").
 
 `hygiene` never writes the index in any mode: the status query runs as
 `git --no-optional-locks status`, and `--worktree` compares with `git
@@ -97,11 +98,38 @@ is read as its target text (what the index stores for it), never followed;
 a directory or submodule is unreadable and skipped like an unreadable index
 entry; a file deleted in the working tree counts as deleted.
 
+## How git is run
+
+`hygiene` answers about the repository that contains `-C`, `--cwd`. The
+variables that would point git at another repository or ref store are not
+handed to it: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+`GIT_NAMESPACE`, `GIT_PREFIX`, `GIT_REF_STORAGE_FORMAT` and
+`GIT_REFERENCE_BACKEND`, nor are the four `GIT_*_PATHSPECS` switches. Other
+`GIT_*` variables (`GIT_CONFIG_*` included) are kept.
+
+`GIT_INDEX_FILE` is dropped too, except with `--staged`, where the index is
+one side of the comparison: in a `git commit` hook it names the index the
+commit is made from (for `git commit <path>` and `git commit -a` not the
+repository's own index file), so `hygiene --staged` judges what that commit
+will hold. It is read as given, also when `-C` names another repository.
+
+A program named in `core.fsmonitor` is not started. Each git call is
+limited to 300 s. A call that reaches the limit ends the command with a
+`usage_error` (exit `2`) that names the git subcommand and the limit; it is
+never read as "not found" or "no such file", nor turned into a warning. The
+limit is per call, not for the command as a whole. git runs in a process
+group of its own, which is killed at the limit and when the CLI process is
+killed. For the same reason Ctrl-C does not reach a running git call, and
+neither `SIGINT` nor `SIGTERM` sent to the CLI cuts the run short: it goes
+on until its git calls have returned or one has reached its limit.
+
 ## Findings
 
 Each finding is `{ kind, path, detail, ... }`. Any finding makes the result
 `status: "fail"` (exit `1`); no finding is `ok` (exit `0`); an unusable
-argument or revision is a usage error (exit `2`).
+argument or revision, or a git call that reached its limit, is a usage
+error (exit `2`).
 
 - `backup_file`: a file that newly acquires a backup-style basename in the
   range: one the range adds, or renames or copies from a name that did not

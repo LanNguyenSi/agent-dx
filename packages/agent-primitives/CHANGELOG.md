@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`drift` and `hygiene` answer about the repository named by `-C`, and end when git hangs.** `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX` and the ref-format variables from the calling environment no longer reach git, and neither does `GIT_INDEX_FILE`, except with `hygiene --staged`, which keeps reading the index a `git commit` hook names. Each git call is now limited to 300 s; a call that reaches it ends the command with a usage error (exit `2`) naming the git subcommand and the limit, also where a failed call is otherwise a warning or a skipped file. git runs in a process group of its own, so Ctrl-C no longer reaches a running git call: the run goes on until the call returns or reaches the limit.
+
+### Security
+
+- **`drift` and `probe -i worktree` no longer run a diff program the repository or the environment names.** `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF` were started by the range diff of `drift` and by the tracked-diff sync of `probe`, and could change the outcome: `drift` reported `ok` for a removed name a doc still cites, and the probe copy did not receive the local change. Both diffs now pass `--no-ext-diff --no-textconv --submodule=short`; with `diff.submodule=diff`, `drift` no longer reads the changes inside a submodule. A program named in `core.fsmonitor` is no longer started by `hygiene` or `probe -i worktree`, and the git calls of `drift` switch it off as well.
+
 ## [0.28.2] - 2026-12-22
 
 ### Fixed

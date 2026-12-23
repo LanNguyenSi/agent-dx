@@ -16,7 +16,7 @@ import {
   UNCOMMITTED_FILES_CAP,
 } from "../src/hygiene/index.js";
 import { UsageError } from "../src/envelope.js";
-import { spawnCli } from "./helpers/spawn-cli.js";
+import { CLI_PATH, spawnCli } from "./helpers/spawn-cli.js";
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -3498,4 +3498,262 @@ describe("hygiene mode combinations", () => {
     expect(r.status).toBe("ok");
     expect(r.head).toBe("HEAD~1");
   });
+});
+
+/** A base with two PHPUnit methods and a head that dropped one; the tree
+ * is clean. */
+function droppedMethodRepo(): { repo: string; base: string } {
+  const { repo, base } = phpRepo();
+  write(repo, "tests/FooTest.php", PHP_ONE_METHOD);
+  commitAll(repo, "drop");
+  return { repo, base };
+}
+
+describe("hygiene: core.fsmonitor", () => {
+  it.each([{}, { staged: true }, { worktree: true }])(
+    "starts no program it names (%o)",
+    (mode) => {
+      const { repo, base } = droppedMethodRepo();
+      const marker = path.join(repo, ".git", "fsmonitor-ran");
+      const program = path.join(repo, ".git", "fsmonitor.sh");
+      fs.writeFileSync(program, `#!/bin/sh\necho run >> "${marker}"\n`, {
+        mode: 0o755,
+      });
+      git(repo, ["config", "core.fsmonitor", program]);
+
+      const r = hygiene({ cwd: repo, base, ...mode });
+
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(r.status).toBe("fail");
+    },
+  );
+});
+
+describe("hygiene: ambient variables that choose another repository", () => {
+  it.each([
+    { name: "GIT_DIR", rel: ".git", mode: {} },
+    { name: "GIT_DIR", rel: ".git", mode: { staged: true } },
+    { name: "GIT_WORK_TREE", rel: "", mode: {} },
+    { name: "GIT_COMMON_DIR", rel: ".git", mode: {} },
+    { name: "GIT_OBJECT_DIRECTORY", rel: ".git/objects", mode: {} },
+    { name: "GIT_REFERENCE_BACKEND", rel: ".git", mode: {} },
+    { name: "GIT_INDEX_FILE", rel: ".git/index", mode: {} },
+    { name: "GIT_INDEX_FILE", rel: ".git/index", mode: { worktree: true } },
+  ])(
+    "gives the same result when $name names another one ($mode)",
+    ({ name, rel, mode }) => {
+      const { repo, base } = droppedMethodRepo();
+      const other = initRepo();
+      const target = path.join(other, rel);
+      const value =
+        name === "GIT_REFERENCE_BACKEND" ? `files://${target}` : target;
+      const expected = hygiene({ cwd: repo, base, ...mode });
+      expect(expected.status).toBe("fail");
+      expect(expected.warnings).toEqual([]);
+
+      const saved = process.env[name];
+      process.env[name] = value;
+      try {
+        expect(hygiene({ cwd: repo, base, ...mode })).toEqual(expected);
+      } finally {
+        if (saved === undefined) delete process.env[name];
+        else process.env[name] = saved;
+      }
+    },
+  );
+
+  it("does not find a commit of another repository through GIT_ALTERNATE_OBJECT_DIRECTORIES", () => {
+    const { repo } = droppedMethodRepo();
+    const other = initRepo();
+    write(other, "x.txt", "x\n");
+    commitAll(other, "other");
+    const foreign = git(other, ["rev-parse", "HEAD"]).trim();
+    const saved = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = path.join(
+      other,
+      ".git",
+      "objects",
+    );
+    try {
+      expect(() => hygiene({ cwd: repo, base: foreign })).toThrow(
+        "hygiene: --base revision not found",
+      );
+    } finally {
+      if (saved === undefined) {
+        delete process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+      } else process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = saved;
+    }
+  });
+});
+
+describe("hygiene --staged in a real pre-commit hook", () => {
+  it.each([
+    { tree: "main checkout", how: "git commit <path>", linked: false },
+    { tree: "main checkout", how: "git commit -a", linked: false },
+    { tree: "linked worktree", how: "git commit <path>", linked: true },
+    { tree: "linked worktree", how: "git commit -a", linked: true },
+  ])(
+    "judges the index of the commit being made: $how in a $tree",
+    ({ how, linked }) => {
+      const repo = initRepo();
+      let work = repo;
+      if (linked) {
+        work = `${repo}-linked`;
+        tmpDirs.push(work);
+        git(repo, ["worktree", "add", "-q", "-b", "side", work]);
+      }
+      const out = path.join(repo, ".git", "hook-result.json");
+      fs.writeFileSync(
+        path.join(repo, ".git", "hooks", "pre-commit"),
+        `#!/bin/sh\n"${process.execPath}" "${CLI_PATH}" -C . hygiene --base HEAD --staged > "${out}"\nexit 0\n`,
+        { mode: 0o755 },
+      );
+      const all = how === "git commit -a";
+      if (all) {
+        // `-a` adds this one to the commit; the index on disk only holds
+        // the intention.
+        write(work, "added.bak", "x\n");
+        git(work, ["add", "-N", "added.bak"]);
+        git(work, ["commit", "-q", "-a", "-m", "change"]);
+      } else {
+        // Staged, but not part of a commit of `src/a.ts`.
+        write(work, "stale.bak", "x\n");
+        git(work, ["add", "stale.bak"]);
+        write(work, "src/a.ts", "export const a = 2;\n");
+        git(work, ["commit", "-q", "-m", "change", "src/a.ts"]);
+      }
+
+      const result = JSON.parse(fs.readFileSync(out, "utf8")) as {
+        status: string;
+        findings: { kind: string; path: string }[];
+      };
+      expect(result.findings.map((f) => `${f.kind}:${f.path}`)).toEqual(
+        all ? ["backup_file:added.bak"] : [],
+      );
+      expect(result.status).toBe(all ? "fail" : "ok");
+    },
+  );
+});
+
+describe("hygiene: a git call that reaches its limit", () => {
+  /** A `git` that hangs, with a child of its own, on a call whose arguments
+   * contain `match`, records both process ids and hands every other call to
+   * the real git. The `sleep` ends on its own, so a run without a limit
+   * fails the test instead of hanging it. */
+  function hangingGit(match: string): { binDir: string; pids: string } {
+    const binDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "agent-primitives-git-hang-"),
+    );
+    tmpDirs.push(binDir);
+    const pids = path.join(binDir, "pids");
+    const real = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    fs.writeFileSync(
+      path.join(binDir, "git"),
+      `#!/bin/sh\ncase " $* " in\n  *"${match}"*) sleep 20 & echo "$$ $!" >> "${pids}"; wait; exit 0;;\nesac\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    return { binDir, pids };
+  }
+
+  function running(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  interface Row {
+    call: string;
+    sub: string;
+    match: (base: string, head: string) => string;
+    mode?: { worktree?: boolean };
+    /** The head shares no history with the base, which is what makes
+     * hygiene ask whether the clone is shallow. */
+    unrelated?: boolean;
+  }
+
+  /** One row per kind of call, among them those whose failure reads as "not
+   * found", as a warning or as "skip this file". */
+  const rows: Row[] = [
+    {
+      call: "commit lookup",
+      sub: "rev-parse",
+      match: () => " rev-parse --verify ",
+    },
+    { call: "merge-base", sub: "merge-base", match: () => " merge-base " },
+    {
+      call: "shallow lookup",
+      sub: "rev-parse",
+      match: () => " --is-shallow-repository",
+      unrelated: true,
+    },
+    { call: "range listing", sub: "diff", match: () => " --name-status " },
+    {
+      call: "base content",
+      sub: "show",
+      match: (base) => ` show ${base}:test/`,
+    },
+    {
+      call: "head content",
+      sub: "show",
+      match: (_base, head) => ` show ${head}:test/`,
+    },
+    { call: "removed lines", sub: "diff", match: () => " --numstat " },
+    { call: "uncommitted changes", sub: "status", match: () => " status " },
+    {
+      call: "untracked files",
+      sub: "ls-files",
+      match: () => " ls-files ",
+      mode: { worktree: true },
+    },
+  ];
+
+  it.each(rows)(
+    "ends with a usage error naming git $sub and the limit ($call), and leaves no process",
+    async ({ sub, match, mode, unrelated }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      if (unrelated === true) {
+        git(repo, ["checkout", "-q", "--orphan", "other"]);
+      }
+      write(repo, "docs/log.md", "entry new\n");
+      write(repo, "test/a.test.ts", 'it("one", () => {});\n');
+      commitAll(repo);
+      const head = git(repo, ["rev-parse", "HEAD"]).trim();
+      const { binDir, pids } = hangingGit(match(base, head));
+
+      const savedPath = process.env.PATH;
+      process.env.PATH = `${binDir}${path.delimiter}${savedPath ?? ""}`;
+      let error: unknown;
+      try {
+        hygiene({
+          cwd: repo,
+          base,
+          extendOnly: ["docs/log.md"],
+          gitTimeoutMs: 2000,
+          ...mode,
+        });
+      } catch (err) {
+        error = err;
+      } finally {
+        process.env.PATH = savedPath;
+      }
+
+      expect(error).toBeInstanceOf(UsageError);
+      expect((error as Error).message).toContain(
+        `hygiene: git ${sub} did not finish within the limit of 2 s per git call`,
+      );
+      // One line: the first call that reached the limit ended the run.
+      const lines = fs.readFileSync(pids, "utf8").trim().split("\n");
+      expect(lines).toHaveLength(1);
+      for (const pid of lines[0]!.split(" ").map(Number)) {
+        await expect.poll(() => running(pid), { timeout: 5000 }).toBe(false);
+      }
+    },
+    30_000,
+  );
 });

@@ -878,6 +878,113 @@ describe("probe(): worktree isolation syncs the working tree, not just HEAD", ()
     expect(result.baseline?.exitCode).toBe(0);
   });
 
+  // The configured program records its start and prints nothing: a diff
+  // taken through it would not carry the local change into the copy.
+  it.each([
+    {
+      name: "diff.<driver>.textconv",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "diff.probe.textconv", program]);
+      },
+    },
+    {
+      name: "diff.<driver>.command",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "diff.probe.command", program]);
+      },
+    },
+    {
+      name: "diff.external",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "diff.external", program]);
+      },
+    },
+    {
+      name: "GIT_EXTERNAL_DIFF",
+      configure: (_repo: string, program: string) => {
+        process.env.GIT_EXTERNAL_DIFF = program;
+      },
+    },
+    {
+      name: "core.fsmonitor",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "core.fsmonitor", program]);
+      },
+    },
+    {
+      // The inner `git diff` of `diff.submodule=diff` takes neither
+      // `--no-ext-diff` nor `--no-textconv`.
+      name: "diff.external of a submodule under diff.submodule=diff",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "diff.submodule", "diff"]);
+        git(path.join(repo, "sub"), ["config", "diff.external", program]);
+      },
+      submodule: true,
+    },
+  ])(
+    "starts no program named by $name and syncs the local change all the same",
+    async ({ configure, submodule }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      if (submodule === true) {
+        const { repo: lib } = initRepo();
+        git(repo, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          "-q",
+          lib,
+          "sub",
+        ]);
+        git(repo, ["-c", "commit.gpgsign=false", "commit", "-qm", "sub"]);
+        // The submodule moves on to a commit that changes a file, so the
+        // inner diff has something to hand to a program.
+        const sub = path.join(repo, "sub");
+        fs.appendFileSync(path.join(sub, "fixture.js"), "// moved\n");
+        git(sub, [
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "user.name=test",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-qam",
+          "moved",
+        ]);
+      }
+      fs.appendFileSync(path.join(repo, "fixture.js"), "\n// TRACKED_MARKER\n");
+      fs.writeFileSync(
+        path.join(repo, ".git", "info", "attributes"),
+        "*.js diff=probe\n",
+      );
+      const dir = makeTmpDir();
+      const marker = path.join(dir, "marker");
+      const program = path.join(dir, "program.sh");
+      fs.writeFileSync(program, `#!/bin/sh\necho run >> "${marker}"\n`, {
+        mode: 0o755,
+      });
+      const saved = process.env.GIT_EXTERNAL_DIFF;
+      configure(repo, program);
+      try {
+        const result = await probe(
+          baseOptions(repo, {
+            testCommand:
+              "node fixture.test.js && node -e \"if (!require('fs').readFileSync('fixture.js','utf8').includes('TRACKED_MARKER')) process.exit(1)\"",
+          }),
+        );
+
+        expect(fs.existsSync(marker)).toBe(false);
+        expect(result.baseline?.exitCode).toBe(0);
+        expect(result.status).toBe("killed");
+      } finally {
+        if (saved === undefined) delete process.env.GIT_EXTERNAL_DIFF;
+        else process.env.GIT_EXTERNAL_DIFF = saved;
+      }
+    },
+  );
+
   it("copies an untracked, non-ignored file to the worktree, and that file is what makes the mutant catchable", async () => {
     useLockDir();
     const { repo } = initRepo();
