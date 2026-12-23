@@ -10,11 +10,27 @@ const CONTROL_CHARS = new RegExp(
   "g",
 );
 
+// The two colons that open a workflow command. The runner trims white space
+// off the start of a log line and reads a command when what is left begins
+// with `::`, so the pair is broken up wherever a line starts with it, after
+// any amount of leading white space. The class is JavaScript's `\s`, which
+// covers the Unicode spaces the runner's trim removes (U+00A0, U+1680,
+// U+2000-U+200A, U+202F, U+205F, U+3000) and not only the space and the tab,
+// without the line feed: with it, a run of empty lines would be scanned again
+// from each of its lines. The controls in that class (CR, VT, FF, the line and
+// paragraph separators) are already shown as escapes by the pass above, and
+// `^` with `m` makes the rule apply at the start of every line of a
+// multi-line field, not only of the first.
+const LINE_OPENING_COMMAND = /^([^\S\n]*)::/gm;
+
 /**
  * Replace each control character with a visible escape: `\xNN` for C0 and
  * DEL, `\uNNNN` for C1 and the Unicode separators. Each `##[`, the older
  * form of a workflow command that the GitHub runner reads anywhere in a log
- * line, becomes `#\x23[`. Newline and tab and every other character are
+ * line, becomes `#\x23[`. A line that would begin with the current form of a
+ * command (`::`, after any leading white space) shows its second colon as
+ * `\x3a`, so `::error::x.md` reads `:\x3a:error::x.md`; a `::` elsewhere in a
+ * line is left as it is. Newline and tab and every other character are
  * returned unchanged.
  */
 export function sanitizeForTerminal(s: string): string {
@@ -25,7 +41,11 @@ export function sanitizeForTerminal(s: string): string {
         ? `\\x${code.toString(16).padStart(2, "0")}`
         : `\\u${code.toString(16).padStart(4, "0")}`;
     })
-    .replace(/##\[/g, "#\\x23[");
+    .replace(/##\[/g, "#\\x23[")
+    .replace(
+      LINE_OPENING_COMMAND,
+      (_match, leading: string) => `${leading}:\\x3a:`,
+    );
 }
 
 /**

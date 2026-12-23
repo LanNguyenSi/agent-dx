@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -472,45 +472,107 @@ describe("code-slop/phantom-import", () => {
     "",
   ].join("\n");
   it.each([
-    ["is valid", 'packages:\n  - "packages/*"\n', ["actually-phantom"]],
-    ["has a syntax error", "packages: [\n", ["@ws/sib", "actually-phantom"]],
+    ["is valid", 'packages:\n  - "packages/*"\n', ["actually-phantom"], 0],
+    ["has a syntax error", "packages: [\n", ["@ws/sib", "actually-phantom"], 0],
     [
       "has an alias with no anchor",
       "packages: *nope\n",
       ["@ws/sib", "actually-phantom"],
+      0,
     ],
     [
       "has more aliases than the parser resolves",
       MANY_ALIASES,
       ["@ws/sib", "actually-phantom"],
+      0,
+    ],
+    [
+      "carries an unresolved tag on a line that starts with the :: command form",
+      'packages:\n  - "packages/*"\n::error::hi: !foo a\n',
+      ["actually-phantom"],
+      1,
+    ],
+    [
+      "carries a collection key whose warning quotes the ##[ form",
+      '? [ ::k::1, "##[warn]" ]\n: v\npackages:\n  - "packages/*"\n',
+      ["actually-phantom"],
+      1,
+    ],
+    [
+      "sits in a directory whose name puts the :: command form on a new line",
+      `packages:\n  - "packages/*"\nbad: [ !a x, !b x, !c x, !d x, !e x, !f x ]\n`,
+      ["actually-phantom"],
+      6,
+      "d\n::error::dir",
     ],
   ])(
     "phantom-import reads a pnpm-workspace.yaml that %s",
-    (_name, manifest, flagged) => {
+    (_name, manifest, flagged, warningLines, rootName = "") => {
+      const root = join(tmpDir, rootName);
+      mkdirSync(root, { recursive: true });
       writeFileSync(
-        join(tmpDir, "package.json"),
+        join(root, "package.json"),
         JSON.stringify({ name: "root", private: true }),
       );
-      writeFileSync(join(tmpDir, "pnpm-workspace.yaml"), manifest);
+      const workspace = join(root, "pnpm-workspace.yaml");
+      writeFileSync(workspace, manifest);
       for (const name of ["sib", "app"]) {
-        const dir = join(tmpDir, "packages", name);
+        const dir = join(root, "packages", name);
         mkdirSync(dir, { recursive: true });
         writeFileSync(
           join(dir, "package.json"),
           JSON.stringify({ name: `@ws/${name}` }),
         );
       }
-      const filePath = join(tmpDir, "packages", "app", "x.ts");
+      const filePath = join(root, "packages", "app", "x.ts");
       const source = `import s from "@ws/sib";\nimport q from "actually-phantom";\n`;
       writeFileSync(filePath, source);
-      const v = run("code-slop/phantom-import", {
-        path: filePath,
-        text: source,
-        kind: "code",
-      });
+      // The parser warns about the workspace manifest with `emitWarning`,
+      // which writes to stderr with the offending line of the file quoted
+      // under it, raw. The warning is said as one sanitized line and the
+      // findings are what the manifest says, warning or no warning.
+      const writes: string[] = [];
+      const spy = vi
+        .spyOn(process.stderr, "write")
+        .mockImplementation((chunk) => {
+          writes.push(String(chunk));
+          return true;
+        });
+      let v: ReturnType<typeof run>;
+      try {
+        v = run("code-slop/phantom-import", {
+          path: filePath,
+          text: source,
+          kind: "code",
+        });
+      } finally {
+        spy.mockRestore();
+      }
       expect(
         v.map((x) => /`([^`]+)`/.exec(x.message)?.[1] ?? x.message),
       ).toEqual(flagged);
+      const stderr = writes.join("");
+      const stderrLines = stderr === "" ? [] : stderr.trimEnd().split("\n");
+      expect(stderrLines).toHaveLength(warningLines);
+      if (warningLines === 0) return;
+      // The path as the report shows it: the line feed flattened and the
+      // second colon of the pair it would have put at a line start escaped.
+      const shown = workspace.replace("\n::", "\\n:\\x3a:");
+      expect(stderr).toContain(
+        `slop-detector: warning: ${shown}: the YAML parser: `,
+      );
+      if (rootName !== "") {
+        expect(stderr).toContain(
+          `slop-detector: warning: ${shown}: the YAML parser: 1 further warning(s) not shown\n`,
+        );
+      }
+      expect(stderr).not.toMatch(
+        /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
+      );
+      expect(stderr).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      expect(stderr).not.toContain("^^");
+      expect(stderr).not.toContain("##[");
+      expect(stderr).not.toContain("::error::hi: !foo a");
     },
   );
 

@@ -259,6 +259,50 @@ describe("cli-render/renderText terminal escapes", () => {
     expect(text).not.toContain("##[");
   });
 
+  // The runner trims the white space off the start of a log line and reads a
+  // command from what is left when it begins with `::`, so no line of the
+  // report may begin that way, whatever a scanned file is called. A `::`
+  // inside a field, away from its start, stays as it is.
+  it("opens no line of the report with the :: command form", () => {
+    const NBSP = String.fromCharCode(0x00a0);
+    const IDEOGRAPHIC_SPACE = String.fromCharCode(0x3000);
+    const text = renderText(
+      summary({
+        warnings: ["::error::warn", "w ::mid::word"],
+        violations: [
+          violation({ path: "::error::one.md" }),
+          violation({ path: ` ::error::two.md` }),
+          violation({ path: `${NBSP}::error::nbsp.md` }),
+          violation({ path: `${IDEOGRAPHIC_SPACE}::error::three.md` }),
+          violation({
+            path: "dir::error::four.md",
+            message: "m ::mid::word",
+          }),
+          violation({
+            ruleId: "r::id",
+            message: " ::error::message",
+            rationale: "\t::error::rationale",
+          }),
+        ],
+        blockCount: 1,
+      }),
+      true,
+    );
+    expect(text).toContain("\n:\\x3a:error::one.md\n");
+    expect(text).toContain("\n :\\x3a:error::two.md\n");
+    expect(text).toContain(`\n${NBSP}:\\x3a:error::nbsp.md\n`);
+    expect(text).toContain(`\n${IDEOGRAPHIC_SPACE}:\\x3a:error::three.md\n`);
+    expect(text).toContain("warning: :\\x3a:error::warn\n");
+    expect(text).toContain("  r::id   :\\x3a:error::message\n");
+    expect(text).toContain("↪ \t:\\x3a:error::rationale\n");
+    // A `::` that is not at the start of a field or of a line is left alone.
+    expect(text).toContain("dir::error::four.md");
+    expect(text).toContain("w ::mid::word");
+    expect(text).not.toMatch(
+      /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
+    );
+  });
+
   it("keeps a line feed in a warning on its own line", () => {
     const text = renderText(summary({ warnings: ["w\nFORGED"] }), false);
     expect(text).toContain("warning: w\\nFORGED\n");
