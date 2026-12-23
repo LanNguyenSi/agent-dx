@@ -11,10 +11,15 @@ function badTags(name: string, count: number): string {
   return Array.from({ length: count }, (_, i) => `- !${name}${i} x\n`).join("");
 }
 
-/** Waits without using the processor until the parse bound interrupts it. */
+/**
+ * Waits without using the processor until the parse bound interrupts it. The
+ * deadline is far over the bound: without a bound the row fails, not hangs.
+ */
 function stall(): never {
   const cell = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) Atomics.wait(cell, 0, 0, 50);
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) Atomics.wait(cell, 0, 0, 50);
+  throw new Error("the parse bound did not interrupt the parse");
 }
 
 /**
