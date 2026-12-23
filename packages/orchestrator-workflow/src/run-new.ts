@@ -496,6 +496,38 @@ function runFromPointer(cwd: string): string {
   return read.runDir;
 }
 
+// The rule of grounding-mcp's completeness reader
+// (packages/grounding-mcp/src/ow-run-completeness.ts, `selectRunBase`) for a
+// run without a repository. It reads every line of 00-goal.md, those in fences
+// and comments included. A value is `none` when its first word is, in any case,
+// with whatever is neither letter nor digit skipped before the word and ending
+// it. A keyed marker counts only as a whole line; a line that starts with the
+// unkeyed marker comment counts with every `run-base = <value>` on it.
+const READER_NONE = /^[^\p{L}\p{N}]*none(?![\p{L}\p{N}])/iu;
+const READER_UNKEYED_LINE =
+  /^\s*<!--\s*solution-acceptance:\s*run-base\s*=\s*(\S+)/;
+const READER_KEYED_LINE =
+  /^\s*<!--\s*solution-acceptance:\s*run-base\[[^\]\n]+\]\s*=\s*(?!-->)(\S+)\s*-->\s*$/;
+const READER_UNKEYED_VALUES = /run-base\s*=\s*(?=(\S+))/g;
+/** A line that is one HTML comment, opened and closed on it. */
+const ONE_COMMENT = /^<!--(?:(?!-->).)*-->$/;
+
+/**
+ * The 1-based numbers of the lines of `text` by which that reader takes the
+ * run as one without a repository. A keyed `none` counts whatever its key.
+ */
+function noRepositoryLines(text: string): number[] {
+  return text.split(/\r?\n/).flatMap((line, index) => {
+    const keyed = READER_KEYED_LINE.exec(line);
+    let values: string[] = [];
+    if (keyed !== null) values = [keyed[1]];
+    else if (READER_UNKEYED_LINE.test(line)) {
+      values = Array.from(line.matchAll(READER_UNKEYED_VALUES), (m) => m[1]);
+    }
+    return values.some((v) => READER_NONE.test(v)) ? [index + 1] : [];
+  });
+}
+
 export interface RunBindOptions {
   repo: string;
   run?: string;
@@ -507,16 +539,18 @@ export interface RunBindResult {
   runDir: string;
   repo: BoundRepo;
   pointer: PointerOutcome;
-  /** The unkeyed run-base was `none` and is now the repository's HEAD. */
+  /** The unkeyed run-base said `none` and is now the repository's HEAD. */
   replacedNone: boolean;
 }
 
 /**
  * Adds `run-base[<key>]` for one repository to an existing run (after the
- * run-base lines) and writes that repository's pointer. On a run with
- * `run-base = none` the repository's HEAD replaces `none` too. Exit 1 when the
- * run already has a marker for the key, or is a `none` run with other run-base
- * text beside `none`.
+ * run-base lines) and writes that repository's pointer. When the only unkeyed
+ * run-base marker says `none`, plain or in another form grounding-mcp's
+ * completeness reader takes as `none`, and its line is one HTML comment that
+ * names `run-base` once, the repository's HEAD replaces that line. Exit 1 when
+ * the run has a marker for the key, is a `none` run with other run-base text
+ * beside `none`, or would keep a line by which that reader takes it as `none`.
  */
 export function runBind(options: RunBindOptions): RunBindResult {
   let runDir: string;
@@ -541,13 +575,30 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const repo = resolveRepo(resolve(options.cwd, options.repo));
   const text = readFileSync(goalPath, "utf8");
   const before = parseGoalMarkers(text);
+  const lines = text.split("\n");
+  const candidates = markerLines(text);
+  const own = candidates.filter((line) => READER_UNKEYED_LINE.test(line.text));
+  // The whole line is rewritten: with anything else on it, or its comment
+  // closed further down, that would drop text or turn hidden markers into live
+  // ones. Such a line stays and the read-back check refuses it.
+  const none =
+    own.length === 1 &&
+    READER_NONE.test(READER_UNKEYED_LINE.exec(own[0].text)![1]) &&
+    ONE_COMMENT.test(own[0].text) &&
+    own[0].text.split("run-base").length === 2
+      ? own[0]
+      : undefined;
+  // Written plain first, so every form of `none` meets the refusal below.
+  if (none !== undefined) {
+    setLine(lines, none.number - 1, unkeyedLine(NO_REPO_BASE));
+  }
   // Replacing `none` would end the finding and keep what it reported.
-  const beside = before.issues.find((i) => i.code === "run-base-none-value");
+  const beside = parseGoalMarkers(lines.join("\n")).issues.find(
+    (i) => i.code === "run-base-none-value",
+  );
   if (beside !== undefined) {
     throw new RunCommandError(`${goalPath}: ${beside.message}`);
   }
-  const lines = text.split("\n");
-  const candidates = markerLines(text);
   const prefix = `<!-- solution-acceptance: run-base[${repo.key}]`;
   if (candidates.some((line) => line.text.startsWith(prefix))) {
     throw new RunCommandError(
@@ -570,10 +621,7 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const numbers = new Set(runBaseLines.map((line) => line.number));
   while (numbers.has(insertAt + 1)) insertAt += 1;
   // Left in place, `none` would stand beside a keyed value that binds.
-  if (before.runBase.value === NO_REPO_BASE) {
-    const none = candidates.find(
-      (line) => line.text === unkeyedLine(NO_REPO_BASE),
-    )!;
+  if (none !== undefined) {
     setLine(lines, none.number - 1, unkeyedLine(repo.head));
   }
   lines.splice(insertAt, 0, keyedLine(repo.key, repo.head));
@@ -581,6 +629,16 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const after = parseGoalMarkers(updated);
   const findingCount = (m: typeof before) =>
     m.issues.filter((i) => i.severity === "finding").length;
+  // No bind may leave such a line. The numbers are those of the file as it
+  // is, without the line added at `insertAt`.
+  const stillNone = noRepositoryLines(updated).map((n) =>
+    n > insertAt ? n - 1 : n,
+  );
+  if (stillNone.length > 0) {
+    throw new RunCommandError(
+      `${goalPath}: cannot bind, grounding-mcp's completeness reader would still take the run as one without a repository (run-base none) by these lines: ${stillNone.join(", ")}. Remove or reword them, those in a code fence or comment too, then bind again`,
+    );
+  }
   if (
     after.runBase.keyed[repo.key] !== repo.head ||
     findingCount(after) > findingCount(before)
@@ -597,7 +655,7 @@ export function runBind(options: RunBindOptions): RunBindResult {
     writeFileSync(goalPath, text);
     throw error;
   }
-  const replacedNone = before.runBase.value === NO_REPO_BASE;
+  const replacedNone = none !== undefined;
   return { runDir, repo, pointer: outcomes([plan])[0], replacedNone };
 }
 

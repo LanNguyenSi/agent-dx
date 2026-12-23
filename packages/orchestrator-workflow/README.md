@@ -351,7 +351,11 @@ record. `run new --no-repo` is for work that changes no repository (analysis,
 measurement, verification, a workspace root that is not a git work tree): it
 records `run-base = none`, no keyed marker and no pointer, and takes no
 `--repo`, `--outward` class or `--mode batch`; `run bind` on such a run records
-the repository's HEAD in place of `none`. Bind before the first change of that
+the repository's HEAD in place of `none`, also when the marker says `none` in
+another form grounding-mcp takes as `none` (such as `NONE` or
+`none (a remark)`), if its line is one comment that names `run-base` once.
+`run bind` refuses, naming the lines, any other line by which grounding-mcp
+would still take the run as `none`. Bind before the first change of that
 repository. With no keyed line or further run-base value beside `none` (`run
 check` reports either), such a run is never the acceptance record of a
 repository change. Exit codes: 0 done, 1 refused, 2 usage error. Details: the

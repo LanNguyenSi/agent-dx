@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `run bind` no longer succeeds on a run that grounding-mcp's completeness reader would still take as one without a repository, which ended with exit 0 and left every change of the bound repository blocked. An unkeyed marker that says `none` in another form that reader takes as `none` (such as `none (no repository)`, `NONE` or `none` in backticks) is replaced by the repository's HEAD like a plain `none` when its line is one comment that names `run-base` once, and the refusal for run-base text beside `none` holds for it too. Any other line that says `none` (a marker line of another shape, such as one whose comment ends on a later line or has text behind it, a second unkeyed marker, one in a code fence or comment, a remark that names `run-base = none`, or a keyed marker with the value `none`) ends the bind with exit 1, names the lines and changes nothing. `run check` is unchanged.
+
 ## [0.69.0] - 2026-12-22
 
 ### Added

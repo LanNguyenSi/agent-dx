@@ -3,7 +3,7 @@ type: module
 title: Run-state lifecycle and machine-readable markers
 description: The .ai/runs/ directory model plus the solution-acceptance marker family (run-base, acceptance-recommendation, final-status), the per-worktree .ai/run pointer and keyed run-base[<repo-basename>] marker for multi-repo runs, the findings-table header and placeholder-row convention, and why 02-tasks.md sits outside the completeness check.
 tags: [run-lifecycle, solution-acceptance-markers, fail-open-fail-closed, findings-table, knowledge-bundle-handoff, multi-repo-run-pointer]
-timestamp: 2026-12-22T13:37:34Z
+timestamp: 2026-12-23T08:20:06Z
 sources:
   - packages/orchestrator-workflow/assets/templates/00-goal.md
   - packages/orchestrator-workflow/assets/templates/02-tasks.md
@@ -106,9 +106,9 @@ grounding-mcp's completeness reader blocks a change it finds the run for
 (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:132#"reader blocks a change it finds this run for").
 `run check` reports a keyed line or a further unkeyed run-base value beside
 `none`, one quoted in a code fence, comment or inline code included
-(packages/orchestrator-workflow/src/run-state.ts:347#"run-base-none-value"),
-and `run bind` refuses such a run; otherwise it replaces `none` with the bound
-repository's HEAD.
+(packages/orchestrator-workflow/src/run-state.ts:350#"run-base-none-value"),
+and `run bind` refuses such a run, and one that would keep a line the reader takes as `none`; otherwise it replaces the only unkeyed marker saying `none`, in any form that reader takes so, with the bound
+repository's HEAD, if its line is one comment that names `run-base` once (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:309#"The line is replaced, the remark with it").
 
 ## The `.ai/run` pointer and keyed `run-base[<repo-basename>]` markers (0.26.0, round 2)
 
@@ -475,7 +475,7 @@ ignored and reported while a grantable token next to it keeps its grant; and
 a missing marker, more than one `outward` line, or a malformed line means
 `none`, so every outward action falls back to per-action operator
 confirmation
-(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:151-160#"need per-action operator confirmation."). `run check` reads the same marker and reports an unknown or malformed outward value as a finding (packages/orchestrator-workflow/src/run-state.ts:491#"outward-unknown-token"); it grants nothing either. Unlike `run-base`,
+(packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:151-160#"need per-action operator confirmation."). `run check` reads the same marker and reports an unknown or malformed outward value as a finding (packages/orchestrator-workflow/src/run-state.ts:494#"outward-unknown-token"); it grants nothing either. Unlike `run-base`,
 `acceptance-recommendation`, `final-status`, and `mode`, this marker
 deliberately does not share the `solution-acceptance:` prefix; the reason is
 a namespace one, to keep an authorization grant out of the acceptance-verdict

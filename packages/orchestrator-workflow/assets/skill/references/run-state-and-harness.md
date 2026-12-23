@@ -302,9 +302,20 @@ done; 1: refused (the message names the reason); 2: usage error.
   directory names) and writes its pointer. A key the run already has is
   refused. On a run with `run-base = none` that HEAD also replaces `none` as
   the unkeyed run-base, and the output says so; such a run with other run-base
-  text beside `none` is refused. Bind before the first change of the repository:
-  a verdict recorded earlier does not cover that change, so reset it and have
-  the change reviewed.
+  text beside `none` is refused. Both hold for every value of the only unkeyed
+  marker that grounding-mcp's completeness reader takes as `none`: the first
+  word of the value is `none` in any case, whatever is neither letter nor digit
+  being skipped before it and ending it (`NONE`, `none (a remark)`, `none` in
+  backticks). The line is replaced, the remark with it, only when it is one HTML
+  comment, opened and closed on it, that names `run-base` once (white space
+  around it aside). `run bind` also refuses, naming the lines, when the file
+  would keep a line by which that reader takes the run as `none`: a `none`
+  marker line of any other shape, a further unkeyed `none` marker, one in a code
+  fence or comment too, a marker line that names `run-base = none` in its
+  remark, or a keyed marker with the value `none`, whatever its key. A refusal
+  changes neither `00-goal.md` nor the pointer. Bind before the first change of
+  the repository: a verdict recorded earlier does not cover that change, so
+  reset it and have the change reviewed.
 - `orchestrator-workflow run close [<run-dir>] [--repo <path>]...` removes
   every pointer whose first non-empty line names the run (default: the run
   the pointer in the current directory names), in the `--repo` directories,
@@ -377,12 +388,12 @@ ignored, a malformed outward line means `none`), the check reports a finding; a
 line starting `<!-- outward` at a word boundary (`outward-note` too) is an
 outward marker; apart from `TODO` and `none`, the unkeyed run-base takes only
 40 lower-case hex, where grounding-mcp's `solution-verdict.ts` accepts 7 to 40
-of either case (that reader knows no `none` and blocks it as a malformed
-run-base). The check is looser in two places: it skips keyed run-base markers
-inside fences and HTML comments, which a reader that scans the whole file for
-them would count (beside `run-base = none` it reports them, and every further
-unkeyed run-base value too), and it reports nothing for a near-miss run-base
-line (a list bullet, another letter case, extra dashes) that grounding-mcp's
-completeness reader blocks as malformed. Passing it
-does not make a class granted; the grant conditions stay in
+of either case (grounding-mcp takes a value whose first word is `none` as a
+run without a repository and blocks it). The check is looser in two places: it
+skips keyed run-base markers inside fences and HTML comments, which a reader
+that scans the whole file for them would count (beside `run-base = none` it
+reports them, and every further unkeyed run-base value too), and it reports
+nothing for a near-miss run-base line (a list bullet, another letter case,
+extra dashes) that grounding-mcp's completeness reader blocks as malformed.
+Passing it does not make a class granted; the grant conditions stay in
 [trust and outward](trust-and-outward.md).
