@@ -23,12 +23,11 @@ export type BoundedRead =
   /** The file is within the limit; `text` is its whole content, decoded UTF-8. */
   | { status: "ok"; text: string }
   /**
-   * The file is larger than the limit given to {@link readCapped}. `size` is
-   * its size on the opened descriptor, or the bytes read if that is more (a
-   * file that grew, or a pipe that reported no size). `exact` is true when
-   * `size` is the descriptor's own size and false when it is only the bytes
-   * read before the read stopped: the input's real size is then unknown, and
-   * only "more than the limit" is a fact about it.
+   * The file is larger than the limit given to {@link readCapped}. `exact` is
+   * true when `size` is the size of the opened descriptor. It is false when
+   * the read passed the limit (a file that grew, or a pipe that reported no
+   * size): `size` is then the bytes read before the read stopped, and only
+   * "more than the limit" is a fact about the input.
    */
   | { status: "too-large"; size: number; exact: boolean }
   /**
@@ -95,18 +94,8 @@ export function readCapped(filePath: string, maxBytes: number): BoundedRead {
       if (ended) break;
     }
     if (total > maxBytes) {
-      // The read stopped at the limit, not at the end of the input, so the
-      // bytes read say nothing about its real size: only "more than the
-      // limit" is a fact. The fstat after the read can still name a bigger
-      // size (a file that grew), which the caller may show.
-      return {
-        status: "too-large",
-        size: Math.max(total, fs.fstatSync(fd).size),
-        exact: false,
-      };
-    }
-    if (chunks.length === 1) {
-      return { status: "ok", text: chunks[0].toString("utf8") };
+      // The read stopped at the limit, not at the end of the input.
+      return { status: "too-large", size: total, exact: false };
     }
     return { status: "ok", text: Buffer.concat(chunks).toString("utf8") };
   } catch (error) {

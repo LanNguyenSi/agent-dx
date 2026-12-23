@@ -529,8 +529,64 @@ describe("scan CLI over the 128 MiB limit", () => {
   }, 120000);
 });
 
+describe("scan CLI on a FIFO transcript within the limit", () => {
+  it("reads it to its end across several chunks", () => {
+    // A FIFO reports size 0, so its content arrives in 64 KiB chunks. The
+    // tool call is the first line and its failed result the last one, several
+    // chunks apart: a reader that returned only some of the chunks would lose
+    // the friction or the name of the tool, and report no error.
+    const toolCall = {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }],
+      },
+    };
+    const failedResult = {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "tu1",
+            content: "Exit code 1",
+            is_error: true,
+          },
+        ],
+      },
+    };
+    const content = join(tmp, "within.jsonl");
+    writeFileSync(
+      content,
+      `${JSON.stringify(toolCall)}\n${"{}\n".repeat(100_000)}${JSON.stringify(failedResult)}`,
+    );
+    const fifo = join(tmp, "within.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const writer = spawn(
+      "/bin/sh",
+      ["-c", 'exec cat "$1" > "$2"', "sh", content, fifo],
+      { stdio: "ignore" },
+    );
+    try {
+      const r = cliRun(["scan", "--transcript", fifo, "--db", dbPath]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("candidates=1 inserted=1");
+      const db = new FrictionDb(dbPath);
+      try {
+        const rows = db.listFrictions({});
+        expect(rows.map((f) => f.toolSurface)).toEqual(["bash"]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      writer.kill();
+    }
+  }, 30000);
+});
+
 describe("scan CLI memory on a large transcript of ignorable lines", () => {
-  it("scans 128 MiB of lines the scan ignores within a 384 MB heap", () => {
+  it("scans 128 MiB of lines the scan ignores within a 256 MB heap", () => {
     // Every line is a bare {}: the scan reads it and keeps nothing from it.
     // A scan that kept every parsed line, or that materialized every line at
     // once (splitting on line feeds), needs several hundred MB of heap for
@@ -541,7 +597,7 @@ describe("scan CLI memory on a large transcript of ignorable lines", () => {
     const r = spawnSync(
       process.execPath,
       [
-        "--max-old-space-size=384",
+        "--max-old-space-size=256",
         "--import",
         "tsx",
         join(PKG, "src", "cli.ts"),
