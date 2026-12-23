@@ -173,9 +173,17 @@ const FAILURE_LINES_SHOWN = 3;
 
 /** The text of a failed git call as a message or warning shows it: its first
  * lines, each capped like a site's text, and the number of lines left out.
- * git can write a line or two per file it cannot read. */
-function shortFailureText(text: string): string {
-  const lines = text.trim().split("\n");
+ * git can write a line or two per file it cannot read. Lines that hold
+ * `first` are moved ahead of the others and sorted: git grep writes them in
+ * the order its threads finish, which differs from run to run. */
+function shortFailureText(text: string, first?: string): string {
+  let lines = text.trim().split("\n");
+  if (first !== undefined) {
+    lines = [
+      ...lines.filter((line) => line.includes(first)).sort(),
+      ...lines.filter((line) => !line.includes(first)),
+    ];
+  }
   const shown = lines.slice(0, FAILURE_LINES_SHOWN).map(capSiteText);
   const omitted = lines.length - shown.length;
   if (omitted > 0) shown.push(`(lines left out: ${String(omitted)})`);
@@ -184,6 +192,27 @@ function shortFailureText(text: string): string {
 
 /** How many paths the warning about files with a binary diff names. */
 const BINARY_PATHS_SHOWN = 3;
+
+/** How many files, and how many removed names of each, the warning about
+ * binary files that hold such names lists. */
+const BINARY_HIT_FILES_SHOWN = 3;
+const BINARY_HIT_NAMES_SHOWN = 3;
+
+/** The one warning about the binary files that hold removed names: a warning
+ * per file and name would push the sites out of a bounded envelope. */
+function binaryHitsWarning(hits: ReadonlyMap<string, string[]>): string {
+  const files = [...hits].slice(0, BINARY_HIT_FILES_SHOWN);
+  const shown = files.map(([filePath, names]) => {
+    const listed = names
+      .slice(0, BINARY_HIT_NAMES_SHOWN)
+      .map((name) => `"${name}"`)
+      .join(", ");
+    const omitted = names.length - BINARY_HIT_NAMES_SHOWN;
+    return `${filePath} (${listed}${omitted > 0 ? ` and ${String(omitted)} more` : ""})`;
+  });
+  const omitted = hits.size - files.length;
+  return `git treats files as binary that hold removed names, so their lines were not read (files: ${String(hits.size)}): ${shown.join("; ")}${omitted > 0 ? `; and ${String(omitted)} more files` : ""}`;
+}
 
 /** The declaration keywords the head-side binding query greps for
  * (`headDeclarationGrep`), in the order they appear in its pattern. The
@@ -371,7 +400,7 @@ function grepHits(result: GitRunResult, rev: string): GrepHits {
   // 1. Its message names the blob `<rev>:<path>`. Other
   // `error:` lines, such as one for a missing alternate, do not mean that.
   if (result.stderr.includes(`${rev}:`)) {
-    const shown = shortFailureText(result.stderr);
+    const shown = shortFailureText(result.stderr, `${rev}:`);
     return { failure: `git could not read a file: ${shown}` };
   }
   const hits = parseGrepOutput(result.stdout, rev);
@@ -740,6 +769,8 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   const sites: DriftSite[] = [];
   const allowlisted: DriftSite[] = [];
   const headingsByPath = new Map<string, Heading[]>();
+  // The removed names held by each file git treats as binary.
+  const binaryHits = new Map<string, string[]>();
 
   const headingsFor = (filePath: string): Heading[] => {
     const cached = headingsByPath.get(filePath);
@@ -770,10 +801,10 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
     for (const match of grep.hits) {
       // No line to judge, so no site; the name is in there all the same.
       if (match.binary) {
-        if (ignored === undefined) {
-          warnings.push(
-            `git treats ${match.path} as binary and it holds "${name}": its lines were not read`,
-          );
+        if (ignored === undefined && !localBindings.has(name)) {
+          const names = binaryHits.get(match.path) ?? [];
+          names.push(name);
+          binaryHits.set(match.path, names);
         }
         continue;
       }
@@ -825,6 +856,8 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
       }
     }
   }
+
+  if (binaryHits.size > 0) warnings.push(binaryHitsWarning(binaryHits));
 
   return {
     status: sites.length > 0 ? "fail" : "ok",

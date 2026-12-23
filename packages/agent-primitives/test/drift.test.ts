@@ -1769,7 +1769,21 @@ describe("drift (file names and line ends git writes in another form)", () => {
     {
       name: "a carriage return inside a released heading",
       end: "\n",
-      ...releasedBelow("## [1.2.3]\r2026", "[1.2.3]\r2026"),
+      ...releasedBelow("## [1.2.3]\r2026", "[1.2.3]"),
+    },
+    {
+      name: "a migration word behind a carriage return inside a heading",
+      end: "\n",
+      file: "docs/guide.md",
+      lines: [
+        "## Usage\rafter the migration",
+        "fooBarBaz",
+        "## Migration to v2",
+        "fooBarBaz",
+      ],
+      reported: 2,
+      allowed: 4,
+      reason: 'under migration heading "Migration to v2"',
     },
     {
       name: "U+2028 in an Unreleased heading",
@@ -1818,8 +1832,7 @@ describe("drift (file names and line ends git writes in another form)", () => {
     const result = await drift({ cwd: repo, base, head });
 
     expect(result.warnings).toEqual([
-      notRead("docs/blob.md", "helperValue"),
-      notRead("src/blob.ts", "helperValue"),
+      notRead(2, 'docs/blob.md ("helperValue"); src/blob.ts ("helperValue")'),
     ]);
     expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
   });
@@ -1830,9 +1843,9 @@ function notCollected(count: number, paths: string): string {
   return `git prints the diff of ${String(count)} files as binary; removed identifiers from them not collected: ${paths}`;
 }
 
-/** The warning about a binary file that holds a removed name. */
-function notRead(file: string, name: string): string {
-  return `git treats ${file} as binary and it holds "${name}": its lines were not read`;
+/** The one warning about binary files that hold removed names. */
+function notRead(count: number, files: string): string {
+  return `git treats files as binary that hold removed names, so their lines were not read (files: ${String(count)}): ${files}`;
 }
 
 function setAttributes(repo: string, lines: string): void {
@@ -1894,7 +1907,7 @@ describe("drift (files git treats as binary)", () => {
     writeFile(repo, "a and b/x y.ts", body("x"));
     writeFile(repo, 'a/a"q.json', body("json"));
     writeFile(repo, 'a/b"\u2028.sh', body("sh"));
-    writeFile(repo, "a/d.php", body("php"));
+    writeFile(repo, 'a and b/d" and e.php', body("php"));
     writeFile(repo, "z.py", body("py"));
     writeFile(repo, "docs/d.md", body("doc"));
     writeFile(repo, "logo.png", "png\0 one\n");
@@ -1904,7 +1917,7 @@ describe("drift (files git treats as binary)", () => {
     writeFile(repo, 'a/a"q.json', body("json2"));
     git(repo, ["mv", 'a/b"\u2028.sh', "a/c.sh"]);
     writeFile(repo, "a/c.sh", `${body("sh")}renamed\n`);
-    fs.rmSync(path.join(repo, "a/d.php"));
+    fs.rmSync(path.join(repo, 'a and b/d" and e.php'));
     writeFile(repo, "z.py", body("py2"));
     writeFile(repo, "docs/d.md", body("doc2"));
     writeFile(repo, "logo.png", "png\0 two\n");
@@ -1914,7 +1927,10 @@ describe("drift (files git treats as binary)", () => {
     const result = await drift({ cwd: repo, base, head });
 
     expect(result.warnings).toEqual([
-      notCollected(5, 'a and b/x y.ts, a/a"q.json, a/b"\u2028.sh and 2 more'),
+      notCollected(
+        5,
+        'a and b/d" and e.php, a and b/x y.ts, a/a"q.json and 2 more',
+      ),
     ]);
   });
 
@@ -1936,20 +1952,25 @@ describe("drift (files git treats as binary)", () => {
 
       const result = await drift({ cwd: repo, base, head });
 
-      expect(result.warnings).toEqual([notRead("docs/a.md", "fooBarBaz")]);
+      expect(result.warnings).toEqual([notRead(1, 'docs/a.md ("fooBarBaz")')]);
       expect(result.sites).toEqual([]);
       expect(result.status).toBe("ok");
     },
   );
 
-  it("reads the sites around binary matches and gives no warning about them for an ignored name", async () => {
+  it("reads the sites around binary matches and gives no warning about them for an ignored or locally bound name", async () => {
     const repo = initRepo();
+    const local = "function wrap() {\n  const innerValue = 1;\n}\n";
     writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
-    writeFile(repo, "docs/a.md", "fooBarBaz\0\n");
+    writeFile(repo, "src/b.ts", local);
+    writeFile(repo, "src/c.ts", local);
+    writeFile(repo, "docs/0.md", "innerValue\0\n");
+    writeFile(repo, "docs/a.md", "fooBarBaz innerValue\0\n");
     writeFile(repo, "docs/b\nc.md", "fooBarBaz\0\n");
     writeFile(repo, "docs/z.md", "Call `fooBarBaz`.\n");
     const base = commit(repo, "base");
     writeFile(repo, "src/a.ts", "export function other() {}\n");
+    writeFile(repo, "src/b.ts", "export const kept = 1;\n");
     const head = commit(repo, "head");
     const ignoreIdentifiers = [{ name: "fooBarBaz", source: "flag" as const }];
 
@@ -1963,15 +1984,63 @@ describe("drift (files git treats as binary)", () => {
       strict: true,
     });
 
+    expect(result.ignoredIdentifiers).toEqual([
+      { name: "innerValue", source: "local-binding" },
+    ]);
     expect(result.warnings).toEqual([
-      notRead("docs/a.md", "fooBarBaz"),
-      notRead("docs/b\nc.md", "fooBarBaz"),
+      notRead(2, 'docs/a.md ("fooBarBaz"); docs/b\nc.md ("fooBarBaz")'),
     ]);
     expect(result.status).toBe("fail");
     expect(result.sites.map((s) => s.path)).toEqual(["docs/z.md"]);
     expect(ignored.warnings).toEqual([]);
     expect(strict.warnings).toEqual([]);
     expect(strict.sites.map((s) => s.path)).toEqual(["docs/z.md"]);
+  });
+
+  // A warning per file and name grew past the envelope's budget and pushed
+  // the sites out of it.
+  it("lists three binary files and three names of each in one warning, and the envelope keeps the site beside them", async () => {
+    const repo = initRepo();
+    setAttributes(repo, "dist/** -diff\n");
+    const names = Array.from(
+      { length: 60 },
+      (_, i) => `sampleHelper${String(i).padStart(2, "0")}`,
+    );
+    const declarations = names
+      .map((name) => `export function ${name}() {}\n`)
+      .join("");
+    writeFile(repo, "src/a.ts", declarations);
+    for (let i = 0; i < 5; i++) {
+      writeFile(repo, `dist/${String(i)}.js`, declarations);
+    }
+    writeFile(repo, "docs/a.md", "Call `sampleHelper00`.\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+
+    const run = await spawnCli([
+      "-C",
+      repo,
+      "drift",
+      "--base",
+      base,
+      "--head",
+      head,
+    ]);
+
+    const parsed = JSON.parse(run.stdout) as {
+      warnings: string[];
+      sites: { path: string }[];
+    };
+    const listed =
+      '("sampleHelper00", "sampleHelper01", "sampleHelper02" and 57 more)';
+    expect(parsed.warnings).toEqual([
+      notRead(
+        5,
+        `dist/0.js ${listed}; dist/1.js ${listed}; dist/2.js ${listed}; and 2 more files`,
+      ),
+    ]);
+    expect(parsed.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
   });
 });
 
@@ -2124,6 +2193,38 @@ describe("drift (a git grep that fails)", () => {
       expect(text).not.toContain("x".repeat(301));
     },
   );
+
+  // git grep writes these lines in the order its threads finish. The stand-in
+  // gives a fixed unsorted order and uses shell builtins only, so that the
+  // shell adds no line of its own and the count is exact.
+  it("shows the lines naming an unread file first and sorted, and counts the rest exactly", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+    const unread = (file: string) => `error: unable to read ${head}:${file}`;
+    const written = [
+      "error: something else",
+      unread("docs/c.md"),
+      unread("docs/b.md"),
+      unread("docs/d.md"),
+      unread("docs/a.md"),
+    ];
+    const body = `printf '%s\\n' ${written.map((line) => `"${line}"`).join(" ")} >&2; exit 1`;
+
+    const error = await withEnv(standInPath(SITE_GREP, body), () =>
+      drift({ cwd: repo, base, head }).then(
+        () => undefined,
+        (err: unknown) => err,
+      ),
+    );
+
+    expect((error as Error).message).toBe(
+      `drift: git grep for "fooBarBaz" at ${head} failed: git could not read a file: ${[
+        unread("docs/a.md"),
+        unread("docs/b.md"),
+        unread("docs/c.md"),
+        "(lines left out: 2)",
+      ].join("\n")}`,
+    );
+  });
 
   // Shown whole, stderr grows with every doc git cannot read.
   it("keeps the text about 200 unreadable docs short, as a warning and as a usage error", async () => {

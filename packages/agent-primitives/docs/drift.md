@@ -95,8 +95,10 @@ sites of the name are reported.
 The failure text of a git call in a message or warning holds the first
 three lines git wrote to stderr, each cut to 300 characters (with a
 trailing `...`), and the number of lines it leaves out (`(lines left out:
-N)`). The whole of stderr is still what decides whether a file could not be
-read, so the line naming that file can be among those left out.
+N)`). When a file could not be read, the lines naming `<rev>:` come first,
+sorted, so the text does not depend on the order git wrote them in. The
+whole of stderr is still what decides whether a file could not be
+read.
 
 A file can be binary to git by a `-diff` or `binary` attribute or a NUL
 byte, and for `git diff` also by a size over `core.bigFileThreshold` (git
@@ -113,11 +115,14 @@ warnings. Neither changes the status or the exit code.
   another extension (an image) are not counted.
 - A doc or source file at `--head` holds a removed name and git grep
   treats it as binary (an attribute or a NUL byte): its lines are not
-  read, so it gets no site, and one warning per file and name says so:
-  `git treats <path> as binary and it holds "<name>": its lines were not
-  read`. A name given with `--ignore-identifier` or
-  `--ignore-identifier-file` gets none, also under `--strict`. The
-  head-side grep of the local-binding rule leaves binary files out (`-I`)
+  read, so it gets no site. One warning covers all such files and names:
+  `git treats files as binary that hold removed names, so their lines were
+  not read (files: N): <path> ("<name>"); ...`. It lists the first three
+  files with the first three names of each and counts the names and files it
+  leaves out. A name that is ignored, whether given with
+  `--ignore-identifier` or `--ignore-identifier-file` or by the
+  local-binding rule, is not listed, also under `--strict`. The head-side
+  grep of the local-binding rule leaves binary files out (`-I`)
   without a word.
 
 Each git call is limited to 300 s. A call that reaches the limit ends the

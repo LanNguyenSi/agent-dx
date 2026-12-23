@@ -5,8 +5,8 @@ export interface Heading {
   text: string;
 }
 
-/** `s`: a heading may hold U+2028 or a carriage return, the one of a CRLF
- * line end included, which `.` would otherwise not match. */
+/** `s`: a heading line may hold U+2028 or a carriage return, the one of a
+ * CRLF line end included, which `.` would otherwise not match. */
 const HEADING_RE = /^(#{1,6})\s+(.*)$/s;
 
 /** A fenced code block delimiter: three or more backticks or tildes,
@@ -30,8 +30,12 @@ export function parseHeadings(content: string): Heading[] {
     }
     if (inFence) continue;
     const m = HEADING_RE.exec(lines[i]);
-    if (m)
-      headings.push({ line: i + 1, level: m[1].length, text: m[2].trim() });
+    if (m) {
+      // The text ends at a carriage return: what follows it renders as body,
+      // and a word there must not classify the section.
+      const text = m[2].split("\r")[0].trim();
+      headings.push({ line: i + 1, level: m[1].length, text });
+    }
   }
   return headings;
 }
