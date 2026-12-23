@@ -179,9 +179,10 @@ export function basenameNoExt(filePath: string): string {
  * migration, a resource controller). A prototype-scope heuristic,
  * documented in docs/drift.md as a known limitation: a short or
  * all-lowercase-no-separator identifier (`db`, `api`) is never reported
- * this way. */
+ * this way. A name with a line feed (a file name can hold one) is none:
+ * `git grep -F` would read it as two patterns. */
 function looksLikeIdentifier(name: string): boolean {
-  return name.length >= 4 && /[A-Z_-]/.test(name);
+  return name.length >= 4 && /[A-Z_-]/.test(name) && !name.includes("\n");
 }
 
 /** Extracts the one declared/keyed identifier a diff line names, per the

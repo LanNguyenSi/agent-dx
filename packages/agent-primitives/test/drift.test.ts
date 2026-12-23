@@ -1638,13 +1638,16 @@ describe("drift (file names and line ends git writes in another form)", () => {
     },
   );
 
-  it("names a deleted file with a space in its path by that path, as identifier or in the warning", async () => {
+  it("names a deleted file with a space or a line feed in its path by that path, as identifier or in the warning", async () => {
     const repo = initRepo();
     writeFile(repo, "src/Old Module.ts", "export {};\n");
+    // git grep -F would read such a name as two patterns.
+    writeFile(repo, "src/Line\nFeed.ts", "export {};\n");
     writeFile(repo, "my docs/old notes.txt", "x\n");
     const base = commit(repo, "base");
     fs.rmSync(path.join(repo, "src/Old Module.ts"));
     fs.rmSync(path.join(repo, "my docs/old notes.txt"));
+    fs.rmSync(path.join(repo, "src/Line\nFeed.ts"));
     const head = commit(repo, "head");
 
     const result = await drift({ cwd: repo, base, head });
@@ -1652,8 +1655,9 @@ describe("drift (file names and line ends git writes in another form)", () => {
     expect(result.removedIdentifiers.map((r) => [r.name, r.file])).toEqual([
       ["Old Module", "src/Old Module.ts"],
     ]);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]?.endsWith(": my docs/old notes.txt")).toBe(true);
+    expect(
+      result.warnings.map((w) => w.slice(w.lastIndexOf(": ") + 2)),
+    ).toEqual(["my docs/old notes.txt", "src/Line\nFeed.ts"]);
   });
 
   it.each([
@@ -1863,6 +1867,83 @@ describe("drift (a git grep that fails)", () => {
     const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
     expect(parsed.status).toBe("usage_error");
     expect(parsed.message).toContain(`git grep for "fooBarBaz"`);
+  });
+
+  it("keeps a failed grep for the sites of an ignored name a warning", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+
+    const result = await withEnv(standInPath(SITE_GREP, failing), () =>
+      drift({
+        cwd: repo,
+        base,
+        head,
+        ignoreIdentifiers: [{ name: "fooBarBaz", source: "flag" }],
+      }),
+    );
+
+    expect(result.status).toBe("ok");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain(
+      `git grep for "fooBarBaz" at ${head} failed: git exited 128: fatal: stand-in failure`,
+    );
+  });
+
+  // git grep goes past a blob it cannot read and ends as if it had searched
+  // it: exit 0 with a match elsewhere, exit 1 without one.
+  it.each([
+    { other: "another doc cites the name", text: "Call `fooBarBaz`.\n" },
+    { other: "no other file cites the name", text: "Nothing here.\n" },
+  ])(
+    "ends with a usage error when the object of a doc is empty and $other",
+    async ({ text }) => {
+      const repo = initRepo();
+      writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+      writeFile(repo, "docs/a.md", text);
+      writeFile(repo, "docs/b.md", "See fooBarBaz.\n");
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+      const oid = execFileSync("git", ["rev-parse", `${head}:docs/b.md`], {
+        cwd: repo,
+        encoding: "utf8",
+      }).trim();
+      const object = path.join(
+        repo,
+        ".git",
+        "objects",
+        oid.slice(0, 2),
+        oid.slice(2),
+      );
+      fs.chmodSync(object, 0o644);
+      fs.truncateSync(object);
+
+      const error: unknown = await drift({ cwd: repo, base, head }).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+
+      expect(error).toBeInstanceOf(UsageError);
+      const { message } = error as UsageError;
+      expect(message).toContain(
+        `drift: git grep for "fooBarBaz" at ${head} failed: git could not read a file: `,
+      );
+      expect(message).toContain(`'${head}:docs/b.md'`);
+    },
+  );
+
+  // git prints an `error:` line for this and searches everything.
+  it("takes the message about a missing alternate object store for no failure", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+    writeFile(
+      repo,
+      ".git/objects/info/alternates",
+      `${path.join(makeTmpDir(), "gone")}\n`,
+    );
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
   });
 
   it.each([

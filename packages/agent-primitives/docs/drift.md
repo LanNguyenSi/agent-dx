@@ -74,12 +74,18 @@ dropped. Both greps run with `-z -I`: path, line number and text are
 separated by NUL, so a colon, a quote or a line feed in a path cannot shift
 them, and a binary file is no site. When the `git grep` for the sites of a
 name ends with anything but exit `0` or `1`, gives no usable result (spawn
-failure, output over the 64 MiB buffer) or writes something that is not
-such a record, the command ends with a `usage_error` (exit `2`) that names
-git grep, the identifier and the reason: there is no answer about that
-name, so the status is never `ok`. A head-side `git grep` for a declaration
-(see the local-binding rule) that fails the same way stays a warning, and
-the sites of the name are reported.
+failure, output over the 64 MiB buffer), cannot read a file or writes
+something that is not such a record, the command ends with a `usage_error`
+(exit `2`) that names git grep, the identifier and the reason: there is no
+answer about that name, so the status is never `ok`. git grep does not
+search a blob whose object is missing, empty or unreadable and still exits
+`0` or `1`; it names the blob `<rev>:<path>` on stderr, and that counts as
+a failed search. Other messages on stderr, such as one for a missing
+alternate object store, do not. For a name given with `--ignore-identifier`
+or `--ignore-identifier-file` a failed search stays a warning, and no site
+of that name is listed, under `--strict` too. A head-side `git grep` for a
+declaration (see the local-binding rule) that fails the same way stays a
+warning, and the sites of the name are reported.
 
 Each git call is limited to 300 s. A call that reaches the limit ends the
 command with a `usage_error` (exit `2`) that names the git subcommand and
@@ -119,7 +125,8 @@ by at most two spaces for JSON; a more deeply nested key is missed), or
 a wholly deleted file's own basename (without extension) - only when
 the file's extension is one of the source extensions above AND the
 basename itself looks like an identifier (at least 4 characters, and
-containing an uppercase letter, a hyphen, or an underscore); a deleted
+containing an uppercase letter, a hyphen, or an underscore, and no line
+feed); a deleted
 file whose basename does not clear that bar (`docs/setup.md`,
 `logo.png`, `src/index.ts`) contributes nothing and is named instead in
 a warning, so an all-lowercase, no-separator basename like `index` or
@@ -286,8 +293,8 @@ trailing `...` marker when longer - and on an allowlisted entry
 inventing new ones: `ok` (no site reported, exit `0`), `fail` (at least
 one site reported, exit `1`), `usage_error` (`cwd` outside a git work
 tree, `--base`/`--head` not a real revision, `git diff` itself
-failed, the `git grep` for the sites of a name failed, or a git call
-reached its limit, exit `2`).
+failed, the `git grep` for the sites of a name that is not ignored failed
+or could not read a file, or a git call reached its limit, exit `2`).
 
 Known limits, on top of the ones named above: only tracked content at
 `--head` is ever scanned (`git grep` on that revision), so an untracked

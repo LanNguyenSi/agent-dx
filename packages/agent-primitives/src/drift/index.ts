@@ -339,14 +339,20 @@ type GrepHits =
 
 /** The hits of one `git grep` call. The call failed when it ended with
  * anything but exit 0 or 1, gave no usable result (spawn failure, output
- * over the buffer limit) or wrote something that is not a record; a failed
- * call is never "no hit". */
+ * over the buffer limit), could not read a file or wrote something that is
+ * not a record; a failed call is never "no hit". */
 function grepHits(result: GitRunResult, rev: string): GrepHits {
   if (result.error !== undefined) return { failure: result.error };
   if (result.status !== 0 && result.status !== 1) {
     return {
       failure: `git exited ${String(result.status)}: ${result.stderr.trim()}`,
     };
+  }
+  // A blob git cannot read is not searched, and git grep still exits 0 or
+  // 1. Its message names the blob `<rev>:<path>`, in every locale. Other
+  // `error:` lines, such as one for a missing alternate, do not mean that.
+  if (result.stderr.includes(`${rev}:`)) {
+    return { failure: `git could not read a file: ${result.stderr.trim()}` };
   }
   const hits = parseGrepOutput(result.stdout, rev);
   return hits === undefined
@@ -511,7 +517,7 @@ function classifySite(
  * Throws `UsageError` for a `cwd` outside a git work tree, a `base` or
  * `head` that does not resolve to a commit, a `git diff` that itself
  * failed, a `git grep` for the sites of a name that failed (see
- * `grepHits`), or a git call that reached its limit (see `guardedGit`); every
+ * `grepHits`; a name the caller ignores gets a warning instead), or a git call that reached its limit (see `guardedGit`); every
  * other outcome (including zero removed identifiers, or
  * zero mentions) is a normal, successful result.
  */
@@ -720,11 +726,14 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
       headSha,
     );
     // Without the sites of a name there is no answer about it: a warning
-    // would leave the status "ok".
+    // would leave the status "ok". An ignored name is the exception: the
+    // caller has set its sites aside, and ignoring it is the way past a
+    // search that cannot succeed.
     if (grep.failure !== undefined) {
-      throw new UsageError(
-        `drift: git grep for "${name}" at ${headSha} failed: ${grep.failure}`,
-      );
+      const message = `git grep for "${name}" at ${headSha} failed: ${grep.failure}`;
+      if (ignored === undefined) throw new UsageError(`drift: ${message}`);
+      warnings.push(message);
+      continue;
     }
     for (const match of grep.hits) {
       const kind = classifyLine(match.path, match.text);
