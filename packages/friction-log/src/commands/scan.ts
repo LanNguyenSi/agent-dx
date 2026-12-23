@@ -18,6 +18,7 @@ export interface ScanCommandOutput {
   inserted: number;
   skippedDuplicates: number;
   adapter: string;
+  oversizedLines?: number;
 }
 
 export async function runScan(
@@ -81,6 +82,7 @@ export async function runScan(
       inserted,
       skippedDuplicates: skipped,
       adapter: adapterName,
+      oversizedLines: result.oversizedLines,
     };
   } finally {
     db.close();

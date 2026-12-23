@@ -100,6 +100,8 @@ export interface ScannerOutput {
       "toolSurface" | "title" | "description" | "severity" | "category"
     >
   >;
+  /** Transcript lines passed over unparsed for their length; absent if none. */
+  oversizedLines?: number;
 }
 
 export interface Scanner {

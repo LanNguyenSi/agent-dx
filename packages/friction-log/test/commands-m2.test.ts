@@ -652,42 +652,213 @@ describe("scan CLI on a FIFO transcript within the limit", () => {
   }, 30000);
 });
 
+function scanWithSmallHeap(transcript: string) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--max-old-space-size=256",
+      "--import",
+      "tsx",
+      join(PKG, "src", "cli.ts"),
+      "scan",
+      "--transcript",
+      transcript,
+      "--db",
+      dbPath,
+    ],
+    {
+      cwd: PKG,
+      encoding: "utf8",
+      timeout: 90000,
+      env: {
+        ...process.env,
+        HOME: tmp,
+        FRICTION_LOG_SYNC_EXPORT_PATH: "",
+      },
+    },
+  );
+}
+
+// The line limit of the scan, in characters.
+const LINE_LIMIT = 16_777_216;
+
+const OVERSIZED_NOTE = (count: number) =>
+  `friction-log scan: passed over ${count} transcript line(s) longer than the limit of ${LINE_LIMIT} characters`;
+
 describe("scan CLI memory on a large transcript of ignorable lines", () => {
   it("scans 128 MiB of lines the scan ignores within a 256 MB heap", () => {
     // Every line is a bare {}: the scan reads it and keeps nothing from it.
     // A scan that kept every parsed line, or that materialized every line at
     // once (splitting on line feeds), needs several hundred MB of heap for
-    // the 44 million lines and runs out of this one; a scan that holds only
-    // the user and assistant entries it keeps finishes in seconds.
+    // the 44 million lines and runs out of this one; a scan that holds one
+    // line at a time finishes in seconds.
     const filler = join(tmp, "filler.jsonl");
     writeFileSync(filler, "{}\n".repeat(Math.floor((128 * 1024 * 1024) / 3)));
-    const r = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=256",
-        "--import",
-        "tsx",
-        join(PKG, "src", "cli.ts"),
-        "scan",
-        "--transcript",
-        filler,
-        "--db",
-        join(tmp, "filler-db.sqlite"),
-      ],
-      {
-        cwd: PKG,
-        encoding: "utf8",
-        timeout: 90000,
-        env: {
-          ...process.env,
-          HOME: tmp,
-          FRICTION_LOG_SYNC_EXPORT_PATH: "",
-        },
-      },
-    );
+    const r = scanWithSmallHeap(filler);
     expect(r.signal).toBeNull();
     expect(r.stderr).not.toContain("heap out of memory");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("scanned session=");
   }, 120000);
+});
+
+describe("scan CLI memory on a large transcript of messages", () => {
+  it("scans 127 MiB of user and assistant messages within a 256 MB heap", () => {
+    // Every line is a message the scan reads. A scan that kept each parsed
+    // message until the end runs out of this heap.
+    const pair = ["user", "assistant"]
+      .map((role) =>
+        JSON.stringify({
+          type: role,
+          timestamp: "2026-05-17T10:00:00Z",
+          cwd: "/x",
+          message: {
+            role,
+            content: Array.from({ length: 8 }, () => ({
+              type: "text",
+              text: "ordinary words",
+            })),
+          },
+        }),
+      )
+      .join("\n");
+    const transcript = join(tmp, "messages.jsonl");
+    writeFileSync(
+      transcript,
+      `${pair}\n`.repeat(Math.floor((127 * 1024 * 1024) / (pair.length + 1))),
+    );
+    const r = scanWithSmallHeap(transcript);
+    expect(r.stderr).not.toContain("heap out of memory");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("candidates=0");
+  }, 120000);
+
+  it("keeps a candidate without its message's text within a 256 MB heap", () => {
+    // Every message gives a candidate with its own title, cut from 100 KiB of
+    // error text. A candidate that held on to that text runs out of this heap.
+    const transcript = join(tmp, "errors.jsonl");
+    const filler = "y".repeat(100 * 1024);
+    const fd = openSync(transcript, "w");
+    try {
+      for (let i = 0; i < 1270; i++) {
+        writeFileSync(
+          fd,
+          `${JSON.stringify({
+            type: "user",
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "tu1",
+                  content: `failure number ${i}\n${filler}`,
+                  is_error: true,
+                },
+              ],
+            },
+          })}\n`,
+        );
+      }
+    } finally {
+      closeSync(fd);
+    }
+    const r = scanWithSmallHeap(transcript);
+    expect(r.stderr).not.toContain("heap out of memory");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("candidates=1270 inserted=1270");
+  }, 120000);
+
+  it("passes over one dense line of 127 MiB within a 256 MB heap", () => {
+    const transcript = join(tmp, "dense.jsonl");
+    writeFileSync(
+      transcript,
+      `{"type":"user","message":{"role":"user","content":[${"{},".repeat(Math.floor((127 * 1024 * 1024) / 3))}{}]}}\n`,
+    );
+    const r = scanWithSmallHeap(transcript);
+    expect(r.stderr).not.toContain("heap out of memory");
+    expect(r.status).toBe(0);
+    expect(r.stderr.trim()).toBe(OVERSIZED_NOTE(1));
+  }, 120000);
+});
+
+describe("scan CLI line limit", () => {
+  const toolCall = JSON.stringify({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }],
+    },
+  });
+
+  /** A failed tool result padded to a line of exactly `length` characters. */
+  function failedResult(length: number): string {
+    const line = (content: string) =>
+      JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "tu1",
+              content,
+              is_error: true,
+            },
+          ],
+        },
+      });
+    const start = "Exit code 1\n";
+    const padding = length - line(start).length;
+    return line(start + "x".repeat(padding));
+  }
+
+  function storedTitles(): string[] {
+    const db = new FrictionDb(dbPath);
+    try {
+      return db.listFrictions({}).map((f) => f.title);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("scans a line of exactly the limit and stores its tool error", () => {
+    const line = failedResult(LINE_LIMIT);
+    expect(line).toHaveLength(LINE_LIMIT);
+    const transcript = join(tmp, "at-limit.jsonl");
+    writeFileSync(transcript, `${toolCall}\n${line}\n`);
+    const r = cliRun(["scan", "--transcript", transcript, "--db", dbPath]);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe("");
+    expect(storedTitles()).toEqual(["Bash exited with code 1"]);
+  }, 30000);
+
+  it.each([
+    { mode: "without --silent", flags: [] },
+    { mode: "with --silent", flags: ["--silent"] },
+  ])(
+    "$mode passes over longer lines, notes their number and scans the rest",
+    ({ flags }) => {
+      const long = failedResult(LINE_LIMIT + 1);
+      const transcript = join(tmp, "over-limit.jsonl");
+      writeFileSync(
+        transcript,
+        `${toolCall}\n${long}\n${long}\n${failedResult(200)}\n`,
+      );
+      const r = cliRun([
+        "scan",
+        ...flags,
+        "--transcript",
+        transcript,
+        "--db",
+        dbPath,
+      ]);
+      expect(r.status).toBe(0);
+      expect(r.stderr.trim()).toBe(OVERSIZED_NOTE(2));
+      expect(r.stdout.includes("candidates=1 inserted=1")).toBe(
+        flags.length === 0,
+      );
+      expect(storedTitles()).toEqual(["Bash exited with code 1"]);
+    },
+    30000,
+  );
 });
