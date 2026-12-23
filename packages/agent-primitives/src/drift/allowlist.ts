@@ -6,8 +6,9 @@ export interface Heading {
 }
 
 /** `s`: a heading line may hold U+2028 or a carriage return, the one of a
- * CRLF line end included, which `.` would otherwise not match. */
-const HEADING_RE = /^(#{1,6})\s+(.*)$/s;
+ * CRLF line end included, which `.` would otherwise not match. The marker
+ * itself ends at a carriage return, so a bare `##` stays no heading. */
+const HEADING_RE = /^(#{1,6})[^\S\r]+(.*)$/s;
 
 /** A fenced code block delimiter: three or more backticks or tildes,
  * opening or closing a fenced region, so a `#`-prefixed line INSIDE the

@@ -215,7 +215,9 @@ section (a `## [x.y.z]` or `## x.y.z` heading; `## [Unreleased]` is
 never a released section, so a site under it is still reported); its
 path is under `docs/**/migration*` or it sits under a Markdown heading
 whose text contains "migration" (a heading inside a fenced ``` or ~~~
-code block is never counted as document structure); a small,
+code block is never counted as document structure, a heading's text ends
+at a carriage return, and a file whose line ends are only carriage
+returns counts as one line under its first heading); a small,
 documented historical-phrase word list (`former`, `formerly`, `used
 to`, `no longer`, `removed`, `renamed`, `replaced`, `dropped`,
 `deleted`, `previously`, `was `) has a match within a bounded span
