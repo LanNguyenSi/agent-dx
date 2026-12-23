@@ -3,12 +3,11 @@ import path from "node:path";
 import { UsageError } from "../envelope.js";
 import { findGitRoot } from "../probe/containment.js";
 import {
+  guardedGit,
   isShallowRepository,
   mergeBase,
   resolveCommit,
-  runGit,
 } from "../drift/git.js";
-import { withoutPathspecEnv } from "../git-env.js";
 
 /** Default for `maxDeletePercent`: a commit that removes more than this
  * share of an extend-only file's base lines is flagged. */
@@ -98,6 +97,9 @@ export interface HygieneOptions {
    * name repeated within the file counts once per repetition. */
   intendedDeletionsFromFile?: readonly string[];
   maxDeletePercent?: number;
+  /** Test seam: how long one git call may run before it is stopped and the
+   * run ends in a `UsageError` (default `GIT_CALL_LIMIT_MS`). */
+  gitTimeoutMs?: number;
 }
 
 export interface HygieneResult {
@@ -758,7 +760,8 @@ export function readWorktreeFile(
  * starts at the merge-base of `base` and the head (`HEAD` with `staged`),
  * so a base that moved after the branch point does not count its own later
  * changes. Throws `UsageError` outside a git work tree or for an
- * unresolvable revision, and for an unusable intended-deletion spec.
+ * unresolvable revision, for an unusable intended-deletion spec, and for a
+ * git call that reached its limit (see `guardedGit`).
  * A `test_cases_dropped` drop the range declares with `intendedDeletions`
  * is allowed instead of reported; no other finding kind can be declared
  * away. Every such finding lists the dropped test names. A drop is excused
@@ -795,7 +798,17 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       `hygiene: ${options.cwd} is not inside a git work tree`,
     );
   }
-  const baseSha = resolveCommit(gitRoot, options.base);
+  // With `staged` the index is one side of the comparison, so the caller's
+  // `GIT_INDEX_FILE` is kept: in a `git commit` hook it names the index the
+  // commit is made from.
+  const git = guardedGit(gitRoot, {
+    command: "hygiene",
+    keepIndexFile: staged,
+    ...(options.gitTimeoutMs !== undefined
+      ? { timeoutMs: options.gitTimeoutMs }
+      : {}),
+  });
+  const baseSha = resolveCommit(git, options.base);
   if (baseSha === undefined) {
     throw new UsageError(`hygiene: --base revision not found: ${options.base}`);
   }
@@ -808,7 +821,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       : (options.head ?? "HEAD");
   let headSha: string | null = null;
   if (!uncommittedHead) {
-    const resolved = resolveCommit(gitRoot, head);
+    const resolved = resolveCommit(git, head);
     if (resolved === undefined) {
       throw new UsageError(`hygiene: --head revision not found: ${head}`);
     }
@@ -822,7 +835,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
   // count every change the base side made since the branch point, for
   // example test cases added there, against the head side. With `staged`
   // or `worktree` the head commit for the merge-base is `HEAD`.
-  const headCommit = uncommittedHead ? resolveCommit(gitRoot, "HEAD") : headSha;
+  const headCommit = uncommittedHead ? resolveCommit(git, "HEAD") : headSha;
   let diffBase = baseSha;
   let foundMergeBase: string | null = null;
   if (headCommit === undefined || headCommit === null) {
@@ -830,12 +843,12 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       `HEAD does not resolve to a commit: comparing the ${worktree ? "working tree" : "index"} with ${baseSha} directly`,
     );
   } else {
-    const mb = mergeBase(gitRoot, baseSha, headCommit);
+    const mb = mergeBase(git, baseSha, headCommit);
     if (mb.sha !== undefined) {
       diffBase = mb.sha;
       foundMergeBase = mb.sha;
     } else {
-      const cause = isShallowRepository(gitRoot)
+      const cause = isShallowRepository(git)
         ? "shallow clone: the history needed to find a common ancestor may be missing, fetch more history"
         : mb.reason === "no-common-ancestor"
           ? "no common ancestor"
@@ -878,7 +891,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     : staged
       ? ["--cached", diffBase]
       : [diffBase, headSha ?? head];
-  const names = runGit(gitRoot, [
+  const names = git([
     diffCommand,
     "--no-color",
     "-z",
@@ -895,14 +908,11 @@ export function hygiene(options: HygieneOptions): HygieneResult {
 
   const showHead = (p: string): string | undefined => {
     if (worktree) return readWorktreeFile(gitRoot, p);
-    const r = runGit(gitRoot, [
-      "show",
-      staged ? `:${p}` : `${headSha ?? head}:${p}`,
-    ]);
+    const r = git(["show", staged ? `:${p}` : `${headSha ?? head}:${p}`]);
     return r.error === undefined && r.status === 0 ? r.stdout : undefined;
   };
   const showBase = (p: string): string | undefined => {
-    const r = runGit(gitRoot, ["show", `${diffBase}:${p}`]);
+    const r = git(["show", `${diffBase}:${p}`]);
     return r.error === undefined && r.status === 0 ? r.stdout : undefined;
   };
 
@@ -952,22 +962,18 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     if (file.status !== "D") {
       // `--literal-pathspecs`: a path is a file name, never pathspec magic,
       // so a file named `:x.md` or `*.md` is measured as itself.
-      const numstat = runGit(
-        gitRoot,
-        [
-          "--literal-pathspecs",
-          diffCommand,
-          "--no-color",
-          "-z",
-          "-M",
-          "--numstat",
-          ...rangeArgs,
-          "--",
-          file.oldPath,
-          ...(file.newPath !== file.oldPath ? [file.newPath] : []),
-        ],
-        withoutPathspecEnv(),
-      );
+      const numstat = git([
+        "--literal-pathspecs",
+        diffCommand,
+        "--no-color",
+        "-z",
+        "-M",
+        "--numstat",
+        ...rangeArgs,
+        "--",
+        file.oldPath,
+        ...(file.newPath !== file.oldPath ? [file.newPath] : []),
+      ]);
       const row =
         numstat.error === undefined && numstat.status === 0
           ? parseNumstat(numstat.stdout).find((r) => r.oldPath === file.oldPath)
@@ -1134,7 +1140,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
   // version that differs from both HEAD and the working tree (`x` and `y`
   // both set), since the working-tree comparison never looks at the index.
   let uncommittedAll: string[] = [];
-  const status = runGit(gitRoot, [
+  const status = git([
     "--no-optional-locks",
     "status",
     "--porcelain",
@@ -1165,12 +1171,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
   if (worktree) {
     // Untracked files are not compared; the ones that look like a test or a
     // backup leftover are named, since `git add` would put them in range.
-    const untracked = runGit(gitRoot, [
-      "ls-files",
-      "--others",
-      "--exclude-standard",
-      "-z",
-    ]);
+    const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"]);
     if (untracked.error !== undefined || untracked.status !== 0) {
       warnings.push(
         `could not list untracked files (git ls-files failed: ${untracked.error ?? untracked.stderr.trim()}); untracked test or backup files, if any, are not reported`,

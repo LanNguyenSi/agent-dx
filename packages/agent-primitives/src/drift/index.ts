@@ -1,14 +1,14 @@
 import { UsageError } from "../envelope.js";
-import { withoutPathspecEnv } from "../git-env.js";
 import { findGitRoot } from "../probe/containment.js";
 import {
   diffText,
   grepIdentifier,
+  guardedGit,
   isShallowRepository,
   mergeBase,
   resolveCommit,
-  runGit,
   showFile,
+  type GitRun,
   type GitRunResult,
 } from "./git.js";
 import {
@@ -33,6 +33,9 @@ import {
 export type { RemovedIdentifier, RemovedIdentifierKind } from "./parseDiff.js";
 
 export interface DriftOptions {
+  /** Test seam: how long one git call may run before it is stopped and the
+   * run ends in a `UsageError` (default `GIT_CALL_LIMIT_MS`). */
+  gitTimeoutMs?: number;
   /** Any directory inside the target git work tree; every path this
    * command reports and every `--allow` glob it matches against is
    * root-relative regardless of where `cwd` itself sits (see `drift()`'s
@@ -303,31 +306,28 @@ export function headDeclarationPattern(
  * destructuring (`const { err } = ...`) and a function parameter are not
  * declaration shapes and are not seen. */
 function headDeclarationGrep(
-  cwd: string,
+  git: GitRun,
   rev: string,
   name: string,
   pathspecs: readonly string[],
   ignoreCase = false,
 ): GitRunResult {
-  return runGit(
-    cwd,
-    [
-      "grep",
-      "-n",
-      "-w",
-      "-E",
-      ...(ignoreCase ? ["-i"] : []),
-      "-e",
-      headDeclarationPattern(name),
-      rev,
-      "--",
-      ...pathspecs,
-    ],
-    // The pathspecs are globs: an ambient GIT_*_PATHSPECS switch would
-    // make git grep match none of them and exit 1, which reads as "no
-    // head-side declaration".
-    withoutPathspecEnv(),
-  );
+  // The pathspecs are globs: the runner drops the ambient GIT_*_PATHSPECS
+  // switches, which would make git grep match none of them and exit 1,
+  // which reads as "no head-side declaration".
+  return git([
+    "grep",
+    "--no-color",
+    "-n",
+    "-w",
+    "-E",
+    ...(ignoreCase ? ["-i"] : []),
+    "-e",
+    headDeclarationPattern(name),
+    rev,
+    "--",
+    ...pathspecs,
+  ]);
 }
 
 /** What a head-side hit's text before the keyword, trimmed, may start with
@@ -485,8 +485,9 @@ function classifySite(
  * identifier as though it were still current is drift.
  *
  * Throws `UsageError` for a `cwd` outside a git work tree, a `base` or
- * `head` that does not resolve to a commit, or a `git diff` that itself
- * failed; every other outcome (including zero removed identifiers, or
+ * `head` that does not resolve to a commit, a `git diff` that itself
+ * failed, or a git call that reached its limit (see `guardedGit`); every
+ * other outcome (including zero removed identifiers, or
  * zero mentions) is a normal, successful result.
  */
 export async function drift(options: DriftOptions): Promise<DriftResult> {
@@ -508,11 +509,17 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   // grep call here, alongside the diff and show calls that already are
   // root-relative, keeps every path in this module root-relative,
   // uniformly.
-  const baseSha = resolveCommit(gitRoot, options.base);
+  const git = guardedGit(gitRoot, {
+    command: "drift",
+    ...(options.gitTimeoutMs !== undefined
+      ? { timeoutMs: options.gitTimeoutMs }
+      : {}),
+  });
+  const baseSha = resolveCommit(git, options.base);
   if (baseSha === undefined) {
     throw new UsageError(`drift: --base revision not found: ${options.base}`);
   }
-  const headSha = resolveCommit(gitRoot, options.head);
+  const headSha = resolveCommit(git, options.head);
   if (headSha === undefined) {
     throw new UsageError(`drift: --head revision not found: ${options.head}`);
   }
@@ -524,13 +531,13 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   // the base side made since the branch point as a removal on the head side.
   let diffBase: string;
   let foundMergeBase: string | null = null;
-  const mb = mergeBase(gitRoot, baseSha, headSha);
+  const mb = mergeBase(git, baseSha, headSha);
   if (mb.sha !== undefined) {
     diffBase = mb.sha;
     foundMergeBase = mb.sha;
   } else {
     diffBase = baseSha;
-    const cause = isShallowRepository(gitRoot)
+    const cause = isShallowRepository(git)
       ? "shallow clone: the history needed to find a common ancestor may be missing, fetch more history"
       : mb.reason === "no-common-ancestor"
         ? "no common ancestor"
@@ -540,7 +547,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
     );
   }
 
-  const diffResult = diffText(gitRoot, diffBase, headSha);
+  const diffResult = diffText(git, diffBase, headSha);
   if (diffResult.error !== undefined || diffResult.status !== 0) {
     throw new UsageError(
       `drift: git diff ${diffBase}..${headSha} failed: ` +
@@ -635,19 +642,14 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
           candidate.indented === true,
       );
     if (!everyCandidateLocal) continue;
-    const head = headDeclarationGrep(
-      gitRoot,
-      headSha,
-      name,
-      HEAD_SOURCE_PATHSPECS,
-    );
+    const head = headDeclarationGrep(git, headSha, name, HEAD_SOURCE_PATHSPECS);
     // A second pass over the `.php` pathspecs only, case-insensitively:
     // PHP keywords are case-insensitive, so a `PRIVATE FUNCTION
     // helperThing()` at head is as live a binding as the lowercase
     // spelling - and the case-sensitive grep above would never even
     // return its line for the filter to judge.
     const phpHead = headDeclarationGrep(
-      gitRoot,
+      git,
       headSha,
       name,
       PHP_SOURCE_PATHSPECS,
@@ -689,7 +691,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   const headingsFor = (filePath: string): Heading[] => {
     const cached = headingsByPath.get(filePath);
     if (cached !== undefined) return cached;
-    const content = showFile(gitRoot, headSha, filePath);
+    const content = showFile(git, headSha, filePath);
     const headings = content !== undefined ? parseHeadings(content) : [];
     headingsByPath.set(filePath, headings);
     return headings;
@@ -697,7 +699,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
 
   for (const name of uniqueNames) {
     const ignored = explicitIgnore.get(name);
-    const grep = grepIdentifier(gitRoot, headSha, name, SCAN_PATHSPECS);
+    const grep = grepIdentifier(git, headSha, name, SCAN_PATHSPECS);
     if (grep.error !== undefined || (grep.status !== 0 && grep.status !== 1)) {
       warnings.push(
         `git grep for "${name}" at ${headSha} failed: ${grep.error ?? `git exited ${String(grep.status)}: ${grep.stderr.trim()}`}`,

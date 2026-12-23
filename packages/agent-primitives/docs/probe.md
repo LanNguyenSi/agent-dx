@@ -500,6 +500,16 @@ The add that checks out the worktree and the apply that replays the
 tracked diff also use the content-write pins above; the capture and
 listing calls do not alter checkout content.
 
+The tracked-diff capture is `git diff HEAD --binary --no-color
+--no-ext-diff --no-textconv --submodule=short`, so a colour setting cannot
+turn the file into a patch that applies nothing, and `diff.external`,
+`diff.<driver>.command`, `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF`
+are not started and cannot change what reaches the copy, and
+`diff.submodule=diff` does not start a second `git diff` inside a
+submodule. These calls also carry `-c core.fsmonitor=false`, which the
+checkout that `git worktree add` runs inherits, so a program named in
+`core.fsmonitor` is not started by them.
+
 `-i worktree` mutates a throwaway copy, but the `-t`/`--test`,
 `--pre`, and every `--env NAME=VALUE` value you supply run wherever
 THEIR OWN cwd/args/environment point them: nothing about the isolation

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,8 +30,8 @@ import {
   HEAD_SOURCE_PATHSPECS,
   parseGrepOutput,
 } from "../src/drift/scan.js";
-import { mergeBase } from "../src/drift/git.js";
-import { spawnCli } from "./helpers/spawn-cli.js";
+import { guardedGit, mergeBase } from "../src/drift/git.js";
+import { CLI_PATH, spawnCli } from "./helpers/spawn-cli.js";
 
 const tmpDirs: string[] = [];
 function makeTmpDir(): string {
@@ -1393,6 +1393,379 @@ describe("drift (ambient GIT_*_PATHSPECS switches)", () => {
   );
 });
 
+/** A base and a head commit: head renames `fooBarBaz` away, a doc still
+ * cites it. */
+function citedRemovalRepo(): { repo: string; base: string; head: string } {
+  const repo = initRepo();
+  writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+  writeFile(repo, "docs/a.md", "Call `fooBarBaz` to start.\n");
+  const base = commit(repo, "base");
+  writeFile(repo, "src/a.ts", "export function other() {}\n");
+  const head = commit(repo, "head");
+  return { repo, base, head };
+}
+
+/** Runs `fn` with the environment variables set, restoring them after. */
+async function withEnv<T>(
+  vars: Record<string, string>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = Object.keys(vars).map((name) => [name, process.env[name]]);
+  Object.assign(process.env, vars);
+  try {
+    return await fn();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name!];
+      else process.env[name!] = value;
+    }
+  }
+}
+
+describe("drift (diff programs the repository or environment names)", () => {
+  /** A program that records each start in `marker` and prints nothing, so a
+   * diff taken through it shows no removal. */
+  function recorder(): { program: string; marker: string } {
+    const dir = makeTmpDir();
+    const marker = path.join(dir, "marker");
+    const program = path.join(dir, "driver.sh");
+    fs.writeFileSync(program, `#!/bin/sh\necho run >> "${marker}"\n`, {
+      mode: 0o755,
+    });
+    return { program, marker };
+  }
+
+  function attribute(repo: string): void {
+    writeFile(repo, ".git/info/attributes", "*.ts diff=probe\n");
+  }
+
+  it.each([
+    {
+      name: "diff.<driver>.textconv",
+      configure: (repo: string, program: string) => {
+        attribute(repo);
+        git(repo, ["config", "diff.probe.textconv", program]);
+        return {};
+      },
+    },
+    {
+      name: "diff.<driver>.command",
+      configure: (repo: string, program: string) => {
+        attribute(repo);
+        git(repo, ["config", "diff.probe.command", program]);
+        return {};
+      },
+    },
+    {
+      name: "diff.external",
+      configure: (repo: string, program: string) => {
+        git(repo, ["config", "diff.external", program]);
+        return {};
+      },
+    },
+    {
+      name: "GIT_EXTERNAL_DIFF",
+      configure: (_repo: string, program: string) => ({
+        GIT_EXTERNAL_DIFF: program,
+      }),
+    },
+  ])(
+    "starts no program named by $name and still reports the cited name",
+    async ({ configure }) => {
+      const { repo, base, head } = citedRemovalRepo();
+      const { program, marker } = recorder();
+      const env = configure(repo, program);
+
+      const result = await withEnv(env, () => drift({ cwd: repo, base, head }));
+
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(result.warnings).toEqual([]);
+      expect(result.status).toBe("fail");
+      expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+        "docs/a.md:fooBarBaz",
+      ]);
+    },
+  );
+
+  // Coloured grep output does not parse: the site grep would find nothing
+  // and the head-side grep would not see that a local is still declared. A
+  // column would be read as the start of the line, which hides a comment.
+  it.each([
+    ["color.ui", "always"],
+    ["color.grep", "always"],
+    ["grep.column", "true"],
+  ])("reads both greps the same with %s=%s", async (key, value) => {
+    const repo = initRepo();
+    writeFile(
+      repo,
+      "src/a.ts",
+      "export function fooBarBaz() {\n  const helperValue = 1;\n}\n",
+    );
+    writeFile(
+      repo,
+      "src/b.ts",
+      "function b() {\n  const helperValue = 2;\n}\n",
+    );
+    writeFile(repo, "docs/a.md", "Call `fooBarBaz` with `helperValue`.\n");
+    writeFile(repo, "src/c.ts", "// See fooBarBaz.\nexport {};\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+    git(repo, ["config", key, value]);
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.status).toBe("fail");
+    expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+      "docs/a.md:fooBarBaz",
+      "src/c.ts:fooBarBaz",
+    ]);
+    expect(result.allowlisted.map((s) => s.identifier)).toEqual([
+      "helperValue",
+    ]);
+  });
+
+  // git quotes such a path by default, and a quoted path has no extension
+  // to recognise: neither the declaration nor the site would be seen.
+  it("sees a declaration and a site in files with a non-ASCII name", async () => {
+    const repo = initRepo();
+    writeFile(repo, "src/grüße.ts", "export function fooBarBaz() {}\n");
+    writeFile(repo, "docs/übersicht.md", "Call `fooBarBaz`.\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/grüße.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.status).toBe("fail");
+    expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+      "docs/übersicht.md:fooBarBaz",
+    ]);
+  });
+
+  // `diff.submodule=diff` starts a second `git diff` inside the submodule,
+  // which takes neither `--no-ext-diff` nor `--no-textconv`.
+  it("starts no diff program in a submodule under diff.submodule=diff", async () => {
+    const lib = initRepo();
+    writeFile(lib, "lib.ts", "export function one() {}\n");
+    const first = commit(lib, "one");
+    writeFile(lib, "lib.ts", "export function two() {}\n");
+    const second = commit(lib, "two");
+    const { repo } = citedRemovalRepo();
+    git(repo, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      "-q",
+      lib,
+      "sub",
+    ]);
+    const sub = path.join(repo, "sub");
+    git(sub, ["checkout", "-q", first]);
+    const base = commit(repo, "submodule at one");
+    git(sub, ["checkout", "-q", second]);
+    writeFile(repo, "src/a.ts", "export function third() {}\n");
+    const head = commit(repo, "submodule at two");
+    const { program, marker } = recorder();
+    git(repo, ["config", "diff.submodule", "diff"]);
+    git(sub, ["config", "diff.external", program]);
+
+    await drift({ cwd: repo, base, head });
+
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
+describe("drift (ambient variables that choose another repository)", () => {
+  it.each([
+    ["GIT_DIR", ".git"],
+    ["GIT_COMMON_DIR", ".git"],
+    ["GIT_OBJECT_DIRECTORY", ".git/objects"],
+    ["GIT_REFERENCE_BACKEND", ".git"],
+  ])("answers about -C when %s names another one", async (name, rel) => {
+    const { repo, base, head } = citedRemovalRepo();
+    const other = initRepo();
+    writeFile(other, "x.txt", "x\n");
+    commit(other, "other");
+    const value =
+      name === "GIT_REFERENCE_BACKEND"
+        ? `files://${path.join(other, rel)}`
+        : path.join(other, rel);
+
+    const result = await withEnv({ [name]: value }, () =>
+      drift({ cwd: repo, base, head }),
+    );
+
+    expect(result.warnings).toEqual([]);
+    expect(result.status).toBe("fail");
+    expect(result.sites).toHaveLength(1);
+  });
+
+  it("does not find a commit of another repository through GIT_ALTERNATE_OBJECT_DIRECTORIES", async () => {
+    const { repo, head } = citedRemovalRepo();
+    const other = initRepo();
+    writeFile(other, "x.txt", "x\n");
+    const foreign = commit(other, "other");
+
+    await withEnv(
+      {
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(other, ".git", "objects"),
+      },
+      () =>
+        expect(drift({ cwd: repo, base: foreign, head })).rejects.toThrow(
+          "drift: --base revision not found",
+        ),
+    );
+  });
+});
+
+describe("drift (a git call that reaches its limit)", () => {
+  /** A `git` that hangs, with a child of its own, on a call whose arguments
+   * contain `match`, records both process ids and hands every other call to
+   * the real git. The `sleep` ends on its own, so a run without a limit
+   * fails the test instead of hanging it. */
+  function hangingGit(match: string): { binDir: string; pids: string } {
+    const binDir = makeTmpDir();
+    const pids = path.join(binDir, "pids");
+    const real = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    fs.writeFileSync(
+      path.join(binDir, "git"),
+      `#!/bin/sh\ncase " $* " in\n  *"${match}"*) sleep 20 & echo "$$ $!" >> "${pids}"; wait; exit 0;;\nesac\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    return { binDir, pids };
+  }
+
+  function running(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Each row reaches one kind of call: the lookups whose failure reads as
+   * "not found", the diff, the two greps whose failure is a warning and the
+   * `show` whose failure is silent. */
+  const rows = [
+    { call: "commit lookup", sub: "rev-parse", match: " rev-parse --verify " },
+    { call: "merge-base", sub: "merge-base", match: " merge-base " },
+    {
+      call: "shallow lookup",
+      sub: "rev-parse",
+      match: " --is-shallow-repository",
+      unrelated: true,
+    },
+    { call: "range diff", sub: "diff", match: " diff --no-color " },
+    {
+      call: "head-side grep",
+      sub: "grep",
+      match: " grep --no-color -n -w -E ",
+    },
+    { call: "site grep", sub: "grep", match: " grep --no-color -n -w -F " },
+    { call: "doc content", sub: "show", match: " show " },
+  ];
+
+  it.each(rows)(
+    "ends with a usage error naming git $sub and the limit ($call), and leaves no process",
+    async ({ sub, match, unrelated }) => {
+      const repo = initRepo();
+      // `helperValue` is an indented local, so head is asked for it by name.
+      writeFile(
+        repo,
+        "src/a.ts",
+        "export function fooBarBaz() {\n  const helperValue = 1;\n}\n",
+      );
+      writeFile(repo, "docs/a.md", "# Notes\n\nCall `fooBarBaz` to start.\n");
+      const base = commit(repo, "base");
+      if (unrelated === true) {
+        git(repo, ["checkout", "-q", "--orphan", "other"]);
+      }
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+      const { binDir, pids } = hangingGit(match);
+
+      const run = withEnv(
+        { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` },
+        () => drift({ cwd: repo, base, head, gitTimeoutMs: 2000 }),
+      );
+
+      await expect(run).rejects.toThrow(
+        `drift: git ${sub} did not finish within the limit of 2 s per git call`,
+      );
+      await expect(run).rejects.toBeInstanceOf(UsageError);
+      // One line: the first call that reached the limit ended the run.
+      const lines = fs.readFileSync(pids, "utf8").trim().split("\n");
+      expect(lines).toHaveLength(1);
+      for (const pid of lines[0]!.split(" ").map(Number)) {
+        await expect.poll(() => running(pid), { timeout: 5000 }).toBe(false);
+      }
+    },
+    30_000,
+  );
+
+  // The CLI waits for git in `spawnSync`, where no handler can run: a
+  // handled signal would leave the run going until the call returns.
+  it.each(
+    ["drift", "hygiene"].flatMap((command) =>
+      (["SIGINT", "SIGTERM"] as const).map((signal) => ({ command, signal })),
+    ),
+  )(
+    "lets $signal to the process group end the $command CLI at once, and git with it",
+    async ({ command, signal }) => {
+      const { repo, base } = citedRemovalRepo();
+      const { binDir, pids } = hangingGit(" diff --no-color ");
+      const child = spawn(
+        process.execPath,
+        [CLI_PATH, "-C", repo, command, "--base", base],
+        {
+          env: {
+            ...process.env,
+            PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+          },
+          // A group of its own, so the signal can go to the whole group.
+          detached: true,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+      let stdout = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      let ended: NodeJS.Signals | number | null | undefined;
+      child.on("close", (code, by) => {
+        ended = by ?? code;
+      });
+      try {
+        await expect
+          .poll(() => fs.existsSync(pids) && fs.statSync(pids).size > 0, {
+            timeout: 15_000,
+          })
+          .toBe(true);
+
+        process.kill(-child.pid!, signal);
+
+        // Well before the stand-in's `sleep` ends on its own.
+        await expect.poll(() => ended, { timeout: 8000 }).toBe(signal);
+        expect(stdout).toBe("");
+        for (const pid of fs.readFileSync(pids, "utf8").trim().split(" ")) {
+          await expect
+            .poll(() => running(Number(pid)), { timeout: 5000 })
+            .toBe(false);
+        }
+      } finally {
+        if (ended === undefined) process.kill(-child.pid!, "SIGKILL");
+      }
+    },
+    40_000,
+  );
+});
+
 // ---------------------------------------------------------------------
 // drift(): the migration-doc-path check requires an actual `docs/**`
 // subtree, not merely both substrings "docs/" and "migration" anywhere in
@@ -2539,7 +2912,8 @@ describe("mergeBase: failure causes", () => {
         .toString()
         .trim();
       const missing = "0123456789abcdef0123456789abcdef01234567";
-      const r = mergeBase(repo, missing, head);
+      const git = guardedGit(repo, { command: "drift" });
+      const r = mergeBase(git, missing, head);
       if (!("reason" in r)) throw new Error(`expected a failure, got ${r.sha}`);
       expect(r.reason).toBe("error");
       expect(r.detail).toMatch(/^git exited \d+: /);

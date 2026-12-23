@@ -17,6 +17,8 @@ vi.mock("node:child_process", async (importOriginal) => ({
 
 import { spawn, spawnSync } from "node:child_process";
 import { revExists, runGitBytes } from "../src/drift/git.js";
+import { drift } from "../src/drift/index.js";
+import { hygiene } from "../src/hygiene/index.js";
 import { patch } from "../src/patch/index.js";
 import { listRegisteredWorktrees } from "../src/probe/isolation.js";
 import {
@@ -33,6 +35,8 @@ const mockedSpawn = vi.mocked(spawn);
 
 interface GitSpawn {
   command: string;
+  /** The `timeout` the child was started with. */
+  timeout: number | undefined;
   /** What git was started with: the bounded wrapper's own arguments
    * (`/bin/sh -c <trampoline> sh git`) are not part of it. */
   gitArgs: string[];
@@ -51,6 +55,7 @@ function gitSpawns(): GitSpawn[] {
         command: bounded ? "git" : command,
         gitArgs: bounded ? argv.slice(4) : argv,
         cwd: (options as { cwd?: string } | undefined)?.cwd,
+        timeout: (options as { timeout?: number } | undefined)?.timeout,
       };
     },
   );
@@ -94,8 +99,9 @@ interface Row {
   /** The git subcommand that identifies the site's call among the others
    * the entry makes. */
   subcommand: string;
-  /** What the mocked git prints, for the entries that read it. */
-  stdout: (repo: string) => string | Buffer;
+  /** What the mocked git prints, for the entries that read it: the same for
+   * every call unless it looks at the call's arguments. */
+  stdout: (repo: string, gitArgs: string[]) => string | Buffer;
   /** The repository path as the caller spells it. */
   spell: (repo: string) => string;
   /** `logs` is a fresh directory outside the repository for the log files
@@ -110,6 +116,8 @@ interface Row {
    * code (default 0), after any change it makes to the scratch directory
    * named by `-C`. */
   git?: (gitArgs: string[]) => number;
+  /** When set, the limit every git child of the entry is started with. */
+  timeoutMs?: number;
 }
 
 const absolute = (repo: string): string => repo;
@@ -159,6 +167,27 @@ const ROWS: Row[] = [
     stdout: () => Buffer.from(""),
     spell: absolute,
     run: (repo) => void runGitBytes(repo, ["ls-files", "-z"]),
+  },
+  {
+    entry: "drift/git guardedGit (drift)",
+    subcommand: "diff",
+    stdout: () => "abc\n",
+    spell: absolute,
+    run: (repo) => drift({ cwd: repo, base: "base", head: "head" }),
+    timeoutMs: 300_000,
+  },
+  {
+    // A commit for every lookup and an empty listing of changed files: the
+    // listing of uncommitted changes is the last call.
+    entry: "drift/git guardedGit (hygiene)",
+    subcommand: "status",
+    stdout: (_repo, gitArgs) =>
+      gitArgs.includes("rev-parse") || gitArgs.includes("merge-base")
+        ? "abc\n"
+        : "",
+    spell: absolute,
+    run: (repo) => void hygiene({ cwd: repo, base: "base" }),
+    timeoutMs: 300_000,
   },
   {
     entry: "patch/branch-guard runGit (patch)",
@@ -306,14 +335,19 @@ describe("git children never start in the target repository", () => {
       const gitArgs = [...((args as readonly string[] | undefined) ?? [])];
       return exitedChild(row.git?.(gitArgs) ?? 0);
     });
-    mockedSpawnSync.mockReturnValue({
-      status: 0,
-      signal: null,
-      stdout: row.stdout(repo),
-      stderr: "",
-      output: [],
-      pid: 0,
-    } as unknown as ReturnType<typeof spawnSync>);
+    mockedSpawnSync.mockImplementation(
+      (_command, args) =>
+        ({
+          status: 0,
+          signal: null,
+          stdout: row.stdout(repo, [
+            ...((args as readonly string[] | undefined) ?? []),
+          ]),
+          stderr: "",
+          output: [],
+          pid: 0,
+        }) as unknown as ReturnType<typeof spawnSync>,
+    );
 
     await row.run(row.spell(repo), logs);
 
@@ -341,6 +375,11 @@ describe("git children never start in the target repository", () => {
       expect(spawn.cwd).toBe(path.dirname(process.execPath));
       expect(path.resolve(spawn.cwd as string)).not.toBe(repo);
       expect(path.resolve(spawn.cwd as string)).not.toBe(spawn.gitArgs[1]);
+    }
+    if (row.timeoutMs !== undefined) {
+      for (const spawn of gitSpawns().filter((s) => s.command === "git")) {
+        expect(spawn.timeout).toBe(row.timeoutMs);
+      }
     }
     // No git child of the entry escapes the rule: none lacks `-C`.
     for (const spawn of gitSpawns().filter((s) => s.command === "git")) {

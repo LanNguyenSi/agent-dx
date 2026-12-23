@@ -5,7 +5,12 @@ import {
   endGroupIfAbnormal,
   isTimeoutError,
 } from "../bounded-spawn.js";
-import { gitChildCwd, gitDirArgs, withoutPathspecEnv } from "../git-env.js";
+import { UsageError } from "../envelope.js";
+import {
+  gitChildCwd,
+  gitDirArgs,
+  withoutRepoSelectionEnv,
+} from "../git-env.js";
 
 /** Generous enough for a whole-repo diff or a doc file's contents without
  * truncating mid-line; this is a prototype tool run against one task-sized
@@ -67,6 +72,75 @@ export function runGit(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/** The limit of one git call of `drift` and `hygiene`: five minutes, the
+ * value `GIT_BOUND_MS` of the worktree commands has (not imported, since
+ * `worktree/git.ts` imports this module). It bounds one call, never a
+ * command as a whole. */
+export const GIT_CALL_LIMIT_MS = 300_000;
+
+export interface GuardedGitOptions {
+  /** The command the timeout error names. */
+  command: "drift" | "hygiene";
+  /** Test seam: the limit of one call (default `GIT_CALL_LIMIT_MS`). */
+  timeoutMs?: number;
+  /** Hand the caller's `GIT_INDEX_FILE` to git, for a comparison with the
+   * index: in a `git commit` hook it names the index the commit is made
+   * from. */
+  keepIndexFile?: boolean;
+}
+
+/** One git call on the repository a `guardedGit` runner was made for. */
+export type GitRun = (args: readonly string[]) => GitRunResult;
+
+/**
+ * The runner every git call of `drift` and `hygiene` goes through, so the
+ * rules of both commands hold in one place:
+ *
+ * - git answers about the repository at `cwd`: the variables that choose a
+ *   repository, work tree, index, object store or ref format are not
+ *   handed on (`GIT_INDEX_FILE` only with `keepIndexFile`), nor are the
+ *   pathspec switches;
+ * - no program named in `core.fsmonitor` is started;
+ * - a path with a non-ASCII character is printed as it is, not quoted
+ *   (git's default), and `git grep` adds no column: both would hide a site
+ *   without a sign;
+ * - the call is bounded, and a call that the limit ended throws a
+ *   `UsageError` naming the subcommand and the limit. It never comes back
+ *   as a result, which a caller could read as "no such revision", "no such
+ *   file" or a warning.
+ */
+export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
+  const timeoutMs = options.timeoutMs ?? GIT_CALL_LIMIT_MS;
+  const env = withoutRepoSelectionEnv();
+  const indexFile = process.env.GIT_INDEX_FILE;
+  if (options.keepIndexFile === true && indexFile !== undefined) {
+    env.GIT_INDEX_FILE = indexFile;
+  }
+  return (args) => {
+    const result = runGit(
+      cwd,
+      [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.quotePath=false",
+        "-c",
+        "grep.column=false",
+        ...args,
+      ],
+      env,
+      timeoutMs,
+    );
+    if (result.timedOut === true) {
+      const subcommand = args.find((arg) => !arg.startsWith("-")) ?? "";
+      throw new UsageError(
+        `${options.command}: git ${subcommand} did not finish within the limit of ${String(timeoutMs / 1000)} s per git call and was stopped`,
+      );
+    }
+    return result;
+  };
 }
 
 /** `runGit` with stdout kept as the bytes git wrote. */
@@ -139,13 +213,8 @@ export function revExists(cwd: string, rev: string): boolean {
 
 /** The full commit SHA `rev` resolves to, or `undefined` when it does not
  * resolve to a commit. */
-export function resolveCommit(cwd: string, rev: string): string | undefined {
-  const result = runGit(cwd, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    `${rev}^{commit}`,
-  ]);
+export function resolveCommit(git: GitRun, rev: string): string | undefined {
+  const result = git(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
   if (result.error !== undefined || result.status !== 0) return undefined;
   const sha = result.stdout.trim();
   return sha === "" ? undefined : sha;
@@ -158,8 +227,8 @@ export type MergeBaseResult =
   | { sha?: undefined; reason: "no-common-ancestor" | "error"; detail: string };
 
 /** The best common ancestor of two commits, or the reason there is none. */
-export function mergeBase(cwd: string, a: string, b: string): MergeBaseResult {
-  const result = runGit(cwd, ["merge-base", a, b]);
+export function mergeBase(git: GitRun, a: string, b: string): MergeBaseResult {
+  const result = git(["merge-base", a, b]);
   if (result.error !== undefined) {
     return { reason: "error", detail: result.error };
   }
@@ -177,9 +246,9 @@ export function mergeBase(cwd: string, a: string, b: string): MergeBaseResult {
   };
 }
 
-/** True when the repository at `cwd` is a shallow clone. */
-export function isShallowRepository(cwd: string): boolean {
-  const result = runGit(cwd, ["rev-parse", "--is-shallow-repository"]);
+/** True when the repository is a shallow clone. */
+export function isShallowRepository(git: GitRun): boolean {
+  const result = git(["rev-parse", "--is-shallow-repository"]);
   return (
     result.error === undefined &&
     result.status === 0 &&
@@ -191,24 +260,38 @@ export function isShallowRepository(cwd: string): boolean {
  * line in a hunk is either removed or added, never carried context -
  * exactly what the line-number bookkeeping in `parseDiff.ts` assumes.
  * `drift()` passes the merge-base as `base`, so the diff is the change
- * the head side made, never the other side's later commits. */
+ * the head side made, never the other side's later commits.
+ *
+ * No diff program the repository or the environment names is run:
+ * `--no-ext-diff` covers `diff.external`, `diff.<driver>.command` and
+ * `GIT_EXTERNAL_DIFF`, `--no-textconv` covers `diff.<driver>.textconv`,
+ * and `--submodule=short` (git's default) keeps `diff.submodule=diff` from
+ * starting a second `git diff` in a submodule, which takes neither flag. */
 export function diffText(
-  cwd: string,
+  git: GitRun,
   base: string,
   head: string,
 ): GitRunResult {
-  return runGit(cwd, ["diff", "--no-color", "-U0", `${base}..${head}`]);
+  return git([
+    "diff",
+    "--no-color",
+    "-U0",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--submodule=short",
+    `${base}..${head}`,
+  ]);
 }
 
 /** The content of `filePath` as it existed at `rev`, or `undefined` when
  * the path does not exist there (or git could not read it for any other
  * reason). */
 export function showFile(
-  cwd: string,
+  git: GitRun,
   rev: string,
   filePath: string,
 ): string | undefined {
-  const result = runGit(cwd, ["show", `${rev}:${filePath}`]);
+  const result = git(["show", `${rev}:${filePath}`]);
   if (result.error !== undefined || result.status !== 0) return undefined;
   return result.stdout;
 }
@@ -224,16 +307,24 @@ export function showFile(
  * git error, reported by the caller.
  */
 export function grepIdentifier(
-  cwd: string,
+  git: GitRun,
   rev: string,
   name: string,
   pathspecs: readonly string[],
 ): GitRunResult {
-  return runGit(
-    cwd,
-    ["grep", "-n", "-w", "-F", "-e", name, rev, "--", ...pathspecs],
-    // The scan pathspecs are globs: an ambient GIT_*_PATHSPECS switch would
-    // make git grep match none of them and exit 1, which reads as "no site".
-    withoutPathspecEnv(),
-  );
+  // The scan pathspecs are globs: the runner drops the ambient
+  // GIT_*_PATHSPECS switches, which would make git grep match none of them
+  // and exit 1, which reads as "no site".
+  return git([
+    "grep",
+    "--no-color",
+    "-n",
+    "-w",
+    "-F",
+    "-e",
+    name,
+    rev,
+    "--",
+    ...pathspecs,
+  ]);
 }
