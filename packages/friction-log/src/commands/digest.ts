@@ -147,7 +147,7 @@ function buildPeerSection(
       sourcePath: peerPath,
       rows: [],
       skipped: 0,
-      error: `peer file ${describeOverLimit(read.size, PEER_MAX_FILE_BYTES)}`,
+      error: `peer file ${describeOverLimit(read.size, PEER_MAX_FILE_BYTES, read.exact)}`,
     };
   }
   if (read.status === "error") {

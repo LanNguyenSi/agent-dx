@@ -1,3 +1,4 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -24,6 +25,8 @@ import { runScan } from "../src/commands/scan.js";
 import { runSyncExport } from "../src/commands/sync-export.js";
 import { runUpdate } from "../src/commands/update.js";
 import { FrictionDb } from "../src/db.js";
+
+const PKG = join(import.meta.dirname, "..");
 
 function writeScanTranscript(path: string): void {
   writeFileSync(
@@ -785,4 +788,77 @@ describe("digest --include-peers", () => {
     expect(goodSection.rows.map((r) => r.group)).toEqual(["tool-good"]);
     expect(() => formatDigest(out)).not.toThrow();
   });
+
+  it("refuses a peer export that reports no size but streams past the 16 MiB limit", () => {
+    // A FIFO peer reports fstat size 0, so only the bytes read can show it
+    // is over the limit. Through the CLI the peer read must stop shortly
+    // past the limit (a reader that trusted the reported size would keep
+    // reading the whole stream) and turn that one peer into a warning while
+    // the local digest still renders. With no exact size, the warning says
+    // the peer is "more than" the limit rather than naming a byte count.
+    const big = join(tmp, "stream-peer.json");
+    execFileSync("mkfifo", [big]);
+    const cfg = join(tmp, "fifo-sync-config.yml");
+    writeFileSync(
+      cfg,
+      `sync_export:\n  path: ${JSON.stringify(join(tmp, "local-sync-out.json"))}\n  origin: test-machine\n  peer_paths:\n    - ${JSON.stringify(big)}\n`,
+    );
+    const db = new FrictionDb(dbPath);
+    try {
+      db.insertFriction({
+        title: "local still renders",
+        toolSurface: "tool-local",
+        source: "manual",
+      });
+    } finally {
+      db.close();
+    }
+    const pieces = Math.floor((16 * 1024 * 1024) / 200) + 4096;
+    const writer = spawn(
+      "/bin/sh",
+      [
+        "-c",
+        `dd if=/dev/zero bs=200 count=${pieces} 2>/dev/null > "$1"`,
+        "sh",
+        big,
+      ],
+      { stdio: "ignore" },
+    );
+    try {
+      const r = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          join(PKG, "src", "cli.ts"),
+          "digest",
+          "--group-by",
+          "tool",
+          "--include-peers",
+          "--db",
+          dbPath,
+          "--config",
+          cfg,
+        ],
+        {
+          cwd: PKG,
+          encoding: "utf8",
+          timeout: 60000,
+          env: {
+            HOME: tmp,
+            PATH: process.env["PATH"],
+            GIT_ALLOW_PROTOCOL: "file",
+          },
+        },
+      );
+      expect(r.status).toBe(0); // the digest itself succeeds despite the peer
+      expect(r.stdout).toContain("tool-local"); // the local digest still renders
+      expect(r.stderr).toContain(
+        "skipped: peer file is more than 16777216 bytes",
+      );
+      expect(r.stderr).toContain("16 MiB");
+    } finally {
+      writer.kill();
+    }
+  }, 120_000);
 });

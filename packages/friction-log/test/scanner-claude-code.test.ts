@@ -1,11 +1,4 @@
-import {
-  closeSync,
-  ftruncateSync,
-  mkdtempSync,
-  openSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -275,20 +268,86 @@ describe("ClaudeCodeAdapter", () => {
     expect(out.session.id).toBe("s8");
   });
 
-  it("refuses a transcript over the 128 MiB scan limit as an error naming size and limit", async () => {
-    const p = join(tmp, "huge.jsonl");
-    const fd = openSync(p, "w");
-    try {
-      ftruncateSync(fd, 128 * 1024 * 1024 + 1);
-    } finally {
-      closeSync(fd);
-    }
-    await expect(
-      new ClaudeCodeAdapter().scan({ transcriptPath: p, sessionId: "big" }),
-    ).rejects.toThrow(
-      /is 134217729 bytes, over the 128 MiB \(134217728-byte\) limit/,
+  it("skips lines the scan cannot use (bare null, other types) without ending the scan", async () => {
+    // A bare `null` line parses to null and must not stop the scan or crash
+    // it; entries of types other than user/assistant contribute nothing.
+    // Lines after the null still have to be read.
+    const p = join(tmp, "s10.jsonl");
+    writeFileSync(
+      p,
+      [
+        "null",
+        JSON.stringify({
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }],
+          },
+        }),
+        JSON.stringify({
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tu1",
+                content: "Exit code 1",
+                is_error: true,
+              },
+            ],
+          },
+        }),
+      ].join("\n") + "\n",
+      "utf8",
     );
+    const out = await new ClaudeCodeAdapter().scan({
+      transcriptPath: p,
+      sessionId: "s10",
+    });
+    expect(out.frictionCandidates).toHaveLength(1);
   });
+
+  it("treats a final line with no trailing newline as a line of its own", async () => {
+    // The decisive entry (the tool result carrying the error) is the last
+    // line and the file ends without a newline: a reader that only walks up
+    // to the last newline would lose it and find no candidate.
+    const p = join(tmp, "s9.jsonl");
+    const lines = [
+      {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "tu1",
+              content: "Exit code 1",
+              is_error: true,
+            },
+          ],
+        },
+      },
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n");
+    writeFileSync(p, lines, "utf8"); // no trailing newline
+    const out = await new ClaudeCodeAdapter().scan({
+      transcriptPath: p,
+      sessionId: "s9",
+    });
+    expect(out.frictionCandidates).toHaveLength(1);
+  });
+
+  // The over-limit refusal at the real scan limit is tested through the CLI
+  // (commands-m2.test.ts, "scan CLI over the 128 MiB limit"), not per layer.
 
   it("scans a transcript larger than the 5 MiB import limit up to the 128 MiB scan limit", async () => {
     // A real transcript of mostly filler ({} lines the scan ignores) with a

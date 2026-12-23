@@ -181,8 +181,10 @@ const FRONTMATTER_PATTERN = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
 export function parseMarkdownFile(file: string): ParsedRecord | null {
   const read = readCapped(file, IMPORT_MAX_FILE_BYTES);
   if (read.status === "too-large") {
+    // No file name here: the caller records the error against the file and
+    // the CLI prints the path in front of the reason.
     throw new Error(
-      `${file} ${describeOverLimit(read.size, IMPORT_MAX_FILE_BYTES)}`,
+      describeOverLimit(read.size, IMPORT_MAX_FILE_BYTES, read.exact),
     );
   }
   if (read.status === "error") throw read.error as Error;

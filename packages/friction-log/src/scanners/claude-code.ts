@@ -92,7 +92,7 @@ export class ClaudeCodeAdapter implements Scanner {
     const read = readCapped(transcriptPath, TRANSCRIPT_MAX_FILE_BYTES);
     if (read.status === "too-large") {
       throw new Error(
-        `friction-log: transcript ${transcriptPath} ${describeOverLimit(read.size, TRANSCRIPT_MAX_FILE_BYTES)}`,
+        `friction-log: transcript ${transcriptPath} ${describeOverLimit(read.size, TRANSCRIPT_MAX_FILE_BYTES, read.exact)}`,
       );
     }
     if (read.status === "error") throw read.error as Error;
