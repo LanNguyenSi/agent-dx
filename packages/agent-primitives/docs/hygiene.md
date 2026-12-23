@@ -116,13 +116,12 @@ will hold. It is read as given, also when `-C` names another repository.
 
 A program named in `core.fsmonitor` is not started. Each git call is
 limited to 300 s. A call that reaches the limit ends the command with a
-`usage_error` (exit `2`) that names the git subcommand and the limit; it is
-never read as "not found" or "no such file", nor turned into a warning. The
-limit is per call, not for the command as a whole. git runs in a process
-group of its own, which is killed at the limit and when the CLI process is
-killed. For the same reason Ctrl-C does not reach a running git call, and
-neither `SIGINT` nor `SIGTERM` sent to the CLI cuts the run short: it goes
-on until its git calls have returned or one has reached its limit.
+`usage_error` (exit `2`) that names the git subcommand and the limit; it
+is never read as "not found" or "no such file", nor turned into a warning.
+The limit is per call, not for the command as a whole. git runs in a
+process group of its own, which is killed at the limit and when the CLI
+process is killed. Neither command handles `SIGINT` or `SIGTERM`: either
+one ends the CLI at once, without output, and git with it.
 
 ## Findings
 

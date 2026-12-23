@@ -1389,11 +1389,14 @@ export async function beginWorktree(
   // file holds a patch `git apply` can read and not the program's output.
   // `--submodule=short` (git's default) keeps `diff.submodule=diff` from
   // starting a second `git diff` in a submodule, which takes neither flag.
+  // `--no-color`: with `color.diff=always` the file would hold escape codes,
+  // which `git apply --allow-empty` reads as an empty patch.
   const diffResult = await runGit(
     [
       "diff",
       "HEAD",
       "--binary",
+      "--no-color",
       "--no-ext-diff",
       "--no-textconv",
       "--submodule=short",

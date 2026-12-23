@@ -317,6 +317,7 @@ function headDeclarationGrep(
   // which reads as "no head-side declaration".
   return git([
     "grep",
+    "--no-color",
     "-n",
     "-w",
     "-E",

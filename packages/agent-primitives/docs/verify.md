@@ -444,7 +444,8 @@ Overall `status` is `error` if any check errored or was unresolved, else
 `fail` if any check failed, else `pass`; `error` wins over `fail`. Exit code follows `status`
 the same way every other subcommand's does.
 
-`SIGINT` and `SIGTERM` are handled for every subcommand: the CLI kills
+`SIGINT` and `SIGTERM` are handled for every subcommand except `drift` and
+`hygiene` (the signal ends those at once, see their docs). For the others the CLI kills
 the command it is running with `SIGKILL` on that command's whole process
 group, waits for that run to settle (so whatever the killed command had
 in flight has landed), and then exits `130` or `143`. There is no

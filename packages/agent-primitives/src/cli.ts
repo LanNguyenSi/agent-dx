@@ -1021,6 +1021,18 @@ async function settleInFlightExec(): Promise<void> {
 let probeOwnsShutdown = false;
 
 /**
+ * The subcommands that keep the default action of SIGINT and SIGTERM.
+ * They run git with `spawnSync`, in a process group of its own: a handler
+ * cannot run until that call returns, so with one installed the signal
+ * would not end the run. Without it the process ends at once, and the
+ * parent-death watcher of `bounded-spawn.ts` ends git.
+ */
+const SIGNAL_DEFAULT_COMMANDS: ReadonlySet<string> = new Set([
+  "drift",
+  "hygiene",
+]);
+
+/**
  * Installs the process-wide SIGINT/SIGTERM handling: abort whatever
  * child is in flight (which `SIGKILL`s its whole process group), wait
  * for that run to settle, then exit with the signal's conventional code.
@@ -1031,7 +1043,9 @@ let probeOwnsShutdown = false;
  *
  * Installed only on the real CLI entrypoint, never on import: a test
  * importing this module for its exports must not have process-wide
- * signal handlers installed behind its back.
+ * signal handlers installed behind its back. Installed for the dispatched
+ * subcommand, before it parses its arguments, and not for those in
+ * `SIGNAL_DEFAULT_COMMANDS`.
  */
 function installSignalHandlers(): void {
   let handling = false;
@@ -4474,7 +4488,11 @@ const isMainModule =
   import.meta.url === resolvedArgvUrl(process.argv[1]);
 
 if (isMainModule) {
-  installSignalHandlers();
+  program.hook("preSubcommand", (_thisCommand, subcommand) => {
+    if (!SIGNAL_DEFAULT_COMMANDS.has(subcommand.name())) {
+      installSignalHandlers();
+    }
+  });
   const start = Date.now();
   program.parseAsync().catch((err: unknown) => {
     // Each branch below terminates the handler (`return` after emitting):

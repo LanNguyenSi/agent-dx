@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +31,7 @@ import {
   parseGrepOutput,
 } from "../src/drift/scan.js";
 import { guardedGit, mergeBase } from "../src/drift/git.js";
-import { spawnCli } from "./helpers/spawn-cli.js";
+import { CLI_PATH, spawnCli } from "./helpers/spawn-cli.js";
 
 const tmpDirs: string[] = [];
 function makeTmpDir(): string {
@@ -1487,6 +1487,41 @@ describe("drift (diff programs the repository or environment names)", () => {
     },
   );
 
+  // Coloured grep output does not parse: the site grep would find nothing
+  // and the head-side grep would not see that a local is still declared.
+  it.each(["color.ui", "color.grep"])(
+    "reads both greps the same with %s=always",
+    async (key) => {
+      const repo = initRepo();
+      writeFile(
+        repo,
+        "src/a.ts",
+        "export function fooBarBaz() {\n  const helperValue = 1;\n}\n",
+      );
+      writeFile(
+        repo,
+        "src/b.ts",
+        "function b() {\n  const helperValue = 2;\n}\n",
+      );
+      writeFile(repo, "docs/a.md", "Call `fooBarBaz` with `helperValue`.\n");
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+      git(repo, ["config", key, "always"]);
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.warnings).toEqual([]);
+      expect(result.status).toBe("fail");
+      expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+        "docs/a.md:fooBarBaz",
+      ]);
+      expect(result.allowlisted.map((s) => s.identifier)).toEqual([
+        "helperValue",
+      ]);
+    },
+  );
+
   // `diff.submodule=diff` starts a second `git diff` inside the submodule,
   // which takes neither `--no-ext-diff` nor `--no-textconv`.
   it("starts no diff program in a submodule under diff.submodule=diff", async () => {
@@ -1605,8 +1640,12 @@ describe("drift (a git call that reaches its limit)", () => {
       unrelated: true,
     },
     { call: "range diff", sub: "diff", match: " diff --no-color " },
-    { call: "head-side grep", sub: "grep", match: " grep -n -w -E " },
-    { call: "site grep", sub: "grep", match: " grep -n -w -F " },
+    {
+      call: "head-side grep",
+      sub: "grep",
+      match: " grep --no-color -n -w -E ",
+    },
+    { call: "site grep", sub: "grep", match: " grep --no-color -n -w -F " },
     { call: "doc content", sub: "show", match: " show " },
   ];
 
@@ -1646,6 +1685,62 @@ describe("drift (a git call that reaches its limit)", () => {
       }
     },
     30_000,
+  );
+
+  // The CLI waits for git in `spawnSync`, where no handler can run: a
+  // handled signal would leave the run going until the call returns.
+  it.each(
+    ["drift", "hygiene"].flatMap((command) =>
+      (["SIGINT", "SIGTERM"] as const).map((signal) => ({ command, signal })),
+    ),
+  )(
+    "lets $signal to the process group end the $command CLI at once, and git with it",
+    async ({ command, signal }) => {
+      const { repo, base } = citedRemovalRepo();
+      const { binDir, pids } = hangingGit(" diff --no-color ");
+      const child = spawn(
+        process.execPath,
+        [CLI_PATH, "-C", repo, command, "--base", base],
+        {
+          env: {
+            ...process.env,
+            PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+          },
+          // A group of its own, so the signal can go to the whole group.
+          detached: true,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+      let stdout = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      let ended: NodeJS.Signals | number | null | undefined;
+      child.on("close", (code, by) => {
+        ended = by ?? code;
+      });
+      try {
+        await expect
+          .poll(() => fs.existsSync(pids) && fs.statSync(pids).size > 0, {
+            timeout: 15_000,
+          })
+          .toBe(true);
+
+        process.kill(-child.pid!, signal);
+
+        // Well before the stand-in's `sleep` ends on its own.
+        await expect.poll(() => ended, { timeout: 8000 }).toBe(signal);
+        expect(stdout).toBe("");
+        for (const pid of fs.readFileSync(pids, "utf8").trim().split(" ")) {
+          await expect
+            .poll(() => running(Number(pid)), { timeout: 5000 })
+            .toBe(false);
+        }
+      } finally {
+        if (ended === undefined) process.kill(-child.pid!, "SIGKILL");
+      }
+    },
+    40_000,
   );
 });
 

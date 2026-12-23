@@ -72,9 +72,8 @@ command with a `usage_error` (exit `2`) that names the git subcommand and
 the limit; it is never read as "not found" or turned into a warning. The
 limit is per call, not for the command as a whole. git runs in a process
 group of its own, which is killed at the limit and when the CLI process is
-killed. For the same reason Ctrl-C does not reach a running git call, and
-neither `SIGINT` nor `SIGTERM` sent to the CLI cuts the run short: it goes
-on until its git calls have returned or one has reached its limit.
+killed. Neither command handles `SIGINT` or `SIGTERM`: either one ends the
+CLI at once, without output, and git with it.
 
 Removed-identifier extraction is a regex over one diff line, not a
 parser, and is prototype scope: a top-level or exported TS/JS

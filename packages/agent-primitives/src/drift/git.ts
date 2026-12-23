@@ -304,5 +304,16 @@ export function grepIdentifier(
   // The scan pathspecs are globs: the runner drops the ambient
   // GIT_*_PATHSPECS switches, which would make git grep match none of them
   // and exit 1, which reads as "no site".
-  return git(["grep", "-n", "-w", "-F", "-e", name, rev, "--", ...pathspecs]);
+  return git([
+    "grep",
+    "--no-color",
+    "-n",
+    "-w",
+    "-F",
+    "-e",
+    name,
+    rev,
+    "--",
+    ...pathspecs,
+  ]);
 }

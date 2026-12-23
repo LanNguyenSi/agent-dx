@@ -985,6 +985,24 @@ describe("probe(): worktree isolation syncs the working tree, not just HEAD", ()
     },
   );
 
+  // `git apply --allow-empty` reads a coloured patch as an empty one, so
+  // the copy would silently lack the local change.
+  it("syncs the local change with color.diff=always", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+    git(repo, ["config", "color.diff", "always"]);
+    fs.appendFileSync(path.join(repo, "fixture.js"), "\n// TRACKED_MARKER\n");
+
+    const result = await probe(
+      baseOptions(repo, {
+        testCommand:
+          "node -e \"if (!require('fs').readFileSync('fixture.js','utf8').includes('TRACKED_MARKER')) process.exit(1)\"",
+      }),
+    );
+
+    expect(result.baseline?.exitCode).toBe(0);
+  });
+
   it("copies an untracked, non-ignored file to the worktree, and that file is what makes the mutant catchable", async () => {
     useLockDir();
     const { repo } = initRepo();
