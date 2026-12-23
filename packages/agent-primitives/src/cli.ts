@@ -1375,18 +1375,42 @@ function endsWithoutNewline(file: string): boolean {
   }
 }
 
+/** True when the open descriptor is the same file (device and inode) as
+ * the process's stdin, stdout or stderr. A closed or unreadable standard
+ * descriptor matches nothing. */
+function isStandardStream(fd: number): boolean {
+  const target = fs.fstatSync(fd, { bigint: true });
+  return [0, 1, 2].some((std) => {
+    let stream: fs.BigIntStats;
+    try {
+      stream = fs.fstatSync(std, { bigint: true });
+    } catch {
+      return false;
+    }
+    return stream.dev === target.dev && stream.ino === target.ino;
+  });
+}
+
 /** Writes the evidence lines, privately: an evidence record carries the
- * tail of a check's output, which can hold secrets, so the file is readable
- * by the invoking user only. The `mode` option of an open is masked by the
- * umask and acts only when the file is created, so the mode is set on the
- * descriptor instead: the file is opened without truncating, and for a
- * regular file the mode is set and only then is the file truncated for a
- * replace or written at its end for an append, so a mode that cannot be set
- * leaves the old content where it was. A symbolic link is followed, so the
- * link stays a link and the file it names gets the mode; a target that is
- * not a regular file (`/dev/stderr`) has no usable mode and no truncation
- * to do, and is written as before, unchanged. Any error propagates to the
- * caller, which reports `evidence_write_failed`. */
+ * executed command line and the selector, which can hold secrets, so the
+ * file is readable by the invoking user only. The mode is narrowed and the
+ * file truncated only for a regular file that is not one of the process's
+ * own standard streams.
+ *
+ * The `mode` option of an open is masked by the umask and acts only when the
+ * file is created, so the mode is set on the descriptor instead: the file is
+ * opened without truncating, the mode is set if it differs, and only then is
+ * the file truncated for a replace or written at its end for an append, so a
+ * mode that cannot be set leaves the old content where it was. A symbolic
+ * link is followed, so the link stays a link and the file it names gets the
+ * mode.
+ *
+ * A standard stream redirected into a file (`/dev/stderr` under `2>>log`,
+ * or the log named directly) is written by a plain write to the path, and a
+ * target that is not a regular file is written as it is; neither gets a mode
+ * asked for it. The identity is read from the opened descriptor: on macOS a stat of
+ * `/dev/stderr` does not report the device of the file behind it. Any error
+ * propagates to the caller, which reports `evidence_write_failed`. */
 function writeEvidenceLines(file: string, text: string, append: boolean): void {
   const fd = fs.openSync(
     file,
@@ -1396,11 +1420,21 @@ function writeEvidenceLines(file: string, text: string, append: boolean): void {
     PRIVATE_FILE_MODE,
   );
   try {
-    if (fs.fstatSync(fd).isFile()) {
-      fs.fchmodSync(fd, PRIVATE_FILE_MODE);
+    const stat = fs.fstatSync(fd);
+    if (stat.isFile()) {
+      if (isStandardStream(fd)) {
+        if (append) fs.appendFileSync(file, text);
+        else fs.writeFileSync(file, text);
+        return;
+      }
+      if ((stat.mode & 0o7777) !== PRIVATE_FILE_MODE) {
+        fs.fchmodSync(fd, PRIVATE_FILE_MODE);
+      }
       if (!append) fs.ftruncateSync(fd, 0);
     }
-    // Not `writeSync`, which may write only a part (a pipe).
+    // A target that is not a regular file is written on the descriptor:
+    // closing it and opening the path again would end a FIFO's reader. Not
+    // `writeSync`, which may write only a part (a pipe).
     fs.writeFileSync(fd, text);
   } finally {
     fs.closeSync(fd);

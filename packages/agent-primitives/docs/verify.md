@@ -690,14 +690,24 @@ package and exported as `agent-primitives/schemas/evidence-envelope.json`;
   is written, whether the run replaces it or appends to it. The mode is set
   on the opened file, so a new file is never left group- or world-readable
   by the umask, and a file that was open to others is closed to them before
-  the run's records land in it. A record carries the tail of a check's
-  output, which can hold secrets: another user or a member of the group that
-  could read a `0644` or `0666` file could still read whatever it held up to
-  that run, and from the run on the file is the invoking user's alone. The
-  owner of the file is never changed. A symbolic link is followed, so the
-  link stays a link and the file it names is the one set to `0600`. A target
-  that is not a regular file, `--evidence /dev/stderr` for instance, is
-  written as it was, with no mode asked for it.
+  the run's records land in it. A record carries the executed command line
+  and the selector, which can hold secrets: another user or a member of the
+  group that could read a `0644` or `0666` file could still read whatever it
+  held up to that run, and from the run on the file is the invoking user's
+  alone. The owner of the file is never changed. A symbolic link is followed,
+  so the link stays a link and the file it names is the one set to `0600`.
+- A target that is the same file as the run's own stdin, stdout or stderr
+  (device and inode) is the caller's stream, not an evidence file: its mode
+  is not changed, and it is written by a plain write to the path. That covers
+  `--evidence /dev/stderr 2>>run.log`, and also `run.log` named directly or
+  through a link. What a redirected file keeps is what that plain write
+  keeps: on macOS `/dev/stderr` writes through the open stream, on Linux it
+  opens the file again and truncates it without `--evidence-append`, and
+  naming the file itself without the flag replaces it on both. With
+  `--evidence-append`, macOS cannot read a redirected `/dev/stderr` or
+  `/dev/stdout` back and reports `evidence_write_failed`. A target that is
+  not a regular file (a pipe, a terminal) is written with no mode asked for
+  it.
 - An evidence file that cannot be written (also with `--evidence-append`: a
   directory, an unwritable path, or a regular file whose mode cannot be set)
   makes a `pass` run an `error`
