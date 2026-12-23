@@ -684,10 +684,27 @@ package and exported as `agent-primitives/schemas/evidence-envelope.json`;
   `evidence_write_failed`, and a FIFO or other special file blocks: append
   only to regular files. `--evidence-append` without `--evidence`
   is a usage error (`evidence_option_without_file`).
+- The evidence file is readable by the invoking user only. It is created
+  with mode `0600` whatever the umask is, with or without `--evidence-append`,
+  and an existing regular file is set to `0600` before a byte of new content
+  is written, whether the run replaces it or appends to it. The mode is set
+  on the opened file, so a new file is never left group- or world-readable
+  by the umask, and a file that was open to others is closed to them before
+  the run's records land in it. A record carries the tail of a check's
+  output, which can hold secrets: another user or a member of the group that
+  could read a `0644` or `0666` file could still read whatever it held up to
+  that run, and from the run on the file is the invoking user's alone. The
+  owner of the file is never changed. A symbolic link is followed, so the
+  link stays a link and the file it names is the one set to `0600`. A target
+  that is not a regular file, `--evidence /dev/stderr` for instance, is
+  written as it was, with no mode asked for it.
 - An evidence file that cannot be written (also with `--evidence-append`: a
-  directory, an unwritable path) makes a `pass` run an `error`
+  directory, an unwritable path, or a regular file whose mode cannot be set)
+  makes a `pass` run an `error`
   (`reason: "evidence_write_failed"`, exit `2`); a run that already failed
-  keeps its status. `--phase`, `--producer`, `--ci-run` and
+  keeps its status. Where the mode is the problem nothing is written at all:
+  the old content and the old mode are left as they were. `--phase`,
+  `--producer`, `--ci-run` and
   `--evidence-append` without `--evidence` are a usage error (`evidence_option_without_file`),
   and `--evidence` without `--phase` is `evidence_phase_required`.
 

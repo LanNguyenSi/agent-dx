@@ -1375,6 +1375,38 @@ function endsWithoutNewline(file: string): boolean {
   }
 }
 
+/** Writes the evidence lines, privately: an evidence record carries the
+ * tail of a check's output, which can hold secrets, so the file is readable
+ * by the invoking user only. The `mode` option of an open is masked by the
+ * umask and acts only when the file is created, so the mode is set on the
+ * descriptor instead: the file is opened without truncating, and for a
+ * regular file the mode is set and only then is the file truncated for a
+ * replace or written at its end for an append, so a mode that cannot be set
+ * leaves the old content where it was. A symbolic link is followed, so the
+ * link stays a link and the file it names gets the mode; a target that is
+ * not a regular file (`/dev/stderr`) has no usable mode and no truncation
+ * to do, and is written as before, unchanged. Any error propagates to the
+ * caller, which reports `evidence_write_failed`. */
+function writeEvidenceLines(file: string, text: string, append: boolean): void {
+  const fd = fs.openSync(
+    file,
+    fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      (append ? fs.constants.O_APPEND : 0),
+    PRIVATE_FILE_MODE,
+  );
+  try {
+    if (fs.fstatSync(fd).isFile()) {
+      fs.fchmodSync(fd, PRIVATE_FILE_MODE);
+      if (!append) fs.ftruncateSync(fd, 0);
+    }
+    // Not `writeSync`, which may write only a part (a pipe).
+    fs.writeFileSync(fd, text);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 interface VerifyCliOptions {
   checks?: string[];
   exec: Record<string, string>;
@@ -1598,11 +1630,11 @@ program
               ],
             };
           } else {
-            fs.appendFileSync(evidencePath, lines.join(""));
+            writeEvidenceLines(evidencePath, lines.join(""), true);
             evidenceNote = { file: opts.evidence, count: lines.length };
           }
         } else {
-          fs.writeFileSync(evidencePath, lines.join(""));
+          writeEvidenceLines(evidencePath, lines.join(""), false);
           evidenceNote = { file: opts.evidence, count: lines.length };
         }
       } catch (err) {

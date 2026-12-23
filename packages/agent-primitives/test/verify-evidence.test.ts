@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,7 +18,7 @@ import type { ExecLike, VerifyOptions } from "../src/verify/types.js";
 import type { ExecResult } from "../src/exec.js";
 import { parseArgvOption, parseSelectorOption } from "../src/cli.js";
 import { shellQuoteArgv } from "../src/verify/evidence.js";
-import { spawnCli } from "./helpers/spawn-cli.js";
+import { buildSpawnEnv, CLI_PATH, spawnCli } from "./helpers/spawn-cli.js";
 import { validate } from "./helpers/json-schema-lite.js";
 
 const PKG_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,6 +27,10 @@ const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8")) as Record<
   string,
   unknown
 >;
+
+/** POSIX file modes (chmod, umask, the link's own mode) have no Windows
+ * equivalent, so the mode rows are skipped there. */
+const maybe = process.platform === "win32" ? describe.skip : describe;
 
 const tmpDirs: string[] = [];
 function makeTmpDir(): string {
@@ -107,6 +111,12 @@ function makeStubExec(
 }
 
 const EVIDENCE = { phase: "baseline", producer: "local" } as const;
+
+/** Existing evidence content that is longer than one envelope line: a
+ * replace that writes before truncating leaves the tail of this in the
+ * file, which content shorter than one new line cannot show (the new line
+ * overwrites all of it). */
+const LONG_EARLIER = `{"earlier":1}\n{"pad":"${"x".repeat(2000)}"}\n{"earlier":2}\n`;
 
 async function refusal(
   options: VerifyOptions,
@@ -1527,7 +1537,7 @@ describe("cli verify: evidence and argv", () => {
     it("row 3: existing lines are kept byte-identical and this run's lines follow", async () => {
       const cwd = makeRepo();
       const file = path.join(fileDir(), "e.jsonl");
-      const earlier = '{"earlier":1}\n{"earlier":2}\n';
+      const earlier = LONG_EARLIER;
       fs.writeFileSync(file, earlier);
       const run = await cli(cwd, evidenceArgs(file, "--evidence-append"));
       expect(run.code).toBe(0);
@@ -1543,7 +1553,7 @@ describe("cli verify: evidence and argv", () => {
     it("row 4: without the flag the file is truncated to this run's lines", async () => {
       const cwd = makeRepo();
       const file = path.join(fileDir(), "e.jsonl");
-      fs.writeFileSync(file, '{"earlier":1}\n{"earlier":2}\n');
+      fs.writeFileSync(file, LONG_EARLIER);
       const run = await cli(cwd, evidenceArgs(file));
       expect(run.code).toBe(0);
       const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
@@ -1686,6 +1696,171 @@ describe("cli verify: evidence and argv", () => {
         .split("\n")
         .map((l) => (JSON.parse(l) as { phase: string }).phase);
       expect(phases).toEqual(["baseline", "closure"]);
+    });
+  });
+
+  // An evidence record carries the tail of a check's output, which can hold
+  // secrets, so the file must be readable by the invoking user only. Each
+  // row below runs the CLI through a shell that sets the umask first, so
+  // the mode it asserts is the code's and not the host's.
+  maybe("the evidence file is private", () => {
+    const modeOf = (p: string): number => fs.statSync(p).mode & 0o777;
+    const linesIn = (p: string): string[] =>
+      fs.readFileSync(p, "utf8").trimEnd().split("\n");
+
+    function cliUnderUmask(
+      cwd: string,
+      umask: string,
+      ...args: string[]
+    ): { code: number | null; json: Record<string, any>; stderr: string } {
+      const res = spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          `umask ${umask}; exec "$0" "$@"`,
+          process.execPath,
+          CLI_PATH,
+          "-C",
+          cwd,
+          "-l",
+          makeTmpDir(),
+          "verify",
+          ...args,
+        ],
+        { env: buildSpawnEnv(), encoding: "utf8" },
+      );
+      return {
+        code: res.status,
+        json: JSON.parse(res.stdout) as Record<string, any>,
+        stderr: res.stderr,
+      };
+    }
+
+    const evidenceArgs = (file: string, append: boolean): string[] => [
+      "-c",
+      "",
+      "-x",
+      "a=exit 0",
+      "--evidence",
+      file,
+      "--phase",
+      "baseline",
+      ...(append ? ["--evidence-append"] : []),
+    ];
+
+    // The three umasks a file created without a mode of its own ends up
+    // wide under: 0644, 0664 and 0666 out of the default 0666. A umask that
+    // would also mask the file's owner bits (277) masks the 0700 of the
+    // CLI's own log directory, which no longer runs, so it is not in the
+    // table.
+    for (const umask of ["022", "002", "000"]) {
+      for (const append of [false, true]) {
+        it(`row: an absent file becomes 0600 under umask ${umask}, ${
+          append ? "with" : "without"
+        } --evidence-append`, () => {
+          const cwd = makeRepo();
+          const file = path.join(makeTmpDir(), "e.jsonl");
+          const run = cliUnderUmask(cwd, umask, ...evidenceArgs(file, append));
+          expect(run.code, run.stderr).toBe(0);
+          expect(modeOf(file)).toBe(0o600);
+          expect(linesIn(file)).toHaveLength(1);
+          expect(run.json.evidence).toEqual({ file, count: 1 });
+        });
+      }
+    }
+
+    for (const before of [0o644, 0o666, 0o620]) {
+      for (const append of [true, false]) {
+        it(`row: an existing 0${before.toString(8)} file is narrowed to 0600 ${
+          append ? "by an append, keeping its earlier lines" : "by a replace"
+        }`, () => {
+          const cwd = makeRepo();
+          const file = path.join(makeTmpDir(), "e.jsonl");
+          const earlier = LONG_EARLIER;
+          fs.writeFileSync(file, earlier);
+          fs.chmodSync(file, before);
+          const run = cliUnderUmask(cwd, "022", ...evidenceArgs(file, append));
+          expect(run.code, run.stderr).toBe(0);
+          expect(modeOf(file)).toBe(0o600);
+          if (append) {
+            expect(fs.readFileSync(file, "utf8").startsWith(earlier)).toBe(
+              true,
+            );
+            expect(linesIn(file)).toHaveLength(4);
+          } else {
+            expect(linesIn(file)).toHaveLength(1);
+            expect(fs.readFileSync(file, "utf8")).not.toContain("pad");
+          }
+        });
+      }
+    }
+
+    it("an append refused for a missing final newline keeps content and mode", () => {
+      const cwd = makeRepo();
+      const file = path.join(makeTmpDir(), "e.jsonl");
+      fs.writeFileSync(file, '{"earlier":1}');
+      fs.chmodSync(file, 0o644);
+      const run = cliUnderUmask(cwd, "022", ...evidenceArgs(file, true));
+      expect(run.code).toBe(2);
+      expect(run.json.reason).toBe("evidence_append_unterminated");
+      expect(fs.readFileSync(file, "utf8")).toBe('{"earlier":1}');
+      expect(modeOf(file)).toBe(0o644);
+    });
+
+    for (const append of [true, false]) {
+      it(`a symbolic link is still followed ${
+        append ? "by an append" : "by a replace"
+      } and the file it names gets the mode`, () => {
+        const cwd = makeRepo();
+        const dir = makeTmpDir();
+        const target = path.join(dir, "target.jsonl");
+        const link = path.join(dir, "link.jsonl");
+        const earlier = LONG_EARLIER;
+        fs.writeFileSync(target, earlier);
+        fs.chmodSync(target, 0o644);
+        fs.symlinkSync(target, link);
+        const run = cliUnderUmask(cwd, "022", ...evidenceArgs(link, append));
+        expect(run.code, run.stderr).toBe(0);
+        expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+        expect(modeOf(target)).toBe(0o600);
+        if (append) {
+          expect(fs.readFileSync(target, "utf8").startsWith(earlier)).toBe(
+            true,
+          );
+        }
+        expect(linesIn(target)).toHaveLength(append ? 4 : 1);
+        if (!append) {
+          expect(fs.readFileSync(target, "utf8")).not.toContain("pad");
+        }
+      });
+    }
+
+    it("--evidence /dev/stderr still writes, with no mode change asked for", () => {
+      const cwd = makeRepo();
+      const before = modeOf("/dev/stderr");
+      const res = spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          'umask 022; exec "$0" "$@"',
+          process.execPath,
+          CLI_PATH,
+          "-C",
+          cwd,
+          "-l",
+          makeTmpDir(),
+          "verify",
+          ...evidenceArgs("/dev/stderr", false),
+        ],
+        { env: buildSpawnEnv(), encoding: "utf8" },
+      );
+      expect(res.status, res.stdout + res.stderr).toBe(0);
+      expect(JSON.parse(res.stdout).evidence).toEqual({
+        file: "/dev/stderr",
+        count: 1,
+      });
+      expect(res.stderr).toContain('"phase":"baseline"');
+      expect(modeOf("/dev/stderr")).toBe(before);
     });
   });
 
