@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +31,7 @@ import {
   parseGrepOutput,
 } from "../src/drift/scan.js";
 import { guardedGit, mergeBase } from "../src/drift/git.js";
-import { CLI_PATH, spawnCli } from "./helpers/spawn-cli.js";
+import { CLI_PATH, FIXED_BIN_DIR, spawnCli } from "./helpers/spawn-cli.js";
 
 const tmpDirs: string[] = [];
 function makeTmpDir(): string {
@@ -119,6 +119,23 @@ describe("parseRemovedIdentifiers", () => {
       },
     ]);
     expect(result.movedNames).toEqual([]);
+  });
+
+  // drift() turns core.quotePath off, so only a direct caller of the parser
+  // hands it an octal escape for a byte above 0x7f.
+  it("reads every C escape git writes in a header path, an octal escape as one byte, and drops the tab git appends after a path with a space", () => {
+    const header = String.raw`src/\a\b\t\n\v\f\r\"\\\001\303\274ü x.ts`;
+    const diff = [
+      `diff --git "a/${header}" "b/${header}"`,
+      `--- "a/${header}"\t`,
+      `+++ "b/${header}"\t`,
+      "@@ -1 +0,0 @@",
+      "-export const OldThing = 1;",
+      "",
+    ].join("\n");
+    expect(parseRemovedIdentifiers(diff).removed[0]?.file).toBe(
+      'src/\x07\b\t\n\v\f\r"\\\x01üü x.ts',
+    );
   });
 
   it("treats a same-named declaration added elsewhere in the diff as moved, not removed", () => {
@@ -952,15 +969,26 @@ describe("scan helpers", () => {
     expect(classifyLine("a.php", "# not an attribute")).toBe("comment");
   });
 
-  it("parseGrepOutput strips the rev prefix and skips an unparseable (e.g. binary) line", () => {
-    const output = [
-      "abc123:src/a.ts:4:hit here",
-      "Binary file abc123:src/bin.dat matches",
-      "",
-    ].join("\n");
+  it("parseGrepOutput strips the rev prefix and reads path, line and text in sequence", () => {
+    const output =
+      "abc123:src/a.ts\x004\x00hit here\n" +
+      'abc123:docs/a\n:12:"b.md\x0010\x00x\x00y\r\n';
     expect(parseGrepOutput(output, "abc123")).toEqual([
       { path: "src/a.ts", line: 4, text: "hit here" },
+      { path: 'docs/a\n:12:"b.md', line: 10, text: "x\x00y\r" },
     ]);
+  });
+
+  const record = "abc123:src/a.ts\x004\x00hit here\n";
+  it.each([
+    ["a binary file notice", "Binary file abc123:src/bin.dat matches\n"],
+    ["a notice after a record", `${record}Binary file x matches\n`],
+    ["a record without the rev prefix", "src/a.ts\x004\x00hit here\n"],
+    ["a line number that is none", "abc123:src/a.ts\x00four\x00hit\n"],
+    ["a record that ends after the path", "abc123:src/a.ts\x0012\n"],
+    ["a record cut off before its line feed", "abc123:src/a.ts\x004\x00hit"],
+  ])("parseGrepOutput gives no matches at all for %s", (_label, output) => {
+    expect(parseGrepOutput(output, "abc123")).toBeUndefined();
   });
 });
 
@@ -1578,6 +1606,142 @@ describe("drift (diff programs the repository or environment names)", () => {
   });
 });
 
+describe("drift (file names and line ends git writes in another form)", () => {
+  // git ends a diff header of a path with a space in a tab and writes the
+  // others here as a C string: either way the extension was not recognised
+  // and nothing was collected from the file.
+  it.each([
+    ["a space in the file name", "src/a b.ts"],
+    ["a space in a directory", "my src/a.ts"],
+    ["a double quote", 'src/a"b.ts'],
+    ["a backslash", "src/a\\b.ts"],
+    ["a tab", "src/a\tb.ts"],
+    ["a line feed", "src/a\nb.ts"],
+    ["a space and a quote", 'src/a "b.ts'],
+  ])(
+    "collects a removed declaration of a file whose path holds %s",
+    async (_label, file) => {
+      const repo = initRepo();
+      writeFile(repo, file, "export function fooBarBaz() {}\n");
+      writeFile(repo, "docs/a.md", "Call `fooBarBaz`.\n");
+      const base = commit(repo, "base");
+      writeFile(repo, file, "export function other() {}\n");
+      const head = commit(repo, "head");
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.removedIdentifiers.map((r) => [r.name, r.file])).toEqual([
+        ["fooBarBaz", file],
+      ]);
+      expect(result.status).toBe("fail");
+      expect(result.sites.map((site) => site.path)).toEqual(["docs/a.md"]);
+    },
+  );
+
+  it("names a deleted file with a space or a line feed in its path by that path, as identifier or in the warning", async () => {
+    const repo = initRepo();
+    writeFile(repo, "src/Old Module.ts", "export {};\n");
+    // git grep -F would read such a name as two patterns.
+    writeFile(repo, "src/Line\nFeed.ts", "export {};\n");
+    writeFile(repo, "my docs/old notes.txt", "x\n");
+    const base = commit(repo, "base");
+    fs.rmSync(path.join(repo, "src/Old Module.ts"));
+    fs.rmSync(path.join(repo, "my docs/old notes.txt"));
+    fs.rmSync(path.join(repo, "src/Line\nFeed.ts"));
+    const head = commit(repo, "head");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.removedIdentifiers.map((r) => [r.name, r.file])).toEqual([
+      ["Old Module", "src/Old Module.ts"],
+    ]);
+    expect(
+      result.warnings.map((w) => w.slice(w.lastIndexOf(": ") + 2)),
+    ).toEqual(["my docs/old notes.txt", "src/Line\nFeed.ts"]);
+  });
+
+  it.each([
+    ["a double quote in the path", 'docs/a"b.md', "See fooBarBaz.\n"],
+    ["a tab in the path", "docs/a\tb.md", "See fooBarBaz.\n"],
+    ["a line feed in the path", "docs/a\nb.md", "See fooBarBaz.\n"],
+    ["a line number shape in the path", "docs/a:12:b.md", "See fooBarBaz.\n"],
+    ["U+2028 in the path", "docs/a\u2028b.md", "See fooBarBaz.\n"],
+    ["a comment in such a path", 'src/c:3:"d".ts', "// See fooBarBaz.\n"],
+    ["U+2028 in the line", "docs/b.md", "See fooBarBaz\u2028now.\n"],
+    ["a carriage return in the line", "docs/b.md", "See\rfooBarBaz.\n"],
+    ["CRLF line ends", "docs/b.md", "See fooBarBaz.\r\n"],
+  ])(
+    "reports a site with its real path and line for %s",
+    async (_label, file, cite) => {
+      const repo = initRepo();
+      writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+      // The citing line is the second one.
+      writeFile(repo, file, `\n${cite}`);
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.status).toBe("fail");
+      expect(result.sites.map((s) => [s.path, s.line, s.text])).toEqual([
+        [file, 2, cite.trim()],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      file: "CHANGELOG.md",
+      lines: ["## [Unreleased]", "- fooBarBaz", "## [1.2.3]", "- fooBarBaz"],
+      reason: 'released changelog section "[1.2.3]"',
+    },
+    {
+      file: "docs/guide.md",
+      lines: ["## Usage", "fooBarBaz", "## Migration to v2", "fooBarBaz"],
+      reason: 'under migration heading "Migration to v2"',
+    },
+  ])(
+    "reads the headings of $file with CRLF line ends",
+    async ({ file, lines, reason }) => {
+      const repo = initRepo();
+      writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+      writeFile(repo, file, lines.map((line) => `${line}\r\n`).join(""));
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.sites.map((s) => s.line)).toEqual([2]);
+      expect(
+        result.allowlisted.map((s) => [s.line, s.allowlistReason]),
+      ).toEqual([[4, reason]]);
+    },
+  );
+
+  // git names a binary match in a line that is no record.
+  it("takes no site and no head-side declaration from a binary file", async () => {
+    const repo = initRepo();
+    writeFile(
+      repo,
+      "src/a.ts",
+      "function a() {\n  const helperValue = 1;\n}\n",
+    );
+    writeFile(repo, "src/blob.ts", "const helperValue = 2;\n\0\n");
+    writeFile(repo, "docs/blob.md", "helperValue\n\0\n");
+    writeFile(repo, "docs/a.md", "helperValue\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
+  });
+});
+
 describe("drift (ambient variables that choose another repository)", () => {
   it.each([
     ["GIT_DIR", ".git"],
@@ -1621,6 +1785,231 @@ describe("drift (ambient variables that choose another repository)", () => {
   });
 });
 
+/** A `git` in `binDir` that runs `body` on a call whose arguments contain
+ * `match` and hands every other call to the real git. */
+function standInGit(binDir: string, match: string, body: string): void {
+  const real = execFileSync("sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  fs.writeFileSync(
+    path.join(binDir, "git"),
+    `#!/bin/sh\ncase " $* " in\n  *"${match}"*) ${body};;\nesac\nexec "${real}" "$@"\n`,
+    { mode: 0o755 },
+  );
+}
+
+describe("drift (a git grep that fails)", () => {
+  const SITE_GREP = " grep --no-color -n -w -F ";
+  const failing = `echo "fatal: stand-in failure" >&2; exit 128`;
+
+  function standInPath(match: string, body: string): { PATH: string } {
+    const binDir = makeTmpDir();
+    standInGit(binDir, match, body);
+    return { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
+  }
+
+  it.each([
+    {
+      name: "exits with an error",
+      body: failing,
+      // Not anchored at the end: under load the shell that runs git can
+      // add a line of its own to stderr.
+      reason: /git exited 128: fatal: stand-in failure/,
+    },
+    {
+      name: "writes more than the output buffer holds",
+      body: "head -c 70000000 /dev/zero; exit 0",
+      reason: /ENOBUFS/,
+    },
+    {
+      name: "writes no record and exits 0",
+      body: `echo "Binary file x matches"; exit 0`,
+      reason: /its output is not made of path, line and text records$/,
+    },
+    {
+      name: "writes no record and exits 1",
+      body: `echo "no record"; exit 1`,
+      reason: /its output is not made of path, line and text records$/,
+    },
+  ])(
+    "ends with a usage error when the grep for the sites $name",
+    async ({ body, reason }) => {
+      const { repo, base, head } = citedRemovalRepo();
+
+      const error: unknown = await withEnv(standInPath(SITE_GREP, body), () =>
+        drift({ cwd: repo, base, head }).then(
+          () => undefined,
+          (err: unknown) => err,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(UsageError);
+      const { message } = error as UsageError;
+      expect(message).toContain(
+        `drift: git grep for "fooBarBaz" at ${head} failed: `,
+      );
+      expect(message).toMatch(reason);
+    },
+    30_000,
+  );
+
+  it("exits 2 with status usage_error from the CLI when the grep for the sites fails", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+    const binDir = makeTmpDir();
+    standInGit(binDir, SITE_GREP, failing);
+
+    const run = await spawnCli(
+      ["-C", repo, "drift", "--base", base, "--head", head],
+      { env: { PATH: `${binDir}${path.delimiter}${FIXED_BIN_DIR}` } },
+    );
+
+    expect(run.code).toBe(2);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    expect(parsed.status).toBe("usage_error");
+    expect(parsed.message).toContain(`git grep for "fooBarBaz"`);
+  });
+
+  it("keeps a failed grep for the sites of an ignored name a warning", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+
+    const result = await withEnv(standInPath(SITE_GREP, failing), () =>
+      drift({
+        cwd: repo,
+        base,
+        head,
+        ignoreIdentifiers: [{ name: "fooBarBaz", source: "flag" }],
+      }),
+    );
+
+    expect(result.status).toBe("ok");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain(
+      `git grep for "fooBarBaz" at ${head} failed: git exited 128: fatal: stand-in failure`,
+    );
+  });
+
+  it("ends with a usage error under strict, where the sites of an ignored name count", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+
+    await expect(
+      withEnv(standInPath(SITE_GREP, failing), () =>
+        drift({
+          cwd: repo,
+          base,
+          head,
+          ignoreIdentifiers: [{ name: "fooBarBaz", source: "flag" }],
+          strict: true,
+        }),
+      ),
+    ).rejects.toThrow(UsageError);
+  });
+
+  // git grep goes past a blob it cannot read and ends as if it had searched
+  // it: exit 0 with a match elsewhere, exit 1 without one.
+  it.each([
+    { other: "another doc cites the name", text: "Call `fooBarBaz`.\n" },
+    { other: "no other file cites the name", text: "Nothing here.\n" },
+  ])(
+    "ends with a usage error when the object of a doc is missing and $other",
+    async ({ text }) => {
+      const repo = initRepo();
+      writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+      writeFile(repo, "docs/a.md", text);
+      writeFile(repo, "docs/b.md", "See fooBarBaz.\n");
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+      const oid = execFileSync("git", ["rev-parse", `${head}:docs/b.md`], {
+        cwd: repo,
+        encoding: "utf8",
+      }).trim();
+      const object = path.join(
+        repo,
+        ".git",
+        "objects",
+        oid.slice(0, 2),
+        oid.slice(2),
+      );
+      fs.rmSync(object);
+
+      const error: unknown = await drift({ cwd: repo, base, head }).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+
+      expect(error).toBeInstanceOf(UsageError);
+      const { message } = error as UsageError;
+      expect(message).toContain(
+        `drift: git grep for "fooBarBaz" at ${head} failed: git could not read a file: `,
+      );
+      expect(message).toContain(`'${head}:docs/b.md'`);
+    },
+  );
+
+  // git writes to stderr for each of these and searches everything.
+  it.each([
+    {
+      name: "a missing alternate object store",
+      file: () => ".git/objects/info/alternates",
+      text: () => `${path.join(makeTmpDir(), "gone")}\n`,
+    },
+    {
+      name: "a branch named like the head commit",
+      file: (head: string) => `.git/refs/heads/${head}`,
+      text: (head: string) => `${head}\n`,
+    },
+  ])("takes the message about $name for no failure", async ({ file, text }) => {
+    const { repo, base, head } = citedRemovalRepo();
+    writeFile(repo, file(head), text(head));
+    const grep = spawnSync("git", ["grep", "-F", "fooBarBaz", head], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    expect(grep.stderr).not.toBe("");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
+  });
+
+  it.each([
+    { pass: "both passes", match: " grep --no-color -n -w -E " },
+    { pass: "only the pass over all sources", match: " -I -e (" },
+    { pass: "only the PHP pass", match: " -I -i " },
+  ])(
+    "keeps a failed head-side grep a warning and reports the sites ($pass)",
+    async ({ match }) => {
+      const repo = initRepo();
+      writeFile(
+        repo,
+        "src/a.ts",
+        "function a() {\n  const helperValue = 1;\n}\n",
+      );
+      writeFile(
+        repo,
+        "src/b.ts",
+        "function b() {\n  const helperValue = 2;\n}\n",
+      );
+      writeFile(repo, "docs/a.md", "helperValue\n");
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+
+      const result = await withEnv(standInPath(match, failing), () =>
+        drift({ cwd: repo, base, head }),
+      );
+
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain(
+        `git grep for a head-side declaration of "helperValue" at ${head} failed: git exited 128: fatal: stand-in failure`,
+      );
+      expect(result.status).toBe("fail");
+      expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
+    },
+  );
+});
+
 describe("drift (a git call that reaches its limit)", () => {
   /** A `git` that hangs, with a child of its own, on a call whose arguments
    * contain `match`, records both process ids and hands every other call to
@@ -1629,13 +2018,10 @@ describe("drift (a git call that reaches its limit)", () => {
   function hangingGit(match: string): { binDir: string; pids: string } {
     const binDir = makeTmpDir();
     const pids = path.join(binDir, "pids");
-    const real = execFileSync("sh", ["-c", "command -v git"], {
-      encoding: "utf8",
-    }).trim();
-    fs.writeFileSync(
-      path.join(binDir, "git"),
-      `#!/bin/sh\ncase " $* " in\n  *"${match}"*) sleep 20 & echo "$$ $!" >> "${pids}"; wait; exit 0;;\nesac\nexec "${real}" "$@"\n`,
-      { mode: 0o755 },
+    standInGit(
+      binDir,
+      match,
+      `sleep 20 & echo "$$ $!" >> "${pids}"; wait; exit 0`,
     );
     return { binDir, pids };
   }

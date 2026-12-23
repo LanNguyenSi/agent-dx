@@ -179,9 +179,10 @@ export function basenameNoExt(filePath: string): string {
  * migration, a resource controller). A prototype-scope heuristic,
  * documented in docs/drift.md as a known limitation: a short or
  * all-lowercase-no-separator identifier (`db`, `api`) is never reported
- * this way. */
+ * this way. A name with a line feed (a file name can hold one) is none:
+ * `git grep -F` would read it as two patterns. */
 function looksLikeIdentifier(name: string): boolean {
-  return name.length >= 4 && /[A-Z_-]/.test(name);
+  return name.length >= 4 && /[A-Z_-]/.test(name) && !name.includes("\n");
 }
 
 /** Extracts the one declared/keyed identifier a diff line names, per the
@@ -267,11 +268,46 @@ function extractIdentifier(
   return undefined;
 }
 
-/** "a/foo.ts" / "b/foo.ts" -> "foo.ts"; "/dev/null" is returned as-is so
- * the caller can recognize the no-file-on-this-side case. */
+/** The escapes of a C string git writes that do not stand for the escaped
+ * character itself, as `\"` and `\\` do. */
+const C_ESCAPES: Record<string, string> = {
+  a: "\x07",
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+};
+
+/** The path git wrote as a C string, given without the surrounding quotes.
+ * An octal escape is one byte of the path, not one character, so the bytes
+ * are collected first and read as UTF-8 together. */
+function unquoteCPath(quoted: string): string {
+  const bytes: Buffer[] = [];
+  for (const [, octal, escaped, plain] of quoted.matchAll(
+    /\\([0-7]{3})|\\(.)|([^\\]+)/g,
+  )) {
+    bytes.push(
+      octal !== undefined
+        ? Buffer.from([parseInt(octal, 8)])
+        : Buffer.from(plain ?? C_ESCAPES[escaped!] ?? escaped!),
+    );
+  }
+  return Buffer.concat(bytes).toString("utf8");
+}
+
+/** The path of a `---` or `+++` header line without its prefix: "a/foo.ts"
+ * / "b/foo.ts" -> "foo.ts"; "/dev/null" is returned as-is so the caller can
+ * recognize the no-file-on-this-side case. git ends such a line with one tab
+ * when the path holds a space, and writes a path with a quote, a backslash
+ * or a control character as a C string, prefix included. A tab is such a
+ * control character, so a tab at the end of the line is never part of the
+ * path. */
 function stripAbPrefix(rawPath: string): string {
-  if (rawPath === "/dev/null") return rawPath;
-  return rawPath.replace(/^[ab]\//, "");
+  const field = rawPath.replace(/\t$/, "");
+  const name = field.startsWith('"') ? unquoteCPath(field.slice(1, -1)) : field;
+  return name.replace(/^[ab]\//, "");
 }
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;

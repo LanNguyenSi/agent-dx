@@ -104,8 +104,9 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  *   pathspec switches;
  * - no program named in `core.fsmonitor` is started;
  * - a path with a non-ASCII character is printed as it is, not quoted
- *   (git's default), and `git grep` adds no column: both would hide a site
- *   without a sign;
+ *   (git's default); a diff header still quotes one with a quote, a
+ *   backslash or a control character, which `parseDiff.ts` reads;
+ * - `git grep` adds no column, which would hide a comment without a sign;
  * - the call is bounded, and a call that the limit ended throws a
  *   `UsageError` naming the subcommand and the limit. It never comes back
  *   as a result, which a caller could read as "no such revision", "no such
@@ -297,14 +298,15 @@ export function showFile(
 }
 
 /**
- * `git grep -n -w -F -e <name> <rev> -- <pathspecs>`: every tracked line
- * at `rev` containing `name` as a whole word (never a substring of a
+ * `git grep -n -w -F -z -I -e <name> <rev> -- <pathspecs>`: every tracked
+ * line at `rev` containing `name` as a whole word (never a substring of a
  * longer identifier), restricted to the given pathspecs. Only tracked
  * content at `rev` is ever visited, so untracked files and anything under
  * an ignored directory (`node_modules`, ...) are excluded without any
- * extra filtering here. Exit code `0` = at least one match, `1` = none
- * (both are a normal outcome, never a warning); anything else is a real
- * git error, reported by the caller.
+ * extra filtering here; a binary file is left out (`-I`). The output is
+ * NUL-separated (`-z`, see `parseGrepOutput`). Exit code `0` = at least one
+ * match, `1` = none (both are a normal outcome); anything else is a real
+ * git error, which the caller must not read as "no match".
  */
 export function grepIdentifier(
   git: GitRun,
@@ -321,6 +323,8 @@ export function grepIdentifier(
     "-n",
     "-w",
     "-F",
+    "-z",
+    "-I",
     "-e",
     name,
     rev,
