@@ -83,7 +83,8 @@ search a blob whose object is missing, empty or unreadable and still exits
 a failed search. Other messages on stderr, such as one for a missing
 alternate object store, do not. For a name given with `--ignore-identifier`
 or `--ignore-identifier-file` a failed search stays a warning, and no site
-of that name is listed, under `--strict` too. A head-side `git grep` for a
+of that name is listed; under `--strict`, which counts such sites, it ends
+the command as well. A head-side `git grep` for a
 declaration (see the local-binding rule) that fails the same way stays a
 warning, and the sites of the name are reported.
 
@@ -293,8 +294,8 @@ trailing `...` marker when longer - and on an allowlisted entry
 inventing new ones: `ok` (no site reported, exit `0`), `fail` (at least
 one site reported, exit `1`), `usage_error` (`cwd` outside a git work
 tree, `--base`/`--head` not a real revision, `git diff` itself
-failed, the `git grep` for the sites of a name that is not ignored failed
-or could not read a file, or a git call reached its limit, exit `2`).
+failed, the `git grep` for the sites of a name (without `--strict`: one
+that is not ignored) failed or could not read a file, or a git call reached its limit, exit `2`).
 
 Known limits, on top of the ones named above: only tracked content at
 `--head` is ever scanned (`git grep` on that revision), so an untracked

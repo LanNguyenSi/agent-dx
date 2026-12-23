@@ -517,9 +517,10 @@ function classifySite(
  * Throws `UsageError` for a `cwd` outside a git work tree, a `base` or
  * `head` that does not resolve to a commit, a `git diff` that itself
  * failed, a `git grep` for the sites of a name that failed (see
- * `grepHits`; a name the caller ignores gets a warning instead), or a git call that reached its limit (see `guardedGit`); every
- * other outcome (including zero removed identifiers, or
- * zero mentions) is a normal, successful result.
+ * `grepHits`; without `strict`, a name the caller ignores gets a warning
+ * instead), or a git call that reached its limit (see `guardedGit`); every
+ * other outcome (including zero removed identifiers, or zero mentions) is a
+ * normal, successful result.
  */
 export async function drift(options: DriftOptions): Promise<DriftResult> {
   const { cwd } = options;
@@ -728,10 +729,11 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
     // Without the sites of a name there is no answer about it: a warning
     // would leave the status "ok". An ignored name is the exception: the
     // caller has set its sites aside, and ignoring it is the way past a
-    // search that cannot succeed.
+    // search that cannot succeed. Not under `strict`, where they count.
     if (grep.failure !== undefined) {
       const message = `git grep for "${name}" at ${headSha} failed: ${grep.failure}`;
-      if (ignored === undefined) throw new UsageError(`drift: ${message}`);
+      if (ignored === undefined || options.strict)
+        throw new UsageError(`drift: ${message}`);
       warnings.push(message);
       continue;
     }

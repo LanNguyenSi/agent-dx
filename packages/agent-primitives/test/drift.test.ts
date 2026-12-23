@@ -1888,6 +1888,22 @@ describe("drift (a git grep that fails)", () => {
     );
   });
 
+  it("ends with a usage error under strict, where the sites of an ignored name count", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+
+    await expect(
+      withEnv(standInPath(SITE_GREP, failing), () =>
+        drift({
+          cwd: repo,
+          base,
+          head,
+          ignoreIdentifiers: [{ name: "fooBarBaz", source: "flag" }],
+          strict: true,
+        }),
+      ),
+    ).rejects.toThrow(UsageError);
+  });
+
   // git grep goes past a blob it cannot read and ends as if it had searched
   // it: exit 0 with a match elsewhere, exit 1 without one.
   it.each([
