@@ -1981,21 +1981,21 @@ describe("cli verify: evidence and argv", () => {
       expect(fs.readFileSync(log, "utf8")).not.toContain("prefill");
     });
 
-    // A mode that cannot be set is a failed write. A preload replaces
+    // A mode that cannot be set is a failed write. This preload replaces
     // `fchmodSync` in the spawned CLI only, which stands in for a file
     // owned by another user.
-    function cliWithFailingFchmod(
+    const FAILING_FCHMOD = `require("node:fs").fchmodSync = () => {
+  throw Object.assign(new Error("EPERM: operation not permitted, fchmod"), { code: "EPERM" });
+};
+`;
+
+    function cliWithPreload(
+      source: string,
       cwd: string,
       ...args: string[]
     ): { code: number | null; json: Record<string, any> } {
-      const preload = path.join(makeTmpDir(), "no-fchmod.cjs");
-      fs.writeFileSync(
-        preload,
-        `require("node:fs").fchmodSync = () => {
-  throw Object.assign(new Error("EPERM: operation not permitted, fchmod"), { code: "EPERM" });
-};
-`,
-      );
+      const preload = path.join(makeTmpDir(), "preload.cjs");
+      fs.writeFileSync(preload, source);
       const res = spawnSync(
         process.execPath,
         [
@@ -2025,7 +2025,11 @@ describe("cli verify: evidence and argv", () => {
         const file = path.join(makeTmpDir(), "e.jsonl");
         fs.writeFileSync(file, LONG_EARLIER);
         fs.chmodSync(file, 0o644);
-        const run = cliWithFailingFchmod(cwd, ...evidenceArgs(file, append));
+        const run = cliWithPreload(
+          FAILING_FCHMOD,
+          cwd,
+          ...evidenceArgs(file, append),
+        );
         expect(run.code).toBe(2);
         expect(run.json.reason).toBe("evidence_write_failed");
         expect(run.json.evidence).toBeUndefined();
@@ -2041,9 +2045,33 @@ describe("cli verify: evidence and argv", () => {
       const file = path.join(makeTmpDir(), "e.jsonl");
       fs.writeFileSync(file, "");
       fs.chmodSync(file, 0o600);
-      const run = cliWithFailingFchmod(cwd, ...evidenceArgs(file, true));
+      const run = cliWithPreload(
+        FAILING_FCHMOD,
+        cwd,
+        ...evidenceArgs(file, true),
+      );
       expect(run.code).toBe(0);
       expect(linesIn(file)).toHaveLength(1);
+    });
+
+    // One `write` may take only a part of the text (a pipe, a full buffer).
+    // The preload lets each `writeSync` of a record do that.
+    it("a record is written whole although a single write takes only a part", () => {
+      const cwd = makeRepo();
+      const file = path.join(makeTmpDir(), "e.jsonl");
+      const run = cliWithPreload(
+        `const fs = require("node:fs");
+const write = fs.writeSync;
+fs.writeSync = (fd, data, ...rest) =>
+  typeof data === "string" && data.includes('"phase"')
+    ? write(fd, data.slice(0, 10))
+    : write(fd, data, ...rest);
+`,
+        cwd,
+        ...evidenceArgs(file, false),
+      );
+      expect(run.code).toBe(0);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).phase).toBe("baseline");
     });
 
     // The mode of the open itself: a new file has to be private even when
@@ -2051,7 +2079,11 @@ describe("cli verify: evidence and argv", () => {
     it("a new file is private at creation, without any mode change", () => {
       const cwd = makeRepo();
       const file = path.join(makeTmpDir(), "e.jsonl");
-      const run = cliWithFailingFchmod(cwd, ...evidenceArgs(file, false));
+      const run = cliWithPreload(
+        FAILING_FCHMOD,
+        cwd,
+        ...evidenceArgs(file, false),
+      );
       expect(run.code).toBe(0);
       expect(modeOf(file)).toBe(0o600);
     });

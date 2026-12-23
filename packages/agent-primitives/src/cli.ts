@@ -1408,9 +1408,9 @@ function isStandardStream(fd: number): boolean {
  * A standard stream redirected into a file (`/dev/stderr` under `2>>log`,
  * or the log named directly) is written by a plain write to the path, and a
  * target that is not a regular file is written as it is; neither gets a mode
- * asked for it. The identity is read from the opened descriptor: on macOS a stat of
- * `/dev/stderr` does not report the device of the file behind it. Any error
- * propagates to the caller, which reports `evidence_write_failed`. */
+ * asked for it. The identity is read from the opened descriptor: on macOS a
+ * stat of `/dev/stderr` does not report the device of the file behind it. Any
+ * error propagates to the caller, which reports `evidence_write_failed`. */
 function writeEvidenceLines(file: string, text: string, append: boolean): void {
   const fd = fs.openSync(
     file,
