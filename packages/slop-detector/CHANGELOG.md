@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **hono 4.13.26 in the lockfile.** Lockfile-only update from 4.13.18 for GHSA-fchq-xxfc-3c5m (low; the AWS Lambda adapters put the `Host` header into the request URL without a check). No source or dependency-range changes.
+- **hono 4.13.28 in the lockfile.** Lockfile-only update from 4.13.18 for GHSA-fchq-xxfc-3c5m (low; the AWS Lambda adapters put the `Host` header into the request URL without a check), GHSA-mw99-gmf7-9h45 (high; the response body of a `HEAD` request is not cancelled, so its handler keeps running) and six medium advisories (GHSA-35wx-x9pq-979x, GHSA-4g8q-x826-x59j, GHSA-c3fr-c59r-vjqg, GHSA-j3r2-rrfw-mq2r, GHSA-w7f3-43qv-6mx9, GHSA-wc4m-2pcm-27j4). No source or dependency-range changes.
 
 ## [0.16.2] - 2026-12-23
 
