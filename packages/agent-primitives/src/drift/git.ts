@@ -267,7 +267,10 @@ export function isShallowRepository(git: GitRun): boolean {
  * `--no-ext-diff` covers `diff.external`, `diff.<driver>.command` and
  * `GIT_EXTERNAL_DIFF`, `--no-textconv` covers `diff.<driver>.textconv`,
  * and `--submodule=short` (git's default) keeps `diff.submodule=diff` from
- * starting a second `git diff` in a submodule, which takes neither flag. */
+ * starting a second `git diff` in a submodule, which takes neither flag.
+ * The header prefixes are given, so no `diff.noprefix`,
+ * `diff.mnemonicPrefix`, `diff.srcPrefix` or `diff.dstPrefix` changes the
+ * paths `parseDiff.ts` reads. */
 export function diffText(
   git: GitRun,
   base: string,
@@ -280,6 +283,8 @@ export function diffText(
     "--no-ext-diff",
     "--no-textconv",
     "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     `${base}..${head}`,
   ]);
 }
@@ -298,13 +303,14 @@ export function showFile(
 }
 
 /**
- * `git grep -n -w -F -z -I -e <name> <rev> -- <pathspecs>`: every tracked
+ * `git grep -n -w -F -z -e <name> <rev> -- <pathspecs>`: every tracked
  * line at `rev` containing `name` as a whole word (never a substring of a
  * longer identifier), restricted to the given pathspecs. Only tracked
  * content at `rev` is ever visited, so untracked files and anything under
  * an ignored directory (`node_modules`, ...) are excluded without any
- * extra filtering here; a binary file is left out (`-I`). The output is
- * NUL-separated (`-z`, see `parseGrepOutput`). Exit code `0` = at least one
+ * extra filtering here. A file git treats as binary is named once, without
+ * its lines. The output is NUL-separated (`-z`, see `parseGrepOutput`,
+ * which reads both forms). Exit code `0` = at least one
  * match, `1` = none (both are a normal outcome); anything else is a real
  * git error, which the caller must not read as "no match".
  */
@@ -324,7 +330,6 @@ export function grepIdentifier(
     "-w",
     "-F",
     "-z",
-    "-I",
     "-e",
     name,
     rev,

@@ -972,16 +972,18 @@ describe("scan helpers", () => {
   it("parseGrepOutput strips the rev prefix and reads path, line and text in sequence", () => {
     const output =
       "abc123:src/a.ts\x004\x00hit here\n" +
+      "Binary file abc123:src/bin\n.dat matches\n" +
       'abc123:docs/a\n:12:"b.md\x0010\x00x\x00y\r\n';
     expect(parseGrepOutput(output, "abc123")).toEqual([
       { path: "src/a.ts", line: 4, text: "hit here" },
+      { path: "src/bin\n.dat", line: 0, text: "", binary: true },
       { path: 'docs/a\n:12:"b.md', line: 10, text: "x\x00y\r" },
     ]);
   });
 
   const record = "abc123:src/a.ts\x004\x00hit here\n";
   it.each([
-    ["a binary file notice", "Binary file abc123:src/bin.dat matches\n"],
+    ["a binary file notice without its end", "Binary file abc123:a.dat\n"],
     ["a notice after a record", `${record}Binary file x matches\n`],
     ["a record without the rev prefix", "src/a.ts\x004\x00hit here\n"],
     ["a line number that is none", "abc123:src/a.ts\x00four\x00hit\n"],
@@ -1554,6 +1556,35 @@ describe("drift (diff programs the repository or environment names)", () => {
     ]);
   });
 
+  // A header without the a/ b/ prefixes, or with others, was read as a
+  // path: a top directory `a` or `b` was lost, and the two sides of a binary
+  // file's line no longer had the same length.
+  it.each([
+    ["diff.noprefix", "true"],
+    ["diff.mnemonicPrefix", "true"],
+    ["diff.srcPrefix", "x/"],
+    ["diff.dstPrefix", "longer/"],
+  ])("names the real paths with %s=%s", async (key, value) => {
+    const repo = initRepo();
+    writeFile(repo, "a/x.ts", "export function fooBarBaz() {}\n");
+    writeFile(repo, "b/y.ts", "export function quxQuux() {}\n");
+    writeFile(repo, "a/z.ts", "one\0\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "a/x.ts", "export function other() {}\n");
+    writeFile(repo, "b/y.ts", "export function another() {}\n");
+    writeFile(repo, "a/z.ts", "two\0\n");
+    const head = commit(repo, "head");
+    git(repo, ["config", key, value]);
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.removedIdentifiers.map((r) => r.file)).toEqual([
+      "a/x.ts",
+      "b/y.ts",
+    ]);
+    expect(result.warnings).toEqual([notCollected(1, "a/z.ts")]);
+  });
+
   // git quotes such a path by default, and a quoted path has no extension
   // to recognise: neither the declaration nor the site would be seen.
   it("sees a declaration and a site in files with a non-ASCII name", async () => {
@@ -1690,33 +1721,119 @@ describe("drift (file names and line ends git writes in another form)", () => {
     },
   );
 
+  /** A released section under an Unreleased one, with the heading of the
+   * released section spelled as `heading`: the site on line 2 is reported
+   * and the one on line 4 is released. */
+  function releasedBelow(heading: string, title: string) {
+    return {
+      file: "CHANGELOG.md",
+      lines: ["## [Unreleased]", "- fooBarBaz", heading, "- fooBarBaz"],
+      reported: 2,
+      allowed: 4,
+      reason: `released changelog section "${title}"`,
+    };
+  }
+
+  /** The reverse order: the site under the Unreleased heading, spelled as
+   * `heading`, is reported although a released section comes before it. */
+  function unreleasedBelow(heading: string) {
+    return {
+      file: "CHANGELOG.md",
+      lines: ["## [1.2.3]", "- fooBarBaz", heading, "- fooBarBaz"],
+      reported: 4,
+      allowed: 2,
+      reason: 'released changelog section "[1.2.3]"',
+    };
+  }
+
   it.each([
     {
-      file: "CHANGELOG.md",
-      lines: ["## [Unreleased]", "- fooBarBaz", "## [1.2.3]", "- fooBarBaz"],
-      reason: 'released changelog section "[1.2.3]"',
+      name: "CRLF line ends in a changelog",
+      end: "\r\n",
+      ...releasedBelow("## [1.2.3]", "[1.2.3]"),
     },
     {
+      name: "CRLF line ends above a migration heading",
+      end: "\r\n",
       file: "docs/guide.md",
       lines: ["## Usage", "fooBarBaz", "## Migration to v2", "fooBarBaz"],
+      reported: 2,
+      allowed: 4,
       reason: 'under migration heading "Migration to v2"',
     },
+    {
+      name: "U+2028 in a released heading",
+      end: "\n",
+      ...releasedBelow("## [1.2.3]\u2028", "[1.2.3]"),
+    },
+    {
+      name: "a carriage return inside a released heading",
+      end: "\n",
+      ...releasedBelow("## [1.2.3]\r2026", "[1.2.3]"),
+    },
+    {
+      name: "a migration word behind a carriage return inside a heading",
+      end: "\n",
+      file: "docs/guide.md",
+      lines: [
+        "## Usage\rafter the migration",
+        "fooBarBaz",
+        "## Migration to v2",
+        "fooBarBaz",
+      ],
+      reported: 2,
+      allowed: 4,
+      reason: 'under migration heading "Migration to v2"',
+    },
+    {
+      name: "a bare marker with a CRLF line end below a migration heading",
+      end: "\r\n",
+      file: "docs/guide.md",
+      lines: ["## Usage", "fooBarBaz", "## Migration to v2", "##", "fooBarBaz"],
+      reported: 2,
+      allowed: 5,
+      reason: 'under migration heading "Migration to v2"',
+    },
+    {
+      name: "a migration word behind a marker, a space and a carriage return",
+      end: "\n",
+      file: "docs/guide.md",
+      lines: [
+        "## \rafter the migration",
+        "fooBarBaz",
+        "## Migration to v2",
+        "fooBarBaz",
+      ],
+      reported: 2,
+      allowed: 4,
+      reason: 'under migration heading "Migration to v2"',
+    },
+    {
+      name: "U+2028 in an Unreleased heading",
+      end: "\n",
+      ...unreleasedBelow("## [Unreleased]\u2028"),
+    },
+    {
+      name: "a carriage return inside an Unreleased heading",
+      end: "\n",
+      ...unreleasedBelow("## [Unreleased]\rsoon"),
+    },
   ])(
-    "reads the headings of $file with CRLF line ends",
-    async ({ file, lines, reason }) => {
+    "reads the headings with $name",
+    async ({ end, file, lines, reported, allowed, reason }) => {
       const repo = initRepo();
       writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
-      writeFile(repo, file, lines.map((line) => `${line}\r\n`).join(""));
+      writeFile(repo, file, lines.map((line) => `${line}${end}`).join(""));
       const base = commit(repo, "base");
       writeFile(repo, "src/a.ts", "export function other() {}\n");
       const head = commit(repo, "head");
 
       const result = await drift({ cwd: repo, base, head });
 
-      expect(result.sites.map((s) => s.line)).toEqual([2]);
+      expect(result.sites.map((s) => s.line)).toEqual([reported]);
       expect(
         result.allowlisted.map((s) => [s.line, s.allowlistReason]),
-      ).toEqual([[4, reason]]);
+      ).toEqual([[allowed, reason]]);
     },
   );
 
@@ -1737,8 +1854,213 @@ describe("drift (file names and line ends git writes in another form)", () => {
 
     const result = await drift({ cwd: repo, base, head });
 
-    expect(result.warnings).toEqual([]);
+    expect(result.warnings).toEqual([
+      notRead(2, 'docs/blob.md ("helperValue"); src/blob.ts ("helperValue")'),
+    ]);
     expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
+  });
+});
+
+/** The one warning about changed or deleted files git prints as binary. */
+function notCollected(count: number, paths: string): string {
+  return `git prints the diff of ${String(count)} files as binary; removed identifiers from them not collected: ${paths}`;
+}
+
+/** The one warning about binary files that hold removed names. */
+function notRead(count: number, files: string): string {
+  return `git treats files as binary that hold removed names, so their lines were not read (files: ${String(count)}): ${files}`;
+}
+
+function setAttributes(repo: string, lines: string): void {
+  writeFile(repo, ".git/info/attributes", lines);
+}
+
+describe("drift (files git treats as binary)", () => {
+  // Without the warning each of these is an `ok` with no word about the
+  // doc that still cites the name.
+  it.each([
+    {
+      how: "the -diff attribute",
+      file: "src/a.ts",
+      configure: (repo: string) => setAttributes(repo, "*.ts -diff\n"),
+    },
+    {
+      how: "the binary attribute",
+      file: "src/a.ts",
+      configure: (repo: string) => setAttributes(repo, "*.ts binary\n"),
+    },
+    { how: "a NUL byte", file: "src/a.ts", tail: "\0\n" },
+    {
+      how: "core.bigFileThreshold",
+      file: "src/a.ts",
+      configure: (repo: string) =>
+        git(repo, ["config", "core.bigFileThreshold", "10"]),
+    },
+    {
+      how: "the -diff attribute on a file the range deletes",
+      file: "dist/a.js",
+      configure: (repo: string) => setAttributes(repo, "*.js -diff\n"),
+      deleted: true,
+    },
+  ])(
+    "warns that removed names were not collected from a source file that is binary through $how",
+    async ({ file, configure, tail = "", deleted }) => {
+      const repo = initRepo();
+      configure?.(repo);
+      writeFile(repo, file, `export function fooBarBaz() {}\n${tail}`);
+      writeFile(repo, "docs/a.md", "Call `fooBarBaz` to start.\n");
+      const base = commit(repo, "base");
+      if (deleted) fs.rmSync(path.join(repo, file));
+      else writeFile(repo, file, `export function other() {}\n${tail}`);
+      const head = commit(repo, "head");
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.warnings).toEqual([notCollected(1, file)]);
+      expect(result.status).toBe("ok");
+    },
+  );
+
+  it("counts the changed, renamed and deleted files it did not read and names the first three by their old paths, leaving out new files, copies, images and docs", async () => {
+    const repo = initRepo();
+    setAttributes(repo, "* -diff\n");
+    git(repo, ["config", "diff.renames", "copies"]);
+    const body = (name: string) =>
+      [1, 2, 3, 4, 5].map((n) => `${name} line ${String(n)}\n`).join("");
+    writeFile(repo, "a and b/x y.ts", body("x"));
+    writeFile(repo, 'a/a"q.json', body("json"));
+    writeFile(repo, 'a/b"\u2028.sh', body("sh"));
+    writeFile(repo, 'a/d" and e.php', body("php"));
+    writeFile(repo, "z.py", body("py"));
+    writeFile(repo, "docs/d.md", body("doc"));
+    writeFile(repo, "logo.png", "png\0 one\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "a and b/x y.ts", `${body("x")}changed\n`);
+    writeFile(repo, "a/copied.ts", `${body("x")}copied\n`);
+    writeFile(repo, 'a/a"q.json', body("json2"));
+    git(repo, ["mv", 'a/b"\u2028.sh', "a/c.sh"]);
+    writeFile(repo, "a/c.sh", `${body("sh")}renamed\n`);
+    fs.rmSync(path.join(repo, 'a/d" and e.php'));
+    writeFile(repo, "z.py", body("py2"));
+    writeFile(repo, "docs/d.md", body("doc2"));
+    writeFile(repo, "logo.png", "png\0 two\n");
+    writeFile(repo, "a/added.ts", "new\n");
+    const head = commit(repo, "head");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([
+      notCollected(5, 'a and b/x y.ts, a/a"q.json, a/b"\u2028.sh and 2 more'),
+    ]);
+  });
+
+  // git grep -I left such a doc out without a word.
+  it.each([
+    { how: "the -diff attribute", attributes: "*.md -diff\n", tail: "" },
+    { how: "the binary attribute", attributes: "*.md binary\n", tail: "" },
+    { how: "a NUL byte", attributes: "", tail: "\0\n" },
+  ])(
+    "names a doc that holds the removed name and is binary through $how, without a site",
+    async ({ attributes, tail }) => {
+      const repo = initRepo();
+      setAttributes(repo, attributes);
+      writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+      writeFile(repo, "docs/a.md", `Call \`fooBarBaz\`.\n${tail}`);
+      const base = commit(repo, "base");
+      writeFile(repo, "src/a.ts", "export function other() {}\n");
+      const head = commit(repo, "head");
+
+      const result = await drift({ cwd: repo, base, head });
+
+      expect(result.warnings).toEqual([notRead(1, 'docs/a.md ("fooBarBaz")')]);
+      expect(result.sites).toEqual([]);
+      expect(result.status).toBe("ok");
+    },
+  );
+
+  it("reads the sites around binary matches and gives no warning about them for an ignored or locally bound name", async () => {
+    const repo = initRepo();
+    const local = "function wrap() {\n  const innerValue = 1;\n}\n";
+    writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+    writeFile(repo, "src/b.ts", local);
+    writeFile(repo, "src/c.ts", local);
+    writeFile(repo, "docs/0.md", "innerValue\0\n");
+    writeFile(repo, "docs/a.md", "fooBarBaz innerValue\0\n");
+    writeFile(repo, "docs/b\nc.md", "fooBarBaz\0\n");
+    writeFile(repo, "docs/z.md", "Call `fooBarBaz`.\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    writeFile(repo, "src/b.ts", "export const kept = 1;\n");
+    const head = commit(repo, "head");
+    const ignoreIdentifiers = [{ name: "fooBarBaz", source: "flag" as const }];
+
+    const result = await drift({ cwd: repo, base, head });
+    const ignored = await drift({ cwd: repo, base, head, ignoreIdentifiers });
+    const strict = await drift({
+      cwd: repo,
+      base,
+      head,
+      ignoreIdentifiers,
+      strict: true,
+    });
+
+    expect(result.ignoredIdentifiers).toEqual([
+      { name: "innerValue", source: "local-binding" },
+    ]);
+    expect(result.warnings).toEqual([
+      notRead(2, 'docs/a.md ("fooBarBaz"); docs/b\nc.md ("fooBarBaz")'),
+    ]);
+    expect(result.status).toBe("fail");
+    expect(result.sites.map((s) => s.path)).toEqual(["docs/z.md"]);
+    expect(ignored.warnings).toEqual([]);
+    expect(strict.warnings).toEqual([]);
+    expect(strict.sites.map((s) => s.path)).toEqual(["docs/z.md"]);
+  });
+
+  // A warning per file and name grew past the envelope's budget and pushed
+  // the sites out of it.
+  it("lists three binary files and three names of each in one warning, and the envelope keeps the site beside them", async () => {
+    const repo = initRepo();
+    setAttributes(repo, "dist/** -diff\n");
+    const names = Array.from(
+      { length: 60 },
+      (_, i) => `sampleHelper${String(i).padStart(2, "0")}`,
+    );
+    const declarations = names
+      .map((name) => `export function ${name}() {}\n`)
+      .join("");
+    writeFile(repo, "src/a.ts", declarations);
+    for (let i = 0; i < 5; i++) {
+      writeFile(repo, `dist/${String(i)}.js`, declarations);
+    }
+    writeFile(repo, "docs/a.md", "Call `sampleHelper00`.\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+
+    const run = await spawnCli([
+      "-C",
+      repo,
+      "drift",
+      "--base",
+      base,
+      "--head",
+      head,
+    ]);
+
+    const parsed = JSON.parse(run.stdout) as {
+      warnings: string[];
+      sites: { path: string }[];
+    };
+    const listed =
+      '("sampleHelper00", "sampleHelper01", "sampleHelper02" and 57 more)';
+    expect(parsed.warnings).toEqual([
+      notRead(
+        5,
+        `dist/0.js ${listed}; dist/1.js ${listed}; dist/2.js ${listed}; and 2 more files`,
+      ),
+    ]);
+    expect(parsed.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
   });
 });
 
@@ -1867,6 +2189,125 @@ describe("drift (a git grep that fails)", () => {
     const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
     expect(parsed.status).toBe("usage_error");
     expect(parsed.message).toContain(`git grep for "fooBarBaz"`);
+  });
+
+  it.each([
+    { call: "the grep for the sites", match: SITE_GREP },
+    { call: "git diff", match: " diff --no-color " },
+    { call: "git merge-base", match: " merge-base " },
+  ])(
+    "shows the first three stderr lines of $call, each cut, and counts the rest",
+    async ({ match }) => {
+      const { repo, base, head } = citedRemovalRepo();
+      const body = `printf '%s\\n' "$(head -c 5000 /dev/zero | tr '\\0' x)" two three four five >&2; exit 128`;
+
+      const text = await withEnv(standInPath(match, body), () =>
+        drift({ cwd: repo, base, head }).then(
+          (result) => result.warnings.join(),
+          (err: unknown) => (err as Error).message,
+        ),
+      );
+
+      // Three lines are left out when the shell adds one of its own.
+      expect(text).toMatch(/x\.\.\.\ntwo\nthree\n\(lines left out: [23]\)/);
+      expect(text).not.toContain("x".repeat(301));
+    },
+  );
+
+  // git grep writes these lines in the order its threads finish. The stand-in
+  // gives a fixed unsorted order and uses shell builtins only, so that the
+  // shell adds no line of its own and the count is exact.
+  it("shows the lines naming an unread file first and sorted, and counts the rest exactly", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+    const unread = (file: string) => `error: unable to read ${head}:${file}`;
+    const written = [
+      "error: something else",
+      unread("docs/c.md"),
+      unread("docs/b.md"),
+      unread("docs/d.md"),
+      unread("docs/a.md"),
+    ];
+    const body = `printf '%s\\n' ${written.map((line) => `"${line}"`).join(" ")} >&2; exit 1`;
+
+    const error = await withEnv(standInPath(SITE_GREP, body), () =>
+      drift({ cwd: repo, base, head }).then(
+        () => undefined,
+        (err: unknown) => err,
+      ),
+    );
+
+    expect((error as Error).message).toBe(
+      `drift: git grep for "fooBarBaz" at ${head} failed: git could not read a file: ${[
+        unread("docs/a.md"),
+        unread("docs/b.md"),
+        unread("docs/c.md"),
+        "(lines left out: 2)",
+      ].join("\n")}`,
+    );
+  });
+
+  // Shown whole, stderr grows with every doc git cannot read.
+  it("keeps the text about 200 unreadable docs short, as a warning and as a usage error", async () => {
+    const repo = initRepo();
+    git(repo, ["config", "gc.auto", "0"]);
+    git(repo, ["config", "maintenance.auto", "false"]);
+    writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
+    for (let i = 0; i < 200; i++) {
+      const name = String(i).padStart(3, "0");
+      writeFile(repo, `docs/${name}.md`, `doc ${name}\n`);
+    }
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+    const listed = gitOutput(repo, ["ls-tree", "-r", head, "docs"]);
+    for (const [, oid] of listed.matchAll(/ blob ([0-9a-f]+)\t/g)) {
+      fs.rmSync(
+        path.join(repo, ".git", "objects", oid!.slice(0, 2), oid!.slice(2)),
+      );
+    }
+
+    const ignored = await drift({
+      cwd: repo,
+      base,
+      head,
+      ignoreIdentifiers: [{ name: "fooBarBaz", source: "flag" }],
+    });
+    const error = await drift({ cwd: repo, base, head }).then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+
+    expect(ignored.status).toBe("ok");
+    expect(ignored.warnings).toHaveLength(1);
+    expect(error).toBeInstanceOf(UsageError);
+    for (const text of [ignored.warnings[0]!, (error as Error).message]) {
+      expect(text.length).toBeLessThan(2000);
+      expect(text).toContain(
+        `git grep for "fooBarBaz" at ${head} failed: git could not read a file: `,
+      );
+      expect(text).toContain(`'${head}:docs/000.md'`);
+      expect(text).toMatch(/\n\(lines left out: [1-9]\d\d\)$/);
+    }
+  }, 30_000);
+
+  // The lines git writes about the alternates come first, so the one that
+  // names the unread doc is not among the lines shown.
+  it("finds an unread file named only in a line it does not show", async () => {
+    const { repo, base, head } = citedRemovalRepo();
+    const oid = gitOutput(repo, ["rev-parse", `${head}:docs/a.md`]).trim();
+    const gone = makeTmpDir();
+    writeFile(
+      repo,
+      ".git/objects/info/alternates",
+      ["one", "two", "three"].map((n) => `${path.join(gone, n)}\n`).join(""),
+    );
+    fs.rmSync(
+      path.join(repo, ".git", "objects", oid.slice(0, 2), oid.slice(2)),
+    );
+
+    await expect(drift({ cwd: repo, base, head })).rejects.toThrow(
+      `git grep for "fooBarBaz" at ${head} failed: git could not read a file: `,
+    );
   });
 
   it("keeps a failed grep for the sites of an ignored name a warning", async () => {

@@ -65,14 +65,17 @@ No configured diff program is run. The range diff is taken with
 are neither started nor able to change the result. `--submodule=short` is
 git's default; with `diff.submodule=diff` the changes inside a submodule
 are therefore not read, only the change of its commit id. A program named
-in `core.fsmonitor` is not started.
+in `core.fsmonitor` is not started. The diff is taken with
+`--src-prefix=a/ --dst-prefix=b/`, so `diff.noprefix`,
+`diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` do not change
+the paths read from it.
 
 Paths and lines are read whatever characters they hold. A diff header with
 a quote, a backslash or a control character in its path is decoded from the
 C string git writes, and the tab git appends to a path with a space is
-dropped. Both greps run with `-z -I`: path, line number and text are
+dropped. Both greps run with `-z`: path, line number and text are
 separated by NUL, so a colon, a quote or a line feed in a path cannot shift
-them, and a binary file is no site. When the `git grep` for the sites of a
+them. When the `git grep` for the sites of a
 name ends with anything but exit `0` or `1`, gives no usable result (spawn
 failure, output over the 64 MiB buffer), cannot read a file or writes
 something that is not such a record, the command ends with a `usage_error`
@@ -88,6 +91,39 @@ of that name is listed; under `--strict`, which counts such sites, it
 ends the command as well. A head-side `git grep` for a declaration (see
 the local-binding rule) that fails the same way stays a warning, and the
 sites of the name are reported.
+
+The failure text of a git call in a message or warning holds the first
+three lines git wrote to stderr, each cut to 300 characters (with a
+trailing `...`), and the number of lines it leaves out (`(lines left out:
+N)`). When a file could not be read, the lines naming `<rev>:` come first,
+sorted, so the text does not depend on the order git wrote them in. The
+whole of stderr is still what decides whether a file could not be
+read.
+
+A file can be binary to git by a `-diff` or `binary` attribute or a NUL
+byte, and for `git diff` also by a size over `core.bigFileThreshold` (git
+grep still reads such a file). `drift` says what it did not read in two
+warnings. Neither changes the status or the exit code.
+
+- The range changes or deletes such a file of a kind removed names are
+  collected from (the scanned source extensions and `.json`): the diff has
+  no lines for it, so nothing is collected from it, and a removed name may
+  go unsearched. One warning covers all such files: `git prints the diff of
+  N files as binary; removed identifiers from them not collected:
+  <paths>`, naming the first three (a renamed file by its old path) and
+  counting the rest. A newly added or copied file and a binary file of
+  another extension (an image) are not counted.
+- A doc or source file at `--head` holds a removed name and git grep
+  treats it as binary (an attribute or a NUL byte): its lines are not
+  read, so it gets no site. One warning covers all such files and names:
+  `git treats files as binary that hold removed names, so their lines were
+  not read (files: N): <path> ("<name>"); ...`. It lists the first three
+  files with the first three names of each and counts the names and files it
+  leaves out. A name that is ignored, whether given with
+  `--ignore-identifier` or `--ignore-identifier-file` or by the
+  local-binding rule, is not listed, also under `--strict`. The head-side
+  grep of the local-binding rule leaves binary files out (`-I`)
+  without a word.
 
 Each git call is limited to 300 s. A call that reaches the limit ends the
 command with a `usage_error` (exit `2`) that names the git subcommand and
@@ -179,7 +215,9 @@ section (a `## [x.y.z]` or `## x.y.z` heading; `## [Unreleased]` is
 never a released section, so a site under it is still reported); its
 path is under `docs/**/migration*` or it sits under a Markdown heading
 whose text contains "migration" (a heading inside a fenced ``` or ~~~
-code block is never counted as document structure); a small,
+code block is never counted as document structure, a heading's text ends
+at a carriage return, and a file whose line ends are only carriage
+returns counts as one line under its first heading); a small,
 documented historical-phrase word list (`former`, `formerly`, `used
 to`, `no longer`, `removed`, `renamed`, `replaced`, `dropped`,
 `deleted`, `previously`, `was `) has a match within a bounded span
@@ -300,7 +338,9 @@ that is not ignored) failed or could not read a file, or a git call reached its 
 
 Known limits, on top of the ones named above: only tracked content at
 `--head` is ever scanned (`git grep` on that revision), so an untracked
-file is never a site; a removed-identifier declaration split across
+file is never a site; git grep compares bytes, so a doc in another
+encoding (UTF-16, say) holds no name it can find and gets neither a site
+nor a warning; a removed-identifier declaration split across
 more than one line, or a name bound by destructuring, is missed; a
 deleted file's basename that is short or all-lowercase-with-no-
 separator (`db`, `api`) is never reported even when it is a real

@@ -167,6 +167,53 @@ function capSiteText(text: string): string {
   return `${text.slice(0, SITE_TEXT_MAX_CHARS)}...`;
 }
 
+/** How many lines of a failed git call's stderr a message or warning
+ * holds. */
+const FAILURE_LINES_SHOWN = 3;
+
+/** The text of a failed git call as a message or warning shows it: its first
+ * lines, each capped like a site's text, and the number of lines left out.
+ * git can write a line or two per file it cannot read. Lines that hold
+ * `first` are moved ahead of the others and sorted: git grep writes them in
+ * the order its threads finish, which differs from run to run. */
+function shortFailureText(text: string, first?: string): string {
+  let lines = text.trim().split("\n");
+  if (first !== undefined) {
+    lines = [
+      ...lines.filter((line) => line.includes(first)).sort(),
+      ...lines.filter((line) => !line.includes(first)),
+    ];
+  }
+  const shown = lines.slice(0, FAILURE_LINES_SHOWN).map(capSiteText);
+  const omitted = lines.length - shown.length;
+  if (omitted > 0) shown.push(`(lines left out: ${String(omitted)})`);
+  return shown.join("\n");
+}
+
+/** How many paths the warning about files with a binary diff names. */
+const BINARY_PATHS_SHOWN = 3;
+
+/** How many files, and how many removed names of each, the warning about
+ * binary files that hold such names lists. */
+const BINARY_HIT_FILES_SHOWN = 3;
+const BINARY_HIT_NAMES_SHOWN = 3;
+
+/** The one warning about the binary files that hold removed names: a warning
+ * per file and name would push the sites out of a bounded envelope. */
+function binaryHitsWarning(hits: ReadonlyMap<string, string[]>): string {
+  const files = [...hits].slice(0, BINARY_HIT_FILES_SHOWN);
+  const shown = files.map(([filePath, names]) => {
+    const listed = names
+      .slice(0, BINARY_HIT_NAMES_SHOWN)
+      .map((name) => `"${name}"`)
+      .join(", ");
+    const omitted = names.length - BINARY_HIT_NAMES_SHOWN;
+    return `${filePath} (${listed}${omitted > 0 ? ` and ${String(omitted)} more` : ""})`;
+  });
+  const omitted = hits.size - files.length;
+  return `git treats files as binary that hold removed names, so their lines were not read (files: ${String(hits.size)}): ${shown.join("; ")}${omitted > 0 ? `; and ${String(omitted)} more files` : ""}`;
+}
+
 /** The declaration keywords the head-side binding query greps for
  * (`headDeclarationGrep`), in the order they appear in its pattern. The
  * TS/JS set plus the keywords every other language this command extracts
@@ -340,19 +387,21 @@ type GrepHits =
 /** The hits of one `git grep` call. The call failed when it ended with
  * anything but exit 0 or 1, gave no usable result (spawn failure, output
  * over the buffer limit), could not read a file or wrote something that is
- * not a record; a failed call is never "no hit". */
+ * not a record; a failed call is never "no hit". Its failure text is cut
+ * (`shortFailureText`), after the whole of stderr was looked at. */
 function grepHits(result: GitRunResult, rev: string): GrepHits {
   if (result.error !== undefined) return { failure: result.error };
   if (result.status !== 0 && result.status !== 1) {
     return {
-      failure: `git exited ${String(result.status)}: ${result.stderr.trim()}`,
+      failure: `git exited ${String(result.status)}: ${shortFailureText(result.stderr)}`,
     };
   }
   // A blob git cannot read is not searched, and git grep still exits 0 or
   // 1. Its message names the blob `<rev>:<path>`. Other
   // `error:` lines, such as one for a missing alternate, do not mean that.
   if (result.stderr.includes(`${rev}:`)) {
-    return { failure: `git could not read a file: ${result.stderr.trim()}` };
+    const shown = shortFailureText(result.stderr, `${rev}:`);
+    return { failure: `git could not read a file: ${shown}` };
   }
   const hits = parseGrepOutput(result.stdout, rev);
   return hits === undefined
@@ -573,7 +622,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
       ? "shallow clone: the history needed to find a common ancestor may be missing, fetch more history"
       : mb.reason === "no-common-ancestor"
         ? "no common ancestor"
-        : `git merge-base failed: ${mb.detail}`;
+        : `git merge-base failed: ${shortFailureText(mb.detail)}`;
     warnings.push(
       `no merge-base between ${baseSha} and ${headSha} (${cause}): diffing the two trees directly`,
     );
@@ -584,7 +633,7 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
     throw new UsageError(
       `drift: git diff ${diffBase}..${headSha} failed: ` +
         (diffResult.error ??
-          `git exited ${String(diffResult.status)}: ${diffResult.stderr.trim()}`),
+          `git exited ${String(diffResult.status)}: ${shortFailureText(diffResult.stderr)}`),
     );
   }
 
@@ -619,6 +668,16 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   for (const gap of parsed.extractorGaps) {
     warnings.push(
       `no declaration extractor for .${gap.ext}; removed identifiers from ${String(gap.files)} files not collected`,
+    );
+  }
+
+  // One warning over all of them: a lockfile marked `-diff` is common, and
+  // a line per file would bury the rest.
+  if (parsed.binaryFiles.length > 0) {
+    const shown = parsed.binaryFiles.slice(0, BINARY_PATHS_SHOWN).join(", ");
+    const omitted = parsed.binaryFiles.length - BINARY_PATHS_SHOWN;
+    warnings.push(
+      `git prints the diff of ${String(parsed.binaryFiles.length)} files as binary; removed identifiers from them not collected: ${shown}${omitted > 0 ? ` and ${String(omitted)} more` : ""}`,
     );
   }
 
@@ -710,6 +769,8 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
   const sites: DriftSite[] = [];
   const allowlisted: DriftSite[] = [];
   const headingsByPath = new Map<string, Heading[]>();
+  // The removed names held by each file git treats as binary.
+  const binaryHits = new Map<string, string[]>();
 
   const headingsFor = (filePath: string): Heading[] => {
     const cached = headingsByPath.get(filePath);
@@ -738,6 +799,15 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
       continue;
     }
     for (const match of grep.hits) {
+      // No line to judge, so no site; the name is in there all the same.
+      if (match.binary) {
+        if (ignored === undefined && !localBindings.has(name)) {
+          const names = binaryHits.get(match.path) ?? [];
+          names.push(name);
+          binaryHits.set(match.path, names);
+        }
+        continue;
+      }
       const kind = classifyLine(match.path, match.text);
       if (kind === undefined) continue;
       const needsHeadings =
@@ -786,6 +856,8 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
       }
     }
   }
+
+  if (binaryHits.size > 0) warnings.push(binaryHitsWarning(binaryHits));
 
   return {
     status: sites.length > 0 ? "fail" : "ok",

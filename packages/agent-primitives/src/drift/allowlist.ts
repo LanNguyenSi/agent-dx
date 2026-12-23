@@ -5,7 +5,10 @@ export interface Heading {
   text: string;
 }
 
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+/** `s`: a heading line may hold U+2028 or a carriage return, the one of a
+ * CRLF line end included, which `.` would otherwise not match. The marker
+ * itself ends at a carriage return, so a bare `##` stays no heading. */
+const HEADING_RE = /^(#{1,6})[^\S\r]+(.*)$/s;
 
 /** A fenced code block delimiter: three or more backticks or tildes,
  * opening or closing a fenced region, so a `#`-prefixed line INSIDE the
@@ -27,11 +30,13 @@ export function parseHeadings(content: string): Heading[] {
       continue;
     }
     if (inFence) continue;
-    // The carriage return of a CRLF line end is not part of the heading,
-    // and `.` in `HEADING_RE` does not match it.
-    const m = HEADING_RE.exec(lines[i].replace(/\r$/, ""));
-    if (m)
-      headings.push({ line: i + 1, level: m[1].length, text: m[2].trim() });
+    const m = HEADING_RE.exec(lines[i]);
+    if (m) {
+      // The text ends at a carriage return: what follows it renders as body,
+      // and a word there must not classify the section.
+      const text = m[2].split("\r")[0].trim();
+      headings.push({ line: i + 1, level: m[1].length, text });
+    }
   }
   return headings;
 }

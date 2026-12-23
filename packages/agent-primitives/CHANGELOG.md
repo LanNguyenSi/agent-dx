@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`drift` says what it did not read in a file git treats as binary.** A removed declaration was not collected from a changed or deleted source or JSON file whose diff git prints as binary (a `-diff` or `binary` attribute, a NUL byte, `core.bigFileThreshold`), and a doc or comment citing a removed name was left out of the site search when an attribute or a NUL byte makes its file binary to git. Both happened without a word, so the run could answer `ok`. Each case now adds a warning: one naming the files whose removed names were not collected, and one listing the binary files that hold removed names (bounded to three files and three names each, with counts of the rest). Status and exit code are as before.
+- **`drift` reads the real paths under `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix`.** The range diff now sets its own `a/` and `b/` prefixes; before, `diff.noprefix` cut a top directory `a` or `b` off a reported path.
+- **`drift` sees a Markdown heading that holds U+2028 or a carriage return.** Such a heading was not counted as one: a mention under such a released heading was reported, and one under such an Unreleased heading that follows a released section was allowlisted although it should have been reported. The heading's text ends at an inner carriage return, so a word behind it does not classify the section.
+- **The text about a failed git call is short.** A `drift` message or warning now holds the first three lines git wrote to stderr, each cut to 300 characters, and the number of lines left out, the lines naming an unread file first and sorted; before, it grew with every file git could not read. Status and exit code are as before.
+
 ## [0.28.4] - 2026-12-23
 
 ### Fixed
