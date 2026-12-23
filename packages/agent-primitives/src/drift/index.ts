@@ -349,7 +349,7 @@ function grepHits(result: GitRunResult, rev: string): GrepHits {
     };
   }
   // A blob git cannot read is not searched, and git grep still exits 0 or
-  // 1. Its message names the blob `<rev>:<path>`, in every locale. Other
+  // 1. Its message names the blob `<rev>:<path>`. Other
   // `error:` lines, such as one for a missing alternate, do not mean that.
   if (result.stderr.includes(`${rev}:`)) {
     return { failure: `git could not read a file: ${result.stderr.trim()}` };

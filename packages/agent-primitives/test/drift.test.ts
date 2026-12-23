@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1947,14 +1947,26 @@ describe("drift (a git grep that fails)", () => {
     },
   );
 
-  // git prints an `error:` line for this and searches everything.
-  it("takes the message about a missing alternate object store for no failure", async () => {
+  // git writes to stderr for each of these and searches everything.
+  it.each([
+    {
+      name: "a missing alternate object store",
+      file: () => ".git/objects/info/alternates",
+      text: () => `${path.join(makeTmpDir(), "gone")}\n`,
+    },
+    {
+      name: "a branch named like the head commit",
+      file: (head: string) => `.git/refs/heads/${head}`,
+      text: (head: string) => `${head}\n`,
+    },
+  ])("takes the message about $name for no failure", async ({ file, text }) => {
     const { repo, base, head } = citedRemovalRepo();
-    writeFile(
-      repo,
-      ".git/objects/info/alternates",
-      `${path.join(makeTmpDir(), "gone")}\n`,
-    );
+    writeFile(repo, file(head), text(head));
+    const grep = spawnSync("git", ["grep", "-F", "fooBarBaz", head], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    expect(grep.stderr).not.toBe("");
 
     const result = await drift({ cwd: repo, base, head });
 
