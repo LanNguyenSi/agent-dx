@@ -50,8 +50,8 @@ const EXTRA_CHUNK_BYTES = 64 * 1024;
  * Memory follows the bytes actually read, never the source's chunking: each
  * chunk is filled to its end before the next one is allocated, so a source
  * that delivers little per read (a pipe with small writes) cannot pin one
- * allocation per read, and the held memory stays a small multiple of the
- * bytes read and below twice the limit.
+ * allocation per read. The bytes of a file that did not grow are held once
+ * until they are decoded; several chunks are held twice while they are joined.
  *
  * A caller decides what each outcome means: `import` records a per-file error,
  * the peer digest degrades that one section to a warning, and `scan` throws so
@@ -97,7 +97,9 @@ export function readCapped(filePath: string, maxBytes: number): BoundedRead {
       // The read stopped at the limit, not at the end of the input.
       return { status: "too-large", size: total, exact: false };
     }
-    return { status: "ok", text: Buffer.concat(chunks).toString("utf8") };
+    // A file that did not grow is one chunk, so it is not copied to join it.
+    const whole = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+    return { status: "ok", text: whole.toString("utf8") };
   } catch (error) {
     return { status: "error", error };
   } finally {

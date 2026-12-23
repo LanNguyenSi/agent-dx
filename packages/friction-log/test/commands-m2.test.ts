@@ -1,5 +1,5 @@
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import {
+import fs, {
   closeSync,
   existsSync,
   ftruncateSync,
@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readCapped } from "../src/bounded-read.js";
 import { runBilanz, formatBilanz } from "../src/commands/bilanz.js";
 import { runFile } from "../src/commands/file.js";
@@ -144,47 +144,87 @@ describe("runScan", () => {
 });
 
 describe("readCapped (bounded read helper)", () => {
-  // The reader's input space is covered here as one table at a small limit,
-  // and the entry points cover the reported-size case at their real limits.
-  // A pipe is not a table row: a FIFO is covered through the scan CLI below,
-  // and what the table could not cover (that a pipe delivering small pieces
-  // must not pin one allocation per read) needs a child process to observe
-  // memory, so it is the separate case after the table.
+  // Every kind of input the reader tells apart has one row here, at a small
+  // limit; the entry points cover their real limits. The pipes are not rows:
+  // the scan and digest CLI cases below and in sync-export.test.ts cover them,
+  // and the case after the table observes the memory of small pieces.
   const LIMIT = 4096;
-  function produce(kind: string): ReturnType<typeof readCapped> {
-    if (kind === "under") {
-      const p = join(tmp, "under.txt");
-      writeFileSync(p, "hello");
-      return readCapped(p, LIMIT);
-    }
-    if (kind === "exact") {
-      const p = join(tmp, "exact.txt");
-      writeFileSync(p, Buffer.alloc(LIMIT));
-      return readCapped(p, LIMIT);
-    }
-    if (kind === "over") {
-      const p = join(tmp, "over.txt");
-      writeFileSync(p, Buffer.alloc(LIMIT + 1));
-      return readCapped(p, LIMIT);
-    }
-    // missing
-    return readCapped(join(tmp, "does-not-exist.txt"), LIMIT);
-  }
 
-  it.each(["under", "exact", "over", "missing"])(
-    "readCapped at a %s file honours the limit",
-    (kind) => {
-      const res = produce(kind);
-      if (kind === "under" || kind === "exact") {
-        expect(res.status).toBe("ok");
-      } else if (kind === "over") {
-        expect(res.status).toBe("too-large");
-        if (res.status === "too-large") expect(res.size).toBe(LIMIT + 1);
-      } else {
-        expect(res.status).toBe("error");
-      }
+  /** Appends to the file right after the reader has asked for its size. */
+  function growAfterStat(file: string, more: string): void {
+    const real = fs.fstatSync;
+    vi.spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
+      const stat = real(fd);
+      fs.appendFileSync(file, more);
+      return stat;
+    }) as typeof fs.fstatSync);
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const tooLarge = (exact: boolean) => ({
+    status: "too-large",
+    size: LIMIT + 1,
+    exact,
+  });
+  // The first read asks for one byte more than the reported size, so a
+  // two-byte character appended to a grown file is split over two chunks.
+  const rows: {
+    kind: string;
+    content?: string;
+    grow?: string;
+    expected: Record<string, unknown>;
+  }[] = [
+    {
+      kind: "an empty file",
+      content: "",
+      expected: { status: "ok", text: "" },
     },
-  );
+    {
+      kind: "a file under the limit",
+      content: "h\u00e9llo",
+      expected: { status: "ok", text: "h\u00e9llo" },
+    },
+    {
+      kind: "a file of exactly the limit",
+      content: "a".repeat(LIMIT - 1) + "z",
+      expected: { status: "ok", text: "a".repeat(LIMIT - 1) + "z" },
+    },
+    {
+      kind: "a file one byte over the limit",
+      content: "a".repeat(LIMIT + 1),
+      expected: tooLarge(true),
+    },
+    {
+      kind: "a file that grows within the limit",
+      content: "start",
+      grow: "\u00e9 and the end",
+      expected: { status: "ok", text: "start\u00e9 and the end" },
+    },
+    {
+      kind: "a file that grows past the limit",
+      content: "start",
+      grow: "b".repeat(LIMIT),
+      expected: tooLarge(false),
+    },
+  ];
+  it.each(rows)("reads or refuses $kind", ({ content, grow, expected }) => {
+    const file = join(tmp, "input.txt");
+    writeFileSync(file, content ?? "");
+    if (grow !== undefined) growAfterStat(file, grow);
+    expect(readCapped(file, LIMIT)).toEqual(expected);
+  });
+
+  it.each([
+    { kind: "a missing file", name: "missing.txt", code: "ENOENT" },
+    { kind: "a directory", name: ".", code: "EISDIR" },
+  ])("returns the error of $kind", ({ name, code }) => {
+    expect(readCapped(join(tmp, name), LIMIT)).toMatchObject({
+      status: "error",
+      error: { code },
+    });
+  });
 
   it("holds memory to the bytes read from a pipe that delivers small pieces", () => {
     // A 512 KiB read limit against a pipe fed one 200-byte piece at a time
