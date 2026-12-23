@@ -3,6 +3,7 @@ import {
   describeOverLimit,
   readCapped,
   TRANSCRIPT_MAX_FILE_BYTES,
+  TRANSCRIPT_MAX_LINE_CHARS,
 } from "../bounded-read.js";
 import type { Scanner, ScannerInput, ScannerOutput } from "../types.js";
 
@@ -96,12 +97,18 @@ export class ClaudeCodeAdapter implements Scanner {
       );
     }
     if (read.status === "error") throw read.error as Error;
-    const entries = readMessageEntries(read.text);
 
     const sessionId =
       input.sessionId ?? deriveSessionIdFromPath(transcriptPath);
-    const { startedAt, endedAt, cwds } = sessionBounds(entries);
-    const candidates = extractCandidates(entries);
+    // One pass feeds both collectors, so no parsed message outlives its turn.
+    const bounds = boundsCollector();
+    const candidates = candidateCollector();
+    let oversizedLines = 0;
+    for (const entry of readMessageEntries(read.text, () => oversizedLines++)) {
+      bounds.add(entry);
+      candidates.add(entry);
+    }
+    const { startedAt, endedAt, cwds } = bounds.result();
 
     return {
       session: {
@@ -111,49 +118,57 @@ export class ClaudeCodeAdapter implements Scanner {
         projectPaths: cwds.length > 0 ? cwds : null,
         transcriptPath,
       },
-      frictionCandidates: candidates,
+      frictionCandidates: candidates.result(),
+      ...(oversizedLines > 0 ? { oversizedLines } : {}),
     };
   }
 }
 
 /**
- * Parse a transcript's JSONL text into the entries the scan uses, keeping only
- * `user` and `assistant` message entries.
+ * Parse a transcript's JSONL text into the entries the scan uses, yielding only
+ * `user` and `assistant` message entries, one at a time.
  *
  * Only these two types carry anything downstream reads (session bounds come
  * from their timestamps and cwds; friction candidates come from their content
- * blocks): every other line, including a bare `{}`, contributes nothing, so it
- * is dropped here rather than parsed and retained. That is what keeps a large
- * transcript's memory bounded by the message entries it holds, not by its line
- * count.
+ * blocks): every other line, including a bare `{}`, contributes nothing. An
+ * entry is yielded and not kept, so the parsed forms of at most two lines (the
+ * one being read and the one before it) are held, not that of the whole
+ * transcript.
  *
  * The text is walked line by line without materializing every line at once:
  * `text.split("\n")` would keep an array of tens of millions of strings
  * simultaneously for a large file, which is what pushed a 128 MiB transcript
- * past a 2 GB heap. Here each line slice is transient, so the retained memory
- * follows the kept entries, not the number of lines. Blank and unparseable
- * lines are skipped, exactly as before.
+ * past a 2 GB heap. Here each line slice is transient. Blank and unparseable
+ * lines are skipped. A line longer than the line limit is not parsed at all;
+ * `onOversized` is called once for it and the walk goes on.
  */
-function readMessageEntries(text: string): TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
+function* readMessageEntries(
+  text: string,
+  onOversized: () => void,
+): Generator<MessageEntry> {
   const len = text.length;
   let start = 0;
   while (start <= len) {
     let end = text.indexOf("\n", start);
     if (end === -1) end = len;
-    const trimmed = text.slice(start, end).trim();
-    if (trimmed) {
-      try {
-        const parsed = JSON.parse(trimmed) as TranscriptEntry;
-        if (isMessageEntry(parsed)) entries.push(parsed);
-      } catch {
-        // Malformed line: skipped, as a real transcript may hold one.
+    if (end - start > TRANSCRIPT_MAX_LINE_CHARS) {
+      onOversized();
+    } else {
+      const trimmed = text.slice(start, end).trim();
+      if (trimmed) {
+        let entry: MessageEntry | undefined;
+        try {
+          const parsed = JSON.parse(trimmed) as TranscriptEntry;
+          if (isMessageEntry(parsed)) entry = parsed;
+        } catch {
+          // Malformed line: skipped, as a real transcript may hold one.
+        }
+        if (entry) yield entry;
       }
     }
     if (end === len) break;
     start = end + 1;
   }
-  return entries;
 }
 
 function deriveSessionIdFromPath(transcriptPath: string): string {
@@ -162,28 +177,24 @@ function deriveSessionIdFromPath(transcriptPath: string): string {
   return base.replace(/\.jsonl$/i, "");
 }
 
-function sessionBounds(entries: TranscriptEntry[]): {
-  startedAt: string;
-  endedAt: string | null;
-  cwds: string[];
-} {
+function boundsCollector() {
   let startedAt: string | null = null;
   let endedAt: string | null = null;
   const cwds = new Set<string>();
-  for (const e of entries) {
-    const ts = isMessageEntry(e) ? e.timestamp : undefined;
-    if (ts) {
-      if (!startedAt || ts < startedAt) startedAt = ts;
-      if (!endedAt || ts > endedAt) endedAt = ts;
-    }
-    if (isMessageEntry(e) && typeof e.cwd === "string" && e.cwd.length > 0) {
-      cwds.add(e.cwd);
-    }
-  }
   return {
-    startedAt: startedAt ?? fileMtimeIso(),
-    endedAt,
-    cwds: [...cwds],
+    add(e: MessageEntry): void {
+      const ts = e.timestamp;
+      if (ts) {
+        if (!startedAt || ts < startedAt) startedAt = ts;
+        if (!endedAt || ts > endedAt) endedAt = ts;
+      }
+      if (typeof e.cwd === "string" && e.cwd.length > 0) cwds.add(e.cwd);
+    },
+    result: () => ({
+      startedAt: startedAt ?? fileMtimeIso(),
+      endedAt,
+      cwds: [...cwds],
+    }),
   };
 }
 
@@ -195,36 +206,36 @@ function isMessageEntry(e: TranscriptEntry): e is MessageEntry {
   return e.type === "user" || e.type === "assistant";
 }
 
-function extractCandidates(entries: TranscriptEntry[]): RawFrictionCandidate[] {
+function candidateCollector() {
   const toolUseById = new Map<string, string>();
   const out: RawFrictionCandidate[] = [];
   const seenTitles = new Set<string>();
 
-  for (const entry of entries) {
-    if (!isMessageEntry(entry)) continue;
-    const blocks = normalizeContent(entry.message?.content);
+  return {
+    add(entry: MessageEntry): void {
+      const blocks = normalizeContent(entry.message?.content);
 
-    for (const block of blocks) {
-      if (block.type === "tool_use") {
-        const tu = block as ToolUseBlock;
-        toolUseById.set(tu.id, tu.name);
-      } else if (block.type === "tool_result") {
-        const tr = block as ToolResultBlock;
-        if (!tr.is_error) continue;
-        const toolName = toolUseById.get(tr.tool_use_id) ?? "unknown-tool";
-        const errText = stringifyContent(tr.content);
-        const candidate = toolErrorCandidate(toolName, errText);
-        addUnique(out, seenTitles, candidate);
-      } else if (block.type === "text" && entry.type === "assistant") {
-        const text = (block as TextBlock).text ?? "";
-        for (const c of phraseCandidates(text)) {
-          addUnique(out, seenTitles, c);
+      for (const block of blocks) {
+        if (block.type === "tool_use") {
+          const tu = block as ToolUseBlock;
+          toolUseById.set(tu.id, tu.name);
+        } else if (block.type === "tool_result") {
+          const tr = block as ToolResultBlock;
+          if (!tr.is_error) continue;
+          const toolName = toolUseById.get(tr.tool_use_id) ?? "unknown-tool";
+          const errText = stringifyContent(tr.content);
+          const candidate = toolErrorCandidate(toolName, errText);
+          addUnique(out, seenTitles, candidate);
+        } else if (block.type === "text" && entry.type === "assistant") {
+          const text = (block as TextBlock).text ?? "";
+          for (const c of phraseCandidates(text)) {
+            addUnique(out, seenTitles, c);
+          }
         }
       }
-    }
-  }
-
-  return out;
+    },
+    result: () => out,
+  };
 }
 
 function addUnique(
@@ -235,7 +246,21 @@ function addUnique(
   const key = `${candidate.toolSurface ?? ""}|${candidate.title}`;
   if (seen.has(key)) return;
   seen.add(key);
-  out.push(candidate);
+  out.push({
+    ...candidate,
+    title: detach(candidate.title),
+    description: candidate.description && detach(candidate.description),
+  });
+}
+
+/**
+ * A copy of `s` with storage of its own. A substring can keep the whole string
+ * it was cut from alive, so a candidate built from a slice of a message would
+ * keep that message's text until the scan ends. The UTF-16 round trip leaves
+ * every code unit as it was.
+ */
+function detach(s: string): string {
+  return Buffer.from(s, "utf16le").toString("utf16le");
 }
 
 function normalizeContent(
