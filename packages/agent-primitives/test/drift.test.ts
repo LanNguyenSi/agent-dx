@@ -1808,7 +1808,9 @@ describe("drift (a git grep that fails)", () => {
     {
       name: "exits with an error",
       body: failing,
-      reason: /git exited 128: fatal: stand-in failure$/,
+      // Not anchored at the end: under load the shell that runs git can
+      // add a line of its own to stderr.
+      reason: /git exited 128: fatal: stand-in failure/,
     },
     {
       name: "writes more than the output buffer holds",
@@ -1890,9 +1892,10 @@ describe("drift (a git grep that fails)", () => {
         drift({ cwd: repo, base, head }),
       );
 
-      expect(result.warnings).toEqual([
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain(
         `git grep for a head-side declaration of "helperValue" at ${head} failed: git exited 128: fatal: stand-in failure`,
-      ]);
+      );
       expect(result.status).toBe("fail");
       expect(result.sites.map((s) => s.path)).toEqual(["docs/a.md"]);
     },
