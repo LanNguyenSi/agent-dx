@@ -23,6 +23,7 @@ import { runUpdate } from "./commands/update.js";
 import { parseSinkOpts } from "./config.js";
 import { installEpipeGuard, installEpipeSilencer } from "./epipe.js";
 import { MAX_LIST_LIMIT, type DigestGroupBy } from "./db.js";
+import { TRANSCRIPT_MAX_LINE_CHARS } from "./bounded-read.js";
 import { sanitizeForTerminalLine } from "./term.js";
 import { availableSinks } from "./sinks/index.js";
 import type { FrictionSource, FrictionStatus, Severity } from "./types.js";
@@ -307,6 +308,13 @@ program
         // from a Stop-hook payload on stdin rather than from this argv.
         process.stdout.write(
           sanitizeForTerminalLine(summarize(out, out.sessionId)) + "\n",
+        );
+      }
+      // On stderr and also under --silent: a passed-over line may have held a
+      // friction, and stdout stays what a caller reads the summary from.
+      if (out.oversizedLines) {
+        process.stderr.write(
+          `friction-log scan: passed over ${out.oversizedLines} transcript line(s) longer than the limit of ${TRANSCRIPT_MAX_LINE_CHARS} characters\n`,
         );
       }
     } catch (err) {
