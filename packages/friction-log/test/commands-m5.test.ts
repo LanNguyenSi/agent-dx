@@ -1,6 +1,9 @@
 import {
+  closeSync,
+  ftruncateSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -263,6 +266,54 @@ describe("import markdown-frontmatter", () => {
       }
     },
   );
+
+  function sparseFile(path: string, size: number): void {
+    const fd = openSync(path, "w");
+    try {
+      ftruncateSync(fd, size);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  it("lists an over-limit markdown file as an error naming its size and the 5 MiB limit, and imports the rest", () => {
+    const root = join(workDir, "over-memory");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, "small.md"),
+      "---\ntitle: small note\n---\nbody\n",
+    );
+    const bigPath = join(root, "huge.md");
+    const bigSize = 5 * 1024 * 1024 + 1;
+    sparseFile(bigPath, bigSize);
+    const res = runImport({
+      format: "markdown-frontmatter",
+      path: root,
+      dbPath,
+    });
+    expect(res.imported).toBe(1);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0].file).toBe(bigPath);
+    expect(res.errors[0].reason).toContain(String(bigSize));
+    expect(res.errors[0].reason).toContain("5 MiB");
+    expect(res.errors[0].reason).toContain("5242880");
+  });
+
+  it("reads a markdown file of exactly the 5 MiB limit without refusing it", () => {
+    const root = join(workDir, "exact-memory");
+    mkdirSync(root, { recursive: true });
+    sparseFile(join(root, "exact.md"), 5 * 1024 * 1024);
+    const res = runImport({
+      format: "markdown-frontmatter",
+      path: root,
+      dbPath,
+    });
+    // Exactly at the limit is read, not refused. Its content is NUL bytes, so
+    // there is no title to import: it is skipped, never recorded as an error.
+    expect(res.errors).toHaveLength(0);
+    expect(res.imported).toBe(0);
+    expect(res.skipped).toBe(1);
+  });
 
   it("rejects unknown formats", () => {
     expect(() =>

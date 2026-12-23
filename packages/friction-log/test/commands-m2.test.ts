@@ -1,7 +1,17 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import fs, {
+  closeSync,
+  existsSync,
+  ftruncateSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readCapped } from "../src/bounded-read.js";
 import { runBilanz, formatBilanz } from "../src/commands/bilanz.js";
 import { runFile } from "../src/commands/file.js";
 import { runLog } from "../src/commands/log.js";
@@ -127,6 +137,168 @@ describe("runScan", () => {
     expect(second.inserted).toBe(0);
     expect(second.skippedDuplicates).toBe(1);
   });
+
+  // The over-limit refusal is tested once per entry point: the two CLI cases
+  // in "scan CLI over the 128 MiB limit" below (the scanner runs before the
+  // db is opened, so those cases also prove no db file is created).
+});
+
+describe("readCapped (bounded read helper)", () => {
+  // Every kind of input the reader tells apart has one row here, at a small
+  // limit; the entry points cover their real limits. The pipes are not rows:
+  // the scan and digest CLI cases below and in sync-export.test.ts cover them,
+  // and the case after the table observes the memory of small pieces.
+  const LIMIT = 4096;
+
+  /** Appends to the file right after the reader has asked for its size. */
+  function growAfterStat(file: string, more: string): void {
+    const real = fs.fstatSync;
+    vi.spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
+      const stat = real(fd);
+      fs.appendFileSync(file, more);
+      return stat;
+    }) as typeof fs.fstatSync);
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const tooLarge = (exact: boolean) => ({
+    status: "too-large",
+    size: LIMIT + 1,
+    exact,
+  });
+  // The first read asks for one byte more than the reported size, so a
+  // two-byte character appended to a grown file is split over two chunks.
+  const rows: {
+    kind: string;
+    content?: string;
+    grow?: string;
+    expected: Record<string, unknown>;
+  }[] = [
+    {
+      kind: "an empty file",
+      content: "",
+      expected: { status: "ok", text: "" },
+    },
+    {
+      kind: "a file under the limit",
+      content: "h\u00e9llo",
+      expected: { status: "ok", text: "h\u00e9llo" },
+    },
+    {
+      kind: "a file of exactly the limit",
+      content: "a".repeat(LIMIT - 1) + "z",
+      expected: { status: "ok", text: "a".repeat(LIMIT - 1) + "z" },
+    },
+    {
+      kind: "a file one byte over the limit",
+      content: "a".repeat(LIMIT + 1),
+      expected: tooLarge(true),
+    },
+    {
+      kind: "a file that grows within the limit",
+      content: "start",
+      grow: "\u00e9 and the end",
+      expected: { status: "ok", text: "start\u00e9 and the end" },
+    },
+    {
+      kind: "a file that grows past the limit",
+      content: "start",
+      grow: "b".repeat(LIMIT),
+      expected: tooLarge(false),
+    },
+  ];
+  it.each(rows)("reads or refuses $kind", ({ content, grow, expected }) => {
+    const file = join(tmp, "input.txt");
+    writeFileSync(file, content ?? "");
+    if (grow !== undefined) growAfterStat(file, grow);
+    expect(readCapped(file, LIMIT)).toEqual(expected);
+  });
+
+  it.each([
+    { kind: "a missing file", name: "missing.txt", code: "ENOENT" },
+    { kind: "a directory", name: ".", code: "EISDIR" },
+  ])("returns the error of $kind", ({ name, code }) => {
+    expect(readCapped(join(tmp, name), LIMIT)).toMatchObject({
+      status: "error",
+      error: { code },
+    });
+  });
+
+  it("holds memory to the bytes read from a pipe that delivers small pieces", () => {
+    // A 512 KiB read limit against a pipe fed one 200-byte piece at a time
+    // (paced so each read really gets a short read): the read must refuse
+    // at the limit while holding memory close to the bytes it read, not one
+    // 64 KiB allocation per read. A reader that allocated per read sits on
+    // over 150 MB of buffers here instead of under 2 MB; the child measures
+    // its own peak ArrayBuffer bytes around every read (untouched buffers
+    // barely show in RSS, so resident memory would not see the difference).
+    const limit = 512 * 1024;
+    const fifo = join(tmp, "small-reads.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const writerCode = join(tmp, "small-writer.mjs");
+    writeFileSync(
+      writerCode,
+      `const fs = await import("node:fs");
+         const sab = new Int32Array(new SharedArrayBuffer(4));
+         const fd = fs.openSync(process.argv[2], "w");
+         const b = Buffer.alloc(200, 1);
+         for (let i = 0; i < ${Math.floor(limit / 200) + 50}; i++) {
+           fs.writeSync(fd, b);
+           Atomics.wait(sab, 0, 0, 0.05);
+         }
+        `,
+    );
+    const readerCode = join(tmp, "small-reader.mjs");
+    writeFileSync(
+      readerCode,
+      `import { createRequire } from "node:module";
+         const require = createRequire(import.meta.url);
+         const fs = require("fs");
+         const { readCapped } = await import(${JSON.stringify(join(PKG, "src", "bounded-read.ts"))});
+         let peak = 0;
+         const orig = fs.readSync;
+         fs.readSync = function (...a) {
+           const r = orig.apply(fs, a);
+           const ab = process.memoryUsage().arrayBuffers;
+           if (ab > peak) peak = ab;
+           return r;
+         };
+         const res = await readCapped(process.argv[2], ${limit});
+         console.log(JSON.stringify({ status: res.status, size: res.status === "too-large" ? res.size : null, exact: res.status === "too-large" ? res.exact : null, peak }));
+        `,
+    );
+    const writer = spawn(process.execPath, [writerCode, fifo], {
+      stdio: "ignore",
+    });
+    try {
+      const child = spawnSync(
+        process.execPath,
+        ["--import", "tsx", readerCode, fifo],
+        {
+          cwd: PKG,
+          encoding: "utf8",
+          timeout: 60000,
+          env: { HOME: tmp, PATH: process.env["PATH"] },
+        },
+      );
+      expect(child.status).toBe(0);
+      const out = JSON.parse(child.stdout.trim()) as {
+        status: string;
+        size: number | null;
+        exact: boolean | null;
+        peak: number;
+      };
+      // Refused at the limit, with an inexact size (more than the limit).
+      expect(out.status).toBe("too-large");
+      expect(out.size).toBe(limit + 1);
+      expect(out.exact).toBe(false);
+      expect(out.peak).toBeLessThan(20 * 1024 * 1024);
+    } finally {
+      writer.kill();
+    }
+  }, 90_000);
 });
 
 describe("payloadToScanInput", () => {
@@ -307,4 +479,188 @@ describe("formatBilanz", () => {
     expect(txt).toContain("_none recorded");
     expect(txt).toContain("_none yet_");
   });
+});
+
+const PKG = join(import.meta.dirname, "..");
+
+function cliRun(args: string[]): {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+} {
+  const r = spawnSync(
+    process.execPath,
+    ["--import", "tsx", join(PKG, "src", "cli.ts"), ...args],
+    {
+      cwd: PKG,
+      encoding: "utf8",
+      timeout: 20000,
+      env: {
+        ...process.env,
+        HOME: tmp,
+        FRICTION_LOG_SYNC_EXPORT_PATH: "",
+      },
+    },
+  );
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+describe("scan CLI over the 128 MiB limit", () => {
+  function oversizedTranscript(name: string): string {
+    const big = join(tmp, name);
+    const fd = openSync(big, "w");
+    try {
+      ftruncateSync(fd, 128 * 1024 * 1024 + 1);
+    } finally {
+      closeSync(fd);
+    }
+    return big;
+  }
+
+  it("exits 1 naming the size and the limit", () => {
+    const big = oversizedTranscript("cli-big.jsonl");
+    const r = cliRun(["scan", "--transcript", big, "--db", dbPath]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("128 MiB");
+    expect(r.stderr).toContain("134217729");
+    expect(existsSync(dbPath)).toBe(false);
+  }, 30000);
+
+  it("with --silent prints one stderr line and exits 0, storing nothing", () => {
+    const big = oversizedTranscript("cli-big-silent.jsonl");
+    const r = cliRun(["scan", "--silent", "--transcript", big, "--db", dbPath]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("");
+    const lines = r.stderr.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("friction-log scan (silent)");
+    expect(lines[0]).toContain("128 MiB");
+    expect(existsSync(dbPath)).toBe(false);
+  }, 30000);
+
+  it("refuses a FIFO transcript that reports no size but streams past the limit", () => {
+    // A FIFO's fstat size is 0, so only the bytes read can show it is over
+    // the limit. The writer keeps feeding, so a reader that took the reported
+    // size for granted would block or load the stream instead of refusing it
+    // shortly past the limit. Without a known size the message says the
+    // transcript is more than the limit rather than naming a byte count.
+    const fifo = join(tmp, "cli-stream.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const pieces = Math.floor((128 * 1024 * 1024) / 4096) + 2048;
+    const writer = spawn(
+      "/bin/sh",
+      [
+        "-c",
+        `dd if=/dev/zero bs=4096 count=${pieces} 2>/dev/null > "$1"`,
+        "sh",
+        fifo,
+      ],
+      { stdio: "ignore" },
+    );
+    try {
+      const r = cliRun(["scan", "--transcript", fifo, "--db", dbPath]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("is more than 134217728 bytes");
+      expect(r.stderr).toContain("128 MiB");
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      writer.kill();
+    }
+  }, 120000);
+});
+
+describe("scan CLI on a FIFO transcript within the limit", () => {
+  it("reads it to its end across several chunks", () => {
+    // A FIFO reports size 0, so its content arrives in 64 KiB chunks. The
+    // tool call is the first line and its failed result the last one, several
+    // chunks apart: a reader that returned only some of the chunks would lose
+    // the friction or the name of the tool, and report no error.
+    const toolCall = {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }],
+      },
+    };
+    const failedResult = {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "tu1",
+            content: "Exit code 1",
+            is_error: true,
+          },
+        ],
+      },
+    };
+    const content = join(tmp, "within.jsonl");
+    writeFileSync(
+      content,
+      `${JSON.stringify(toolCall)}\n${"{}\n".repeat(100_000)}${JSON.stringify(failedResult)}`,
+    );
+    const fifo = join(tmp, "within.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const writer = spawn(
+      "/bin/sh",
+      ["-c", 'exec cat "$1" > "$2"', "sh", content, fifo],
+      { stdio: "ignore" },
+    );
+    try {
+      const r = cliRun(["scan", "--transcript", fifo, "--db", dbPath]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("candidates=1 inserted=1");
+      const db = new FrictionDb(dbPath);
+      try {
+        const rows = db.listFrictions({});
+        expect(rows.map((f) => f.toolSurface)).toEqual(["bash"]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      writer.kill();
+    }
+  }, 30000);
+});
+
+describe("scan CLI memory on a large transcript of ignorable lines", () => {
+  it("scans 128 MiB of lines the scan ignores within a 256 MB heap", () => {
+    // Every line is a bare {}: the scan reads it and keeps nothing from it.
+    // A scan that kept every parsed line, or that materialized every line at
+    // once (splitting on line feeds), needs several hundred MB of heap for
+    // the 44 million lines and runs out of this one; a scan that holds only
+    // the user and assistant entries it keeps finishes in seconds.
+    const filler = join(tmp, "filler.jsonl");
+    writeFileSync(filler, "{}\n".repeat(Math.floor((128 * 1024 * 1024) / 3)));
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--max-old-space-size=256",
+        "--import",
+        "tsx",
+        join(PKG, "src", "cli.ts"),
+        "scan",
+        "--transcript",
+        filler,
+        "--db",
+        join(tmp, "filler-db.sqlite"),
+      ],
+      {
+        cwd: PKG,
+        encoding: "utf8",
+        timeout: 90000,
+        env: {
+          ...process.env,
+          HOME: tmp,
+          FRICTION_LOG_SYNC_EXPORT_PATH: "",
+        },
+      },
+    );
+    expect(r.signal).toBeNull();
+    expect(r.stderr).not.toContain("heap out of memory");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("scanned session=");
+  }, 120000);
 });
