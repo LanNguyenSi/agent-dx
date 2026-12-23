@@ -138,6 +138,33 @@ describe("runScan", () => {
     expect(second.skippedDuplicates).toBe(1);
   });
 
+  it("reads a tiny transcript without a buffer sized to the 128 MiB limit", async () => {
+    const transcript = join(tmp, "tiny.jsonl");
+    writeFileSync(transcript, "{}\n");
+    // Records the allocation behind every buffer handed to the file system
+    // while the read runs, and passes the call through unchanged.
+    let largest = 0;
+    const real = fs.readSync;
+    const spy = vi.spyOn(fs, "readSync").mockImplementation(((
+      fd: number,
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      largest = Math.max(largest, buffer.buffer.byteLength);
+      return real(fd, buffer, offset, length, position);
+    }) as typeof fs.readSync);
+    try {
+      await runScan({ transcriptPath: transcript, dbPath });
+    } finally {
+      spy.mockRestore();
+    }
+    // Above zero: the read did go through the recorded call.
+    expect(largest).toBeGreaterThan(0);
+    expect(largest).toBeLessThan(1024 * 1024);
+  });
+
   // The over-limit refusal is tested once per entry point: the two CLI cases
   // in "scan CLI over the 128 MiB limit" below (the scanner runs before the
   // db is opened, so those cases also prove no db file is created).

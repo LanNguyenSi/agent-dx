@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -297,6 +298,30 @@ describe("import markdown-frontmatter", () => {
     expect(res.errors[0].reason).toContain(String(bigSize));
     expect(res.errors[0].reason).toContain("5 MiB");
     expect(res.errors[0].reason).toContain("5242880");
+  });
+
+  it("leaves no file descriptor open after importing several files, one of them over the limit", () => {
+    const root = join(workDir, "fd-memory");
+    mkdirSync(root, { recursive: true });
+    for (let i = 0; i < 20; i++) {
+      writeFileSync(
+        join(root, `note-${i}.md`),
+        `---\ntitle: note ${i}\n---\nbody\n`,
+      );
+    }
+    sparseFile(join(root, "huge.md"), 5 * 1024 * 1024 + 1);
+    // The entries of /dev/fd are the descriptors this process holds open.
+    const openDescriptors = () => readdirSync("/dev/fd").length;
+    const before = openDescriptors();
+    const res = runImport({
+      format: "markdown-frontmatter",
+      path: root,
+      dbPath,
+    });
+    const after = openDescriptors();
+    expect(res.imported).toBe(20);
+    expect(res.errors).toHaveLength(1);
+    expect(after).toBeLessThanOrEqual(before);
   });
 
   it("reads a markdown file of exactly the 5 MiB limit without refusing it", () => {
