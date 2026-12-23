@@ -1970,6 +1970,9 @@ describe("cli verify: evidence and argv", () => {
     it("row: the file behind stderr, named by its own name, is replaced without --evidence-append", () => {
       const cwd = makeRepo();
       const log = prefilledLog();
+      // Longer than one record, so a log that is written without being
+      // truncated keeps a visible rest.
+      fs.writeFileSync(log, LONG_EARLIER);
       const status = redirected(
         cwd,
         '"$0" "$@" 2>>"$LOG"',
@@ -1978,7 +1981,26 @@ describe("cli verify: evidence and argv", () => {
       );
       expect(status).toBe(0);
       expect(modeOf(log)).toBe(0o644);
-      expect(fs.readFileSync(log, "utf8")).not.toContain("prefill");
+      const lines = linesIn(log);
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!).phase).toBe("baseline");
+    });
+
+    it("row: an evidence file beside the file behind stderr is narrowed", () => {
+      const cwd = makeRepo();
+      const log = prefilledLog();
+      const file = path.join(path.dirname(log), "e.jsonl");
+      fs.writeFileSync(file, "");
+      fs.chmodSync(file, 0o644);
+      const status = redirected(
+        cwd,
+        '"$0" "$@" 2>>"$LOG"',
+        log,
+        ...evidenceArgs(file, true),
+      );
+      expect(status).toBe(0);
+      expect(modeOf(file)).toBe(0o600);
+      expect(modeOf(log)).toBe(0o644);
     });
 
     // A mode that cannot be set is a failed write. This preload replaces
@@ -2055,7 +2077,8 @@ describe("cli verify: evidence and argv", () => {
     });
 
     // One `write` may take only a part of the text (a pipe, a full buffer).
-    // The preload lets each `writeSync` of a record do that.
+    // The preload lets each `writeSync` of a record do that, whether it is
+    // called with a string or with a buffer, and reports the bytes written.
     it("a record is written whole although a single write takes only a part", () => {
       const cwd = makeRepo();
       const file = path.join(makeTmpDir(), "e.jsonl");
@@ -2063,8 +2086,8 @@ describe("cli verify: evidence and argv", () => {
         `const fs = require("node:fs");
 const write = fs.writeSync;
 fs.writeSync = (fd, data, ...rest) =>
-  typeof data === "string" && data.includes('"phase"')
-    ? write(fd, data.slice(0, 10))
+  Buffer.from(data).includes('"phase"')
+    ? write(fd, Buffer.from(data).subarray(0, 10))
     : write(fd, data, ...rest);
 `,
         cwd,
