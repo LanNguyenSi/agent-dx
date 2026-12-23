@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-23
+
 ### Security
 
 - **A file name or a YAML parser warning can no longer open a job log line with a command of the GitHub runner.** The runner trims the white space off the start of a log line and reads a workflow command from what is left once it begins with `::`, so a scanned file called `::error::two.md`, ` ::error::two.md` or U+3000 followed by the same, and a mistyped argument that carries a line feed, each began a line of the report with a command. The text output of the CLI, the `slop_check` MCP tool result, the error lines on stderr and the argument errors of the command parser now show the second colon as `\x3a` wherever a line would begin with the pair, so such a path reads `:\x3a:error::two.md`; a `::` elsewhere in a line is left as it is, the older `##[` form is broken up as before, and `--format json` still carries the raw path. A warning the YAML parser emits for a config file or for a scanned `pnpm-workspace.yaml` reaches stderr as one escaped line naming the file, without the excerpt the parser prints under it, which carried the same two colons and the `##[` form raw; the config still loads and the findings and the exit code are unchanged. These lines are written to stderr directly, so `NODE_NO_WARNINGS=1` and `--no-warnings` no longer silence them, and a `warning` listener of a library caller no longer receives the parser's warnings. See `docs/integration.md` ("CLI reference").

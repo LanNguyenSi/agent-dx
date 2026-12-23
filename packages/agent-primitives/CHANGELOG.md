@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.3] - 2026-12-23
+
 ### Fixed
 
 - **`drift` and `hygiene` answer about the repository named by `-C`, and end when git hangs.** `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX` and the ref-format variables from the calling environment no longer reach git, and neither does `GIT_INDEX_FILE`, except with `hygiene --staged`, which keeps reading the index a `git commit` hook names. Each git call is now limited to 300 s; a call that reaches it ends the command with a usage error (exit `2`) naming the git subcommand and the limit, also where a failed call is otherwise a warning or a skipped file. git runs in a process group of its own; `drift` and `hygiene` therefore leave `SIGINT` and `SIGTERM` at their default action, so either one ends the run at once, without output, and git with it.
