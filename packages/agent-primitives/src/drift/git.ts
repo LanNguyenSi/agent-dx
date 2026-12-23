@@ -103,6 +103,9 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  *   handed on (`GIT_INDEX_FILE` only with `keepIndexFile`), nor are the
  *   pathspec switches;
  * - no program named in `core.fsmonitor` is started;
+ * - output parses the same under every configuration: a path with a
+ *   non-ASCII character is printed as it is, not quoted (git's default),
+ *   and `git grep` adds no column. Both would hide a site without a sign;
  * - the call is bounded, and a call that the limit ended throws a
  *   `UsageError` naming the subcommand and the limit. It never comes back
  *   as a result, which a caller could read as "no such revision", "no such
@@ -118,7 +121,15 @@ export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
   return (args) => {
     const result = runGit(
       cwd,
-      ["-c", "core.fsmonitor=false", ...args],
+      [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.quotePath=false",
+        "-c",
+        "grep.column=false",
+        ...args,
+      ],
       env,
       timeoutMs,
     );

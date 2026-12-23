@@ -1488,39 +1488,61 @@ describe("drift (diff programs the repository or environment names)", () => {
   );
 
   // Coloured grep output does not parse: the site grep would find nothing
-  // and the head-side grep would not see that a local is still declared.
-  it.each(["color.ui", "color.grep"])(
-    "reads both greps the same with %s=always",
-    async (key) => {
-      const repo = initRepo();
-      writeFile(
-        repo,
-        "src/a.ts",
-        "export function fooBarBaz() {\n  const helperValue = 1;\n}\n",
-      );
-      writeFile(
-        repo,
-        "src/b.ts",
-        "function b() {\n  const helperValue = 2;\n}\n",
-      );
-      writeFile(repo, "docs/a.md", "Call `fooBarBaz` with `helperValue`.\n");
-      const base = commit(repo, "base");
-      writeFile(repo, "src/a.ts", "export function other() {}\n");
-      const head = commit(repo, "head");
-      git(repo, ["config", key, "always"]);
+  // and the head-side grep would not see that a local is still declared. A
+  // column would be read as the start of the line, which hides a comment.
+  it.each([
+    ["color.ui", "always"],
+    ["color.grep", "always"],
+    ["grep.column", "true"],
+  ])("reads both greps the same with %s=%s", async (key, value) => {
+    const repo = initRepo();
+    writeFile(
+      repo,
+      "src/a.ts",
+      "export function fooBarBaz() {\n  const helperValue = 1;\n}\n",
+    );
+    writeFile(
+      repo,
+      "src/b.ts",
+      "function b() {\n  const helperValue = 2;\n}\n",
+    );
+    writeFile(repo, "docs/a.md", "Call `fooBarBaz` with `helperValue`.\n");
+    writeFile(repo, "src/c.ts", "// See fooBarBaz.\nexport {};\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+    git(repo, ["config", key, value]);
 
-      const result = await drift({ cwd: repo, base, head });
+    const result = await drift({ cwd: repo, base, head });
 
-      expect(result.warnings).toEqual([]);
-      expect(result.status).toBe("fail");
-      expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
-        "docs/a.md:fooBarBaz",
-      ]);
-      expect(result.allowlisted.map((s) => s.identifier)).toEqual([
-        "helperValue",
-      ]);
-    },
-  );
+    expect(result.warnings).toEqual([]);
+    expect(result.status).toBe("fail");
+    expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+      "docs/a.md:fooBarBaz",
+      "src/c.ts:fooBarBaz",
+    ]);
+    expect(result.allowlisted.map((s) => s.identifier)).toEqual([
+      "helperValue",
+    ]);
+  });
+
+  // git quotes such a path by default, and a quoted path has no extension
+  // to recognise: neither the declaration nor the site would be seen.
+  it("sees a declaration and a site in files with a non-ASCII name", async () => {
+    const repo = initRepo();
+    writeFile(repo, "src/grüße.ts", "export function fooBarBaz() {}\n");
+    writeFile(repo, "docs/übersicht.md", "Call `fooBarBaz`.\n");
+    const base = commit(repo, "base");
+    writeFile(repo, "src/grüße.ts", "export function other() {}\n");
+    const head = commit(repo, "head");
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.status).toBe("fail");
+    expect(result.sites.map((s) => `${s.path}:${s.identifier}`)).toEqual([
+      "docs/übersicht.md:fooBarBaz",
+    ]);
+  });
 
   // `diff.submodule=diff` starts a second `git diff` inside the submodule,
   // which takes neither `--no-ext-diff` nor `--no-textconv`.
