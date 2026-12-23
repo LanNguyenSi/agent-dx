@@ -67,6 +67,20 @@ git's default; with `diff.submodule=diff` the changes inside a submodule
 are therefore not read, only the change of its commit id. A program named
 in `core.fsmonitor` is not started.
 
+Paths and lines are read whatever characters they hold. A diff header with
+a quote, a backslash or a control character in its path is decoded from the
+C string git writes, and the tab git appends to a path with a space is
+dropped. Both greps run with `-z -I`: path, line number and text are
+separated by NUL, so a colon, a quote or a line feed in a path cannot shift
+them, and a binary file is no site. When the `git grep` for the sites of a
+name ends with anything but exit `0` or `1`, gives no usable result (spawn
+failure, output over the 64 MiB buffer) or writes something that is not
+such a record, the command ends with a `usage_error` (exit `2`) that names
+git grep, the identifier and the reason: there is no answer about that
+name, so the status is never `ok`. A head-side `git grep` for a declaration
+(see the local-binding rule) that fails the same way stays a warning, and
+the sites of the name are reported.
+
 Each git call is limited to 300 s. A call that reaches the limit ends the
 command with a `usage_error` (exit `2`) that names the git subcommand and
 the limit; it is never read as "not found" or turned into a warning. The
@@ -272,7 +286,8 @@ trailing `...` marker when longer - and on an allowlisted entry
 inventing new ones: `ok` (no site reported, exit `0`), `fail` (at least
 one site reported, exit `1`), `usage_error` (`cwd` outside a git work
 tree, `--base`/`--head` not a real revision, `git diff` itself
-failed, or a git call reached its limit, exit `2`).
+failed, the `git grep` for the sites of a name failed, or a git call
+reached its limit, exit `2`).
 
 Known limits, on top of the ones named above: only tracked content at
 `--head` is ever scanned (`git grep` on that revision), so an untracked

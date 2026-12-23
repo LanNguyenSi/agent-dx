@@ -27,7 +27,9 @@ export function parseHeadings(content: string): Heading[] {
       continue;
     }
     if (inFence) continue;
-    const m = HEADING_RE.exec(lines[i]);
+    // The carriage return of a CRLF line end is not part of the heading,
+    // and `.` in `HEADING_RE` does not match it.
+    const m = HEADING_RE.exec(lines[i].replace(/\r$/, ""));
     if (m)
       headings.push({ line: i + 1, level: m[1].length, text: m[2].trim() });
   }

@@ -137,27 +137,45 @@ export interface GrepMatch {
   text: string;
 }
 
-const GREP_LINE_RE = /^(.+?):(\d+):(.*)$/;
+const LINE_NUMBER_RE = /^\d+$/;
 
 /**
- * Parses `git grep -n -w -F -e <name> <rev> -- ...` output. Git prefixes
- * every matched line with the literal rev string passed on the command
- * line (`<rev>:<path>:<line>:<text>`); `rev` is stripped here so callers
- * never have to know about it. A line git could not attribute to a path
- * and line number (its own "Binary file X matches" notice for a file
- * `git grep` treats as binary) does not match `GREP_LINE_RE` and is
- * silently skipped, which is the correct outcome for it: this command
- * never reports a binary file.
+ * Parses the output of `git grep -n -z -I ... <rev> -- ...`: one record
+ * `<rev>:<path>NUL<line>NUL<text>LF` per matched line. With `-z` git prints
+ * the path as it is, never quoted, so it may hold a colon, a quote or a
+ * line feed: the three fields are read in sequence, not line by line. `-I`
+ * leaves binary files out, which git would otherwise report in a line with
+ * no NUL; this command never reports a binary file. `rev` is stripped here
+ * so callers never have to know about it. Returns `undefined` when anything
+ * in the output is not such a record, so that no part of it is skipped.
  */
-export function parseGrepOutput(output: string, rev: string): GrepMatch[] {
+export function parseGrepOutput(
+  output: string,
+  rev: string,
+): GrepMatch[] | undefined {
   const prefix = `${rev}:`;
   const matches: GrepMatch[] = [];
-  for (const raw of output.split("\n")) {
-    if (raw.length === 0) continue;
-    const line = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
-    const m = GREP_LINE_RE.exec(line);
-    if (!m) continue;
-    matches.push({ path: m[1], line: Number(m[2]), text: m[3] });
+  let at = 0;
+  while (at < output.length) {
+    // Without a first NUL there is no second one either.
+    const pathEnd = output.indexOf("\0", at);
+    const lineEnd = output.indexOf("\0", pathEnd + 1);
+    const textEnd = output.indexOf("\n", lineEnd + 1);
+    const line = output.slice(pathEnd + 1, lineEnd);
+    if (
+      !output.startsWith(prefix, at) ||
+      lineEnd < 0 ||
+      textEnd < 0 ||
+      !LINE_NUMBER_RE.test(line)
+    ) {
+      return undefined;
+    }
+    matches.push({
+      path: output.slice(at + prefix.length, pathEnd),
+      line: Number(line),
+      text: output.slice(lineEnd + 1, textEnd),
+    });
+    at = textEnd + 1;
   }
   return matches;
 }

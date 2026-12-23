@@ -25,6 +25,7 @@ import {
 import {
   classifyLine,
   parseGrepOutput,
+  type GrepMatch,
   HEAD_SOURCE_PATHSPECS,
   PHP_SOURCE_PATHSPECS,
   SCAN_PATHSPECS,
@@ -286,7 +287,7 @@ export function headDeclarationPattern(
   return `(${keywords.join("|")}) ${escapeRegExp(name)}`;
 }
 
-/** `git grep -n -w -E [-i] -e <headDeclarationPattern(name)> <rev> --
+/** `git grep -n -w -E -z -I [-i] -e <headDeclarationPattern(name)> <rev> --
  * <pathspecs>`: does `name` still have a declaration-shaped line at
  * `rev` anywhere in the given pathspecs (the caller passes
  * `HEAD_SOURCE_PATHSPECS`, TS/JS and PHP only, and `PHP_SOURCE_PATHSPECS`
@@ -321,6 +322,8 @@ function headDeclarationGrep(
     "-n",
     "-w",
     "-E",
+    "-z",
+    "-I",
     ...(ignoreCase ? ["-i"] : []),
     "-e",
     headDeclarationPattern(name),
@@ -328,6 +331,27 @@ function headDeclarationGrep(
     "--",
     ...pathspecs,
   ]);
+}
+
+/** What one `git grep` call found, or why it has nothing to give. */
+type GrepHits =
+  { hits: GrepMatch[]; failure?: never } | { failure: string; hits?: never };
+
+/** The hits of one `git grep` call. The call failed when it ended with
+ * anything but exit 0 or 1, gave no usable result (spawn failure, output
+ * over the buffer limit) or wrote something that is not a record; a failed
+ * call is never "no hit". */
+function grepHits(result: GitRunResult, rev: string): GrepHits {
+  if (result.error !== undefined) return { failure: result.error };
+  if (result.status !== 0 && result.status !== 1) {
+    return {
+      failure: `git exited ${String(result.status)}: ${result.stderr.trim()}`,
+    };
+  }
+  const hits = parseGrepOutput(result.stdout, rev);
+  return hits === undefined
+    ? { failure: "its output is not made of path, line and text records" }
+    : { hits };
 }
 
 /** What a head-side hit's text before the keyword, trimmed, may start with
@@ -486,7 +510,8 @@ function classifySite(
  *
  * Throws `UsageError` for a `cwd` outside a git work tree, a `base` or
  * `head` that does not resolve to a commit, a `git diff` that itself
- * failed, or a git call that reached its limit (see `guardedGit`); every
+ * failed, a `git grep` for the sites of a name that failed (see
+ * `grepHits`), or a git call that reached its limit (see `guardedGit`); every
  * other outcome (including zero removed identifiers, or
  * zero mentions) is a normal, successful result.
  */
@@ -642,37 +667,28 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
           candidate.indented === true,
       );
     if (!everyCandidateLocal) continue;
-    const head = headDeclarationGrep(git, headSha, name, HEAD_SOURCE_PATHSPECS);
+    const head = grepHits(
+      headDeclarationGrep(git, headSha, name, HEAD_SOURCE_PATHSPECS),
+      headSha,
+    );
     // A second pass over the `.php` pathspecs only, case-insensitively:
     // PHP keywords are case-insensitive, so a `PRIVATE FUNCTION
     // helperThing()` at head is as live a binding as the lowercase
     // spelling - and the case-sensitive grep above would never even
     // return its line for the filter to judge.
-    const phpHead = headDeclarationGrep(
-      git,
+    const phpHead = grepHits(
+      headDeclarationGrep(git, headSha, name, PHP_SOURCE_PATHSPECS, true),
       headSha,
-      name,
-      PHP_SOURCE_PATHSPECS,
-      true,
     );
-    const failed = [head, phpHead].find(
-      (r) => r.error !== undefined || (r.status !== 0 && r.status !== 1),
-    );
-    if (failed !== undefined) {
+    if (head.failure !== undefined || phpHead.failure !== undefined) {
       warnings.push(
-        `git grep for a head-side declaration of "${name}" at ${headSha} failed: ${failed.error ?? `git exited ${String(failed.status)}: ${failed.stderr.trim()}`}`,
+        `git grep for a head-side declaration of "${name}" at ${headSha} failed: ${head.failure ?? phpHead.failure}`,
       );
       continue;
     }
     const liveAtHead =
-      (head.status === 0 &&
-        parseGrepOutput(head.stdout, headSha).some((hit) =>
-          isLiveHeadDeclaration(hit.text, name),
-        )) ||
-      (phpHead.status === 0 &&
-        parseGrepOutput(phpHead.stdout, headSha).some((hit) =>
-          isLiveHeadDeclaration(hit.text, name, true),
-        ));
+      head.hits.some((hit) => isLiveHeadDeclaration(hit.text, name)) ||
+      phpHead.hits.some((hit) => isLiveHeadDeclaration(hit.text, name, true));
     if (liveAtHead) localBindings.add(name);
   }
 
@@ -699,16 +715,18 @@ export async function drift(options: DriftOptions): Promise<DriftResult> {
 
   for (const name of uniqueNames) {
     const ignored = explicitIgnore.get(name);
-    const grep = grepIdentifier(git, headSha, name, SCAN_PATHSPECS);
-    if (grep.error !== undefined || (grep.status !== 0 && grep.status !== 1)) {
-      warnings.push(
-        `git grep for "${name}" at ${headSha} failed: ${grep.error ?? `git exited ${String(grep.status)}: ${grep.stderr.trim()}`}`,
+    const grep = grepHits(
+      grepIdentifier(git, headSha, name, SCAN_PATHSPECS),
+      headSha,
+    );
+    // Without the sites of a name there is no answer about it: a warning
+    // would leave the status "ok".
+    if (grep.failure !== undefined) {
+      throw new UsageError(
+        `drift: git grep for "${name}" at ${headSha} failed: ${grep.failure}`,
       );
-      continue;
     }
-    if (grep.status === 1) continue;
-    const matches = parseGrepOutput(grep.stdout, headSha);
-    for (const match of matches) {
+    for (const match of grep.hits) {
       const kind = classifyLine(match.path, match.text);
       if (kind === undefined) continue;
       const needsHeadings =
