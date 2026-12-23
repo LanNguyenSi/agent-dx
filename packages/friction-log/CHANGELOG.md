@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-23
+
 ### Fixed
 
 - `scan` now works through a transcript message by message instead of keeping every parsed message, so a large transcript needs far less heap: one with 127 MiB of ordinary messages passes with 384 MB, where the scan ran out before. Several very dense lines close to the line limit still need more. A single line longer than 16 MiB (16,777,216 characters) is not parsed, since one dense line of that kind could still exhaust the heap: the other lines are scanned and stored as usual, the exit code stays 0, and one line on stderr, also under `--silent`, gives the number of lines passed over and the limit. See [Command reference](docs/commands.md).

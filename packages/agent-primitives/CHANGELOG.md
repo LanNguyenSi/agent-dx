@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.5] - 2026-12-23
+
 ### Fixed
 
 - **`drift` says what it did not read in a file git treats as binary.** A removed declaration was not collected from a changed or deleted source or JSON file whose diff git prints as binary (a `-diff` or `binary` attribute, a NUL byte, `core.bigFileThreshold`), and a doc or comment citing a removed name was left out of the site search when an attribute or a NUL byte makes its file binary to git. Both happened without a word, so the run could answer `ok`. Each case now adds a warning: one naming the files whose removed names were not collected, and one listing the binary files that hold removed names (bounded to three files and three names each, with counts of the rest). Status and exit code are as before.
