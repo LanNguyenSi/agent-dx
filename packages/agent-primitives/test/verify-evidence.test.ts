@@ -2085,10 +2085,11 @@ describe("cli verify: evidence and argv", () => {
       const run = cliWithPreload(
         `const fs = require("node:fs");
 const write = fs.writeSync;
-fs.writeSync = (fd, data, ...rest) =>
-  Buffer.from(data).includes('"phase"')
-    ? write(fd, Buffer.from(data).subarray(0, 10))
-    : write(fd, data, ...rest);
+fs.writeSync = (fd, data, ...rest) => {
+  if (!Buffer.from(data).includes('"phase"')) return write(fd, data, ...rest);
+  const from = typeof rest[0] === "number" ? rest[0] : 0;
+  return write(fd, Buffer.from(data).subarray(from, from + 10));
+};
 `,
         cwd,
         ...evidenceArgs(file, false),
