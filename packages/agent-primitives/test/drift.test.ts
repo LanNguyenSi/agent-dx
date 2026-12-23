@@ -1910,7 +1910,7 @@ describe("drift (a git grep that fails)", () => {
     { other: "another doc cites the name", text: "Call `fooBarBaz`.\n" },
     { other: "no other file cites the name", text: "Nothing here.\n" },
   ])(
-    "ends with a usage error when the object of a doc is empty and $other",
+    "ends with a usage error when the object of a doc is missing and $other",
     async ({ text }) => {
       const repo = initRepo();
       writeFile(repo, "src/a.ts", "export function fooBarBaz() {}\n");
@@ -1930,8 +1930,7 @@ describe("drift (a git grep that fails)", () => {
         oid.slice(0, 2),
         oid.slice(2),
       );
-      fs.chmodSync(object, 0o644);
-      fs.truncateSync(object);
+      fs.rmSync(object);
 
       const error: unknown = await drift({ cwd: repo, base, head }).then(
         () => undefined,

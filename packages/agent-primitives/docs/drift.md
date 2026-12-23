@@ -78,15 +78,16 @@ failure, output over the 64 MiB buffer), cannot read a file or writes
 something that is not such a record, the command ends with a `usage_error`
 (exit `2`) that names git grep, the identifier and the reason: there is no
 answer about that name, so the status is never `ok`. git grep does not
-search a blob whose object is missing, empty or unreadable and still exits
-`0` or `1`; it names the blob `<rev>:<path>` on stderr, and that counts as
-a failed search. Other messages on stderr, such as one for a missing
-alternate object store, do not. For a name given with `--ignore-identifier`
-or `--ignore-identifier-file` a failed search stays a warning, and no site
-of that name is listed; under `--strict`, which counts such sites, it ends
-the command as well. A head-side `git grep` for a
-declaration (see the local-binding rule) that fails the same way stays a
-warning, and the sites of the name are reported.
+search a blob whose object is missing and still exits `0` or `1` (older
+versions of git do the same for an empty or unreadable one); it names the
+blob `<rev>:<path>` on stderr, and that counts as a failed search. Other
+messages on stderr, such as one for a missing alternate object store, do
+not. For a name given with `--ignore-identifier` or
+`--ignore-identifier-file` a failed search stays a warning, and no site
+of that name is listed; under `--strict`, which counts such sites, it
+ends the command as well. A head-side `git grep` for a declaration (see
+the local-binding rule) that fails the same way stays a warning, and the
+sites of the name are reported.
 
 Each git call is limited to 300 s. A call that reaches the limit ends the
 command with a `usage_error` (exit `2`) that names the git subcommand and
