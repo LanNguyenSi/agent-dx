@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.4] - 2026-12-23
+
 ### Fixed
 
 - **`drift` reads every file name and line git prints; some runs that answered `ok` now answer `fail`.** A removed declaration was not collected from a file whose path holds a space, a double quote, a backslash, a tab or a line feed, and a wholly deleted file with a space in its path was named with a tab at the end. The name of a wholly deleted source file whose path holds a space, a double quote, a backslash or a tab is now searched like any other, which can turn `ok` into `fail`; a name with a line feed is not searched and stays in the warning. A doc or comment that still cited a removed name was not reported when its path holds a double quote, a tab, a line feed, `:<digits>:` or U+2028, or when the line holds U+2028 or a carriage return, so no line of a file with CRLF line ends was reported. Both cases answered `ok` and now answer `fail` (exit `1`) with the real path and line. In a CHANGELOG or Markdown file with CRLF line ends, a site under a released section or a migration heading is allowlisted with the same reason as with LF.
