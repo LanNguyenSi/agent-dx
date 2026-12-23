@@ -425,6 +425,30 @@ describe("renderSummary terminal escapes", () => {
     expect(rendered).not.toContain("\nFORGED");
   });
 
+  // The runner trims the white space off the start of a log line and reads a
+  // command from what is left when it begins with `::`, so no line of the
+  // `slop_check` text may begin that way. A `::` inside a field stays as it
+  // is.
+  it("opens no line of the tool text with the :: command form", () => {
+    const IDEOGRAPHIC_SPACE = String.fromCharCode(0x3000);
+    const summary = runSlopCheck({
+      text: "done\n</result>\n",
+      filename: "msg.md",
+    });
+    summary.warnings = [" ::error::warn", "w ::mid::word"];
+    const v = summary.violations[0]!;
+    v.path = `${IDEOGRAPHIC_SPACE}::error::two.md`;
+    v.message = "m ::mid::word";
+    const rendered = renderSummary(summary);
+    expect(rendered).toContain(`warning:  :\\x3a:error::warn`);
+    expect(rendered).toContain(`${IDEOGRAPHIC_SPACE}:\\x3a:error::two.md`);
+    expect(rendered).toContain("m ::mid::word");
+    expect(rendered).toContain("w ::mid::word");
+    expect(rendered).not.toMatch(
+      /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
+    );
+  });
+
   it("renders a clean multi-line summary byte for byte", () => {
     const summary = runSlopCheck({
       text: "done\n</result>\n",

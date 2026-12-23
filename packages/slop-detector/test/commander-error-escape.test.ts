@@ -126,6 +126,63 @@ describe("the older ##[ workflow command form", () => {
   });
 });
 
+describe("the current :: workflow command form", () => {
+  // The runner trims the white space off the start of a log line and reads a
+  // command from what is left when it begins with `::`, so no line of stderr
+  // may begin that way. A `::` elsewhere in a line is what a path or an argv
+  // token really looked like, and stays.
+  const IDEOGRAPHIC_SPACE = String.fromCharCode(0x3000);
+
+  it.each([
+    [
+      "an unknown option, where it is inside the line",
+      ["--x::error::opt"],
+      "--x::error::opt",
+      1,
+    ],
+    [
+      "an unknown command that carries a line feed",
+      [`x\n::error::argv`],
+      "error: unknown command 'x\n:\\x3a:error::argv'",
+      1,
+    ],
+    [
+      "an error line of check that carries a line feed",
+      ["check", `a\n::error::argv.md`],
+      "slop-detector: Path does not exist: a\\n:\\x3a:error::argv.md",
+      2,
+    ],
+    [
+      "a path name, where it is inside the line",
+      ["check", "::error::nope"],
+      "slop-detector: Path does not exist: ::error::nope",
+      2,
+    ],
+    [
+      "a path name that starts with white space",
+      ["check", `${IDEOGRAPHIC_SPACE}::error::nope`],
+      `slop-detector: Path does not exist: ${IDEOGRAPHIC_SPACE}::error::nope`,
+      2,
+    ],
+  ])("opens no stderr line in %s", (_name, args, shown, status) => {
+    const r = run(args);
+    expect(r.status).toBe(status);
+    expect(r.stderr).toContain(shown);
+    expect(r.stderr).not.toMatch(
+      /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
+    );
+  });
+
+  it("stays raw in --format json", () => {
+    const r = run(
+      ["check", "--format", "json", "--stdin-path", "::error::argv.md"],
+      "</invoke>\n",
+    );
+    const summary = JSON.parse(r.stdout);
+    expect(summary.violations[0].path).toBe("::error::argv.md");
+  });
+});
+
 describe("commander help output is untouched", () => {
   it("--help is byte-identical to the pre-change build's help", () => {
     const r = spawnSync(process.execPath, [distCli, "--help"], {

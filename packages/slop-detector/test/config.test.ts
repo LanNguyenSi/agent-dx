@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,6 +96,102 @@ describe("config", () => {
     expect((thrown as Error).name).toBe(name);
     expect((thrown as Error).message).toMatch(re);
     expect((thrown as Error).message).not.toContain("parse bound");
+  });
+
+  // The parser's own warnings about a config file reach stderr as one
+  // sanitized line naming the file. The default warning printer writes them
+  // with the offending line of the file quoted below them, raw, which put a
+  // line the GitHub runner reads as a workflow command into the job log; the
+  // warning is still said, and the config still loads.
+  const MANY_BAD_TAGS = Array.from(
+    { length: 40 },
+    (_, i) => `k${i}: !tag${i} v`,
+  ).join("\n");
+
+  it.each([
+    [
+      "an unresolved tag whose line starts with the :: command form",
+      `ignorePaths:\n  - "**/x/**"\n::error::hi: !foo a\n`,
+      "Unresolved tag: !foo",
+      1,
+    ],
+    [
+      "a key whose value is a collection, quoted into the warning",
+      `ignorePaths:\n  - "**/x/**"\n? [ ::k::1, "##[warn]" ]\n: v\n`,
+      "Keys with collection values will be stringified",
+      1,
+    ],
+    [
+      "40 unresolved tags, of which the first five are named",
+      `ignorePaths:\n  - "**/x/**"\n${MANY_BAD_TAGS}\n`,
+      "further warning(s) not shown",
+      6,
+    ],
+    ["nothing to warn about", `ignorePaths:\n  - "**/x/**"\n`, "", 0],
+  ])(
+    "loadConfig says the parser warning for %s as one escaped line",
+    (_name, text, shown, lineCount) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+      const file = path.join(tmp, "slop.config.yml");
+      fs.writeFileSync(file, text);
+      const writes: string[] = [];
+      const spy = vi
+        .spyOn(process.stderr, "write")
+        .mockImplementation((chunk) => {
+          writes.push(String(chunk));
+          return true;
+        });
+      let cfg: ReturnType<typeof loadConfig> | undefined;
+      try {
+        cfg = loadConfig(file);
+      } finally {
+        spy.mockRestore();
+      }
+      const stderr = writes.join("");
+      const stderrLines = stderr === "" ? [] : stderr.trimEnd().split("\n");
+      expect(cfg?.ignorePaths).toContain("**/x/**");
+      expect(stderrLines).toHaveLength(lineCount);
+      if (lineCount === 0) return;
+      expect(stderr).toContain(
+        `slop-detector: warning: ${file}: the YAML parser: `,
+      );
+      expect(stderr).toContain(shown);
+      expect(stderr).not.toMatch(
+        /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*::/m,
+      );
+      expect(stderr).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      // The parser's excerpt of the file, the line and the caret under it, is
+      // left out: it is what carries the scanned text raw, and it is what the
+      // warning would otherwise put at the start of a line.
+      expect(stderr).not.toContain("^^");
+      expect(stderr).not.toContain("##[");
+      expect(stderr).not.toContain("::error::hi: !foo a");
+    },
+  );
+
+  // A parse error is still the parser's own error, thrown for the caller to
+  // report as its error line; nothing is said about it on stderr here.
+  it("loadConfig throws a parse error of the parser without a warning line", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(file, `ignorePaths:\n  - "**/x/**"\n::error::hi: [\n`);
+    const writes: string[] = [];
+    const spy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk) => {
+        writes.push(String(chunk));
+        return true;
+      });
+    let thrown: unknown;
+    try {
+      loadConfig(file);
+    } catch (err) {
+      thrown = err;
+    } finally {
+      spy.mockRestore();
+    }
+    expect((thrown as Error).name).toBe("YAMLParseError");
+    expect(writes).toEqual([]);
   });
 
   it("loadConfig accepts a scan-root-relative entrypointGlobs pattern", () => {
