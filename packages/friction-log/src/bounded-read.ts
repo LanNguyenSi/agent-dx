@@ -18,6 +18,14 @@ import fs from "node:fs";
 export const IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const PEER_MAX_FILE_BYTES = 16 * 1024 * 1024;
 export const TRANSCRIPT_MAX_FILE_BYTES = 128 * 1024 * 1024;
+/**
+ * The longest transcript line `scan` parses, in characters (UTF-16 code units,
+ * the unit of a JavaScript string's length). The parsed form of a line takes
+ * many times its length in memory, so the file limit alone does not bound it:
+ * one dense line can run the process out of heap. This is far above the lines
+ * real transcripts hold.
+ */
+export const TRANSCRIPT_MAX_LINE_CHARS = 16 * 1024 * 1024;
 
 export type BoundedRead =
   /** The file is within the limit; `text` is its whole content, decoded UTF-8. */
