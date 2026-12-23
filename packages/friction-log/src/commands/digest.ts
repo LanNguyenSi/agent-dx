@@ -1,5 +1,9 @@
-import { readFileSync } from "node:fs";
 import { basename } from "node:path";
+import {
+  describeOverLimit,
+  PEER_MAX_FILE_BYTES,
+  readCapped,
+} from "../bounded-read.js";
 import { loadConfig } from "../config.js";
 import { FrictionDb, type DigestGroupBy, type DigestRow } from "../db.js";
 import { defaultDbPath } from "../paths.js";
@@ -136,18 +140,26 @@ function buildPeerSection(
   sinceIso: string | null,
 ): DigestPeerSection {
   const fallbackOrigin = basename(peerPath);
-  let raw: string;
-  try {
-    raw = readFileSync(peerPath, "utf8");
-  } catch (err) {
+  const read = readCapped(peerPath, PEER_MAX_FILE_BYTES);
+  if (read.status === "too-large") {
     return {
       origin: fallbackOrigin,
       sourcePath: peerPath,
       rows: [],
       skipped: 0,
-      error: `could not read peer file: ${(err as Error).message}`,
+      error: `peer file ${describeOverLimit(read.size, PEER_MAX_FILE_BYTES)}`,
     };
   }
+  if (read.status === "error") {
+    return {
+      origin: fallbackOrigin,
+      sourcePath: peerPath,
+      rows: [],
+      skipped: 0,
+      error: `could not read peer file: ${(read.error as Error).message}`,
+    };
+  }
+  const raw = read.text;
   let payload: { origin?: unknown; records?: unknown };
   try {
     payload = JSON.parse(raw) as { origin?: unknown; records?: unknown };

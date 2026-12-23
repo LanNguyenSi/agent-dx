@@ -1,4 +1,9 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import {
+  describeOverLimit,
+  readCapped,
+  TRANSCRIPT_MAX_FILE_BYTES,
+} from "../bounded-read.js";
 import type { Scanner, ScannerInput, ScannerOutput } from "../types.js";
 
 interface ToolUseBlock {
@@ -84,18 +89,14 @@ export class ClaudeCodeAdapter implements Scanner {
       );
     }
 
-    const raw = readFileSync(transcriptPath, "utf8");
-    const lines = raw.split("\n");
-    const entries: TranscriptEntry[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        entries.push(JSON.parse(trimmed) as TranscriptEntry);
-      } catch {
-        continue;
-      }
+    const read = readCapped(transcriptPath, TRANSCRIPT_MAX_FILE_BYTES);
+    if (read.status === "too-large") {
+      throw new Error(
+        `friction-log: transcript ${transcriptPath} ${describeOverLimit(read.size, TRANSCRIPT_MAX_FILE_BYTES)}`,
+      );
     }
+    if (read.status === "error") throw read.error as Error;
+    const entries = readMessageEntries(read.text);
 
     const sessionId =
       input.sessionId ?? deriveSessionIdFromPath(transcriptPath);
@@ -113,6 +114,46 @@ export class ClaudeCodeAdapter implements Scanner {
       frictionCandidates: candidates,
     };
   }
+}
+
+/**
+ * Parse a transcript's JSONL text into the entries the scan uses, keeping only
+ * `user` and `assistant` message entries.
+ *
+ * Only these two types carry anything downstream reads (session bounds come
+ * from their timestamps and cwds; friction candidates come from their content
+ * blocks): every other line, including a bare `{}`, contributes nothing, so it
+ * is dropped here rather than parsed and retained. That is what keeps a large
+ * transcript's memory bounded by the message entries it holds, not by its line
+ * count.
+ *
+ * The text is walked line by line without materializing every line at once:
+ * `text.split("\n")` would keep an array of tens of millions of strings
+ * simultaneously for a large file, which is what pushed a 128 MiB transcript
+ * past a 2 GB heap. Here each line slice is transient, so the retained memory
+ * follows the kept entries, not the number of lines. Blank and unparseable
+ * lines are skipped, exactly as before.
+ */
+function readMessageEntries(text: string): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  const len = text.length;
+  let start = 0;
+  while (start <= len) {
+    let end = text.indexOf("\n", start);
+    if (end === -1) end = len;
+    const trimmed = text.slice(start, end).trim();
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed) as TranscriptEntry;
+        if (isMessageEntry(parsed)) entries.push(parsed);
+      } catch {
+        // Malformed line: skipped, as a real transcript may hold one.
+      }
+    }
+    if (end === len) break;
+    start = end + 1;
+  }
+  return entries;
 }
 
 function deriveSessionIdFromPath(transcriptPath: string): string {

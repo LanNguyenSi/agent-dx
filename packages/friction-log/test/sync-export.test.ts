@@ -1,8 +1,11 @@
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  ftruncateSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   statSync,
@@ -718,5 +721,68 @@ describe("digest --include-peers", () => {
     expect(peer.rows[0].group).toBe("ci");
     expect(peer.rows[0].total).toBe(2);
     expect(peer.rows[0].recurrences).toBe(1);
+  });
+
+  it("refuses a peer export over the 16 MiB limit as a warning naming size and limit, leaving local rows and other peers intact", () => {
+    const bigPeer = join(tmp, "huge-peer.json");
+    const fd = openSync(bigPeer, "w");
+    try {
+      ftruncateSync(fd, 16 * 1024 * 1024 + 1);
+    } finally {
+      closeSync(fd);
+    }
+    const goodPeer = join(tmp, "good-peer.json");
+    writeFileSync(
+      goodPeer,
+      JSON.stringify({
+        origin: "good-machine",
+        records: [
+          {
+            title: "good friction",
+            toolSurface: "tool-good",
+            capturedAt: "2026-01-01T00:00:00.000Z",
+            status: "open",
+            source: "manual",
+            recurrenceOfId: null,
+          },
+        ],
+      }),
+    );
+    writeSyncExportConfig(
+      `  peer_paths:\n    - ${JSON.stringify(bigPeer)}\n    - ${JSON.stringify(goodPeer)}\n`,
+    );
+    const db = new FrictionDb(dbPath);
+    try {
+      db.insertFriction({
+        title: "local friction",
+        toolSurface: "tool-local",
+        source: "manual",
+      });
+    } finally {
+      db.close();
+    }
+
+    const localOnly = runDigest({ groupBy: "tool", dbPath });
+    const out = runDigest({
+      groupBy: "tool",
+      dbPath,
+      configPath,
+      includePeers: true,
+    });
+    // Local digest is completely unaffected.
+    expect(out.rows).toEqual(localOnly.rows);
+    expect(out.peers).toHaveLength(2);
+    const bigSection = out.peers![0];
+    expect(bigSection.rows).toEqual([]);
+    expect(bigSection.skipped).toBe(0);
+    expect(bigSection.error).toContain(String(16 * 1024 * 1024 + 1));
+    expect(bigSection.error).toContain("16 MiB");
+    expect(bigSection.error).toContain("16777216");
+    // The other peer is unchanged.
+    const goodSection = out.peers![1];
+    expect(goodSection.error).toBeUndefined();
+    expect(goodSection.origin).toBe("good-machine");
+    expect(goodSection.rows.map((r) => r.group)).toEqual(["tool-good"]);
+    expect(() => formatDigest(out)).not.toThrow();
   });
 });

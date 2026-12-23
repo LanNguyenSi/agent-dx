@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
+import {
+  describeOverLimit,
+  IMPORT_MAX_FILE_BYTES,
+  readCapped,
+} from "../bounded-read.js";
 import { FrictionDb, type InsertFrictionInput } from "../db.js";
 import { defaultDbPath } from "../paths.js";
 import { maybeSyncExport } from "./sync-export.js";
@@ -174,8 +179,14 @@ function walkMarkdown(root: string): { files: string[]; skipped: number } {
 const FRONTMATTER_PATTERN = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
 
 export function parseMarkdownFile(file: string): ParsedRecord | null {
-  const raw = readFileSync(file, "utf8");
-  return parseMarkdownContent(raw);
+  const read = readCapped(file, IMPORT_MAX_FILE_BYTES);
+  if (read.status === "too-large") {
+    throw new Error(
+      `${file} ${describeOverLimit(read.size, IMPORT_MAX_FILE_BYTES)}`,
+    );
+  }
+  if (read.status === "error") throw read.error as Error;
+  return parseMarkdownContent(read.text);
 }
 
 export function parseMarkdownContent(raw: string): ParsedRecord | null {
