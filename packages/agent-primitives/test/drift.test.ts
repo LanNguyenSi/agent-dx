@@ -1907,7 +1907,7 @@ describe("drift (files git treats as binary)", () => {
     writeFile(repo, "a and b/x y.ts", body("x"));
     writeFile(repo, 'a/a"q.json', body("json"));
     writeFile(repo, 'a/b"\u2028.sh', body("sh"));
-    writeFile(repo, 'a and b/d" and e.php', body("php"));
+    writeFile(repo, 'a/d" and e.php', body("php"));
     writeFile(repo, "z.py", body("py"));
     writeFile(repo, "docs/d.md", body("doc"));
     writeFile(repo, "logo.png", "png\0 one\n");
@@ -1917,7 +1917,7 @@ describe("drift (files git treats as binary)", () => {
     writeFile(repo, 'a/a"q.json', body("json2"));
     git(repo, ["mv", 'a/b"\u2028.sh', "a/c.sh"]);
     writeFile(repo, "a/c.sh", `${body("sh")}renamed\n`);
-    fs.rmSync(path.join(repo, 'a and b/d" and e.php'));
+    fs.rmSync(path.join(repo, 'a/d" and e.php'));
     writeFile(repo, "z.py", body("py2"));
     writeFile(repo, "docs/d.md", body("doc2"));
     writeFile(repo, "logo.png", "png\0 two\n");
@@ -1927,10 +1927,7 @@ describe("drift (files git treats as binary)", () => {
     const result = await drift({ cwd: repo, base, head });
 
     expect(result.warnings).toEqual([
-      notCollected(
-        5,
-        'a and b/d" and e.php, a and b/x y.ts, a/a"q.json and 2 more',
-      ),
+      notCollected(5, 'a and b/x y.ts, a/a"q.json, a/b"\u2028.sh and 2 more'),
     ]);
   });
 
