@@ -135,28 +135,42 @@ export interface GrepMatch {
   path: string;
   line: number;
   text: string;
+  /** Set for a file git treats as binary: git grep names it without a
+   * line, so `line` is 0 and `text` is empty. */
+  binary?: true;
 }
 
 const LINE_NUMBER_RE = /^\d+$/;
 
 /**
- * Parses the output of `git grep -n -z -I ... <rev> -- ...`: one record
- * `<rev>:<path>NUL<line>NUL<text>LF` per matched line. With `-z` git prints
- * the path as it is, never quoted, so it may hold a colon, a quote or a
- * line feed: the three fields are read in sequence, not line by line. `-I`
- * leaves binary files out, which git would otherwise report in a line with
- * no NUL; this command never reports a binary file. `rev` is stripped here
- * so callers never have to know about it. Returns `undefined` when anything
- * in the output is not such a record, so that no part of it is skipped.
+ * Parses the output of `git grep -n -z ... <rev> -- ...`: one record
+ * `<rev>:<path>NUL<line>NUL<text>LF` per matched line, and one line
+ * `Binary file <rev>:<path> matches`, with no NUL, per matching file git
+ * treats as binary (none under `-I`). With `-z` git prints the path as it
+ * is, never quoted, so it may hold a colon, a quote or a line feed: the
+ * output is read in sequence, not line by line. `rev` is stripped here so
+ * callers never have to know about it. Returns `undefined` when anything in
+ * the output is neither form, so that no part of it is skipped.
  */
 export function parseGrepOutput(
   output: string,
   rev: string,
 ): GrepMatch[] | undefined {
   const prefix = `${rev}:`;
+  const binaryStart = `Binary file ${prefix}`;
+  const binaryEnd = " matches\n";
   const matches: GrepMatch[] = [];
   let at = 0;
   while (at < output.length) {
+    if (output.startsWith(binaryStart, at)) {
+      const pathAt = at + binaryStart.length;
+      const end = output.indexOf(binaryEnd, pathAt);
+      if (end < 0) return undefined;
+      const path = output.slice(pathAt, end);
+      matches.push({ path, line: 0, text: "", binary: true });
+      at = end + binaryEnd.length;
+      continue;
+    }
     // Without a first NUL there is no second one either.
     const pathEnd = output.indexOf("\0", at);
     const lineEnd = output.indexOf("\0", pathEnd + 1);

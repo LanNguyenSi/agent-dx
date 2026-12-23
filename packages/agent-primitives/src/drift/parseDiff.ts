@@ -68,6 +68,12 @@ export interface ParsedDiff {
    * they are scanned for sites but never declare anything, so their having
    * no extractor is not a gap. */
   extractorGaps: { ext: string; files: number }[];
+  /** The old path of each changed or deleted file whose diff git printed as
+   * binary and whose extension removed names are read from (see
+   * `COLLECTED_EXTENSIONS`): it has no lines in the diff, so nothing was
+   * collected from it. A newly added file removes nothing and is not
+   * listed. In diff order. */
+  binaryFiles: string[];
 }
 
 /**
@@ -156,6 +162,14 @@ const EXTRACTOR_GAP_EXTENSIONS = new Set(
       !DOC_EXTENSIONS.has(ext) && !DECLARATION_EXTRACTOR_EXTENSIONS.has(ext),
   ),
 );
+
+/** The extensions whose removed lines matter: the ones an extractor reads
+ * and the ones reported as an extractor gap, which together are the scanned
+ * source extensions and JSON. */
+const COLLECTED_EXTENSIONS = new Set([
+  ...DECLARATION_EXTRACTOR_EXTENSIONS,
+  ...EXTRACTOR_GAP_EXTENSIONS,
+]);
 
 function extOf(filePath: string): string {
   const base = filePath.split("/").pop() ?? filePath;
@@ -297,6 +311,11 @@ function unquoteCPath(quoted: string): string {
   return Buffer.concat(bytes).toString("utf8");
 }
 
+/** A path as a diff header writes it: as it is, or as a C string. */
+function unquotePath(field: string): string {
+  return field.startsWith('"') ? unquoteCPath(field.slice(1, -1)) : field;
+}
+
 /** The path of a `---` or `+++` header line without its prefix: "a/foo.ts"
  * / "b/foo.ts" -> "foo.ts"; "/dev/null" is returned as-is so the caller can
  * recognize the no-file-on-this-side case. git ends such a line with one tab
@@ -305,9 +324,20 @@ function unquoteCPath(quoted: string): string {
  * control character, so a tab at the end of the line is never part of the
  * path. */
 function stripAbPrefix(rawPath: string): string {
-  const field = rawPath.replace(/\t$/, "");
-  const name = field.startsWith('"') ? unquoteCPath(field.slice(1, -1)) : field;
-  return name.replace(/^[ab]\//, "");
+  return unquotePath(rawPath.replace(/\t$/, "")).replace(/^[ab]\//, "");
+}
+
+/** The path in a `Binary files <old> and <new> differ` line of a changed or
+ * deleted file that was not renamed. The line is not split at " and ", which
+ * a path can hold: the new side of a deleted file is `/dev/null`, so its old
+ * side is what stands before that, and a changed file has the same path on
+ * both sides, so its new side is the second half. */
+function binaryPath(line: string, deleted: boolean): string {
+  const sides = line.slice("Binary files ".length, -" differ".length);
+  const side = deleted
+    ? sides.slice(0, -" and /dev/null".length)
+    : sides.slice((sides.length + " and ".length) / 2);
+  return stripAbPrefix(side);
 }
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -358,6 +388,12 @@ const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
  * because they never declare, and an extension with an extractor
  * (TS/JS, JSON, YAML, PHP) never appears.
  *
+ * A changed or deleted file git prints as binary has no `---`, `+++` or
+ * hunk lines; its old path is recorded in `binaryFiles` when removed names
+ * would have been read from it, so `drift()` can say that they were not. A
+ * renamed one is named by its `rename from` line; a copy
+ * (`diff.renames=copies`) is a new file and is not listed.
+ *
  * A PHP declaration line whose NAME does not clear `looksLikeIdentifier`
  * - the bar a deleted file's basename already faces - contributes no
  * identifier either: a framework method name (`up`, `down`, `index`,
@@ -392,8 +428,12 @@ export function parseRemovedIdentifiers(diff: string): ParsedDiff {
   // extension, with the file count) rather than left with a silent zero.
   const gapFilesByExt = new Map<string, Set<string>>();
 
+  const binaryFiles: string[] = [];
+
   let oldPath: string | undefined;
   let newPath: string | undefined;
+  let renamedFrom: string | undefined;
+  let copy = false;
   let deletedFile = false;
   let newFile = false;
   let oldLine = 0;
@@ -421,6 +461,8 @@ export function parseRemovedIdentifiers(diff: string): ParsedDiff {
       flushBlock();
       oldPath = undefined;
       newPath = undefined;
+      renamedFrom = undefined;
+      copy = false;
       deletedFile = false;
       newFile = false;
       sawHunk = false;
@@ -432,6 +474,23 @@ export function parseRemovedIdentifiers(diff: string): ParsedDiff {
     }
     if (raw.startsWith("new file mode")) {
       newFile = true;
+      continue;
+    }
+    if (raw.startsWith("rename from ")) {
+      renamedFrom = unquotePath(raw.slice("rename from ".length));
+      continue;
+    }
+    if (raw.startsWith("copy from ")) {
+      copy = true;
+      continue;
+    }
+    if (raw.startsWith("Binary files ")) {
+      if (!newFile && !copy) {
+        const filePath = renamedFrom ?? binaryPath(raw, deletedFile);
+        if (COLLECTED_EXTENSIONS.has(extOf(filePath))) {
+          binaryFiles.push(filePath);
+        }
+      }
       continue;
     }
     if (!sawHunk && raw.startsWith("--- ")) {
@@ -566,5 +625,6 @@ export function parseRemovedIdentifiers(diff: string): ParsedDiff {
       (name) => !addedBarFailedNames.has(name),
     ),
     extractorGaps,
+    binaryFiles,
   };
 }

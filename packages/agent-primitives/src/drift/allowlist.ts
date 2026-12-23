@@ -5,7 +5,9 @@ export interface Heading {
   text: string;
 }
 
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+/** `s`: a heading may hold U+2028 or a carriage return, the one of a CRLF
+ * line end included, which `.` would otherwise not match. */
+const HEADING_RE = /^(#{1,6})\s+(.*)$/s;
 
 /** A fenced code block delimiter: three or more backticks or tildes,
  * opening or closing a fenced region, so a `#`-prefixed line INSIDE the
@@ -27,9 +29,7 @@ export function parseHeadings(content: string): Heading[] {
       continue;
     }
     if (inFence) continue;
-    // The carriage return of a CRLF line end is not part of the heading,
-    // and `.` in `HEADING_RE` does not match it.
-    const m = HEADING_RE.exec(lines[i].replace(/\r$/, ""));
+    const m = HEADING_RE.exec(lines[i]);
     if (m)
       headings.push({ line: i + 1, level: m[1].length, text: m[2].trim() });
   }
