@@ -302,14 +302,16 @@ done; 1: refused (the message names the reason); 2: usage error.
   directory names) and writes its pointer. A key the run already has is
   refused. On a run with `run-base = none` that HEAD also replaces `none` as
   the unkeyed run-base, and the output says so; such a run with other run-base
-  text beside `none` is refused. Both hold for every form of the only unkeyed
+  text beside `none` is refused. Both hold for every value of the only unkeyed
   marker that grounding-mcp's completeness reader takes as `none`: the first
   word of the value is `none` in any case, whatever is neither letter nor digit
   being skipped before it and ending it (`NONE`, `none (a remark)`, `none` in
-  backticks). The whole line is replaced, the remark with it. `run bind` also
-  refuses, naming the lines, when the file would keep a line by which that
-  reader takes the run as `none`: a further unkeyed `none` marker, one in a
-  code fence or comment too, a marker line that names `run-base = none` in its
+  backticks). The line is replaced, the remark with it, only when it is one HTML
+  comment, opened and closed on it, that names `run-base` once (white space
+  around it aside). `run bind` also refuses, naming the lines, when the file
+  would keep a line by which that reader takes the run as `none`: a `none`
+  marker line of any other shape, a further unkeyed `none` marker, one in a code
+  fence or comment too, a marker line that names `run-base = none` in its
   remark, or a keyed marker with the value `none`, whatever its key. A refusal
   changes neither `00-goal.md` nor the pointer. Bind before the first change of
   the repository: a verdict recorded earlier does not cover that change, so

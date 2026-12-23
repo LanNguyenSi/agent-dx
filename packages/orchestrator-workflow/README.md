@@ -353,8 +353,9 @@ records `run-base = none`, no keyed marker and no pointer, and takes no
 `--repo`, `--outward` class or `--mode batch`; `run bind` on such a run records
 the repository's HEAD in place of `none`, also when the marker says `none` in
 another form grounding-mcp takes as `none` (such as `NONE` or
-`none (a remark)`). It refuses, naming the lines, a run that would keep a line
-by which grounding-mcp takes it as `none`. Bind before the first change of that
+`none (a remark)`). The marker has to be one comment on its line that names
+`run-base` once. It refuses, naming the lines, a run that would keep a line by
+which grounding-mcp takes it as `none`. Bind before the first change of that
 repository. With no keyed line or further run-base value beside `none` (`run
 check` reports either), such a run is never the acceptance record of a
 repository change. Exit codes: 0 done, 1 refused, 2 usage error. Details: the

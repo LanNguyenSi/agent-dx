@@ -108,7 +108,7 @@ grounding-mcp's completeness reader blocks a change it finds the run for
 `none`, one quoted in a code fence, comment or inline code included
 (packages/orchestrator-workflow/src/run-state.ts:350#"run-base-none-value"),
 and `run bind` refuses such a run, and one that would keep a line the reader takes as `none`; otherwise it replaces the only unkeyed marker saying `none`, in any form that reader takes so, with the bound
-repository's HEAD (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:309#"The whole line is replaced, the remark with it").
+repository's HEAD, if its line is one comment that names `run-base` once (packages/orchestrator-workflow/assets/skill/references/run-state-and-harness.md:309#"The line is replaced, the remark with it").
 
 ## The `.ai/run` pointer and keyed `run-base[<repo-basename>]` markers (0.26.0, round 2)
 

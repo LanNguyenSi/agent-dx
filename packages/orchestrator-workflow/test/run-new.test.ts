@@ -856,10 +856,6 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       "none without spaces",
       "<!--solution-acceptance:run-base=none-->",
     ),
-    noneFormRow(
-      "none with text behind the comment",
-      "<!-- solution-acceptance: run-base = none -->X",
-    ),
     {
       ...noneFormRow("none with a remark in a CRLF file", ""),
       edit: (goal) =>
@@ -1064,7 +1060,7 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       edit: (goal) =>
         goal.replace(
           "run-base = none -->",
-          "run-base = TODO -->\n```\n<!-- solution-acceptance: run-base = none (x) -->\n```",
+          "run-base = TODO -->\n```\n  <!-- solution-acceptance: run-base = none (x) -->\n```",
         ),
       args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
       status: 1,
@@ -1094,6 +1090,93 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
       status: 1,
       message: "by these lines: 4. ",
+    },
+    {
+      name: "an indented keyed none in a code fence below TODO",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = TODO -->\n```\n  <!-- solution-acceptance: run-base[beta] = none -->\n```",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 5. ",
+    },
+    {
+      // The reader takes a value after every `run-base =`, also inside one.
+      name: "two markers written without a space between them",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = TODO--><!--solution-acceptance:run-base=none-->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    // Only a `none` line that is one closed comment naming run-base once is
+    // replaced: rewriting any other would lose or uncover what it holds.
+    {
+      name: "a none marker whose comment ends on a later line",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none (no repository,\nanalysis only) -->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    {
+      // Closing the first line would make this the run's live outward marker.
+      name: "an outward marker inside the comment of the none marker",
+      noRepo: true,
+      edit: (goal) =>
+        goal
+          .replace("<!-- outward: classes = none -->\n", "")
+          .replace(
+            "run-base = none -->",
+            "run-base = none (no repository)\n<!-- outward: classes = push-branch -->",
+          ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    {
+      name: "text behind the comment of the none marker",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace("run-base = none -->", "run-base = none -->X"),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    {
+      name: "a further comment behind the none marker",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none --> <!-- keep this -->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    {
+      name: "a keyed marker named in the remark of the none marker",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none",
+          `run-base = none (was run-base[alpha] = ${"a".repeat(40)})`,
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
     },
     {
       name: "a repository already bound",

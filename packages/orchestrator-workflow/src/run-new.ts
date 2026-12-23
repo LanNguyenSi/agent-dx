@@ -509,6 +509,8 @@ const READER_UNKEYED_LINE =
 const READER_KEYED_LINE =
   /^\s*<!--\s*solution-acceptance:\s*run-base\[[^\]\n]+\]\s*=\s*(?!-->)(\S+)\s*-->\s*$/;
 const READER_UNKEYED_VALUES = /run-base\s*=\s*(?=(\S+))/g;
+/** A line that is one HTML comment, opened and closed on it. */
+const ONE_COMMENT = /^<!--(?:(?!-->).)*-->$/;
 
 /**
  * The 1-based numbers of the lines of `text` by which that reader takes the
@@ -545,10 +547,10 @@ export interface RunBindResult {
  * Adds `run-base[<key>]` for one repository to an existing run (after the
  * run-base lines) and writes that repository's pointer. When the only unkeyed
  * run-base marker says `none`, plain or in another form grounding-mcp's
- * completeness reader takes as `none`, the repository's HEAD replaces that
- * whole line. Exit 1 when the run already has a marker for the key, is a
- * `none` run with other run-base text beside `none`, or would keep a line by
- * which that reader takes it as `none`.
+ * completeness reader takes as `none`, and its line is one HTML comment that
+ * names `run-base` once, the repository's HEAD replaces that line. Exit 1 when
+ * the run has a marker for the key, is a `none` run with other run-base text
+ * beside `none`, or would keep a line by which that reader takes it as `none`.
  */
 export function runBind(options: RunBindOptions): RunBindResult {
   let runDir: string;
@@ -576,9 +578,14 @@ export function runBind(options: RunBindOptions): RunBindResult {
   const lines = text.split("\n");
   const candidates = markerLines(text);
   const own = candidates.filter((line) => READER_UNKEYED_LINE.test(line.text));
+  // The whole line is rewritten: with anything else on it, or its comment
+  // closed further down, that would drop text or turn hidden markers into live
+  // ones. Such a line stays and the read-back check refuses it.
   const none =
     own.length === 1 &&
-    READER_NONE.test(READER_UNKEYED_LINE.exec(own[0].text)![1])
+    READER_NONE.test(READER_UNKEYED_LINE.exec(own[0].text)![1]) &&
+    ONE_COMMENT.test(own[0].text) &&
+    own[0].text.split("run-base").length === 2
       ? own[0]
       : undefined;
   // Written plain first, so every form of `none` meets the refusal below.
