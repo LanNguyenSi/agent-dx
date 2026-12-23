@@ -34,9 +34,12 @@
  * default; another reader may ignore unknown tokens, this one reports them (a
  * candidate is `outward` at a word boundary); grounding-mcp's
  * solution-verdict.ts accepts 7 to 40 hex of either case for the unkeyed
- * run-base, this one only 40 lower-case (beside `TODO` and `none`). That
- * reader knows no `none` and blocks it as a malformed run-base, so a `none`
- * run without a finding here never accepts a repository change. Looser here:
+ * run-base, this one only 40 lower-case (beside `TODO` and `none`).
+ * grounding-mcp's completeness reader takes a value whose first word is `none`
+ * as a run without a repository and blocks it, so a `none` run without a
+ * finding here never accepts a repository change; it takes other forms than
+ * the plain one too (`NONE`, a remark behind the word), findings here.
+ * Looser here:
  * a reader that scans the whole file counts run-base values inside fences and
  * HTML comments, this one skips them (except beside `none`); grounding-mcp's
  * completeness reader blocks a near-miss run-base line (a list bullet, another

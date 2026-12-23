@@ -776,6 +776,20 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     });
   });
 
+  const NONE_MARKER = "<!-- solution-acceptance: run-base = none -->";
+  // A marker that says `none` in another form than the plain one gives way to
+  // the bound repository like the plain one.
+  const noneFormRow = (start: string, marker: string) => ({
+    start,
+    create: () => ["--no-repo"],
+    edit: (goal: string) => goal.replace(NONE_MARKER, marker),
+    printed: "run-base and ",
+    after: ({ beta }: { beta: string }) => [
+      `<!-- solution-acceptance: run-base = ${beta} -->`,
+      `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
+    ],
+  });
+
   // `start` is the run's unkeyed run-base before the bind, `after` the one it
   // must carry afterwards: only `none` gives way to the bound repository.
   const bindRows: Array<{
@@ -785,6 +799,12 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
     after: (sha: { alpha: string; beta: string }) => string[];
     /** What precedes `run-base[beta]` on the output line. */
     printed: string;
+    /** `run check` findings before the bind; not looked at when left out. */
+    findingsBefore?: string[];
+    /** `run check` findings after the bind; none when left out. */
+    findings?: string[];
+    /** Text the written file holds, line endings included. */
+    holds?: (sha: { beta: string }) => string;
   }> = [
     {
       start: "none",
@@ -815,11 +835,60 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
         `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
       ],
     },
+    {
+      ...noneFormRow(
+        "none with a remark",
+        "<!-- solution-acceptance: run-base = none (no repository) -->",
+      ),
+      findingsBefore: ["run-base-malformed"],
+    },
+    noneFormRow("NONE", "<!-- solution-acceptance: run-base = NONE -->"),
+    noneFormRow(
+      "none,later",
+      "<!-- solution-acceptance: run-base = none,later -->",
+    ),
+    noneFormRow(
+      "none in backticks",
+      "<!-- solution-acceptance: run-base = `none` -->",
+    ),
+    noneFormRow("-none-", "<!-- solution-acceptance: run-base = -none- -->"),
+    noneFormRow(
+      "none without spaces",
+      "<!--solution-acceptance:run-base=none-->",
+    ),
+    noneFormRow(
+      "none with text behind the comment",
+      "<!-- solution-acceptance: run-base = none -->X",
+    ),
+    {
+      ...noneFormRow("none with a remark in a CRLF file", ""),
+      edit: (goal) =>
+        goal
+          .replace(
+            NONE_MARKER,
+            "<!-- solution-acceptance: run-base = none (later) -->",
+          )
+          .replaceAll("\n", "\r\n"),
+      holds: ({ beta }) =>
+        `\n<!-- solution-acceptance: run-base = ${beta} -->\r\n`,
+    },
+    {
+      // Only begins with the letters of `none`: the line stays.
+      start: "nonexistent",
+      create: () => ["--no-repo"],
+      edit: (goal) => goal.replace("run-base = none", "run-base = nonexistent"),
+      printed: "",
+      after: ({ beta }) => [
+        "<!-- solution-acceptance: run-base = nonexistent -->",
+        `<!-- solution-acceptance: run-base[beta] = ${beta} -->`,
+      ],
+      findings: ["run-base-malformed"],
+    },
   ];
 
   it.each(bindRows)(
     "on a run with run-base $start: records the unkeyed and keyed run-base",
-    ({ create, edit, after, printed }) => {
+    ({ create, edit, after, printed, findingsBefore, findings, holds }) => {
       const ws = workspace();
       const alpha = repo(ws, "alpha");
       const beta = repo(ws, "beta");
@@ -832,17 +901,30 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       if (edit !== undefined) {
         writeFileSync(goalPath, edit(readFileSync(goalPath, "utf8")));
       }
+      const codes = () =>
+        checkJson(runDir, ws).report.findings.map(
+          (finding: { code: string }) => finding.code,
+        );
+      if (findingsBefore !== undefined) {
+        expect(codes()).toEqual(findingsBefore);
+      }
       const result = cli(["run", "bind", beta, "--run", runDir], ws);
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
       expect(result.stdout).toContain(
         `\n${printed}run-base[beta]: ${head(beta)} (`,
       );
-      expect(goalMarkers(runDir).slice(0, -2)).toEqual(
+      const markers = goalMarkers(runDir).map((line) => line.trimEnd());
+      expect(markers.slice(0, -2)).toEqual(
         after({ alpha: head(alpha), beta: head(beta) }),
       );
+      if (holds !== undefined) {
+        expect(readFileSync(goalPath, "utf8")).toContain(
+          holds({ beta: head(beta) }),
+        );
+      }
       expect(readPointer(beta)).toBe(`${runDir}\n`);
-      expect(checkJson(runDir, ws).report.findings).toEqual([]);
+      expect(codes()).toEqual(findings ?? []);
     },
   );
 
@@ -923,6 +1005,95 @@ describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {
       args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
       status: 1,
       message: "beside it (lines 4)",
+    },
+    // The refusals of a plain `none` hold for its other forms.
+    {
+      name: "a run-base NONE run with a keyed line for another repository",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          `run-base = NONE -->\n<!-- solution-acceptance: run-base[alpha] = ${"a".repeat(40)} -->`,
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "beside it (lines 4)",
+    },
+    {
+      name: "an annotated none run with a quoted unkeyed run-base",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none (yet) -->\n`solution-acceptance: run-base = TODO`",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "beside it (lines 4)",
+    },
+    // A line by which grounding-mcp's completeness reader takes the run as
+    // `none` would outlast the bind.
+    {
+      name: "a second unkeyed none line",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none -->\n<!-- solution-acceptance: run-base = none -->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3, 4. ",
+    },
+    {
+      name: "two annotated none lines",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = none (a) -->\n<!-- solution-acceptance: run-base = none (b) -->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3, 4. ",
+    },
+    {
+      // Line 5 of the file as it is, though the keyed line is added above it.
+      name: "an annotated none in a code fence below TODO",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = TODO -->\n```\n<!-- solution-acceptance: run-base = none (x) -->\n```",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 5. ",
+    },
+    {
+      name: "a remark that names run-base = none",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none",
+          "run-base = TODO (was run-base = none)",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 3. ",
+    },
+    {
+      // The key differs in case only, which the reader does not tell apart.
+      name: "a keyed marker with the value none",
+      noRepo: true,
+      edit: (goal) =>
+        goal.replace(
+          "run-base = none -->",
+          "run-base = TODO -->\n<!-- solution-acceptance: run-base[Beta] = none -->",
+        ),
+      args: (ws, runDir) => [repo(ws, "beta"), "--run", runDir],
+      status: 1,
+      message: "by these lines: 4. ",
     },
     {
       name: "a repository already bound",
