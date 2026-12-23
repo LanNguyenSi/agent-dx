@@ -131,8 +131,9 @@ export class ClaudeCodeAdapter implements Scanner {
  * Only these two types carry anything downstream reads (session bounds come
  * from their timestamps and cwds; friction candidates come from their content
  * blocks): every other line, including a bare `{}`, contributes nothing. An
- * entry is yielded and not kept, so the parsed form of one line at a time is
- * held, not that of the whole transcript.
+ * entry is yielded and not kept, so the parsed forms of at most two lines (the
+ * one being read and the one before it) are held, not that of the whole
+ * transcript.
  *
  * The text is walked line by line without materializing every line at once:
  * `text.split("\n")` would keep an array of tens of millions of strings
@@ -244,7 +245,7 @@ function addUnique(
 ): void {
   const key = `${candidate.toolSurface ?? ""}|${candidate.title}`;
   if (seen.has(key)) return;
-  seen.add(detach(key));
+  seen.add(key);
   out.push({
     ...candidate,
     title: detach(candidate.title),

@@ -652,11 +652,11 @@ describe("scan CLI on a FIFO transcript within the limit", () => {
   }, 30000);
 });
 
-function scanWithSmallHeap(transcript: string) {
+function scanWithSmallHeap(transcript: string, heapMb = 256) {
   return spawnSync(
     process.execPath,
     [
-      "--max-old-space-size=256",
+      `--max-old-space-size=${heapMb}`,
       "--import",
       "tsx",
       join(PKG, "src", "cli.ts"),
@@ -703,9 +703,10 @@ describe("scan CLI memory on a large transcript of ignorable lines", () => {
 });
 
 describe("scan CLI memory on a large transcript of messages", () => {
-  it("scans 127 MiB of user and assistant messages within a 256 MB heap", () => {
+  it("scans 127 MiB of user and assistant messages within a 384 MB heap", () => {
     // Every line is a message the scan reads. A scan that kept each parsed
-    // message until the end runs out of this heap.
+    // message until the end runs out of this heap. The one character outside
+    // Latin-1, as real transcripts have, doubles the size of the text in memory.
     const pair = ["user", "assistant"]
       .map((role) =>
         JSON.stringify({
@@ -725,9 +726,10 @@ describe("scan CLI memory on a large transcript of messages", () => {
     const transcript = join(tmp, "messages.jsonl");
     writeFileSync(
       transcript,
-      `${pair}\n`.repeat(Math.floor((127 * 1024 * 1024) / (pair.length + 1))),
+      `${pair}\n`.repeat(Math.floor((127 * 1024 * 1024) / (pair.length + 1))) +
+        '{"note":"\u2192"}\n',
     );
-    const r = scanWithSmallHeap(transcript);
+    const r = scanWithSmallHeap(transcript, 384);
     expect(r.stderr).not.toContain("heap out of memory");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("candidates=0");
