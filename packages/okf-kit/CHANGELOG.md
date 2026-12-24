@@ -9,11 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- When the bundle lies outside `--repo-root`, a bare filename in a citation
-  or prose line reference no longer resolves to a file in a directory above
-  the bundle: the ancestor climb now stops at the bundle directory, so such
-  a citation is reported as a missing file without reading the file above
-  the bundle. A bundle inside the root, or equal to it, resolves as before.
+- Citation and prose line reference targets are only ever looked up in a
+  file whose directory really lies inside `--repo-root`, or whose path lies
+  inside the bundle directory; a candidate outside both is reported as a
+  missing file without being looked at. When the bundle lies outside the
+  root, a bare filename in a citation or prose line reference therefore no
+  longer resolves to a file above the bundle, and a `sources` entry or a
+  prior mention written with `..` no longer reads a file above the root,
+  whether the bundle is outside or inside it. A bundle reached through a
+  link into the root, or spelled in another case on a case-insensitive
+  file system, counts as inside the root; a bundle inside the root, or
+  equal to it, otherwise resolves as before.
 
 ## [0.31.0] - 2026-12-19
 

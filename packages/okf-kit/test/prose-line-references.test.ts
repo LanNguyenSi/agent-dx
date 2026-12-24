@@ -611,6 +611,27 @@ describe("prose-line-references", () => {
 
   // -- ATX headings and HTML comments --------------------------------------
 
+  it("an ATX heading's own 'Line N' is not extracted, nor is a line reference inside an HTML comment", () => {
+    const ctx = loadHeadingComment();
+    ctx.proseLineReferences = { strict: true };
+    const findings = proseLineReferencesRule.run(ctx);
+    const notAnchored = findingsFor(
+      "prose-line-reference-not-anchored",
+      findings,
+    );
+    expect(notAnchored).toHaveLength(2);
+    expect(notAnchored.some((f) => f.message.startsWith("`line 1`"))).toBe(
+      true,
+    );
+    expect(notAnchored.some((f) => f.message.startsWith("`line 2`"))).toBe(
+      true,
+    );
+    expect(findings.some((f) => f.message.includes("Line 3"))).toBe(false);
+    expect(findings.some((f) => f.message.includes("`line 5`"))).toBe(false);
+  });
+});
+
+describe("prose-line-references: resolution bound", () => {
   it("a bundle outside the root does not bind a bare mention above the bundle, but still binds one at the bundle", () => {
     const base = fs.realpathSync(
       fs.mkdtempSync(path.join(os.tmpdir(), "okf-prose-outside-")),
@@ -657,22 +678,54 @@ describe("prose-line-references", () => {
     }
   });
 
-  it("an ATX heading's own 'Line N' is not extracted, nor is a line reference inside an HTML comment", () => {
-    const ctx = loadHeadingComment();
-    ctx.proseLineReferences = { strict: true };
-    const findings = proseLineReferencesRule.run(ctx);
-    const notAnchored = findingsFor(
-      "prose-line-reference-not-anchored",
-      findings,
+  function runPriorMention(insideRoot: boolean) {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-prose-prior-")),
     );
-    expect(notAnchored).toHaveLength(2);
-    expect(notAnchored.some((f) => f.message.startsWith("`line 1`"))).toBe(
-      true,
-    );
-    expect(notAnchored.some((f) => f.message.startsWith("`line 2`"))).toBe(
-      true,
-    );
-    expect(findings.some((f) => f.message.includes("Line 3"))).toBe(false);
-    expect(findings.some((f) => f.message.includes("`line 5`"))).toBe(false);
-  });
+    try {
+      const repo = path.join(base, "repo");
+      const bundle = insideRoot
+        ? path.join(repo, "docs", "okf")
+        : path.join(base, "bundle", "sub");
+      fs.mkdirSync(bundle, { recursive: true });
+      fs.mkdirSync(repo, { recursive: true });
+      fs.writeFileSync(
+        path.join(base, "secret.ts"),
+        "export const a = 1;\n\nexport const b = 2;\n",
+      );
+      fs.writeFileSync(
+        path.join(bundle, "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "First: `../secret.ts:1`.",
+          "",
+          "`secret.ts` line 2.",
+          "",
+        ].join("\n"),
+      );
+      const ctx = loadBundle(bundle, repo);
+      ctx.proseLineReferences = { strict: false };
+      return proseLineReferencesRule.run(ctx);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["outside the root", false],
+    ["inside the root", true],
+  ] as const)(
+    "a prior mention written with `..` does not bind a prose line reference above the root, bundle %s",
+    (_label, insideRoot) => {
+      const findings = runPriorMention(insideRoot);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].message).toContain("`line 2`");
+      expect(findings[0].message).toContain("does not resolve to a real file");
+      expect(findings[0].message).toContain("[unresolvable]");
+      expect(findings[0].message).not.toContain("blank-start-line");
+    },
+  );
 });

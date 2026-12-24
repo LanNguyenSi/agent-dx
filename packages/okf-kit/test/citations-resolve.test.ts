@@ -3811,9 +3811,9 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     expect(findings.filter((f) => f.severity === "warning")).toHaveLength(33);
     expect(findings.filter((f) => f.severity === "notice")).toHaveLength(10);
   });
+});
 
-  // -- ancestor climb bounded by the bundle when it lies outside the root --
-
+describe("citations-resolve: resolution bound (repo root and bundle)", () => {
   it("a bundle outside the root does not resolve a bare name above the bundle, but still resolves next to the doc, at the bundle, and at the root", () => {
     const base = fs.realpathSync(
       fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-outside-")),
@@ -3824,13 +3824,14 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
       const docDir = path.join(bundle, "sub");
       fs.mkdirSync(docDir, { recursive: true });
       fs.mkdirSync(repo, { recursive: true });
-      // Two levels above the doc, one above the bundle: line 2 is blank,
-      // so an unbounded climb would report blank-start-line with the
-      // file's path and length.
+      // Above the bundle: line 2 of secret.ts is blank, so an unbounded
+      // lookup would report blank-start-line with the file's path and
+      // length, and secret.md has the heading the citation names.
       fs.writeFileSync(
         path.join(base, "secret.ts"),
         "export const a = 1;\n\nexport const b = 2;\n",
       );
+      fs.writeFileSync(path.join(base, "secret.md"), "# Top\n\ncontent\n");
       fs.writeFileSync(
         path.join(base, "bundle", "near.ts"),
         "export const near = 1;\n",
@@ -3851,20 +3852,37 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
           "---",
           "",
           "Above the bundle: `secret.ts:2`.",
+          "",
+          "Short-form above the bundle: `secret.ts:1` and (:2-3).",
+          "",
+          "Heading above the bundle: `secret.md:#Top`.",
+          "",
           "At the bundle: `near.ts:1`.",
+          "",
           "Next to the doc: `local.ts:1`.",
+          "",
           "At the root: `rootfile.ts:1`.",
           "",
         ].join("\n"),
       );
       const findings = citationsResolveRule.run(loadBundle(bundle, repo));
-      expect(findings).toHaveLength(1);
-      const f = findings[0];
-      expect(f.message).toContain("`secret.ts:2`");
-      expect(f.message).toContain("[missing-file]");
-      expect(f.detail).toBeUndefined();
-      expect(f.message).not.toContain("blank-start-line");
-      expect(f.message).not.toContain("line(s)");
+      // One missing-file per citation to a file above the bundle: the
+      // plain citation, its short-form, and the heading-section citation.
+      // The three citations inside a bound resolve cleanly.
+      expect(findings).toHaveLength(4);
+      for (const citation of [
+        "secret.ts:2",
+        "secret.ts:1",
+        "secret.ts:2-3 (short-form)",
+        "secret.md:#Top",
+      ]) {
+        const f = findingFor(findings, citation);
+        expect(f, citation).toBeDefined();
+        expect(f?.message, citation).toContain("[missing-file]");
+        expect(f?.detail, citation).toBeUndefined();
+        expect(f?.message, citation).not.toContain("blank-start-line");
+        expect(f?.message, citation).not.toContain("line(s)");
+      }
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
     }
@@ -3877,10 +3895,12 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     try {
       const repo = path.join(base, "repo");
       fs.mkdirSync(path.join(repo, "docs", "okf"), { recursive: true });
-      // Only the intermediate ancestor holds the file: root-relative and
-      // doc-relative misses make the climb the only way to resolve it.
-      // A second same-named file elsewhere in the root keeps the
-      // repo-wide basename search from rescuing a climb that stops early.
+      // The nearer of two same-named files in the root sits at docs/, an
+      // ancestor of the bundle that is neither the doc's directory nor
+      // the root: root-relative and doc-relative misses make the climb
+      // the only way to resolve it, and the twin in other/ would make
+      // the repo-wide basename search ambiguous if the climb stopped
+      // at the bundle.
       fs.mkdirSync(path.join(repo, "other"), { recursive: true });
       fs.writeFileSync(
         path.join(repo, "other", "ancestor.ts"),
@@ -3911,4 +3931,229 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it("a bundle reached through a link to a subdirectory of the root climbs inside the root, not to the root file", () => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-subdir-link-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      fs.mkdirSync(path.join(repo, "pkg", "docs", "okf"), { recursive: true });
+      // Line 4 of the root README is blank; line 4 of the subdirectory
+      // README is content. Only the subdirectory one may be bound.
+      fs.writeFileSync(path.join(repo, "README.md"), "root\nroot\nroot\n\n");
+      fs.writeFileSync(
+        path.join(repo, "pkg", "docs", "README.md"),
+        "docs\ndocs\ndocs\ndocs\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "pkg", "docs", "okf", "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "Subdirectory README: `README.md:4`.",
+          "",
+        ].join("\n"),
+      );
+      const link = path.join(base, "pdocs");
+      fs.symlinkSync(path.join(repo, "pkg", "docs"), link);
+      const findings = citationsResolveRule.run(
+        loadBundle(path.join(link, "okf"), repo),
+      );
+      expect(findings).toEqual([]);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("a file that is itself a link out of the root, reached through a link to a subdirectory of the root, is not checked", () => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-subdir-out-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      fs.mkdirSync(path.join(repo, "pkg", "docs", "okf"), { recursive: true });
+      // Line 1 of the outside file is blank: following the link would
+      // report blank-start-line, refusing it reports not checked.
+      fs.writeFileSync(path.join(base, "secret.ts"), "\nexport const b = 2;\n");
+      fs.symlinkSync(
+        path.join(base, "secret.ts"),
+        path.join(repo, "pkg", "docs", "link.ts"),
+      );
+      fs.writeFileSync(
+        path.join(repo, "pkg", "docs", "okf", "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "Link out of the root: `link.ts:1`.",
+          "",
+        ].join("\n"),
+      );
+      const link = path.join(base, "pdocs");
+      fs.symlinkSync(path.join(repo, "pkg", "docs"), link);
+      const findings = citationsResolveRule.run(
+        loadBundle(path.join(link, "okf"), repo),
+      );
+      expect(findings).toHaveLength(1);
+      expect(findings[0].message).toContain("`link.ts:1`");
+      expect(findings[0].message).toContain("[target-outside-repository]");
+      expect(findings[0].message).not.toContain("blank-start-line");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("a bundle and a root spelled in another case still count as inside the root", (ctx) => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-case-")),
+    );
+    try {
+      const repo = path.join(base, "MixedRepo");
+      fs.mkdirSync(path.join(repo, "docs", "okf"), { recursive: true });
+      if (!fs.existsSync(path.join(base, "mixedrepo"))) {
+        // This file system distinguishes case: the other spellings name
+        // different directories, so the case question does not arise.
+        ctx.skip();
+        return;
+      }
+      fs.mkdirSync(path.join(repo, "other"), { recursive: true });
+      fs.writeFileSync(
+        path.join(repo, "other", "ancestor.ts"),
+        "export const other = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "docs", "ancestor.ts"),
+        "export const ancestor = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "docs", "okf", "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "Ancestor of the bundle: `ancestor.ts:1`.",
+          "",
+        ].join("\n"),
+      );
+      const findings = citationsResolveRule.run(
+        loadBundle(
+          path.join(base, "mixedrepo", "docs", "okf"),
+          path.join(base, "MIXEDREPO"),
+        ),
+      );
+      expect(findings).toEqual([]);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  function runPriorMention(insideRoot: boolean) {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-prior-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      const bundle = insideRoot
+        ? path.join(repo, "docs", "okf")
+        : path.join(base, "bundle");
+      fs.mkdirSync(bundle, { recursive: true });
+      fs.mkdirSync(repo, { recursive: true });
+      // Line 2 is blank, so a lookup through the prior mention would
+      // report blank-start-line instead of missing-file.
+      fs.writeFileSync(
+        path.join(base, "secret.ts"),
+        "export const a = 1;\n\nexport const b = 2;\n",
+      );
+      fs.writeFileSync(
+        path.join(bundle, "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "First: `../secret.ts:1`.",
+          "",
+          "Then: `secret.ts:2`.",
+          "",
+        ].join("\n"),
+      );
+      return citationsResolveRule.run(loadBundle(bundle, repo));
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["outside the root", false],
+    ["inside the root", true],
+  ] as const)(
+    "a prior mention written with `..` does not read a file above the root, bundle %s",
+    (_label, insideRoot) => {
+      const findings = runPriorMention(insideRoot);
+      expect(findings).toHaveLength(2);
+      expect(findings[0].message).toContain("`../secret.ts:1`");
+      expect(findings[0].message).toContain("[path-traversal-rejected]");
+      const f = findingFor(findings, "secret.ts:2");
+      expect(f).toBeDefined();
+      expect(f?.message).toContain("[missing-file]");
+      expect(f?.detail).toBeUndefined();
+      expect(findings.some((x) => x.message.includes("blank-start-line"))).toBe(
+        false,
+      );
+    },
+  );
+
+  function runEscapingSource(insideRoot: boolean) {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-source-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      const bundle = insideRoot
+        ? path.join(repo, "docs", "okf")
+        : path.join(base, "bundle", "sub");
+      fs.mkdirSync(bundle, { recursive: true });
+      fs.mkdirSync(repo, { recursive: true });
+      fs.writeFileSync(
+        path.join(base, "secret.ts"),
+        "export const a = 1;\n\nexport const b = 2;\n",
+      );
+      fs.writeFileSync(
+        path.join(bundle, "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "sources:",
+          "  - ../secret.ts",
+          "---",
+          "",
+          "Via a `sources` entry above the root: `secret.ts:2`.",
+          "",
+        ].join("\n"),
+      );
+      return citationsResolveRule.run(loadBundle(bundle, repo));
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["outside the root", false],
+    ["inside the root", true],
+  ] as const)(
+    "a `sources` entry written with `..` does not read a file above the root, bundle %s",
+    (_label, insideRoot) => {
+      const findings = runEscapingSource(insideRoot);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].message).toContain("`secret.ts:2`");
+      expect(findings[0].message).toContain("[missing-file]");
+      expect(findings[0].detail).toBeUndefined();
+      expect(findings[0].message).not.toContain("blank-start-line");
+    },
+  );
 });
