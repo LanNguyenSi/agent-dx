@@ -608,6 +608,38 @@ describe("sources-fresh: --dirty-as-now", () => {
     expect(findings[0].message).toContain("committed history");
   });
 
+  it.each([":doc.md", ":!doc.md"])(
+    "with the flag: a dirty doc named %s that was not re-stamped is STALE, not taken for a new doc",
+    (name) => {
+      // Without the literal prefix `git ls-tree` reads the leading `:` as
+      // pathspec magic and does not find the committed doc.
+      repo.commitFile(
+        "source.ts",
+        "export const a = 1;\n",
+        "2025-01-01T00:00:00Z",
+      );
+      const content = docContent({
+        type: "concept",
+        timestamp: "2025-06-01T00:00:00Z",
+        sources: ["source.ts"],
+      });
+      repo.commitFile(`./${name}`, content, "2025-06-01T00:00:00Z");
+      fs.writeFileSync(
+        path.join(repo.dir, "source.ts"),
+        "export const a = 2;\n",
+      );
+      fs.writeFileSync(path.join(repo.dir, name), `${content}\nEdited.\n`);
+
+      const ctx = loadBundle(repo.dir, repo.dir);
+      ctx.dirtyAsNow = true;
+      const findings = sourcesFreshRule.run(ctx);
+
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({ severity: "warning", file: name });
+      expect(findings[0].message).toMatch(/^STALE: `source\.ts`/);
+    },
+  );
+
   it("without the flag: the same failing status call stays silent (the notice is scoped to --dirty-as-now)", () => {
     repo.commitFile(
       "source.ts",

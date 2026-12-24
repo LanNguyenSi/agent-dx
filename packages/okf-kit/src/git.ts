@@ -17,15 +17,6 @@ import type { RunGit } from "./types.js";
 export const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
- * Time limit (milliseconds) for a single git invocation. A call that
- * reaches it is ended with SIGKILL and, having no numeric exit status,
- * classifies as "unavailable" below, exactly as a missing git binary
- * does. The limit is per call: a git that always hangs costs it once
- * per call.
- */
-export const GIT_TIMEOUT_MS = 60_000;
-
-/**
  * Environment variables that change how git parses a pathspec. Rules hand
  * git `:(literal)` pathspecs for `sources` entries; an inherited
  * GIT_LITERAL_PATHSPECS=1 (set, for example, for hooks run under
@@ -94,8 +85,6 @@ function execGit(args: string[], cwd: string): GitAttempt {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
-      timeout: GIT_TIMEOUT_MS,
-      killSignal: "SIGKILL",
     });
     return { kind: "ok", stdout };
   } catch (error) {

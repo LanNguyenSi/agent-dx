@@ -966,7 +966,7 @@ function dirtyDocRestampVerdict(
 ): RestampResult {
   // A pathspec (`--`), cwd-relative: stays in the root-relative frame.
   const treeEntry = git(
-    ["ls-tree", "-z", "HEAD", "--", repoRelDocPath],
+    ["ls-tree", "-z", "HEAD", "--", literalPathspec(repoRelDocPath)],
     repoRoot,
   );
   if (treeEntry === null) return { verdict: "unknown" };
