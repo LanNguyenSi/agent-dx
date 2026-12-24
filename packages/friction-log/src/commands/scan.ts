@@ -1,5 +1,5 @@
 import { FrictionDb, type InsertFrictionInput } from "../db.js";
-import { defaultDbPath } from "../paths.js";
+import { defaultDbPath, refuseBlankConfigPath } from "../paths.js";
 import { loadScanner } from "../scanners/index.js";
 import { maybeSyncExport } from "./sync-export.js";
 import type { Friction } from "../types.js";
@@ -24,6 +24,7 @@ export interface ScanCommandOutput {
 export async function runScan(
   input: ScanCommandInput,
 ): Promise<ScanCommandOutput> {
+  refuseBlankConfigPath(input.configPath);
   const adapterName = input.adapter ?? "claude-code";
   const scanner = loadScanner(adapterName);
   const result = await scanner.scan({

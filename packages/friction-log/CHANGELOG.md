@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `log`, `scan` (including with `--stdin-payload`), `import`, `update` and `rm` accept `--config <path>`, so their write-through export reads `sync_export` from the file named. The file is chosen in the same order as `file`, `sync-export` and `init`: the flag when given, else `FRICTION_LOG_CONFIG` when set and not blank, else `$XDG_CONFIG_HOME/friction-log/config.yml` (or `~/.config/friction-log/config.yml` when `XDG_CONFIG_HOME` is unset or blank). An empty or whitespace-only `--config` is refused before anything is stored, updated or removed; `scan --silent` keeps its one-line stderr, exit 0 contract. See [Sync-export](docs/sync-export.md) and [Command reference](docs/commands.md).
+
+### Fixed
+
+- An empty or whitespace-only `FRICTION_LOG_SYNC_EXPORT_PATH` or `FRICTION_LOG_SYNC_EXPORT_ORIGIN` now counts as unset, so the config file's `sync_export` value applies instead of writing a file with a blank name or exporting a blank origin. A set value of either still wins over the config file. See [Sync-export](docs/sync-export.md).
+- `log` prints an error once, as `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled, and a message of the database itself (such as `file is not a database`) comes without it. The exit code stays 1.
+
 ### Security
 
 - `file --sink linear` and `file --sink agent-tasks` (mode `rest`) now refuse a configured `http` URL whose host is not loopback, before any request, so the API key or bearer token and the friction text are sent to the configured URL only over `https`, to this machine over `http`, or over `http` when you ask for it. An `http` URL to `localhost`, `127.0.0.0/8` or `[::1]`, `https` URLs, the default Linear endpoint and `mode: mcp-emit` are unchanged. To keep filing to a server you reach over `http` in a private network, set `allowHttp: true` in that sink's config section or pass `--sink-opt allowHttp=true`; a `--sink-opt` value wins over config. An empty, unparseable or non-`http`/`https` URL is still refused. See [Sinks](docs/sinks.md).

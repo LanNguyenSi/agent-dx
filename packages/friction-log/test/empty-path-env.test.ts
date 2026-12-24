@@ -12,6 +12,8 @@ import {
   defaultDbPath,
   defaultMarkdownSinkDir,
   envPath,
+  syncExportOriginOverride,
+  syncExportPathOverride,
 } from "../src/paths.js";
 import { MarkdownFileSink } from "../src/sinks/markdown-file.js";
 import { loadTemplate, render } from "../src/templates.js";
@@ -53,6 +55,8 @@ const PATH_ENV_KEYS = [
   "FRICTION_LOG_MARKDOWN_DIR",
   "XDG_DATA_HOME",
   "XDG_CONFIG_HOME",
+  "FRICTION_LOG_SYNC_EXPORT_PATH",
+  "FRICTION_LOG_SYNC_EXPORT_ORIGIN",
 ] as const;
 
 function setEnv(name: (typeof PATH_ENV_KEYS)[number], value: string): void {
@@ -93,6 +97,24 @@ describe("envPath helper", () => {
     expect(envPath("FRICTION_LOG_DB")).toBe(join(scratch, "db.sqlite"));
     setEnv("FRICTION_LOG_DB", " /keep/spaces ");
     expect(envPath("FRICTION_LOG_DB")).toBe(" /keep/spaces ");
+  });
+});
+
+describe("FRICTION_LOG_SYNC_EXPORT_PATH / _ORIGIN overrides", () => {
+  it("unset, empty and whitespace-only count as unset for both", () => {
+    expect(syncExportPathOverride()).toBeUndefined();
+    expect(syncExportOriginOverride()).toBeUndefined();
+    setEnv("FRICTION_LOG_SYNC_EXPORT_PATH", EMPTY);
+    setEnv("FRICTION_LOG_SYNC_EXPORT_ORIGIN", BLANK);
+    expect(syncExportPathOverride()).toBeUndefined();
+    expect(syncExportOriginOverride()).toBeUndefined();
+  });
+
+  it("a set value wins unchanged for both", () => {
+    setEnv("FRICTION_LOG_SYNC_EXPORT_PATH", join(scratch, "export.json"));
+    setEnv("FRICTION_LOG_SYNC_EXPORT_ORIGIN", "this-machine");
+    expect(syncExportPathOverride()).toBe(join(scratch, "export.json"));
+    expect(syncExportOriginOverride()).toBe("this-machine");
   });
 });
 

@@ -51,9 +51,25 @@ export function defaultMarkdownSinkDir(): string {
  * config-file value, if any.
  */
 export function syncExportPathOverride(): string | undefined {
-  return process.env.FRICTION_LOG_SYNC_EXPORT_PATH || undefined;
+  return envPath("FRICTION_LOG_SYNC_EXPORT_PATH");
 }
 
 export function syncExportOriginOverride(): string | undefined {
-  return process.env.FRICTION_LOG_SYNC_EXPORT_ORIGIN || undefined;
+  return envPath("FRICTION_LOG_SYNC_EXPORT_ORIGIN");
+}
+
+/**
+ * Refuse an explicit blank config path before any change is made. The
+ * write-through export loads the config only after the change, inside a
+ * warning-only handler, so a blank `--config` checked there would store
+ * first and warn instead of refusing. Callers that take an explicit
+ * `configPath` call this first; `undefined` (no flag) is not blank and
+ * resolves through `defaultConfigPath()`.
+ */
+export function refuseBlankConfigPath(configPath: string | undefined): void {
+  if (configPath !== undefined && configPath.trim() === "") {
+    throw new Error(
+      "friction-log: config path is empty (an explicit --config must name a path; an empty FRICTION_LOG_CONFIG counts as unset)",
+    );
+  }
 }

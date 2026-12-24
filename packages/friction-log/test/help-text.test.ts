@@ -49,6 +49,16 @@ describe("help texts describe what the commands do", () => {
     REAL_PROCESS_TEST_MS,
   );
 
+  it(
+    "log, scan, import, update and rm list --config in their help",
+    () => {
+      for (const command of ["log", "scan", "import", "update", "rm"]) {
+        expect(helpText([command])).toContain("--config <path>");
+      }
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
   it("update says status only, with no milestone wording", () => {
     const help = helpText(["update"]);
     expect(help).toContain("Update a friction's status.");

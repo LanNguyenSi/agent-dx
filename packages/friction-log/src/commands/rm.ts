@@ -1,5 +1,5 @@
 import { FrictionDb } from "../db.js";
-import { defaultDbPath } from "../paths.js";
+import { defaultDbPath, refuseBlankConfigPath } from "../paths.js";
 import { maybeSyncExport } from "./sync-export.js";
 
 export interface RmCommandInput {
@@ -13,6 +13,7 @@ export interface RmCommandOutput {
 }
 
 export function runRm(input: RmCommandInput): RmCommandOutput {
+  refuseBlankConfigPath(input.configPath);
   const dbPath = input.dbPath ?? defaultDbPath();
   const db = new FrictionDb(dbPath);
   try {

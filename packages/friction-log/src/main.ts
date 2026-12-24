@@ -111,6 +111,10 @@ program
     "Mark this friction as a recurrence of an existing one",
     (v) => Number(v),
   )
+  .option(
+    "--config <path>",
+    "Override config file path (default: $XDG_CONFIG_HOME/friction-log/config.yml)",
+  )
   .option("--db <path>", "Override database path (default: XDG)")
   .action((opts: Record<string, unknown>) => {
     const recurrenceOfRaw = opts.recurrenceOf;
@@ -128,16 +132,23 @@ program
       }
       recurrenceOfId = recurrenceOfRaw;
     }
-    const out = runLog({
-      title: opts.title as string,
-      description: opts.description as string | undefined,
-      tool: opts.tool as string | undefined,
-      category: opts.category as string | undefined,
-      severity: opts.severity as Severity | undefined,
-      sessionId: opts.session as string | undefined,
-      recurrenceOfId,
-      dbPath: opts.db as string | undefined,
-    });
+    let out;
+    try {
+      out = runLog({
+        title: opts.title as string,
+        description: opts.description as string | undefined,
+        tool: opts.tool as string | undefined,
+        category: opts.category as string | undefined,
+        severity: opts.severity as Severity | undefined,
+        sessionId: opts.session as string | undefined,
+        recurrenceOfId,
+        configPath: opts.config as string | undefined,
+        dbPath: opts.db as string | undefined,
+      });
+    } catch (err) {
+      process.stderr.write(`${(err as Error).message}\n`);
+      process.exit(1);
+    }
     const recurrenceTag =
       out.recurrenceOfId != null ? ` recurrence_of=${out.recurrenceOfId}` : "";
     process.stdout.write(
@@ -283,6 +294,10 @@ program
     "--stdin-payload",
     "Read a JSON Stop-hook payload from stdin to derive session+transcript",
   )
+  .option(
+    "--config <path>",
+    "Override config file path (default: $XDG_CONFIG_HOME/friction-log/config.yml)",
+  )
   .option("--db <path>", "Override database path")
   .action(async (opts: Record<string, unknown>) => {
     try {
@@ -290,6 +305,7 @@ program
         sessionId: opts.session as string | undefined,
         transcriptPath: opts.transcript as string | undefined,
         adapter: opts.adapter as string | undefined,
+        configPath: opts.config as string | undefined,
         dbPath: opts.db as string | undefined,
       };
       if (opts.stdinPayload) {
@@ -299,6 +315,7 @@ program
           sessionId: derived.sessionId ?? baseInput.sessionId,
           transcriptPath: derived.transcriptPath ?? baseInput.transcriptPath,
           adapter: derived.adapter ?? baseInput.adapter,
+          configPath: baseInput.configPath,
           dbPath: baseInput.dbPath,
         };
       }
@@ -353,6 +370,10 @@ program
   .description(
     "Delete a friction (and any task rows pointing at it) from the local store.",
   )
+  .option(
+    "--config <path>",
+    "Override config file path (default: $XDG_CONFIG_HOME/friction-log/config.yml)",
+  )
   .option("--db <path>", "Override database path")
   .action((frictionId: string, opts: Record<string, string>) => {
     const id = Number(frictionId);
@@ -363,7 +384,11 @@ program
       process.exit(2);
     }
     try {
-      const out = runRm({ frictionId: id, dbPath: opts.db });
+      const out = runRm({
+        frictionId: id,
+        configPath: opts.config,
+        dbPath: opts.db,
+      });
       process.stdout.write(
         `removed friction id=${id} (${out.removed ? "ok" : "no-op"})\n`,
       );
@@ -381,6 +406,10 @@ program
       .choices([...STATUS_CHOICES])
       .makeOptionMandatory(true),
   )
+  .option(
+    "--config <path>",
+    "Override config file path (default: $XDG_CONFIG_HOME/friction-log/config.yml)",
+  )
   .option("--db <path>", "Override database path")
   .action((frictionId: string, opts: Record<string, string>) => {
     const id = Number(frictionId);
@@ -394,6 +423,7 @@ program
       const out = runUpdate({
         frictionId: id,
         status: opts.status as FrictionStatus,
+        configPath: opts.config,
         dbPath: opts.db,
       });
       process.stdout.write(
@@ -671,12 +701,17 @@ program
       .choices([...IMPORT_FORMAT_CHOICES])
       .default("markdown-frontmatter"),
   )
+  .option(
+    "--config <path>",
+    "Override config file path (default: $XDG_CONFIG_HOME/friction-log/config.yml)",
+  )
   .option("--db <path>", "Override database path")
   .action((path: string, opts: Record<string, unknown>) => {
     try {
       const out = runImport({
         format: opts.format as ImportFormat,
         path,
+        configPath: opts.config as string | undefined,
         dbPath: opts.db as string | undefined,
       });
       process.stdout.write(

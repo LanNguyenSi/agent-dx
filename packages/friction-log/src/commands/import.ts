@@ -8,7 +8,7 @@ import {
   readCapped,
 } from "../bounded-read.js";
 import { FrictionDb, type InsertFrictionInput } from "../db.js";
-import { defaultDbPath } from "../paths.js";
+import { defaultDbPath, refuseBlankConfigPath } from "../paths.js";
 import { maybeSyncExport } from "./sync-export.js";
 import type { Severity } from "../types.js";
 
@@ -36,6 +36,7 @@ const SEVERITY_VALUES: readonly Severity[] = [
 ];
 
 export function runImport(input: ImportCommandInput): ImportCommandOutput {
+  refuseBlankConfigPath(input.configPath);
   if (input.format !== "markdown-frontmatter") {
     throw new Error(
       `friction-log: import format "${input.format}" is not supported in M5`,
