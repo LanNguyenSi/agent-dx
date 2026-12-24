@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `file --sink linear` and `file --sink agent-tasks` (mode `rest`) now refuse a configured `http` URL whose host is not loopback, before any request, so the API key or bearer token and the friction text are sent to the configured URL only over `https`, to this machine over `http`, or over `http` when you ask for it. An `http` URL to `localhost`, `127.0.0.0/8` or `[::1]`, `https` URLs, the default Linear endpoint and `mode: mcp-emit` are unchanged. To keep filing to a server you reach over `http` in a private network, set `allowHttp: true` in that sink's config section or pass `--sink-opt allowHttp=true`; a `--sink-opt` value wins over config. An empty, unparseable or non-`http`/`https` URL is still refused. See [Sinks](docs/sinks.md).
+
 ## [0.8.2] - 2026-12-23
 
 ### Fixed

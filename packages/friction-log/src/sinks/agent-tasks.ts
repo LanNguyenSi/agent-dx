@@ -7,6 +7,7 @@ import type {
   Sink,
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
+import { assertSinkUrl } from "./url-policy.js";
 
 export interface AgentTasksOpts {
   /** Defaults to "rest". "mcp-emit" prints the equivalent
@@ -18,6 +19,8 @@ export interface AgentTasksOpts {
   apiBase?: string;
   /** Bearer token. Defaults to env var AGENT_TASKS_TOKEN. */
   token?: string;
+  /** Allow http to a non-loopback host. Parsed when the URL is checked. */
+  allowHttp?: unknown;
   priority?: Priority;
   labels?: string[];
   /** Per-request timeout in milliseconds, positive integer. */
@@ -81,6 +84,7 @@ export class AgentTasksSink implements Sink {
         `friction-log: agent-tasks REST mode requires a token. Set AGENT_TASKS_TOKEN env var or sinks.agent-tasks.token.`,
       );
     }
+    assertSinkUrl("agent-tasks", "apiBase", apiBase, parsed.allowHttp);
     const url = `${apiBase.replace(/\/$/, "")}/api/projects/${encodeURIComponent(payload.projectId)}/tasks`;
     const timeoutMs = parsed.timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
@@ -177,7 +181,16 @@ function parseOpts(opts: FileOptions): AgentTasksOpts {
   const priority = parsePriority(raw.priority);
   const labels = parseStringList(raw.labels, "labels");
   const timeoutMs = parseTimeout("agent-tasks", raw.timeoutMs);
-  return { mode, projectId, apiBase, token, priority, labels, timeoutMs };
+  return {
+    mode,
+    projectId,
+    apiBase,
+    token,
+    allowHttp: raw.allowHttp,
+    priority,
+    labels,
+    timeoutMs,
+  };
 }
 
 function parseMode(value: unknown): "rest" | "mcp-emit" {
