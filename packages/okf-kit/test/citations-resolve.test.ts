@@ -4351,28 +4351,44 @@ describe("citations-resolve and prose-line-references: where a candidate is look
 
   it.each([
     [
+      "bundle inside the root",
       "bundle through a link above the root",
-      "../../names/alias/repo/pkg/docs/parent.ts",
-      "../../names/alias/repo/pkg/package.ts",
+      {
+        "parent.ts:9": "../../names/alias/repo/pkg/docs/parent.ts",
+        "package.ts:9": "../../names/alias/repo/pkg/package.ts",
+      },
     ],
     [
+      "bundle inside the root",
       "bundle through a link to its parent",
-      "../../names/parent/parent.ts",
-      "pkg/package.ts",
+      {
+        "parent.ts:9": "../../names/parent/parent.ts",
+        "package.ts:9": "pkg/package.ts",
+      },
     ],
-    ["bundle through a link to it", "pkg/docs/parent.ts", "pkg/package.ts"],
+    [
+      "bundle outside the root",
+      "bundle through a link above the root",
+      { "near.ts:9": "../../names/alias/repo-kb/near.ts" },
+    ],
+    [
+      "bundle outside the root",
+      "both through a link above the root",
+      { "source.ts:9": "../repo-kb/deep/source.ts" },
+    ],
   ] as const)(
-    "a finding prints a resolved file as the bundle path spells it, where that spelling reaches it: %s",
-    (spelling, parent, pkg) => {
-      const place = build(SCENARIOS[0]);
+    "a finding prints a resolved file as the bundle path spells it, where that spelling reaches it: %s, %s",
+    (name, spelling, printed) => {
+      const place = build(
+        SCENARIOS.find((scenario) => scenario.name === name) as Scenario,
+      );
       const [root, bundle] = SPELLINGS[spelling](place);
       const findings = citationsResolveRule.run(loadBundle(bundle, root));
-      expect(findingFor(findings, "parent.ts:9")?.detail).toBe(
-        `resolvedTo: ${parent}`,
-      );
-      expect(findingFor(findings, "package.ts:9")?.detail).toBe(
-        `resolvedTo: ${pkg}`,
-      );
+      for (const [citation, file] of Object.entries(printed)) {
+        expect(findingFor(findings, citation)?.detail).toBe(
+          `resolvedTo: ${file}`,
+        );
+      }
     },
   );
 });
