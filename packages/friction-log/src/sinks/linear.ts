@@ -6,6 +6,7 @@ import type {
   Sink,
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
+import { assertSinkUrl } from "./url-policy.js";
 
 export interface LinearOpts {
   teamId: string;
@@ -15,6 +16,8 @@ export interface LinearOpts {
   apiKey?: string;
   /** Default https://api.linear.app/graphql. */
   endpoint?: string;
+  /** Allow http to a non-loopback host. Parsed when the URL is checked. */
+  allowHttp?: unknown;
   /** Per-request timeout in milliseconds, positive integer. */
   timeoutMs: number;
 }
@@ -57,6 +60,7 @@ export class LinearSink implements Sink {
       );
     }
     const endpoint = parsed.endpoint ?? "https://api.linear.app/graphql";
+    assertSinkUrl("linear", "endpoint", endpoint, parsed.allowHttp);
 
     const stateId = parsed.state
       ? isUuid(parsed.state)
@@ -234,7 +238,15 @@ function parseOpts(opts: FileOptions): LinearOpts {
   const apiKey = optionalString(raw.apiKey, "apiKey");
   const endpoint = optionalString(raw.endpoint, "endpoint");
   const timeoutMs = parseTimeout("linear", raw.timeoutMs);
-  return { teamId, state, assignee, apiKey, endpoint, timeoutMs };
+  return {
+    teamId,
+    state,
+    assignee,
+    apiKey,
+    endpoint,
+    allowHttp: raw.allowHttp,
+    timeoutMs,
+  };
 }
 
 function isUuid(s: string): boolean {

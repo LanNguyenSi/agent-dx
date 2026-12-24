@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadConfig, mergeSinkOpts, parseSinkOpts } from "../src/config.js";
+import { FrictionDb } from "../src/db.js";
 import { runFile } from "../src/commands/file.js";
 import { runLog } from "../src/commands/log.js";
 import {
@@ -1234,5 +1235,405 @@ describe("HTTP sink timeout (linear + agent-tasks)", () => {
       );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
+  function linearOkFetch() {
+    return vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              issueCreate: {
+                success: true,
+                issue: {
+                  id: "i",
+                  identifier: "TEAM-1",
+                  url: "https://linear.app/x/TEAM-1",
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+  }
+
+  function agentOkFetch() {
+    return vi.fn(
+      async () =>
+        new Response(JSON.stringify({ task: { id: "t1" } }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+  }
+
+  async function captureError(
+    run: Promise<unknown>,
+  ): Promise<{ message: string }> {
+    try {
+      await run;
+    } catch (err) {
+      return { message: (err as Error).message };
+    }
+    throw new Error("expected the sink to refuse, but it filed");
+  }
+
+  // Each row drives the sink through file() with an OK fetch, so a pass is
+  // observed as one fetch and a refusal as zero fetches plus the message.
+  interface UrlRow {
+    label: string;
+    sink: "linear" | "agent-tasks";
+    opts: Record<string, unknown>;
+    outcome: "pass" | "refuse";
+    /** For refusals: substrings the message must name. */
+    names?: string[];
+    /** For refusals: substrings the message must never print. */
+    never?: string[];
+  }
+
+  function optsFor(
+    sink: "linear" | "agent-tasks",
+    url: string,
+    extra: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return sink === "linear"
+      ? { teamId: "t", apiKey: "k", endpoint: url, ...extra }
+      : { mode: "rest", projectId: "p", token: "T", apiBase: url, ...extra };
+  }
+
+  async function runRow(row: UrlRow) {
+    const fetchSpy = row.sink === "linear" ? linearOkFetch() : agentOkFetch();
+    const sink =
+      row.sink === "linear"
+        ? new LinearSink(fetchSpy)
+        : new AgentTasksSink(fetchSpy, () => {});
+    if (row.outcome === "pass") {
+      const result = await sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: row.opts,
+      });
+      expect(result.ok).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      return;
+    }
+    const err = await captureError(
+      sink.file(fakeFriction, fakeRendered, { sinkOpts: row.opts }),
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    for (const text of row.names ?? []) expect(err.message).toContain(text);
+    for (const text of row.never ?? []) expect(err.message).not.toContain(text);
+  }
+
+  it.each([
+    {
+      label: "linear http to a non-loopback host",
+      sink: "linear",
+      opts: optsFor("linear", "http://example.com/graphql", {
+        state: "Backlog",
+      }),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "https", "allowHttp"],
+    },
+    {
+      label: "agent-tasks http to a non-loopback host",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://example.com"),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "https", "allowHttp"],
+    },
+    {
+      label: "linear http://localhost:3000 passes",
+      sink: "linear",
+      opts: optsFor("linear", "http://localhost:3000/graphql"),
+      outcome: "pass",
+    },
+    {
+      label: "linear http://LOCALHOST:3000 passes",
+      sink: "linear",
+      opts: optsFor("linear", "http://LOCALHOST:3000/graphql"),
+      outcome: "pass",
+    },
+    {
+      label: "linear http://127.1 passes (parser normalises to 127.0.0.1)",
+      sink: "linear",
+      opts: optsFor("linear", "http://127.1/graphql"),
+      outcome: "pass",
+    },
+    {
+      label: "linear http://127.0.0.2 passes (127.0.0.0/8)",
+      sink: "linear",
+      opts: optsFor("linear", "http://127.0.0.2/graphql"),
+      outcome: "pass",
+    },
+    {
+      label: "linear http://[::1]:8080 passes",
+      sink: "linear",
+      opts: optsFor("linear", "http://[::1]:8080/graphql"),
+      outcome: "pass",
+    },
+    {
+      label: "agent-tasks http://127.0.0.1:3000 passes",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://127.0.0.1:3000"),
+      outcome: "pass",
+    },
+    {
+      label: "agent-tasks https to a non-loopback host passes",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "https://example.com"),
+      outcome: "pass",
+    },
+    {
+      label: "linear allowHttp: true lets http through",
+      sink: "linear",
+      opts: optsFor("linear", "http://example.com/graphql", {
+        allowHttp: true,
+      }),
+      outcome: "pass",
+    },
+    {
+      label: "agent-tasks allowHttp: true lets http through",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://example.com", { allowHttp: true }),
+      outcome: "pass",
+    },
+    {
+      label: "agent-tasks allowHttp: false refuses http",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://example.com", {
+        allowHttp: false,
+      }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "https", "allowHttp"],
+    },
+    {
+      label: 'linear allowHttp: "true" (string) is an error',
+      sink: "linear",
+      opts: optsFor("linear", "http://example.com/graphql", {
+        allowHttp: "true",
+      }),
+      outcome: "refuse",
+      names: ['linear "allowHttp" must be a boolean'],
+    },
+    {
+      label: "agent-tasks allowHttp: 1 is an error",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "https://example.com", { allowHttp: 1 }),
+      outcome: "refuse",
+      names: ['agent-tasks "allowHttp" must be a boolean'],
+    },
+    {
+      label: "linear empty endpoint refused even with allowHttp",
+      sink: "linear",
+      opts: optsFor("linear", "", { allowHttp: true }),
+      outcome: "refuse",
+      names: ["linear", "endpoint"],
+    },
+    {
+      label: "linear unparseable endpoint refused even with allowHttp",
+      sink: "linear",
+      opts: optsFor("linear", "not a url", { allowHttp: true }),
+      outcome: "refuse",
+      names: ["linear", "endpoint"],
+    },
+    {
+      label: "linear ftp endpoint refused even with allowHttp",
+      sink: "linear",
+      opts: optsFor("linear", "ftp://example.com/graphql", {
+        allowHttp: true,
+      }),
+      outcome: "refuse",
+      names: ["linear", "endpoint"],
+    },
+    {
+      label: "agent-tasks empty apiBase refused even with allowHttp",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "", { allowHttp: true }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase"],
+    },
+    {
+      label: "agent-tasks unparseable apiBase refused even with allowHttp",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "x", { allowHttp: true }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase"],
+    },
+    {
+      label: "agent-tasks ws apiBase refused even with allowHttp",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "ws://example.com", { allowHttp: true }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase"],
+    },
+    {
+      label: "linear http refusal does not print user info",
+      sink: "linear",
+      opts: optsFor(
+        "linear",
+        "http://user:secret-password@example.com/graphql",
+      ),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "https", "allowHttp"],
+      never: ["secret-password", "user:", "@example.com"],
+    },
+    {
+      label: "agent-tasks http refusal does not print user info",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://user:secret-password@example.com"),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "https", "allowHttp"],
+      never: ["secret-password", "user:", "@example.com"],
+    },
+    {
+      label: "agent-tasks ftp refusal does not print user info",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "ftp://user:secret-password@example.com", {
+        allowHttp: true,
+      }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase"],
+      never: ["secret-password", "user:"],
+    },
+  ] as UrlRow[])("$label", runRow);
+
+  // Lookalike hosts are judged on the parsed hostname, never on a prefix.
+  it.each([
+    ["linear", "http://localhost.evil.com/graphql"],
+    ["linear", "http://localhost./graphql"],
+    ["linear", "http://a.localhost/graphql"],
+    ["linear", "http://127.0.0.1@evil.com/graphql"],
+    ["agent-tasks", "http://localhost.evil.com"],
+    ["agent-tasks", "http://localhost."],
+    ["agent-tasks", "http://a.localhost"],
+    ["agent-tasks", "http://127.0.0.1@evil.com"],
+  ] as Array<["linear" | "agent-tasks", string]>)(
+    "%s refuses lookalike loopback host %s",
+    async (sinkName, url) => {
+      const fetchSpy = sinkName === "linear" ? linearOkFetch() : agentOkFetch();
+      const sink =
+        sinkName === "linear"
+          ? new LinearSink(fetchSpy)
+          : new AgentTasksSink(fetchSpy, () => {});
+      const option = sinkName === "linear" ? "endpoint" : "apiBase";
+      const err = await captureError(
+        sink.file(fakeFriction, fakeRendered, {
+          sinkOpts: optsFor(sinkName, url),
+        }),
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(err.message).toContain(sinkName);
+      expect(err.message).toContain(option);
+      expect(err.message).toContain("https");
+      expect(err.message).toContain("allowHttp");
+    },
+  );
+
+  it("--sink-opt allowHttp=false wins over config allowHttp: true", async () => {
+    const merged = mergeSinkOpts(
+      {
+        mode: "rest",
+        projectId: "p",
+        apiBase: "http://example.com",
+        token: "T",
+        allowHttp: true,
+      },
+      parseSinkOpts(["allowHttp=false"]),
+    );
+    expect(merged.allowHttp).toBe(false);
+    const fetchSpy = agentOkFetch();
+    const err = await captureError(
+      new AgentTasksSink(fetchSpy, () => {}).file(fakeFriction, fakeRendered, {
+        sinkOpts: merged,
+      }),
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(err.message).toContain("apiBase");
+    expect(err.message).toContain("allowHttp");
+  });
+
+  it("keeps the existing missing-field order ahead of the URL check", async () => {
+    const linearFetch = vi.fn();
+    await expect(
+      new LinearSink(linearFetch).file(fakeFriction, fakeRendered, {
+        sinkOpts: { teamId: "t", endpoint: "http://example.com/graphql" },
+      }),
+    ).rejects.toThrow(/requires an API key/);
+    await expect(
+      new LinearSink(linearFetch).file(fakeFriction, fakeRendered, {
+        sinkOpts: { apiKey: "k", endpoint: "http://example.com/graphql" },
+      }),
+    ).rejects.toThrow(/requires "teamId"/);
+    expect(linearFetch).not.toHaveBeenCalled();
+
+    const agentFetch = vi.fn();
+    await expect(
+      new AgentTasksSink(agentFetch, () => {}).file(
+        fakeFriction,
+        fakeRendered,
+        {
+          sinkOpts: {
+            mode: "rest",
+            projectId: "p",
+            apiBase: "http://example.com",
+          },
+        },
+      ),
+    ).rejects.toThrow(/requires a token/);
+    await expect(
+      new AgentTasksSink(agentFetch, () => {}).file(
+        fakeFriction,
+        fakeRendered,
+        { sinkOpts: { mode: "rest", projectId: "p", token: "T" } },
+      ),
+    ).rejects.toThrow(/requires "apiBase"/);
+    expect(agentFetch).not.toHaveBeenCalled();
+  });
+
+  it("runFile refusal leaves the friction unfiled and makes no request", async () => {
+    writeFileSync(
+      configPath,
+      "sinks:\n  linear:\n    teamId: t\n    apiKey: k\n    endpoint: http://example.com/graphql\n    state: Backlog\n",
+    );
+    const fetchSpy = linearOkFetch();
+    const restore = registerSinkFactory(
+      "linear",
+      async () => new LinearSink(fetchSpy),
+    );
+    try {
+      const logged = runLog({ title: "http-refusal", dbPath });
+      await expect(
+        runFile({ frictionId: logged.id, sink: "linear", configPath, dbPath }),
+      ).rejects.toThrow(/linear.*"endpoint".*https.*allowHttp/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      const db = new FrictionDb(dbPath);
+      try {
+        expect(db.getFriction(logged.id)?.status).toBe("open");
+      } finally {
+        db.close();
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it("mcp-emit makes no request and applies no URL check", async () => {
+    const lines: string[] = [];
+    const fetchSpy = vi.fn(async () => new Response("", { status: 500 }));
+    const result = await new AgentTasksSink(fetchSpy, (line) =>
+      lines.push(line),
+    ).file(fakeFriction, fakeRendered, {
+      sinkOpts: {
+        mode: "mcp-emit",
+        projectId: "proj-uuid",
+        apiBase: "http://example.com",
+        allowHttp: "not-a-boolean",
+      },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(lines).toHaveLength(1);
+    expect(result.message).toContain("MCP task_create intent");
   });
 });

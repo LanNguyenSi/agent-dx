@@ -60,8 +60,11 @@ friction-log file 7 --sink github-issues --sink-opt repo=other/repo --sink-opt l
 
 Two modes, both honest about what they do:
 
-- **`mode: rest` (default)**: POSTs to `<apiBase>/api/projects/<id>/tasks` with bearer auth. Requires `apiBase`, `projectId`, and a token from `AGENT_TASKS_TOKEN` env or `token:` in config.
+- **`mode: rest` (default)**: POSTs to `<apiBase>/api/projects/<id>/tasks` with bearer auth. Requires `apiBase`, `projectId`, and a token from `AGENT_TASKS_TOKEN` env or `token:` in config. The token and the friction text are sent to the configured `apiBase` URL.
+
 - **`mode: mcp-emit`**: prints the equivalent `mcp__agent-tasks__task_create` invocation JSON to stdout and returns; no network call is made. This is the version of "the MCP path" that an honest standalone Node CLI can actually offer. An agent-harness wrapper can pick the line up and execute it under its own MCP scope.
+
+In REST mode `apiBase` must be `https`, or `http` to a loopback host (`localhost`, `127.0.0.0/8`, or `[::1]`, judged on the hostname the URL parser returns). Plain `http` to any other host is refused before any request, with an error naming `apiBase`, `https` and `allowHttp`. Set `allowHttp: true` in the `sinks.agent-tasks` config section or pass `--sink-opt allowHttp=true` to allow `http` to a non-loopback host; a `--sink-opt` value wins over config, and the value must be a boolean. An empty `apiBase`, one that does not parse, or a scheme other than `http` or `https` is refused even with `allowHttp: true`. `mode: mcp-emit` makes no request and applies no URL check.
 
 Optional in both modes: `priority` (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`; overrides the template's priority) and `labels` (merged with the template's labels).
 
@@ -74,12 +77,15 @@ sinks:
     apiBase: https://agent-tasks.example.com
     projectId: 00000000-0000-0000-0000-000000000000
     # timeoutMs: 30000 # per-request HTTP timeout in milliseconds
+    # allowHttp: false # set true only to send to a non-loopback http apiBase
     # token: # set AGENT_TASKS_TOKEN env var instead in production
 ```
 
 ## `linear`
 
-GraphQL `issueCreate` against `api.linear.app/graphql`. Required: `teamId` and an API key (`LINEAR_API_KEY` env or `apiKey:` in config). Optional: `state` (matched case-insensitively against the team's workflow-state names; one extra query resolves it to a state id), `assignee`, and `endpoint` (GraphQL URL, default `https://api.linear.app/graphql`; the API key is sent to this URL).
+GraphQL `issueCreate` against `api.linear.app/graphql`. Required: `teamId` and an API key (`LINEAR_API_KEY` env or `apiKey:` in config). Optional: `state` (matched case-insensitively against the team's workflow-state names; one extra query resolves it to a state id), `assignee`, and `endpoint` (GraphQL URL, default `https://api.linear.app/graphql`; the API key and the friction text are sent to this URL).
+
+`endpoint` must be `https`, or `http` to a loopback host (`localhost`, `127.0.0.0/8`, or `[::1]`, judged on the hostname the URL parser returns). Plain `http` to any other host is refused before any request, including the workflow-state lookup, with an error naming `endpoint`, `https` and `allowHttp`. Set `allowHttp: true` in the `sinks.linear` config section or pass `--sink-opt allowHttp=true` to allow `http` to a non-loopback host; a `--sink-opt` value wins over config, and the value must be a boolean. An empty `endpoint`, one that does not parse, or a scheme other than `http` or `https` is refused even with `allowHttp: true`.
 
 Every HTTP request carries a per-request timeout, default `30000` ms, overridable with the `timeoutMs` option (a positive integer of milliseconds, at most 2147483647, the limit of a Node timer). A request that runs past it is aborted, never retried. When the `issueCreate` call times out the command exits with an error naming `linear` and warning that the issue may already exist: check linear before filing again. A workflow-state lookup that times out says only that the lookup timed out, since no issue was created yet. The timeout covers both the response headers and the body read.
 
@@ -88,6 +94,8 @@ sinks:
   linear:
     teamId: TEAM-UUID
     state: Backlog
+    # endpoint: https://api.linear.app/graphql
+    # allowHttp: false # set true only to send to a non-loopback http endpoint
 ```
 
 > Note: Linear allows duplicate state names across a team's workflow. If two states share a name, the sink picks the first match in the API response and emits no warning. Pass the state's UUID directly via `--sink-opt state=<uuid>` when the name is not unique.
