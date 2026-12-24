@@ -1010,6 +1010,183 @@ test("runGitAsync output up to the bound is unchanged, counted in bytes", async 
   });
 });
 
+// A fake `git` on PATH that writes its output in pieces separated by a
+// pause, so each piece arrives as its own chunk. The hook listing call
+// answers empty; every other call follows the mode file.
+function installChunkGit() {
+  const dir = tmp("git-batch-chunk-git-");
+  const pidFile = path.join(dir, "git.pid");
+  const modeFile = path.join(dir, "mode");
+  const script = [
+    "#!/usr/bin/env node",
+    'const fs = require("node:fs");',
+    'if (process.argv.includes("--name-only")) process.exit(0);',
+    `const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();`,
+    'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
+    'const write = (stream, buffer) => new Promise((resolve) => stream.write(buffer, resolve));',
+    "async function main() {",
+    '  const piece = (n) => Buffer.alloc(n, "a");',
+    '  if (mode === "stdout-sum" || mode === "stderr-sum") {',
+    '    const stream = mode === "stdout-sum" ? process.stdout : process.stderr;',
+    "    await write(stream, piece(3000));",
+    "    await sleep(50);",
+    "    await write(stream, piece(3000));",
+    "    return;",
+    "  }",
+    '  if (mode === "stderr-exact") {',
+    "    await write(process.stderr, piece(2048));",
+    "    await sleep(50);",
+    "    await write(process.stderr, piece(2048));",
+    "    return;",
+    "  }",
+    '  if (mode === "stdout-split" || mode === "stderr-split") {',
+    '    const stream = mode === "stdout-split" ? process.stdout : process.stderr;',
+    "    await write(stream, Buffer.from([0xc3]));",
+    "    await sleep(50);",
+    "    await write(stream, Buffer.from([0xa9]));",
+    "    return;",
+    "  }",
+    '  if (mode === "flood-kill") {',
+    `    fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+    "    await write(process.stdout, piece(3000));",
+    "    await sleep(50);",
+    "    await write(process.stdout, piece(3000));",
+    "    setInterval(() => {}, 1000);",
+    "    return;",
+    "  }",
+    "  process.exit(2);",
+    "}",
+    "main();",
+    ""
+  ].join("\n");
+  fs.writeFileSync(path.join(dir, "git"), script, "utf8");
+  fs.chmodSync(path.join(dir, "git"), 0o755);
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
+  cleanup.pidFiles.push(pidFile);
+  return {
+    pidFile,
+    setMode(mode) {
+      fs.writeFileSync(modeFile, mode, "utf8");
+    },
+    restore() {
+      process.env.PATH = savedPath;
+    }
+  };
+}
+
+test("runGitAsync counts the sum of chunks, keeps exactly the bound, and joins split characters", async () => {
+  const root = tmp("git-batch-timeout-chunk-");
+  const repo = setupClonedRepo(root, "chunk");
+  const fake = installChunkGit();
+  try {
+    await withMaxBuffer(4096, async () => {
+      // Each piece is below the bound; only the sum passes it.
+      for (const mode of ["stdout-sum", "stderr-sum"]) {
+        fake.setMode(mode);
+        await assert.rejects(
+          runGitAsync(repo.repoPath, ["status", "--short"]),
+          /^Error: chunk: git status printed more than 4096 bytes; git-batch stops reading there$/
+        );
+      }
+      // Exactly the bound on stderr is ordinary output, not a cut-off.
+      fake.setMode("stderr-exact");
+      const exact = await runGitAsync(repo.repoPath, ["status", "--short"]);
+      assert.equal(exact.code, 0);
+      assert.equal(exact.stderr.length, 4096);
+      // A multi-byte character split over two chunks decodes whole.
+      fake.setMode("stdout-split");
+      assert.equal((await runGitAsync(repo.repoPath, ["status", "--short"])).stdout, "é");
+      fake.setMode("stderr-split");
+      assert.equal((await runGitAsync(repo.repoPath, ["status", "--short"])).stderr, "é");
+    });
+  } finally {
+    fake.restore();
+  }
+});
+
+test("runGitAsync without a time limit ends git itself at the output bound", async () => {
+  const root = tmp("git-batch-timeout-kill-");
+  const repo = setupClonedRepo(root, "flooded");
+  const fake = installChunkGit();
+  try {
+    fake.setMode("flood-kill");
+    await withMaxBuffer(4096, async () => {
+      await assert.rejects(
+        runGitAsync(repo.repoPath, ["status", "--short"]),
+        /^Error: flooded: git status printed more than 4096 bytes; git-batch stops reading there$/
+      );
+    });
+    const pid = await waitForPid(fake.pidFile);
+    assert.ok(await until(() => !alive(pid), 10000), "the git process must be gone");
+  } finally {
+    fake.restore();
+  }
+});
+
+// Like hangWithPipeHolder, but the stand-in floods stderr past the default
+// 64 MiB bound first: the output limit, not the default time limit, must end
+// git-batch while the holder outside the group still holds the pipes.
+function floodWithPipeHolder(root, repo) {
+  const name = path.basename(repo.repoPath);
+  const pidFile = path.join(root, `${name}.pid`);
+  const holderPidFile = path.join(root, `${name}-holder.pid`);
+  const holderScript = path.join(root, `${name}-holder.js`);
+  const script = path.join(root, `${name}-uploadpack.sh`);
+  fs.writeFileSync(
+    holderScript,
+    [
+      'const { spawn } = require("node:child_process");',
+      'const fs = require("node:fs");',
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      'const holder = spawn("sleep", ["60"], { detached: true, stdio: "inherit" });',
+      `fs.writeFileSync(${JSON.stringify(holderPidFile)}, String(holder.pid));`,
+      // 64 MiB + 4096 bytes on stderr, then stay: the holder keeps the pipes
+      // open after the upload-pack is killed.
+      'spawn("sh", ["-c", "head -c 67112960 /dev/zero | tr \'\\\\0\' \'x\' >&2"], { stdio: ["ignore", "ignore", "inherit"] });',
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+  fs.writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${holderScript}"\n`, "utf8");
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
+  cleanup.pidFiles.push(pidFile, holderPidFile);
+  return { pidFile, holderPidFile };
+}
+
+test("fetch ends at the output bound while a pipe holder outside the group still lives", async () => {
+  const root = tmp("git-batch-timeout-flood-holder-");
+  const repo = setupClonedRepo(root, "a-flood");
+  const stand = floodWithPipeHolder(root, repo);
+  const { done } = runChild([CLI, "fetch", scan(root), "--only", "a-flood", "--json"]);
+  let finished = false;
+  done.then(() => {
+    finished = true;
+  });
+  const holderPid = await waitForPid(stand.holderPidFile);
+  try {
+    assert.ok(
+      await until(() => finished, 15000),
+      "git-batch must end long before the default time limit"
+    );
+    const result = await done;
+    assert.equal(result.code, 1);
+    assert.match(
+      JSON.parse(result.out).results[0].error,
+      /a-flood: git fetch printed more than 64 MiB; git-batch stops reading there/
+    );
+    assert.ok(alive(holderPid), "the holder outside the group still lives");
+  } finally {
+    try {
+      process.kill(holderPid, "SIGKILL");
+    } catch (error) {
+      // gone
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Option given twice, shared fetches, and the terminal of a limited git
 

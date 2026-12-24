@@ -2453,6 +2453,20 @@ test("sync of a failed merge reports the actions that ran and the branch it is o
   assert.equal(lines[1], "  git fetch --all --prune -> git checkout --end-of-options main");
 });
 
+test("sync text row of a successful switch names the previous branch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-success-previous-text-"));
+  const repo = setupClonedRepo(root, "feature-repo");
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature"]);
+
+  const run = runBin(["sync", root]);
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.split("\n");
+  assert.ok(
+    lines[0].startsWith("feature-repo: outcome=ok current=main previous=feature "),
+    JSON.stringify(lines)
+  );
+});
+
 test("sync of a failed merge from a detached HEAD names the commit it switched from", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-detached-"));
   const repo = setupClonedRepo(root, "stale-main");
@@ -2475,6 +2489,27 @@ test("sync of a failed merge from a detached HEAD names the commit it switched f
   assert.match(entry.error, /fast-forward|diverging/i);
   assert.equal(entry.currentBranch, "main");
   assert.equal(entry.previousBranch, featureSha);
+});
+
+test("sync switching away from a branch without any commit carries no previousBranch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-unborn-previous-"));
+  const { originPath } = setupClonedRepo(root, "source");
+  const repoPath = path.join(root, "unborn");
+  git(root, ["init", "-q", "-b", "fresh", repoPath]);
+  git(repoPath, ["remote", "add", "origin", originPath]);
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 0, run.stderr);
+  const entry = JSON.parse(run.stdout).results.find((candidate) => candidate.repo === "unborn");
+  assert.equal(entry.outcome, "ok");
+  assert.equal(entry.currentBranch, "main");
+  // The unborn branch has no ref to check out, so it is not named.
+  assert.equal(entry.previousBranch, undefined);
+  assert.equal("previousBranch" in entry, false);
+  assert.ok(
+    entry.actions.some((action) => action.command === "git checkout -b main --track --end-of-options origin/main"),
+    JSON.stringify(entry.actions)
+  );
 });
 
 // A symbolic link below the root that names a repository is input git-batch

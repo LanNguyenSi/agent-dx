@@ -1049,6 +1049,10 @@ async function fetchForSync(repo, options, context) {
   // branch name "detached". Null for an ordinary branch, including one
   // really called "detached".
   let detachedSha = null;
+  // A HEAD on a branch without any commit: the branch name has no ref
+  // behind it, so naming it as the previous branch would send the reader
+  // to a checkout that cannot run. The merge phase leaves it out.
+  const unborn = Boolean(status.unborn);
   try {
     if (!status.clean && !options.includeDirty) {
       result.outcome = "skipped_dirty";
@@ -1105,7 +1109,7 @@ async function fetchForSync(repo, options, context) {
       );
     }
 
-    return { result, mergeTarget: targetBranch, detachedSha };
+    return { result, mergeTarget: targetBranch, detachedSha, unborn };
   } catch (error) {
     return { result: repoError(repo, error, result) };
   }
@@ -1116,7 +1120,7 @@ async function fetchForSync(repo, options, context) {
 // of the result collected so far: the fetch phase's actions, the branch the
 // checkout really landed on, and the fields read before the merge.
 async function mergeForSync(repo, pending, options) {
-  const { result, mergeTarget, detachedSha } = pending;
+  const { result, mergeTarget, detachedSha, unborn } = pending;
   if (!mergeTarget) {
     return result;
   }
@@ -1134,8 +1138,9 @@ async function mergeForSync(repo, pending, options) {
       // taken before currentBranch is overwritten. A detached HEAD has no
       // branch name, so the commit it pointed at is named instead; a branch
       // really called "detached" keeps its name, because detachedSha is
-      // only set for a HEAD the status marker said was detached.
-      if (startingBranch !== mergeTarget) {
+      // only set for a HEAD the status marker said was detached. A branch
+      // without any commit has no ref to check out, so it is not named.
+      if (startingBranch !== mergeTarget && !unborn) {
         result.previousBranch = detachedSha || startingBranch;
       }
       result.currentBranch = mergeTarget;
@@ -1195,7 +1200,7 @@ function collectRepoStatus(repoPath) {
   const raw = runGit(repoPath, ["status", "--porcelain", "--branch"]);
   const lines = raw.stdout.trim() ? raw.stdout.trim().split("\n") : [];
   const branchLine = lines.shift() || "";
-  const { branch, detached } = parseBranchLine(branchLine);
+  const { branch, detached, unborn } = parseBranchLine(branchLine);
   const counts = {
     staged: 0,
     unstaged: 0,
@@ -1227,6 +1232,7 @@ function collectRepoStatus(repoPath) {
   return {
     branch,
     detached,
+    unborn: Boolean(unborn),
     counts,
     clean:
       counts.staged === 0 && counts.unstaged === 0 && counts.untracked === 0
@@ -1245,7 +1251,7 @@ function parseBranchLine(branchLine) {
   const branchText = branchLine.slice(3);
   if (branchText.startsWith("No commits yet on ")) {
     const unbornBranch = branchText.slice("No commits yet on ".length);
-    return { branch: unbornBranch.split("...")[0], detached: false };
+    return { branch: unbornBranch.split("...")[0], detached: false, unborn: true };
   }
 
   if (branchText.startsWith("HEAD (no branch)")) {
@@ -1419,7 +1425,9 @@ async function executeGitCommand(repoPath, args, options, result) {
   // observe or delay them.
   //
   // Only a fetch gets a time limit: checkout and merge are never stopped
-  // half way. The limit is the third argument of the runner.
+  // half way by it. The output limit applies to every call through this
+  // runner, so a checkout or merge that prints past it is stopped there.
+  // The time limit is the third argument of the runner.
   const runner = options.gitRunner || runGitAsync;
   try {
     const execution = await runner(
@@ -2544,6 +2552,5 @@ module.exports = {
   runSync,
   terminalSafe,
   GIT_MAX_BUFFER,
-  PACKAGE_VERSION,
   gitLimits
 };
