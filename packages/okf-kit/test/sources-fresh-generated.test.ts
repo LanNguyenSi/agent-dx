@@ -270,7 +270,51 @@ describe("v0.2 generated.at freshness", () => {
     expect(findings).toHaveLength(2);
     const messages = findings.map((f) => f.message).join("\n");
     expect(messages).toContain("STALE");
-    expect(messages).toContain("re-stamp moved backwards");
+    // The current stamp comes from `generated.at`, so the warning names
+    // that key (as STALE does), not the `timestamp` the previous value
+    // came from.
+    expect(messages).toContain(
+      "re-stamp moved backwards: `generated.at` 2026-01-05T00:00:00.000Z -> 2026-01-02T00:00:00.000Z in the doc's last commit",
+    );
+    expect(messages).not.toContain("re-stamp moved backwards: timestamp");
+  });
+
+  it("a re-stamp from an earlier `generated.at` back to `timestamp` names `timestamp` in the backwards warning", () => {
+    // The reverse migration: the current stamp comes from `timestamp`,
+    // so the warning keeps the plain `timestamp` wording byte for byte.
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2026-01-03T00:00:00Z",
+    );
+    writeV02Index(repo);
+    repo.commitFile(
+      "bundle/doc.md",
+      docContent({
+        type: "concept",
+        sources: ["source.ts"],
+        generated: { by: "okf-kit/0.19.0", at: "2026-01-05T00:00:00Z" },
+      }),
+      "2026-01-04T00:00:00Z",
+    );
+    repo.commitFile(
+      "bundle/doc.md",
+      docContent({
+        type: "concept",
+        sources: ["source.ts"],
+        timestamp: "2026-01-02T00:00:00Z",
+      }),
+      "2026-01-06T00:00:00Z",
+    );
+
+    const findings = sourcesFreshRule.run(
+      loadBundle(bundleDirOf(repo), repo.dir),
+    );
+    expect(findings).toHaveLength(2);
+    const messages = findings.map((f) => f.message).join("\n");
+    expect(messages).toContain(
+      "re-stamp moved backwards: timestamp 2026-01-05T00:00:00.000Z -> 2026-01-02T00:00:00.000Z in the doc's last commit",
+    );
   });
 
   it("a same-instant rewrite from timestamp into generated.at is a rewrite, not a re-stamp", () => {
@@ -308,7 +352,47 @@ describe("v0.2 generated.at freshness", () => {
     expect(findings).toHaveLength(2);
     const messages = findings.map((f) => f.message).join("\n");
     expect(messages).toContain("STALE");
-    expect(messages).toContain("re-stamp did not move the timestamp forward");
+    // The current stamp comes from `generated.at`, so the notice names
+    // that key, not the `timestamp` the previous value came from.
+    expect(messages).toContain(
+      're-stamp did not move the `generated.at` forward: "2026-01-01T00:00:00Z" was rewritten as "2026-01-01T00:00:00Z" in the doc\'s last commit, but both name the same instant (2026-01-01T00:00:00.000Z), so this is not a re-verification',
+    );
+  });
+
+  it("a same-instant rewrite from `generated.at` back to `timestamp` keeps the `timestamp` wording", () => {
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2026-01-02T00:00:00Z",
+    );
+    writeV02Index(repo);
+    repo.commitFile(
+      "bundle/doc.md",
+      docContent({
+        type: "concept",
+        sources: ["source.ts"],
+        generated: { by: "okf-kit/0.19.0", at: "2026-01-01T00:00:00Z" },
+      }),
+      "2026-01-01T12:00:00Z",
+    );
+    repo.commitFile(
+      "bundle/doc.md",
+      docContent({
+        type: "concept",
+        sources: ["source.ts"],
+        timestamp: "2026-01-01T00:00:00Z",
+      }),
+      "2026-01-03T00:00:00Z",
+    );
+
+    const findings = sourcesFreshRule.run(
+      loadBundle(bundleDirOf(repo), repo.dir),
+    );
+    expect(findings).toHaveLength(2);
+    const messages = findings.map((f) => f.message).join("\n");
+    expect(messages).toContain(
+      're-stamp did not move the timestamp forward: "2026-01-01T00:00:00Z" was rewritten as "2026-01-01T00:00:00Z" in the doc\'s last commit, but both name the same instant (2026-01-01T00:00:00.000Z), so this is not a re-verification',
+    );
   });
 
   it("falls back to timestamp when generated.at is absent (v0.2 bundle, timestamp-only doc)", () => {

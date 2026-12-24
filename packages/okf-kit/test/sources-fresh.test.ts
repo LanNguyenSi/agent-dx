@@ -253,6 +253,54 @@ describe("sources-fresh", () => {
     }
   });
 
+  it("a doc re-stamped together with its source stays fresh after a later commit of a glob-matching sibling", () => {
+    // The doc's own name is a glob pattern (`a[b].md` matches `ab.md`), so
+    // a `git log -- bundle/a[b].md` without the literal prefix reads the
+    // sibling's later commit as the doc's own last commit and judges the
+    // re-stamp against the wrong commit: the co-commit re-stamp turns into
+    // a false STALE. The doc's own history must be read literally.
+    repo.commitFiles(
+      [
+        {
+          relPath: "bundle/a[b].md",
+          content: docContent({
+            type: "concept",
+            timestamp: "2026-01-01T00:00:00Z",
+            sources: ["source.ts"],
+          }),
+        },
+        { relPath: "source.ts", content: "export const a = 1;\n" },
+      ],
+      "2026-01-01T00:00:00Z",
+    );
+    repo.commitFiles(
+      [
+        {
+          relPath: "bundle/a[b].md",
+          content: docContent({
+            type: "concept",
+            timestamp: "2026-01-15T00:00:00Z",
+            sources: ["source.ts"],
+          }),
+        },
+        { relPath: "source.ts", content: "export const a = 2;\n" },
+      ],
+      "2026-02-01T00:00:00Z",
+    );
+    repo.commitFile(
+      "bundle/ab.md",
+      docContent({
+        type: "concept",
+        timestamp: "2026-03-01T00:00:00Z",
+        sources: ["source.ts"],
+      }),
+      "2026-03-01T00:00:00Z",
+    );
+
+    const ctx = loadBundle(path.join(repo.dir, "bundle"), repo.dir);
+    expect(sourcesFreshRule.run(ctx)).toEqual([]);
+  });
+
   it("flags a missing or unparseable timestamp as a notice, not STALE, exactly once per doc", () => {
     repo.commitFile("a.ts", "export const a = 1;\n", "2026-01-01T00:00:00Z");
     repo.commitFile("b.ts", "export const b = 1;\n", "2026-01-01T00:00:00Z");
@@ -689,7 +737,8 @@ describe("sources-fresh", () => {
     // finding this test asserts.
     const stubRunGit: RunGit = (args) => {
       if (args[0] !== "log") return null;
-      return args[args.length - 1] === "doc.md"
+      const last = args[args.length - 1];
+      return last === "doc.md" || last === ":(literal)doc.md"
         ? String(docEpoch)
         : String(stubEpoch);
     };

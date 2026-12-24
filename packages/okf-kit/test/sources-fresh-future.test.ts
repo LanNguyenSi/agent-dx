@@ -279,6 +279,86 @@ describe("sources-fresh-future", () => {
     expect(findings[0].message).toContain("FUTURE-DATED");
   });
 
+  it("flags a glob-named doc stamped after its own last commit although a glob-matching sibling was committed later", () => {
+    // `bundle/a[b].md` as a pathspec matches `bundle/ab.md` too, so a
+    // `git log` without the literal prefix reads the sibling's later
+    // commit as the doc's own and misses the FUTURE-DATED verdict.
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2025-01-01T00:00:00Z",
+    );
+    repo.commitFile(
+      "bundle/a[b].md",
+      docContent({
+        type: "concept",
+        timestamp: "2026-01-02T00:00:00Z",
+        sources: ["source.ts"],
+      }),
+      "2026-01-01T00:00:00Z",
+    );
+    repo.commitFile(
+      "bundle/ab.md",
+      docContent({
+        type: "concept",
+        timestamp: "2026-01-10T00:00:00Z",
+        sources: ["source.ts"],
+      }),
+      "2026-01-10T00:00:00Z",
+    );
+
+    const ctx = loadBundle(path.join(repo.dir, "bundle"), repo.dir);
+    const findings = sourcesFreshFutureRule.run(ctx);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      ruleId: "sources-fresh-future",
+      severity: "warning",
+      file: "a[b].md",
+    });
+    expect(findings[0].message).toContain("FUTURE-DATED");
+  });
+
+  it("flags a colon-named doc stamped after its own last commit although the doc it reads as magic was committed later", () => {
+    // A doc named `:doc.md` at the bundle (repo) root: a `git log --`
+    // pathspec of `:doc.md` without the literal prefix reads pathspec
+    // magic and looks up `doc.md` instead, so the later `doc.md` commit
+    // would mask the FUTURE-DATED verdict. Committed as `./:doc.md`: the
+    // test's own `git add` must not read the leading `:` as magic either.
+    repo.commitFile(
+      "source.ts",
+      "export const a = 1;\n",
+      "2025-01-01T00:00:00Z",
+    );
+    repo.commitFile(
+      "./:doc.md",
+      docContent({
+        type: "concept",
+        timestamp: "2026-01-02T00:00:00Z",
+        sources: ["source.ts"],
+      }),
+      "2026-01-01T00:00:00Z",
+    );
+    repo.commitFile(
+      "doc.md",
+      docContent({
+        type: "concept",
+        timestamp: "2026-01-10T00:00:00Z",
+        sources: ["source.ts"],
+      }),
+      "2026-01-10T00:00:00Z",
+    );
+
+    const ctx = loadBundle(repo.dir, repo.dir);
+    const findings = sourcesFreshFutureRule.run(ctx);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      ruleId: "sources-fresh-future",
+      severity: "warning",
+      file: ":doc.md",
+    });
+    expect(findings[0].message).toContain("FUTURE-DATED");
+  });
+
   it("applies the doc-commit comparison to docs in bundle subdirectories", () => {
     repo.commitFile(
       "bundle/sub/doc.md",
