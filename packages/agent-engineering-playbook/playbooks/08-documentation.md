@@ -113,8 +113,6 @@ Teams using AI agents benefit from a dedicated `.ai/` directory at the project r
 
 Use [templates/ai-directory-template.md](../templates/ai-directory-template.md) to bootstrap the `.ai/` directory for a new project.
 
-See [ScaffoldKit](https://github.com/LanNguyenSi/scaffoldkit) for blueprints that generate `.ai/` automatically.
-
 ## Documentation Freshness
 
 Critical documents need owners.

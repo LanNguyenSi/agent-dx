@@ -8,7 +8,7 @@
 
 ## About the Author
 
-**Lan Nguyen Si** is a software developer focused on GovTech and open source. He builds tools at the intersection of AI-assisted software development and structured governance, including [project-forge](https://github.com/LanNguyenSi/project-forge), [depsight](https://github.com/LanNguyenSi/depsight), and the [Agent Engineering Playbook](../agent-engineering-playbook).
+**Lan Nguyen Si** is a software developer focused on GovTech and open source. He builds tools at the intersection of AI-assisted software development and structured governance, including [depsight](https://github.com/LanNguyenSi/depsight) and the [Agent Engineering Playbook](../agent-engineering-playbook).
 
 This playbook came from practice: real projects, real agents, real mistakes. This document itself was developed in dialogue between human and AI.
 
@@ -278,7 +278,6 @@ These examples come from real work with AI agents. Not thought experiments.
 ## Further Reading
 
 - **[Agent Engineering Playbook](../agent-engineering-playbook)**: full technical reference with checklists and templates
-- **[project-forge](https://github.com/LanNguyenSi/project-forge)**: greenfield scaffolding with built-in gates
 - **[depsight](https://github.com/LanNguyenSi/depsight)**: security and dependency health for brownfield
 
 ## Operational Artifacts
