@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so its bare filenames are searched up to the root and a symlink that leads
   out of the root is reported as not checked. Any other bundle inside the root,
   or equal to it, resolves as before. A symlink in a bundle outside the root is
-  followed wherever it leads, now also when it passes through the root on the
-  way.
+  followed wherever it leads, now also through a link to the root; a citation
+  into a root that lies below the bundle is held to the root.
 
 ## [0.31.0] - 2026-12-19
 
