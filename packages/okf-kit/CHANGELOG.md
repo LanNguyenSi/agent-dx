@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in another case on a case-insensitive file system, now counts as inside it,
   so its bare filenames are searched up to the root and a symlink that leads
   out of the root is reported as not checked. Any other bundle inside the root,
-  or equal to it, resolves as before.
+  or equal to it, resolves as before. A symlink in a bundle outside the root is
+  followed wherever it leads, now also when it passes through the root on the
+  way.
 
 ## [0.31.0] - 2026-12-19
 

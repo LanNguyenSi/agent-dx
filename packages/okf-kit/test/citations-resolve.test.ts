@@ -3948,6 +3948,8 @@ describe("citations-resolve and prose-line-references: where a candidate is look
         [`${OKF}/same.ts`]: "plain.ts",
         "repo/pkg/docs/up.ts": "../../../out/secret.ts",
       },
+      // Enters the bundle by its alias when the bundle is typed through one.
+      sources: [`../../names/alias/${OKF}/file.ts`],
       docs: {
         "doc.md": {
           "file.ts": NOT_CHECKED,
@@ -4002,6 +4004,14 @@ describe("citations-resolve and prose-line-references: where a candidate is look
         "bundle through a link to it",
         "bundle through a link to its parent",
       ],
+    },
+    {
+      name: "bundle that is a link inside the root",
+      root: "repo",
+      bundle: "repo/pkg/sub",
+      files: ["repo/pkg/okf/next.ts"],
+      links: { "repo/pkg/sub": "okf" },
+      docs: { "doc.md": { "next.ts": "repo/pkg/okf/next.ts" } },
     },
     {
       // The names start with the root's and the bundle's name: inside is
@@ -4059,16 +4069,19 @@ describe("citations-resolve and prose-line-references: where a candidate is look
       name: "root below the bundle",
       root: "kb/code",
       bundle: "kb",
-      files: ["kb/near.ts", "kb/code/inner.ts", "above.ts"],
+      files: ["kb/near.ts", "kb/code/inner.ts", "above.ts", "out/secret.ts"],
+      links: { "kb/code/leak.ts": "../../out/secret.ts" },
       docs: {
         "code/sub/doc.md": {
           "inner.ts": "kb/code/inner.ts",
+          "leak.ts": NOT_CHECKED,
           "near.ts": MISSING,
           "above.ts": MISSING,
         },
         "doc.md": {
           "near.ts": "kb/near.ts",
           "inner.ts": "kb/code/inner.ts",
+          "code/leak.ts": NOT_CHECKED,
           "above.ts": MISSING,
         },
       },
@@ -4365,6 +4378,12 @@ describe("citations-resolve and prose-line-references: where a candidate is look
         "parent.ts:9": "../../names/parent/parent.ts",
         "package.ts:9": "pkg/package.ts",
       },
+    ],
+    [
+      // Both the directory and its parent are known under two names.
+      "bundle that is a link inside the root",
+      "bundle through a link to its parent",
+      { "next.ts:9": "../../names/parent/sub/next.ts" },
     ],
     [
       "bundle outside the root",
