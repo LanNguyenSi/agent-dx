@@ -66,7 +66,10 @@ are neither started nor able to change the result. `--submodule=short` is
 git's default; with `diff.submodule=diff` the changes inside a submodule
 are therefore not read, only the change of its commit id. A program named
 in `core.fsmonitor` is not started. The diff is taken with
-`--src-prefix=a/ --dst-prefix=b/`, so `diff.noprefix`,
+`--no-color`, `--inter-hunk-context=0` and
+`--src-prefix=a/ --dst-prefix=b/`, so `color.ui` and `color.diff` do not
+colour the diff, `diff.interHunkContext` does not merge hunks or show
+the context lines between them, and `diff.noprefix`,
 `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` do not change
 the paths read from it.
 

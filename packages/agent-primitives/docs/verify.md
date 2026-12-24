@@ -370,7 +370,7 @@ tools' default text output emits cursor-movement or other non-SGR
 escape sequences). eslint 10
 (a devDependency, used only for the `eslint` detector's test fixtures)
 requires Node `^20.19.0 || ^22.13.0 || >=24`,
-narrower than the `>=20` this package itself requires; that floor
+narrower than the `>=22` this package itself requires; that floor
 applies to developing this package, not to a caller running the built CLI.
 
 A check whose output shows that no test ran is not `pass`. When a check's
@@ -705,7 +705,9 @@ package and exported as `agent-primitives/schemas/evidence-envelope.json`;
   opens the file again and truncates it without `--evidence-append`, and
   naming the file itself without the flag replaces it on both. With
   `--evidence-append`, macOS cannot read a redirected `/dev/stderr` or
-  `/dev/stdout` back and reports `evidence_write_failed`. A target that is
+  `/dev/stdout` back and reports `evidence_write_failed`; on macOS the
+  log has to be named directly instead of `/dev/stderr` or `/dev/stdout`.
+  A target that is
   not a regular file (a pipe, a terminal) is written with no mode asked for
   it.
 - An evidence file that cannot be written (also with `--evidence-append`: a

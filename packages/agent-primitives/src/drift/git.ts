@@ -270,7 +270,10 @@ export function isShallowRepository(git: GitRun): boolean {
  * starting a second `git diff` in a submodule, which takes neither flag.
  * The header prefixes are given, so no `diff.noprefix`,
  * `diff.mnemonicPrefix`, `diff.srcPrefix` or `diff.dstPrefix` changes the
- * paths `parseDiff.ts` reads. */
+ * paths `parseDiff.ts` reads. `--inter-hunk-context=0` keeps
+ * `diff.interHunkContext` from merging hunks and showing the context
+ * lines between them, which `parseDiff.ts` does not count and so would
+ * shift the line of every removal after the first in a merged hunk. */
 export function diffText(
   git: GitRun,
   base: string,
@@ -280,6 +283,7 @@ export function diffText(
     "diff",
     "--no-color",
     "-U0",
+    "--inter-hunk-context=0",
     "--no-ext-diff",
     "--no-textconv",
     "--submodule=short",

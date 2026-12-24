@@ -586,6 +586,222 @@ describe("hygiene", () => {
     expect(r.findings).toEqual([]);
   });
 
+  /** Removes a loose blob object, so `git show` can no longer read it
+   * while the tree and commit that name it stay intact. */
+  function dropBlob(repo: string, sha: string): void {
+    const file = path.join(
+      repo,
+      ".git",
+      "objects",
+      sha.slice(0, 2),
+      sha.slice(2),
+    );
+    expect(fs.existsSync(file)).toBe(true);
+    fs.rmSync(file);
+  }
+
+  it.each([
+    {
+      name: "the base version",
+      blobRev: (base: string) => `${base}:test/a.test.ts`,
+      revision: (base: string) => `at ${base}`,
+    },
+    {
+      name: "the head version",
+      blobRev: () => "HEAD:test/a.test.ts",
+      revision: () => "at HEAD",
+    },
+  ])(
+    "warns when it cannot read $name of a changed test file, without changing status",
+    ({ blobRev, revision }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      write(
+        repo,
+        "test/a.test.ts",
+        'it("one", () => {});\nit("two", () => {});\n',
+      );
+      commitAll(repo);
+      dropBlob(repo, git(repo, ["rev-parse", blobRev(base)]).trim());
+
+      const r = hygiene({ cwd: repo, base });
+      expect(r.status).toBe("ok");
+      expect(r.findings).toEqual([]);
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings[0]).toContain("test/a.test.ts");
+      expect(r.warnings[0]).toContain(revision(base));
+      expect(r.warnings[0]).toContain("test cases were not compared");
+    },
+  );
+
+  it("adds no such warning for a test file it reads", () => {
+    const repo = initRepo();
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    write(
+      repo,
+      "test/a.test.ts",
+      'it("one", () => {});\nit("two", () => {});\ntest("three", () => {});\nit("four", () => {});\n',
+    );
+    commitAll(repo);
+    const r = hygiene({ cwd: repo, base });
+    expect(r.status).toBe("ok");
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("does not warn for a submodule whose path looks like a test path", () => {
+    const lib = fs.mkdtempSync(
+      path.join(os.tmpdir(), "agent-primitives-hygiene-sub-"),
+    );
+    tmpDirs.push(lib);
+    git(lib, ["init", "-q"]);
+    git(lib, ["config", "user.email", "test@example.com"]);
+    git(lib, ["config", "user.name", "test"]);
+    write(lib, "lib.txt", "one\n");
+    git(lib, ["add", "-A"]);
+    git(lib, ["commit", "-q", "-m", "one"]);
+    const first = git(lib, ["rev-parse", "HEAD"]).trim();
+    write(lib, "lib.txt", "two\n");
+    git(lib, ["add", "-A"]);
+    git(lib, ["commit", "-q", "-m", "two"]);
+    const repo = initRepo();
+    git(repo, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      "-q",
+      lib,
+      "test/sub",
+    ]);
+    git(repo, ["commit", "-q", "-m", "submodule at two"]);
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    git(path.join(repo, "test/sub"), ["checkout", "-q", first]);
+    git(repo, ["add", "test/sub"]);
+    git(repo, ["commit", "-q", "-m", "submodule at one"]);
+
+    const r = hygiene({ cwd: repo, base });
+    expect(r.status).toBe("ok");
+    expect(r.warnings.join("\n")).not.toContain("test cases were not compared");
+  });
+
+  /** Stages a gitlink (mode `160000`) at `target` for a commit that is
+   * not present in the object store. */
+  function setGitlink(repo: string, target: string, sha: string): void {
+    git(repo, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${sha},${target}`,
+    ]);
+  }
+
+  it.each([
+    { kind: "replaced by a gitlink", mode: {} },
+    { kind: "replaced by a gitlink", mode: { staged: true } },
+    { kind: "replaced by a gitlink", mode: { worktree: true } },
+    { kind: "changed gitlink", mode: {} },
+    { kind: "changed gitlink", mode: { staged: true } },
+    { kind: "changed gitlink", mode: { worktree: true } },
+  ])("handles a test path $kind in mode $mode", ({ kind, mode }) => {
+    const repo = initRepo();
+    const replaced = kind === "replaced by a gitlink";
+    const target = replaced ? "test/a.test.ts" : "test/g.test.ts";
+    let base = git(repo, ["rev-parse", "HEAD"]).trim();
+    if (!replaced) {
+      setGitlink(repo, target, "1".repeat(40));
+      git(repo, ["commit", "-q", "-m", "gitlink at one"]);
+      base = git(repo, ["rev-parse", "HEAD"]).trim();
+    }
+    if (replaced && !mode.staged) {
+      fs.rmSync(path.join(repo, target));
+      if (mode.worktree) fs.mkdirSync(path.join(repo, target));
+    }
+    if (!replaced && mode.worktree) {
+      fs.mkdirSync(path.join(repo, target), { recursive: true });
+    }
+    // The replacing gitlink names a commit this repository has: `git show`
+    // prints it, and a message that quotes the tests reads like the file.
+    const present = git(repo, [
+      "commit-tree",
+      `${base}^{tree}`,
+      "-m",
+      'it("one", () => {});\nit("two", () => {});\nit("three", () => {});',
+    ]).trim();
+    setGitlink(repo, target, replaced ? present : "2".repeat(40));
+    if (!mode.staged && !mode.worktree) {
+      git(repo, ["commit", "-q", "-m", "gitlink change"]);
+    }
+    const r = hygiene({ cwd: repo, base, ...mode });
+    expect(r.warnings.join("\n")).not.toContain("test cases were not compared");
+    if (replaced) {
+      expect(r.status).toBe("fail");
+      expect(r.findings).toHaveLength(1);
+      expect(r.findings[0]).toMatchObject({
+        kind: "test_cases_dropped",
+        path: target,
+        baseCases: 3,
+        headCases: 0,
+        droppedNames: ["one", "two", "three"],
+      });
+    } else {
+      expect(r.status).toBe("ok");
+      expect(r.findings).toEqual([]);
+    }
+  });
+
+  it.each([
+    { left: ["one", "two", "three"], findings: [] },
+    { left: ["one"], findings: [{ baseCases: 3, headCases: 1 }] },
+  ])(
+    "counts the cases on disk ($left) under --worktree when the index holds a gitlink",
+    ({ left, findings }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      setGitlink(repo, "test/a.test.ts", "1".repeat(40));
+      write(
+        repo,
+        "test/a.test.ts",
+        left.map((name) => `it("${name}", () => {});\n`).join(""),
+      );
+      const r = hygiene({ cwd: repo, base, worktree: true });
+      expect(r.warnings.join("\n")).not.toContain("were not compared");
+      expect(r.findings).toHaveLength(findings.length);
+      expect(r.findings).toMatchObject(findings);
+    },
+  );
+
+  it("warns for an unreadable staged test file whose name matches a gitlink neighbour", () => {
+    const repo = initRepo();
+    write(
+      repo,
+      "test/s?.test.ts",
+      'it("one", () => {});\nit("two", () => {});\n',
+    );
+    git(repo, ["add", "test/s?.test.ts"]);
+    setGitlink(repo, "test/s0.test.ts", "1".repeat(40));
+    git(repo, ["commit", "-q", "-m", "pattern file and gitlink"]);
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    write(repo, "test/s?.test.ts", 'it("one", () => {});\n');
+    const stagedBlob = git(repo, [
+      "hash-object",
+      "-w",
+      "test/s?.test.ts",
+    ]).trim();
+    git(repo, [
+      "update-index",
+      "--cacheinfo",
+      `100644,${stagedBlob},test/s?.test.ts`,
+    ]);
+    dropBlob(repo, stagedBlob);
+    const r = hygiene({ cwd: repo, base, staged: true });
+    expect(r.status).toBe("ok");
+    expect(r.findings).toEqual([]);
+    const warning = r.warnings.find((w) => w.includes("test/s?.test.ts"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("at (index)");
+    expect(warning).toContain("test cases were not compared");
+  });
+
   it("refuses every backup pattern in a committed range", () => {
     const repo = initRepo();
     const base = git(repo, ["rev-parse", "HEAD"]).trim();

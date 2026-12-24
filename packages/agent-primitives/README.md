@@ -179,7 +179,7 @@ node dist/cli.js doctor
 (vitest). Before pushing, run `npm run typecheck`, `npm run
 typecheck:test`, `npm run format:check` and `npm test`; CI runs all of
 them for this package (see the repository's
-[CONTRIBUTING.md](../../CONTRIBUTING.md)).
+[CONTRIBUTING.md](https://github.com/LanNguyenSi/agent-dx/blob/master/CONTRIBUTING.md)).
 
 Several suites (the guard, process-execution, probe and git-bounds
 suites among them) start real processes and deliberately orphan some of

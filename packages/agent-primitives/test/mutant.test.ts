@@ -1498,6 +1498,79 @@ describe("computeMutant: patch form multi-hunk diff excerpt", () => {
     }
   });
 
+  // The excerpt's `git diff --no-index` runs in a scratch directory, so
+  // only ambient (global / GIT_CONFIG_*) settings reach it. Each setting
+  // alone, and all of them together, must leave the excerpt unchanged:
+  // colour would drop it, inter-hunk context would merge the hunks, and
+  // mnemonic prefixes would rename its headers.
+  it.each([
+    { name: "color.ui=always", settings: [["color.ui", "always"]] },
+    { name: "color.diff=always", settings: [["color.diff", "always"]] },
+    {
+      name: "diff.interHunkContext=20",
+      settings: [["diff.interHunkContext", "20"]],
+    },
+    {
+      name: "diff.mnemonicPrefix=true",
+      settings: [["diff.mnemonicPrefix", "true"]],
+    },
+    {
+      name: "all four together",
+      settings: [
+        ["color.ui", "always"],
+        ["color.diff", "always"],
+        ["diff.interHunkContext", "20"],
+        ["diff.mnemonicPrefix", "true"],
+      ],
+    },
+  ])(
+    "keeps the applied-diff excerpt the same with $name",
+    async ({ settings }) => {
+      const { root, relPath, absFile, content } = initRepoWithLines(10);
+      const patchPath = path.join(root, "ambient-settings.patch");
+      writeSparsePatch(patchPath, relPath, [2, 6, 10], 10);
+      const saved: [string, string | undefined][] = [];
+      const save = (name: string): void => {
+        saved.push([name, process.env[name]]);
+      };
+      save("GIT_CONFIG_COUNT");
+      settings.forEach((_, i) => {
+        save(`GIT_CONFIG_KEY_${String(i)}`);
+        save(`GIT_CONFIG_VALUE_${String(i)}`);
+      });
+      process.env.GIT_CONFIG_COUNT = String(settings.length);
+      settings.forEach(([key, value], i) => {
+        process.env[`GIT_CONFIG_KEY_${String(i)}`] = key;
+        process.env[`GIT_CONFIG_VALUE_${String(i)}`] = value;
+      });
+      try {
+        const result = await computeMutant(
+          { form: "patch", file: absFile, patchPath },
+          { root, logDir: makeTmpDir(), originalContent: content },
+        );
+        expect(result.applicable).toBe(true);
+        if (!result.applicable) return;
+        expect(result.diff).toBeDefined();
+        expect(result.diffWarning).toBeUndefined();
+        expect(result.diff?.hunkCount).toBe(3);
+        expect(result.diff?.removed).toBe(3);
+        expect(result.diff?.added).toBe(3);
+        expect(result.diff?.changedLineCount).toBe(6);
+        expect(result.diff?.text).toContain("--- a/before/fixture.js");
+        expect(result.diff?.text).toContain("+++ b/after/fixture.js");
+        expect(result.diff?.text).not.toContain("\u001b");
+        expect(result.diff?.text).toContain("function fn2() { return 200; }");
+        expect(result.diff?.text).toContain("function fn6() { return 600; }");
+        expect(result.diff?.text).toContain("function fn10() { return 1000; }");
+      } finally {
+        for (const [name, value] of saved) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+    },
+  );
+
   it("surfaces a `diffWarning` (and no `diff`) when the applied-diff excerpt's own `git diff --no-index` fails, and `step.ts` folds it into `warnings`", async () => {
     const { root, relPath, absFile, content } = initRepoWithLines(10);
     const patchPath = path.join(root, "warning-path.patch");

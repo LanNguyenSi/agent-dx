@@ -3,7 +3,8 @@
 Installs this package's own skill document into a harness's skill
 directory, so an agent working in the target repository is told when to
 reach for each agent-primitives command (`probe`, `verify`, `doctor`,
-`drift`, `hygiene`, `snapshot`/`delta`; see `assets/skill/SKILL.md`).
+`init`, `drift`, `snapshot`, `delta`, `hygiene`, `worktree`, `patch`,
+`guard`; see `assets/skill/SKILL.md`).
 Part of the [agent-primitives](../README.md) CLI.
 
 ```bash

@@ -95,8 +95,20 @@ its content equals the base, so it yields no finding.
 rules the index path follows: a path must stay inside the repository root
 and its directory must not resolve outside it through a symlink; a symlink
 is read as its target text (what the index stores for it), never followed;
-a directory or submodule is unreadable and skipped like an unreadable index
-entry; a file deleted in the working tree counts as deleted.
+a directory that git still reports as changed is unreadable and draws a
+warning like an unreadable index entry, unless the index holds a submodule
+entry for its path (see below); a file that git reports as deleted
+in the working tree, also one replaced by an empty directory, counts as
+deleted. A readable file counts with its own test cases even when the index
+holds a submodule entry for its path.
+
+When a changed test file's base or head version cannot be read, `hygiene`
+adds a warning naming the file and the revision it could not read, saying
+its test cases were not compared; status and exit code are unchanged. A
+submodule (a gitlink entry) at the base is skipped without a warning, since
+it never held test cases, but a test file replaced by a gitlink at the head
+counts as zero test cases at the head, so the drop is reported like a
+deletion.
 
 ## How git is run
 
@@ -114,7 +126,10 @@ commit is made from (for `git commit <path>` and `git commit -a` not the
 repository's own index file), so `hygiene --staged` judges what that commit
 will hold. It is read as given, also when `-C` names another repository.
 
-A program named in `core.fsmonitor` is not started. Each git call is
+A program named in `core.fsmonitor` is not started. A clean filter
+configured for the repository (`filter.<driver>.clean`) runs when git
+compares the working tree, so a `--worktree` comparison can see the
+filtered content; `hygiene` does not switch it off. Each git call is
 limited to 300 s. A call that reaches the limit ends the command with a
 `usage_error` (exit `2`) that names the git subcommand and the limit; it
 is never read as "not found" or "no such file", nor turned into a warning.
