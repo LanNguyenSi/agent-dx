@@ -1,5 +1,5 @@
 import { FrictionDb, type InsertFrictionInput } from "../db.js";
-import { defaultDbPath } from "../paths.js";
+import { defaultDbPath, refuseBlankConfigPath } from "../paths.js";
 import type { Severity } from "../types.js";
 import { maybeSyncExport } from "./sync-export.js";
 
@@ -22,6 +22,7 @@ export interface LogCommandOutput {
 }
 
 export function runLog(input: LogCommandInput): LogCommandOutput {
+  refuseBlankConfigPath(input.configPath);
   const dbPath = input.dbPath ?? defaultDbPath();
   const db = new FrictionDb(dbPath);
   try {

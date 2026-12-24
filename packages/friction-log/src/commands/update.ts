@@ -1,5 +1,5 @@
 import { FrictionDb } from "../db.js";
-import { defaultDbPath } from "../paths.js";
+import { defaultDbPath, refuseBlankConfigPath } from "../paths.js";
 import { maybeSyncExport } from "./sync-export.js";
 import type { FrictionStatus } from "../types.js";
 
@@ -16,6 +16,7 @@ export interface UpdateCommandOutput {
 }
 
 export function runUpdate(input: UpdateCommandInput): UpdateCommandOutput {
+  refuseBlankConfigPath(input.configPath);
   const dbPath = input.dbPath ?? defaultDbPath();
   const db = new FrictionDb(dbPath);
   try {

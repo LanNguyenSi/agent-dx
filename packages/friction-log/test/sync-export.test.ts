@@ -862,3 +862,417 @@ describe("digest --include-peers", () => {
     }
   }, 120_000);
 });
+
+const CLI_TEST_MS = 40_000;
+const CLI_KILL_MS = 15_000;
+
+describe("CLI --config on log, scan, import, update and rm (real process)", () => {
+  interface CliSetup {
+    dir: string;
+    dbPath: string;
+    flagConfig: string;
+    envConfig: string;
+    defaultConfig: string;
+    exports: Record<
+      "flag" | "variable" | "default",
+      { path: string; origin: string }
+    >;
+  }
+
+  function cli(
+    setup: CliSetup,
+    args: string[],
+    extraEnv: NodeJS.ProcessEnv = {},
+    input?: string,
+  ) {
+    return spawnSync(
+      process.execPath,
+      ["--import", "tsx", join(PKG, "src", "cli.ts"), ...args],
+      {
+        cwd: PKG,
+        env: {
+          HOME: setup.dir,
+          PATH: process.env["PATH"],
+          XDG_CONFIG_HOME: join(setup.dir, "xdg"),
+          XDG_DATA_HOME: join(setup.dir, "data"),
+          ...extraEnv,
+        },
+        encoding: "utf8",
+        timeout: CLI_KILL_MS,
+        input,
+      },
+    );
+  }
+
+  function makeSetup(): CliSetup {
+    const dir = mkdtempSync(join(tmpdir(), "friction-log-cli-config-"));
+    const writeConfig = (path: string, exportPath: string, origin: string) => {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(
+        path,
+        `sync_export:\n  path: ${JSON.stringify(exportPath)}\n  origin: ${origin}\n`,
+      );
+    };
+    const flagConfig = join(dir, "flag.yml");
+    const envConfig = join(dir, "env.yml");
+    const defaultConfig = join(dir, "xdg", "friction-log", "config.yml");
+    writeConfig(flagConfig, join(dir, "flag-export.json"), "flag-origin");
+    writeConfig(envConfig, join(dir, "env-export.json"), "env-origin");
+    writeConfig(
+      defaultConfig,
+      join(dir, "default-export.json"),
+      "default-origin",
+    );
+    return {
+      dir,
+      dbPath: join(dir, "db.sqlite"),
+      flagConfig,
+      envConfig,
+      defaultConfig,
+      exports: {
+        flag: { path: join(dir, "flag-export.json"), origin: "flag-origin" },
+        variable: { path: join(dir, "env-export.json"), origin: "env-origin" },
+        default: {
+          path: join(dir, "default-export.json"),
+          origin: "default-origin",
+        },
+      },
+    };
+  }
+
+  function sourceArgs(
+    setup: CliSetup,
+    source: "flag" | "variable" | "default",
+  ): { configArgs: string[]; env: NodeJS.ProcessEnv } {
+    if (source === "flag") {
+      return {
+        configArgs: ["--config", setup.flagConfig],
+        env: { FRICTION_LOG_CONFIG: setup.envConfig },
+      };
+    }
+    if (source === "variable") {
+      return { configArgs: [], env: { FRICTION_LOG_CONFIG: setup.envConfig } };
+    }
+    return { configArgs: [], env: {} };
+  }
+
+  function seedId(setup: CliSetup): number {
+    const r = cli(setup, [
+      "log",
+      "--title",
+      "seed",
+      "--db",
+      setup.dbPath,
+      "--config",
+      join(setup.dir, "missing.yml"),
+    ]);
+    expect(r.status).toBe(0);
+    const m = /friction id=(\d+)/.exec(r.stdout);
+    expect(m).not.toBeNull();
+    return Number(m![1]);
+  }
+
+  function runCommand(
+    setup: CliSetup,
+    command: string,
+    configArgs: string[],
+    env: NodeJS.ProcessEnv,
+  ) {
+    const db = ["--db", setup.dbPath];
+    if (command === "log") {
+      return cli(
+        setup,
+        ["log", "--title", "cli row", ...db, ...configArgs],
+        env,
+      );
+    }
+    if (command === "scan") {
+      const transcript = join(setup.dir, "s1.jsonl");
+      writeScanTranscript(transcript);
+      return cli(
+        setup,
+        [
+          "scan",
+          "--transcript",
+          transcript,
+          "--session",
+          "s1",
+          ...db,
+          ...configArgs,
+        ],
+        env,
+      );
+    }
+    if (command === "import") {
+      const importDir = join(setup.dir, "memory");
+      mkdirSync(importDir, { recursive: true });
+      writeFileSync(
+        join(importDir, "a.md"),
+        "---\ntitle: imported friction\n---\nbody\n",
+      );
+      return cli(setup, ["import", importDir, ...db, ...configArgs], env);
+    }
+    if (command === "update") {
+      return cli(
+        setup,
+        [
+          "update",
+          String(seedId(setup)),
+          "--status",
+          "resolved",
+          ...db,
+          ...configArgs,
+        ],
+        env,
+      );
+    }
+    return cli(setup, ["rm", String(seedId(setup)), ...db, ...configArgs], env);
+  }
+
+  function readExport(path: string): {
+    origin: string;
+    records: Array<Record<string, unknown>>;
+  } {
+    return JSON.parse(readFileSync(path, "utf8")) as {
+      origin: string;
+      records: Array<Record<string, unknown>>;
+    };
+  }
+
+  const COMMANDS = ["log", "scan", "import", "update", "rm"] as const;
+  const SOURCES = ["flag", "variable", "default"] as const;
+
+  it.each(COMMANDS.flatMap((c) => SOURCES.map((s) => [c, s] as const)))(
+    "%s reads sync_export from the %s config source",
+    (command, source) => {
+      const setup = makeSetup();
+      try {
+        const { configArgs, env } = sourceArgs(setup, source);
+        const r = runCommand(setup, command, configArgs, env);
+        expect(r.status).toBe(0);
+        const expected = setup.exports[source];
+        expect(existsSync(expected.path)).toBe(true);
+        const payload = readExport(expected.path);
+        expect(payload.origin).toBe(expected.origin);
+        expect(payload.records).toHaveLength(command === "rm" ? 0 : 1);
+        if (command === "update") {
+          expect(payload.records[0].status).toBe("resolved");
+        }
+        for (const other of SOURCES) {
+          if (other !== source) {
+            expect(existsSync(setup.exports[other].path)).toBe(false);
+          }
+        }
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    "scan --stdin-payload carries --config through the payload branch",
+    () => {
+      const setup = makeSetup();
+      try {
+        const transcript = join(setup.dir, "stdin.jsonl");
+        writeScanTranscript(transcript);
+        const r = cli(
+          setup,
+          [
+            "scan",
+            "--stdin-payload",
+            "--db",
+            setup.dbPath,
+            "--config",
+            setup.flagConfig,
+          ],
+          { FRICTION_LOG_CONFIG: setup.envConfig },
+          JSON.stringify({
+            session_id: "stdin-session",
+            transcript_path: transcript,
+          }),
+        );
+        expect(r.status).toBe(0);
+        expect(readExport(setup.exports.flag.path).origin).toBe("flag-origin");
+        expect(existsSync(setup.exports.variable.path)).toBe(false);
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it.each(COMMANDS.flatMap((c) => ["", "   "].map((v) => [c, v] as const)))(
+    "%s with blank --config %j refuses before storing, whatever FRICTION_LOG_CONFIG says",
+    (command, blank) => {
+      const setup = makeSetup();
+      try {
+        const r = runCommand(setup, command, ["--config", blank], {
+          FRICTION_LOG_CONFIG: setup.envConfig,
+        });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain("config path is empty");
+        if (command === "update" || command === "rm") {
+          const db = new FrictionDb(setup.dbPath);
+          try {
+            expect(db.listFrictions({ limit: 100 })).toHaveLength(1);
+            expect(db.listFrictions({ limit: 100 })[0].status).toBe("open");
+          } finally {
+            db.close();
+          }
+        } else {
+          expect(existsSync(setup.dbPath)).toBe(false);
+        }
+        for (const s of SOURCES) {
+          expect(existsSync(setup.exports[s].path)).toBe(false);
+        }
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it.each(["", "   "] as const)(
+    "scan --silent with blank --config %j prints one stderr line, exits 0, stores nothing",
+    (blank) => {
+      const setup = makeSetup();
+      try {
+        const r = cli(
+          setup,
+          [
+            "scan",
+            "--silent",
+            "--stdin-payload",
+            "--db",
+            setup.dbPath,
+            "--config",
+            blank,
+          ],
+          { FRICTION_LOG_CONFIG: setup.envConfig },
+          "{}",
+        );
+        expect(r.status).toBe(0);
+        expect(r.stderr.trim().split("\n")).toHaveLength(1);
+        expect(r.stderr).toContain("config path is empty");
+        expect(existsSync(setup.dbPath)).toBe(false);
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    "log with a missing --config file stores the row, exports nothing, and ignores FRICTION_LOG_CONFIG",
+    () => {
+      const setup = makeSetup();
+      try {
+        const r = cli(
+          setup,
+          [
+            "log",
+            "--title",
+            "missing config",
+            "--db",
+            setup.dbPath,
+            "--config",
+            join(setup.dir, "no-such.yml"),
+          ],
+          { FRICTION_LOG_CONFIG: setup.envConfig },
+        );
+        expect(r.status).toBe(0);
+        expect(existsSync(setup.exports.variable.path)).toBe(false);
+        const db = new FrictionDb(setup.dbPath);
+        try {
+          expect(db.listFrictions({ limit: 100 })).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    "log with an unreadable --config leaves the change in place, warns, and exits 0",
+    () => {
+      const setup = makeSetup();
+      try {
+        const broken = join(setup.dir, "broken.yml");
+        writeFileSync(broken, "sinks: hello\n");
+        const r = cli(setup, [
+          "log",
+          "--title",
+          "broken config",
+          "--db",
+          setup.dbPath,
+          "--config",
+          broken,
+        ]);
+        expect(r.status).toBe(0);
+        expect(r.stderr).toContain("sync-export write-through failed");
+        const db = new FrictionDb(setup.dbPath);
+        try {
+          expect(db.listFrictions({ limit: 100 })).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it.each([
+    ["   ", "   ", "flag", "flag-origin"],
+    ["   ", "env-origin-override", "flag", "env-origin-override"],
+    ["env-override.json", "   ", "env-override.json", "flag-origin"],
+    [
+      "env-override.json",
+      "env-origin-override",
+      "env-override.json",
+      "env-origin-override",
+    ],
+  ] as const)(
+    "blank sync-export env counts as unset (path=%j origin=%j)",
+    (envPathValue, envOriginValue, expectedFile, expectedOrigin) => {
+      const setup = makeSetup();
+      try {
+        const r = cli(
+          setup,
+          [
+            "log",
+            "--title",
+            "env blank",
+            "--db",
+            setup.dbPath,
+            "--config",
+            setup.flagConfig,
+          ],
+          {
+            FRICTION_LOG_SYNC_EXPORT_PATH:
+              envPathValue === "   "
+                ? envPathValue
+                : join(setup.dir, envPathValue),
+            FRICTION_LOG_SYNC_EXPORT_ORIGIN: envOriginValue,
+          },
+        );
+        expect(r.status).toBe(0);
+        const expected =
+          expectedFile === "flag"
+            ? setup.exports.flag.path
+            : join(setup.dir, expectedFile);
+        expect(readExport(expected).origin).toBe(expectedOrigin);
+        expect(existsSync(join(setup.dir, "   "))).toBe(false);
+      } finally {
+        rmSync(setup.dir, { recursive: true, force: true });
+      }
+    },
+    CLI_TEST_MS,
+  );
+});

@@ -14,7 +14,7 @@ interface FileOptions {
 }
 ```
 
-Sink-specific configuration lives in `~/.config/friction-log/config.yml` (override with `FRICTION_LOG_CONFIG=/path` or `--config /path`). An unset, empty or whitespace-only `FRICTION_LOG_CONFIG` or `XDG_CONFIG_HOME` counts as unset and the default path is used; an empty or whitespace-only `--config` is an error that names the empty path. CLI overrides via `--sink-opt key=value` (repeatable) win on key collision. Heuristic value coercion: commas split into arrays, `true`/`false`/`null` are literal, integers parse as numbers, prefix `s:` for a literal that would otherwise coerce.
+Sink-specific configuration lives in `~/.config/friction-log/config.yml` (override with `FRICTION_LOG_CONFIG=/path` or `--config /path`). The config file is chosen in this order: `--config` when given; else `FRICTION_LOG_CONFIG` when set and not blank; else `$XDG_CONFIG_HOME/friction-log/config.yml`, or `~/.config/friction-log/config.yml` when `XDG_CONFIG_HOME` is unset or blank. An unset, empty or whitespace-only `FRICTION_LOG_CONFIG` or `XDG_CONFIG_HOME` counts as unset and the default path is used; an empty or whitespace-only `--config` is an error that names the empty path. `log`, `scan` (including with `--stdin-payload`), `import`, `update` and `rm` accept `--config` too, for the config their write-through export reads, with the same order and blank rule. CLI overrides via `--sink-opt key=value` (repeatable) win on key collision. Heuristic value coercion: commas split into arrays, `true`/`false`/`null` are literal, integers parse as numbers, prefix `s:` for a literal that would otherwise coerce.
 
 ## `markdown-file` (default)
 
