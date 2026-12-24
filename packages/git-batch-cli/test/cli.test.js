@@ -2779,3 +2779,52 @@ test("a GIT_CONFIG naming an empty file does not hide a repository hook from the
   assert.equal(JSON.parse(run.stdout).results[0].outcome, "ok");
   assert.equal(fs.existsSync(path.join(markerDir, "ran")), false);
 });
+
+// A child whose `.git` is empty or damaged is not a repository git can
+// read, and git must not walk up to the repository that contains the
+// scanned folder instead. The child gets an error row and the outer
+// repository keeps its branch.
+test("a child with an empty or damaged .git errors instead of acting on the repository above the scanned root", () => {
+  const variants = [
+    [
+      "empty .git directory",
+      (gitDir) => {
+        fs.mkdirSync(gitDir, { recursive: true });
+      }
+    ],
+    [
+      ".git without HEAD",
+      (gitDir) => {
+        fs.mkdirSync(path.join(gitDir, "objects"), { recursive: true });
+        fs.mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+        fs.writeFileSync(path.join(gitDir, "config"), "", "utf8");
+      }
+    ]
+  ];
+  for (const [label, damage] of variants) {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-damaged-dotgit-")));
+    const outer = setupClonedRepo(base, "outer");
+    git(outer.repoPath, ["checkout", "-b", "feature"]);
+    const root = path.join(outer.repoPath, "ws");
+    const child = path.join(root, "child");
+    fs.mkdirSync(child, { recursive: true });
+    damage(path.join(child, ".git"));
+
+    for (const command of ["status", "sync"]) {
+      const run = runBin([command, root, "--json"]);
+      assert.equal(run.status, 1, `${label} ${command}: ${run.stdout}${run.stderr}`);
+      const payload = JSON.parse(run.stdout);
+      assert.equal(payload.repoCount, 1, `${label} ${command}`);
+      assert.equal(payload.results.length, 1, `${label} ${command}`);
+      assert.equal(payload.results[0].repo, "child", `${label} ${command}`);
+      assert.equal(payload.results[0].path, child, `${label} ${command}`);
+      assert.equal(payload.results[0].outcome, "error", `${label} ${command}`);
+      assert.ok(payload.results[0].error, `${label} ${command}`);
+      assert.equal(
+        git(outer.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature",
+        `${label} ${command}: the outer repository keeps its branch`
+      );
+    }
+  }
+});

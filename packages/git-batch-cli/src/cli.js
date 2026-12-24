@@ -377,7 +377,8 @@ function helpText() {
     "Batch commands for all git repositories directly below a folder.",
     "A symbolic link below that folder is never followed: one that names a",
     "repository is listed with outcome skipped_symlink, any other link is no",
-    "repository and is left out.",
+    "repository and is left out. The same holds for a child, or the root",
+    "under --include-current, whose .git entry is a symbolic link.",
     "",
     "Usage:",
     "  git-batch [command] [root] [options]",
@@ -1841,6 +1842,26 @@ function hardenedGit(repoPath, args, extraOptions) {
   const inherited = { ...process.env, ...extraOptions.env };
   for (const name of DROPPED_GIT_ENV_VARS) {
     delete inherited[name];
+  }
+  // Stop git walking up past the repository: a child whose `.git` is empty
+  // or damaged would otherwise find the repository that contains the
+  // scanned folder and act on it. The ceiling is the parent of the
+  // repository, in front of any inherited value. git compares the ceiling
+  // with the physical working directory, so use the real path of the
+  // parent; keep the spelled one when it cannot be resolved. A parent
+  // containing the delimiter cannot be expressed in this variable, so
+  // the ceiling is left to the inherited value alone then.
+  const ceilingParent = path.dirname(path.resolve(repoPath));
+  let realCeilingParent = ceilingParent;
+  try {
+    realCeilingParent = fs.realpathSync(ceilingParent);
+  } catch {
+    // keep the spelled parent
+  }
+  if (!realCeilingParent.includes(path.delimiter)) {
+    env.GIT_CEILING_DIRECTORIES = inherited.GIT_CEILING_DIRECTORIES
+      ? `${realCeilingParent}${path.delimiter}${inherited.GIT_CEILING_DIRECTORIES}`
+      : realCeilingParent;
   }
   if (inherited.GIT_PROXY_COMMAND !== undefined) {
     // The operator's own proxy setting: git then ignores core.gitProxy.
