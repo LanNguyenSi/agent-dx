@@ -3820,7 +3820,9 @@ describe("citations-resolve: resolution bound (repo root and bundle)", () => {
     );
     try {
       const repo = path.join(base, "repo");
-      const bundle = path.join(base, "bundle");
+      // Named so the bundle's path starts with the root's name: inside
+      // must be judged by path components, not by a string prefix.
+      const bundle = path.join(base, "repo-bundle");
       const docDir = path.join(bundle, "sub");
       fs.mkdirSync(docDir, { recursive: true });
       fs.mkdirSync(repo, { recursive: true });
@@ -3833,7 +3835,7 @@ describe("citations-resolve: resolution bound (repo root and bundle)", () => {
       );
       fs.writeFileSync(path.join(base, "secret.md"), "# Top\n\ncontent\n");
       fs.writeFileSync(
-        path.join(base, "bundle", "near.ts"),
+        path.join(base, "repo-bundle", "near.ts"),
         "export const near = 1;\n",
       );
       fs.writeFileSync(

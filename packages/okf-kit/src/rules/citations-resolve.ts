@@ -1387,34 +1387,36 @@ function isFile(p: string): boolean {
  * is not lexically under `root` is therefore first judged by the real path
  * of its directory (see `isFile` below): when that directory really lies
  * inside the repository root, the candidate is walked from the physical
- * root like any other. Only a candidate that lies inside the bundle
- * directory is looked up as it always was. Every other candidate is
- * refused without touching the file, so a resolution step can never read
- * a file whose directory really lies outside the repository root and
- * whose path lies outside the bundle -- not through the ancestor climb,
- * not through a `sources` entry or a prior mention written with `..`,
- * and not through any other step that goes through this probe.
+ * root like any other. There is exactly one bound per run: a bundle that
+ * really lies inside the root has the root as its only bound, and a bundle
+ * that really lies outside it has the root and, in addition, its own
+ * directory -- a candidate inside that directory is looked up as it always
+ * was. Every other candidate is refused without touching the file, so a
+ * resolution step can never read a file above the bound -- not through the
+ * ancestor climb, not through a `sources` entry or a prior mention written
+ * with `..`, and not through any other step that goes through this probe.
+ * A candidate lexically inside a bundle that really lies inside the root
+ * whose directory really lies outside the root goes through a link leading
+ * out of the repository, and is refused as leaving the repository.
  */
 interface FileProbe {
   isFile(p: string): boolean;
   /** True once any candidate was refused because it leaves the repository. */
   outside: boolean;
-  /** Whether `dir` is the repository root, spelled however it was spelled. */
-  atRoot(dir: string): boolean;
 }
 
 /** What a probe keeps for one repository root: built once per run. */
 interface ProbeRoot {
   root: string;
   bound: Bound;
-  /** `realpath` of a spelled path, or `null` when it cannot be resolved. */
-  real: Map<string, string | null>;
   /** The repository root with its symbolic links resolved, via `realpathSync.native`. */
   realRoot: string;
   /** The `realRoot` as its own bound, for a candidate judged by real path. */
   nativeBound: Bound;
   /** `realpathSync.native` of a spelled directory, or `null` when it cannot be resolved. */
   nativeReal: Map<string, string | null>;
+  /** Whether a bundle directory really lies outside the root, keyed by its spelling. */
+  bundleOutside: Map<string, boolean>;
 }
 
 const probeRoots = new WeakMap<BasenameCache, Map<string, ProbeRoot>>();
@@ -1437,10 +1439,10 @@ function probeRootFor(root: string, cache: BasenameCache): ProbeRoot {
     entry = {
       root,
       bound,
-      real: new Map(),
       realRoot,
       nativeBound: { spelled: realRoot, physical: realRoot },
       nativeReal: new Map(),
+      bundleOutside: new Map(),
     };
     byRoot.set(root, entry);
   }
@@ -1462,36 +1464,20 @@ function nativeRealOf(pr: ProbeRoot, dir: string): string | null {
 }
 
 /**
- * `candidate` spelled under the repository's physical root, when one of its
- * ancestors (shallowest first, so before anything inside the repository) is
- * the repository under another spelling; `null` when none is. Only the
- * ancestors of the repository root are ever resolved on disk, never a part
- * that lies inside it.
+ * Whether `bundleDir` really lies outside the root: its real path, and the
+ * root's, both via `realpathSync.native`, with equality counting as inside.
+ * Decided once per run, cached in `ProbeRoot.bundleOutside` by the spelling
+ * the caller passed. A bundle directory that cannot be resolved is treated
+ * as outside, so its own contents keep the plain lookup.
  */
-function aliasUnder(pr: ProbeRoot, candidate: string): string | null {
-  const top = path.parse(candidate).root;
-  const parts = candidate
-    .slice(top.length)
-    .split(path.sep)
-    .filter((part) => part !== "");
-  let spelled = top;
-  for (let i = 0; i < parts.length; i += 1) {
-    spelled = path.join(spelled, parts[i]);
-    let real = pr.real.get(spelled);
-    if (real === undefined) {
-      try {
-        real = fs.realpathSync(spelled);
-      } catch {
-        real = null;
-      }
-      pr.real.set(spelled, real);
-    }
-    if (real === null) return null;
-    if (real === pr.bound.physical) {
-      return path.join(pr.bound.physical, ...parts.slice(i + 1));
-    }
+function bundleIsOutside(pr: ProbeRoot, bundleDir: string): boolean {
+  let outside = pr.bundleOutside.get(bundleDir);
+  if (outside === undefined) {
+    const real = nativeRealOf(pr, bundleDir);
+    outside = real === null || !isInside(pr.realRoot, real);
+    pr.bundleOutside.set(bundleDir, outside);
   }
-  return null;
+  return outside;
 }
 
 function makeFileProbe(
@@ -1502,10 +1488,6 @@ function makeFileProbe(
   const pr = probeRootFor(root, cache);
   const probe: FileProbe = {
     outside: false,
-    atRoot(dir) {
-      if (path.resolve(dir) === path.resolve(root)) return true;
-      return !isInside(root, dir) && aliasUnder(pr, dir) === pr.bound.physical;
-    },
     isFile(p) {
       let kind: ReturnType<typeof fileWithin>;
       if (isInside(root, p)) {
@@ -1523,13 +1505,23 @@ function makeFileProbe(
             pr.nativeBound,
             path.join(dirReal, path.basename(p)),
           );
-        } else if (isInside(bundleDir, p)) {
-          // (3) Inside the bundle directory: as before, a plain lookup.
+        } else if (bundleIsOutside(pr, bundleDir) && isInside(bundleDir, p)) {
+          // (3) Only for a bundle outside the root: inside its directory,
+          // as before, a plain lookup.
           return isFile(p);
         } else {
-          // (4) Outside both bounds: refused without touching the file,
-          // and without setting `outside`, so the citation is reported
-          // as a missing file rather than as not checked.
+          // (4) Outside the bound: refused without touching the file. For
+          // a bundle inside the root, a candidate lexically inside the
+          // bundle whose directory really lies outside the root goes
+          // through a link leading out of the repository, so it is
+          // reported as not checked; otherwise it is a missing file.
+          if (
+            dirReal !== null &&
+            !bundleIsOutside(pr, bundleDir) &&
+            isInside(bundleDir, p)
+          ) {
+            probe.outside = true;
+          }
           return false;
         }
       }
@@ -1661,10 +1653,10 @@ function findLogEntryScopeStart(content: string, beforeIndex: number): number {
  * For a bare (no `/`) citedPath, tries doc-relative first, then each
  * ancestor directory of the doc, nearest first, up to and including `root`.
  * The climb itself has no bundle bound: `probe.isFile` refuses every
- * candidate whose directory really lies outside the repository root and
- * whose path lies outside the bundle directory, so the climb may walk
- * past the bundle (when it lies outside `root`) without looking at a
- * file above it. Returns the first real file found, or `null`. See the
+ * candidate above the one bound for the run (the root, and for a bundle
+ * outside the root its directory as well), so the climb may walk past
+ * the bundle (when it lies outside `root`) without looking at a file
+ * above it. Returns the first real file found, or `null`. See the
  * "Path resolution" doc block above (step 2) for why this runs before
  * the plain repo-root-relative lookup: a same-named file closer to the
  * citing doc (e.g. a package's own `README.md`) should win over one
@@ -1681,7 +1673,7 @@ function resolveViaAncestorClimb(
   for (;;) {
     const candidate = path.resolve(dir, citedPath);
     if (probe.isFile(candidate)) return candidate;
-    if (path.resolve(dir) === resolvedRoot || probe.atRoot(dir)) {
+    if (path.resolve(dir) === resolvedRoot) {
       return null;
     }
     const parent = path.dirname(dir);
@@ -1709,11 +1701,10 @@ function resolveViaAncestorClimb(
  * `priorScopeStart` bounds step 5's backward scan (see
  * `findLogEntryScopeStart`); it defaults to 0, the whole-doc scan.
  *
- * `bundleDir` is required: it is the second bound of the probe's `isFile`
- * lookup, the bundle directory whose contents a citation may resolve
- * into when the candidate lies outside the repository root. Omitting it
- * would silently widen every lookup to the whole file system, so every
- * caller must pass the bundle directory it is scanning.
+ * `bundleDir` is required: for a bundle that really lies outside the
+ * root it is the probe's second bound, the bundle directory whose
+ * contents a citation may resolve into when the candidate lies outside
+ * the repository root.
  */
 export function resolveCitation(
   cache: BasenameCache,

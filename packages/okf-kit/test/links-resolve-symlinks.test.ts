@@ -732,7 +732,67 @@ describe("links-resolve and symlinks", () => {
         );
         expect(findings).toEqual(row.inside("alias.md"));
       });
+
+      it("warns for a directory link that leads out of the repository and does not look at its target", () => {
+        // Line 1 of the file behind the link is blank: following it would
+        // report that, refusing it reports not checked.
+        fs.writeFileSync(path.join(outside, "secret.ts"), "\nsecret\n");
+        fs.symlinkSync(outside, path.join(bundle, "linkdir"));
+        const { findings, touched } = runRule(
+          row.rule,
+          row.files("linkdir/secret.ts"),
+          repo,
+          row.prepare,
+          aliasBundle,
+        );
+        expect(findings).toEqual(row.outside("linkdir/secret.ts"));
+        expectNothingOutsideTheRepository(touched);
+      });
     });
+
+    describe.each(ROWS)(
+      "$name, bundle reached through a link to a subdirectory of the repository",
+      (row) => {
+        it("warns for a directory link that leads out of the repository and does not look at its target", () => {
+          const subHome = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), "okf-kit-subalias-")),
+          );
+          try {
+            fs.symlinkSync(path.join(repo, "docs"), path.join(subHome, "docs"));
+            const subBundle = path.join(subHome, "docs", "okf");
+            fs.writeFileSync(path.join(outside, "secret.ts"), "\nsecret\n");
+            fs.symlinkSync(outside, path.join(bundle, "linkdir"));
+            const { findings, touched } = runRule(
+              row.rule,
+              row.files("linkdir/secret.ts"),
+              repo,
+              row.prepare,
+              subBundle,
+            );
+            expect(findings).toEqual(row.outside("linkdir/secret.ts"));
+            // The only access above the repository is resolving the
+            // ancestors of the repository; spellings through the
+            // subdirectory link count as their physical paths.
+            expect(touched.length).toBeGreaterThan(0);
+            for (const p of touched) {
+              const abs = path.resolve(p);
+              const docs = path.join(subHome, "docs");
+              const physical =
+                abs === docs || abs.startsWith(docs + path.sep)
+                  ? path.join(path.join(repo, "docs"), path.relative(docs, abs))
+                  : abs;
+              const rel = path.relative(repo, physical);
+              const inside = rel !== ".." && !rel.startsWith(".." + path.sep);
+              const ancestor =
+                path.relative(physical, repo).split(path.sep)[0] !== "..";
+              expect(inside || ancestor).toBe(true);
+            }
+          } finally {
+            fs.rmSync(subHome, { recursive: true, force: true });
+          }
+        });
+      },
+    );
 
     describe("frontmatter-refs-resolve", () => {
       const derivedFrom = {
