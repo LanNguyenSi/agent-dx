@@ -14,10 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An empty or whitespace-only `FRICTION_LOG_SYNC_EXPORT_PATH` or `FRICTION_LOG_SYNC_EXPORT_ORIGIN` now counts as unset, so the config file's `sync_export` value applies instead of writing a file with a blank name or exporting a blank origin. A set value of either still wins over the config file. See [Sync-export](docs/sync-export.md).
+- An empty or whitespace-only `CLAUDE_HOME` now counts as unset, so `init` looks for the Claude Code directory at `~/.claude` and installs the Stop-hook there instead of skipping it. A set `CLAUDE_HOME` still wins. See [Command reference](docs/commands.md).
+- `init` no longer suggests `friction-log file 1 --sink <name>` while that sink's section in `config.yml` still holds a scaffold placeholder (`owner/repo`, the example `apiBase`, `<uuid>` or `<team-uuid>`): its next steps say to fill in `sinks.<name>` in the config file first. A section already filled in keeps the suggested command, as do `markdown-file` and `stdout-json`. See [Command reference](docs/commands.md).
 - `log` prints an error once, as `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled, and a message of the database itself (such as `file is not a database`) comes without it. The exit code stays 1.
 
 ### Security
 
+- A `config.yml` that `init` creates is now `0600`, and every directory `init` creates for it is `0700`, whatever the umask, so a `token` or `apiKey` in the file is readable by the user only. An existing `config.yml` and existing directories keep their mode, so a file an older release created `0644` needs `chmod 600` once; Claude Code's `settings.json` is decided as before. See [Sinks](docs/sinks.md) and [Command reference](docs/commands.md).
 - `file --sink linear` and `file --sink agent-tasks` (mode `rest`) now refuse a configured `http` URL whose host is not loopback, before any request, so the API key or bearer token and the friction text are sent to the configured URL only over `https`, to this machine over `http`, or over `http` when you ask for it. An `http` URL to `localhost`, `127.0.0.0/8` or `[::1]`, `https` URLs, the default Linear endpoint and `mode: mcp-emit` are unchanged. To keep filing to a server you reach over `http` in a private network, set `allowHttp: true` in that sink's config section or pass `--sink-opt allowHttp=true`; a `--sink-opt` value wins over config. An empty, unparseable or non-`http`/`https` URL is still refused. See [Sinks](docs/sinks.md).
 
 ## [0.8.2] - 2026-12-23

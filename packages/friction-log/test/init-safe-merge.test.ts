@@ -695,7 +695,12 @@ describe("runInit keeps config comments and ignores default_sink", () => {
       detect: detectFor(null),
     });
     expect(out.defaultSink).toBe("linear");
-    expect(out.nextSteps.join("\n")).toContain("--sink linear");
+    expect(out.nextSteps.join("\n")).toContain(
+      `Fill in sinks.linear in ${configPath} first.`,
+    );
+    expect(out.nextSteps.join("\n")).not.toContain(
+      "friction-log file 1 --sink linear",
+    );
     expect(readFileSync(configPath, "utf8")).not.toContain("default_sink");
   });
 
@@ -833,6 +838,131 @@ describe("runInit writes config.yml and settings.json atomically", () => {
       }
     },
   );
+});
+
+describe("runInit creates a private config.yml", () => {
+  let savedUmask: number;
+  beforeEach(() => {
+    savedUmask = process.umask(0o022);
+  });
+  afterEach(() => {
+    process.umask(savedUmask);
+  });
+  const modeOf = (path: string) => statSync(path).mode & 0o777;
+
+  it.each([0o022, 0o077])(
+    "a new config.yml in new directories is 0600 inside 0700 under umask %o",
+    async (umask) => {
+      process.umask(umask);
+      const rootMode = modeOf(workDir);
+      const configPath = join(workDir, "a", "b", "config.yml");
+      await runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: false,
+        detect: detectFor(null),
+      });
+      expect(modeOf(configPath)).toBe(0o600);
+      expect(modeOf(join(workDir, "a"))).toBe(0o700);
+      expect(modeOf(join(workDir, "a", "b"))).toBe(0o700);
+      expect(modeOf(workDir)).toBe(rootMode);
+    },
+  );
+
+  it("leaves an existing directory and an existing config.yml at their mode", async () => {
+    const dir = join(workDir, "already");
+    mkdirSync(dir);
+    chmodSync(dir, 0o755);
+    const configPath = join(dir, "config.yml");
+    writeFileSync(configPath, "# mine\nsome_key: 1\n");
+    chmodSync(configPath, 0o644);
+    await runInit({
+      configPath,
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: false,
+      detect: detectFor(null),
+    });
+    expect(modeOf(dir)).toBe(0o755);
+    expect(modeOf(configPath)).toBe(0o644);
+  });
+
+  it("a new settings.json keeps the mode a plain create gives under umask 022", async () => {
+    process.umask(0o022);
+    const settings = join(workDir, "claude", "settings.json");
+    await runInit({
+      configPath: join(workDir, "config.yml"),
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: true,
+      detect: detectFor(settings),
+    });
+    expect(modeOf(settings)).toBe(0o644);
+    expect(modeOf(join(workDir, "claude"))).toBe(0o755);
+  });
+});
+
+describe("runInit next steps for a scaffold placeholder", () => {
+  const rows: Array<{
+    label: string;
+    sink:
+      | "markdown-file"
+      | "stdout-json"
+      | "github-issues"
+      | "agent-tasks"
+      | "linear";
+    existing?: string;
+    fillIn: boolean;
+  }> = [
+    { label: "fresh github-issues", sink: "github-issues", fillIn: true },
+    { label: "fresh agent-tasks", sink: "agent-tasks", fillIn: true },
+    { label: "fresh linear", sink: "linear", fillIn: true },
+    { label: "fresh markdown-file", sink: "markdown-file", fillIn: false },
+    { label: "fresh stdout-json", sink: "stdout-json", fillIn: false },
+    {
+      label: "github-issues already filled in",
+      sink: "github-issues",
+      existing: "sinks:\n  github-issues:\n    repo: real-org/real-repo\n",
+      fillIn: false,
+    },
+    {
+      label: "agent-tasks with only projectId still a placeholder",
+      sink: "agent-tasks",
+      existing:
+        "sinks:\n  agent-tasks:\n    mode: rest\n    apiBase: https://tasks.example.org\n    projectId: <uuid>\n",
+      fillIn: true,
+    },
+    {
+      label: "linear already filled in",
+      sink: "linear",
+      existing:
+        "sinks:\n  linear:\n    teamId: 11111111-2222-3333-4444-555555555555\n    state: Backlog\n",
+      fillIn: false,
+    },
+  ];
+
+  it.each(rows)("$label", async (row) => {
+    const configPath = join(workDir, "config.yml");
+    if (row.existing !== undefined) writeFileSync(configPath, row.existing);
+    const out = await runInit({
+      configPath,
+      sink: row.sink,
+      yes: true,
+      installStopHook: false,
+      detect: detectFor(null),
+    });
+    const steps = out.nextSteps.join("\n");
+    if (row.fillIn) {
+      expect(steps).toContain(
+        `Fill in sinks.${row.sink} in ${configPath} first.`,
+      );
+      expect(steps).not.toContain(`friction-log file 1 --sink ${row.sink}`);
+    } else {
+      expect(steps).toContain(`friction-log file 1 --sink ${row.sink}`);
+      expect(steps).not.toContain(`Fill in sinks.${row.sink}`);
+    }
+  });
 });
 
 describe("runInit names what it already wrote when the Stop-hook write fails", () => {
@@ -1108,5 +1238,59 @@ describe("init --install-stop-hook without a Claude Code directory (real CLI)", 
       'Stop-hook not installed. Run "friction-log scan" manually',
     );
     expect(r.stdout).not.toContain(claudeHome);
+  }, 40_000);
+});
+
+describe("init with a blank CLAUDE_HOME (real CLI)", () => {
+  const PKG = join(import.meta.dirname, "..");
+  const initCli = (claudeHome: string) => {
+    const configPath = join(workDir, "config.yml");
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(PKG, "src", "cli.ts"),
+        "init",
+        "--yes",
+        "--sink",
+        "markdown-file",
+        "--install-stop-hook",
+        "--config",
+        configPath,
+      ],
+      {
+        cwd: PKG,
+        env: { ...process.env, HOME: workDir, CLAUDE_HOME: claudeHome },
+        encoding: "utf8",
+        timeout: 15_000,
+      },
+    );
+    return { r, configPath };
+  };
+
+  it.each(["", "   "])(
+    "CLAUDE_HOME %j counts as unset and installs into ~/.claude",
+    (blank) => {
+      mkdirSync(join(workDir, ".claude"));
+      const { r } = initCli(blank);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("Stop-hook installed");
+      const settings = join(workDir, ".claude", "settings.json");
+      expect(readFileSync(settings, "utf8")).toContain(HOOK_CMD);
+    },
+    40_000,
+  );
+
+  it("a set CLAUDE_HOME wins over ~/.claude", () => {
+    const custom = join(workDir, "custom-claude");
+    mkdirSync(join(workDir, ".claude"));
+    mkdirSync(custom);
+    const { r } = initCli(custom);
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(custom, "settings.json"), "utf8")).toContain(
+      HOOK_CMD,
+    );
+    expect(existsSync(join(workDir, ".claude", "settings.json"))).toBe(false);
   }, 40_000);
 });
