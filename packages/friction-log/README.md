@@ -21,7 +21,7 @@ Two recurring patterns in agent-driven development go unaddressed by most toolin
 
 ## Install / quick start
 
-Install from npm (Node.js 22 or later):
+Install from npm (Node.js 22 or later). Linux and macOS are supported; Windows is not.
 
 ```bash
 npm i -g friction-log
@@ -51,7 +51,7 @@ cd packages/friction-log && npm install && npm run build
 node dist/cli.js --help
 ```
 
-A markdown record lands under `~/.local/share/friction-log/frictions/` with full frontmatter, ready to commit, paste into a chat, or pipe into another tool.
+A markdown record lands under `$XDG_DATA_HOME/friction-log/frictions/` (default `~/.local/share/friction-log/frictions/` when `XDG_DATA_HOME` is unset), or under `FRICTION_LOG_MARKDOWN_DIR` when that is set, with full frontmatter, ready to commit, paste into a chat, or pipe into another tool.
 
 ## Usage
 

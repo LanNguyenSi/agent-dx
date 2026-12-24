@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fchmodSync,
@@ -23,11 +24,12 @@ import {
   isMap,
   isNode,
   type Node,
+  parse as parseYaml,
   parseDocument,
   stringify as stringifyYaml,
 } from "yaml";
 import type { SinkName } from "../sinks/index.js";
-import { defaultConfigPath } from "../paths.js";
+import { defaultConfigPath, envPath } from "../paths.js";
 import { sanitizeForTerminalLine } from "../term.js";
 
 export type InitDefaultSink = SinkName;
@@ -139,8 +141,21 @@ export async function runInit(
   // init is run multiple times during onboarding.
   let configWritten = false;
   if (newConfig !== existing) {
-    mkdirSync(dirname(configPath), { recursive: true });
-    writeFileAtomic(configPath, newConfig);
+    mkdirPrivateDirs(dirname(configPath));
+    // Creating the directories can make a path that was read as absent
+    // resolve (e.g. `existing/new/../config.yml` with `new` just made):
+    // never overwrite a file that appeared in the meantime. A link's target
+    // is resolved by name, so it can exist although the link read as dangling.
+    if (
+      !configExistedBefore &&
+      (existsSync(configPath) || existsSync(resolveLinkTarget(configPath)))
+    ) {
+      throw new InitRefusalError(
+        `init: refusing to change ${sanitizeForTerminalLine(configPath)}: it appeared after it was read as absent. No file was written.`,
+        `Move the file aside and re-run, or merge the existing file by hand.`,
+      );
+    }
+    writeFileAtomic(configPath, newConfig, true);
     configWritten = true;
   }
 
@@ -177,6 +192,7 @@ export async function runInit(
       input.installStopHook === true && detected.claudeCodeSettingsPath === null
         ? (detected.claudeHome ?? claudeHomeDir())
         : null,
+      sinkSectionNeedsFillIn(newConfig, defaultSink),
     ),
   };
 }
@@ -198,16 +214,52 @@ function resolveLinkTarget(path: string): string {
   throw new Error(`init: too many levels of symbolic links at ${path}`);
 }
 
+/** Creates the directories on the way to `dir` that do not exist yet, each
+ * `0700` exactly, past the umask. A directory that already exists keeps the
+ * mode its owner gave it: only a level this call's own `mkdir` created is
+ * chmodded, level by level from the top, so a pre-existing or racing
+ * directory is never re-modelled and a strict umask cannot leave a level
+ * unreadable before the next one is made. The path is walked as given:
+ * `link/../x` means something else to the kernel than to `resolve`. The walk
+ * starts below the first level that exists: on a read-only file system mkdir
+ * can answer EROFS, not EEXIST, for a directory that is there. */
+function mkdirPrivateDirs(dir: string): void {
+  const chain: string[] = [];
+  let current = dir;
+  while (!existsSync(current)) {
+    chain.push(current);
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const path of chain.reverse()) {
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw err;
+    }
+    chmodSync(path, 0o700);
+  }
+}
+
 /** Writes through a temporary file in the target's directory and renames it
  * over the target, so a reader sees the old or the new content, never a
  * truncated file. The mode of an existing file is kept. A symbolic link stays
  * a link: its target gets the new content. A failed write leaves the old file
- * and no temporary file behind. */
-function writeFileAtomic(path: string, content: string): void {
+ * and no temporary file behind. A private write (config.yml) creates a new
+ * file `0600` and the directories it creates `0700`, whatever the umask;
+ * other writes keep the mode a plain create would give. */
+function writeFileAtomic(
+  path: string,
+  content: string,
+  privateFile = false,
+): void {
   const target = resolveLinkTarget(path);
-  mkdirSync(dirname(target), { recursive: true });
+  if (privateFile) mkdirPrivateDirs(dirname(target));
+  else mkdirSync(dirname(target), { recursive: true });
   try {
-    replaceFile(target, content);
+    replaceFile(target, content, privateFile);
   } catch (err) {
     // The raw error names the hidden temporary file; the user knows the
     // target. The directory must be writable: the temporary file lives there.
@@ -219,18 +271,28 @@ function writeFileAtomic(path: string, content: string): void {
   }
 }
 
-function replaceFile(target: string, content: string): void {
+function replaceFile(
+  target: string,
+  content: string,
+  privateFile = false,
+): void {
   const mode = existsSync(target) ? statSync(target).mode & 0o7777 : null;
   const tmp = join(
     dirname(target),
     `.${basename(target)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
   );
   // The creation mode of a new file is 0o666 under the umask, as for a plain
-  // write; an existing file's mode is set exactly, past the umask.
-  const fd = openSync(tmp, "wx", mode ?? 0o666);
+  // write; an existing file's mode is set exactly, past the umask. A private
+  // file is set to 0o600 exactly, past the umask too, when it is new.
+  const fd = openSync(
+    tmp,
+    "wx",
+    privateFile && mode === null ? 0o600 : (mode ?? 0o666),
+  );
   try {
     try {
       if (mode !== null) fchmodSync(fd, mode);
+      else if (privateFile) fchmodSync(fd, 0o600);
       const buf = Buffer.from(content, "utf8");
       let off = 0;
       while (off < buf.length) off += writeSync(fd, buf, off);
@@ -250,7 +312,7 @@ function replaceFile(target: string, content: string): void {
 }
 
 function claudeHomeDir(): string {
-  return process.env.CLAUDE_HOME ?? join(homedir(), ".claude");
+  return envPath("CLAUDE_HOME") ?? join(homedir(), ".claude");
 }
 
 /** Raised when `init` wrote `config.yml` and then could not write the Claude
@@ -568,15 +630,41 @@ export function mergeStopHook(
   return JSON.stringify(parsed, null, 2) + "\n";
 }
 
+/** Placeholder values init scaffolds for a sink that still has to be filled
+ * in by hand. A section holding any of them cannot be filed through yet. */
+const SCAFFOLD_PLACEHOLDERS = new Set<unknown>([
+  "owner/repo",
+  "https://agent-tasks.example.test",
+  "<uuid>",
+  "<team-uuid>",
+]);
+
+/** Looks at the values directly in the section, where init scaffolds them, as
+ * loadConfig reads them: aliases resolved, comments dropped, a `<<` key not
+ * merged. Parser warnings are off, because they quote the config's text. */
+function sinkSectionNeedsFillIn(
+  configYaml: string,
+  sink: InitDefaultSink,
+): boolean {
+  let section: unknown;
+  try {
+    section = parseYaml(configYaml, { logLevel: "error" })?.sinks?.[sink];
+  } catch {
+    return false;
+  }
+  return Object.values(section ?? {}).some((v) => SCAFFOLD_PLACEHOLDERS.has(v));
+}
+
 function buildNextSteps(
   sink: InitDefaultSink,
   configPath: string,
   stopHook: string | null,
   syncExport?: InitSyncExportInput,
   missingClaudeHome: string | null = null,
+  needsFillIn = false,
 ): string[] {
   const out: string[] = [];
-  out.push(`Configuration written to ${configPath}.`);
+  out.push(`Configuration written to ${sanitizeForTerminalLine(configPath)}.`);
   out.push(`Default sink: ${sink}.`);
   if (stopHook) {
     out.push(
@@ -601,7 +689,13 @@ function buildNextSteps(
     `  friction-log log --title "first friction" --tool "demo" --category tool-error`,
   );
   out.push(`  friction-log list`);
-  out.push(`  friction-log file 1 --sink ${sink}`);
+  if (needsFillIn) {
+    out.push(
+      `  Fill in sinks.${sink} in ${sanitizeForTerminalLine(configPath)} first.`,
+    );
+  } else {
+    out.push(`  friction-log file 1 --sink ${sink}`);
+  }
   return out;
 }
 

@@ -141,6 +141,25 @@ describe("CLI terminal escaping (real process)", () => {
   );
 
   it(
+    "init escapes the config path in every line",
+    () => {
+      const configPath = join(dir, `con${ESC}[31mfig.yml`);
+      const r = cli([
+        "init",
+        "--yes",
+        "--sink",
+        "linear",
+        "--config",
+        configPath,
+      ]);
+      expect(r.status).toBe(0);
+      expectNoRawControl(r.stdout);
+      expect(r.stdout).toContain("init: wrote ");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
     "digest --include-peers escapes the peer origin, path and error",
     () => {
       const configPath = join(dir, "digest-config.yml");
