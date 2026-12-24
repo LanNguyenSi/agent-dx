@@ -592,7 +592,6 @@ function scanDoc(
         sources,
         mention.text,
         mention.index,
-        0,
         bundleDir,
       );
       if (!resolution || "skip" in resolution) {
