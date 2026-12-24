@@ -720,8 +720,14 @@ describe("hygiene", () => {
       fs.mkdirSync(path.join(repo, target), { recursive: true });
     }
     // The replacing gitlink names a commit this repository has: `git show`
-    // prints that commit, with the test names in its diff.
-    setGitlink(repo, target, replaced ? base : "2".repeat(40));
+    // prints it, and a message that quotes the tests reads like the file.
+    const present = git(repo, [
+      "commit-tree",
+      `${base}^{tree}`,
+      "-m",
+      'it("one", () => {});\nit("two", () => {});\nit("three", () => {});',
+    ]).trim();
+    setGitlink(repo, target, replaced ? present : "2".repeat(40));
     if (!mode.staged && !mode.worktree) {
       git(repo, ["commit", "-q", "-m", "gitlink change"]);
     }
