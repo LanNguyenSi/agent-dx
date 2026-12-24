@@ -611,6 +611,52 @@ describe("prose-line-references", () => {
 
   // -- ATX headings and HTML comments --------------------------------------
 
+  it("a bundle outside the root does not bind a bare mention above the bundle, but still binds one at the bundle", () => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-prose-outside-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      const bundle = path.join(base, "bundle");
+      const docDir = path.join(bundle, "sub");
+      fs.mkdirSync(docDir, { recursive: true });
+      fs.mkdirSync(repo, { recursive: true });
+      // Line 2 is blank, so binding to this file would report
+      // blank-start-line instead of unresolvable.
+      fs.writeFileSync(
+        path.join(base, "secret.ts"),
+        "export const a = 1;\n\nexport const b = 2;\n",
+      );
+      fs.writeFileSync(
+        path.join(base, "bundle", "near.ts"),
+        "export const near = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(docDir, "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "`secret.ts` line 2.",
+          "",
+          "`near.ts` line 1.",
+          "",
+        ].join("\n"),
+      );
+      const ctx = loadBundle(bundle, repo);
+      ctx.proseLineReferences = { strict: false };
+      const findings = proseLineReferencesRule.run(ctx);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].message).toContain("`line 2`");
+      expect(findings[0].message).toContain("does not resolve to a real file");
+      expect(findings[0].message).toContain("[unresolvable]");
+      expect(findings[0].message).not.toContain("blank-start-line");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("an ATX heading's own 'Line N' is not extracted, nor is a line reference inside an HTML comment", () => {
     const ctx = loadHeadingComment();
     ctx.proseLineReferences = { strict: true };

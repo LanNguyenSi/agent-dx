@@ -3811,4 +3811,104 @@ describe("citations-resolve PHP and Drupal-extension targets", () => {
     expect(findings.filter((f) => f.severity === "warning")).toHaveLength(33);
     expect(findings.filter((f) => f.severity === "notice")).toHaveLength(10);
   });
+
+  // -- ancestor climb bounded by the bundle when it lies outside the root --
+
+  it("a bundle outside the root does not resolve a bare name above the bundle, but still resolves next to the doc, at the bundle, and at the root", () => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-outside-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      const bundle = path.join(base, "bundle");
+      const docDir = path.join(bundle, "sub");
+      fs.mkdirSync(docDir, { recursive: true });
+      fs.mkdirSync(repo, { recursive: true });
+      // Two levels above the doc, one above the bundle: line 2 is blank,
+      // so an unbounded climb would report blank-start-line with the
+      // file's path and length.
+      fs.writeFileSync(
+        path.join(base, "secret.ts"),
+        "export const a = 1;\n\nexport const b = 2;\n",
+      );
+      fs.writeFileSync(
+        path.join(base, "bundle", "near.ts"),
+        "export const near = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(docDir, "local.ts"),
+        "export const local = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "rootfile.ts"),
+        "export const rootfile = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(docDir, "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "Above the bundle: `secret.ts:2`.",
+          "At the bundle: `near.ts:1`.",
+          "Next to the doc: `local.ts:1`.",
+          "At the root: `rootfile.ts:1`.",
+          "",
+        ].join("\n"),
+      );
+      const findings = citationsResolveRule.run(loadBundle(bundle, repo));
+      expect(findings).toHaveLength(1);
+      const f = findings[0];
+      expect(f.message).toContain("`secret.ts:2`");
+      expect(f.message).toContain("[missing-file]");
+      expect(f.detail).toBeUndefined();
+      expect(f.message).not.toContain("blank-start-line");
+      expect(f.message).not.toContain("line(s)");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("a bundle inside the root reached through a link to the root still climbs to the root", () => {
+    const base = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "okf-citations-alias-")),
+    );
+    try {
+      const repo = path.join(base, "repo");
+      fs.mkdirSync(path.join(repo, "docs", "okf"), { recursive: true });
+      // Only the intermediate ancestor holds the file: root-relative and
+      // doc-relative misses make the climb the only way to resolve it.
+      // A second same-named file elsewhere in the root keeps the
+      // repo-wide basename search from rescuing a climb that stops early.
+      fs.mkdirSync(path.join(repo, "other"), { recursive: true });
+      fs.writeFileSync(
+        path.join(repo, "other", "ancestor.ts"),
+        "export const other = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "docs", "ancestor.ts"),
+        "export const ancestor = 1;\n",
+      );
+      fs.writeFileSync(
+        path.join(repo, "docs", "okf", "doc.md"),
+        [
+          "---",
+          "type: reference",
+          "---",
+          "",
+          "Ancestor of the bundle: `ancestor.ts:1`.",
+          "",
+        ].join("\n"),
+      );
+      const alias = path.join(base, "link");
+      fs.symlinkSync(repo, alias);
+      const findings = citationsResolveRule.run(
+        loadBundle(path.join(alias, "docs", "okf"), repo),
+      );
+      expect(findings).toEqual([]);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

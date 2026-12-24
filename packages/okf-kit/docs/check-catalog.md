@@ -119,7 +119,7 @@ git is always run as `git -C <repo-root> ...` from the directory of the running 
 
 With an explicit `--repo-root` but no usable `git`, the existence and citation checks still run, and `sources-fresh` reports an `untracked by git, staleness unknown` notice for each source instead of a verdict.
 
-Pass `--repo-root` explicitly to pin a specific root (useful in CI when the bundle and the code it documents live in different checkouts) or to opt out of the ambient repo (point it at the bundle directory itself to disable these checks' access to the rest of the repo).
+Pass `--repo-root` explicitly to pin a specific root (useful in CI when the bundle and the code it documents live in different checkouts) or to opt out of the ambient repo (point it at the bundle directory itself to disable these checks' access to the rest of the repo). When the bundle lies outside the `--repo-root`, a bare filename in a citation (or a prose line reference) is resolved only next to the document and in its parent directories up to and including the bundle directory, never in a directory above the bundle; the other resolution steps, including repo-root-relative, are unchanged.
 
 ## Filtering findings
 

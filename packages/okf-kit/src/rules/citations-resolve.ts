@@ -1397,6 +1397,12 @@ interface FileProbe {
   outside: boolean;
   /** Whether `dir` is the repository root, spelled however it was spelled. */
   atRoot(dir: string): boolean;
+  /**
+   * Whether `dir` is the repository root or lies under it, spelled however
+   * it was spelled (the same alias-aware judgement as `atRoot`, extended
+   * from the root itself to its descendants).
+   */
+  insideRoot(dir: string): boolean;
 }
 
 /** What a probe keeps for one repository root: built once per run. */
@@ -1471,6 +1477,10 @@ function makeFileProbe(root: string, cache: BasenameCache): FileProbe {
     atRoot(dir) {
       if (path.resolve(dir) === path.resolve(root)) return true;
       return !isInside(root, dir) && aliasUnder(pr, dir) === pr.bound.physical;
+    },
+    insideRoot(dir) {
+      if (isInside(root, dir)) return true;
+      return aliasUnder(pr, dir) !== null;
     },
     isFile(p) {
       let kind: ReturnType<typeof fileWithin>;
@@ -1608,8 +1618,10 @@ function findLogEntryScopeStart(content: string, beforeIndex: number): number {
 /**
  * For a bare (no `/`) citedPath, tries doc-relative first, then each
  * ancestor directory of the doc, nearest first, up to and including `root`.
- * Returns the first real file found, or `null`. See the "Path resolution"
- * doc block above (step 2) for why this runs before the plain
+ * When the bundle lies outside `root`, `stopAt` is the bundle directory and
+ * the climb stops there instead: a file above the bundle is never looked
+ * at. Returns the first real file found, or `null`. See the "Path
+ * resolution" doc block above (step 2) for why this runs before the plain
  * repo-root-relative lookup: a same-named file closer to the citing doc
  * (e.g. a package's own `README.md`) should win over one that merely
  * happens to also exist at the repo root.
@@ -1619,13 +1631,21 @@ function resolveViaAncestorClimb(
   docAbsPath: string,
   citedPath: string,
   probe: FileProbe,
+  stopAt?: string,
 ): string | null {
   const resolvedRoot = path.resolve(root);
+  const resolvedStopAt = stopAt === undefined ? null : path.resolve(stopAt);
   let dir = path.dirname(docAbsPath);
   for (;;) {
     const candidate = path.resolve(dir, citedPath);
     if (probe.isFile(candidate)) return candidate;
-    if (path.resolve(dir) === resolvedRoot || probe.atRoot(dir)) return null;
+    if (
+      path.resolve(dir) === resolvedRoot ||
+      probe.atRoot(dir) ||
+      (resolvedStopAt !== null && path.resolve(dir) === resolvedStopAt)
+    ) {
+      return null;
+    }
     const parent = path.dirname(dir);
     if (parent === dir) return null; // reached the filesystem root
     dir = parent;
@@ -1660,6 +1680,7 @@ export function resolveCitation(
   citedPath: string,
   matchIndex: number,
   priorScopeStart = 0,
+  bundleDir?: string,
 ): Resolution | null {
   if (citedPath.startsWith("/")) {
     return { skip: true };
@@ -1680,11 +1701,20 @@ export function resolveCitation(
   }
 
   if (!citedPath.includes("/")) {
+    // A bundle outside the root is bounded by its own directory: the climb
+    // must not read a file above it. A bundle inside the root (judged
+    // alias-aware, so a bundle reached through a link to the root is still
+    // inside) keeps the root as its only bound.
+    const stopAt =
+      bundleDir !== undefined && !probe.insideRoot(bundleDir)
+        ? bundleDir
+        : undefined;
     const viaAncestor = resolveViaAncestorClimb(
       root,
       docAbsPath,
       citedPath,
       probe,
+      stopAt,
     );
     if (viaAncestor) return { path: viaAncestor };
   }
@@ -3519,6 +3549,7 @@ function scanDoc(
       citedPath,
       atom.index,
       priorScopeStartFor(atom.index),
+      bundleDir,
     );
 
     if (!resolution) {
@@ -3681,6 +3712,7 @@ function scanDoc(
       citedPath,
       hs.index,
       priorScopeStartFor(hs.index),
+      bundleDir,
     );
 
     if (!resolution) {
@@ -3847,6 +3879,7 @@ function scanDoc(
         targetPath,
         sf.index,
         priorScopeStartFor(sf.index),
+        bundleDir,
       );
 
       if (!resolution) {
