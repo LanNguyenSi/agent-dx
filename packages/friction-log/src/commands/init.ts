@@ -144,10 +144,14 @@ export async function runInit(
     mkdirPrivateDirs(dirname(configPath));
     // Creating the directories can make a path that was read as absent
     // resolve (e.g. `existing/new/../config.yml` with `new` just made):
-    // never overwrite a file that appeared in the meantime.
-    if (!configExistedBefore && existsSync(configPath)) {
+    // never overwrite a file that appeared in the meantime. A link's target
+    // is resolved by name, so it can exist although the link read as dangling.
+    if (
+      !configExistedBefore &&
+      (existsSync(configPath) || existsSync(resolveLinkTarget(configPath)))
+    ) {
       throw new InitRefusalError(
-        `init: refusing to change ${configPath}: it appeared after it was read as absent. Nothing was written.`,
+        `init: refusing to change ${sanitizeForTerminalLine(configPath)}: it appeared after it was read as absent. No file was written.`,
         `Move the file aside and re-run, or merge the existing file by hand.`,
       );
     }
@@ -628,42 +632,27 @@ export function mergeStopHook(
 
 /** Placeholder values init scaffolds for a sink that still has to be filled
  * in by hand. A section holding any of them cannot be filed through yet. */
-const SCAFFOLD_PLACEHOLDERS = new Set([
+const SCAFFOLD_PLACEHOLDERS = new Set<unknown>([
   "owner/repo",
   "https://agent-tasks.example.test",
   "<uuid>",
   "<team-uuid>",
 ]);
 
+/** Looks at the values directly in the section, where init scaffolds them, as
+ * loadConfig reads them: aliases resolved, comments dropped, a `<<` key not
+ * merged. Parser warnings are off, because they quote the config's text. */
 function sinkSectionNeedsFillIn(
   configYaml: string,
   sink: InitDefaultSink,
 ): boolean {
-  // Read the plain value the way loadConfig does: `parse` resolves aliases
-  // and drops comments, where a Document walk would see alias stubs and
-  // comment text instead.
-  let parsed: unknown;
+  let section: unknown;
   try {
-    parsed = parseYaml(configYaml);
+    section = parseYaml(configYaml, { logLevel: "error" })?.sinks?.[sink];
   } catch {
     return false;
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return false;
-  }
-  const sinks = (parsed as Record<string, unknown>).sinks;
-  if (sinks === null || typeof sinks !== "object" || Array.isArray(sinks)) {
-    return false;
-  }
-  const visit = (value: unknown): boolean => {
-    if (typeof value === "string") return SCAFFOLD_PLACEHOLDERS.has(value);
-    if (Array.isArray(value)) return value.some(visit);
-    if (value !== null && typeof value === "object") {
-      return Object.values(value).some(visit);
-    }
-    return false;
-  };
-  return visit((sinks as Record<string, unknown>)[sink]);
+  return Object.values(section ?? {}).some((v) => SCAFFOLD_PLACEHOLDERS.has(v));
 }
 
 function buildNextSteps(

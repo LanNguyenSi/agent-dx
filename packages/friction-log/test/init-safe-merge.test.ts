@@ -925,6 +925,45 @@ describe("runInit creates a private config.yml", () => {
     expect(modeOf(real)).toBe(0o644);
   });
 
+  it("refuses when a config link's target exists although the link read as dangling", async () => {
+    const real = join(workDir, "real.yml");
+    writeFileSync(real, "# mine\n");
+    const configPath = join(workDir, "config.yml");
+    symlinkSync(`${workDir}/missing/../real.yml`, configPath);
+    await expect(
+      runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: false,
+        detect: detectFor(null),
+      }),
+    ).rejects.toThrow(/refusing to change/);
+    expect(readFileSync(real, "utf8")).toBe("# mine\n");
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "reports the mkdir that failed when a parent is not writable",
+    async () => {
+      const locked = join(workDir, "locked");
+      mkdirSync(locked);
+      chmodSync(locked, 0o500);
+      try {
+        await expect(
+          runInit({
+            configPath: join(locked, "new", "config.yml"),
+            sink: "markdown-file",
+            yes: true,
+            installStopHook: false,
+            detect: detectFor(null),
+          }),
+        ).rejects.toMatchObject({ code: "EACCES", syscall: "mkdir" });
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
+
   it("a dangling config.yml link into missing directories creates 0700 dirs and a 0600 target", async () => {
     const previous = process.umask(0o022);
     try {
@@ -1029,11 +1068,18 @@ describe("runInit next steps for a scaffold placeholder", () => {
       fillIn: true,
     },
     {
-      label: "repo through a merge key holding a placeholder",
+      label: "a merge key to a placeholder next to a filled repo",
       sink: "github-issues",
       existing:
-        "base: &b\n  repo: owner/repo\nsinks:\n  github-issues:\n    <<: *b\n    labels: [friction]\n",
-      fillIn: true,
+        "base: &b\n  repo: owner/repo\nsinks:\n  github-issues:\n    <<: *b\n    repo: real-org/real-repo\n",
+      fillIn: false,
+    },
+    {
+      label: "a filled section with an alias to itself",
+      sink: "github-issues",
+      existing:
+        "sinks:\n  github-issues: &a\n    repo: real-org/real-repo\n    self: *a\n",
+      fillIn: false,
     },
     {
       label: "a comment equal to a placeholder is not a placeholder",
@@ -1064,6 +1110,30 @@ describe("runInit next steps for a scaffold placeholder", () => {
       expect(steps).toContain(`friction-log file 1 --sink ${row.sink}`);
       expect(steps).not.toContain(`Fill in sinks.${row.sink}`);
     }
+  });
+
+  it("does not print the text of an unsupported tag from the config", async () => {
+    const configPath = join(workDir, "config.yml");
+    writeFileSync(
+      configPath,
+      "sinks:\n  github-issues:\n    repo: real-org/real-repo\n  linear:\n    apiKey: !vault s3cret\n",
+    );
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.message);
+    process.on("warning", onWarning);
+    try {
+      await runInit({
+        configPath,
+        sink: "github-issues",
+        yes: true,
+        installStopHook: false,
+        detect: detectFor(null),
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("warning", onWarning);
+    }
+    expect(warnings.join("\n")).not.toContain("s3cret");
   });
 
   it("escapes control characters in the config path of both path lines", async () => {

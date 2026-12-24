@@ -679,7 +679,7 @@ program
             : undefined,
       });
       process.stdout.write(
-        `init: ${out.configWritten ? "wrote" : "no change to"} ${out.configPath}\n` +
+        `init: ${out.configWritten ? "wrote" : "no change to"} ${sanitizeForTerminalLine(out.configPath)}\n` +
           (out.stopHookWrittenTo
             ? `init: Stop-hook installed at ${out.stopHookWrittenTo}\n`
             : "") +
