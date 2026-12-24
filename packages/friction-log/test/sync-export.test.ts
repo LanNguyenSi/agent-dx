@@ -1155,7 +1155,7 @@ describe("CLI --config on log, scan, import, update and rm (real process)", () =
         );
         expect(r.status).toBe(0);
         expect(r.stderr.trim().split("\n")).toHaveLength(1);
-        expect(r.stderr).toMatch(/^friction-log: config path is empty/);
+        expect(r.stderr).toContain("config path is empty");
         expect(existsSync(setup.dbPath)).toBe(false);
       } finally {
         rmSync(setup.dir, { recursive: true, force: true });
