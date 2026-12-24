@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An empty or whitespace-only `FRICTION_LOG_SYNC_EXPORT_PATH` or `FRICTION_LOG_SYNC_EXPORT_ORIGIN` now counts as unset, so the config file's `sync_export` value applies instead of writing a file with a blank name or exporting a blank origin. A set value of either still wins over the config file. See [Sync-export](docs/sync-export.md).
 - An empty or whitespace-only `CLAUDE_HOME` now counts as unset, so `init` looks for the Claude Code directory at `~/.claude` and installs the Stop-hook there instead of skipping it. A set `CLAUDE_HOME` still wins. See [Command reference](docs/commands.md).
 - `init` no longer suggests `friction-log file 1 --sink <name>` while that sink's section in `config.yml` still holds a scaffold placeholder (`owner/repo`, the example `apiBase`, `<uuid>` or `<team-uuid>`): its next steps say to fill in `sinks.<name>` in the config file first. A section already filled in keeps the suggested command, as do `markdown-file` and `stdout-json`. See [Command reference](docs/commands.md).
+- `init` refuses (exit 1, no file written) when a `config.yml` it read as absent turns out to exist once the missing directories of its path are created, as for `--config dir/new/../config.yml`. It used to replace that file with a new one. See [Command reference](docs/commands.md).
+- `init` prints the path of `config.yml` with control characters escaped.
 - `log` prints an error once, as `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled, and a message of the database itself (such as `file is not a database`) comes without it. The exit code stays 1.
 
 ### Security
