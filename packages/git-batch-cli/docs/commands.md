@@ -189,6 +189,8 @@ Why it is never followed: a link can leave the scanned folder, so its target can
 
 What such a row takes no part in: it is not a repository the run read, so it is never the owner of a shared fetch and is never named by another row's `sharedWith`, it is never an actionable state under `--strict`, and a level whose only repository is such a link prints that row instead of `No git repositories found on this level.`.
 
+A child that is a real folder whose `.git` entry is a symbolic link is the same case one level down: the link points at a git directory somewhere else, so the child gets a `skipped_symlink` row with its name and path, no git process is started for it, and the repository behind the link is left alone. The same holds for the scanned root itself under `--include-current`. A dangling `.git` link, whose target does not exist, is no repository and adds no row, as before. The limit of the rule is a `.git` file, as in a linked worktree with a separate git directory: a `.git` file is followed wherever it points, so such a worktree is acted on as the repository it names.
+
 ### Fixed overrides
 
 Keys with a fixed name are overridden on the command line, which git reads after every config file, or through an option or the environment where a `-c` pair does not hold.
@@ -209,6 +211,14 @@ Keys with a fixed name are overridden on the command line, which git reads after
 | `GIT_PROXY_COMMAND=` (empty) | a program named by `core.gitProxy` for `git://` remotes; git uses the first `core.gitProxy` it reads, so a later `-c` cannot replace it. A `GIT_PROXY_COMMAND` you set yourself is left alone |
 
 The environment additions: `GIT_TERMINAL_PROMPT=0` (git itself never asks on the terminal), `GIT_NO_REPLACE_OBJECTS=1` (replace refs cannot swap objects), `GIT_OPTIONAL_LOCKS=0` (`status` does not write the index). Calls that cannot need the network (everything except `fetch`, `merge` and `checkout`) also get `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, so they start no transport and ask no promisor remote for objects; `fetch`, `merge` and `checkout` keep both, because a partial clone may fetch a missing object while it checks out or merges. The `GIT_*` additions win over a value of the same name in the calling environment, except `GIT_PROXY_COMMAND`.
+
+### Repository-selecting variables
+
+Every git process `git-batch` starts, synchronous or asynchronous and the config listing included, is pointed at one repository by `-C` and receives an environment with these variables removed, whether they came from the calling environment or from a caller's env additions:
+
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`, `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_REF_STORAGE_FORMAT`, `GIT_REFERENCE_BACKEND`, `GIT_CONFIG`
+
+Each of them chooses which repository, work tree, index, object store or ref store a git process operates on, or which config file it reads, so an inherited value would make the process act on a different repository than the row names. Every other variable keeps its effect, among them `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_ASKPASS` and `GIT_PROXY_COMMAND`, and `GIT_ALLOW_PROTOCOL` keeps the handling above: replaced with an empty value for calls that cannot need the network and kept for `fetch`, `merge` and `checkout`.
 
 ### Hooks defined in config
 
@@ -256,7 +266,8 @@ Git still starts a process inside a submodule to tell whether the submodule is m
 - `git-batch` starts one extra `git config` process before every `fetch`, `checkout` and `merge`, and one before the first read-only call of a run and the first one after each of those three.
 - Replace refs are ignored (`GIT_NO_REPLACE_OBJECTS=1`), so `headSha`, `targetSha` and the ahead/behind counts follow the real objects, which can differ from `git log` in a repository that uses `git replace` or grafts.
 - A repository that needs `core.fsmonitor` for speed is scanned without it.
-- A symbolic link below the scanned folder is never followed (see [Symbolic links below the root](#symbolic-links-below-the-root)).
+- A symbolic link below the scanned folder is never followed, and neither is a `.git` symlink inside a child or in the scanned root under `--include-current` (see [Symbolic links below the root](#symbolic-links-below-the-root)); a `.git` file is followed wherever it points.
+- The repository-selecting variables listed under [Repository-selecting variables](#repository-selecting-variables) never reach a git process, so an inherited `GIT_DIR` or `GIT_CONFIG` cannot move a call to another repository or hide a repository's hooks from the listing.
 - There is no switch to turn the hardening off.
 - The command set and the output formats are unchanged.
 

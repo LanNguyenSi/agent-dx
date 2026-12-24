@@ -359,6 +359,24 @@ function installFakeGit() {
     "GIT_NO_LAZY_FETCH",
     "GIT_ALLOW_PROTOCOL",
     "GIT_PROXY_COMMAND",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_ASKPASS",
     "LC_ALL"
   ];
   const hookListFile = path.join(binDir, "hooklist");
@@ -613,6 +631,76 @@ test("an inherited GIT_ALLOW_PROTOCOL is replaced for a non-fetching call and ke
     assert.equal(calls[0].env.GIT_ALLOW_PROTOCOL, "");
     assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "file:https");
   });
+});
+
+test("repository-selecting variables never reach a git process, from the environment or from additions (both runners)", async () => {
+  const DROPPED = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_CONFIG"
+  ];
+  const KEPT = {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_PARAMETERS: "'user.name=Env User'",
+    GIT_CONFIG_GLOBAL: "/tmp/global-config",
+    GIT_ASKPASS: "/tmp/askpass.sh",
+    GIT_PROXY_COMMAND: "proxy-command",
+    GIT_ALLOW_PROTOCOL: "file:https"
+  };
+  const saved = {};
+  for (const name of [...DROPPED, ...Object.keys(KEPT)]) {
+    saved[name] = process.env[name];
+  }
+  try {
+    await withFakeGit(async (fake) => {
+      for (const name of DROPPED) {
+        process.env[name] = "/somewhere/else";
+      }
+      Object.assign(process.env, KEPT);
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      // The same dropped values also arrive as a caller's env additions.
+      runGit(cwd, ["status", "--short"], { env: { GIT_DIR: "/addition", GIT_CONFIG: "/addition" } });
+      await runGitAsync(cwd, ["fetch", "--quiet"], {
+        env: { GIT_WORK_TREE: "/addition", GIT_COMMON_DIR: "/addition" }
+      });
+      // Listing calls included: every process started for either call.
+      const calls = fake.allCalls();
+      assert.equal(calls.length, 4);
+      for (const call of calls) {
+        for (const name of DROPPED) {
+          assert.equal(call.env[name], "<unset>", `${name} must be dropped`);
+        }
+        assert.equal(call.env.GIT_CONFIG_COUNT, KEPT.GIT_CONFIG_COUNT);
+        assert.equal(call.env.GIT_CONFIG_PARAMETERS, KEPT.GIT_CONFIG_PARAMETERS);
+        assert.equal(call.env.GIT_CONFIG_GLOBAL, KEPT.GIT_CONFIG_GLOBAL);
+        assert.equal(call.env.GIT_ASKPASS, KEPT.GIT_ASKPASS);
+        assert.equal(call.env.GIT_PROXY_COMMAND, KEPT.GIT_PROXY_COMMAND);
+      }
+      // GIT_ALLOW_PROTOCOL keeps its documented handling: replaced for the
+      // non-fetching status, kept for the fetching fetch.
+      assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "");
+      assert.equal(calls[3].env.GIT_ALLOW_PROTOCOL, "file:https");
+    });
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------

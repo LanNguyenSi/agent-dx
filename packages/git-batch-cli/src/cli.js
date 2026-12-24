@@ -429,7 +429,11 @@ function discoverRepositories(root, options) {
   const excludePatterns = compilePatterns(options.exclude || [], "--exclude");
 
   if (options.includeCurrent && looksLikeGitRepo(root)) {
-    repos.push(buildRepoDescriptor(root));
+    repos.push(
+      gitEntryIsSymlink(root)
+        ? { ...buildRepoDescriptor(root), outcome: SKIPPED_SYMLINK_OUTCOME }
+        : buildRepoDescriptor(root)
+    );
   }
 
   for (const entry of entries) {
@@ -464,6 +468,19 @@ function discoverRepositories(root, options) {
       continue;
     }
 
+    // A `.git` that is itself a symbolic link points at a git directory
+    // somewhere else: like a child that is a link, it is named and not
+    // followed. A dangling link answers no to looksLikeGitRepo above, so
+    // it adds no row, as a child with no `.git` entry does.
+    if (gitEntryIsSymlink(repoPath)) {
+      repos.push({
+        name: entry.name,
+        path: repoPath,
+        outcome: SKIPPED_SYMLINK_OUTCOME
+      });
+      continue;
+    }
+
     repos.push(buildRepoDescriptor(repoPath));
   }
 
@@ -479,6 +496,17 @@ function discoverRepositories(root, options) {
 
 function looksLikeGitRepo(repoPath) {
   return fs.existsSync(path.join(repoPath, ".git"));
+}
+
+// True when the `.git` entry of a directory is a symbolic link. lstat does
+// not follow it, so a dangling link answers true here and is left to the
+// looksLikeGitRepo check, which follows the link and answers no for it.
+function gitEntryIsSymlink(repoPath) {
+  try {
+    return fs.lstatSync(path.join(repoPath, ".git")).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 // True when a symbolic link below the root reaches a directory that has a
@@ -1777,6 +1805,31 @@ function afterGitCall(repoPath, args) {
   }
 }
 
+// Variables that choose which repository, work tree, index, object store or
+// ref store a git process operates on, or which config file it reads. Every
+// git process git-batch starts is pointed at one repository by `-C`, so none
+// of these may reach it: a value from the caller's environment (or from a
+// caller's env additions) would move the call to a different repository than
+// the row names. They are dropped from the merged environment below, the one
+// place every runner, the hook listing included, gets its environment from.
+// Every other variable keeps its effect.
+const DROPPED_GIT_ENV_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_REF_STORAGE_FORMAT",
+  "GIT_REFERENCE_BACKEND",
+  "GIT_CONFIG"
+];
+
 function hardenedGit(repoPath, args, extraOptions) {
   const [subcommand, ...rest] = args;
   // The listing call itself defines nothing to switch off by name.
@@ -1786,6 +1839,9 @@ function hardenedGit(repoPath, args, extraOptions) {
     hookNames
   });
   const inherited = { ...process.env, ...extraOptions.env };
+  for (const name of DROPPED_GIT_ENV_VARS) {
+    delete inherited[name];
+  }
   if (inherited.GIT_PROXY_COMMAND !== undefined) {
     // The operator's own proxy setting: git then ignores core.gitProxy.
     delete env.GIT_PROXY_COMMAND;
