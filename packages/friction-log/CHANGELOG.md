@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An empty or whitespace-only `FRICTION_LOG_SYNC_EXPORT_PATH` or `FRICTION_LOG_SYNC_EXPORT_ORIGIN` now counts as unset, so the config file's `sync_export` value applies instead of writing a file with a blank name or exporting a blank origin. A set value of either still wins over the config file. See [Sync-export](docs/sync-export.md).
+- `log` prints an error once, as `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled, and a message of the database itself (such as `file is not a database`) comes without it. The exit code stays 1.
 
 ### Security
 

@@ -1112,7 +1112,7 @@ describe("CLI --config on log, scan, import, update and rm (real process)", () =
           FRICTION_LOG_CONFIG: setup.envConfig,
         });
         expect(r.status).toBe(1);
-        expect(r.stderr).toContain("config path is empty");
+        expect(r.stderr).toMatch(/^friction-log: config path is empty/);
         if (command === "update" || command === "rm") {
           const db = new FrictionDb(setup.dbPath);
           try {
@@ -1155,7 +1155,7 @@ describe("CLI --config on log, scan, import, update and rm (real process)", () =
         );
         expect(r.status).toBe(0);
         expect(r.stderr.trim().split("\n")).toHaveLength(1);
-        expect(r.stderr).toContain("config path is empty");
+        expect(r.stderr).toMatch(/^friction-log: config path is empty/);
         expect(existsSync(setup.dbPath)).toBe(false);
       } finally {
         rmSync(setup.dir, { recursive: true, force: true });
@@ -1268,8 +1268,10 @@ describe("CLI --config on log, scan, import, update and rm (real process)", () =
             ? setup.exports.flag.path
             : join(setup.dir, expectedFile);
         expect(readExport(expected).origin).toBe(expectedOrigin);
-        expect(existsSync(join(setup.dir, "   "))).toBe(false);
+        // A blank name would resolve against the working directory of the CLI.
+        expect(existsSync(join(PKG, "   "))).toBe(false);
       } finally {
+        rmSync(join(PKG, "   "), { force: true });
         rmSync(setup.dir, { recursive: true, force: true });
       }
     },
