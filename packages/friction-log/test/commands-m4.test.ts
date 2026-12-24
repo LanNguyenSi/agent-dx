@@ -1368,6 +1368,19 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
       outcome: "pass",
     },
     {
+      label: "linear http://127.0.0.0 passes (first address of 127.0.0.0/8)",
+      sink: "linear",
+      opts: optsFor("linear", "http://127.0.0.0/graphql"),
+      outcome: "pass",
+    },
+    {
+      label:
+        "linear http://127.255.255.255 passes (last address of 127.0.0.0/8)",
+      sink: "linear",
+      opts: optsFor("linear", "http://127.255.255.255/graphql"),
+      outcome: "pass",
+    },
+    {
       label: "linear http://[::1]:8080 passes",
       sink: "linear",
       opts: optsFor("linear", "http://[::1]:8080/graphql"),
@@ -1503,6 +1516,9 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
   ] as UrlRow[])("$label", runRow);
 
   // Lookalike hosts are judged on the parsed hostname, never on a prefix.
+  // A parsed host is a domain, an IPv6 or an IPv4 address. What passes is one
+  // name, one IPv6 address and the block 127.0.0.0/8; the rows stand on both
+  // sides of each edge, plus one per way a host can look like one of them.
   it.each([
     ["linear", "http://localhost.evil.com/graphql"],
     ["linear", "http://localhost./graphql"],
@@ -1514,6 +1530,11 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     ["linear", "http://127.0.evil.com/graphql"],
     ["linear", "http://127.0.0.1e0/graphql"],
     ["linear", "http://[2001:db8::1]/graphql"],
+    ["linear", "http://126.255.255.255/graphql"],
+    ["linear", "http://128.0.0.0/graphql"],
+    ["linear", "http://128.127.0.1/graphql"],
+    ["linear", "http://[::10]/graphql"],
+    ["linear", "http://[::ffff:127.0.0.1]/graphql"],
     ["agent-tasks", "http://localhost.evil.com"],
     ["agent-tasks", "http://localhost."],
     ["agent-tasks", "http://a.localhost"],
