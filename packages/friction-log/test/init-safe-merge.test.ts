@@ -850,7 +850,7 @@ describe("runInit creates a private config.yml", () => {
   });
   const modeOf = (path: string) => statSync(path).mode & 0o777;
 
-  it.each([0o022, 0o077])(
+  it.each([0o022, 0o077, 0o277])(
     "a new config.yml in new directories is 0600 inside 0700 under umask %o",
     async (umask) => {
       process.umask(umask);
@@ -886,6 +886,66 @@ describe("runInit creates a private config.yml", () => {
     });
     expect(modeOf(dir)).toBe(0o755);
     expect(modeOf(configPath)).toBe(0o644);
+  });
+
+  it("does not re-model an existing 0755 directory reached through ..", async () => {
+    const existing = join(workDir, "existing");
+    mkdirSync(existing);
+    chmodSync(existing, 0o755);
+    const configPath = `${existing}/new/../config.yml`;
+    await runInit({
+      configPath,
+      sink: "markdown-file",
+      yes: true,
+      installStopHook: false,
+      detect: detectFor(null),
+    });
+    expect(modeOf(existing)).toBe(0o755);
+    expect(modeOf(join(existing, "new"))).toBe(0o700);
+    expect(modeOf(join(existing, "config.yml"))).toBe(0o600);
+  });
+
+  it("refuses when a config.yml appears through .. after its directories are created", async () => {
+    const existing = join(workDir, "existing");
+    mkdirSync(existing);
+    const real = join(existing, "config.yml");
+    writeFileSync(real, "# mine\nsome_key: 1\n");
+    chmodSync(real, 0o644);
+    const configPath = `${existing}/new/../config.yml`;
+    await expect(
+      runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: false,
+        detect: detectFor(null),
+      }),
+    ).rejects.toThrow(/refusing to change/);
+    expect(readFileSync(real, "utf8")).toBe("# mine\nsome_key: 1\n");
+    expect(modeOf(real)).toBe(0o644);
+  });
+
+  it("a dangling config.yml link into missing directories creates 0700 dirs and a 0600 target", async () => {
+    const previous = process.umask(0o022);
+    try {
+      const configPath = join(workDir, "config.yml");
+      const target = join(workDir, "missing", "deep", "config.yml");
+      symlinkSync(target, configPath);
+      await runInit({
+        configPath,
+        sink: "markdown-file",
+        yes: true,
+        installStopHook: false,
+        detect: detectFor(null),
+      });
+      expect(lstatSync(configPath).isSymbolicLink()).toBe(true);
+      expect(modeOf(join(workDir, "missing"))).toBe(0o700);
+      expect(modeOf(join(workDir, "missing", "deep"))).toBe(0o700);
+      expect(modeOf(target)).toBe(0o600);
+      expect(readFileSync(target, "utf8")).toContain("sinks:");
+    } finally {
+      process.umask(previous);
+    }
   });
 
   it("a new settings.json keeps the mode a plain create gives under umask 022", async () => {
@@ -940,6 +1000,48 @@ describe("runInit next steps for a scaffold placeholder", () => {
         "sinks:\n  linear:\n    teamId: 11111111-2222-3333-4444-555555555555\n    state: Backlog\n",
       fillIn: false,
     },
+    {
+      label: "agent-tasks with only the example apiBase still a placeholder",
+      sink: "agent-tasks",
+      existing:
+        "sinks:\n  agent-tasks:\n    mode: rest\n    apiBase: https://agent-tasks.example.test\n    projectId: 11111111-2222-3333-4444-555555555555\n",
+      fillIn: true,
+    },
+    {
+      label: "filled chosen section next to a placeholder of another sink",
+      sink: "github-issues",
+      existing:
+        "sinks:\n  github-issues:\n    repo: real-org/real-repo\n  linear:\n    teamId: <team-uuid>\n    state: Backlog\n",
+      fillIn: false,
+    },
+    {
+      label: "repo through an alias to a placeholder",
+      sink: "github-issues",
+      existing:
+        "placeholder: &p owner/repo\nsinks:\n  github-issues:\n    repo: *p\n",
+      fillIn: true,
+    },
+    {
+      label: "section through an alias holding a placeholder",
+      sink: "github-issues",
+      existing:
+        "section: &sec\n  repo: owner/repo\nsinks:\n  github-issues: *sec\n",
+      fillIn: true,
+    },
+    {
+      label: "repo through a merge key holding a placeholder",
+      sink: "github-issues",
+      existing:
+        "base: &b\n  repo: owner/repo\nsinks:\n  github-issues:\n    <<: *b\n    labels: [friction]\n",
+      fillIn: true,
+    },
+    {
+      label: "a comment equal to a placeholder is not a placeholder",
+      sink: "github-issues",
+      existing:
+        "sinks:\n  github-issues:\n    repo: real-org/real-repo # owner/repo\n",
+      fillIn: false,
+    },
   ];
 
   it.each(rows)("$label", async (row) => {
@@ -961,6 +1063,26 @@ describe("runInit next steps for a scaffold placeholder", () => {
     } else {
       expect(steps).toContain(`friction-log file 1 --sink ${row.sink}`);
       expect(steps).not.toContain(`Fill in sinks.${row.sink}`);
+    }
+  });
+
+  it("escapes control characters in the config path of both path lines", async () => {
+    const configPath = join(workDir, "con\u001b[31mfig.yml");
+    const out = await runInit({
+      configPath,
+      sink: "linear",
+      yes: true,
+      installStopHook: false,
+      detect: detectFor(null),
+    });
+    const escaped = configPath.replace("\u001b", "\\x1b");
+    expect(out.nextSteps[0]).toBe(`Configuration written to ${escaped}.`);
+    expect(out.nextSteps.join("\n")).toContain(
+      `Fill in sinks.linear in ${escaped} first.`,
+    );
+    for (const line of out.nextSteps) {
+      expect(line).not.toContain("\u001b");
+      expect(sanitizeForTerminalLine(line)).toBe(line);
     }
   });
 });

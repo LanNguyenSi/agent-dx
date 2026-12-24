@@ -24,6 +24,7 @@ import {
   isMap,
   isNode,
   type Node,
+  parse as parseYaml,
   parseDocument,
   stringify as stringifyYaml,
 } from "yaml";
@@ -141,6 +142,15 @@ export async function runInit(
   let configWritten = false;
   if (newConfig !== existing) {
     mkdirPrivateDirs(dirname(configPath));
+    // Creating the directories can make a path that was read as absent
+    // resolve (e.g. `existing/new/../config.yml` with `new` just made):
+    // never overwrite a file that appeared in the meantime.
+    if (!configExistedBefore && existsSync(configPath)) {
+      throw new InitRefusalError(
+        `init: refusing to change ${configPath}: it appeared after it was read as absent. Nothing was written.`,
+        `Move the file aside and re-run, or merge the existing file by hand.`,
+      );
+    }
     writeFileAtomic(configPath, newConfig, true);
     configWritten = true;
   }
@@ -202,19 +212,31 @@ function resolveLinkTarget(path: string): string {
 
 /** Creates the directories on the way to `dir` that do not exist yet, each
  * `0700` exactly, past the umask. A directory that already exists keeps the
- * mode its owner gave it. */
+ * mode its owner gave it: only a level this call's own `mkdir` created is
+ * chmodded, level by level from the top, so a pre-existing or racing
+ * directory is never re-modelled and a strict umask cannot leave a level
+ * unreadable before the next one is made. The path is walked as given:
+ * `link/../x` means something else to the kernel than to `resolve`. The walk
+ * starts below the first level that exists: on a read-only file system mkdir
+ * can answer EROFS, not EEXIST, for a directory that is there. */
 function mkdirPrivateDirs(dir: string): void {
-  const missing: string[] = [];
+  const chain: string[] = [];
   let current = dir;
   while (!existsSync(current)) {
-    missing.push(current);
+    chain.push(current);
     const parent = dirname(current);
     if (parent === current) break;
     current = parent;
   }
-  if (missing.length === 0) return;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const path of missing) chmodSync(path, 0o700);
+  for (const path of chain.reverse()) {
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw err;
+    }
+    chmodSync(path, 0o700);
+  }
 }
 
 /** Writes through a temporary file in the target's directory and renames it
@@ -617,8 +639,22 @@ function sinkSectionNeedsFillIn(
   configYaml: string,
   sink: InitDefaultSink,
 ): boolean {
-  const doc = parseDocument(configYaml);
-  if (doc.errors.length > 0) return false;
+  // Read the plain value the way loadConfig does: `parse` resolves aliases
+  // and drops comments, where a Document walk would see alias stubs and
+  // comment text instead.
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(configYaml);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return false;
+  }
+  const sinks = (parsed as Record<string, unknown>).sinks;
+  if (sinks === null || typeof sinks !== "object" || Array.isArray(sinks)) {
+    return false;
+  }
   const visit = (value: unknown): boolean => {
     if (typeof value === "string") return SCAFFOLD_PLACEHOLDERS.has(value);
     if (Array.isArray(value)) return value.some(visit);
@@ -627,7 +663,7 @@ function sinkSectionNeedsFillIn(
     }
     return false;
   };
-  return visit(doc.getIn(["sinks", sink]));
+  return visit((sinks as Record<string, unknown>)[sink]);
 }
 
 function buildNextSteps(
@@ -639,7 +675,7 @@ function buildNextSteps(
   needsFillIn = false,
 ): string[] {
   const out: string[] = [];
-  out.push(`Configuration written to ${configPath}.`);
+  out.push(`Configuration written to ${sanitizeForTerminalLine(configPath)}.`);
   out.push(`Default sink: ${sink}.`);
   if (stopHook) {
     out.push(
@@ -665,7 +701,9 @@ function buildNextSteps(
   );
   out.push(`  friction-log list`);
   if (needsFillIn) {
-    out.push(`  Fill in sinks.${sink} in ${configPath} first.`);
+    out.push(
+      `  Fill in sinks.${sink} in ${sanitizeForTerminalLine(configPath)} first.`,
+    );
   } else {
     out.push(`  friction-log file 1 --sink ${sink}`);
   }
