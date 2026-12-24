@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `citations-resolve` and `prose-line-references` look a target up only inside
+  `--repo-root` or, for a bundle that lies outside it, inside the bundle
+  directory; anything else is a missing file and is not looked at. A bare
+  filename is searched in the parent directories up to the root or bundle
+  directory, whichever comes first, so with a bundle outside the root it no
+  longer resolves to a file above the bundle. A `sources` entry or a prior
+  mention written with `..` no longer reads a file outside these two
+  directories, wherever the bundle lies. Both are judged by their real paths:
+  a bundle reached through a symlink to a directory inside the root, or spelled
+  in another case on a case-insensitive file system, now counts as inside it,
+  so its bare filenames are searched up to the root and a symlink that leads
+  out of the root is reported as not checked. Any other bundle inside the root,
+  or equal to it, resolves as before. A symlink in a bundle outside the root is
+  followed wherever it leads, now also through a link to the root; a citation
+  into a root that lies below the bundle is held to the root.
+
 ## [0.31.0] - 2026-12-19
 
 ### Changed
