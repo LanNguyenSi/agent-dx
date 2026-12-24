@@ -46,12 +46,13 @@ function sleep(ms) {
 // git-batch the way a user starts it: the bin, a node child of its own. What
 // a caller observes is stdout, stderr and the exit code, so the rows that
 // report partial work or a stale fetch are checked where automation sees them.
-function runBin(argv) {
+function runBin(argv, env = {}) {
   const binPath = path.resolve(__dirname, "..", "bin", "git-batch.js");
   const child = spawnSync(process.execPath, [binPath, ...argv], {
     encoding: "utf8",
     timeout: 30000,
-    killSignal: "SIGKILL"
+    killSignal: "SIGKILL",
+    env: { ...process.env, ...env }
   });
   assert.equal(child.error, undefined, String(child.error && child.error.message));
   return child;
@@ -2651,5 +2652,185 @@ test("--root and a positional root may only disagree when they name the same fol
       [`probe-repo: ${path.join(a, "probe-repo")}`],
       label
     );
+  }
+});
+
+// A child whose `.git` entry is a symbolic link points at a git directory
+// elsewhere. Like a child that is itself a link, it is named and not
+// followed, by every command that lists repositories.
+test("a child whose .git is a symlink gets a skipped row and the target keeps its branch", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-dotgit-link-")));
+  const root = path.join(base, "ws");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const target = setupClonedRepo(outside, "target");
+  git(target.repoPath, ["checkout", "-b", "feature"]);
+
+  const linked = path.join(root, "linked");
+  fs.mkdirSync(linked, { recursive: true });
+  fs.symlinkSync(path.join(target.repoPath, ".git"), path.join(linked, ".git"), "dir");
+  const dangling = path.join(root, "dangling");
+  fs.mkdirSync(dangling, { recursive: true });
+  fs.symlinkSync(path.join(outside, "nothing", ".git"), path.join(dangling, ".git"), "dir");
+
+  for (const command of ["list", "status", "fetch", "sync"]) {
+    for (const strict of [[], ["--strict"]]) {
+      const label = `${command} ${strict.join(" ")}`.trim();
+      const run = runBin([command, root, "--json", ...strict]);
+      assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+      const payload = JSON.parse(run.stdout);
+      assert.equal(payload.repoCount, 1, label);
+      assert.deepEqual(
+        payload.results,
+        [{ repo: "linked", path: linked, outcome: "skipped_symlink" }],
+        label
+      );
+    }
+  }
+  assert.equal(git(target.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+});
+
+test("the scanned root with a symlinked .git gets a skipped row under --include-current", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-root-dotgit-link-")));
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(outside, { recursive: true });
+  const target = setupClonedRepo(outside, "target");
+  git(target.repoPath, ["checkout", "-b", "feature"]);
+
+  const root = path.join(base, "ws");
+  fs.mkdirSync(root, { recursive: true });
+  fs.symlinkSync(path.join(target.repoPath, ".git"), path.join(root, ".git"), "dir");
+
+  for (const command of ["list", "status", "fetch", "sync"]) {
+    for (const strict of [[], ["--strict"]]) {
+      const label = `${command} ${strict.join(" ")}`.trim();
+      const run = runBin([command, root, "--json", "--include-current", ...strict]);
+      assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+      const payload = JSON.parse(run.stdout);
+      assert.equal(payload.repoCount, 1, label);
+      assert.deepEqual(
+        payload.results,
+        [{ repo: "ws", path: root, outcome: "skipped_symlink" }],
+        label
+      );
+    }
+  }
+  assert.equal(git(target.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+
+  // A dangling .git link at the root is no repository, as before.
+  const danglingRoot = path.join(base, "dangling-root");
+  fs.mkdirSync(danglingRoot, { recursive: true });
+  fs.symlinkSync(path.join(outside, "nothing", ".git"), path.join(danglingRoot, ".git"), "dir");
+  const run = runBin(["list", danglingRoot, "--include-current"]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, "No git repositories found on this level.\n");
+});
+
+test("GIT_DIR and GIT_WORK_TREE naming another repository do not move status or sync", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-gitdir-env-")));
+  const root = path.join(base, "ws");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const plain = setupClonedRepo(root, "plain");
+  const other = setupClonedRepo(outside, "other");
+  git(plain.repoPath, ["checkout", "-b", "feature"]);
+  git(other.repoPath, ["checkout", "-b", "feature"]);
+  const env = {
+    GIT_DIR: path.join(other.repoPath, ".git"),
+    GIT_WORK_TREE: other.repoPath
+  };
+
+  const status = runBin(["status", root, "--json", "--only", "plain"], env);
+  assert.equal(status.status, 0, status.stderr);
+  const statusPayload = JSON.parse(status.stdout);
+  assert.equal(statusPayload.results[0].repo, "plain");
+  assert.equal(statusPayload.results[0].currentBranch, "feature");
+
+  const sync = runBin(["sync", root, "--json", "--only", "plain"], env);
+  assert.equal(sync.status, 0, sync.stderr);
+  assert.equal(JSON.parse(sync.stdout).results[0].outcome, "ok");
+  assert.equal(git(plain.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+  assert.equal(git(other.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "feature");
+});
+
+test("a GIT_CONFIG naming an empty file does not hide a repository hook from the listing", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-gitconfig-env-")));
+  const root = path.join(base, "ws");
+  fs.mkdirSync(root, { recursive: true });
+  const repo = setupClonedRepo(root, "plain");
+  const markerDir = path.join(base, "markers");
+  fs.mkdirSync(markerDir, { recursive: true });
+  const script = path.join(base, "hook.sh");
+  fs.writeFileSync(script, `#!/bin/sh\n: > "${path.join(markerDir, "ran")}"\n`, "utf8");
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "hook.probe.command", script]);
+  git(repo.repoPath, ["config", "hook.probe.event", "reference-transaction"]);
+  // Advance origin so the fetch updates a ref and the hook would fire.
+  fs.writeFileSync(path.join(repo.seedPath, "README.md"), "# plain\n\nupdated\n", "utf8");
+  git(repo.seedPath, ["commit", "-am", "update remote"]);
+  git(repo.seedPath, ["push", "origin", "main"]);
+  const emptyConfig = path.join(base, "empty");
+  fs.writeFileSync(emptyConfig, "", "utf8");
+
+  const run = runBin(["fetch", root, "--json"], { GIT_CONFIG: emptyConfig });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).results[0].outcome, "ok");
+  assert.equal(fs.existsSync(path.join(markerDir, "ran")), false);
+});
+
+// A child whose `.git` is empty or damaged is not a repository git can
+// read, and git must not walk up to the repository that contains the
+// scanned folder instead. The child gets an error row and the outer
+// repository keeps its branch.
+test("a child with an empty or damaged .git errors instead of acting on the repository above the scanned root", () => {
+  const variants = [
+    [
+      "empty .git directory",
+      (gitDir) => {
+        fs.mkdirSync(gitDir, { recursive: true });
+      }
+    ],
+    [
+      ".git without HEAD",
+      (gitDir) => {
+        fs.mkdirSync(path.join(gitDir, "objects"), { recursive: true });
+        fs.mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+        fs.writeFileSync(path.join(gitDir, "config"), "", "utf8");
+      }
+    ]
+  ];
+  for (const [label, damage] of variants) {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-damaged-dotgit-")));
+    const outer = setupClonedRepo(base, "outer");
+    git(outer.repoPath, ["checkout", "-b", "feature"]);
+    const root = path.join(outer.repoPath, "ws");
+    const child = path.join(root, "child");
+    fs.mkdirSync(child, { recursive: true });
+    damage(path.join(child, ".git"));
+
+    // On a file system that ignores case, the root typed in another case
+    // reaches the same folder, and git still has to stop there.
+    const roots = [root];
+    const otherCase = path.join(outer.repoPath, "WS");
+    if (fs.existsSync(otherCase)) roots.push(otherCase);
+
+    for (const [command, typedRoot] of roots.flatMap((r) => [["status", r], ["sync", r]])) {
+      const run = runBin([command, typedRoot, "--json"]);
+      assert.equal(run.status, 1, `${label} ${command} ${typedRoot}: ${run.stdout}${run.stderr}`);
+      const payload = JSON.parse(run.stdout);
+      assert.equal(payload.repoCount, 1, `${label} ${command}`);
+      assert.equal(payload.results.length, 1, `${label} ${command}`);
+      assert.equal(payload.results[0].repo, "child", `${label} ${command}`);
+      assert.equal(payload.results[0].path, path.join(typedRoot, "child"), `${label} ${command}`);
+      assert.equal(payload.results[0].outcome, "error", `${label} ${command}`);
+      assert.ok(payload.results[0].error, `${label} ${command}`);
+      assert.equal(
+        git(outer.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature",
+        `${label} ${command}: the outer repository keeps its branch`
+      );
+    }
   }
 });

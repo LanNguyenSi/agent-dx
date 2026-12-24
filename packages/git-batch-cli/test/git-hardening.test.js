@@ -359,6 +359,25 @@ function installFakeGit() {
     "GIT_NO_LAZY_FETCH",
     "GIT_ALLOW_PROTOCOL",
     "GIT_PROXY_COMMAND",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_ASKPASS",
+    "GIT_CEILING_DIRECTORIES",
     "LC_ALL"
   ];
   const hookListFile = path.join(binDir, "hooklist");
@@ -613,6 +632,151 @@ test("an inherited GIT_ALLOW_PROTOCOL is replaced for a non-fetching call and ke
     assert.equal(calls[0].env.GIT_ALLOW_PROTOCOL, "");
     assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "file:https");
   });
+});
+
+test("repository-selecting variables never reach a git process, from the environment or from additions (both runners)", async () => {
+  const DROPPED = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_CONFIG"
+  ];
+  const KEPT = {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_PARAMETERS: "'user.name=Env User'",
+    GIT_CONFIG_GLOBAL: "/tmp/global-config",
+    GIT_ASKPASS: "/tmp/askpass.sh",
+    GIT_PROXY_COMMAND: "proxy-command",
+    GIT_ALLOW_PROTOCOL: "file:https"
+  };
+  const saved = {};
+  for (const name of [...DROPPED, ...Object.keys(KEPT), "GIT_CEILING_DIRECTORIES"]) {
+    saved[name] = process.env[name];
+  }
+  try {
+    await withFakeGit(async (fake) => {
+      for (const name of DROPPED) {
+        process.env[name] = "/somewhere/else";
+      }
+      Object.assign(process.env, KEPT);
+      process.env.GIT_CEILING_DIRECTORIES = "/inherited/ceiling";
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      const expectedCeiling = `${fs.realpathSync(path.dirname(path.resolve(cwd)))}${path.delimiter}/inherited/ceiling`;
+      // The same dropped values also arrive as a caller's env additions.
+      runGit(cwd, ["status", "--short"], { env: { GIT_DIR: "/addition", GIT_CONFIG: "/addition" } });
+      await runGitAsync(cwd, ["fetch", "--quiet"], {
+        env: { GIT_WORK_TREE: "/addition", GIT_COMMON_DIR: "/addition" }
+      });
+      // Listing calls included: every process started for either call.
+      const calls = fake.allCalls();
+      assert.equal(calls.length, 4);
+      for (const call of calls) {
+        for (const name of DROPPED) {
+          assert.equal(call.env[name], "<unset>", `${name} must be dropped`);
+        }
+        assert.equal(call.env.GIT_CONFIG_COUNT, KEPT.GIT_CONFIG_COUNT);
+        assert.equal(call.env.GIT_CONFIG_PARAMETERS, KEPT.GIT_CONFIG_PARAMETERS);
+        assert.equal(call.env.GIT_CONFIG_GLOBAL, KEPT.GIT_CONFIG_GLOBAL);
+        assert.equal(call.env.GIT_ASKPASS, KEPT.GIT_ASKPASS);
+        assert.equal(call.env.GIT_PROXY_COMMAND, KEPT.GIT_PROXY_COMMAND);
+        // The ceiling is the parent of the repository, in front of the
+        // inherited value, which is kept.
+        assert.equal(call.env.GIT_CEILING_DIRECTORIES, expectedCeiling);
+      }
+      // GIT_ALLOW_PROTOCOL keeps its documented handling: replaced for the
+      // non-fetching status, kept for the fetching fetch.
+      assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, "");
+      assert.equal(calls[3].env.GIT_ALLOW_PROTOCOL, "file:https");
+    });
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+});
+
+test("GIT_CEILING_DIRECTORIES is the parent of the repository, in front of an inherited value (both runners)", async () => {
+  const saved = process.env.GIT_CEILING_DIRECTORIES;
+  const restore = () => {
+    if (saved === undefined) {
+      delete process.env.GIT_CEILING_DIRECTORIES;
+    } else {
+      process.env.GIT_CEILING_DIRECTORIES = saved;
+    }
+  };
+  try {
+    await withFakeGit(async (fake) => {
+      const realParentOf = (repoPath) => fs.realpathSync(path.dirname(path.resolve(repoPath)));
+      const checkAdded = (offset, expected) => {
+        const added = fake.allCalls().slice(offset);
+        assert.ok(added.length >= 1, "at least one git process started");
+        for (const call of added) {
+          assert.equal(call.env.GIT_CEILING_DIRECTORIES, expected, "ceiling");
+        }
+      };
+
+      // No inherited value: just the parent of the repository.
+      delete process.env.GIT_CEILING_DIRECTORIES;
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      let offset = fake.allCalls().length;
+      runGit(cwd, ["status", "--short"]);
+      await runGitAsync(cwd, ["status", "--short"]);
+      checkAdded(offset, realParentOf(cwd));
+
+      // An inherited value stays, behind the parent.
+      process.env.GIT_CEILING_DIRECTORIES = "/inherited/ceiling";
+      const cwd2 = tmp("git-batch-fakegit-cwd-");
+      offset = fake.allCalls().length;
+      runGit(cwd2, ["status", "--short"]);
+      await runGitAsync(cwd2, ["status", "--short"]);
+      checkAdded(offset, `${realParentOf(cwd2)}${path.delimiter}/inherited/ceiling`);
+
+      // The parent is the real one when the repository is reached through
+      // a symbolic link: git compares the ceiling with the physical
+      // working directory, not with the spelled path.
+      const realBase = tmp("git-batch-fakegit-real-");
+      const realParent = path.join(realBase, "ws");
+      fs.mkdirSync(path.join(realParent, "repo"), { recursive: true });
+      const link = path.join(realBase, "link");
+      fs.symlinkSync(realParent, link, "dir");
+      const viaLink = path.join(link, "repo");
+      assert.notEqual(realParentOf(viaLink), path.dirname(path.resolve(viaLink)));
+      delete process.env.GIT_CEILING_DIRECTORIES;
+      offset = fake.allCalls().length;
+      runGit(viaLink, ["status", "--short"]);
+      checkAdded(offset, realParent);
+
+      // A parent that cannot be resolved keeps its spelled form.
+      const missingParent = path.join(tmp("git-batch-fakegit-missing-"), "missing");
+      offset = fake.allCalls().length;
+      runGit(path.join(missingParent, "repo"), ["status", "--short"]);
+      checkAdded(offset, missingParent);
+
+      // A parent containing the delimiter cannot be expressed in the
+      // variable, so no ceiling is added for it.
+      const delimParent = path.join(tmp("git-batch-fakegit-delim-"), `a${path.delimiter}b`);
+      fs.mkdirSync(path.join(delimParent, "repo"), { recursive: true });
+      offset = fake.allCalls().length;
+      runGit(path.join(delimParent, "repo"), ["status", "--short"]);
+      checkAdded(offset, "<unset>");
+    });
+  } finally {
+    restore();
+  }
 });
 
 // ---------------------------------------------------------------------------
