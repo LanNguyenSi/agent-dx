@@ -95,8 +95,11 @@ its content equals the base, so it yields no finding.
 rules the index path follows: a path must stay inside the repository root
 and its directory must not resolve outside it through a symlink; a symlink
 is read as its target text (what the index stores for it), never followed;
-a directory is unreadable and draws a warning like an unreadable index
-entry; a file deleted in the working tree counts as deleted.
+a directory that git still reports as changed is unreadable and draws a
+warning like an unreadable index entry; a file that git reports as deleted
+in the working tree, also one replaced by an empty directory, counts as
+deleted. A readable file counts with its own test cases even when the index
+holds a submodule entry for its path.
 
 When a changed test file's base or head version cannot be read, `hygiene`
 adds a warning naming the file and the revision it could not read, saying

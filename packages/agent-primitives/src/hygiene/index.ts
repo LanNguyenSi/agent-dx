@@ -916,9 +916,9 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     return r.error === undefined && r.status === 0 ? r.stdout : undefined;
   };
   /** Whether `p` is a gitlink (a submodule entry, mode `160000`) on the
-   * given side. The mode decides before any content is read: a gitlink
-   * at the base never held test cases, a gitlink at the head over a
-   * readable base file means those cases are gone. `--literal-pathspecs`
+   * given side. A gitlink at the base never held test cases, a gitlink at
+   * the head over a readable base file means those cases are gone.
+   * `--literal-pathspecs`
    * keeps a name such as `test/s?.test.ts` from matching a neighbour. */
   const isGitlink = (side: "base" | "head", p: string): boolean => {
     const r =
@@ -930,6 +930,17 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     return (
       r.error === undefined && r.status === 0 && r.stdout.startsWith("160000 ")
     );
+  };
+  /** The head version of `p`, empty for a gitlink. In a commit or the index
+   * the mode decides before any content is read, because `git show` prints
+   * a commit for a gitlink whose commit is present. Under `--worktree` the
+   * file on disk is the head version, whatever entry the index holds, so
+   * the mode only decides when there is no such file to read. */
+  const readHeadVersion = (p: string): string | undefined => {
+    const onDisk = worktree ? showHead(p) : undefined;
+    if (onDisk !== undefined) return onDisk;
+    if (isGitlink("head", p)) return "";
+    return worktree ? undefined : showHead(p);
   };
 
   const findings: HygieneFinding[] = [];
@@ -1030,9 +1041,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       continue;
     }
     const headContent =
-      file.status === "D" || isGitlink("head", file.newPath)
-        ? ""
-        : showHead(file.newPath);
+      file.status === "D" ? "" : readHeadVersion(file.newPath);
     if (headContent === undefined) {
       warnings.push(
         `could not read test file ${file.newPath} at ${head}; its test cases were not compared`,

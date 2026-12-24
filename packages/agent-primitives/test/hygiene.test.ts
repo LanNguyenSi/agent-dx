@@ -719,7 +719,9 @@ describe("hygiene", () => {
     if (!replaced && mode.worktree) {
       fs.mkdirSync(path.join(repo, target), { recursive: true });
     }
-    setGitlink(repo, target, replaced ? "1".repeat(40) : "2".repeat(40));
+    // The replacing gitlink names a commit this repository has: `git show`
+    // prints that commit, with the test names in its diff.
+    setGitlink(repo, target, replaced ? base : "2".repeat(40));
     if (!mode.staged && !mode.worktree) {
       git(repo, ["commit", "-q", "-m", "gitlink change"]);
     }
@@ -740,6 +742,27 @@ describe("hygiene", () => {
       expect(r.findings).toEqual([]);
     }
   });
+
+  it.each([
+    { left: ["one", "two", "three"], findings: [] },
+    { left: ["one"], findings: [{ baseCases: 3, headCases: 1 }] },
+  ])(
+    "counts the cases on disk ($left) under --worktree when the index holds a gitlink",
+    ({ left, findings }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      setGitlink(repo, "test/a.test.ts", "1".repeat(40));
+      write(
+        repo,
+        "test/a.test.ts",
+        left.map((name) => `it("${name}", () => {});\n`).join(""),
+      );
+      const r = hygiene({ cwd: repo, base, worktree: true });
+      expect(r.warnings.join("\n")).not.toContain("were not compared");
+      expect(r.findings).toHaveLength(findings.length);
+      expect(r.findings).toMatchObject(findings);
+    },
+  );
 
   it("warns for an unreadable staged test file whose name matches a gitlink neighbour", () => {
     const repo = initRepo();
