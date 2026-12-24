@@ -117,6 +117,8 @@ If the bundle is not inside a git work tree (or `git` is unavailable), repo-root
 
 git is always run as `git -C <repo-root> ...` from the directory of the running node binary, never from the scanned repository: the repository is untrusted input, and on Windows, Node looks for `git.com` and `git.exe` in the child's current directory before `PATH`, so a repository that ships its own would otherwise be run by every check. The node binary's directory is used because only someone who can replace node can write there. Relative pathspecs keep their meaning, since `-C` makes the repository the directory they are relative to.
 
+Every git child runs with a 60-second time limit and is ended with `SIGKILL` when it reaches it. A call that reaches the limit counts as git not being consultable, with the same outcome each command already gives when git is missing (for example, `sources-fresh` reports a source as untracked rather than judging it), so a hung git cannot block `check` indefinitely.
+
 With an explicit `--repo-root` but no usable `git`, the existence and citation checks still run, and `sources-fresh` reports an `untracked by git, staleness unknown` notice for each source instead of a verdict.
 
 Pass `--repo-root` explicitly to pin a specific root (useful in CI when the bundle and the code it documents live in different checkouts) or to opt out of the ambient repo (point it at the bundle directory itself to disable these checks' access to the rest of the repo).

@@ -281,7 +281,7 @@ export const sourcesFreshRule: Rule = {
                 ruleId: RULE_ID,
                 severity: "warning",
                 file: doc.relPath,
-                message: `re-stamp moved backwards: timestamp ${result.backwards.previousIso} -> ${result.backwards.newIso} ${locationPhrase} is not a re-verification`,
+                message: `re-stamp moved backwards: ${result.backwards.stampPhrase} ${result.backwards.previousIso} -> ${result.backwards.newIso} ${locationPhrase} is not a re-verification`,
               });
             } else if (result.sameInstant && !sameInstantReported) {
               // Not restamped (isStale stays true, reported as the usual
@@ -299,7 +299,7 @@ export const sourcesFreshRule: Rule = {
                 ruleId: RULE_ID,
                 severity: "notice",
                 file: doc.relPath,
-                message: `re-stamp did not move the timestamp forward: ${result.sameInstant.previousValue} was rewritten as ${result.sameInstant.newValue} ${rewriteLocationPhrase}, but both name the same instant (${result.sameInstant.instantIso}), so this is not a re-verification`,
+                message: `re-stamp did not move the ${result.sameInstant.stampPhrase} forward: ${result.sameInstant.previousValue} was rewritten as ${result.sameInstant.newValue} ${rewriteLocationPhrase}, but both name the same instant (${result.sameInstant.instantIso}), so this is not a re-verification`,
               });
             }
           }
@@ -599,9 +599,10 @@ function repoRelativeSource(repoRoot: string, source: string): string {
 }
 
 /**
- * `repoRelPath` as a `:(literal)` git pathspec, for a `sources` entry handed to
- * `git log --`: an entry names one path, so glob characters in it
- * (`a[b].ts`) must not match other files, and an entry that itself starts
+ * `repoRelPath` as a `:(literal)` git pathspec, for a `sources` entry or a
+ * doc's own path handed to `git log --`: a path names one file, so glob
+ * characters in it (`a[b].ts`) must not match other files, and a path that
+ * itself starts
  * with `:` must not be read as pathspec magic. `--` already keeps it from
  * being read as a revision or an option. Relative to git's cwd
  * (`repoRoot`), like a plain pathspec.
@@ -1036,7 +1037,11 @@ function getDocCommitEpochShared(
     }
     const cached = cache.get(repoRelDocPath);
     if (cached !== undefined) return cached;
-    const epoch = getLastCommitEpoch(git, repoRoot, repoRelDocPath);
+    const epoch = getLastCommitEpoch(
+      git,
+      repoRoot,
+      literalPathspec(repoRelDocPath),
+    );
     cache.set(repoRelDocPath, epoch);
     return epoch;
   });
@@ -1113,11 +1118,15 @@ type RestampVerdict =
 type RestampResult = {
   verdict: RestampVerdict;
   backwards?: {
+    /** The key the current (newer) stamp came from, as `effectiveStampPhrase` words it. */
+    stampPhrase: string;
     previousIso: string;
     newIso: string;
     location: "commit" | "working-tree";
   };
   sameInstant?: {
+    /** The key the current (newer) stamp came from, as `effectiveStampPhrase` words it. */
+    stampPhrase: string;
     previousValue: string;
     newValue: string;
     instantIso: string;
@@ -1210,6 +1219,7 @@ function compareRestampDirection(
     return {
       verdict: "not-restamped",
       backwards: {
+        stampPhrase: effectiveStampPhrase(currentParsed),
         previousIso: epochMsToIso(beforeEpochMs),
         newIso: epochMsToIso(currentEpochMs),
         location,
@@ -1230,6 +1240,7 @@ function compareRestampDirection(
   return {
     verdict: "not-restamped",
     sameInstant: {
+      stampPhrase: effectiveStampPhrase(currentParsed),
       previousValue: describeTimestampValue(beforeParsed, beforeEpochMs),
       newValue: describeTimestampValue(currentParsed, currentEpochMs),
       instantIso: epochMsToIso(currentEpochMs),
@@ -1307,7 +1318,7 @@ function restampedByOwnLastCommit(
   // both touched the doc) IS returned here, while a merge that is TREESAME
   // to a parent resolves to the real content-changing commit on that side.
   const head = git(
-    ["log", "-1", "--format=%H%n%P", "--", repoRelDocPath],
+    ["log", "-1", "--format=%H%n%P", "--", literalPathspec(repoRelDocPath)],
     repoRoot,
   );
   if (head === null) return { verdict: "unknown" };

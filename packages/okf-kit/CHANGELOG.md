@@ -25,6 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   followed wherever it leads, now also through a link to the root; a citation
   into a root that lies below the bundle is held to the root.
 
+### Fixed
+
+- Every git child now runs with a 60-second time limit, ended with `SIGKILL`
+  when it reaches it. A call that reaches the limit counts as git not being
+  consultable, with the same outcome each command already gives when git is
+  missing, so a hung git no longer blocks `check` indefinitely.
+- `sources-fresh` and `sources-fresh-future` now read a document's own
+  history with a literal pathspec, as they already did for `sources` entries,
+  so a document whose name contains glob characters (`a[b].md`) or starts
+  with `:` is judged by its own commits instead of a glob-matching sibling's.
+- The `re-stamp moved backwards` and `re-stamp did not move the ... forward`
+  messages now name the key the current stamp came from, `` `generated.at` ``
+  or `timestamp`, in the wording the `STALE` message uses. A document stamped
+  with `timestamp` keeps both messages byte for byte.
+
 ## [0.31.0] - 2026-12-19
 
 ### Changed

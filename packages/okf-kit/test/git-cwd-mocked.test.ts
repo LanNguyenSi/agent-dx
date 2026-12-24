@@ -23,13 +23,17 @@ describe("git child process", () => {
   function lastCall(): {
     file: string;
     args: string[];
-    options: { cwd?: string };
+    options: { cwd?: string; timeout?: number; killSignal?: string };
   } {
     const call = mockedExec.mock.calls[mockedExec.mock.calls.length - 1];
     return {
       file: call[0] as string,
       args: call[1] as string[],
-      options: call[2] as { cwd?: string },
+      options: call[2] as {
+        cwd?: string;
+        timeout?: number;
+        killSignal?: string;
+      },
     };
   }
 
@@ -81,6 +85,16 @@ describe("git child process", () => {
     expect(args[0]).toBe("-C");
     expect(path.isAbsolute(args[1])).toBe(true);
     expect(args[1]).toBe(path.resolve("..", "some", "repo"));
+  });
+
+  it("bounds every git child to 60 seconds, ended with SIGKILL", () => {
+    runGit(["rev-parse", "HEAD"], repoRoot);
+    const { options } = lastCall();
+    expect(options.timeout).toBe(60000);
+    expect(options.killSignal).toBe("SIGKILL");
+    runGitRaw(["show", "abc:docs/a.md"], repoRoot);
+    expect(lastCall().options.timeout).toBe(60000);
+    expect(lastCall().options.killSignal).toBe("SIGKILL");
   });
 
   it("still reports a git failure as null", () => {
