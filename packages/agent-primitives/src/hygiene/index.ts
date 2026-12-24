@@ -915,6 +915,20 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     const r = git(["show", `${diffBase}:${p}`]);
     return r.error === undefined && r.status === 0 ? r.stdout : undefined;
   };
+  /** Whether `p` is a gitlink (a submodule entry, mode `160000`) on the
+   * given side: `git show` can never read one, so it is not a file whose
+   * test cases went uncompared. */
+  const isGitlink = (side: "base" | "head", p: string): boolean => {
+    const r =
+      side === "base"
+        ? git(["ls-tree", diffBase, "--", p])
+        : staged || worktree
+          ? git(["ls-files", "-s", "--", p])
+          : git(["ls-tree", headSha ?? head, "--", p]);
+    return (
+      r.error === undefined && r.status === 0 && r.stdout.startsWith("160000 ")
+    );
+  };
 
   const findings: HygieneFinding[] = [];
 
@@ -1006,9 +1020,23 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     if (file.status === "A") continue;
     if (!isTestPath(file.oldPath)) continue;
     const baseContent = showBase(file.oldPath);
-    if (baseContent === undefined) continue;
+    if (baseContent === undefined) {
+      if (!isGitlink("base", file.oldPath)) {
+        warnings.push(
+          `could not read test file ${file.oldPath} at ${diffBase}; its test cases were not compared`,
+        );
+      }
+      continue;
+    }
     const headContent = file.status === "D" ? "" : showHead(file.newPath);
-    if (headContent === undefined) continue;
+    if (headContent === undefined) {
+      if (!isGitlink("head", file.newPath)) {
+        warnings.push(
+          `could not read test file ${file.newPath} at ${head}; its test cases were not compared`,
+        );
+      }
+      continue;
+    }
     const baseNames = listTestCases(baseContent, file.oldPath);
     const headNames = listTestCases(headContent, file.newPath);
     const baseCases = baseNames.length;

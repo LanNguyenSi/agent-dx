@@ -1585,6 +1585,33 @@ describe("drift (diff programs the repository or environment names)", () => {
     expect(result.warnings).toEqual([notCollected(1, "a/z.ts")]);
   });
 
+  // Merged hunks show the context lines between the removals, and those
+  // lines are not counted: without a pinned inter-hunk context the second
+  // removal is reported at the first hunk's line instead of its own.
+  it.each([
+    ["diff.interHunkContext", "10"],
+    ["diff.interHunkContext", "20"],
+  ])("reports the same removed lines with %s=%s", async (key, value) => {
+    const repo = initRepo();
+    writeFile(
+      repo,
+      "src/a.ts",
+      "export function fooBarBaz() {}\n// filler 1\n// filler 2\n// filler 3\nexport function quxQuux() {}\n",
+    );
+    const base = commit(repo, "base");
+    writeFile(repo, "src/a.ts", "// filler 1\n// filler 2\n// filler 3\n");
+    const head = commit(repo, "head");
+    git(repo, ["config", key, value]);
+
+    const result = await drift({ cwd: repo, base, head });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.removedIdentifiers.map((r) => [r.name, r.line])).toEqual([
+      ["fooBarBaz", 1],
+      ["quxQuux", 5],
+    ]);
+  });
+
   // git quotes such a path by default, and a quoted path has no extension
   // to recognise: neither the declaration nor the site would be seen.
   it("sees a declaration and a site in files with a non-ASCII name", async () => {

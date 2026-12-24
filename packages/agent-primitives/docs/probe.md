@@ -446,9 +446,13 @@ apply. A machine's global `core.autocrlf` or `apply.whitespace` setting
 therefore cannot rewrite content while the probe is checking, applying,
 or syncing a mutation. The `mutant.diff` excerpt's own `git diff
 --no-index` read is pinned the same way (`-c core.autocrlf=false -c
-diff.noprefix=false --no-ext-diff --no-textconv`), so neither a global
-`diff.external` nor a `core.attributesFile`-assigned
-`diff.<driver>.textconv` can silently swallow or fabricate it.
+diff.noprefix=false --no-ext-diff --no-textconv --no-color
+--inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/`), so neither a
+global `diff.external` nor a `core.attributesFile`-assigned
+`diff.<driver>.textconv` can silently swallow or fabricate it, and
+`color.ui` and `color.diff` cannot colour it, `diff.interHunkContext`
+cannot merge its hunks, and `diff.mnemonicPrefix` (or a
+`diff.srcPrefix`/`diff.dstPrefix`) cannot rename its headers.
 
 A patch touching two or more paths without an explicit `--file` is
 `status: "usage_error"`, `reason: "patch_file_ambiguous"`, exit `2`,
@@ -508,7 +512,10 @@ are not started and cannot change what reaches the copy, and
 `diff.submodule=diff` does not start a second `git diff` inside a
 submodule. These calls also carry `-c core.fsmonitor=false`, which the
 checkout that `git worktree add` runs inherits, so a program named in
-`core.fsmonitor` is not started by them.
+`core.fsmonitor` is not started by them. A clean filter configured for
+the repository (`filter.<driver>.clean`) runs when git compares the
+working tree for this capture, so the copy can receive the filtered
+content; `probe` does not switch it off.
 
 `-i worktree` mutates a throwaway copy, but the `-t`/`--test`,
 `--pre`, and every `--env NAME=VALUE` value you supply run wherever

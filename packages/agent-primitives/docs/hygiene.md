@@ -114,7 +114,10 @@ commit is made from (for `git commit <path>` and `git commit -a` not the
 repository's own index file), so `hygiene --staged` judges what that commit
 will hold. It is read as given, also when `-C` names another repository.
 
-A program named in `core.fsmonitor` is not started. Each git call is
+A program named in `core.fsmonitor` is not started. A clean filter
+configured for the repository (`filter.<driver>.clean`) runs when git
+compares the working tree, so a `--worktree` comparison can see the
+filtered content; `hygiene` does not switch it off. Each git call is
 limited to 300 s. A call that reaches the limit ends the command with a
 `usage_error` (exit `2`) that names the git subcommand and the limit; it
 is never read as "not found" or "no such file", nor turned into a warning.

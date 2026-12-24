@@ -33,9 +33,9 @@ command's own warnings stay ahead of an appended notice.
 four structural caps (`CapLimits`) to a plain object in one pass,
 returning a new structure with every cut marked in place. Both are
 exported from the built `dist/index.js` together with every command
-function except `hygiene` and `patch` (`doctor()`, `verify()`, `probe()`,
-`probePlan()`, `init()`, `drift()`, `captureSnapshot()` and
-`compareSnapshots()`). The package is a command-line tool with no
+function except `hygiene`, `patch`, `guard` and `worktree` (`doctor()`,
+`verify()`, `probe()`, `probePlan()`, `init()`, `drift()`,
+`captureSnapshot()` and `compareSnapshots()`). The package is a command-line tool with no
 supported library API. `package.json` declares
 no `main` and its `exports` map has no `.` entry, so
 `import ... from "agent-primitives"` does not resolve; a file path with

@@ -307,7 +307,13 @@ export const GIT_CONTENT_WRITE_CONFIG_ARGS = [
  * `--no-ext-diff`, converting `before/`/`after/`'s content before the
  * comparison and fabricating hunks from the converted content instead
  * of what `git apply` actually wrote -- silently (`git diff` still
- * exits normally; there is nothing here for a warning to catch). */
+ * exits normally; there is nothing here for a warning to catch). The
+ * call also passes `--no-color`, `--inter-hunk-context=0` and explicit
+ * `--src-prefix=a/`/`--dst-prefix=b/` prefixes, so `color.ui` and
+ * `color.diff` cannot colour the excerpt into a "no hunks" warning,
+ * `diff.interHunkContext` cannot merge hunks and inflate the counts,
+ * and `diff.mnemonicPrefix` (or a `diff.srcPrefix`/`diff.dstPrefix`)
+ * cannot rename the `before/`/`after/` headers. */
 export const GIT_DIFF_READ_CONFIG_ARGS = [
   "-c",
   "core.autocrlf=false",
@@ -773,6 +779,10 @@ async function computeAppliedDiffExcerpt(
         probeGitArgv([
           ...GIT_DIFF_READ_CONFIG_ARGS,
           "diff",
+          "--no-color",
+          "--inter-hunk-context=0",
+          "--src-prefix=a/",
+          "--dst-prefix=b/",
           "--no-ext-diff",
           "--no-textconv",
           "--no-index",

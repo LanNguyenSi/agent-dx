@@ -586,6 +586,98 @@ describe("hygiene", () => {
     expect(r.findings).toEqual([]);
   });
 
+  /** Removes a loose blob object, so `git show` can no longer read it
+   * while the tree and commit that name it stay intact. */
+  function dropBlob(repo: string, sha: string): void {
+    const file = path.join(
+      repo,
+      ".git",
+      "objects",
+      sha.slice(0, 2),
+      sha.slice(2),
+    );
+    expect(fs.existsSync(file)).toBe(true);
+    fs.rmSync(file);
+  }
+
+  it.each([
+    {
+      name: "the base version",
+      blobRev: (base: string) => `${base}:test/a.test.ts`,
+    },
+    { name: "the head version", blobRev: () => "HEAD:test/a.test.ts" },
+  ])(
+    "warns when it cannot read $name of a changed test file, without changing status",
+    ({ blobRev }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      write(
+        repo,
+        "test/a.test.ts",
+        'it("one", () => {});\nit("two", () => {});\n',
+      );
+      commitAll(repo);
+      dropBlob(repo, git(repo, ["rev-parse", blobRev(base)]).trim());
+
+      const r = hygiene({ cwd: repo, base });
+      expect(r.status).toBe("ok");
+      expect(r.findings).toEqual([]);
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings[0]).toContain("test/a.test.ts");
+      expect(r.warnings[0]).toContain("test cases were not compared");
+    },
+  );
+
+  it("adds no such warning for a test file it reads", () => {
+    const repo = initRepo();
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    write(
+      repo,
+      "test/a.test.ts",
+      'it("one", () => {});\nit("two", () => {});\ntest("three", () => {});\nit("four", () => {});\n',
+    );
+    commitAll(repo);
+    const r = hygiene({ cwd: repo, base });
+    expect(r.status).toBe("ok");
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("does not warn for a submodule whose path looks like a test path", () => {
+    const lib = fs.mkdtempSync(
+      path.join(os.tmpdir(), "agent-primitives-hygiene-sub-"),
+    );
+    tmpDirs.push(lib);
+    git(lib, ["init", "-q"]);
+    git(lib, ["config", "user.email", "test@example.com"]);
+    git(lib, ["config", "user.name", "test"]);
+    write(lib, "lib.txt", "one\n");
+    git(lib, ["add", "-A"]);
+    git(lib, ["commit", "-q", "-m", "one"]);
+    const first = git(lib, ["rev-parse", "HEAD"]).trim();
+    write(lib, "lib.txt", "two\n");
+    git(lib, ["add", "-A"]);
+    git(lib, ["commit", "-q", "-m", "two"]);
+    const repo = initRepo();
+    git(repo, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      "-q",
+      lib,
+      "test/sub",
+    ]);
+    git(repo, ["commit", "-q", "-m", "submodule at two"]);
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    git(path.join(repo, "test/sub"), ["checkout", "-q", first]);
+    git(repo, ["add", "test/sub"]);
+    git(repo, ["commit", "-q", "-m", "submodule at one"]);
+
+    const r = hygiene({ cwd: repo, base });
+    expect(r.status).toBe("ok");
+    expect(r.warnings.join("\n")).not.toContain("test cases were not compared");
+  });
+
   it("refuses every backup pattern in a committed range", () => {
     const repo = initRepo();
     const base = git(repo, ["rev-parse", "HEAD"]).trim();
