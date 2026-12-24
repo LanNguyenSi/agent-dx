@@ -43,9 +43,8 @@ function parseAllowHttp(sink: string, value: unknown): boolean {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (host === "localhost" || host === "[::1]" || host === "::1") return true;
-  const parts = host.split(".");
+  if (hostname === "localhost" || hostname === "[::1]") return true;
+  const parts = hostname.split(".");
   if (parts.length !== 4) return false;
   const octets = parts.map((part) => (/^\d+$/.test(part) ? Number(part) : -1));
   return (

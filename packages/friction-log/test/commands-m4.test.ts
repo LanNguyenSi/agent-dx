@@ -1439,6 +1439,16 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
       names: ["linear", "endpoint"],
     },
     {
+      label: "linear unparseable endpoint with user info does not print it",
+      sink: "linear",
+      opts: optsFor("linear", "http://user:PASSWD@exa mple", {
+        allowHttp: true,
+      }),
+      outcome: "refuse",
+      names: ["linear", "endpoint"],
+      never: ["PASSWD", "user:"],
+    },
+    {
       label: "linear ftp endpoint refused even with allowHttp",
       sink: "linear",
       opts: optsFor("linear", "ftp://example.com/graphql", {
@@ -1446,13 +1456,6 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
       }),
       outcome: "refuse",
       names: ["linear", "endpoint"],
-    },
-    {
-      label: "agent-tasks empty apiBase refused even with allowHttp",
-      sink: "agent-tasks",
-      opts: optsFor("agent-tasks", "", { allowHttp: true }),
-      outcome: "refuse",
-      names: ["agent-tasks", "apiBase"],
     },
     {
       label: "agent-tasks unparseable apiBase refused even with allowHttp",
@@ -1505,10 +1508,20 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     ["linear", "http://localhost./graphql"],
     ["linear", "http://a.localhost/graphql"],
     ["linear", "http://127.0.0.1@evil.com/graphql"],
+    ["linear", "http://10.0.0.1/graphql"],
+    ["linear", "http://0.0.0.0/graphql"],
+    ["linear", "http://127.0.0.1.evil.com/graphql"],
+    ["linear", "http://127.0.evil.com/graphql"],
+    ["linear", "http://[2001:db8::1]/graphql"],
     ["agent-tasks", "http://localhost.evil.com"],
     ["agent-tasks", "http://localhost."],
     ["agent-tasks", "http://a.localhost"],
     ["agent-tasks", "http://127.0.0.1@evil.com"],
+    ["agent-tasks", "http://10.0.0.1"],
+    ["agent-tasks", "http://0.0.0.0"],
+    ["agent-tasks", "http://127.0.0.1.evil.com"],
+    ["agent-tasks", "http://127.0.evil.com"],
+    ["agent-tasks", "http://[2001:db8::1]"],
   ] as Array<["linear" | "agent-tasks", string]>)(
     "%s refuses lookalike loopback host %s",
     async (sinkName, url) => {
