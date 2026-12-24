@@ -1523,6 +1523,8 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     ["linear", "http://localhost.evil.com/graphql"],
     ["linear", "http://localhost./graphql"],
     ["linear", "http://a.localhost/graphql"],
+    ["linear", "http://local/graphql"],
+    ["linear", "http://host/graphql"],
     ["linear", "http://127.0.0.1@evil.com/graphql"],
     ["linear", "http://10.0.0.1/graphql"],
     ["linear", "http://0.0.0.0/graphql"],
