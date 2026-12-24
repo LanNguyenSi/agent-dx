@@ -11,7 +11,7 @@ local-build package:
 cd packages/<name> && npm install && npm run build
 ```
 
-`git-batch-cli` is plain JavaScript and has no build step: run `npm install && npm link` in its directory instead.
+`git-batch-cli` is plain JavaScript and has no build step: run `npm ci && npm link` in its directory instead.
 
 If you only care about one package, work in its directory; nothing at the
 root needs to be set up first.

@@ -24,6 +24,11 @@ const MIB = 1024 * 1024;
 const GIT_MAX_BUFFER = 64 * MIB;
 const HOOK_LISTING_MAX_BUFFER = 1 * MIB;
 const gitLimits = { maxBuffer: GIT_MAX_BUFFER };
+// The installed tool's version is the package version, read from the
+// package.json next to src/, not the commit of any checkout.
+const PACKAGE_VERSION = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")
+).version;
 // The outcome of a discovery entry that names a repository git-batch does not
 // act on: a symbolic link below the root that points at a repository. It is
 // listed, never followed, and never changes the exit code.
@@ -35,6 +40,11 @@ async function main(argv = process.argv.slice(2), io = defaultIo()) {
 
   if (parsed.help) {
     io.out(helpText());
+    return Promise.resolve(0);
+  }
+
+  if (parsed.version) {
+    io.out(PACKAGE_VERSION);
     return Promise.resolve(0);
   }
 
@@ -117,7 +127,8 @@ function parseArgs(argv) {
     fetch: false,
     fetchConcurrency: undefined,
     gitTimeout: DEFAULT_GIT_TIMEOUT_SECONDS,
-    help: false
+    help: false,
+    version: false
   };
 
   const positionals = [];
@@ -132,6 +143,11 @@ function parseArgs(argv) {
 
     if (token === "--help" || token === "-h") {
       parsed.help = true;
+      continue;
+    }
+
+    if (token === "--version") {
+      parsed.version = true;
       continue;
     }
 
@@ -410,6 +426,9 @@ function helpText() {
     "                            0 = no limit; a limited git has no terminal, so ssh",
     "                            cannot prompt)",
     "  --help                    Show this help",
+    "  --version                 Print the package version from package.json",
+    "                            and exit 0; it names the package version,",
+    "                            not the commit of the checkout",
     "",
     "Examples:",
     "  git-batch sync ~/git",
@@ -1025,6 +1044,15 @@ async function fetchForSync(repo, options, context) {
     actions: []
   };
 
+  // The commit a detached HEAD pointed at, kept for the merge phase so a
+  // switch away from it can name the commit instead of the placeholder
+  // branch name "detached". Null for an ordinary branch, including one
+  // really called "detached".
+  let detachedSha = null;
+  // A HEAD on a branch without any commit: the branch name has no ref
+  // behind it, so naming it as the previous branch would send the reader
+  // to a checkout that cannot run. The merge phase leaves it out.
+  const unborn = Boolean(status.unborn);
   try {
     if (!status.clean && !options.includeDirty) {
       result.outcome = "skipped_dirty";
@@ -1045,6 +1073,7 @@ async function fetchForSync(repo, options, context) {
     // closed: no checkout without knowing the answer).
     if (status.detached) {
       const headSha = detachedHeadSha(repo.path);
+      detachedSha = headSha;
       if (!localBranchContains(repo.path, headSha)) {
         result.outcome = "skipped_dirty";
         result.reason = "detached_head";
@@ -1080,7 +1109,7 @@ async function fetchForSync(repo, options, context) {
       );
     }
 
-    return { result, mergeTarget: targetBranch };
+    return { result, mergeTarget: targetBranch, detachedSha, unborn };
   } catch (error) {
     return { result: repoError(repo, error, result) };
   }
@@ -1091,18 +1120,29 @@ async function fetchForSync(repo, options, context) {
 // of the result collected so far: the fetch phase's actions, the branch the
 // checkout really landed on, and the fields read before the merge.
 async function mergeForSync(repo, pending, options) {
-  const { result, mergeTarget } = pending;
+  const { result, mergeTarget, detachedSha, unborn } = pending;
   if (!mergeTarget) {
     return result;
   }
 
   try {
+    const startingBranch = result.currentBranch;
     await ensureCheckedOut(repo.path, result.currentBranch, mergeTarget, options, result);
     // A checkout that ran left the worktree on the target branch, so that is
     // the branch to report, and the merge failing below does not change it:
     // currentBranch names where the checkout really is. A dry run switched
     // nothing, so it keeps reporting the branch it started on.
     if (!options.dryRun) {
+      // Only a switch that really happened leaves a previous branch to name:
+      // already on the target, ensureCheckedOut ran nothing. The name is
+      // taken before currentBranch is overwritten. A detached HEAD has no
+      // branch name, so the commit it pointed at is named instead; a branch
+      // really called "detached" keeps its name, because detachedSha is
+      // only set for a HEAD the status marker said was detached. A branch
+      // without any commit has no ref to check out, so it is not named.
+      if (startingBranch !== mergeTarget && !unborn) {
+        result.previousBranch = detachedSha || startingBranch;
+      }
       result.currentBranch = mergeTarget;
     }
     // The fetch phase already updated origin/<target>; merging the local
@@ -1160,7 +1200,7 @@ function collectRepoStatus(repoPath) {
   const raw = runGit(repoPath, ["status", "--porcelain", "--branch"]);
   const lines = raw.stdout.trim() ? raw.stdout.trim().split("\n") : [];
   const branchLine = lines.shift() || "";
-  const { branch, detached } = parseBranchLine(branchLine);
+  const { branch, detached, unborn } = parseBranchLine(branchLine);
   const counts = {
     staged: 0,
     unstaged: 0,
@@ -1192,6 +1232,7 @@ function collectRepoStatus(repoPath) {
   return {
     branch,
     detached,
+    unborn: Boolean(unborn),
     counts,
     clean:
       counts.staged === 0 && counts.unstaged === 0 && counts.untracked === 0
@@ -1210,7 +1251,7 @@ function parseBranchLine(branchLine) {
   const branchText = branchLine.slice(3);
   if (branchText.startsWith("No commits yet on ")) {
     const unbornBranch = branchText.slice("No commits yet on ".length);
-    return { branch: unbornBranch.split("...")[0], detached: false };
+    return { branch: unbornBranch.split("...")[0], detached: false, unborn: true };
   }
 
   if (branchText.startsWith("HEAD (no branch)")) {
@@ -1384,7 +1425,9 @@ async function executeGitCommand(repoPath, args, options, result) {
   // observe or delay them.
   //
   // Only a fetch gets a time limit: checkout and merge are never stopped
-  // half way. The limit is the third argument of the runner.
+  // half way by it. The output limit applies to every call through this
+  // runner, so a checkout or merge that prints past it is stopped there.
+  // The time limit is the third argument of the runner.
   const runner = options.gitRunner || runGitAsync;
   try {
     const execution = await runner(
@@ -2016,7 +2059,10 @@ function removeSignalListeners() {
 // own and the whole group is killed when the time is up. Without allowFailure
 // the promise rejects with a GitTimeoutError; with it, the result carries
 // timedOut: true (and code 1), so no caller reads a stopped call as an
-// ordinary failure by accident.
+// ordinary failure by accident. Output is capped at gitLimits.maxBuffer
+// bytes per stream, counted in bytes (not characters), exactly as the
+// synchronous runner caps it: past the limit the call is stopped the same
+// way and rejects with the same message, even with allowFailure.
 function runGitAsync(repoPath, args, extraOptions = {}) {
   return new Promise((resolve, reject) => {
     let hardened;
@@ -2028,15 +2074,19 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
       return;
     }
     const timeoutMs = extraOptions.timeoutMs > 0 ? extraOptions.timeoutMs : 0;
+    const limit = gitLimits.maxBuffer;
     const child = spawn("git", hardened.args, {
       cwd: hardened.cwd,
       env: hardened.env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: timeoutMs > 0 && CAN_KILL_GROUP
     });
-    let stdout = "";
-    let stderr = "";
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let timer = null;
+    let settled = false;
     const tracked = timeoutMs > 0 && CAN_KILL_GROUP && child.pid !== undefined;
     // idempotent: a call that was stopped still closes later, and a promise
     // settles only once
@@ -2051,43 +2101,114 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     if (tracked) {
       trackGroup(child);
     }
+    const destroyPipes = () => {
+      if (child.stdout) {
+        child.stdout.destroy();
+      }
+      if (child.stderr) {
+        child.stderr.destroy();
+      }
+    };
+    const stopForLimit = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      // As at the time limit: end the process group when the call runs in
+      // one of its own, otherwise end git itself. Without a time limit git
+      // shares git-batch's group, so only git itself is ended there.
+      if (tracked) {
+        killGroup(child);
+      } else {
+        child.kill("SIGKILL");
+      }
+      finish();
+      // a process that left the group may still hold the pipes
+      destroyPipes();
+      afterGitCall(repoPath, args);
+      reject(
+        new Error(
+          `${path.basename(repoPath)}: git ${args[0]} printed more than ${formatByteLimit(limit)}; git-batch stops reading there`
+        )
+      );
+    };
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         killGroup(child);
         finish();
         // a process that left the group may still hold the pipes
-        child.stdout.destroy();
-        child.stderr.destroy();
+        destroyPipes();
         afterGitCall(repoPath, args);
         if (extraOptions.allowFailure) {
-          resolve({ code: 1, stdout, stderr, timedOut: true });
+          resolve({
+            code: 1,
+            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+            stderr: Buffer.concat(stderrChunks).toString("utf8"),
+            timedOut: true
+          });
         } else {
           reject(new GitTimeoutError(repoPath, args, timeoutMs));
         }
       }, timeoutMs);
     }
 
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
+    // Buffers, not decoded strings: the byte count is what the limit reads,
+    // and joining the buffers before decoding keeps a multi-byte character
+    // split over two chunks intact.
     child.stdout.on("data", (chunk) => {
-      stdout += chunk;
+      if (settled) {
+        return;
+      }
+      if (stdoutBytes + chunk.length > limit) {
+        stopForLimit();
+        return;
+      }
+      stdoutBytes += chunk.length;
+      stdoutChunks.push(chunk);
     });
     child.stderr.on("data", (chunk) => {
-      stderr += chunk;
+      if (settled) {
+        return;
+      }
+      if (stderrBytes + chunk.length > limit) {
+        stopForLimit();
+        return;
+      }
+      stderrBytes += chunk.length;
+      stderrChunks.push(chunk);
     });
 
     child.on("error", (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
       finish();
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
       if (extraOptions.allowFailure) {
-        resolve({ code: 1, stdout, stderr: stderr || String(error) });
+        resolve({
+          code: 1,
+          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+          stderr: stderr || String(error)
+        });
         return;
       }
       reject(error);
     });
 
     child.on("close", (code) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
       finish();
       afterGitCall(repoPath, args);
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
       const exitCode = typeof code === "number" ? code : 1;
       if (exitCode === 0 || extraOptions.allowFailure) {
         resolve({ code: exitCode, stdout, stderr });
@@ -2252,7 +2373,12 @@ function printResults(command, results, io) {
       continue;
     }
     if (entry.outcome === "error") {
-      io.out(`${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}`);
+      const previousText = entry.previousBranch
+        ? ` previous=${terminalSafe(entry.previousBranch)}`
+        : "";
+      io.out(
+        `${terminalSafe(entry.repo)}: outcome=error message=${terminalSafe(entry.error)}${previousText}`
+      );
       // an error row that ran something before it failed says so, the same
       // second line a successful row gets
       if (entry.actions && entry.actions.length > 0) {
@@ -2266,8 +2392,11 @@ function printResults(command, results, io) {
     // the rows that name a commit left in place. Full SHA, not the short one
     // the status columns print: the reader is meant to pass it to git.
     const headShaText = entry.headSha ? ` head_sha=${terminalSafe(entry.headSha)}` : "";
+    const previousText = entry.previousBranch
+      ? ` previous=${terminalSafe(entry.previousBranch)}`
+      : "";
     io.out(
-      `${terminalSafe(entry.repo)}: outcome=${terminalSafe(entry.outcome)} current=${terminalSafe(entry.currentBranch)} target=${terminalSafe(entry.targetBranch || "-")} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}${headShaText}`
+      `${terminalSafe(entry.repo)}: outcome=${terminalSafe(entry.outcome)} current=${terminalSafe(entry.currentBranch)}${previousText} target=${terminalSafe(entry.targetBranch || "-")} clean=${entry.clean} staged=${counts.staged} unstaged=${counts.unstaged} untracked=${counts.untracked}${reasonText}${headShaText}`
     );
     if (entry.actions && entry.actions.length > 0) {
       io.out(`  ${renderActions(entry.actions)}`);

@@ -20,6 +20,7 @@ const {
   determineExitCode,
   discoverRepositories,
   formatTextValue,
+  helpText,
   main,
   parseArgs,
   printResults,
@@ -111,6 +112,22 @@ test("parseArgs treats a lone positional path as sync root", () => {
 
   assert.equal(parsed.command, "sync");
   assert.equal(parsed.root, "/tmp/workspace");
+});
+
+test("--version prints the package version and exits 0", () => {
+  const packageVersion = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")
+  ).version;
+  assert.equal(parseArgs(["--version"]).version, true);
+  const run = runBin(["--version"]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), packageVersion);
+  assert.equal(run.stderr, "");
+  // --json does not turn the version into a JSON payload
+  assert.equal(runBin(["--version", "--json"]).stdout.trim(), packageVersion);
+  const help = helpText();
+  assert.ok(help.includes("--version"), help);
+  assert.ok(help.includes("not the commit of the checkout"), help);
 });
 
 test("parseArgs expands a home-relative root path", () => {
@@ -934,6 +951,7 @@ test("runSync dry-run reports the branch before the planned checkout", async () 
 
   assert.equal(result.outcome, "ok");
   assert.equal(result.currentBranch, "feature");
+  assert.equal(result.previousBranch, undefined);
   assert.ok(
     result.actions.some((action) => action.command === "git checkout --end-of-options main"),
     JSON.stringify(result.actions)
@@ -952,6 +970,7 @@ test("runSync real run reports the target branch after checkout", async () => {
 
   assert.equal(result.outcome, "ok");
   assert.equal(result.currentBranch, "main");
+  assert.equal(result.previousBranch, "feature");
   assert.equal(git(repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
 });
 
@@ -1994,6 +2013,7 @@ test("sync fast-forwards a detached HEAD whose commit a local branch contains", 
   const remoteSha = advanceRemote(repo, "main");
   git(repo.repoPath, ["fetch", "-q", "--all", "--prune"]);
   git(repo.repoPath, ["checkout", "-q", "--detach", "main"]);
+  const detachedSha = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
 
   const [result] = await syncAll(root, { repoName: "reachable-repo" });
 
@@ -2001,6 +2021,8 @@ test("sync fast-forwards a detached HEAD whose commit a local branch contains", 
   assert.equal(result.reason, null);
   assert.equal(result.headSha, undefined);
   assert.equal(result.currentBranch, "main");
+  // Switched away from a detached HEAD: the commit, not the name "detached".
+  assert.equal(result.previousBranch, detachedSha);
   assert.ok(!isDetached(repo.repoPath));
   assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
 });
@@ -2099,6 +2121,8 @@ test("sync treats a local branch named detached as an ordinary branch", async ()
   assert.equal(result.reason, null);
   assert.equal(result.headSha, undefined);
   assert.equal(result.currentBranch, "main");
+  // A branch really called "detached" is an ordinary previous branch.
+  assert.equal(result.previousBranch, "detached");
   assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
 });
 
@@ -2350,6 +2374,7 @@ test("sync switches away from a detached HEAD that only a non-target local branc
   assert.equal(result.reason, null);
   assert.equal(result.headSha, undefined);
   assert.equal(result.currentBranch, "main");
+  assert.equal(result.previousBranch, featureSha);
   assert.ok(!isDetached(repo.repoPath));
   assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), remoteSha);
   assert.equal(git(repo.repoPath, ["rev-parse", "refs/heads/feature/x"]).trim(), featureSha);
@@ -2374,6 +2399,7 @@ test("sync of a failed merge without a switch lists the fetch only and keeps the
   assert.equal(entry.outcome, "error");
   assert.match(entry.error, /fast-forward|diverging/i);
   assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.previousBranch, undefined);
   assert.equal(entry.targetBranch, "main");
   assert.deepEqual(entry.actions, [{ command: "git fetch --all --prune", dryRun: false }]);
 });
@@ -2404,6 +2430,7 @@ test("sync of a failed merge reports the actions that ran and the branch it is o
   // the checkout landed on main and the merge never moved anything: the row
   // says where the worktree really is, not where the run started
   assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.previousBranch, "feature");
   assert.equal(git(repo.repoPath, ["symbolic-ref", "--short", "HEAD"]).trim(), "main");
   assert.equal(entry.targetBranch, "main");
   assert.equal(entry.clean, true);
@@ -2422,7 +2449,67 @@ test("sync of a failed merge reports the actions that ran and the branch it is o
   assert.equal(text.status, 1, text.stderr);
   const lines = text.stdout.split("\n");
   assert.ok(lines[0].startsWith("stale-main: outcome=error message="), JSON.stringify(lines));
+  assert.ok(lines[0].includes("previous=feature"), JSON.stringify(lines));
   assert.equal(lines[1], "  git fetch --all --prune -> git checkout --end-of-options main");
+});
+
+test("sync text row of a successful switch names the previous branch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-success-previous-text-"));
+  const repo = setupClonedRepo(root, "feature-repo");
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature"]);
+
+  const run = runBin(["sync", root]);
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.split("\n");
+  assert.ok(
+    lines[0].startsWith("feature-repo: outcome=ok current=main previous=feature "),
+    JSON.stringify(lines)
+  );
+});
+
+test("sync of a failed merge from a detached HEAD names the commit it switched from", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-partial-sync-detached-"));
+  const repo = setupClonedRepo(root, "stale-main");
+  git(repo.repoPath, ["checkout", "-q", "-b", "feature"]);
+  fs.writeFileSync(path.join(repo.repoPath, "feature.txt"), "feature\n", "utf8");
+  git(repo.repoPath, ["add", "feature.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "feature work"]);
+  const featureSha = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
+  git(repo.repoPath, ["checkout", "-q", "main"]);
+  fs.writeFileSync(path.join(repo.repoPath, "local.txt"), "local\n", "utf8");
+  git(repo.repoPath, ["add", "local.txt"]);
+  git(repo.repoPath, ["commit", "-q", "-m", "local only"]);
+  git(repo.repoPath, ["checkout", "-q", "--detach", featureSha]);
+  advanceRemote(repo, "main");
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 1, run.stderr);
+  const [entry] = JSON.parse(run.stdout).results;
+  assert.equal(entry.outcome, "error");
+  assert.match(entry.error, /fast-forward|diverging/i);
+  assert.equal(entry.currentBranch, "main");
+  assert.equal(entry.previousBranch, featureSha);
+});
+
+test("sync switching away from a branch without any commit carries no previousBranch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-unborn-previous-"));
+  const { originPath } = setupClonedRepo(root, "source");
+  const repoPath = path.join(root, "unborn");
+  git(root, ["init", "-q", "-b", "fresh", repoPath]);
+  git(repoPath, ["remote", "add", "origin", originPath]);
+
+  const run = runBin(["sync", root, "--json"]);
+  assert.equal(run.status, 0, run.stderr);
+  const entry = JSON.parse(run.stdout).results.find((candidate) => candidate.repo === "unborn");
+  assert.equal(entry.outcome, "ok");
+  assert.equal(entry.currentBranch, "main");
+  // The unborn branch has no ref to check out, so it is not named.
+  assert.equal(entry.previousBranch, undefined);
+  assert.equal("previousBranch" in entry, false);
+  assert.ok(
+    entry.actions.some((action) => action.command === "git checkout -b main --track --end-of-options origin/main"),
+    JSON.stringify(entry.actions)
+  );
 });
 
 // A symbolic link below the root that names a repository is input git-batch
