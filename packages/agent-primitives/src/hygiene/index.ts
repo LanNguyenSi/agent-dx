@@ -916,15 +916,17 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     return r.error === undefined && r.status === 0 ? r.stdout : undefined;
   };
   /** Whether `p` is a gitlink (a submodule entry, mode `160000`) on the
-   * given side: `git show` can never read one, so it is not a file whose
-   * test cases went uncompared. */
+   * given side. The mode decides before any content is read: a gitlink
+   * at the base never held test cases, a gitlink at the head over a
+   * readable base file means those cases are gone. `--literal-pathspecs`
+   * keeps a name such as `test/s?.test.ts` from matching a neighbour. */
   const isGitlink = (side: "base" | "head", p: string): boolean => {
     const r =
       side === "base"
-        ? git(["ls-tree", diffBase, "--", p])
+        ? git(["--literal-pathspecs", "ls-tree", diffBase, "--", p])
         : staged || worktree
-          ? git(["ls-files", "-s", "--", p])
-          : git(["ls-tree", headSha ?? head, "--", p]);
+          ? git(["--literal-pathspecs", "ls-files", "-s", "--", p])
+          : git(["--literal-pathspecs", "ls-tree", headSha ?? head, "--", p]);
     return (
       r.error === undefined && r.status === 0 && r.stdout.startsWith("160000 ")
     );
@@ -1019,22 +1021,22 @@ export function hygiene(options: HygieneOptions): HygieneResult {
   for (const file of changed) {
     if (file.status === "A") continue;
     if (!isTestPath(file.oldPath)) continue;
+    if (isGitlink("base", file.oldPath)) continue;
     const baseContent = showBase(file.oldPath);
     if (baseContent === undefined) {
-      if (!isGitlink("base", file.oldPath)) {
-        warnings.push(
-          `could not read test file ${file.oldPath} at ${diffBase}; its test cases were not compared`,
-        );
-      }
+      warnings.push(
+        `could not read test file ${file.oldPath} at ${diffBase}; its test cases were not compared`,
+      );
       continue;
     }
-    const headContent = file.status === "D" ? "" : showHead(file.newPath);
+    const headContent =
+      file.status === "D" || isGitlink("head", file.newPath)
+        ? ""
+        : showHead(file.newPath);
     if (headContent === undefined) {
-      if (!isGitlink("head", file.newPath)) {
-        warnings.push(
-          `could not read test file ${file.newPath} at ${head}; its test cases were not compared`,
-        );
-      }
+      warnings.push(
+        `could not read test file ${file.newPath} at ${head}; its test cases were not compared`,
+      );
       continue;
     }
     const baseNames = listTestCases(baseContent, file.oldPath);
