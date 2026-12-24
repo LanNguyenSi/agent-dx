@@ -1512,6 +1512,7 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     ["linear", "http://0.0.0.0/graphql"],
     ["linear", "http://127.0.0.1.evil.com/graphql"],
     ["linear", "http://127.0.evil.com/graphql"],
+    ["linear", "http://127.0.0.1e0/graphql"],
     ["linear", "http://[2001:db8::1]/graphql"],
     ["agent-tasks", "http://localhost.evil.com"],
     ["agent-tasks", "http://localhost."],
@@ -1521,6 +1522,7 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     ["agent-tasks", "http://0.0.0.0"],
     ["agent-tasks", "http://127.0.0.1.evil.com"],
     ["agent-tasks", "http://127.0.evil.com"],
+    ["agent-tasks", "http://127.0.0.1e0"],
     ["agent-tasks", "http://[2001:db8::1]"],
   ] as Array<["linear" | "agent-tasks", string]>)(
     "%s refuses lookalike loopback host %s",

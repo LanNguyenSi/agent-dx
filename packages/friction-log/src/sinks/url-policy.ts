@@ -1,3 +1,5 @@
+import { isIPv4 } from "node:net";
+
 /** Shared plain-http refusal for sinks that send a credential and the
  * friction text to a configured URL (linear, agent-tasks). A URL is allowed
  * when it is https, when it is http to a loopback host, or when the sink's
@@ -42,12 +44,9 @@ function parseAllowHttp(sink: string, value: unknown): boolean {
   throw new Error(`friction-log: ${sink} "allowHttp" must be a boolean`);
 }
 
+/** `hostname` comes from the URL parser, which writes every IPv4 spelling as
+ * four plain numbers and puts an IPv6 address in brackets. */
 function isLoopbackHostname(hostname: string): boolean {
   if (hostname === "localhost" || hostname === "[::1]") return true;
-  const parts = hostname.split(".");
-  if (parts.length !== 4) return false;
-  const octets = parts.map((part) => (/^\d+$/.test(part) ? Number(part) : -1));
-  return (
-    octets[0] === 127 && octets.every((octet) => octet >= 0 && octet <= 255)
-  );
+  return isIPv4(hostname) && hostname.startsWith("127.");
 }
