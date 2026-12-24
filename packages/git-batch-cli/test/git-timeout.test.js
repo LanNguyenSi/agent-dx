@@ -921,6 +921,95 @@ test("the bound reads in MiB when it is whole", async () => {
   });
 });
 
+// An upload-pack that floods stderr with more than the bound, then sleeps:
+// only ending its process group stops it, as at the time limit.
+function floodViaUploadPack(root, repo) {
+  const pidFile = path.join(root, `${path.basename(repo.repoPath)}.pid`);
+  const script = path.join(root, `${path.basename(repo.repoPath)}-uploadpack.sh`);
+  fs.writeFileSync(
+    script,
+    `#!/bin/sh\necho $$ > "${pidFile}"\nhead -c 16384 /dev/zero | tr '\\0' 'x' >&2\nexec sleep 60\n`,
+    "utf8"
+  );
+  fs.chmodSync(script, 0o755);
+  git(repo.repoPath, ["config", "remote.origin.uploadpack", script]);
+  cleanup.pidFiles.push(pidFile);
+  return { pidFile, server: null };
+}
+
+test("runGitAsync stops at the bound on stdout and on stderr, with or without allowFailure", async () => {
+  const root = tmp("git-batch-timeout-async-bound-");
+  const repo = setupClonedRepo(root, "big");
+  for (let index = 0; index < 400; index += 1) {
+    fs.writeFileSync(path.join(repo.repoPath, `untracked-${String(index).padStart(4, "0")}.txt`), "x\n", "utf8");
+  }
+  await withMaxBuffer(4096, async () => {
+    await assert.rejects(
+      runGitAsync(repo.repoPath, ["status", "--short"]),
+      /^Error: big: git status printed more than 4096 bytes; git-batch stops reading there$/
+    );
+    await assert.rejects(
+      runGitAsync(repo.repoPath, ["status", "--short"], { allowFailure: true }),
+      /^Error: big: git status printed more than 4096 bytes; git-batch stops reading there$/
+    );
+  });
+
+  const flood = setupClonedRepo(root, "flood");
+  const stand = floodViaUploadPack(root, flood);
+  await withMaxBuffer(4096, async () => {
+    await assert.rejects(
+      runGitAsync(flood.repoPath, ["fetch", "--quiet"], { timeoutMs: 30000 }),
+      /^Error: flood: git fetch printed more than 4096 bytes; git-batch stops reading there$/
+    );
+  });
+  await expectNothingLeft(stand);
+});
+
+test("fetch stops a remote that floods stderr at the bound and fetches the other repository", async () => {
+  const root = tmp("git-batch-timeout-async-fetch-");
+  const flood = setupClonedRepo(root, "a-flood");
+  const ok = setupClonedRepo(root, "b-ok");
+  advanceRemote(ok);
+  const stand = floodViaUploadPack(root, flood);
+  await withMaxBuffer(4096, async () => {
+    const result = await inProcess(["fetch", scan(root), "--json"]);
+    assert.equal(result.code, 1);
+    const [flooded, other] = JSON.parse(result.out).results;
+    assert.equal(flooded.outcome, "error");
+    assert.equal(
+      flooded.error,
+      "a-flood: git fetch printed more than 4096 bytes; git-batch stops reading there"
+    );
+    assert.equal(other.outcome, "ok");
+  });
+  await expectNothingLeft(stand);
+});
+
+test("runGitAsync output up to the bound is unchanged, counted in bytes", async () => {
+  const root = tmp("git-batch-timeout-async-bytes-");
+  const repo = setupClonedRepo(root, "bytes");
+  const message = path.join(root, "message.txt");
+  fs.writeFileSync(message, "café — naïve\n", "utf8");
+  git(repo.repoPath, ["commit", "--allow-empty", "-q", "-F", message]);
+  const full = await runGitAsync(repo.repoPath, ["log", "-1", "--format=%B"]);
+  assert.equal(full.code, 0);
+  assert.ok(full.stdout.includes("café — naïve"), JSON.stringify(full.stdout));
+  const byteLength = Buffer.byteLength(full.stdout, "utf8");
+  assert.ok(byteLength > full.stdout.length, "the message holds multi-byte characters");
+  await withMaxBuffer(byteLength, async () => {
+    const atLimit = await runGitAsync(repo.repoPath, ["log", "-1", "--format=%B"]);
+    assert.equal(atLimit.stdout, full.stdout);
+  });
+  // The character count is below the byte count: a character count would pass
+  // this one, the byte count stops it.
+  await withMaxBuffer(full.stdout.length, async () => {
+    await assert.rejects(
+      runGitAsync(repo.repoPath, ["log", "-1", "--format=%B"]),
+      /^Error: bytes: git log printed more than \d+ bytes; git-batch stops reading there$/
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Option given twice, shared fetches, and the terminal of a limited git
 

@@ -1272,6 +1272,7 @@ test("sync starts no checkout or merge before every fetch has ended, and runs th
     repo: "two",
     path: path.join(root, "two"),
     currentBranch: "main",
+    previousBranch: "feature",
     clean: true,
     counts: { staged: 0, unstaged: 0, untracked: 0 },
     targetBranch: "main",
