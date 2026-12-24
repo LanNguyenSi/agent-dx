@@ -59,7 +59,6 @@ These artifacts are tool-agnostic and bilingual. Adapt them to your harness, CI 
 ## Related projects
 
 - **[agent-engineering-playbook](../agent-engineering-playbook)**: Full technical reference with checklists and templates
-- **[project-forge](https://github.com/LanNguyenSi/project-forge)**: Greenfield scaffolding with built-in gates
 - **[depsight](https://github.com/LanNguyenSi/depsight)**: Security and dependency health for brownfield
 
 ## Contributing
