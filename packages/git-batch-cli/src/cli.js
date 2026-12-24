@@ -1847,14 +1847,15 @@ function hardenedGit(repoPath, args, extraOptions) {
   // or damaged would otherwise find the repository that contains the
   // scanned folder and act on it. The ceiling is the parent of the
   // repository, in front of any inherited value. git compares the ceiling
-  // with the physical working directory, so use the real path of the
-  // parent; keep the spelled one when it cannot be resolved. A parent
+  // with the name on disk, so a root typed in another case or Unicode form
+  // needs the native real path; realpathSync alone keeps the typed form.
+  // The spelled parent stays when it cannot be resolved. A parent
   // containing the delimiter cannot be expressed in this variable, so
   // the ceiling is left to the inherited value alone then.
   const ceilingParent = path.dirname(path.resolve(repoPath));
   let realCeilingParent = ceilingParent;
   try {
-    realCeilingParent = fs.realpathSync(ceilingParent);
+    realCeilingParent = fs.realpathSync.native(ceilingParent);
   } catch {
     // keep the spelled parent
   }

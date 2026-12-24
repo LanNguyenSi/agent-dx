@@ -2810,14 +2810,20 @@ test("a child with an empty or damaged .git errors instead of acting on the repo
     fs.mkdirSync(child, { recursive: true });
     damage(path.join(child, ".git"));
 
-    for (const command of ["status", "sync"]) {
-      const run = runBin([command, root, "--json"]);
-      assert.equal(run.status, 1, `${label} ${command}: ${run.stdout}${run.stderr}`);
+    // On a file system that ignores case, the root typed in another case
+    // reaches the same folder, and git still has to stop there.
+    const roots = [root];
+    const otherCase = path.join(outer.repoPath, "WS");
+    if (fs.existsSync(otherCase)) roots.push(otherCase);
+
+    for (const [command, typedRoot] of roots.flatMap((r) => [["status", r], ["sync", r]])) {
+      const run = runBin([command, typedRoot, "--json"]);
+      assert.equal(run.status, 1, `${label} ${command} ${typedRoot}: ${run.stdout}${run.stderr}`);
       const payload = JSON.parse(run.stdout);
       assert.equal(payload.repoCount, 1, `${label} ${command}`);
       assert.equal(payload.results.length, 1, `${label} ${command}`);
       assert.equal(payload.results[0].repo, "child", `${label} ${command}`);
-      assert.equal(payload.results[0].path, child, `${label} ${command}`);
+      assert.equal(payload.results[0].path, path.join(typedRoot, "child"), `${label} ${command}`);
       assert.equal(payload.results[0].outcome, "error", `${label} ${command}`);
       assert.ok(payload.results[0].error, `${label} ${command}`);
       assert.equal(
