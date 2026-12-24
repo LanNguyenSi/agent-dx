@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.6] - 2026-12-24
+
 ### Fixed
 
 - **User git settings no longer shift or remove diff output, and `hygiene` says when it could not compare a test file.** `drift` now pins `--inter-hunk-context=0`, so `diff.interHunkContext` no longer merges hunks and shifts the line of a removed identifier. The `mutant.diff` excerpt of `probe` now passes `--no-color`, `--inter-hunk-context=0` and explicit `a/`/`b/` prefixes, so `color.ui=always`, `color.diff=always`, `diff.interHunkContext` and `diff.mnemonicPrefix` no longer drop the excerpt or change its text, path, hunk or line counts. `hygiene` now adds a warning naming a changed test file whose base or head version it could not read, saying its test cases were not compared; status and exit code are unchanged. A test file replaced by a submodule entry at the head now counts as zero test cases at the head, so the drop is reported, while a submodule entry at the base is skipped without a warning.

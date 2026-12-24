@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
 ### Added
 
 - `log`, `scan` (including with `--stdin-payload`), `import`, `update` and `rm` accept `--config <path>`, so their write-through export reads `sync_export` from the file named. The file is chosen in the same order as `file`, `sync-export` and `init`: the flag when given, else `FRICTION_LOG_CONFIG` when set and not blank, else `$XDG_CONFIG_HOME/friction-log/config.yml` (or `~/.config/friction-log/config.yml` when `XDG_CONFIG_HOME` is unset or blank). An empty or whitespace-only `--config` is refused before anything is stored, updated or removed; `scan --silent` keeps its one-line stderr, exit 0 contract. See [Sync-export](docs/sync-export.md) and [Command reference](docs/commands.md).
