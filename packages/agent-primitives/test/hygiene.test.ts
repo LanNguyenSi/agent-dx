@@ -99,6 +99,98 @@ describe("a missing diff.orderFile", () => {
   );
 });
 
+describe("user git settings and the extend-only line count", () => {
+  // Myers removes 4 of the 9 lines of this swap, patience and histogram 5.
+  const blockA = "void a()\n{\n    x++;\n}\n";
+  const blockB = "void b()\n{\n    y++;\n}\n";
+
+  function rewrite(repo: string, before: string, after: string): string {
+    write(repo, "docs/x.md", before);
+    commitAll(repo, "x");
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    write(repo, "docs/x.md", after);
+    commitAll(repo);
+    return base;
+  }
+
+  it.each([
+    {
+      name: "diff.algorithm=patience",
+      config: () => ["diff.algorithm", "patience"],
+      before: `${blockA}\n${blockB}`,
+      after: `${blockB}\n${blockA}`,
+      found: [],
+    },
+    {
+      name: "core.bigFileThreshold=1",
+      config: () => ["core.bigFileThreshold", "1"],
+      before: numbered("entry", 10),
+      after: "rewritten\n",
+      found: ["extend_only_rewrite"],
+    },
+    {
+      name: "a -diff attribute of the user",
+      config: (repo: string) => {
+        write(repo, ".git/user-attributes", "* -diff\n");
+        return ["core.attributesFile", path.join(repo, ".git/user-attributes")];
+      },
+      before: numbered("entry", 10),
+      after: "rewritten\n",
+      found: ["extend_only_rewrite"],
+    },
+  ])("is the same with $name", async ({ config, before, after, found }) => {
+    const repo = initRepo();
+    const base = rewrite(repo, before, after);
+    git(repo, ["config", ...config(repo)]);
+
+    const result = await hygiene({
+      cwd: repo,
+      base,
+      extendOnly: ["docs/x.md"],
+      maxDeletePercent: 50,
+    });
+
+    expect(result.findings.map((f) => f.kind)).toEqual(found);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("still leaves a file unchecked that the repository's attributes make binary", async () => {
+    const repo = initRepo();
+    write(repo, ".gitattributes", "*.md -diff\n");
+    const base = rewrite(repo, numbered("entry", 10), "rewritten\n");
+
+    const result = await hygiene({
+      cwd: repo,
+      base,
+      extendOnly: ["docs/x.md"],
+    });
+
+    expect(result.findings).toEqual([]);
+    expect(result.warnings).toEqual([expect.stringContaining("not checked")]);
+  });
+
+  // Over the limit git pairs no edited rename, and each one reads as a
+  // deleted test file.
+  it("pairs edited renames with diff.renameLimit=1", async () => {
+    const repo = initRepo();
+    const names = [1, 2, 3, 4].map(String);
+    const body = (n: string) => `${numbered(n, 20)}it("${n}", () => {});\n`;
+    for (const n of names) write(repo, `test/old${n}.test.ts`, body(n));
+    commitAll(repo, "tests");
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    for (const n of names) {
+      git(repo, ["mv", `test/old${n}.test.ts`, `test/new${n}.test.ts`]);
+      write(repo, `test/new${n}.test.ts`, `${body(n)}// edited\n`);
+    }
+    commitAll(repo);
+    git(repo, ["config", "diff.renameLimit", "1"]);
+
+    const result = await hygiene({ cwd: repo, base });
+
+    expect(result.findings).toEqual([]);
+  });
+});
+
 describe("helpers", () => {
   it("matches the four backup basename patterns and nothing else", () => {
     for (const p of [

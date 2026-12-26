@@ -27,18 +27,26 @@ export function withoutPathspecEnv(): NodeJS.ProcessEnv {
 
 /**
  * The output flags of every `git diff` and `git diff-index` whose output is
- * parsed or applied, so that no user setting changes what is read from it:
- * `color.ui` and `color.diff` (`--no-color`); `diff.external`,
- * `diff.<driver>.command`, `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF`
- * (`--no-ext-diff`, `--no-textconv`); `diff.submodule`
- * (`--submodule=short`); `diff.interHunkContext`
- * (`--inter-hunk-context=0`); `diff.noprefix`, `diff.mnemonicPrefix`,
- * `diff.srcPrefix` and `diff.dstPrefix` (the two prefixes, given
- * explicitly; `--default-prefix` needs a newer git); and `diff.orderFile`,
- * which reorders the files and fails the call when the file is missing
- * (`-O/dev/null`). The number of context lines is not in the list: each
- * caller states its own with `-U`, and `withoutDiffOptsEnv` keeps the
- * environment from overriding it.
+ * parsed or applied. They pin these settings: `color.ui` and `color.diff`
+ * (`--no-color`); `diff.external`, `diff.<driver>.command`,
+ * `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF` (`--no-ext-diff`,
+ * `--no-textconv`); `diff.submodule` (`--submodule=short`);
+ * `diff.interHunkContext` (`--inter-hunk-context=0`); `diff.noprefix`,
+ * `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` (the two
+ * prefixes; `--default-prefix` needs a newer git); `diff.orderFile`
+ * (`-O/dev/null`); `diff.renames` (`-M`) and `diff.renameLimit` (`-l0`, no
+ * limit); `diff.algorithm` and `diff.<driver>.algorithm`
+ * (`--diff-algorithm=myers`); `diff.ignoreSubmodules` and
+ * `submodule.<name>.ignore`, the one in `.gitmodules` included
+ * (`--ignore-submodules=untracked`, what git does when nothing is set).
+ *
+ * `-M` fits every user of the list: each is a porcelain `git diff`, which
+ * detects renames when nothing is set, or passes `-M` itself
+ * (`git diff-index` in `hygiene`).
+ *
+ * The number of context lines is not in the list: each caller states its
+ * own with `-U`, and `withoutDiffOptsEnv` keeps the environment from
+ * overriding it.
  */
 export const DIFF_OUTPUT_ARGS = [
   "--no-color",
@@ -49,6 +57,10 @@ export const DIFF_OUTPUT_ARGS = [
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "-O/dev/null",
+  "-M",
+  "-l0",
+  "--diff-algorithm=myers",
+  "--ignore-submodules=untracked",
 ] as const;
 
 /** A copy of `env` without `GIT_DIFF_OPTS`, which sets the number of

@@ -990,7 +990,14 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     if (file.status !== "D") {
       // `--literal-pathspecs`: a path is a file name, never pathspec magic,
       // so a file named `:x.md` or `*.md` is measured as itself.
+      // A user's own `-diff` attribute or `core.bigFileThreshold` would
+      // make the file binary and leave it unchecked. Attributes of the
+      // repository (`.gitattributes`, `.git/info/attributes`) still apply.
       const numstat = git([
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "core.bigFileThreshold=512m",
         "--literal-pathspecs",
         diffCommand,
         ...DIFF_OUTPUT_ARGS,

@@ -449,7 +449,8 @@ apply whose context differs from the file in its spacing. The
 `mutant.diff` excerpt's own `git diff --no-index` read is pinned too (`-c
 core.autocrlf=false -c diff.noprefix=false --no-color --no-ext-diff
 --no-textconv --submodule=short --inter-hunk-context=0 --src-prefix=a/
---dst-prefix=b/ -O/dev/null --unified=0 --text`, with `GIT_DIFF_OPTS`
+--dst-prefix=b/ -O/dev/null -M -l0 --diff-algorithm=myers
+--ignore-submodules=untracked --unified=0 --text`, with `GIT_DIFF_OPTS`
 removed from git's environment), so neither a global `diff.external` nor
 a `core.attributesFile`-assigned `diff.<driver>.textconv` can silently
 swallow or fabricate it, a `-diff` or `binary` attribute cannot replace
@@ -511,8 +512,9 @@ listing calls do not alter checkout content.
 
 The tracked-diff capture is `git diff HEAD --binary --no-color
 --no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
---src-prefix=a/ --dst-prefix=b/ -O/dev/null --unified=3`, and the file
-count beside it takes the same flags up to `-O/dev/null`. So a colour
+--src-prefix=a/ --dst-prefix=b/ -O/dev/null -M -l0
+--diff-algorithm=myers --ignore-submodules=untracked --unified=3`, and the
+file count beside it takes the same flags up to `-O/dev/null`. So a colour
 setting cannot turn the file into a patch that applies nothing,
 `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` and
 `GIT_EXTERNAL_DIFF` are not started and cannot change what reaches the
@@ -521,6 +523,10 @@ submodule, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix` and
 `diff.dstPrefix` cannot move a change to another file, `diff.context`
 cannot leave the patch without the context `git apply` needs, and a
 `diff.orderFile` naming a missing file does not fail the call.
+`diff.ignoreSubmodules` and `submodule.<name>.ignore` (the one in
+`.gitmodules` included) do not leave a submodule's change out. Settings
+that decide how git compares the working tree with the index, such as
+`core.autocrlf`, `core.eol` and `core.fileMode`, are not pinned here.
 `GIT_DIFF_OPTS`, which would win over `--unified=3`, is removed from the
 environment of these calls. `-O/dev/null` is not verified on Windows.
 These calls also carry `-c core.fsmonitor=false`, which the

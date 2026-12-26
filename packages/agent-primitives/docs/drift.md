@@ -67,16 +67,21 @@ git's default; with `diff.submodule=diff` the changes inside a submodule
 are therefore not read, only the change of its commit id. A program named
 in `core.fsmonitor` is not started. The diff is taken with
 `--no-color`, `--inter-hunk-context=0`,
-`--src-prefix=a/ --dst-prefix=b/`, `-O/dev/null` and `-U0`, so `color.ui`
+`--src-prefix=a/ --dst-prefix=b/`, `-O/dev/null`, `-M`, `-l0`,
+`--diff-algorithm=myers`, `--ignore-submodules=untracked` and `-U0`, so `color.ui`
 and `color.diff` do not colour the diff, `diff.interHunkContext` does not
 merge hunks or show the context lines between them, `diff.noprefix`,
 `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` do not change
 the paths read from it, and a `diff.orderFile` naming a missing file does
-not fail the call. `GIT_DIFF_OPTS`, which would win over `-U0` and shift
+not fail the call. `diff.renames`, `diff.renameLimit`, `diff.algorithm`
+and `diff.ignoreSubmodules` do not change which files and lines the diff
+holds. `GIT_DIFF_OPTS`, which would win over `-U0` and shift
 the line numbers, is removed from git's environment. `-O/dev/null` is not
 verified on Windows. Git attributes are honoured: a `-diff` or `binary`
 attribute, a global one included, still makes git print a file as binary,
-and the run warns about it (see the binary-file text below).
+and the run warns about it (see the binary-file text below). So do
+`core.bigFileThreshold` and a `diff.<driver>.binary` set for a driver an
+attribute names.
 
 Paths and lines are read whatever characters they hold. A diff header with
 a quote, a backslash or a control character in its path is decoded from the

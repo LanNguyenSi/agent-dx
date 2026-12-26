@@ -971,6 +971,62 @@ describe("beginWorktree / cleanupWorktree", () => {
     },
   );
 
+  // `sm` is a gitlink to a repository inside `repo`. Untracked content in it
+  // is no change to git when nothing is set.
+  it.each([
+    {
+      name: "a moved submodule commit with diff.ignoreSubmodules=all",
+      moved: true,
+      synced: 1,
+    },
+    {
+      name: "only untracked content in a submodule",
+      moved: false,
+      synced: 0,
+    },
+  ])("counts $name", async ({ moved, synced }) => {
+    const repo = initRepo();
+    const sm = path.join(repo, "sm");
+    fs.mkdirSync(sm);
+    const commit = (message: string): void => {
+      git(sm, ["add", "-A"]);
+      git(sm, [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        message,
+      ]);
+    };
+    git(sm, ["init", "-q"]);
+    fs.writeFileSync(path.join(sm, "a.txt"), "a\n");
+    commit("a");
+    git(repo, ["-c", "advice.addEmbeddedRepo=false", "add", "sm"]);
+    git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "sm"]);
+    fs.writeFileSync(path.join(sm, "b.txt"), "b\n");
+    if (moved) {
+      commit("b");
+      git(repo, ["config", "diff.ignoreSubmodules", "all"]);
+    }
+
+    const result = await beginWorktree({
+      root: repo,
+      cwd: repo,
+      logDir: makeTmpDir(),
+      links: [],
+      mutatedPaths: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.syncedTrackedFiles).toBe(synced);
+  });
+
   it("syncs an uncommitted tracked modification and reports its count", async () => {
     const repo = initRepo();
     fs.writeFileSync(

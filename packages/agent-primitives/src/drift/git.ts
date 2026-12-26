@@ -144,7 +144,10 @@ export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
       timeoutMs,
     );
     if (result.timedOut === true) {
-      const subcommand = args.find((arg) => !arg.startsWith("-")) ?? "";
+      // Skips the value of a `-c` the caller passed.
+      const subcommand =
+        args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c") ??
+        "";
       throw new UsageError(
         `${options.command}: git ${subcommand} did not finish within the limit of ${String(timeoutMs / 1000)} s per git call and was stopped`,
       );

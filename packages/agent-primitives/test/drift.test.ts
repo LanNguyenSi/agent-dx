@@ -1593,6 +1593,7 @@ describe("drift (diff programs the repository or environment names)", () => {
     ["diff.interHunkContext", "20"],
     ["diff.orderFile", "/nonexistent/order"],
     ["GIT_DIFF_OPTS", "--unified=10"],
+    ["diff.renames", "false"],
   ])("reports the same removed lines with %s=%s", async (key, value) => {
     const repo = initRepo();
     writeFile(
@@ -1600,7 +1601,11 @@ describe("drift (diff programs the repository or environment names)", () => {
       "src/a.ts",
       "export function fooBarBaz() {}\n// filler 1\n// filler 2\n// filler 3\nexport function quxQuux() {}\n",
     );
+    // Renamed unchanged at head. Without rename detection its lines read as
+    // added, and the removed `fooBarBaz` as moved.
+    writeFile(repo, "src/u.ts", "export function fooBarBaz() {}\n");
     const base = commit(repo, "base");
+    git(repo, ["mv", "src/u.ts", "src/v.ts"]);
     writeFile(repo, "src/a.ts", "// filler 1\n// filler 2\n// filler 3\n");
     const head = commit(repo, "head");
     const saved = process.env.GIT_DIFF_OPTS;
