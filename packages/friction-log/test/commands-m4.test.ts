@@ -7,6 +7,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1513,6 +1515,91 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
       names: ["agent-tasks", "apiBase"],
       never: ["secret-password", "user:"],
     },
+    // A user name or a password in the URL is refused even over https,
+    // where the http rule cannot fire, so only the user info rule can.
+    {
+      label: "linear https user name refused",
+      sink: "linear",
+      opts: optsFor("linear", "https://aliceuser@example.com/graphql"),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "user name"],
+      never: ["aliceuser", "@example.com"],
+    },
+    {
+      label: "linear https password refused",
+      sink: "linear",
+      opts: optsFor("linear", "https://:s3cretToken@example.com/graphql"),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "password"],
+      never: ["s3cretToken", "@example.com"],
+    },
+    {
+      label: "linear https user name and password refused",
+      sink: "linear",
+      opts: optsFor(
+        "linear",
+        "https://aliceuser:s3cretToken@example.com/graphql",
+      ),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "user name", "password"],
+      never: ["aliceuser", "s3cretToken", "@example.com"],
+    },
+    {
+      label: "agent-tasks https user name refused",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "https://aliceuser@example.com"),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "user name"],
+      never: ["aliceuser", "@example.com"],
+    },
+    {
+      label: "agent-tasks https password refused",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "https://:s3cretToken@example.com"),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "password"],
+      never: ["s3cretToken", "@example.com"],
+    },
+    {
+      label: "agent-tasks https user name and password refused",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "https://aliceuser:s3cretToken@example.com"),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "user name", "password"],
+      never: ["aliceuser", "s3cretToken", "@example.com"],
+    },
+    // allowHttp lifts the http rule only: with it set, the http host is
+    // allowed and the user info rule is the one that refuses.
+    {
+      label:
+        "linear http user name with allowHttp is refused for the user info",
+      sink: "linear",
+      opts: optsFor("linear", "http://aliceuser@example.com/graphql", {
+        allowHttp: true,
+      }),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "user name", "password"],
+      never: ["aliceuser", "@example.com"],
+    },
+    {
+      label:
+        "agent-tasks http password with allowHttp is refused for the user info",
+      sink: "agent-tasks",
+      opts: optsFor("agent-tasks", "http://:s3cretToken@example.com", {
+        allowHttp: true,
+      }),
+      outcome: "refuse",
+      names: ["agent-tasks", "apiBase", "user name", "password"],
+      never: ["s3cretToken", "@example.com"],
+    },
+    {
+      label: "linear http user info on a loopback host is refused",
+      sink: "linear",
+      opts: optsFor("linear", "http://aliceuser:s3cretToken@127.0.0.1/graphql"),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "user name", "password"],
+      never: ["aliceuser", "s3cretToken", "127.0.0.1"],
+    },
   ] as UrlRow[])("$label", runRow);
 
   // Lookalike hosts are judged on the parsed hostname, never on a prefix.
@@ -1673,5 +1760,225 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(lines).toHaveLength(1);
     expect(result.message).toContain("MCP task_create intent");
+  });
+});
+
+describe("sink redirects are refused (linear + agent-tasks)", () => {
+  // Two real local servers. A answers every request with the redirect under
+  // test and points at B; B answers with the body that would make the sink
+  // file successfully. B counts requests and must stay at zero: a followed
+  // redirect sends the credential and the friction text to it, so its count
+  // is what proves that no second request was sent to any server. Only the
+  // default fetch can show that, so these rows build the sinks without an
+  // injected fetch.
+  const LINEAR_OK = JSON.stringify({
+    data: {
+      team: { states: { nodes: [{ id: "s1", name: "Backlog" }] } },
+      issueCreate: {
+        success: true,
+        issue: {
+          id: "i",
+          identifier: "TEAM-1",
+          url: "https://linear.app/x/TEAM-1",
+        },
+      },
+    },
+  });
+  const TASK_OK = JSON.stringify({ task: { id: "t1" } });
+
+  type RedirectSite = "linear-create" | "linear-state" | "agent-tasks";
+
+  const SITE_WORDS: Record<RedirectSite, string> = {
+    "linear-create": "linear issue create",
+    "linear-state": "linear state lookup",
+    "agent-tasks": "agent-tasks task create",
+  };
+
+  function listen(server: ReturnType<typeof createServer>): Promise<number> {
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        resolve((server.address() as AddressInfo).port);
+      });
+    });
+  }
+
+  async function startScene(
+    status: number,
+    okBody: string,
+  ): Promise<{
+    url: string;
+    targetPort: number;
+    hits: () => { a: number; b: number };
+    close: () => Promise<void>;
+  }> {
+    let aHits = 0;
+    let bHits = 0;
+    const b = createServer((_req, res) => {
+      bHits += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(okBody);
+    });
+    const targetPort = await listen(b);
+    const a = createServer((_req, res) => {
+      aHits += 1;
+      res.writeHead(status, {
+        location: `http://127.0.0.1:${targetPort}/final-step`,
+      });
+      res.end("moved");
+    });
+    const redirectPort = await listen(a);
+    return {
+      url: `http://127.0.0.1:${redirectPort}`,
+      targetPort,
+      hits: () => ({ a: aHits, b: bHits }),
+      close: async () => {
+        a.closeAllConnections();
+        b.closeAllConnections();
+        await Promise.all([
+          new Promise<void>((resolve) => a.close(() => resolve())),
+          new Promise<void>((resolve) => b.close(() => resolve())),
+        ]);
+      },
+    };
+  }
+
+  function sinkFor(
+    site: RedirectSite,
+    fetchImpl?: (url: string, init: RequestInit) => Promise<Response>,
+  ) {
+    return site === "agent-tasks"
+      ? new AgentTasksSink(fetchImpl, () => {})
+      : new LinearSink(fetchImpl);
+  }
+
+  function optsForSite(
+    site: RedirectSite,
+    url: string,
+  ): Record<string, unknown> {
+    if (site === "agent-tasks") {
+      return { mode: "rest", projectId: "p", token: "T", apiBase: url };
+    }
+    const base = { teamId: "t", apiKey: "k", endpoint: `${url}/graphql` };
+    return site === "linear-state" ? { ...base, state: "Backlog" } : base;
+  }
+
+  async function captureRejection(run: Promise<unknown>): Promise<string> {
+    try {
+      await run;
+    } catch (err) {
+      return (err as Error).message;
+    }
+    throw new Error("expected the sink to refuse the redirect, but it filed");
+  }
+
+  function expectRefusal(message: string, site: RedirectSite, status: number) {
+    const option = site === "agent-tasks" ? "apiBase" : "endpoint";
+    expect(message).toContain(
+      `${SITE_WORDS[site]} got a ${status} redirect, which was not followed`,
+    );
+    expect(message).toContain(`set "${option}" to the final URL`);
+    if (site === "linear-state") {
+      expect(message).not.toContain("before filing again");
+    } else {
+      const word = site === "agent-tasks" ? "task" : "issue";
+      const sinkName = site === "agent-tasks" ? "agent-tasks" : "linear";
+      expect(message).toContain(
+        `The ${word} may have been created: check ${sinkName} before filing again`,
+      );
+    }
+  }
+
+  it.each([
+    // 300 and 399 are the edges of the refused range.
+    ["linear-create", 300],
+    ["linear-create", 301],
+    ["linear-create", 399],
+    ["linear-create", 302],
+    ["linear-create", 307],
+    ["linear-create", 308],
+    ["linear-state", 302],
+    ["linear-state", 307],
+    ["linear-state", 308],
+    ["agent-tasks", 302],
+    ["agent-tasks", 307],
+    ["agent-tasks", 308],
+  ] as Array<[RedirectSite, number]>)(
+    "%s refuses the %i redirect of the configured server and follows none of it",
+    async (site, status) => {
+      const scene = await startScene(
+        status,
+        site === "agent-tasks" ? TASK_OK : LINEAR_OK,
+      );
+      try {
+        const message = await captureRejection(
+          sinkFor(site).file(fakeFriction, fakeRendered, {
+            sinkOpts: optsForSite(site, scene.url),
+          }),
+        );
+        expectRefusal(message, site, status);
+        // The Location target is never printed.
+        expect(message).not.toContain(String(scene.targetPort));
+        expect(message).not.toContain("final-step");
+        expect(scene.hits()).toEqual({ a: 1, b: 0 });
+      } finally {
+        await scene.close();
+      }
+    },
+  );
+
+  // An injected fetch must not bypass either half: it receives the request
+  // with redirect manual, and its 302 answer is refused the same way,
+  // without quoting the Location.
+  it.each([["linear-create"], ["linear-state"], ["agent-tasks"]] as Array<
+    [RedirectSite]
+  >)(
+    "%s passes redirect manual to an injected fetch and refuses its 302 without the Location",
+    async (site) => {
+      let captured: RequestInit | undefined;
+      const fetchSpy = vi.fn(
+        async (_url: string, init: RequestInit): Promise<Response> => {
+          captured = init;
+          return new Response("moved", {
+            status: 302,
+            headers: { location: "https://final.example.com/somewhere" },
+          });
+        },
+      );
+      const message = await captureRejection(
+        sinkFor(site, fetchSpy).file(fakeFriction, fakeRendered, {
+          sinkOpts: optsForSite(site, "https://configured.example"),
+        }),
+      );
+      expect(captured?.redirect).toBe("manual");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expectRefusal(message, site, 302);
+      expect(message).not.toContain("final.example.com");
+      expect(message).not.toContain("somewhere");
+    },
+  );
+
+  it("runFile against a redirecting server refuses and leaves the friction unfiled", async () => {
+    const scene = await startScene(302, LINEAR_OK);
+    writeFileSync(
+      configPath,
+      `sinks:\n  linear:\n    teamId: t\n    apiKey: k\n    endpoint: ${scene.url}/graphql\n    state: Backlog\n`,
+    );
+    try {
+      const logged = runLog({ title: "redirect-refusal", dbPath });
+      await expect(
+        runFile({ frictionId: logged.id, sink: "linear", configPath, dbPath }),
+      ).rejects.toThrow(
+        /linear state lookup got a 302 redirect, which was not followed: set "endpoint" to the final URL/,
+      );
+      expect(scene.hits()).toEqual({ a: 1, b: 0 });
+      const db = new FrictionDb(dbPath);
+      try {
+        expect(db.getFriction(logged.id)?.status).toBe("open");
+      } finally {
+        db.close();
+      }
+    } finally {
+      await scene.close();
+    }
   });
 });

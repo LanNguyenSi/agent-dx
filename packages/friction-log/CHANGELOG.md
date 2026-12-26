@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `file --sink linear` and `file --sink agent-tasks` (mode `rest`) now send the friction only to the server the operator configured. A redirect answer (status `300` to `399`) from the configured URL is refused before anything else is looked at, never followed, and no second request goes to any other server: the error names the sink, the URL option (`endpoint` or `apiBase`) and the status, tells you to set the option to the final URL, and prints no part of the redirect target; on the calls that create an issue or a task it also warns that the item may have been created: check the server before filing again. A URL option that carries a user name or a password is refused before any request with an error naming the sink and the option and printing no part of the URL; keep the credential in `apiKey` or `token`. `allowHttp` lifts neither rule; its existing meaning and the existing refusal order (missing fields, then the http rule) are unchanged, and `mode: mcp-emit` still makes no request and applies no URL check. See [Sinks](docs/sinks.md).
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

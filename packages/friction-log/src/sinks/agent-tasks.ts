@@ -8,6 +8,7 @@ import type {
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
+import { noRedirect } from "./http.js";
 
 export interface AgentTasksOpts {
   /** Defaults to "rest". "mcp-emit" prints the equivalent
@@ -90,7 +91,14 @@ export class AgentTasksSink implements Sink {
     const signal = AbortSignal.timeout(timeoutMs);
     let parsedBody: { task?: { id?: string }; id?: string };
     try {
-      const response = await this.fetchImpl(url, {
+      const send = noRedirect(
+        this.fetchImpl,
+        "agent-tasks",
+        "apiBase",
+        "task create",
+        "task",
+      );
+      const response = await send(url, {
         method: "POST",
         headers: {
           "content-type": "application/json",

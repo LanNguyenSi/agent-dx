@@ -7,6 +7,7 @@ import type {
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
+import { noRedirect } from "./http.js";
 
 export interface LinearOpts {
   teamId: string;
@@ -97,7 +98,14 @@ export class LinearSink implements Sink {
       errors?: Array<{ message?: string }>;
     };
     try {
-      const response = await this.fetchImpl(endpoint, {
+      const send = noRedirect(
+        this.fetchImpl,
+        "linear",
+        "endpoint",
+        "issue create",
+        "issue",
+      );
+      const response = await send(endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -175,7 +183,14 @@ async function resolveStateId(
     errors?: Array<{ message?: string }>;
   };
   try {
-    const response = await fetchImpl(endpoint, {
+    const send = noRedirect(
+      fetchImpl,
+      "linear",
+      "endpoint",
+      "state lookup",
+      undefined,
+    );
+    const response = await send(endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/json",
