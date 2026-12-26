@@ -81,7 +81,9 @@ verified on Windows. Git attributes are honoured: a `-diff` or `binary`
 attribute, a global one included, still makes git print a file as binary,
 and the run warns about it (see the binary-file text below). So do
 `core.bigFileThreshold` and a `diff.<driver>.binary` set for a driver an
-attribute names.
+attribute names. `diff.indentHeuristic` is not pinned either: with it off, git
+can place a removed one of several equal blocks a few lines further down, which
+moves the reported line, not the names or the status.
 
 Paths and lines are read whatever characters they hold. A diff header with
 a quote, a backslash or a control character in its path is decoded from the

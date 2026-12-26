@@ -514,7 +514,7 @@ The tracked-diff capture is `git diff HEAD --binary --no-color
 --no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
 --src-prefix=a/ --dst-prefix=b/ -O/dev/null -M -l0
 --diff-algorithm=myers --ignore-submodules=untracked --unified=3`, and the
-file count beside it takes the same flags up to `-O/dev/null`. So a colour
+file count beside it takes the same flags without `--unified=3`. So a colour
 setting cannot turn the file into a patch that applies nothing,
 `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` and
 `GIT_EXTERNAL_DIFF` are not started and cannot change what reaches the
