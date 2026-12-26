@@ -109,6 +109,8 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  *   (git's default); a diff header still quotes one with a quote, a
  *   backslash or a control character, which `parseDiff.ts` reads;
  * - `git grep` adds no column, which would hide a comment without a sign;
+ * - `git status`, which reads `diff.orderFile` too and takes no `-O`, does
+ *   not fail on a file the setting names that is missing;
  * - the call is bounded, and a call that the limit ended throws a
  *   `UsageError` naming the subcommand and the limit. It never comes back
  *   as a result, which a caller could read as "no such revision", "no such
@@ -122,6 +124,10 @@ export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
     env.GIT_INDEX_FILE = indexFile;
   }
   return (args) => {
+    // Only for `status`: the diffs pass `-O` (`DIFF_OUTPUT_ARGS`).
+    const orderFilePin = args.includes("status")
+      ? ["-c", "diff.orderFile=/dev/null"]
+      : [];
     const result = runGit(
       cwd,
       [
@@ -131,6 +137,7 @@ export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
         "core.quotePath=false",
         "-c",
         "grep.column=false",
+        ...orderFilePin,
         ...args,
       ],
       env,

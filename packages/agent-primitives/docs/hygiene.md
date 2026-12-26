@@ -125,7 +125,10 @@ The file listing and the removed-line count are taken with `git diff` (or
 --no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
 --src-prefix=a/ --dst-prefix=b/ -O/dev/null`, so no configured diff program
 is run and a `diff.orderFile` naming a missing file does not end the
-command. `-O/dev/null` is not verified on Windows.
+command. The `git status` call carries `-c diff.orderFile=/dev/null`,
+since it reads that setting too and the list of uncommitted changes would
+otherwise be skipped with a warning.
+Neither `/dev/null` form is verified on Windows.
 
 `GIT_INDEX_FILE` is dropped too, except with `--staged`, where the index is
 one side of the comparison: in a `git commit` hook it names the index the

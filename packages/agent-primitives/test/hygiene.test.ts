@@ -67,7 +67,7 @@ function commitAll(repo: string, msg = "change"): void {
   git(repo, ["commit", "-q", "-m", msg]);
 }
 
-// Both `git diff` and `git diff-index` fail on a missing order file.
+// `git diff` and `git status` fail on a missing order file.
 describe("a missing diff.orderFile", () => {
   it.each([
     { name: "the range", options: {} },
@@ -91,6 +91,10 @@ describe("a missing diff.orderFile", () => {
       expect(result.findings.map((f) => [f.kind, f.path])).toEqual([
         ["extend_only_rewrite", "docs/log.md"],
       ]);
+      // `git status` reads the order file too; its failure is only a warning.
+      expect(result.warnings.filter((w) => w.includes("orderfile"))).toEqual(
+        [],
+      );
     },
   );
 });
