@@ -26,6 +26,54 @@ export function withoutPathspecEnv(): NodeJS.ProcessEnv {
 }
 
 /**
+ * The output flags of every `git diff` and `git diff-index` whose output is
+ * parsed or applied. They pin these settings: `color.ui` and `color.diff`
+ * (`--no-color`); `diff.external`, `diff.<driver>.command`,
+ * `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF` (`--no-ext-diff`,
+ * `--no-textconv`); `diff.submodule` (`--submodule=short`);
+ * `diff.interHunkContext` (`--inter-hunk-context=0`); `diff.noprefix`,
+ * `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` (the two
+ * prefixes; `--default-prefix` needs a newer git); `diff.orderFile`
+ * (`-O/dev/null`); `diff.renames` (`-M`) and `diff.renameLimit` (`-l0`, no
+ * limit); `diff.algorithm` and `diff.<driver>.algorithm`
+ * (`--diff-algorithm=myers`); `diff.ignoreSubmodules` and
+ * `submodule.<name>.ignore`, the one in `.gitmodules` included
+ * (`--ignore-submodules=untracked`, what git does when nothing is set).
+ *
+ * `-M` fits every user of the list: each is a porcelain `git diff`, which
+ * detects renames when nothing is set, or passes `-M` itself
+ * (`git diff-index` in `hygiene`).
+ *
+ * The number of context lines is not in the list: each caller states its
+ * own with `-U`, and `withoutDiffOptsEnv` keeps the environment from
+ * overriding it.
+ */
+export const DIFF_OUTPUT_ARGS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--submodule=short",
+  "--inter-hunk-context=0",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "-O/dev/null",
+  "-M",
+  "-l0",
+  "--diff-algorithm=myers",
+  "--ignore-submodules=untracked",
+] as const;
+
+/** A copy of `env` without `GIT_DIFF_OPTS`, which sets the number of
+ * context lines of a diff and wins over `-U` on the command line. */
+export function withoutDiffOptsEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const copy: NodeJS.ProcessEnv = { ...env };
+  delete copy.GIT_DIFF_OPTS;
+  return copy;
+}
+
+/**
  * Ambient variables that choose WHICH repository, work tree, index or
  * object store a git child operates on. A command that runs git with an
  * explicit `-C <dir>` must not inherit them: `GIT_DIR` or `GIT_WORK_TREE`

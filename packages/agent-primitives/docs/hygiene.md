@@ -117,8 +117,29 @@ variables that would point git at another repository or ref store are not
 handed to it: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
 `GIT_NAMESPACE`, `GIT_PREFIX`, `GIT_REF_STORAGE_FORMAT` and
-`GIT_REFERENCE_BACKEND`, nor are the four `GIT_*_PATHSPECS` switches. Other
-`GIT_*` variables (`GIT_CONFIG_*` included) are kept.
+`GIT_REFERENCE_BACKEND`, nor are the four `GIT_*_PATHSPECS` switches, nor
+`GIT_DIFF_OPTS`. Other `GIT_*` variables (`GIT_CONFIG_*` included) are kept.
+
+The file listing and the removed-line count are taken with `git diff` (or
+`git diff-index` under `--worktree`) and the flags `--no-color
+--no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
+--src-prefix=a/ --dst-prefix=b/ -O/dev/null -M -l0 --diff-algorithm=myers
+--ignore-submodules=untracked`, so no configured diff program is run, a
+`diff.orderFile` naming a missing file does not end the command,
+`diff.renameLimit` does not leave edited renames unpaired,
+`diff.algorithm` does not change the removed-line count, and
+`diff.ignoreSubmodules` does not leave a submodule's change out.
+
+The removed-line count also carries `-c core.attributesFile=/dev/null -c
+core.bigFileThreshold=512m`, so a user's own `-diff` attribute or a low
+threshold does not leave a file unchecked. Attributes of the repository
+(`.gitattributes`, `.git/info/attributes`) still apply. So do the system's
+attributes file and a `diff.<driver>.binary` set for a driver the
+repository's attributes name; a file either one makes binary gets the "not
+checked" warning. The `git status` call carries `-c diff.orderFile=/dev/null`,
+since it reads that setting too and the list of uncommitted changes would
+otherwise be skipped with a warning.
+Neither `/dev/null` form is verified on Windows.
 
 `GIT_INDEX_FILE` is dropped too, except with `--staged`, where the index is
 one side of the comparison: in a `git commit` hook it names the index the

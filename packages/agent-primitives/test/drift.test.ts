@@ -1591,6 +1591,9 @@ describe("drift (diff programs the repository or environment names)", () => {
   it.each([
     ["diff.interHunkContext", "10"],
     ["diff.interHunkContext", "20"],
+    ["diff.orderFile", "/nonexistent/order"],
+    ["GIT_DIFF_OPTS", "--unified=10"],
+    ["diff.renames", "false"],
   ])("reports the same removed lines with %s=%s", async (key, value) => {
     const repo = initRepo();
     writeFile(
@@ -1598,12 +1601,23 @@ describe("drift (diff programs the repository or environment names)", () => {
       "src/a.ts",
       "export function fooBarBaz() {}\n// filler 1\n// filler 2\n// filler 3\nexport function quxQuux() {}\n",
     );
+    // Renamed unchanged at head. Without rename detection its lines read as
+    // added, and the removed `fooBarBaz` as moved.
+    writeFile(repo, "src/u.ts", "export function fooBarBaz() {}\n");
     const base = commit(repo, "base");
+    git(repo, ["mv", "src/u.ts", "src/v.ts"]);
     writeFile(repo, "src/a.ts", "// filler 1\n// filler 2\n// filler 3\n");
     const head = commit(repo, "head");
-    git(repo, ["config", key, value]);
-
-    const result = await drift({ cwd: repo, base, head });
+    const saved = process.env.GIT_DIFF_OPTS;
+    if (key === "GIT_DIFF_OPTS") process.env.GIT_DIFF_OPTS = value;
+    else git(repo, ["config", key, value]);
+    let result;
+    try {
+      result = await drift({ cwd: repo, base, head });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIFF_OPTS;
+      else process.env.GIT_DIFF_OPTS = saved;
+    }
 
     expect(result.warnings).toEqual([]);
     expect(result.removedIdentifiers.map((r) => [r.name, r.line])).toEqual([

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **User git settings named here no longer change what the `probe` copy, `drift`, the `probe` excerpt and `hygiene` read from a diff.** With `diff.noprefix=true`, the worktree copy applied the uncommitted change of a file in a subdirectory to the file of the same name in the root; `diff.context=0` or `GIT_DIFF_OPTS=--unified=0` made the copy fail; a `diff.orderFile` naming a missing file broke the copy, `drift`, the excerpt and `hygiene`; `GIT_DIFF_OPTS` shifted the line numbers of `drift` and changed the excerpt; and a global `-diff` attribute removed the excerpt. With `diff.renames=false`, `drift` took a removed declaration as moved when a file declaring the same name was renamed; `diff.renameLimit` made `hygiene` report edited renames of test files as dropped test cases; `diff.algorithm` changed its removed-line count; `diff.ignoreSubmodules` left submodule changes out; and a user's `-diff` attribute or a low `core.bigFileThreshold` left an extend-only file unchecked. These diff calls now share one list of output flags, state their context lines and drop `GIT_DIFF_OPTS`; the line count of `hygiene` also ignores the user's attributes file and pins the big-file threshold; the excerpt also passes `--text`. The content-writing calls of `probe` now pin `apply.ignoreWhitespace=no`, so a patch whose context differs from the file in its spacing is refused under every setting. `drift` still warns about files a `-diff` attribute makes binary.
+
 ## [0.28.6] - 2026-12-24
 
 ### Fixed

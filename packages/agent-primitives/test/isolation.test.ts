@@ -909,13 +909,122 @@ describe("beginWorktree / cleanupWorktree", () => {
       );
     expect(contentWriteCalls).toHaveLength(2);
     for (const args of contentWriteCalls) {
-      expect(args.slice(8, 12)).toEqual([
+      expect(args.slice(8, 14)).toEqual([
         "-c",
         "core.autocrlf=false",
         "-c",
         "apply.whitespace=nowarn",
+        "-c",
+        "apply.ignoreWhitespace=no",
       ]);
     }
+  });
+
+  // `sub/x.txt` and `x.txt` are identical, so a diff header without its
+  // prefix applies the change of the one below to the one in the root.
+  // Each setting is applied after `initRepo`, which pins diff.noprefix.
+  it.each([
+    { name: "diff.noprefix=true", config: ["diff.noprefix", "true"] },
+    { name: "diff.context=0", config: ["diff.context", "0"] },
+    { name: "diff.srcPrefix", config: ["diff.srcPrefix", "longer/path/"] },
+    { name: "diff.dstPrefix", config: ["diff.dstPrefix", "longer/path/"] },
+    {
+      name: "a missing diff.orderFile",
+      config: ["diff.orderFile", "/nonexistent/order"],
+    },
+    { name: "GIT_DIFF_OPTS=--unified=0", diffOpts: "--unified=0" },
+  ])(
+    "copies the change of a subdirectory file only with $name",
+    async ({ config, diffOpts }) => {
+      const repo = initRepo();
+      const base = "one\ntwo\nthree\nfour\nfive\n";
+      const dirty = base.replace("three", "THREE");
+      fs.mkdirSync(path.join(repo, "sub"));
+      fs.writeFileSync(path.join(repo, "x.txt"), base);
+      fs.writeFileSync(path.join(repo, "sub/x.txt"), base);
+      git(repo, ["add", "-A"]);
+      git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"]);
+      fs.writeFileSync(path.join(repo, "sub/x.txt"), dirty);
+      if (config) git(repo, ["config", ...config]);
+      const saved = process.env.GIT_DIFF_OPTS;
+      if (diffOpts !== undefined) process.env.GIT_DIFF_OPTS = diffOpts;
+      try {
+        const result = await beginWorktree({
+          root: repo,
+          cwd: repo,
+          logDir: makeTmpDir(),
+          links: [],
+          mutatedPaths: [],
+        });
+
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const read = (rel: string): string =>
+          fs.readFileSync(path.join(result.worktreePath, rel), "utf8");
+        expect(read("sub/x.txt")).toBe(dirty);
+        expect(read("x.txt")).toBe(base);
+        expect(result.syncedTrackedFiles).toBe(1);
+      } finally {
+        if (saved === undefined) delete process.env.GIT_DIFF_OPTS;
+        else process.env.GIT_DIFF_OPTS = saved;
+      }
+    },
+  );
+
+  // `sm` is a gitlink to a repository inside `repo`. Untracked content in it
+  // is no change to git when nothing is set.
+  it.each([
+    {
+      name: "a moved submodule commit with diff.ignoreSubmodules=all",
+      moved: true,
+      synced: 1,
+    },
+    {
+      name: "only untracked content in a submodule",
+      moved: false,
+      synced: 0,
+    },
+  ])("counts $name", async ({ moved, synced }) => {
+    const repo = initRepo();
+    const sm = path.join(repo, "sm");
+    fs.mkdirSync(sm);
+    const commit = (message: string): void => {
+      git(sm, ["add", "-A"]);
+      git(sm, [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        message,
+      ]);
+    };
+    git(sm, ["init", "-q"]);
+    fs.writeFileSync(path.join(sm, "a.txt"), "a\n");
+    commit("a");
+    git(repo, ["-c", "advice.addEmbeddedRepo=false", "add", "sm"]);
+    git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "sm"]);
+    fs.writeFileSync(path.join(sm, "b.txt"), "b\n");
+    if (moved) {
+      commit("b");
+      git(repo, ["config", "diff.ignoreSubmodules", "all"]);
+    }
+
+    const result = await beginWorktree({
+      root: repo,
+      cwd: repo,
+      logDir: makeTmpDir(),
+      links: [],
+      mutatedPaths: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.syncedTrackedFiles).toBe(synced);
   });
 
   it("syncs an uncommitted tracked modification and reports its count", async () => {

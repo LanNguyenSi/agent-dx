@@ -7,8 +7,10 @@ import {
 } from "../bounded-spawn.js";
 import { UsageError } from "../envelope.js";
 import {
+  DIFF_OUTPUT_ARGS,
   gitChildCwd,
   gitDirArgs,
+  withoutDiffOptsEnv,
   withoutRepoSelectionEnv,
 } from "../git-env.js";
 
@@ -107,6 +109,8 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  *   (git's default); a diff header still quotes one with a quote, a
  *   backslash or a control character, which `parseDiff.ts` reads;
  * - `git grep` adds no column, which would hide a comment without a sign;
+ * - `git status`, which reads `diff.orderFile` too and takes no `-O`, does
+ *   not fail on a file the setting names that is missing;
  * - the call is bounded, and a call that the limit ended throws a
  *   `UsageError` naming the subcommand and the limit. It never comes back
  *   as a result, which a caller could read as "no such revision", "no such
@@ -114,12 +118,16 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  */
 export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
   const timeoutMs = options.timeoutMs ?? GIT_CALL_LIMIT_MS;
-  const env = withoutRepoSelectionEnv();
+  const env = withoutDiffOptsEnv(withoutRepoSelectionEnv());
   const indexFile = process.env.GIT_INDEX_FILE;
   if (options.keepIndexFile === true && indexFile !== undefined) {
     env.GIT_INDEX_FILE = indexFile;
   }
   return (args) => {
+    // Only for `status`: the diffs pass `-O` (`DIFF_OUTPUT_ARGS`).
+    const orderFilePin = args.includes("status")
+      ? ["-c", "diff.orderFile=/dev/null"]
+      : [];
     const result = runGit(
       cwd,
       [
@@ -129,13 +137,17 @@ export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
         "core.quotePath=false",
         "-c",
         "grep.column=false",
+        ...orderFilePin,
         ...args,
       ],
       env,
       timeoutMs,
     );
     if (result.timedOut === true) {
-      const subcommand = args.find((arg) => !arg.startsWith("-")) ?? "";
+      // Skips the value of a `-c` the caller passed.
+      const subcommand =
+        args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c") ??
+        "";
       throw new UsageError(
         `${options.command}: git ${subcommand} did not finish within the limit of ${String(timeoutMs / 1000)} s per git call and was stopped`,
       );
@@ -263,34 +275,18 @@ export function isShallowRepository(git: GitRun): boolean {
  * `drift()` passes the merge-base as `base`, so the diff is the change
  * the head side made, never the other side's later commits.
  *
- * No diff program the repository or the environment names is run:
- * `--no-ext-diff` covers `diff.external`, `diff.<driver>.command` and
- * `GIT_EXTERNAL_DIFF`, `--no-textconv` covers `diff.<driver>.textconv`,
- * and `--submodule=short` (git's default) keeps `diff.submodule=diff` from
- * starting a second `git diff` in a submodule, which takes neither flag.
- * The header prefixes are given, so no `diff.noprefix`,
- * `diff.mnemonicPrefix`, `diff.srcPrefix` or `diff.dstPrefix` changes the
- * paths `parseDiff.ts` reads. `--inter-hunk-context=0` keeps
- * `diff.interHunkContext` from merging hunks and showing the context
- * lines between them, which `parseDiff.ts` does not count and so would
- * shift the line of every removal after the first in a merged hunk. */
+ * `DIFF_OUTPUT_ARGS` (see `git-env.ts`) keeps user settings out of the
+ * output: no diff program is run, the paths `parseDiff.ts` reads keep
+ * their `a/` and `b/` prefixes, and hunks are not merged. Merged hunks
+ * show context lines, which `parseDiff.ts` does not count and so would
+ * shift the line of every removal after the first; `guardedGit` drops
+ * `GIT_DIFF_OPTS` for the same reason. */
 export function diffText(
   git: GitRun,
   base: string,
   head: string,
 ): GitRunResult {
-  return git([
-    "diff",
-    "--no-color",
-    "-U0",
-    "--inter-hunk-context=0",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--submodule=short",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    `${base}..${head}`,
-  ]);
+  return git(["diff", ...DIFF_OUTPUT_ARGS, "-U0", `${base}..${head}`]);
 }
 
 /** The content of `filePath` as it existed at `rev`, or `undefined` when

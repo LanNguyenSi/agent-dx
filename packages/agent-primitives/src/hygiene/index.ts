@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
 import { findGitRoot } from "../probe/containment.js";
+import { DIFF_OUTPUT_ARGS } from "../git-env.js";
 import {
   guardedGit,
   isShallowRepository,
@@ -893,7 +894,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       : [diffBase, headSha ?? head];
   const names = git([
     diffCommand,
-    "--no-color",
+    ...DIFF_OUTPUT_ARGS,
     "-z",
     "-M",
     "--name-status",
@@ -989,10 +990,17 @@ export function hygiene(options: HygieneOptions): HygieneResult {
     if (file.status !== "D") {
       // `--literal-pathspecs`: a path is a file name, never pathspec magic,
       // so a file named `:x.md` or `*.md` is measured as itself.
+      // A user's own `-diff` attribute or `core.bigFileThreshold` would
+      // make the file binary and leave it unchecked. Attributes of the
+      // repository (`.gitattributes`, `.git/info/attributes`) still apply.
       const numstat = git([
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "core.bigFileThreshold=512m",
         "--literal-pathspecs",
         diffCommand,
-        "--no-color",
+        ...DIFF_OUTPUT_ARGS,
         "-z",
         "-M",
         "--numstat",
