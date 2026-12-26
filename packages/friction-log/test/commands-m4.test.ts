@@ -1572,29 +1572,33 @@ describe("sink URL policy: plain http refusal (linear + agent-tasks)", () => {
     // allowed and the user info rule is the one that refuses.
     {
       label:
-        "linear http user info with allowHttp is refused for the user info",
+        "linear http user name with allowHttp is refused for the user info",
       sink: "linear",
-      opts: optsFor(
-        "linear",
-        "http://aliceuser:s3cretToken@example.com/graphql",
-        {
-          allowHttp: true,
-        },
-      ),
+      opts: optsFor("linear", "http://aliceuser@example.com/graphql", {
+        allowHttp: true,
+      }),
       outcome: "refuse",
       names: ["linear", "endpoint", "user name", "password"],
-      never: ["aliceuser", "s3cretToken", "@example.com"],
+      never: ["aliceuser", "@example.com"],
     },
     {
       label:
-        "agent-tasks http user info with allowHttp is refused for the user info",
+        "agent-tasks http password with allowHttp is refused for the user info",
       sink: "agent-tasks",
-      opts: optsFor("agent-tasks", "http://aliceuser:s3cretToken@example.com", {
+      opts: optsFor("agent-tasks", "http://:s3cretToken@example.com", {
         allowHttp: true,
       }),
       outcome: "refuse",
       names: ["agent-tasks", "apiBase", "user name", "password"],
-      never: ["aliceuser", "s3cretToken", "@example.com"],
+      never: ["s3cretToken", "@example.com"],
+    },
+    {
+      label: "linear http user info on a loopback host is refused",
+      sink: "linear",
+      opts: optsFor("linear", "http://aliceuser:s3cretToken@127.0.0.1/graphql"),
+      outcome: "refuse",
+      names: ["linear", "endpoint", "user name", "password"],
+      never: ["aliceuser", "s3cretToken", "127.0.0.1"],
     },
   ] as UrlRow[])("$label", runRow);
 
@@ -1769,6 +1773,7 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
   // injected fetch.
   const LINEAR_OK = JSON.stringify({
     data: {
+      team: { states: { nodes: [{ id: "s1", name: "Backlog" }] } },
       issueCreate: {
         success: true,
         issue: {
@@ -1884,6 +1889,10 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
   }
 
   it.each([
+    // 300 and 399 are the edges of the refused range.
+    ["linear-create", 300],
+    ["linear-create", 301],
+    ["linear-create", 399],
     ["linear-create", 302],
     ["linear-create", 307],
     ["linear-create", 308],
