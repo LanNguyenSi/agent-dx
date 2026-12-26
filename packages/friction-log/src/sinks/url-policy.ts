@@ -6,7 +6,10 @@ import { isIPv4 } from "node:net";
  * `allowHttp` option is `true`. Anything else is refused before any request,
  * and no error message echoes the URL, so user info in it never leaks.
  * `sink` names the sink in the error, so each sink's message keeps naming
- * its own sink. */
+ * its own sink. A URL whose authority holds a user name or a password is
+ * refused after the http rule, and that refusal names neither either, so a
+ * credential hidden in the URL never reaches the output. `allowHttp` lifts
+ * only the http rule. */
 export function assertSinkUrl(
   sink: string,
   option: string,
@@ -34,6 +37,11 @@ export function assertSinkUrl(
   ) {
     throw new Error(
       `friction-log: ${sink} "${option}" uses http to a non-loopback host; use https, or set allowHttp: true to allow http to this host`,
+    );
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(
+      `friction-log: ${sink} "${option}" must not contain a user name or a password; keep the credential in the sink's own option`,
     );
   }
 }
