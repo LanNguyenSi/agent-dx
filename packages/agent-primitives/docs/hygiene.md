@@ -117,8 +117,15 @@ variables that would point git at another repository or ref store are not
 handed to it: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
 `GIT_NAMESPACE`, `GIT_PREFIX`, `GIT_REF_STORAGE_FORMAT` and
-`GIT_REFERENCE_BACKEND`, nor are the four `GIT_*_PATHSPECS` switches. Other
-`GIT_*` variables (`GIT_CONFIG_*` included) are kept.
+`GIT_REFERENCE_BACKEND`, nor are the four `GIT_*_PATHSPECS` switches, nor
+`GIT_DIFF_OPTS`. Other `GIT_*` variables (`GIT_CONFIG_*` included) are kept.
+
+The file listing and the removed-line count are taken with `git diff` (or
+`git diff-index` under `--worktree`) and the flags `--no-color
+--no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
+--src-prefix=a/ --dst-prefix=b/ -O/dev/null`, so no configured diff program
+is run and a `diff.orderFile` naming a missing file does not end the
+command. `-O/dev/null` is not verified on Windows.
 
 `GIT_INDEX_FILE` is dropped too, except with `--staged`, where the index is
 one side of the comparison: in a `git commit` hook it names the index the

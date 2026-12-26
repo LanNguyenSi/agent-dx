@@ -67,6 +67,34 @@ function commitAll(repo: string, msg = "change"): void {
   git(repo, ["commit", "-q", "-m", msg]);
 }
 
+// Both `git diff` and `git diff-index` fail on a missing order file.
+describe("a missing diff.orderFile", () => {
+  it.each([
+    { name: "the range", options: {} },
+    { name: "--worktree", options: { worktree: true } },
+  ])(
+    "breaks neither the listing nor the line count of $name",
+    async ({ options }) => {
+      const repo = initRepo();
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      write(repo, "docs/log.md", "rewritten\n");
+      if (!options.worktree) commitAll(repo);
+      git(repo, ["config", "diff.orderFile", "/nonexistent/order"]);
+
+      const result = await hygiene({
+        cwd: repo,
+        base,
+        extendOnly: ["docs/log.md"],
+        ...options,
+      });
+
+      expect(result.findings.map((f) => [f.kind, f.path])).toEqual([
+        ["extend_only_rewrite", "docs/log.md"],
+      ]);
+    },
+  );
+});
+
 describe("helpers", () => {
   it("matches the four backup basename patterns and nothing else", () => {
     for (const p of [

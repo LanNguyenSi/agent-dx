@@ -1591,6 +1591,8 @@ describe("drift (diff programs the repository or environment names)", () => {
   it.each([
     ["diff.interHunkContext", "10"],
     ["diff.interHunkContext", "20"],
+    ["diff.orderFile", "/nonexistent/order"],
+    ["GIT_DIFF_OPTS", "--unified=10"],
   ])("reports the same removed lines with %s=%s", async (key, value) => {
     const repo = initRepo();
     writeFile(
@@ -1601,9 +1603,16 @@ describe("drift (diff programs the repository or environment names)", () => {
     const base = commit(repo, "base");
     writeFile(repo, "src/a.ts", "// filler 1\n// filler 2\n// filler 3\n");
     const head = commit(repo, "head");
-    git(repo, ["config", key, value]);
-
-    const result = await drift({ cwd: repo, base, head });
+    const saved = process.env.GIT_DIFF_OPTS;
+    if (key === "GIT_DIFF_OPTS") process.env.GIT_DIFF_OPTS = value;
+    else git(repo, ["config", key, value]);
+    let result;
+    try {
+      result = await drift({ cwd: repo, base, head });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIFF_OPTS;
+      else process.env.GIT_DIFF_OPTS = saved;
+    }
 
     expect(result.warnings).toEqual([]);
     expect(result.removedIdentifiers.map((r) => [r.name, r.line])).toEqual([

@@ -439,20 +439,25 @@ closes against.
 Every git command the probe owns pins `-c maintenance.auto=false` and
 `-c gc.auto=0`, so it cannot start background maintenance in the
 repository or scratch worktree while the probe is running. The probe also
-pins its own content-writing git commands with `-c core.autocrlf=false`
-and `-c apply.whitespace=nowarn`: the patch dry
+pins its own content-writing git commands with `-c core.autocrlf=false`,
+`-c apply.whitespace=nowarn` and `-c apply.ignoreWhitespace=no`: the patch dry
 run, the real patch apply, the worktree checkout, and the tracked-diff
 apply. A machine's global `core.autocrlf` or `apply.whitespace` setting
 therefore cannot rewrite content while the probe is checking, applying,
-or syncing a mutation. The `mutant.diff` excerpt's own `git diff
---no-index` read is pinned the same way (`-c core.autocrlf=false -c
-diff.noprefix=false --no-ext-diff --no-textconv --no-color
---inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/`), so neither a
-global `diff.external` nor a `core.attributesFile`-assigned
-`diff.<driver>.textconv` can silently swallow or fabricate it, and
-`color.ui` and `color.diff` cannot colour it, `diff.interHunkContext`
-cannot merge its hunks, and `diff.mnemonicPrefix` (or a
-`diff.srcPrefix`/`diff.dstPrefix`) cannot rename its headers.
+or syncing a mutation, and `apply.ignoreWhitespace` cannot let a patch
+apply whose context differs from the file in its spacing. The
+`mutant.diff` excerpt's own `git diff --no-index` read is pinned too (`-c
+core.autocrlf=false -c diff.noprefix=false --no-color --no-ext-diff
+--no-textconv --submodule=short --inter-hunk-context=0 --src-prefix=a/
+--dst-prefix=b/ -O/dev/null --unified=0 --text`, with `GIT_DIFF_OPTS`
+removed from git's environment), so neither a global `diff.external` nor
+a `core.attributesFile`-assigned `diff.<driver>.textconv` can silently
+swallow or fabricate it, a `-diff` or `binary` attribute cannot replace
+it with "Binary files differ", `color.ui` and `color.diff` cannot colour
+it, `diff.interHunkContext` cannot merge its hunks, `diff.mnemonicPrefix`
+(or a `diff.srcPrefix`/`diff.dstPrefix`) cannot rename its headers,
+`GIT_DIFF_OPTS` cannot add context lines, and a `diff.orderFile` naming a
+missing file cannot fail it.
 
 A patch touching two or more paths without an explicit `--file` is
 `status: "usage_error"`, `reason: "patch_file_ambiguous"`, exit `2`,
@@ -505,12 +510,20 @@ tracked diff also use the content-write pins above; the capture and
 listing calls do not alter checkout content.
 
 The tracked-diff capture is `git diff HEAD --binary --no-color
---no-ext-diff --no-textconv --submodule=short`, so a colour setting cannot
-turn the file into a patch that applies nothing, and `diff.external`,
-`diff.<driver>.command`, `diff.<driver>.textconv` and `GIT_EXTERNAL_DIFF`
-are not started and cannot change what reaches the copy, and
-`diff.submodule=diff` does not start a second `git diff` inside a
-submodule. These calls also carry `-c core.fsmonitor=false`, which the
+--no-ext-diff --no-textconv --submodule=short --inter-hunk-context=0
+--src-prefix=a/ --dst-prefix=b/ -O/dev/null --unified=3`, and the file
+count beside it takes the same flags up to `-O/dev/null`. So a colour
+setting cannot turn the file into a patch that applies nothing,
+`diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` and
+`GIT_EXTERNAL_DIFF` are not started and cannot change what reaches the
+copy, `diff.submodule=diff` does not start a second `git diff` inside a
+submodule, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix` and
+`diff.dstPrefix` cannot move a change to another file, `diff.context`
+cannot leave the patch without the context `git apply` needs, and a
+`diff.orderFile` naming a missing file does not fail the call.
+`GIT_DIFF_OPTS`, which would win over `--unified=3`, is removed from the
+environment of these calls. `-O/dev/null` is not verified on Windows.
+These calls also carry `-c core.fsmonitor=false`, which the
 checkout that `git worktree add` runs inherits, so a program named in
 `core.fsmonitor` is not started by them. A clean filter configured for
 the repository (`filter.<driver>.clean`) runs when git compares the

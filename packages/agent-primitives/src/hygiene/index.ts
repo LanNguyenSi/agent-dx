@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
 import { findGitRoot } from "../probe/containment.js";
+import { DIFF_OUTPUT_ARGS } from "../git-env.js";
 import {
   guardedGit,
   isShallowRepository,
@@ -893,7 +894,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       : [diffBase, headSha ?? head];
   const names = git([
     diffCommand,
-    "--no-color",
+    ...DIFF_OUTPUT_ARGS,
     "-z",
     "-M",
     "--name-status",
@@ -992,7 +993,7 @@ export function hygiene(options: HygieneOptions): HygieneResult {
       const numstat = git([
         "--literal-pathspecs",
         diffCommand,
-        "--no-color",
+        ...DIFF_OUTPUT_ARGS,
         "-z",
         "-M",
         "--numstat",

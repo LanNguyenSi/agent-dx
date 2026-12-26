@@ -556,6 +556,52 @@ describe("computeMutant: the reported line", () => {
     expect(result.before).toBe("  return n > 0;");
     expect(result.after).toBe("  return n > 0; ");
   });
+
+  // Under `apply.ignoreWhitespace=change` a patch whose context differs
+  // from the file in its spacing would apply.
+  it.each(["change", "no"])(
+    "refuses a patch whose context differs in spacing with apply.ignoreWhitespace=%s",
+    async (value) => {
+      const { root, relPath, absFile, content } = initRepoWithFile();
+      const patchPath = path.join(root, "spacing.patch");
+      fs.writeFileSync(
+        patchPath,
+        [
+          `diff --git a/${relPath} b/${relPath}`,
+          "index 0000000..0000000 100644",
+          `--- a/${relPath}`,
+          `+++ b/${relPath}`,
+          "@@ -1,3 +1,3 @@",
+          " function  isPositive(n)  {",
+          "-  return n > 0;",
+          "+  return n >= 0;",
+          " }",
+        ].join("\n") + "\n",
+      );
+      const names = [
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+      ];
+      const saved = names.map((name) => process.env[name]);
+      process.env.GIT_CONFIG_COUNT = "1";
+      process.env.GIT_CONFIG_KEY_0 = "apply.ignoreWhitespace";
+      process.env.GIT_CONFIG_VALUE_0 = value;
+      try {
+        const result = await computeMutant(
+          { form: "patch", file: absFile, patchPath },
+          { root, logDir: makeTmpDir(), originalContent: content },
+        );
+
+        expect(result.applicable).toBe(false);
+      } finally {
+        names.forEach((name, i) => {
+          if (saved[i] === undefined) delete process.env[name];
+          else process.env[name] = saved[i];
+        });
+      }
+    },
+  );
 });
 
 /** A repo whose file has `lineCount` distinct, numbered lines -- enough
@@ -1523,9 +1569,22 @@ describe("computeMutant: patch form multi-hunk diff excerpt", () => {
         ["diff.mnemonicPrefix", "true"],
       ],
     },
+    {
+      name: "a missing diff.orderFile",
+      settings: [["diff.orderFile", "/nonexistent/order"]],
+    },
+    {
+      name: "a global -diff attribute",
+      settings: [["core.attributesFile", "<-diff attributes>"]],
+    },
+    {
+      name: "GIT_DIFF_OPTS=--unified=10",
+      settings: [],
+      diffOpts: "--unified=10",
+    },
   ])(
     "keeps the applied-diff excerpt the same with $name",
-    async ({ settings }) => {
+    async ({ settings, diffOpts }) => {
       const { root, relPath, absFile, content } = initRepoWithLines(10);
       const patchPath = path.join(root, "ambient-settings.patch");
       writeSparsePatch(patchPath, relPath, [2, 6, 10], 10);
@@ -1534,6 +1593,10 @@ describe("computeMutant: patch form multi-hunk diff excerpt", () => {
         saved.push([name, process.env[name]]);
       };
       save("GIT_CONFIG_COUNT");
+      save("GIT_DIFF_OPTS");
+      if (diffOpts !== undefined) process.env.GIT_DIFF_OPTS = diffOpts;
+      const attributes = path.join(makeTmpDir(), "attributes");
+      fs.writeFileSync(attributes, "* -diff\n");
       settings.forEach((_, i) => {
         save(`GIT_CONFIG_KEY_${String(i)}`);
         save(`GIT_CONFIG_VALUE_${String(i)}`);
@@ -1541,7 +1604,8 @@ describe("computeMutant: patch form multi-hunk diff excerpt", () => {
       process.env.GIT_CONFIG_COUNT = String(settings.length);
       settings.forEach(([key, value], i) => {
         process.env[`GIT_CONFIG_KEY_${String(i)}`] = key;
-        process.env[`GIT_CONFIG_VALUE_${String(i)}`] = value;
+        process.env[`GIT_CONFIG_VALUE_${String(i)}`] =
+          value === "<-diff attributes>" ? attributes : value;
       });
       try {
         const result = await computeMutant(
@@ -2205,7 +2269,7 @@ describe("git apply invocations", () => {
         ],
       ],
       // The apply that actually writes the scratch file pins
-      // `core.autocrlf=false` and `apply.whitespace=nowarn` (see the
+      // `core.autocrlf=false` and the two `apply.*` settings (see the
       // comment at its call site in mutant.ts): the scratch directory
       // has no `.git` of its own, so without this it would otherwise
       // inherit the machine's ambient global/system config.
@@ -2218,6 +2282,8 @@ describe("git apply invocations", () => {
           "core.autocrlf=false",
           "-c",
           "apply.whitespace=nowarn",
+          "-c",
+          "apply.ignoreWhitespace=no",
           "apply",
           "--",
           patchPath,
@@ -2238,6 +2304,8 @@ describe("git apply invocations", () => {
           "core.autocrlf=false",
           "-c",
           "apply.whitespace=nowarn",
+          "-c",
+          "apply.ignoreWhitespace=no",
           "apply",
           "--",
           patchPath,

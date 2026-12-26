@@ -55,8 +55,8 @@ handed to it: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
 `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`,
 `GIT_REF_STORAGE_FORMAT` and `GIT_REFERENCE_BACKEND`, nor are the four
-`GIT_*_PATHSPECS` switches. Other `GIT_*` variables (`GIT_CONFIG_*`
-included) are kept. Objects that are visible only through one of these
+`GIT_*_PATHSPECS` switches, nor `GIT_DIFF_OPTS`. Other `GIT_*` variables
+(`GIT_CONFIG_*` included) are kept. Objects that are visible only through one of these
 variables (the quarantine of a receive hook, say) are therefore not found.
 
 No configured diff program is run. The range diff is taken with
@@ -66,12 +66,17 @@ are neither started nor able to change the result. `--submodule=short` is
 git's default; with `diff.submodule=diff` the changes inside a submodule
 are therefore not read, only the change of its commit id. A program named
 in `core.fsmonitor` is not started. The diff is taken with
-`--no-color`, `--inter-hunk-context=0` and
-`--src-prefix=a/ --dst-prefix=b/`, so `color.ui` and `color.diff` do not
-colour the diff, `diff.interHunkContext` does not merge hunks or show
-the context lines between them, and `diff.noprefix`,
+`--no-color`, `--inter-hunk-context=0`,
+`--src-prefix=a/ --dst-prefix=b/`, `-O/dev/null` and `-U0`, so `color.ui`
+and `color.diff` do not colour the diff, `diff.interHunkContext` does not
+merge hunks or show the context lines between them, `diff.noprefix`,
 `diff.mnemonicPrefix`, `diff.srcPrefix` and `diff.dstPrefix` do not change
-the paths read from it.
+the paths read from it, and a `diff.orderFile` naming a missing file does
+not fail the call. `GIT_DIFF_OPTS`, which would win over `-U0` and shift
+the line numbers, is removed from git's environment. `-O/dev/null` is not
+verified on Windows. Git attributes are honoured: a `-diff` or `binary`
+attribute, a global one included, still makes git print a file as binary,
+and the run warns about it (see the binary-file text below).
 
 Paths and lines are read whatever characters they hold. A diff header with
 a quote, a backslash or a control character in its path is decoded from the

@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { gitChildCwd, gitDirArgs, scratchGitEnv } from "../git-env.js";
+import {
+  DIFF_OUTPUT_ARGS,
+  gitChildCwd,
+  gitDirArgs,
+  scratchGitEnv,
+  withoutDiffOptsEnv,
+} from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { createHash } from "node:crypto";
 import { runArgv } from "./run.js";
@@ -281,6 +287,8 @@ export const GIT_CONTENT_WRITE_CONFIG_ARGS = [
   "core.autocrlf=false",
   "-c",
   "apply.whitespace=nowarn",
+  "-c",
+  "apply.ignoreWhitespace=no",
 ] as const;
 
 /** Global git settings pinned for the `git diff --no-index` this module
@@ -296,24 +304,10 @@ export const GIT_CONTENT_WRITE_CONFIG_ARGS = [
  * true` the excerpt would otherwise have no `a/`/`b/`-style prefix to
  * strip in the first place, which is harmless here but is pinned for
  * the same "never depend on ambient config" reason as the rest. The
- * call additionally passes `--no-ext-diff` as an argument (not a `-c`)
- * to the `git diff` invocation itself, so a global `diff.external`
- * cannot divert the comparison to an external tool this process never
- * inspects -- which would otherwise make the excerpt silently vanish
- * (an empty result, no warning) rather than fail loudly. `--no-textconv`
- * sits beside it for a narrower hostile config `--no-ext-diff` alone
- * does not cover: a `diff.<driver>.textconv` assigned via a
- * `core.attributesFile`/`.gitattributes` entry runs even with
- * `--no-ext-diff`, converting `before/`/`after/`'s content before the
- * comparison and fabricating hunks from the converted content instead
- * of what `git apply` actually wrote -- silently (`git diff` still
- * exits normally; there is nothing here for a warning to catch). The
- * call also passes `--no-color`, `--inter-hunk-context=0` and explicit
- * `--src-prefix=a/`/`--dst-prefix=b/` prefixes, so `color.ui` and
- * `color.diff` cannot colour the excerpt into a "no hunks" warning,
- * `diff.interHunkContext` cannot merge hunks and inflate the counts,
- * and `diff.mnemonicPrefix` (or a `diff.srcPrefix`/`diff.dstPrefix`)
- * cannot rename the `before/`/`after/` headers. */
+ * call also passes `DIFF_OUTPUT_ARGS` (see `git-env.ts`) and drops
+ * `GIT_DIFF_OPTS`, and passes `--text`, so a `-diff` or `binary`
+ * attribute from `core.attributesFile` does not replace the hunks with a
+ * "Binary files differ" line. */
 export const GIT_DIFF_READ_CONFIG_ARGS = [
   "-c",
   "core.autocrlf=false",
@@ -779,12 +773,8 @@ async function computeAppliedDiffExcerpt(
         probeGitArgv([
           ...GIT_DIFF_READ_CONFIG_ARGS,
           "diff",
-          "--no-color",
-          "--inter-hunk-context=0",
-          "--src-prefix=a/",
-          "--dst-prefix=b/",
-          "--no-ext-diff",
-          "--no-textconv",
+          ...DIFF_OUTPUT_ARGS,
+          "--text",
           "--no-index",
           "--unified=0",
           "--",
@@ -792,7 +782,12 @@ async function computeAppliedDiffExcerpt(
           `after/${base}`,
         ]),
       ),
-      { ...runOptions, cwd: gitChildCwd(), logDir: diffDir },
+      {
+        ...runOptions,
+        cwd: gitChildCwd(),
+        env: withoutDiffOptsEnv(),
+        logDir: diffDir,
+      },
     );
     cleanupScratchContent();
     // `git diff --no-index` exits 0 for "no difference" (unreachable

@@ -7,8 +7,10 @@ import {
 } from "../bounded-spawn.js";
 import { UsageError } from "../envelope.js";
 import {
+  DIFF_OUTPUT_ARGS,
   gitChildCwd,
   gitDirArgs,
+  withoutDiffOptsEnv,
   withoutRepoSelectionEnv,
 } from "../git-env.js";
 
@@ -114,7 +116,7 @@ export type GitRun = (args: readonly string[]) => GitRunResult;
  */
 export function guardedGit(cwd: string, options: GuardedGitOptions): GitRun {
   const timeoutMs = options.timeoutMs ?? GIT_CALL_LIMIT_MS;
-  const env = withoutRepoSelectionEnv();
+  const env = withoutDiffOptsEnv(withoutRepoSelectionEnv());
   const indexFile = process.env.GIT_INDEX_FILE;
   if (options.keepIndexFile === true && indexFile !== undefined) {
     env.GIT_INDEX_FILE = indexFile;
@@ -263,34 +265,18 @@ export function isShallowRepository(git: GitRun): boolean {
  * `drift()` passes the merge-base as `base`, so the diff is the change
  * the head side made, never the other side's later commits.
  *
- * No diff program the repository or the environment names is run:
- * `--no-ext-diff` covers `diff.external`, `diff.<driver>.command` and
- * `GIT_EXTERNAL_DIFF`, `--no-textconv` covers `diff.<driver>.textconv`,
- * and `--submodule=short` (git's default) keeps `diff.submodule=diff` from
- * starting a second `git diff` in a submodule, which takes neither flag.
- * The header prefixes are given, so no `diff.noprefix`,
- * `diff.mnemonicPrefix`, `diff.srcPrefix` or `diff.dstPrefix` changes the
- * paths `parseDiff.ts` reads. `--inter-hunk-context=0` keeps
- * `diff.interHunkContext` from merging hunks and showing the context
- * lines between them, which `parseDiff.ts` does not count and so would
- * shift the line of every removal after the first in a merged hunk. */
+ * `DIFF_OUTPUT_ARGS` (see `git-env.ts`) keeps user settings out of the
+ * output: no diff program is run, the paths `parseDiff.ts` reads keep
+ * their `a/` and `b/` prefixes, and hunks are not merged. Merged hunks
+ * show context lines, which `parseDiff.ts` does not count and so would
+ * shift the line of every removal after the first; `guardedGit` drops
+ * `GIT_DIFF_OPTS` for the same reason. */
 export function diffText(
   git: GitRun,
   base: string,
   head: string,
 ): GitRunResult {
-  return git([
-    "diff",
-    "--no-color",
-    "-U0",
-    "--inter-hunk-context=0",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--submodule=short",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    `${base}..${head}`,
-  ]);
+  return git(["diff", ...DIFF_OUTPUT_ARGS, "-U0", `${base}..${head}`]);
 }
 
 /** The content of `filePath` as it existed at `rev`, or `undefined` when

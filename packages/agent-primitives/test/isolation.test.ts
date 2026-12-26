@@ -909,14 +909,67 @@ describe("beginWorktree / cleanupWorktree", () => {
       );
     expect(contentWriteCalls).toHaveLength(2);
     for (const args of contentWriteCalls) {
-      expect(args.slice(8, 12)).toEqual([
+      expect(args.slice(8, 14)).toEqual([
         "-c",
         "core.autocrlf=false",
         "-c",
         "apply.whitespace=nowarn",
+        "-c",
+        "apply.ignoreWhitespace=no",
       ]);
     }
   });
+
+  // `sub/x.txt` and `x.txt` are identical, so a diff header without its
+  // prefix applies the change of the one below to the one in the root.
+  // Each setting is applied after `initRepo`, which pins diff.noprefix.
+  it.each([
+    { name: "diff.noprefix=true", config: ["diff.noprefix", "true"] },
+    { name: "diff.context=0", config: ["diff.context", "0"] },
+    { name: "diff.srcPrefix", config: ["diff.srcPrefix", "longer/path/"] },
+    { name: "diff.dstPrefix", config: ["diff.dstPrefix", "longer/path/"] },
+    {
+      name: "a missing diff.orderFile",
+      config: ["diff.orderFile", "/nonexistent/order"],
+    },
+    { name: "GIT_DIFF_OPTS=--unified=0", diffOpts: "--unified=0" },
+  ])(
+    "copies the change of a subdirectory file only with $name",
+    async ({ config, diffOpts }) => {
+      const repo = initRepo();
+      const base = "one\ntwo\nthree\nfour\nfive\n";
+      const dirty = base.replace("three", "THREE");
+      fs.mkdirSync(path.join(repo, "sub"));
+      fs.writeFileSync(path.join(repo, "x.txt"), base);
+      fs.writeFileSync(path.join(repo, "sub/x.txt"), base);
+      git(repo, ["add", "-A"]);
+      git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"]);
+      fs.writeFileSync(path.join(repo, "sub/x.txt"), dirty);
+      if (config) git(repo, ["config", ...config]);
+      const saved = process.env.GIT_DIFF_OPTS;
+      if (diffOpts !== undefined) process.env.GIT_DIFF_OPTS = diffOpts;
+      try {
+        const result = await beginWorktree({
+          root: repo,
+          cwd: repo,
+          logDir: makeTmpDir(),
+          links: [],
+          mutatedPaths: [],
+        });
+
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const read = (rel: string): string =>
+          fs.readFileSync(path.join(result.worktreePath, rel), "utf8");
+        expect(read("sub/x.txt")).toBe(dirty);
+        expect(read("x.txt")).toBe(base);
+        expect(result.syncedTrackedFiles).toBe(1);
+      } finally {
+        if (saved === undefined) delete process.env.GIT_DIFF_OPTS;
+        else process.env.GIT_DIFF_OPTS = saved;
+      }
+    },
+  );
 
   it("syncs an uncommitted tracked modification and reports its count", async () => {
     const repo = initRepo();

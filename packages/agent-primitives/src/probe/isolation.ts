@@ -23,7 +23,13 @@ import {
   skippedLinkWarning,
   type LinkCandidate,
 } from "./link-policy.js";
-import { gitChildCwd, gitDirArgs, withoutPathspecEnv } from "../git-env.js";
+import {
+  DIFF_OUTPUT_ARGS,
+  gitChildCwd,
+  gitDirArgs,
+  withoutDiffOptsEnv,
+  withoutPathspecEnv,
+} from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { GIT_CONTENT_WRITE_CONFIG_ARGS } from "./mutant.js";
 import { runArgv, type RunArgvResult } from "./run.js";
@@ -1045,7 +1051,7 @@ function gitArgv(
     // Several of these calls pass pathspecs (`ls-files -- :(literal)<dir>`,
     // `add -- <paths>`); an ambient GIT_*_PATHSPECS switch would change how
     // git reads them, and an empty `ls-files` listing reads as "untracked".
-    env: withoutPathspecEnv(),
+    env: withoutDiffOptsEnv(withoutPathspecEnv()),
     ...(signal ? { signal } : {}),
   });
 }
@@ -1385,21 +1391,19 @@ export async function beginWorktree(
       worktreePath,
     };
   }
-  // No diff program the repository or the environment names is run, so the
-  // file holds a patch `git apply` can read and not the program's output.
-  // `--submodule=short` (git's default) keeps `diff.submodule=diff` from
-  // starting a second `git diff` in a submodule, which takes neither flag.
-  // `--no-color`: with `color.diff=always` the file would hold escape codes,
-  // which `git apply --allow-empty` reads as an empty patch.
+  // `DIFF_OUTPUT_ARGS` keeps the file a patch `git apply` can read, whatever
+  // the settings are: a diff program's output, colour codes (which `git
+  // apply --allow-empty` reads as an empty patch) or headers without the
+  // `a/` and `b/` prefixes (which apply a subdirectory's change to the file
+  // of the same name above it) would not be one. `--unified=3` is stated
+  // because `git apply` refuses a patch without context lines.
   const diffResult = await runGit(
     [
       "diff",
       "HEAD",
       "--binary",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--submodule=short",
+      ...DIFF_OUTPUT_ARGS,
+      "--unified=3",
       `--output=${diffPath}`,
     ],
     "tracked-diff.log",
@@ -1418,7 +1422,7 @@ export async function beginWorktree(
   }
 
   const numstatResult = await runGit(
-    ["diff", "HEAD", "--numstat", "-z"],
+    ["diff", "HEAD", ...DIFF_OUTPUT_ARGS, "--numstat", "-z"],
     "tracked-diff-numstat.log",
     root,
   );
