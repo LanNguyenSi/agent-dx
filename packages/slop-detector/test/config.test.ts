@@ -102,35 +102,40 @@ describe("config", () => {
   // sanitized line naming the file. The default warning printer writes them
   // with the offending line of the file quoted below them, raw, which put a
   // line the GitHub runner reads as a workflow command into the job log; the
-  // warning is still said, and the config still loads.
+  // warning is still said either way. The file then loads when every key in it
+  // is one this tool knows, and is refused when it is not (see the unknown-key
+  // rows below), but the warning above that verdict is already written.
   const MANY_BAD_TAGS = Array.from(
     { length: 40 },
-    (_, i) => `k${i}: !tag${i} v`,
+    (_, i) => `  - !tag${i} "v${i}"`,
   ).join("\n");
 
   it.each([
     [
-      "an unresolved tag whose line starts with the :: command form",
-      `ignorePaths:\n  - "**/x/**"\n::error::hi: !foo a\n`,
+      "an unresolved tag on a value that opens with the :: command form",
+      `ignorePaths:\n  - "**/x/**"\n  - !foo "::error::hi"\n`,
       "Unresolved tag: !foo",
       1,
+      true,
     ],
     [
       "a key whose value is a collection, quoted into the warning",
       `ignorePaths:\n  - "**/x/**"\n? [ ::k::1, "##[warn]" ]\n: v\n`,
       "Keys with collection values will be stringified",
       1,
+      false,
     ],
     [
       "40 unresolved tags, of which the first five are named",
       `ignorePaths:\n  - "**/x/**"\n${MANY_BAD_TAGS}\n`,
       "further warning(s) not shown",
       6,
+      true,
     ],
-    ["nothing to warn about", `ignorePaths:\n  - "**/x/**"\n`, "", 0],
+    ["nothing to warn about", `ignorePaths:\n  - "**/x/**"\n`, "", 0, true],
   ])(
     "loadConfig says the parser warning for %s as one escaped line",
-    (_name, text, shown, lineCount) => {
+    (_name, text, shown, lineCount, loads) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
       const file = path.join(tmp, "slop.config.yml");
       fs.writeFileSync(file, text);
@@ -142,14 +147,26 @@ describe("config", () => {
           return true;
         });
       let cfg: ReturnType<typeof loadConfig> | undefined;
+      let thrown: unknown;
       try {
         cfg = loadConfig(file);
+      } catch (err) {
+        thrown = err;
       } finally {
         spy.mockRestore();
       }
       const stderr = writes.join("");
       const stderrLines = stderr === "" ? [] : stderr.trimEnd().split("\n");
-      expect(cfg?.ignorePaths).toContain("**/x/**");
+      if (loads) {
+        expect(thrown).toBeUndefined();
+        expect(cfg?.ignorePaths).toContain("**/x/**");
+      } else {
+        // A collection is never a key of this file's schema, so the config is
+        // refused as well, and the refusal names it: the warning above is
+        // unaffected, and the file is not loaded.
+        expect((thrown as Error).message).toMatch(/unknown key "/);
+        expect(cfg).toBeUndefined();
+      }
       expect(stderrLines).toHaveLength(lineCount);
       if (lineCount === 0) return;
       expect(stderr).toContain(
@@ -167,7 +184,7 @@ describe("config", () => {
       // Nor the colon that led into it.
       expect(stderr).not.toMatch(/:$/m);
       expect(stderr).not.toContain("##[");
-      expect(stderr).not.toContain("::error::hi: !foo a");
+      expect(stderr).not.toContain('!foo "::error::hi"');
     },
   );
 
@@ -318,6 +335,180 @@ describe("config", () => {
     expect(cfg.packs["prose-slop"]).toBe(true);
   });
 
+  // A key this tool does not know is a setting the operator believes they made
+  // and which changes nothing, so every level of the file refuses it: the top
+  // level, each of the three pack blocks, one entry of the one block that is a
+  // list, and the per-rule override block. The refusal names the key, says
+  // where it sits, and lists the keys that do belong there.
+  const refusals: Array<[string, string, string[]]> = [
+    [
+      "a key at the top level",
+      `ignorePaths:\n  - "docs/**"\nnovel: 1\n`,
+      [
+        'unknown key "novel" at the top level of the config file',
+        "valid keys: packs, rules, ignorePaths, treatAsProse, treatAsCode, corpus, entrypointGlobs, placement, workflow, review",
+      ],
+    ],
+    [
+      "two keys at the top level",
+      `novel: 1\nnoveler: 2\n`,
+      ['unknown keys "novel", "noveler" at the top level of the config file'],
+    ],
+    [
+      "a key under placement",
+      `placement:\n  markerss:\n    - example\n`,
+      [
+        'unknown key "markerss" in placement',
+        "(valid keys: markers, instructionGlobs, allow)",
+      ],
+    ],
+    [
+      "a key under workflow",
+      `workflow:\n  allowExpression:\n    - matrix.node\n`,
+      [
+        'unknown key "allowExpression" in workflow',
+        "(valid keys: allowExpressions, node20Majors, node20MajorsIgnore, auditGateTemplates, executedActionInputs)",
+      ],
+    ],
+    [
+      "a key under review",
+      `review:\n  allowPath:\n    - docs/**\n`,
+      ['unknown key "allowPath" in review', "(valid keys: allow, allowPaths)"],
+    ],
+    [
+      "a key inside one workflow.auditGateTemplates entry",
+      `workflow:\n  auditGateTemplates:\n    - name: canonical\n      sha265: abc\n`,
+      [
+        'unknown key "sha265" in workflow.auditGateTemplates[0]',
+        "(valid keys: name, sha256, statements)",
+      ],
+    ],
+    [
+      "a key inside one rules entry",
+      `rules:\n  prose-slop/em-dash:\n    sev: block\n`,
+      [
+        'unknown key "sev" in rules."prose-slop/em-dash"',
+        "(valid keys: severity, enabled)",
+      ],
+    ],
+    [
+      "a rule id this tool does not know",
+      `rules:\n  prose-slop/em-dsh:\n    severity: block\n`,
+      [
+        'unknown rule id "prose-slop/em-dsh"',
+        'run "slop-detector list-rules" to list every valid rule id',
+      ],
+    ],
+    [
+      "a rule id of a pack this tool does not know",
+      `rules:\n  my-pack/my-rule:\n    severity: block\n`,
+      ['unknown rule id "my-pack/my-rule"'],
+    ],
+    [
+      "two unknown rule ids",
+      `rules:\n  prose-slop/em-dsh: {}\n  prose-slop/hedging-openr: {}\n`,
+      ['unknown rule ids "prose-slop/em-dsh", "prose-slop/hedging-openr"'],
+    ],
+    [
+      "`__proto__` as a rule id",
+      `rules:\n  __proto__:\n    severity: block\n`,
+      ['unknown rule id "__proto__"'],
+    ],
+    [
+      "`__proto__` as a pack id",
+      `packs:\n  __proto__: true\n`,
+      ['Unknown pack id "__proto__"'],
+    ],
+  ];
+
+  it.each(refusals)("loadConfig refuses %s", (_label, text, expected) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(file, text);
+    expect(() => loadConfig(file)).toThrow(/Invalid config at /);
+    let message = "";
+    try {
+      loadConfig(file);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    for (const part of expected) expect(message).toContain(part);
+    // One line, naming the file: every caller of `loadConfig` prints the
+    // message as one line (stderr, an annotation, a tool result).
+    expect(message.split("\n")).toHaveLength(1);
+  });
+
+  it("loadConfig names the first five problems and counts the rest", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(file, `ignorePaths: [1, 2, 3, 4, 5, 6, 7]\n`);
+    let message = "";
+    try {
+      loadConfig(file);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("ignorePaths[4]:");
+    expect(message).not.toContain("ignorePaths[5]");
+    expect(message).toMatch(/; and 2 more issues$/);
+  });
+
+  it("loadConfig accepts every key the refusal message lists", () => {
+    // The guard against a refusal message that names a key the schema does
+    // not actually take, and against strictness reaching one level too deep:
+    // this file uses every listed key and loads.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(
+      file,
+      [
+        "packs:",
+        "  prose-slop: true",
+        "rules:",
+        "  prose-slop/em-dash:",
+        "    severity: block",
+        "    enabled: true",
+        "ignorePaths:",
+        '  - "docs/**"',
+        "treatAsProse: []",
+        "treatAsCode: []",
+        "corpus: true",
+        "entrypointGlobs: []",
+        "placement:",
+        "  markers: []",
+        "  instructionGlobs: []",
+        "  allow: []",
+        "workflow:",
+        "  allowExpressions: []",
+        "  node20Majors: []",
+        "  node20MajorsIgnore: []",
+        "  auditGateTemplates:",
+        "    - name: canonical",
+        `      sha256: ${"b".repeat(64)}`,
+        "  executedActionInputs: []",
+        "review:",
+        "  allow: []",
+        "  allowPaths: []",
+        "",
+      ].join("\n"),
+    );
+    expect(() => loadConfig(file)).not.toThrow();
+  });
+
+  it("mergeConfig validates nothing, so a library caller's own packs pass", () => {
+    // `loadConfig` refuses the rule id above because it is the loader of a
+    // config file for this tool's own registry; a library caller that passes a
+    // `ConfigFile` it built itself may carry rule packs of its own, and
+    // `mergeConfig` must not second-guess those ids.
+    const cfg = mergeConfig({
+      rules: { "my-pack/my-rule": { severity: "block", enabled: true } },
+    });
+    expect(cfg.ruleOverrides["my-pack/my-rule"]).toEqual({
+      severity: "block",
+      enabled: true,
+    });
+  });
+
   it("loadConfig rejects a packs value that is not a boolean", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
     const file = path.join(tmp, "slop.config.yml");
@@ -339,8 +530,10 @@ describe("config", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
     const file = path.join(tmp, "slop.config.yml");
     fs.writeFileSync(file, `placement:\n  markers:\n    - "("\n`);
+    // One readable line naming the entry the refusal is about, not a dump of
+    // the issue list (whose JSON would have escaped the quotes here).
     expect(() => loadConfig(file)).toThrow(
-      'Invalid regular expression in placement config: \\"(\\"',
+      'placement.markers[0]: Invalid regular expression in placement config: "("',
     );
   });
 
@@ -462,7 +655,7 @@ describe("config", () => {
       `workflow:\n  auditGateTemplates:\n    - name: canonical\n`,
     );
     expect(() => loadConfig(file)).toThrow(
-      /entries carry exactly one of .*got neither for \\"canonical\\"/,
+      /entries carry exactly one of .*got neither for "canonical"/,
     );
   });
 
@@ -474,7 +667,7 @@ describe("config", () => {
       `workflow:\n  auditGateTemplates:\n    - name: canonical\n      sha256: ${"b".repeat(64)}\n      statements: ["set +e"]\n`,
     );
     expect(() => loadConfig(file)).toThrow(
-      /entries carry exactly one of .*got both for \\"canonical\\"/,
+      /entries carry exactly one of .*got both for "canonical"/,
     );
   });
 

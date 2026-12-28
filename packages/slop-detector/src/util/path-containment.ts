@@ -40,3 +40,11 @@ export function resolvesInside(root: string, target: string): boolean {
   if (realTarget === undefined) return false;
   return isInside(realRoot, realTarget);
 }
+
+/**
+ * True when `target` is spelled inside `root` but its real path is not inside
+ * it (a symbolic link leads out): such a `--config` is refused unread.
+ */
+export function leadsOutside(root: string, target: string): boolean {
+  return isInside(root, target) && !resolvesInside(root, target);
+}

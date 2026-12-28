@@ -53,6 +53,12 @@ slop-detector check . --pack agent-tics --explain
 
 Run `slop-detector list-rules` for the full rule catalogue with severities and rationales. See [What a run looks like](docs/integration.md#what-a-run-looks-like) for sample output. To run the scanner from a commit hook (Husky or lint-staged), see the [pre-commit recipe](docs/integration.md#pre-commit-recipe-husky).
 
+Three refusals are worth knowing about, because each of them is a setting that would otherwise have no effect and say nothing:
+
+- A `slop.config.yml` key the tool does not know, at any level of the file, and a rule id it does not know under `rules:`, are refused rather than ignored: the run ends with exit 2 (a failed step in the action, an error result from the `slop_check` tool) and a message naming the key and where it sits; for a rule id the message says to run `slop-detector list-rules`, which is what lists the valid ones. See [Configuration reference](docs/configuration.md#configuration).
+- `check` and `list-rules` take exactly `text` or `json` for `--format`. Anything else, the empty string and another letter case included, prints one line to stderr, prints nothing on stdout, and exits 2. See [CLI reference](docs/integration.md#cli-reference).
+- In the action, `changed-files-only` with a `path` narrower than the pull request says what it left out: changed files that would be scanned but lie outside `path` are named by their number and their first few names in one `::notice`, and the exit code is unchanged by it. See the `changed-files-only` row below.
+
 ## GitHub Action
 
 A composite action builds this package from the checkout at the action's ref and runs the CLI, so the ref you pin is the exact CLI source you run. The action builds and runs that code inside your job with your job's permissions, so pin a full commit SHA of a release commit, not a tag (a tag can move); the reusable workflow already enforces the same rule:
@@ -75,11 +81,11 @@ Set `timeout-minutes` on the job that runs this action. The action installs and 
 | --- | --- | --- |
 | `path` | `.` | File or directory to scan. |
 | `pack` | none | Comma-separated pack ids, passed as repeated `--pack`. An unknown id fails the step (exit 2). |
-| `config` | none | Path to a `slop.config.yml` / `.json`. A config inside the workspace that is a symbolic link leading outside it fails the step (exit 2) without being read. |
+| `config` | none | Path to a `slop.config.yml` / `.json`. A config inside the workspace that is a symbolic link leading outside it fails the step (exit 2) without being read. A key the tool does not know, at any level of the file, or a rule id it does not know under `rules:`, also fails the step with a message naming the key and its place. |
 | `severity-threshold` | `block` | Fail at or above this severity: `block`, `warn` or `info`. Any other value fails the step. |
-| `changed-files-only` | `false` | On `pull_request` and `pull_request_target` events, scan only files from `git diff --name-only <base>...<head>` that still exist as regular files inside the workspace (needs a checkout with enough history, for example `fetch-depth: 0`); a changed symbolic link is never followed and gets a `::warning` annotation, a file whose real path leaves the workspace gets a `::warning`, a non-regular entry such as a submodule gets a `::notice`, and none of them is scanned; on other events the input is ignored with a notice and the full `path` is scanned. |
+| `changed-files-only` | `false` | On `pull_request` and `pull_request_target` events, scan only files from `git diff --name-only <base>...<head>` that still exist as regular files inside the workspace (needs a checkout with enough history, for example `fetch-depth: 0`); a changed symbolic link is never followed and gets a `::warning` annotation, a file whose real path leaves the workspace gets a `::warning`, a non-regular entry such as a submodule gets a `::notice`, and none of them is scanned; a changed file that would be scanned but lies outside `path` is not scanned either, and the first few of them are named in one `::notice` with their number, which does not change the exit code; when nothing is left to scan the log line says whether `path` is why; on other events the input is ignored with a notice and the full `path` is scanned. |
 
-Each violation becomes a workflow annotation: `block` as `::error`, `warn` as `::warning`, `info` as `::notice`. The step exits 1 when any violation is at or above the threshold, 0 otherwise, and 2 (with an error annotation) when the CLI exits 2 or higher, its output is not parseable JSON or not a well-formed summary, `severity-threshold` is invalid, `pack` names an unknown pack, `git diff` fails (changed-files-only), or the event file is missing or unreadable or carries a base/head that is not a full commit SHA (changed-files-only), or the action hits any other unexpected error. When the summary names paths it did not scan (the `notScanned` field), the action also prints one plain log line with the count per reason; it is not an annotation and never changes the exit code.
+Each violation becomes a workflow annotation: `block` as `::error`, `warn` as `::warning`, `info` as `::notice`. The step exits 1 when any violation is at or above the threshold, 0 otherwise, and 2 (with an error annotation) when the CLI exits 2 or higher (an unusable `config`, including one with a key or a rule id the tool does not know), its output is not parseable JSON or not a well-formed summary, `severity-threshold` is invalid, `pack` names an unknown pack, `git diff` fails (changed-files-only), or the event file is missing or unreadable or carries a base/head that is not a full commit SHA (changed-files-only), or the action hits any other unexpected error. When the summary names paths it did not scan (the `notScanned` field), the action also prints one plain log line with the count per reason; it is not an annotation and never changes the exit code. The one `::notice` for changed files outside `path` is a log line of the same kind: it never changes the exit code either.
 
 The action runs `actions/setup-node` (Node 22), which changes `node` on the `PATH` for the later steps of the same job.
 
@@ -108,4 +114,4 @@ The `check` argument shape (`[paths...]`, `--pack`, `--config`, `--stdin-path`) 
 
 ## License
 
-MIT, see [LICENSE](../../LICENSE) at repo root.
+MIT, see [LICENSE](LICENSE) in this package.

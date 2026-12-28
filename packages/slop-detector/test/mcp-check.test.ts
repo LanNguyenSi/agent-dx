@@ -220,6 +220,20 @@ describe("runSlopCheck: confinement to the root", () => {
     ).toBe(false);
   });
 
+  it("refuses a configPath with a key or a rule id this tool does not know", () => {
+    // The `slop_check` tool error the MCP server turns this throw into is
+    // pinned by `mcp-server.test.ts`; what is pinned here is that a config
+    // naming a setting that has no effect is refused at this entry, and that
+    // the refusal names the key and where it sits.
+    fs.writeFileSync(
+      path.join(root, "typo.yml"),
+      "rules:\n  prose-slop/em-dsh:\n    severity: block\n",
+    );
+    expect(() =>
+      runSlopCheck({ path: "in.md", configPath: "typo.yml" }, { root }),
+    ).toThrow(/unknown rule id "prose-slop\/em-dsh"/);
+  });
+
   it("reports a missing configPath inside the root as missing, one outside as outside", () => {
     expect(() =>
       runSlopCheck({ path: "in.md", configPath: "nope.yml" }, { root }),
