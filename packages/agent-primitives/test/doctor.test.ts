@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, afterEach, beforeEach, vi } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import { doctor, parseGitVersion } from "../src/doctor/index.js";
 import { doctor as doctorFromIndex } from "../src/index.js";
 import { lockKey } from "../src/lock.js";
@@ -2616,15 +2616,6 @@ describe("doctor: the non-git children it spawns get only absolute PATH entries"
     vi.stubEnv("PATH", `/usr/bin${path.delimiter}${rel}${path.delimiter}/bin`);
   }
 
-  /** The target directory the python3 cache-path child runs in (its
-   * `cwd`), hoisted so the table row and the empty-PATH case can both
-   * name it as the child's working directory. A tmp directory, never the
-   * checkout: a planted file would otherwise land in the repository. */
-  let python3ChildCwd: string;
-  beforeEach(() => {
-    python3ChildCwd = fs.realpathSync(makeTmpDir());
-  });
-
   function writeEnvShebangStub(
     binDir: string,
     name: string,
@@ -2668,14 +2659,15 @@ describe("doctor: the non-git children it spawns get only absolute PATH entries"
     },
     {
       label: "the python3 cache-path child",
-      childCwd: () => python3ChildCwd,
+      childCwd: () => path.dirname(process.execPath),
       drive: async (binDir, interpName) => {
         writeEnvShebangStub(binDir, "python3", interpName, "");
-        fs.writeFileSync(path.join(python3ChildCwd, "fixture.py"), "x = 1\n");
+        const target = makeTmpDir();
+        fs.writeFileSync(path.join(target, "fixture.py"), "x = 1\n");
         await doctor({
           required: [],
           optional: [],
-          cwd: python3ChildCwd,
+          cwd: target,
           pathEnv: binDir,
           targets: ["fixture.py"],
           lockDir: makeTmpDir(),
