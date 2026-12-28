@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### Changed
 
 - **A setting that had no effect is now refused instead of ignored.** `loadConfig` rejects a `slop.config.yml` key it does not know at every level of the file (the top level, `placement`, `workflow`, `review`, an entry of `workflow.auditGateTemplates`, an entry of `rules`) and a rule id under `rules:` that the registry does not carry; the refusal names the key or id, says where it sits and lists the keys that belong there, and for a rule id says to run `slop-detector list-rules`, which lists the valid ones. `check` and `list-rules` take exactly `text` or `json` for `--format`: any other value, the empty string and another letter case included, prints one line to stderr, prints nothing on stdout, and exits `2`. Both are usage errors: exit `2` on the CLI with nothing scanned, a failed step in the composite action, an error result from the `slop_check` MCP tool. `mergeConfig` is unchanged and still validates nothing, so a library caller with rule packs of its own keeps its own rule ids. Upgrade note: a config that loaded with a stray key or a typo'd rule id now fails the run, and a `--format` value that was silently read as `text` (a mistyped or capitalized one, or the empty string) now ends the run; fix the key, the rule id, or the flag value. In the same spirit, a `changed-files-only` run whose `path` excludes changed files that would otherwise have been scanned now says so in one `::notice` with their number and the first few names, and names `path` as the reason on the line it logs when nothing is left to scan; the exit code is unchanged by either.
