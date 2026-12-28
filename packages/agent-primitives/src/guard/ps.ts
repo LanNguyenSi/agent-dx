@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { gitChildCwd } from "../git-env.js";
 
 /**
  * One row of the process table, as `ps` reports it. `started` is the
@@ -59,11 +60,21 @@ export const PS_BOUND_MS = 5000;
  * The process table, or `undefined` when `ps` is missing, fails, times out or
  * prints nothing parseable. Bounded by `boundMs` (at most `PS_BOUND_MS`), and
  * run in the C locale so the start time is parsed the same way everywhere.
+ *
+ * `ps` is named plainly, so the child's `PATH` decides which program it is. An
+ * empty or relative `PATH` entry is resolved against the CHILD's current
+ * directory, so the call starts in `gitChildCwd()`, the directory of the
+ * running node binary, and not in the directory the guarded command runs in:
+ * otherwise a `ps` file that directory holds (a repository's own file, for the
+ * guard runs its command inside a repository) would be the program started,
+ * with guard's own privileges, and its output would be the process table the
+ * guard acts on.
  */
 export function readProcesses(
   boundMs: number = PS_BOUND_MS,
 ): ProcInfo[] | undefined {
   const result = spawnSync("ps", [...PS_ARGS], {
+    cwd: gitChildCwd(),
     encoding: "utf8",
     timeout: Math.max(1, Math.min(Math.round(boundMs), PS_BOUND_MS)),
     killSignal: "SIGKILL",

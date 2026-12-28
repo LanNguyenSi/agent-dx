@@ -2,6 +2,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
+import {
+  gitChildCwd,
+  gitDirArgs,
+  withoutRepoSelectionEnv,
+} from "../git-env.js";
 import { sha256File } from "../hash.js";
 import { isPidAlive, lockKey, listMarkers, type MarkerEntry } from "../lock.js";
 import {
@@ -124,8 +129,37 @@ const GENERIC_HINTS: Record<string, string> = {
   "codebase-oracle": "install codebase-oracle per your org's setup docs",
 };
 
+/** The PATH entries doctor searches: an empty or relative entry is left
+ * out, so only absolute directories are searched. A lookup by name in a
+ * relative entry (the empty entry included) resolves against the directory
+ * doctor was started in, often the repository being checked: a `git` or
+ * `python3` among that repository's files would be the one reported, and
+ * then the one started. `resolveGhOnPath` in `worktree/git.ts` follows the
+ * same rule for `gh`. The run counts the dropped entries and warns about
+ * them once. */
 function pathDirs(pathEnv: string): string[] {
-  return pathEnv.split(path.delimiter).filter((dir) => dir.length > 0);
+  return pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
+}
+
+/** The environment for the children doctor spawns that are not git:
+ * `process.env` with PATH reduced to the same absolute entries the lookup
+ * uses. A `#!/usr/bin/env <name>` script resolves `<name>` through the
+ * child's PATH, and an empty or relative entry there is resolved against
+ * the child's current directory, where the files being checked are. When
+ * no absolute entry is left PATH is dropped rather than set empty: an
+ * empty PATH string means the current directory on some systems. The
+ * lookup's `pathEnv` option is not consulted here, so a caller that
+ * overrides it keeps the child environment it has today. */
+function childEnvWithAbsolutePath(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const absolute =
+    process.env.PATH === undefined ? [] : pathDirs(process.env.PATH);
+  if (absolute.length > 0) {
+    env.PATH = absolute.join(path.delimiter);
+  } else {
+    delete env.PATH;
+  }
+  return env;
 }
 
 function isExecutable(filePath: string): boolean {
@@ -180,13 +214,24 @@ function findOnPath(
  *   rather than the `cwd` the caller named (`-C`, or a library caller's
  *   `cwd` option): a cache reported that is not the target's, or none
  *   reported where the target has one.
- * - With a prefix set, the answer is absolute either way, but the
+ * - With an absolute prefix set, the answer is absolute either way
+ *   (with a relative one it is relative, as in the first case), but the
  *   prefix is joined with the source's own directory, which for a
  *   relative source is `os.getcwd()` and therefore always the REAL
  *   path. Asking about an unresolved absolute spelling of a directory
  *   reached through a symlink (`/var -> /private/var` on macOS, the
  *   shape every `mkdtemp` path has there) answers a directory under the
  *   prefix that the interpreter's own imports never write to.
+ *
+ * The child itself starts beside the running node binary (`gitChildCwd`),
+ * never in the target's directory: python, its launcher and the loader
+ * resolve every relative name (the entry `-c` adds to `sys.path`,
+ * `PYTHONPATH`, `PYTHONPYCACHEPREFIX`, `HOME`) against the directory they
+ * start in, and would load the target's files as their own modules. The
+ * environment is passed on, since the answer depends on it
+ * (`PYTHONPYCACHEPREFIX`, `PYTHONOPTIMIZE`). `-B` keeps a relative prefix
+ * from creating a cache in that start directory. A version manager that
+ * picks its python by the start directory answers with its default one.
  *
  * The real directory is resolved ONCE by the check itself
  * (`realDirOf`) and handed in, not worked out here: the co-located
@@ -200,16 +245,25 @@ function resolvePyCacheTarget(
   target: string,
   timeoutMs: number,
 ): string | undefined {
+  // The child does not start here, so a directory that does not exist
+  // has to be refused by hand: no path under it is a cache.
+  if (!fs.existsSync(realCwd)) return undefined;
   let result;
   try {
     result = spawnSync(
       python3Path,
       [
+        "-B",
         "-c",
         "import importlib.util, sys; print(importlib.util.cache_from_source(sys.argv[1]))",
         path.resolve(realCwd, target),
       ],
-      { cwd: realCwd, timeout: timeoutMs, encoding: "utf8" },
+      {
+        cwd: gitChildCwd(),
+        timeout: timeoutMs,
+        encoding: "utf8",
+        env: childEnvWithAbsolutePath(),
+      },
     );
   } catch {
     return undefined;
@@ -262,6 +316,7 @@ function captureVersion(binPath: string, timeoutMs: number): VersionCapture {
     result = spawnSync(binPath, ["--version"], {
       timeout: timeoutMs,
       encoding: "utf8",
+      env: childEnvWithAbsolutePath(),
     });
   } catch {
     return { timedOut: false };
@@ -454,6 +509,16 @@ export async function doctor(
   for (const name of optional) assertPlainBinaryName(name, "-o/--optional");
 
   const warnings: string[] = [];
+  const ignoredPathEntries =
+    pathEnv === "" ? 0 : pathEnv.split(path.delimiter).length - dirs.length;
+  if (ignoredPathEntries > 0) {
+    // Named once for the whole run, not once per lookup: every lookup of
+    // this run used the same filtered list, so the operator needs to know
+    // the rule applied, not how many names were looked up under it.
+    warnings.push(
+      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the directory doctor was started in, often the repository being checked, whose files would then be run`,
+    );
+  }
   const tools: ToolCheck[] = [];
   let skippedCount = 0;
   for (const name of required) {
@@ -1082,16 +1147,28 @@ interface ScratchWorktreeRegistry {
 }
 
 /** One `git worktree list --porcelain` run at `root` through `gitPath`,
- * with or without `-z`. */
+ * with or without `-z`. Started the way the package's other git children
+ * that name a repository are (`gitDirArgs` and `gitChildCwd`, as in
+ * `verify/evidence.ts` and `worktree/git.ts`; `probe`'s own git calls are
+ * not among them and keep their own gap): `root` is named by `-C` as an
+ * absolute path, the child starts beside the running node binary, and the
+ * environment that selects a repository (`GIT_DIR` and friends, through
+ * `withoutRepoSelectionEnv`) is not passed on. Without that last part a
+ * `GIT_DIR` in the calling environment (a git hook, a wrapper script, an
+ * operator's own shell) would make the listing name ANOTHER repository's
+ * worktrees, and `stale-worktree` would report one of those as a leftover
+ * of the root it was given, removal command included. */
 function runWorktreeList(
   gitPath: string,
   root: string,
   nul: boolean,
 ): { status: number | null; stdout: string; stderr: string; error?: string } {
-  const args = ["-C", root, "worktree", "list", "--porcelain"];
+  const args = ["worktree", "list", "--porcelain"];
   if (nul) args.push("-z");
   try {
-    const result = spawnSync(gitPath, args, {
+    const result = spawnSync(gitPath, gitDirArgs(root, args), {
+      cwd: gitChildCwd(),
+      env: withoutRepoSelectionEnv(),
       timeout: 5000,
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
