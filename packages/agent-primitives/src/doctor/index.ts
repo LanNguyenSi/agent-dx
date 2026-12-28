@@ -162,23 +162,6 @@ function childEnvWithAbsolutePath(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** The environment of the python3 child: `childEnvWithAbsolutePath`
- * without any `PYTHON*` variable except `PYTHONPYCACHEPREFIX`, the one the
- * cache path depends on. The others (`PYTHONPATH`, `PYTHONHOME`,
- * `PYTHONUSERBASE`) can name directories to load modules from, relative
- * ones included, and python has already loaded `sitecustomize` from there
- * and made the entries absolute before the first line of a `-c` program
- * runs. So they are left out here and not filtered inside the program. */
-function python3ChildEnv(): NodeJS.ProcessEnv {
-  const env = childEnvWithAbsolutePath();
-  for (const name of Object.keys(env)) {
-    if (name.startsWith("PYTHON") && name !== "PYTHONPYCACHEPREFIX") {
-      delete env[name];
-    }
-  }
-  return env;
-}
-
 function isExecutable(filePath: string): boolean {
   try {
     const stat = fs.statSync(filePath);
@@ -239,6 +222,16 @@ function findOnPath(
  *   shape every `mkdtemp` path has there) answers a directory under the
  *   prefix that the interpreter's own imports never write to.
  *
+ * The child itself starts beside the running node binary (`gitChildCwd`),
+ * never in the target's directory: python, its launcher and the loader
+ * resolve every relative name (the entry `-c` adds to `sys.path`,
+ * `PYTHONPATH`, `PYTHONPYCACHEPREFIX`, `HOME`) against the directory they
+ * start in, and would load the target's files as their own modules. The
+ * environment is passed on, since the answer depends on it
+ * (`PYTHONPYCACHEPREFIX`, `PYTHONOPTIMIZE`). `-B` keeps a relative prefix
+ * from creating a cache in that start directory. A version manager that
+ * picks its python by the start directory answers with its default one.
+ *
  * The real directory is resolved ONCE by the check itself
  * (`realDirOf`) and handed in, not worked out here: the co-located
  * guess this falls back to needs the same directory, and a detail line
@@ -251,25 +244,24 @@ function resolvePyCacheTarget(
   target: string,
   timeoutMs: number,
 ): string | undefined {
+  // The child does not start here, so a directory that does not exist
+  // has to be refused by hand: no path under it is a cache.
+  if (!fs.existsSync(realCwd)) return undefined;
   let result;
   try {
     result = spawnSync(
       python3Path,
       [
+        "-B",
         "-c",
-        // `python3ChildEnv` keeps the environment from naming module
-        // directories; what is left is the empty first entry `-c` itself
-        // adds to `sys.path`, the child's current directory. `sys` is
-        // built in, so the entry is dropped before `importlib` is
-        // imported and the interpreter's own package is the one found.
-        "import sys; sys.path[:] = [p for p in sys.path if p != '']; import importlib.util; print(importlib.util.cache_from_source(sys.argv[1]))",
+        "import importlib.util, sys; print(importlib.util.cache_from_source(sys.argv[1]))",
         path.resolve(realCwd, target),
       ],
       {
-        cwd: realCwd,
+        cwd: gitChildCwd(),
         timeout: timeoutMs,
         encoding: "utf8",
-        env: python3ChildEnv(),
+        env: childEnvWithAbsolutePath(),
       },
     );
   } catch {

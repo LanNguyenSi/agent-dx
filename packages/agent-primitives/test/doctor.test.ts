@@ -2755,9 +2755,10 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
     expect(JSON.stringify(result)).not.toContain("9.9.9");
   });
 
-  // What python would load from the target's directory: `-c` alone puts
-  // that directory first, and each variable here names it once more,
-  // before the program's first line runs.
+  // What a python started in the target's directory would load from it:
+  // `-c` alone puts the start directory first, and PYTHONPATH names it
+  // before the program's first line runs. The last two rows are variables
+  // the answer depends on, so they have to reach the child.
   it.skipIf(!HAS_PYTHON3).each([
     { label: "no variable", variable: undefined, value: "" },
     { label: "a relative PYTHONPATH", variable: "PYTHONPATH", value: "." },
@@ -2766,6 +2767,12 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       variable: "PYTHONPATH",
       value: `/nonexistent-by-test${path.delimiter}`,
     },
+    {
+      label: "a relative PYTHONPYCACHEPREFIX",
+      variable: "PYTHONPYCACHEPREFIX",
+      value: `.pycache-${randomUUID()}`,
+    },
+    { label: "PYTHONOPTIMIZE", variable: "PYTHONOPTIMIZE", value: "1" },
   ])(
     "python-bytecode-cache: runs no module planted beside the target, with $label",
     async ({ variable, value }) => {
@@ -2784,6 +2791,7 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       // The cache path THIS host's python3 resolves for the target,
       // computed from a clean working directory so computing the
       // expectation never imports the planted package either.
+      if (variable !== undefined) vi.stubEnv(variable, value);
       const cleanDir = makeTmpDir();
       const ref = spawnSync(
         "python3",
@@ -2797,7 +2805,6 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       const cachePath = path.resolve(dir, (ref.stdout ?? "").trim());
       fs.mkdirSync(path.dirname(cachePath), { recursive: true });
       fs.writeFileSync(cachePath, "");
-      if (variable !== undefined) vi.stubEnv(variable, value);
       const result = await doctor({
         required: [],
         optional: [],
@@ -2812,6 +2819,14 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       expect(check?.detail).toContain("fixture.py");
       expect(check?.detail).toContain(cachePath);
       expect(check?.detail).not.toContain("python3 not found on PATH");
+      if (variable === "PYTHONPYCACHEPREFIX") {
+        // The child starts beside the node binary and must leave nothing
+        // there, although the prefix is relative.
+        const left = path.join(path.dirname(process.execPath), value);
+        const written = fs.existsSync(left);
+        fs.rmSync(left, { recursive: true, force: true });
+        expect(written).toBe(false);
+      }
     },
   );
 });

@@ -55,10 +55,12 @@ entries were ignored. The children `doctor` starts (a tool's `--version`,
 and the `python3` that resolves a cache path) get the same filtered `PATH`,
 so a `#!/usr/bin/env` script cannot pull an interpreter in from a relative
 entry either; when no absolute entry is left, `PATH` is dropped rather than
-set empty. The `python3` child loads no module from the directory
-of the target: it gets no `PYTHON*` variable except
-`PYTHONPYCACHEPREFIX`, which the cache path depends on, and it drops the
-current directory from `sys.path` before it imports anything.
+set empty. The `python3` child starts beside the running node binary, not
+in the directory of the target, so no relative name in its environment or on
+its module path leads there; an absolute one is used as it is, like an
+absolute `PATH` entry. A version manager that picks its `python3` by the
+start directory therefore answers with its default version, and the cache
+path carries the tag of that version.
 
 The same care applies to the git the `stale-worktree` check lists worktrees
 with: it is started by the absolute path resolved from `PATH`, with the root
