@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.8] - 2026-12-28
+
 ### Fixed
 
 - **`doctor` runs only programs from absolute `PATH` entries, and its worktree listing reads the repository it was given.** A relative `PATH` entry resolves against the directory `doctor` was started in, often the repository being checked. It is no longer searched: a binary that exists only there is reported as missing, and one warning says how many relative or empty entries were ignored (empty ones were skipped before, too). A tool's `--version` call and the `python3` call that resolves a cache path get the same filtered `PATH`, and the `python3` call starts outside the directory of the target, so no relative name in its environment leads there (a version manager that picks its `python3` by the start directory answers with its default version). The `git worktree list` of the `stale-worktree` check no longer inherits the variables that choose a repository (`GIT_DIR` and friends) and starts outside the repository. The `ps` call of `guard` starts outside the directory of the guarded command.
