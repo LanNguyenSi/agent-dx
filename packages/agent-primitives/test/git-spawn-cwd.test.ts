@@ -108,6 +108,7 @@ function tmpRepo(): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of tmpDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -395,19 +396,12 @@ describe("git children never start in the target repository", () => {
     );
 
     // For the entries that must not hand the environment's choice of
-    // repository on: name one in the environment the entry runs under, so
-    // a child that inherits `process.env` is caught, not only one that
-    // passes no environment at all.
-    const savedGitDir = process.env.GIT_DIR;
-    if (row.envWithoutRepoSelection === true) process.env.GIT_DIR = repo;
-    try {
-      await row.run(row.spell(repo), logs);
-    } finally {
-      if (row.envWithoutRepoSelection === true) {
-        if (savedGitDir === undefined) delete process.env.GIT_DIR;
-        else process.env.GIT_DIR = savedGitDir;
-      }
-    }
+    // repository on: name one in the environment the entry runs under. It
+    // stays set until the assertions below have run (`afterEach` removes
+    // it), since a child that was handed `process.env` itself is recorded
+    // by reference and would read as clean after a restore.
+    if (row.envWithoutRepoSelection === true) vi.stubEnv("GIT_DIR", repo);
+    await row.run(row.spell(repo), logs);
 
     const spawns = repoSpawns().filter((s) =>
       s.gitArgs.includes(row.subcommand),
