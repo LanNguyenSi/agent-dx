@@ -2,6 +2,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { UsageError } from "../envelope.js";
+import {
+  gitChildCwd,
+  gitDirArgs,
+  withoutRepoSelectionEnv,
+} from "../git-env.js";
 import { sha256File } from "../hash.js";
 import { isPidAlive, lockKey, listMarkers, type MarkerEntry } from "../lock.js";
 import {
@@ -124,8 +129,19 @@ const GENERIC_HINTS: Record<string, string> = {
   "codebase-oracle": "install codebase-oracle per your org's setup docs",
 };
 
+/** The PATH entries doctor searches: an empty or relative entry is left
+ * out, so only absolute directories are searched. A lookup by name in a
+ * relative entry (the empty entry included, which names the working
+ * directory) resolves against THIS process's directory, which for
+ * `doctor -C <repo>` and for every library caller is a directory the
+ * repository's own files can reach: a `git` or `python3` the repository
+ * ships would be the one reported, and then the one `--version` is run.
+ * The same rule `resolveGhOnPath` in `worktree/git.ts` follows for `gh`,
+ * and the same reason `gitChildCwd` gives for starting a git child
+ * outside the repository. The run counts the dropped entries (the entries
+ * `dirs` does not hold) and warns about them once. */
 function pathDirs(pathEnv: string): string[] {
-  return pathEnv.split(path.delimiter).filter((dir) => dir.length > 0);
+  return pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
 }
 
 function isExecutable(filePath: string): boolean {
@@ -454,6 +470,16 @@ export async function doctor(
   for (const name of optional) assertPlainBinaryName(name, "-o/--optional");
 
   const warnings: string[] = [];
+  const ignoredPathEntries =
+    pathEnv === "" ? 0 : pathEnv.split(path.delimiter).length - dirs.length;
+  if (ignoredPathEntries > 0) {
+    // Named once for the whole run, not once per lookup: every lookup of
+    // this run used the same filtered list, so the operator needs to know
+    // the rule applied, not how many names were looked up under it.
+    warnings.push(
+      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the working directory, where the files of the repository being checked are`,
+    );
+  }
   const tools: ToolCheck[] = [];
   let skippedCount = 0;
   for (const name of required) {
@@ -1082,16 +1108,27 @@ interface ScratchWorktreeRegistry {
 }
 
 /** One `git worktree list --porcelain` run at `root` through `gitPath`,
- * with or without `-z`. */
+ * with or without `-z`. Started the way every other git child of this
+ * package is (`gitDirArgs` and `gitChildCwd`, as in `verify/evidence.ts`
+ * and `worktree/git.ts`): `root` is named by `-C` as an absolute path,
+ * the child starts beside the running node binary, and the environment
+ * that selects a repository (`GIT_DIR` and friends, through
+ * `withoutRepoSelectionEnv`) is not passed on. Without that last part a
+ * `GIT_DIR` in the calling environment (a git hook, a wrapper script, an
+ * operator's own shell) would make the listing name ANOTHER repository's
+ * worktrees, and `stale-worktree` would report one of those as a leftover
+ * of the root it was given, removal command included. */
 function runWorktreeList(
   gitPath: string,
   root: string,
   nul: boolean,
 ): { status: number | null; stdout: string; stderr: string; error?: string } {
-  const args = ["-C", root, "worktree", "list", "--porcelain"];
+  const args = ["worktree", "list", "--porcelain"];
   if (nul) args.push("-z");
   try {
-    const result = spawnSync(gitPath, args, {
+    const result = spawnSync(gitPath, gitDirArgs(root, args), {
+      cwd: gitChildCwd(),
+      env: withoutRepoSelectionEnv(),
       timeout: 5000,
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,

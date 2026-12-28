@@ -17,7 +17,7 @@ import {
   scratchOwnerPath,
 } from "../src/probe/isolation.js";
 import { DELETED_FILE_HASH } from "../src/probe/mutant.js";
-import { writeGitShim } from "./helpers/git-shim.js";
+import { realGitPath, writeGitShim } from "./helpers/git-shim.js";
 
 const tmpDirs: string[] = [];
 function makeTmpDir(): string {
@@ -2358,4 +2358,232 @@ describe("doctor: log-dir check", () => {
       }
     },
   );
+});
+
+describe("doctor: only absolute PATH entries are searched", () => {
+  /** The constant part of the single warning that names the ignored
+   * entries; the count and the plural are the only parts that move. */
+  const IGNORED = "were ignored for every lookup";
+
+  const ignoredWarnings = (result: { warnings: string[] }): string[] =>
+    result.warnings.filter((w) => w.includes(IGNORED));
+
+  /** `dir` spelled from THIS process's working directory: joined with
+   * that directory by the lookup, which is exactly the resolution the
+   * rule forbids, and the only spelling that reaches a directory the
+   * test can write in (an empty entry would name the working directory
+   * itself, which belongs to the checkout). */
+  const relativeTo = (dir: string): string => path.relative(process.cwd(), dir);
+
+  function writeStubBinary(binDir: string, name: string): void {
+    const stub = path.join(binDir, name);
+    fs.writeFileSync(stub, "#!/bin/sh\necho 1.0.0\n");
+    fs.chmodSync(stub, 0o755);
+  }
+
+  interface PathRow {
+    /** What the PATH looks like, named in the test title. */
+    label: string;
+    /** The PATH handed to doctor, given the one absolute directory that
+     * holds the stub binary. */
+    spell: (binDir: string) => string;
+    /** Whether the stub, which exists in no absolute entry but that one,
+     * is reported as found. */
+    found: boolean;
+    /** Whether the one warning is expected for this PATH. */
+    warned: boolean;
+  }
+
+  const PATH_ROWS: PathRow[] = [
+    {
+      label: "one absolute entry",
+      spell: (binDir) => binDir,
+      found: true,
+      warned: false,
+    },
+    {
+      label: "one relative entry",
+      spell: (binDir) => relativeTo(binDir),
+      found: false,
+      warned: true,
+    },
+    {
+      label: "a dot entry",
+      spell: () => ".",
+      found: false,
+      warned: true,
+    },
+    {
+      label: "an empty entry beside the absolute one",
+      spell: (binDir) => `${path.delimiter}${binDir}`,
+      found: true,
+      warned: true,
+    },
+    {
+      label: "a relative entry FIRST, the absolute one after it",
+      spell: (binDir) => `${relativeTo(binDir)}${path.delimiter}${binDir}`,
+      found: true,
+      warned: true,
+    },
+    {
+      label: "no entry at all",
+      spell: () => "",
+      found: false,
+      warned: false,
+    },
+  ];
+
+  it.each(PATH_ROWS)(
+    "reports a binary that exists only in a non-absolute entry as missing, and warns once: $label",
+    async (row) => {
+      const binDir = fs.realpathSync(makeTmpDir());
+      writeStubBinary(binDir, "probe-only-tool");
+      const result = await doctor({
+        required: ["probe-only-tool"],
+        optional: [],
+        cwd: makeTmpDir(),
+        pathEnv: row.spell(binDir),
+        lockDir: makeTmpDir(),
+      });
+      const tool = result.tools.find((t) => t.name === "probe-only-tool");
+      expect(tool?.found, row.label).toBe(row.found);
+      expect(tool?.path, row.label).toBe(
+        row.found ? path.join(binDir, "probe-only-tool") : undefined,
+      );
+      expect(ignoredWarnings(result), row.label).toHaveLength(
+        row.warned ? 1 : 0,
+      );
+    },
+  );
+
+  it("searches an empty entry nowhere at all: the binary in the working directory the empty entry names is still reported missing", async () => {
+    // The one entry shape the table cannot spell: an empty entry means
+    // THIS process's working directory, which belongs to the checkout, so
+    // the directory holding the binary has to be made the working
+    // directory of the run. A PATH of one separator is two empty entries,
+    // which is what a hook or a wrapper that stripped the absolute parts
+    // leaves behind.
+    const binDir = fs.realpathSync(makeTmpDir());
+    writeStubBinary(binDir, "probe-only-tool");
+    const before = process.cwd();
+    process.chdir(binDir);
+    try {
+      const result = await doctor({
+        required: ["probe-only-tool"],
+        optional: [],
+        cwd: makeTmpDir(),
+        pathEnv: path.delimiter,
+        lockDir: makeTmpDir(),
+      });
+      expect(
+        result.tools.find((t) => t.name === "probe-only-tool")?.found,
+      ).toBe(false);
+      expect(ignoredWarnings(result)).toHaveLength(1);
+      expect(ignoredWarnings(result)[0]).toContain("2 of 2");
+    } finally {
+      process.chdir(before);
+    }
+  });
+
+  it("does not ask a python3 that exists only in a relative entry, and says it found no python3 on PATH", async () => {
+    const binDir = fs.realpathSync(makeTmpDir());
+    const callLog = path.join(makeTmpDir(), "python3-calls.log");
+    writePython3Stub(binDir, callLog, {
+      exitStatus: 0,
+      printsPath: "/nonexistent-by-test/cache.pyc",
+    });
+    const dir = makeTmpDir();
+    fs.writeFileSync(path.join(dir, "fixture.py"), "x = 1\n");
+
+    const result = await doctor({
+      required: [],
+      optional: [],
+      cwd: dir,
+      pathEnv: relativeTo(binDir),
+      targets: ["fixture.py"],
+      lockDir: makeTmpDir(),
+      versionDeadlineMs: GENEROUS_DEADLINE_MS,
+    });
+
+    // The check falls back to the co-located guess and says so, the way it
+    // does for a python3 that is not on PATH at all.
+    expect(
+      result.checks.find((c) => c.name === "python-bytecode-cache")?.detail,
+    ).toContain("python3 not found on PATH");
+    // And no python3 was spawned: the lookup never resolved one.
+    expect(fs.existsSync(callLog)).toBe(false);
+    expect(ignoredWarnings(result)).toHaveLength(1);
+  });
+});
+
+describe("doctor: the worktree listing reads the repository of the given root", () => {
+  function git(cwd: string, args: string[]): void {
+    execFileSync("git", args, { cwd });
+  }
+
+  function initRepo(): string {
+    const repo = makeTmpDir();
+    git(repo, ["init", "-q"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "test"]);
+    fs.writeFileSync(path.join(repo, "fixture.js"), "module.exports = {};\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
+    return repo;
+  }
+
+  function addScratchWorktree(repo: string): string {
+    const worktreePath = path.join(makeTmpDir(), `wt-${randomUUID()}`, "wt");
+    fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+    git(repo, ["worktree", "add", "--detach", "--", worktreePath, "HEAD"]);
+    return resolveDeepestExisting(worktreePath);
+  }
+
+  it("lists the worktrees of the root it is given when GIT_DIR selects another repository", async () => {
+    const repo = initRepo();
+    const other = initRepo();
+    // A leftover of the probe's own shape, registered in the OTHER
+    // repository: what a listing that followed `GIT_DIR` would report as a
+    // leftover of the repository doctor was asked about.
+    const leftover = addScratchWorktree(other);
+    const gitDir = path.join(other, ".git");
+    const pathEnv = path.dirname(realGitPath());
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = gitDir;
+    try {
+      const asked = await doctor({
+        required: [],
+        optional: [],
+        cwd: repo,
+        pathEnv,
+        lockDir: makeTmpDir(),
+      });
+      const check = asked.checks.find((c) => c.name === "stale-worktree");
+      expect(check?.ok, check?.detail).toBe(true);
+      expect(
+        asked.warnings.filter((w) => w.includes("could not run")),
+        JSON.stringify(asked.warnings),
+      ).toEqual([]);
+      expect(JSON.stringify(asked)).not.toContain(leftover);
+
+      // The same environment over the repository that does hold the
+      // leftover still reports it, so the assertions above are a listing
+      // that read the right repository and not one that read none.
+      const holder = await doctor({
+        required: [],
+        optional: [],
+        cwd: other,
+        pathEnv,
+        lockDir: makeTmpDir(),
+      });
+      const holderCheck = holder.checks.find(
+        (c) => c.name === "stale-worktree",
+      );
+      expect(holderCheck?.ok).toBe(false);
+      expect(holderCheck?.detail).toContain(leftover);
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
+  });
 });

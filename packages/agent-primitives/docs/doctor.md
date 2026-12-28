@@ -45,6 +45,24 @@ deadline already spent); see [non-js-test-runners.md](non-js-test-runners.md)'s
 "Python bytecode cache" entry for what the check reports and why it is
 informational.
 
+Only absolute `PATH` entries are searched. A lookup by name in a relative
+entry (the empty entry included, which names the working directory itself)
+resolves against the working directory, and that is where the files of the
+repository being checked are, so such an entry is never searched: a binary
+that exists only in one is reported as missing, the `python3` lookup of the
+`python-bytecode-cache` check included, and one warning says how many
+entries were ignored.
+
+The same care applies to the git the `stale-worktree` check lists worktrees
+with: it is started by the absolute path resolved from `PATH`, with the root
+named by `-C`, started outside the repository, and without the variables
+that select one (`GIT_DIR`, `GIT_WORK_TREE` and the others), as every other
+git child of this package is. With a `GIT_DIR` pointing at another
+repository in the calling environment, the listing therefore reads the
+worktrees of the root `doctor` was given, and a leftover of that other
+repository is never reported as one of this repository with a removal
+command.
+
 ```bash
 agent-primitives doctor
 agent-primitives doctor -r git,node,npm,rg -o ast-grep,jq,yq,fd

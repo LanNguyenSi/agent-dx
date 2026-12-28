@@ -18,6 +18,9 @@ vi.mock("node:child_process", async (importOriginal) => ({
 import { spawn, spawnSync } from "node:child_process";
 import { revExists, runGitBytes } from "../src/drift/git.js";
 import { drift } from "../src/drift/index.js";
+import { doctor } from "../src/doctor/index.js";
+import { REPO_SELECTION_ENV_VARS } from "../src/git-env.js";
+import { readProcesses } from "../src/guard/ps.js";
 import { hygiene } from "../src/hygiene/index.js";
 import { patch } from "../src/patch/index.js";
 import { listRegisteredWorktrees } from "../src/probe/isolation.js";
@@ -29,23 +32,30 @@ import {
 import { checkoutIdentity } from "../src/snapshot/git.js";
 import { readGitState } from "../src/verify/evidence.js";
 import { gitBytes, gitText } from "../src/worktree/git.js";
+import { realGitPath } from "./helpers/git-shim.js";
 
 const mockedSpawnSync = vi.mocked(spawnSync);
 const mockedSpawn = vi.mocked(spawn);
 
 interface GitSpawn {
   command: string;
+  /** True for a child that IS a git: started under the plain name, or
+   * started by the absolute path one of the entries resolved from PATH
+   * (doctor resolves its `git` before spawning it, so its child is not
+   * the bare name). */
+  isGit: boolean;
   /** The `timeout` the child was started with. */
   timeout: number | undefined;
   /** What git was started with: the bounded wrapper's own arguments
    * (`/bin/sh -c <trampoline> sh git`) are not part of it. */
   gitArgs: string[];
   cwd: string | undefined;
+  env: NodeJS.ProcessEnv | undefined;
 }
 
 /** Every child the entry started, through `spawnSync` (the drift, patch,
- * snapshot, verify and worktree commands) or `spawn` (the probe's argv
- * runner). */
+ * snapshot, verify, worktree and doctor commands) or `spawn` (the probe's
+ * argv runner). */
 function gitSpawns(): GitSpawn[] {
   return [...mockedSpawnSync.mock.calls, ...mockedSpawn.mock.calls].map(
     ([command, args, options]) => {
@@ -53,12 +63,22 @@ function gitSpawns(): GitSpawn[] {
       const bounded = command === "/bin/sh" && argv[3] === "git";
       return {
         command: bounded ? "git" : command,
+        isGit: bounded || command === "git" || path.basename(command) === "git",
         gitArgs: bounded ? argv.slice(4) : argv,
         cwd: (options as { cwd?: string } | undefined)?.cwd,
+        env: (options as { env?: NodeJS.ProcessEnv } | undefined)?.env,
         timeout: (options as { timeout?: number } | undefined)?.timeout,
       };
     },
   );
+}
+
+/** The git children that work ON a repository: a `--version` capture is
+ * left out, since it names no repository (doctor's tool loop captures the
+ * `--version` of the `git` binary before the worktree listing runs), so it
+ * carries no `-C` and needs no repository-free environment. */
+function repoSpawns(): GitSpawn[] {
+  return gitSpawns().filter((s) => s.isGit && !s.gitArgs.includes("--version"));
 }
 
 /** A child that has already exited with `code` and no output, for the argv
@@ -116,6 +136,10 @@ interface Row {
    * code (default 0), after any change it makes to the scratch directory
    * named by `-C`. */
   git?: (gitArgs: string[]) => number;
+  /** When set, every git child of this entry that works on a repository is
+   * started with an environment that holds none of the variables choosing a
+   * repository (`REPO_SELECTION_ENV_VARS`). */
+  envWithoutRepoSelection?: boolean;
   /** When set, the limit every git child of the entry is started with. */
   timeoutMs?: number;
 }
@@ -320,6 +344,27 @@ const ROWS: Row[] = [
     spell: absolute,
     run: (repo) => void readGitState(repo),
   },
+  {
+    // The only git child of a `doctor` run that reads a repository: the
+    // `stale-worktree` listing. It is started by the absolute path `doctor`
+    // resolved from PATH (so `command` is not the bare name), pointed at the
+    // containment root of the cwd it was handed, with `-C` in front. The
+    // `--version` capture the same run makes names no repository and is
+    // excluded by `repoSpawns()`.
+    entry: "doctor/index runWorktreeList (doctor)",
+    subcommand: "worktree",
+    stdout: () => "",
+    spell: absolute,
+    envWithoutRepoSelection: true,
+    run: (repo, logs) =>
+      doctor({
+        required: [],
+        optional: [],
+        cwd: repo,
+        pathEnv: path.dirname(realGitPath()),
+        lockDir: logs,
+      }),
+  },
 ];
 
 describe("git children never start in the target repository", () => {
@@ -349,10 +394,23 @@ describe("git children never start in the target repository", () => {
         }) as unknown as ReturnType<typeof spawnSync>,
     );
 
-    await row.run(row.spell(repo), logs);
+    // For the entries that must not hand the environment's choice of
+    // repository on: name one in the environment the entry runs under, so
+    // a child that inherits `process.env` is caught, not only one that
+    // passes no environment at all.
+    const savedGitDir = process.env.GIT_DIR;
+    if (row.envWithoutRepoSelection === true) process.env.GIT_DIR = repo;
+    try {
+      await row.run(row.spell(repo), logs);
+    } finally {
+      if (row.envWithoutRepoSelection === true) {
+        if (savedGitDir === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = savedGitDir;
+      }
+    }
 
-    const spawns = gitSpawns().filter(
-      (s) => s.command === "git" && s.gitArgs.includes(row.subcommand),
+    const spawns = repoSpawns().filter((s) =>
+      s.gitArgs.includes(row.subcommand),
     );
     expect(spawns.length).toBeGreaterThan(0);
     for (const spawn of spawns) {
@@ -376,15 +434,79 @@ describe("git children never start in the target repository", () => {
       expect(path.resolve(spawn.cwd as string)).not.toBe(repo);
       expect(path.resolve(spawn.cwd as string)).not.toBe(spawn.gitArgs[1]);
     }
+    if (row.envWithoutRepoSelection === true) {
+      // No git child of the entry is handed the environment's choice of
+      // repository: the variables that name one are absent from every
+      // child's own environment, which the entry had to build rather than
+      // pass `process.env` through.
+      for (const spawn of repoSpawns()) {
+        expect(spawn.env, JSON.stringify(spawn.gitArgs)).toBeDefined();
+        for (const name of REPO_SELECTION_ENV_VARS) {
+          expect(
+            Object.hasOwn(spawn.env as NodeJS.ProcessEnv, name),
+            `${name} reached ${JSON.stringify(spawn.gitArgs)}`,
+          ).toBe(false);
+        }
+      }
+    }
     if (row.timeoutMs !== undefined) {
-      for (const spawn of gitSpawns().filter((s) => s.command === "git")) {
+      for (const spawn of repoSpawns()) {
         expect(spawn.timeout).toBe(row.timeoutMs);
       }
     }
     // No git child of the entry escapes the rule: none lacks `-C`.
-    for (const spawn of gitSpawns().filter((s) => s.command === "git")) {
+    for (const spawn of repoSpawns()) {
       expect(spawn.gitArgs[0]).toBe("-C");
       expect(spawn.cwd).toBe(path.dirname(process.execPath));
     }
+  });
+});
+
+// The `ps` child of the guard is not a git child, but the same rule applies
+// to it for the same reason: `ps` is named plainly, so a `PATH` entry
+// decides which program runs, and an empty or relative entry is resolved
+// against the CHILD's directory. The guard starts its command inside a
+// repository, so a `ps` file that repository ships would be the program
+// started, with the guard's own privileges, and its output the process
+// table the guard then acts on. This is the suite that reads a child's
+// start directory, so the guard's `ps` call is read here too; the guard's
+// own suite cannot pin it, because every case of it that reaches a real
+// `ps` is skipped where `ps` cannot run.
+describe("the guard's ps child does not start in the directory it reads processes for", () => {
+  beforeEach(() => {
+    mockedSpawnSync.mockReset();
+    mockedSpawn.mockReset();
+  });
+
+  it("starts beside the node binary, whatever the working directory is", () => {
+    mockedSpawnSync.mockImplementation(
+      () =>
+        ({
+          status: 0,
+          signal: null,
+          stdout: "",
+          stderr: "",
+          output: [],
+          pid: 0,
+        }) as unknown as ReturnType<typeof spawnSync>,
+    );
+    const dir = tmpRepo();
+    // The working directory stands in for the repository the guard runs
+    // its command in: without the neutral start directory the `ps` lookup
+    // resolves against it.
+    const before = process.cwd();
+    process.chdir(dir);
+    try {
+      readProcesses();
+    } finally {
+      process.chdir(before);
+    }
+    const spawns = mockedSpawnSync.mock.calls.filter(
+      ([command]) => path.basename(command) === "ps",
+    );
+    expect(spawns.length).toBe(1);
+    const options = spawns[0]?.[2] as { cwd?: string } | undefined;
+    expect(options?.cwd).toBe(path.dirname(process.execPath));
+    expect(path.resolve(options?.cwd as string)).not.toBe(dir);
   });
 });

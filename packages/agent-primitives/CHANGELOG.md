@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`doctor` looks programs up only in absolute `PATH` entries, and its worktree listing reads the repository it was given.** A relative or empty `PATH` entry is resolved against the working directory, which is where the files of the repository being checked are, so a `git`, a `python3` or any other binary a repository ships was the one reported as installed, the one whose `--version` was run, and the one the `python-bytecode-cache` check asked for a target's cache path. Such an entry is now never searched: a binary that exists only in one is reported as missing, and one warning says how many entries were ignored. The `git worktree list` of the `stale-worktree` check no longer inherits `GIT_DIR`, `GIT_WORK_TREE` and the other variables that choose a repository either, and starts outside the repository, so with `GIT_DIR` pointing at another repository it lists the worktrees of the root `doctor` was given instead of naming a leftover of that other repository as one of this repository, removal command included. The `ps` call of `guard` starts outside the directory the guarded command runs in, for the same reason.
+
 ## [0.28.7] - 2026-12-26
 
 ### Fixed
