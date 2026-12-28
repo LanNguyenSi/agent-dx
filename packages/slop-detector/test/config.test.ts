@@ -409,6 +409,16 @@ describe("config", () => {
       `rules:\n  prose-slop/em-dsh: {}\n  prose-slop/hedging-openr: {}\n`,
       ['unknown rule ids "prose-slop/em-dsh", "prose-slop/hedging-openr"'],
     ],
+    [
+      "`__proto__` as a rule id",
+      `rules:\n  __proto__:\n    severity: block\n`,
+      ['unknown rule id "__proto__"'],
+    ],
+    [
+      "`__proto__` as a pack id",
+      `packs:\n  __proto__: true\n`,
+      ['Unknown pack id "__proto__"'],
+    ],
   ];
 
   it.each(refusals)("loadConfig refuses %s", (_label, text, expected) => {
@@ -426,6 +436,21 @@ describe("config", () => {
     // One line, naming the file: every caller of `loadConfig` prints the
     // message as one line (stderr, an annotation, a tool result).
     expect(message.split("\n")).toHaveLength(1);
+  });
+
+  it("loadConfig names the first five problems and counts the rest", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slop-cfg-"));
+    const file = path.join(tmp, "slop.config.yml");
+    fs.writeFileSync(file, `ignorePaths: [1, 2, 3, 4, 5, 6, 7]\n`);
+    let message = "";
+    try {
+      loadConfig(file);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("ignorePaths[4]:");
+    expect(message).not.toContain("ignorePaths[5]");
+    expect(message).toMatch(/; and 2 more issues$/);
   });
 
   it("loadConfig accepts every key the refusal message lists", () => {

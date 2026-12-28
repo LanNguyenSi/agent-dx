@@ -5,9 +5,11 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { describeNotScanned } from "../cli-render.js";
+import { defaultConfig, loadConfig } from "../config.js";
+import { isScannedFile } from "../engine.js";
 import type { CheckSummary, Severity, Violation } from "../types.js";
-import { detectFileKind } from "../util/file-kind.js";
-import { isInside, realPath } from "../util/path-containment.js";
+import { isInside, leadsOutside, realPath } from "../util/path-containment.js";
+import { resolvePatternAnchor } from "../util/pattern-anchor.js";
 
 export type Threshold = Severity;
 
@@ -124,11 +126,9 @@ export function skipAnnotation(file: string, kind: FileClass): string | null {
  * `onSkip` and left out: a symbolic link is never followed.
  *
  * An entry `scanPath` excludes is reported through `onOutsidePath` only when
- * it would otherwise have been scanned, so a `path` input that silently
- * swallows half the pull request says so: a deleted file, a symbolic link, a
- * non-regular entry and a file of a kind the scanner never reads (a binary)
- * are none of them scanned inside `scanPath` either, so none of them is
- * named.
+ * it is a regular file inside the workspace: a deleted file, a symbolic link
+ * and a non-regular entry are not scanned inside `scanPath` either. Whether
+ * the scanner would read such a file is the caller's to decide.
  */
 export function selectChangedFiles(
   changed: string[],
@@ -150,9 +150,7 @@ export function selectChangedFiles(
       file === root ||
       file.startsWith(root.endsWith("/") ? root : `${root}/`);
     if (!inside) {
-      if (classify(file) === "file" && detectFileKind(file) !== "binary") {
-        onOutsidePath(file);
-      }
+      if (classify(file) === "file") onOutsidePath(file);
       continue;
     }
     const kind = classify(file);
@@ -163,6 +161,33 @@ export function selectChangedFiles(
     out.push(file);
   }
   return out;
+}
+
+/**
+ * Whether the run would have scanned a changed file that `path` leaves out:
+ * the scanner's own decision, on the built-in ignore list plus the `config`
+ * input, spelled and anchored as the CLI would get it. A config the CLI
+ * refuses is not reported here: the CLI run does that, and the count falls
+ * back to the defaults.
+ */
+function scanDecision(config: string, root: string): (file: string) => boolean {
+  let loaded = defaultConfig();
+  let configAbs: string | undefined;
+  if (config !== "") {
+    configAbs = path.resolve(root, workspaceRelative(config, root));
+    if (!leadsOutside(root, configAbs)) {
+      try {
+        loaded = loadConfig(configAbs);
+      } catch {
+        // The CLI run over the scanned files ends in this refusal.
+      }
+    }
+  }
+  return (file) => {
+    const abs = path.resolve(root, file);
+    const anchor = resolvePatternAnchor(configAbs, abs);
+    return isScannedFile(anchor ? abs : file, loaded, anchor);
+  };
 }
 
 /** How many outside-`path` names one notice spells before counting the rest. */
@@ -378,6 +403,7 @@ function changedFilesFromEvent(
   env: NodeJS.ProcessEnv,
   root: string,
   scanPath: string,
+  config: string,
   deps: ActionDeps,
 ): Selection {
   const eventName = env.GITHUB_EVENT_NAME;
@@ -434,7 +460,7 @@ function changedFilesFromEvent(
     );
   }
   const relScanPath = repoRelativeScanPath(scanPath, root);
-  const outsidePath: string[] = [];
+  const excluded: string[] = [];
   const files = selectChangedFiles(
     parseNulList(diff.stdout),
     (f) => deps.classify(root, f),
@@ -443,8 +469,13 @@ function changedFilesFromEvent(
       const line = skipAnnotation(f, kind);
       if (line !== null) deps.write(line + "\n");
     },
-    (f) => outsidePath.push(f),
+    (f) => excluded.push(f),
   );
+  // The config is read only when there is something to decide.
+  const outsidePath =
+    excluded.length > 0
+      ? excluded.filter(scanDecision(config, root))
+      : excluded;
   if (outsidePath.length > 0) {
     deps.write(outsidePathNotice(outsidePath, relScanPath) + "\n");
   }
@@ -488,7 +519,7 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
   const changedOnly = (env.INPUT_CHANGED_FILES_ONLY || "false") === "true";
 
   const selection: Selection = changedOnly
-    ? changedFilesFromEvent(env, root, scanPath, deps)
+    ? changedFilesFromEvent(env, root, scanPath, config, deps)
     : { files: [workspaceRelative(scanPath, root)], outsidePath: [] };
   const targets = selection.files;
   if (targets.length === 0) {
@@ -498,7 +529,7 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
       selection.outsidePath.length > 0
         ? `: ${selection.outsidePath.length} changed file(s) would be scanned but lie outside path "${repoRelativeScanPath(scanPath, root)}"`
         : "";
-    deps.write(`slop-detector: no changed files to scan${why}\n`);
+    deps.write(`slop-detector: no changed files to scan${escapeData(why)}\n`);
     return 0;
   }
 

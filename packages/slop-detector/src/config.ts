@@ -296,6 +296,28 @@ function stripLeadingDotSlash(glob: string): string {
   return glob.startsWith("./") ? glob.slice(2) : glob;
 }
 
+/**
+ * A map keyed by ids this tool knows. `unknownKeys` runs over the own keys of
+ * the object as the file wrote it, before `z.record`, which drops a
+ * `__proto__` key without a word. The `known` stage keeps the typing and the
+ * per-entry validation.
+ */
+function idMap<T extends z.ZodType>(
+  unknownKeys: (keys: string[]) => string | undefined,
+  known: T,
+) {
+  return z
+    .unknown()
+    .superRefine((value, ctx) => {
+      // Anything that is not a map is left for `known` to refuse.
+      if (typeof value !== "object" || value === null) return;
+      if (Array.isArray(value)) return;
+      const message = unknownKeys(Object.keys(value));
+      if (message !== undefined) ctx.addIssue({ code: "custom", message });
+    })
+    .pipe(known);
+}
+
 const ConfigFileSchema = z.strictObject({
   // `packs` is a partial map: omitted keys keep their DEFAULT_PACKS value in
   // `mergeConfig`. A plain `z.record(PackIdSchema, ...)` would be exhaustive
@@ -303,45 +325,36 @@ const ConfigFileSchema = z.strictObject({
   // `partialRecord` keeps the v3 semantics: any subset of known pack ids,
   // unknown pack ids rejected. The first stage only produces the error for
   // unknown ids, naming them and listing every valid id (derived from
-  // `PackIdSchema`); the second stage keeps the partial-map typing.
-  packs: z
-    .record(z.string(), z.unknown())
-    .superRefine((value, ctx) => {
+  // `PackIdSchema`).
+  packs: idMap(
+    (keys) => {
       const known: readonly string[] = PackIdSchema.options;
-      const unknown = Object.keys(value).filter((k) => !known.includes(k));
-      if (unknown.length === 0) return;
-      ctx.addIssue({
-        code: "custom",
-        message: `Unknown pack id${unknown.length > 1 ? "s" : ""} ${unknown
-          .map((k) => `"${k}"`)
-          .join(", ")} (valid pack ids: ${known.join(", ")})`,
-      });
-    })
-    .pipe(z.partialRecord(PackIdSchema, z.boolean()))
-    .optional(),
+      const unknown = keys.filter((k) => !known.includes(k));
+      if (unknown.length === 0) return undefined;
+      return `Unknown pack id${unknown.length > 1 ? "s" : ""} ${unknown
+        .map((k) => `"${k}"`)
+        .join(", ")} (valid pack ids: ${known.join(", ")})`;
+    },
+    z.partialRecord(PackIdSchema, z.boolean()),
+  ).optional(),
   // `rules` is keyed by rule id, so an id this tool does not know is an
   // override that changes nothing and reads as if it did. The 52 valid ids
   // are too many to print here, so the message says where to list them
   // instead. The list is `rule-ids.ts`, a module that imports nothing and is
   // pinned to the registry by `test/registry.test.ts`: this file cannot
   // import the registry itself, because `packs/review-slop.ts` imports it.
-  // The second stage keeps the per-entry validation of `RuleOverrideSchema`.
-  rules: z
-    .record(z.string(), z.unknown())
-    .superRefine((value, ctx) => {
-      const unknown = Object.keys(value).filter((k) => !RULE_IDS.includes(k));
-      if (unknown.length === 0) return;
-      ctx.addIssue({
-        code: "custom",
-        message: `unknown rule id${unknown.length > 1 ? "s" : ""} ${unknown
-          .map((k) => `"${k}"`)
-          .join(
-            ", ",
-          )} (run "slop-detector list-rules" to list every valid rule id)`,
-      });
-    })
-    .pipe(z.record(z.string(), RuleOverrideSchema))
-    .optional(),
+  rules: idMap(
+    (keys) => {
+      const unknown = keys.filter((k) => !RULE_IDS.includes(k));
+      if (unknown.length === 0) return undefined;
+      return `unknown rule id${unknown.length > 1 ? "s" : ""} ${unknown
+        .map((k) => `"${k}"`)
+        .join(
+          ", ",
+        )} (run "slop-detector list-rules" to list every valid rule id)`;
+    },
+    z.record(z.string(), RuleOverrideSchema),
+  ).optional(),
   ignorePaths: z.array(PlainGlobSchema("ignorePaths")).optional(),
   treatAsProse: z.array(PlainGlobSchema("treatAsProse")).optional(),
   treatAsCode: z.array(PlainGlobSchema("treatAsCode")).optional(),

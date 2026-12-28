@@ -8,7 +8,11 @@ import { defaultConfig, loadConfig } from "./config.js";
 import { allPacks, packsByFilter } from "./packs/registry.js";
 import { renderText } from "./cli-render.js";
 import { resolvePatternAnchor } from "./util/pattern-anchor.js";
-import { isInside, resolvesInside } from "./util/path-containment.js";
+import {
+  isInside,
+  leadsOutside,
+  resolvesInside,
+} from "./util/path-containment.js";
 import { sanitizeForLine, sanitizeForTerminal } from "./util/terminal.js";
 import { classifyStdoutError } from "./stdout-error.js";
 import {
@@ -386,8 +390,7 @@ async function runCheck(
 function refuseConfigOutside(configPath: string): void {
   const cwd = process.cwd();
   const resolved = path.resolve(configPath);
-  if (!isInside(cwd, resolved) || !fs.existsSync(resolved)) return;
-  if (resolvesInside(cwd, resolved)) return;
+  if (!fs.existsSync(resolved) || !leadsOutside(cwd, resolved)) return;
   throw new Error(
     `refusing --config ${configPath}: resolves outside the working directory (symbolic link)`,
   );

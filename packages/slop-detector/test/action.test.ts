@@ -448,6 +448,133 @@ describe("runAction changed-files-only on a real workspace", () => {
     }
   });
 
+  // What the scanner would not read inside `path` either is not counted:
+  // the built-in ignore list, the config's `ignorePaths`, and the kind as
+  // `treatAsProse`/`treatAsCode` decide it.
+  it.each<[string, string | undefined, string[], string, string?]>([
+    [
+      "the built-in ignore list, without a config",
+      undefined,
+      ["package-lock.json", "a.md"],
+      '1 changed file(s) outside path "docs" and not scanned: a.md',
+    ],
+    [
+      "the config's ignorePaths",
+      'ignorePaths:\n  - "src/**"\n',
+      ["src/deep/x.md", "a.md"],
+      '1 changed file(s) outside path "docs" and not scanned: a.md',
+    ],
+    [
+      "ignorePaths matched relative to the config's own directory",
+      'ignorePaths:\n  - "deep/**"\n',
+      ["src/deep/x.md", "src/y.md"],
+      '1 changed file(s) outside path "docs" and not scanned: src/y.md',
+      "src/slop.config.yml",
+    ],
+    [
+      "a binary extension the config treats as prose or code",
+      'treatAsProse:\n  - "img.png"\ntreatAsCode:\n  - "img.gif"\n',
+      ["img.png", "img.gif"],
+      '2 changed file(s) outside path "docs" and not scanned: img.png, img.gif',
+    ],
+    [
+      "a config that does not load: the defaults decide",
+      'novel: 1\nignorePaths:\n  - "a.md"\n',
+      ["package-lock.json", "a.md"],
+      '1 changed file(s) outside path "docs" and not scanned: a.md',
+    ],
+  ])(
+    "counts as the scanner would: %s",
+    (_label, config, changed, expected, at) => {
+      const configPath = at ?? "slop.config.yml";
+      for (const name of ["package-lock.json", "img.gif", "src/y.md"]) {
+        fs.writeFileSync(path.join(root, name), "x\n");
+      }
+      const file = path.join(root, configPath);
+      if (config !== undefined) fs.writeFileSync(file, config);
+      const h = harness({
+        event: prEvent(SHA_A, SHA_B),
+        git: { stdout: changed.map((f) => `${f}\0`).join("") },
+      });
+      h.deps.classify = classifyPath;
+      try {
+        expect(
+          runAction(
+            {
+              ...prEnv,
+              INPUT_PATH: "docs",
+              INPUT_CONFIG: config === undefined ? "" : configPath,
+              GITHUB_WORKSPACE: root,
+            },
+            h.deps,
+          ),
+        ).toBe(0);
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+      expect(h.out.join("")).toContain(
+        `::notice title=slop-detector::changed-files-only: ${expected}\n`,
+      );
+    },
+  );
+
+  it("does not read a config that a symbolic link leads out of the workspace", () => {
+    const outside = path.join(base, "outside", "slop.config.yml");
+    const link = path.join(root, "linked.yml");
+    fs.writeFileSync(outside, 'ignorePaths:\n  - "a.md"\n');
+    fs.symlinkSync(outside, link);
+    const h = harness({
+      event: prEvent(SHA_A, SHA_B),
+      git: { stdout: "a.md\0" },
+    });
+    h.deps.classify = classifyPath;
+    try {
+      runAction(
+        {
+          ...prEnv,
+          INPUT_PATH: "docs",
+          INPUT_CONFIG: "linked.yml",
+          GITHUB_WORKSPACE: root,
+        },
+        h.deps,
+      );
+    } finally {
+      fs.unlinkSync(link);
+    }
+    expect(h.out.join("")).toContain(
+      'outside path "docs" and not scanned: a.md',
+    );
+  });
+
+  it.each<[string, string, string, string]>([
+    [
+      "a file name",
+      "docs",
+      "bad\n::error::boom.md",
+      'outside path "docs" and not scanned: bad%0A::error::boom.md',
+    ],
+    [
+      "the `path` input",
+      "docs\n::error::boom",
+      "a.md",
+      'outside path "docs%0A::error::boom" and not scanned: a.md',
+    ],
+  ])(
+    "a line break in %s stays on its log line",
+    (_label, scanPath, name, expected) => {
+      const h = harness({
+        event: prEvent(SHA_A, SHA_B),
+        git: { stdout: `${name}\0` },
+      });
+      expect(runAction({ ...prEnv, INPUT_PATH: scanPath }, h.deps)).toBe(0);
+      const lines = h.out.join("").split("\n");
+      expect(lines).toContain(
+        `::notice title=slop-detector::changed-files-only: 1 changed file(s) ${expected}`,
+      );
+      expect(lines.filter((l) => l.startsWith("::error"))).toHaveLength(0);
+    },
+  );
+
   it("names the first five outside-`path` files and counts the rest", () => {
     const h = harness({
       event: prEvent(SHA_A, SHA_B),

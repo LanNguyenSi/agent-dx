@@ -1035,6 +1035,22 @@ export function summarize(
   };
 }
 
+/**
+ * Whether a file handed to `checkPath` on its own is scanned for content:
+ * no ignore list matches it and its kind is not `binary`. For a caller that
+ * has to say what a scan would have covered without running one.
+ */
+export function isScannedFile(
+  filePath: string,
+  config: ResolvedConfig,
+  anchor?: string,
+): boolean {
+  return (
+    !shouldIgnore(filePath, config, false, anchor) &&
+    detectFileKind(filePath, config, anchor) !== "binary"
+  );
+}
+
 function walkDir(
   rootPath: string,
   config: ResolvedConfig,
