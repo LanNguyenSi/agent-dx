@@ -2797,13 +2797,17 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       const cachePath = path.resolve(dir, (ref.stdout ?? "").trim());
       fs.mkdirSync(path.dirname(cachePath), { recursive: true });
       fs.writeFileSync(cachePath, "");
+      // Started inside the target, the ordinary way to run doctor: a child
+      // without a start directory of its own would inherit this one.
+      const before = process.cwd();
+      process.chdir(dir);
       const result = await doctor({
         required: [],
         optional: [],
         cwd: dir,
         targets: ["fixture.py"],
         versionDeadlineMs: GENEROUS_DEADLINE_MS,
-      });
+      }).finally(() => process.chdir(before));
       const check = result.checks.find(
         (c) => c.name === "python-bytecode-cache",
       );

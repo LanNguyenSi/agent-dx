@@ -214,7 +214,8 @@ function findOnPath(
  *   rather than the `cwd` the caller named (`-C`, or a library caller's
  *   `cwd` option): a cache reported that is not the target's, or none
  *   reported where the target has one.
- * - With a prefix set, the answer is absolute either way, but the
+ * - With an absolute prefix set, the answer is absolute either way
+ *   (with a relative one it is relative, as in the first case), but the
  *   prefix is joined with the source's own directory, which for a
  *   relative source is `os.getcwd()` and therefore always the REAL
  *   path. Asking about an unresolved absolute spelling of a directory
