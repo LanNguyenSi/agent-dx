@@ -808,6 +808,64 @@ describe("cli check --fail-on", () => {
   });
 });
 
+// `--format` takes exactly `text` (the default) or `json`, on both commands
+// that carry it. Any other value, the empty string and another letter case
+// included, is a usage error like `--fail-on`'s: exit 2, one stderr line that
+// names the option and its value, and nothing on stdout (in particular no
+// report in the format the caller did not ask for, and no scan at all for
+// `check`). It is refused by the CLI's own normaliser rather than by
+// commander's `choices()`, whose rejection is a parse error and would exit 1.
+describe("cli --format", () => {
+  const commands: Array<[string, () => string[]]> = [
+    [
+      "check",
+      () => {
+        const file = path.join(tmp, "format-case.md");
+        fs.writeFileSync(file, "A plain sentence.\n");
+        return ["check", file];
+      },
+    ],
+    ["list-rules", () => ["list-rules"]],
+  ];
+
+  for (const value of ["bogus", "TEXT", "Json", "yaml", ""]) {
+    for (const [name, args] of commands) {
+      it(`--format ${value === "" ? "(empty)" : `"${value}"`} is a usage error (exit 2) for ${name}, nothing printed`, () => {
+        const { stdout, stderr, status } = runCli([
+          ...args(),
+          "--format",
+          value,
+        ]);
+        expect(status).toBe(2);
+        expect(stdout).toBe("");
+        expect(stderr).toContain(`--format "${value}"`);
+        expect(stderr).toMatch(/expected one of text, json/);
+        expect(stderr.trimEnd().split("\n")).toHaveLength(1);
+      });
+    }
+  }
+
+  for (const [name, args] of commands) {
+    for (const value of ["text", "json"]) {
+      it(`--format ${value} runs ${name}`, () => {
+        const { stdout, stderr, status } = runCli([
+          ...args(),
+          "--format",
+          value,
+        ]);
+        expect(stderr).toBe("");
+        expect(status).toBe(0);
+        if (value === "json") {
+          expect(() => JSON.parse(stdout)).not.toThrow();
+        } else {
+          expect(stdout.length).toBeGreaterThan(0);
+          expect(() => JSON.parse(stdout)).toThrow();
+        }
+      });
+    }
+  }
+});
+
 // A payload larger than the pipe buffer, written to a real pipe whose reader
 // starts late, is delivered whole: the CLI must not exit before its stdout
 // has drained. Runs the built `dist/cli.js`, since the cut-off comes from the
@@ -1539,4 +1597,31 @@ describe("cli check --config and symbolic links", () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("Config file not found");
   });
+
+  // A key or a rule id the loader does not know is a setting that has no
+  // effect, so the run ends as a usage error: exit 2, one stderr line that
+  // names it with its place, and nothing scanned or printed on stdout.
+  for (const [label, file, text, named] of [
+    [
+      "an unknown key",
+      "typo-key.yml",
+      'ignorePaths:\n  - "docs/**"\nnovel: 1\n',
+      'unknown key "novel" at the top level',
+    ],
+    [
+      "an unknown rule id",
+      "typo-rule.yml",
+      "rules:\n  prose-slop/em-dsh:\n    severity: block\n",
+      'unknown rule id "prose-slop/em-dsh"',
+    ],
+  ] as const) {
+    it(`a config with ${label} exits 2 with one stderr line and nothing scanned`, () => {
+      fs.writeFileSync(path.join(work, file), text);
+      const r = runBuilt(["--config", file]);
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toContain(named);
+      expect(r.stderr.trimEnd().split("\n")).toHaveLength(1);
+    });
+  }
 });

@@ -323,11 +323,11 @@ describe("globs", () => {
   describe.each(fields)("%s", (field, make) => {
     it.each(capCases)("refuses too many wildcards: %s", (_label, over) => {
       const run = load(make(over));
-      // The zod issue list is JSON, so the quoted text appears escaped.
-      const named = JSON.stringify(
+      // The refusal names the pattern with its quotes, as readable text: the
+      // message is one line built from the issue list, not a dump of it.
+      expect(run).toThrow(
         `${field} pattern has more than ${MAX_GLOB_WILDCARDS} wildcards ("*" or "**"): "${over}"`,
-      ).slice(1, -1);
-      expect(run).toThrow(named);
+      );
     });
 
     it.each(capCases)("accepts a glob at the cap: %s", (_label, _over, at) => {
@@ -386,8 +386,8 @@ describe("regex patterns at config load", () => {
         expect(msg).toContain(
           `Regular expression in ${field} can backtrack without bound (nested quantifier): `,
         );
-        // The zod issue list is JSON, so the quoted pattern appears escaped.
-        expect(msg).toContain(JSON.stringify(`"${pattern}"`).slice(1, -1));
+        // The pattern is named with its quotes, as readable text.
+        expect(msg).toContain(`"${pattern}"`);
         expect(msg.match(/can backtrack without bound/g)).toHaveLength(1);
       },
     );

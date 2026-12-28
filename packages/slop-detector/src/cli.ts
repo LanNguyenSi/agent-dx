@@ -137,25 +137,36 @@ program
     "List all rules with their pack, default severity, and rationale",
   )
   .option("-f, --format <fmt>", "Output format: text | json", "text")
-  .action((opts) => {
-    const rows = allPacks.flatMap((pack) =>
-      pack.rules.map((r) => ({
-        rule: r.id,
-        pack: r.pack,
-        defaultSeverity: r.defaultSeverity,
-        enabledByDefault: r.enabledByDefault,
-        rationale: r.rationale,
-      })),
-    );
-    if (opts.format === "json") {
-      process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
-      return;
-    }
-    for (const row of rows) {
-      const flag = row.enabledByDefault ? "on" : "off";
-      process.stdout.write(
-        `${row.rule}\t${row.defaultSeverity}\t${flag}\t${row.rationale}\n`,
+  // The same refusal as `check`'s: one stderr line, exit 2, nothing on
+  // stdout. A throw here would reach `program.parseAsync()`'s handler only if
+  // commander turned it into a rejection, and it does not for a synchronous
+  // action handler, so the refusal is caught where it is raised.
+  .action((opts: { format?: unknown }) => {
+    try {
+      const format = normalizeFormat(opts.format);
+      const rows = allPacks.flatMap((pack) =>
+        pack.rules.map((r) => ({
+          rule: r.id,
+          pack: r.pack,
+          defaultSeverity: r.defaultSeverity,
+          enabledByDefault: r.enabledByDefault,
+          rationale: r.rationale,
+        })),
       );
+      if (format === "json") {
+        process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
+        return;
+      }
+      for (const row of rows) {
+        const flag = row.enabledByDefault ? "on" : "off";
+        process.stdout.write(
+          `${row.rule}\t${row.defaultSeverity}\t${flag}\t${row.rationale}\n`,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      writeStderrError("slop-detector", msg);
+      process.exit(2);
     }
   });
 
@@ -395,11 +406,28 @@ function normalizeOpts(raw: unknown): CheckOpts {
   return {
     config: typeof r.config === "string" ? r.config : undefined,
     pack: packs && packs.length > 0 ? packs : undefined,
-    format: r.format === "json" ? "json" : "text",
+    format: normalizeFormat(r.format),
     failOn: normalizeFailOn(r.failOn),
     explain: Boolean(r.explain),
     stdinPath: typeof r.stdinPath === "string" ? r.stdinPath : "<stdin>",
   };
+}
+
+/**
+ * The closed value set of `--format`, decided in one place for both commands
+ * that carry it (`check` through `normalizeOpts`, `list-rules` in its own
+ * action). Anything but `text` and `json`, the empty string and another
+ * letter case included, is refused as a usage error: one stderr line, exit 2,
+ * nothing on stdout. Refused here rather than through commander's
+ * `choices()` for the same reason as `--fail-on` above: a `choices()`
+ * rejection is one of commander's parse errors and exits 1.
+ */
+function normalizeFormat(value: unknown): "text" | "json" {
+  if (value === undefined || value === "text") return "text";
+  if (value === "json") return "json";
+  throw new Error(
+    `invalid --format "${String(value)}": expected one of text, json`,
+  );
 }
 
 /**

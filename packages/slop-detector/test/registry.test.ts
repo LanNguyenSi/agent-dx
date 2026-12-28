@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { allPacks } from "../src/packs/registry.js";
+import { RULE_IDS } from "../src/rule-ids.js";
 
 // These counts are documented in prose in two places: the repo root
 // README.md ("eight rule packs") and this package's own rule-pack table
@@ -72,5 +73,19 @@ describe("rule registry counts (doc-drift guard)", () => {
       ].sort(),
     );
     expect(pack!.rules.every((r) => r.pack === "review-slop")).toBe(true);
+  });
+
+  // `src/rule-ids.ts` is the list `loadConfig` refuses an unknown `rules:` key
+  // against. It cannot import this module (config.ts is imported by a pack, so
+  // importing the registry back would close a cycle), so it repeats the ids and
+  // this is what keeps the two from drifting: a rule added, renamed or dropped
+  // here without a matching line there fails this test instead of turning that
+  // refusal into a false rejection of a real rule id.
+  it("lists exactly the rule ids of the registry in src/rule-ids.ts", () => {
+    const registryIds = allPacks
+      .flatMap((p) => p.rules.map((r) => r.id))
+      .sort();
+    expect([...RULE_IDS].sort()).toEqual(registryIds);
+    expect(new Set(RULE_IDS).size).toBe(RULE_IDS.length);
   });
 });

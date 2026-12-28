@@ -19,6 +19,7 @@ import {
   parseFailureRefusal,
 } from "./util/bounded-parse.js";
 import { isYamlVerdict, parseYamlBounded } from "./util/bounded-yaml.js";
+import { RULE_IDS } from "./rule-ids.js";
 import type {
   PackId,
   ResolvedConfig,
@@ -38,7 +39,13 @@ const PackIdSchema = z.enum([
   "review-slop",
 ]);
 
-const RuleOverrideSchema = z.object({
+// Every object schema in this file is strict: a key the tool does not know
+// is a setting the operator believes they made and which changes nothing, so
+// it is refused rather than stripped. `loadConfig` turns each refusal into one
+// readable line naming the key and where it sits (see `describeConfigIssues`);
+// `mergeConfig` stays open, because a library caller with rule packs of its own
+// builds a `ConfigFile` directly and is not bound by this file's key set.
+const RuleOverrideSchema = z.strictObject({
   severity: SeveritySchema.optional(),
   enabled: z.boolean().optional(),
 });
@@ -158,7 +165,7 @@ const InstructionGlobSchema = z
   })
   .superRefine(globSegmentCap("placement.instructionGlobs"));
 
-const PlacementConfigSchema = z.object({
+const PlacementConfigSchema = z.strictObject({
   markers: z.array(regexPatternSchema("placement.markers")).optional(),
   instructionGlobs: z.array(InstructionGlobSchema).optional(),
   allow: z.array(regexPatternSchema("placement.allow")).optional(),
@@ -205,7 +212,7 @@ const Node20MajorSchema = z.string().superRefine((e, ctx) => {
 // time rather than failing silently, the same fail-fast treatment
 // `AllowExpressionSchema` gives a malformed `allowExpressions` entry.
 const AuditGateTemplateSchema = z
-  .object({
+  .strictObject({
     name: z.string().min(1),
     sha256: z
       .string()
@@ -256,7 +263,7 @@ const ExecutedActionInputSchema = z.string().superRefine((e, ctx) => {
   }
 });
 
-const WorkflowConfigSchema = z.object({
+const WorkflowConfigSchema = z.strictObject({
   allowExpressions: z.array(AllowExpressionSchema).optional(),
   node20Majors: z.array(Node20MajorSchema).optional(),
   node20MajorsIgnore: z.array(Node20MajorSchema).optional(),
@@ -275,7 +282,7 @@ const ReviewAllowPathSchema = z
   })
   .superRefine(globSegmentCap("review.allowPaths"));
 
-const ReviewConfigSchema = z.object({
+const ReviewConfigSchema = z.strictObject({
   allow: z.array(regexPatternSchema("review.allow")).optional(),
   allowPaths: z.array(ReviewAllowPathSchema).optional(),
 });
@@ -289,7 +296,7 @@ function stripLeadingDotSlash(glob: string): string {
   return glob.startsWith("./") ? glob.slice(2) : glob;
 }
 
-const ConfigFileSchema = z.object({
+const ConfigFileSchema = z.strictObject({
   // `packs` is a partial map: omitted keys keep their DEFAULT_PACKS value in
   // `mergeConfig`. A plain `z.record(PackIdSchema, ...)` would be exhaustive
   // here (zod requires every enum key when the key schema is an enum), so
@@ -312,7 +319,29 @@ const ConfigFileSchema = z.object({
     })
     .pipe(z.partialRecord(PackIdSchema, z.boolean()))
     .optional(),
-  rules: z.record(z.string(), RuleOverrideSchema).optional(),
+  // `rules` is keyed by rule id, so an id this tool does not know is an
+  // override that changes nothing and reads as if it did. The 52 valid ids
+  // are too many to print here, so the message says where to list them
+  // instead. The list is `rule-ids.ts`, a module that imports nothing and is
+  // pinned to the registry by `test/registry.test.ts`: this file cannot
+  // import the registry itself, because `packs/review-slop.ts` imports it.
+  // The second stage keeps the per-entry validation of `RuleOverrideSchema`.
+  rules: z
+    .record(z.string(), z.unknown())
+    .superRefine((value, ctx) => {
+      const unknown = Object.keys(value).filter((k) => !RULE_IDS.includes(k));
+      if (unknown.length === 0) return;
+      ctx.addIssue({
+        code: "custom",
+        message: `unknown rule id${unknown.length > 1 ? "s" : ""} ${unknown
+          .map((k) => `"${k}"`)
+          .join(
+            ", ",
+          )} (run "slop-detector list-rules" to list every valid rule id)`,
+      });
+    })
+    .pipe(z.record(z.string(), RuleOverrideSchema))
+    .optional(),
   ignorePaths: z.array(PlainGlobSchema("ignorePaths")).optional(),
   treatAsProse: z.array(PlainGlobSchema("treatAsProse")).optional(),
   treatAsCode: z.array(PlainGlobSchema("treatAsCode")).optional(),
@@ -409,6 +438,90 @@ function parseConfigYaml(file: string, text: string): unknown {
   }
 }
 
+// The keys each object of this file's schema accepts, keyed by the dotted path
+// of that object (`""` is the top level). Every list is read off the schema the
+// parse itself uses, so a key added to a schema needs no second edit here. An
+// array index and a `rules` entry id are dropped when a path is looked up:
+// both name one instance of an object, not a different object shape.
+const CONFIG_KEY_LISTS = new Map<string, readonly string[]>([
+  ["", Object.keys(ConfigFileSchema.shape)],
+  ["placement", Object.keys(PlacementConfigSchema.shape)],
+  ["workflow", Object.keys(WorkflowConfigSchema.shape)],
+  ["review", Object.keys(ReviewConfigSchema.shape)],
+  ["workflow.auditGateTemplates", Object.keys(AuditGateTemplateSchema.shape)],
+  ["rules", Object.keys(RuleOverrideSchema.shape)],
+]);
+
+// Every caller of `loadConfig` reports a refusal as one line (one stderr line
+// on the CLI, one annotation in the action, one tool error in MCP), so a
+// config that is wrong in many places has its first problems named and the
+// rest counted.
+const MAX_CONFIG_ISSUES = 5;
+
+function configPathText(path: readonly PropertyKey[]): string {
+  let out = "";
+  for (const seg of path) {
+    if (typeof seg === "number") {
+      out += `[${seg}]`;
+      continue;
+    }
+    const text = String(seg);
+    const name = /^[A-Za-z_][A-Za-z0-9_]*$/.test(text) ? text : `"${text}"`;
+    out += out === "" ? name : `.${name}`;
+  }
+  return out;
+}
+
+/** Where a bad key sits, as the refusal says it: `in placement.markers[0]`. */
+function configIssuePlace(path: readonly PropertyKey[]): string {
+  return path.length === 0
+    ? "at the top level of the config file"
+    : `in ${configPathText(path)}`;
+}
+
+function keyListOf(
+  path: readonly PropertyKey[],
+): readonly string[] | undefined {
+  const segments = path.filter((s): s is string => typeof s === "string");
+  for (;;) {
+    const found = CONFIG_KEY_LISTS.get(segments.join("."));
+    if (found !== undefined) return found;
+    if (segments.length === 0) return undefined;
+    segments.pop();
+  }
+}
+
+/**
+ * One readable line for a config the schema refused. zod's own `error.message`
+ * is a JSON dump of its issue list and says nothing a config author recognises
+ * (an unknown key appears as `Unrecognized key: "x"`, with neither its place
+ * nor a hint of what belongs there), so every issue becomes one clause here: an
+ * unknown key names itself, its place and the keys that belong there; any other
+ * problem is prefixed with the path it was found at, which says which entry of
+ * a list or which rule override is meant. The first form of each clause is a
+ * key or a path, so a reader finds the line of the file to fix.
+ */
+function describeConfigIssues(issues: readonly z.core.$ZodIssue[]): string {
+  const parts: string[] = [];
+  for (const issue of issues.slice(0, MAX_CONFIG_ISSUES)) {
+    if (issue.code === "unrecognized_keys") {
+      const valid = keyListOf(issue.path);
+      const named = issue.keys.map((k) => `"${k}"`).join(", ");
+      parts.push(
+        `unknown ${issue.keys.length === 1 ? "key" : "keys"} ${named} ${configIssuePlace(issue.path)}` +
+          (valid === undefined ? "" : ` (valid keys: ${valid.join(", ")})`),
+      );
+      continue;
+    }
+    parts.push(
+      `${issue.path.length === 0 ? "the config file" : configPathText(issue.path)}: ${issue.message}`,
+    );
+  }
+  const rest = issues.length - MAX_CONFIG_ISSUES;
+  if (rest > 0) parts.push(`and ${rest} more issue${rest === 1 ? "" : "s"}`);
+  return parts.join("; ");
+}
+
 export function loadConfig(configPath?: string): ResolvedConfig {
   if (!configPath) return defaultConfig();
 
@@ -429,7 +542,9 @@ export function loadConfig(configPath?: string): ResolvedConfig {
     : parseConfigYaml(abs, raw);
   const result = ConfigFileSchema.safeParse(parsed);
   if (!result.success) {
-    throw new Error(`Invalid config at ${abs}: ${result.error.message}`);
+    throw new Error(
+      `Invalid config at ${abs}: ${describeConfigIssues(result.error.issues)}`,
+    );
   }
 
   return mergeConfig(result.data);
