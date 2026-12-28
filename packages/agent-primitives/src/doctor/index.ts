@@ -131,17 +131,39 @@ const GENERIC_HINTS: Record<string, string> = {
 
 /** The PATH entries doctor searches: an empty or relative entry is left
  * out, so only absolute directories are searched. A lookup by name in a
- * relative entry (the empty entry included, which names the working
- * directory) resolves against THIS process's directory, which for
- * `doctor -C <repo>` and for every library caller is a directory the
- * repository's own files can reach: a `git` or `python3` the repository
- * ships would be the one reported, and then the one `--version` is run.
- * The same rule `resolveGhOnPath` in `worktree/git.ts` follows for `gh`,
- * and the same reason `gitChildCwd` gives for starting a git child
- * outside the repository. The run counts the dropped entries (the entries
- * `dirs` does not hold) and warns about them once. */
+ * relative entry (the empty entry included, which names the directory the
+ * lookup resolves against) resolves against THIS process's working
+ * directory, the directory doctor was started in. That is often, but not
+ * always, the repository being checked, and either way it is a directory
+ * the caller can write in: a `git` or `python3` placed there would be the
+ * one reported, and then the one `--version` is run. The same rule
+ * `resolveGhOnPath` in `worktree/git.ts` follows for `gh`, and the same
+ * reason `gitChildCwd` gives for starting a git child outside the
+ * repository. The run counts the dropped entries (the entries `dirs` does
+ * not hold) and warns about them once. */
 function pathDirs(pathEnv: string): string[] {
   return pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
+}
+
+/** The environment for the children doctor spawns that are not git:
+ * `process.env` with PATH reduced to the same absolute entries the lookup
+ * uses. A `#!/usr/bin/env <name>` script resolves `<name>` through the
+ * child's PATH, and an empty or relative entry there is resolved against
+ * the child's current directory, where the files being checked are. When
+ * no absolute entry is left PATH is dropped rather than set empty: an
+ * empty PATH string means the current directory on some systems. The
+ * lookup's `pathEnv` option is not consulted here, so a caller that
+ * overrides it keeps the child environment it has today. */
+function childEnvWithAbsolutePath(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const absolute =
+    process.env.PATH === undefined ? [] : pathDirs(process.env.PATH);
+  if (absolute.length > 0) {
+    env.PATH = absolute.join(path.delimiter);
+  } else {
+    delete env.PATH;
+  }
+  return env;
 }
 
 function isExecutable(filePath: string): boolean {
@@ -222,10 +244,20 @@ function resolvePyCacheTarget(
       python3Path,
       [
         "-c",
-        "import importlib.util, sys; print(importlib.util.cache_from_source(sys.argv[1]))",
+        // `sys` is built in, so the empty first entry of `sys.path` (the
+        // child's current directory, where the target and its neighbours
+        // are) is dropped before `importlib` is imported: otherwise a
+        // package named `importlib` beside the target would be imported
+        // and run instead of the interpreter's own.
+        "import sys; sys.path[:] = [p for p in sys.path if p != '']; import importlib.util; print(importlib.util.cache_from_source(sys.argv[1]))",
         path.resolve(realCwd, target),
       ],
-      { cwd: realCwd, timeout: timeoutMs, encoding: "utf8" },
+      {
+        cwd: realCwd,
+        timeout: timeoutMs,
+        encoding: "utf8",
+        env: childEnvWithAbsolutePath(),
+      },
     );
   } catch {
     return undefined;
@@ -278,6 +310,7 @@ function captureVersion(binPath: string, timeoutMs: number): VersionCapture {
     result = spawnSync(binPath, ["--version"], {
       timeout: timeoutMs,
       encoding: "utf8",
+      env: childEnvWithAbsolutePath(),
     });
   } catch {
     return { timedOut: false };
@@ -477,7 +510,7 @@ export async function doctor(
     // this run used the same filtered list, so the operator needs to know
     // the rule applied, not how many names were looked up under it.
     warnings.push(
-      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the working directory, where the files of the repository being checked are`,
+      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the directory doctor was started in, a directory the caller can write in`,
     );
   }
   const tools: ToolCheck[] = [];
@@ -1108,11 +1141,12 @@ interface ScratchWorktreeRegistry {
 }
 
 /** One `git worktree list --porcelain` run at `root` through `gitPath`,
- * with or without `-z`. Started the way every other git child of this
- * package is (`gitDirArgs` and `gitChildCwd`, as in `verify/evidence.ts`
- * and `worktree/git.ts`): `root` is named by `-C` as an absolute path,
- * the child starts beside the running node binary, and the environment
- * that selects a repository (`GIT_DIR` and friends, through
+ * with or without `-z`. Started the way the package's other git children
+ * that name a repository are (`gitDirArgs` and `gitChildCwd`, as in
+ * `verify/evidence.ts` and `worktree/git.ts`; `probe`'s own git calls are
+ * not among them and keep their own gap): `root` is named by `-C` as an
+ * absolute path, the child starts beside the running node binary, and the
+ * environment that selects a repository (`GIT_DIR` and friends, through
  * `withoutRepoSelectionEnv`) is not passed on. Without that last part a
  * `GIT_DIR` in the calling environment (a git hook, a wrapper script, an
  * operator's own shell) would make the listing name ANOTHER repository's

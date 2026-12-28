@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, beforeEach, vi } from "vitest";
 import { doctor, parseGitVersion } from "../src/doctor/index.js";
 import { doctor as doctorFromIndex } from "../src/index.js";
 import { lockKey } from "../src/lock.js";
@@ -2586,4 +2586,216 @@ describe("doctor: the worktree listing reads the repository of the given root", 
       else process.env.GIT_DIR = saved;
     }
   });
+});
+
+describe("doctor: the non-git children it spawns get only absolute PATH entries", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** The child's PATH is built from `process.env.PATH` filtered to its
+   * absolute entries. A `#!/usr/bin/env <name>` script the child runs
+   * resolves `<name>` through that PATH, and `/usr/bin/env` itself (the
+   * shebang interpreter) is absolute, so it runs and looks `<name>` up
+   * whether or not PATH survives the filter. `<name>` is planted only in
+   * a directory reachable from the child's OWN working directory by one
+   * relative entry; running it writes `marker`. So the marker appearing
+   * says the child searched a relative entry, exactly what the rule
+   * forbids. `/usr/bin` and `/bin` stay in PATH so a real `/usr/bin/env`
+   * and a real `/bin/sh` (the planted script's own shebang) still work. */
+  function plantInterpreterBehindARelativeEntry(
+    childCwd: string,
+    interpName: string,
+    marker: string,
+  ): void {
+    const interpDir = fs.realpathSync(makeTmpDir());
+    const interp = path.join(interpDir, interpName);
+    fs.writeFileSync(interp, `#!/bin/sh\ntouch '${marker}'\n`);
+    fs.chmodSync(interp, 0o755);
+    const rel = path.relative(childCwd, interpDir);
+    vi.stubEnv("PATH", `/usr/bin${path.delimiter}${rel}${path.delimiter}/bin`);
+  }
+
+  /** The target directory the python3 cache-path child runs in (its
+   * `cwd`), hoisted so the table row and the empty-PATH case can both
+   * name it as the child's working directory. A tmp directory, never the
+   * checkout: a planted file would otherwise land in the repository. */
+  let python3ChildCwd: string;
+  beforeEach(() => {
+    python3ChildCwd = fs.realpathSync(makeTmpDir());
+  });
+
+  function writeEnvShebangStub(
+    binDir: string,
+    name: string,
+    interpName: string,
+    body: string,
+  ): void {
+    const stub = path.join(binDir, name);
+    fs.writeFileSync(stub, `#!/usr/bin/env ${interpName}\n${body}`);
+    fs.chmodSync(stub, 0o755);
+  }
+
+  interface ChildRow {
+    label: string;
+    /** The child's own working directory, the base the planted relative
+     * entry resolves against. */
+    childCwd: () => string;
+    /** Plants the env-shebang stub and runs the doctor call that spawns
+     * the child. */
+    drive: (binDir: string, interpName: string) => Promise<void>;
+  }
+
+  const CHILD_ROWS: ChildRow[] = [
+    {
+      label: "the --version capture",
+      childCwd: () => process.cwd(),
+      drive: async (binDir, interpName) => {
+        writeEnvShebangStub(
+          binDir,
+          "envshebang-tool",
+          interpName,
+          "echo 1.0.0\n",
+        );
+        await doctor({
+          required: ["envshebang-tool"],
+          optional: [],
+          cwd: makeTmpDir(),
+          pathEnv: binDir,
+          lockDir: makeTmpDir(),
+        });
+      },
+    },
+    {
+      label: "the python3 cache-path child",
+      childCwd: () => python3ChildCwd,
+      drive: async (binDir, interpName) => {
+        writeEnvShebangStub(binDir, "python3", interpName, "");
+        fs.writeFileSync(path.join(python3ChildCwd, "fixture.py"), "x = 1\n");
+        await doctor({
+          required: [],
+          optional: [],
+          cwd: python3ChildCwd,
+          pathEnv: binDir,
+          targets: ["fixture.py"],
+          lockDir: makeTmpDir(),
+          versionDeadlineMs: GENEROUS_DEADLINE_MS,
+        });
+      },
+    },
+  ];
+
+  it.each(CHILD_ROWS)(
+    "does not run a made-up interpreter a relative PATH entry names from the child's working directory: $label",
+    async (row) => {
+      const interpName = `zzz-made-up-${randomUUID()}`;
+      const marker = path.join(makeTmpDir(), "RAN");
+      plantInterpreterBehindARelativeEntry(row.childCwd(), interpName, marker);
+      const binDir = fs.realpathSync(makeTmpDir());
+      await row.drive(binDir, interpName);
+      expect(fs.existsSync(marker), row.label).toBe(false);
+    },
+  );
+
+  it("leaves PATH out of the child environment, rather than setting it empty, when no absolute entry remains", async () => {
+    // A PATH of only relative entries filters to nothing. The helper drops
+    // PATH rather than setting it to the empty string: on some systems an
+    // empty PATH string searches the current directory, whereas a child
+    // started with no PATH at all gets the platform's own default instead.
+    // The version-capture stub records its own PATH, so this observes the
+    // environment of the process doctor actually starts: an empty string
+    // would mean the helper set it empty instead of leaving it out.
+    const pathFile = path.join(makeTmpDir(), "child-path.txt");
+    const binDir = fs.realpathSync(makeTmpDir());
+    const stub = path.join(binDir, "envshebang-tool");
+    fs.writeFileSync(
+      stub,
+      `#!/bin/sh\nprintf '%s' "$PATH" > '${pathFile}'\necho 1.0.0\n`,
+    );
+    fs.chmodSync(stub, 0o755);
+    vi.stubEnv("PATH", `.${path.delimiter}relative-only`);
+    await doctor({
+      required: ["envshebang-tool"],
+      optional: [],
+      cwd: makeTmpDir(),
+      pathEnv: binDir,
+      lockDir: makeTmpDir(),
+    });
+    expect(fs.existsSync(pathFile)).toBe(true);
+    expect(fs.readFileSync(pathFile, "utf8")).not.toBe("");
+  });
+});
+
+describe("doctor: the git lookup and the python3 child do not read the checked directory", () => {
+  it("reports no git when git exists only in a relative PATH entry, and does not call it", async () => {
+    const binDir = fs.realpathSync(makeTmpDir());
+    const callLog = path.join(makeTmpDir(), "git-calls.log");
+    const stub = path.join(binDir, "git");
+    fs.writeFileSync(
+      stub,
+      `#!/bin/sh\nprintf called\\n >> '${callLog}'\nif [ "$1" = "--version" ]; then echo 'git version 9.9.9'; fi\n`,
+    );
+    fs.chmodSync(stub, 0o755);
+    const result = await doctor({
+      required: [],
+      optional: [],
+      cwd: makeTmpDir(),
+      pathEnv: path.relative(process.cwd(), binDir),
+      lockDir: makeTmpDir(),
+    });
+    const check = result.checks.find((c) => c.name === "git-version");
+    expect(check?.detail).toContain("git not found on PATH");
+    expect(fs.existsSync(callLog)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("9.9.9");
+  });
+
+  it.skipIf(!HAS_PYTHON3)(
+    "python-bytecode-cache: does not import an importlib package planted beside the target",
+    async () => {
+      // The python3 child runs with the target's real directory as its
+      // working directory, and its `-c` program imports `importlib.util`.
+      // With the child's own directory still on `sys.path`, a package
+      // `importlib` beside the target is imported in place of the
+      // interpreter's own, and could run arbitrary code. The program drops
+      // empty `sys.path` entries first, so the standard one is imported.
+      const dir = fs.realpathSync(makeTmpDir());
+      fs.writeFileSync(path.join(dir, "fixture.py"), "");
+      const marker = path.join(dir, "RAN");
+      fs.mkdirSync(path.join(dir, "importlib"));
+      fs.writeFileSync(
+        path.join(dir, "importlib", "__init__.py"),
+        `open(${JSON.stringify(marker)}, "w").close()\n`,
+      );
+      // The cache path THIS host's python3 resolves for the target,
+      // computed from a clean working directory so computing the
+      // expectation never imports the planted package either.
+      const cleanDir = makeTmpDir();
+      const ref = spawnSync(
+        "python3",
+        [
+          "-c",
+          "import importlib.util, sys; print(importlib.util.cache_from_source(sys.argv[1]))",
+          path.resolve(dir, "fixture.py"),
+        ],
+        { cwd: cleanDir, encoding: "utf8" },
+      );
+      const cachePath = path.resolve(dir, (ref.stdout ?? "").trim());
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      fs.writeFileSync(cachePath, "");
+      const result = await doctor({
+        required: [],
+        optional: [],
+        cwd: dir,
+        targets: ["fixture.py"],
+        versionDeadlineMs: GENEROUS_DEADLINE_MS,
+      });
+      const check = result.checks.find(
+        (c) => c.name === "python-bytecode-cache",
+      );
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(check?.detail).toContain("fixture.py");
+      expect(check?.detail).toContain(cachePath);
+      expect(check?.detail).not.toContain("python3 not found on PATH");
+    },
+  );
 });
