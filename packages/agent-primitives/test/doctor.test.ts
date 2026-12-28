@@ -2722,11 +2722,17 @@ describe("doctor: the non-git children it spawns get only absolute PATH entries"
       lockDir: makeTmpDir(),
     });
     expect(fs.existsSync(pathFile)).toBe(true);
-    expect(fs.readFileSync(pathFile, "utf8")).not.toBe("");
+    const childPath = fs.readFileSync(pathFile, "utf8");
+    expect(childPath).not.toBe("");
+    expect(childPath).not.toContain("relative-only");
   });
 });
 
 describe("doctor: the git lookup and the python3 child do not read the checked directory", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("reports no git when git exists only in a relative PATH entry, and does not call it", async () => {
     const binDir = fs.realpathSync(makeTmpDir());
     const callLog = path.join(makeTmpDir(), "git-calls.log");
@@ -2749,15 +2755,20 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
     expect(JSON.stringify(result)).not.toContain("9.9.9");
   });
 
-  it.skipIf(!HAS_PYTHON3)(
-    "python-bytecode-cache: does not import an importlib package planted beside the target",
-    async () => {
-      // The python3 child runs with the target's real directory as its
-      // working directory, and its `-c` program imports `importlib.util`.
-      // With the child's own directory still on `sys.path`, a package
-      // `importlib` beside the target is imported in place of the
-      // interpreter's own, and could run arbitrary code. The program drops
-      // empty `sys.path` entries first, so the standard one is imported.
+  // What python would load from the target's directory: `-c` alone puts
+  // that directory first, and each variable here names it once more,
+  // before the program's first line runs.
+  it.skipIf(!HAS_PYTHON3).each([
+    { label: "no variable", variable: undefined, value: "" },
+    { label: "a relative PYTHONPATH", variable: "PYTHONPATH", value: "." },
+    {
+      label: "a PYTHONPATH that ends with a separator",
+      variable: "PYTHONPATH",
+      value: `/nonexistent-by-test${path.delimiter}`,
+    },
+  ])(
+    "python-bytecode-cache: runs no module planted beside the target, with $label",
+    async ({ variable, value }) => {
       const dir = fs.realpathSync(makeTmpDir());
       fs.writeFileSync(path.join(dir, "fixture.py"), "");
       const marker = path.join(dir, "RAN");
@@ -2765,6 +2776,10 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       fs.writeFileSync(
         path.join(dir, "importlib", "__init__.py"),
         `open(${JSON.stringify(marker)}, "w").close()\n`,
+      );
+      fs.copyFileSync(
+        path.join(dir, "importlib", "__init__.py"),
+        path.join(dir, "sitecustomize.py"),
       );
       // The cache path THIS host's python3 resolves for the target,
       // computed from a clean working directory so computing the
@@ -2782,6 +2797,7 @@ describe("doctor: the git lookup and the python3 child do not read the checked d
       const cachePath = path.resolve(dir, (ref.stdout ?? "").trim());
       fs.mkdirSync(path.dirname(cachePath), { recursive: true });
       fs.writeFileSync(cachePath, "");
+      if (variable !== undefined) vi.stubEnv(variable, value);
       const result = await doctor({
         required: [],
         optional: [],

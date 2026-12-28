@@ -131,16 +131,12 @@ const GENERIC_HINTS: Record<string, string> = {
 
 /** The PATH entries doctor searches: an empty or relative entry is left
  * out, so only absolute directories are searched. A lookup by name in a
- * relative entry (the empty entry included, which names the directory the
- * lookup resolves against) resolves against THIS process's working
- * directory, the directory doctor was started in. That is often, but not
- * always, the repository being checked, and either way it is a directory
- * the caller can write in: a `git` or `python3` placed there would be the
- * one reported, and then the one `--version` is run. The same rule
- * `resolveGhOnPath` in `worktree/git.ts` follows for `gh`, and the same
- * reason `gitChildCwd` gives for starting a git child outside the
- * repository. The run counts the dropped entries (the entries `dirs` does
- * not hold) and warns about them once. */
+ * relative entry (the empty entry included) resolves against the directory
+ * doctor was started in, often the repository being checked: a `git` or
+ * `python3` among that repository's files would be the one reported, and
+ * then the one started. `resolveGhOnPath` in `worktree/git.ts` follows the
+ * same rule for `gh`. The run counts the dropped entries and warns about
+ * them once. */
 function pathDirs(pathEnv: string): string[] {
   return pathEnv.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
 }
@@ -162,6 +158,23 @@ function childEnvWithAbsolutePath(): NodeJS.ProcessEnv {
     env.PATH = absolute.join(path.delimiter);
   } else {
     delete env.PATH;
+  }
+  return env;
+}
+
+/** The environment of the python3 child: `childEnvWithAbsolutePath`
+ * without any `PYTHON*` variable except `PYTHONPYCACHEPREFIX`, the one the
+ * cache path depends on. The others (`PYTHONPATH`, `PYTHONHOME`,
+ * `PYTHONUSERBASE`) can name directories to load modules from, relative
+ * ones included, and python has already loaded `sitecustomize` from there
+ * and made the entries absolute before the first line of a `-c` program
+ * runs. So they are left out here and not filtered inside the program. */
+function python3ChildEnv(): NodeJS.ProcessEnv {
+  const env = childEnvWithAbsolutePath();
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("PYTHON") && name !== "PYTHONPYCACHEPREFIX") {
+      delete env[name];
+    }
   }
   return env;
 }
@@ -244,11 +257,11 @@ function resolvePyCacheTarget(
       python3Path,
       [
         "-c",
-        // `sys` is built in, so the empty first entry of `sys.path` (the
-        // child's current directory, where the target and its neighbours
-        // are) is dropped before `importlib` is imported: otherwise a
-        // package named `importlib` beside the target would be imported
-        // and run instead of the interpreter's own.
+        // `python3ChildEnv` keeps the environment from naming module
+        // directories; what is left is the empty first entry `-c` itself
+        // adds to `sys.path`, the child's current directory. `sys` is
+        // built in, so the entry is dropped before `importlib` is
+        // imported and the interpreter's own package is the one found.
         "import sys; sys.path[:] = [p for p in sys.path if p != '']; import importlib.util; print(importlib.util.cache_from_source(sys.argv[1]))",
         path.resolve(realCwd, target),
       ],
@@ -256,7 +269,7 @@ function resolvePyCacheTarget(
         cwd: realCwd,
         timeout: timeoutMs,
         encoding: "utf8",
-        env: childEnvWithAbsolutePath(),
+        env: python3ChildEnv(),
       },
     );
   } catch {
@@ -510,7 +523,7 @@ export async function doctor(
     // this run used the same filtered list, so the operator needs to know
     // the rule applied, not how many names were looked up under it.
     warnings.push(
-      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the directory doctor was started in, a directory the caller can write in`,
+      `relative or empty PATH entries were ignored for every lookup, the python3 lookup included (${String(ignoredPathEntries)} of ${String(pathEnv.split(path.delimiter).length)} entries): only absolute PATH directories are searched, since a lookup in one of the others resolves against the directory doctor was started in, often the repository being checked, whose files would then be run`,
     );
   }
   const tools: ToolCheck[] = [];
