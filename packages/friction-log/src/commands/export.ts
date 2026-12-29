@@ -1,14 +1,15 @@
 import {
   closeSync,
-  constants as fsConstants,
   fchmodSync,
   fstatSync,
   ftruncateSync,
-  openSync,
+  realpathSync,
   type Stats,
   writeFileSync,
 } from "node:fs";
+import { basename, dirname } from "node:path";
 import { FrictionDb, type ListFrictionsFilter } from "../db.js";
+import { openWriteTarget } from "../open-write-target.js";
 import { defaultDbPath } from "../paths.js";
 import type { Friction, FrictionSource, FrictionStatus } from "../types.js";
 import { parseAge } from "./list.js";
@@ -92,7 +93,9 @@ export function runExport(input: ExportCommandInput): ExportCommandOutput {
  * asked for this file) leaves the old content intact. A device, pipe or
  * socket (`/dev/null`, a piped `/dev/stdout`) is written as is, without a mode
  * change, and so is the file this process's own stdout or stderr is
- * redirected to.
+ * redirected to. A symbolic link at `path` that leads to any other regular
+ * file, or to nothing, is refused; an inherited descriptor (`/dev/fd/3`),
+ * which Linux presents as a link, is not such a link.
  */
 /**
  * `--out` spellings of this process's own stdout or stderr. They are written
@@ -116,10 +119,13 @@ export function writeOwnerOnlyFile(path: string, data: string): void {
     writeToStdStream(named, data);
     return;
   }
-  const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT, 0o600);
+  const { fd, stats: st } = openWriteTarget(path, {
+    mayFollowTo: (target, opened) =>
+      ownStdStream(target) !== undefined ||
+      isOwnDescriptorEntry(path, opened, target),
+  });
   let own: 1 | 2 | undefined;
   try {
-    const st = fstatSync(fd);
     own = ownStdStream(st);
     if (own === undefined) {
       if (st.isFile()) {
@@ -136,6 +142,40 @@ export function writeOwnerOnlyFile(path: string, data: string): void {
 
 function writeToStdStream(std: 1 | 2, data: string): void {
   (std === 1 ? process.stdout : process.stderr).write(data);
+}
+
+/**
+ * Whether the file just opened as `fd` through `path` is the one this process
+ * already holds as the descriptor `path` names: an entry of its own
+ * descriptor table, such as `/dev/fd/3` on Linux, where `/dev/fd` leads to
+ * `/proc/self/fd` and each entry is a link the kernel keeps. The path only
+ * says which descriptor to compare with. The opened file has to be that
+ * descriptor's file, and the descriptor cannot be `fd` itself, so a directory
+ * swapped after the open does not let through a file the process did not
+ * already hold under that number. Without `/proc/self/fd` (macOS, where
+ * `/dev/fd/N` is not a link) this is false.
+ */
+function isOwnDescriptorEntry(
+  path: string,
+  fd: number,
+  opened: Stats,
+): boolean {
+  const name = basename(path);
+  if (!/^\d+$/.test(name)) return false;
+  const named = Number(name);
+  if (named === fd) return false;
+  try {
+    if (
+      realpathSync.native(dirname(path)) !==
+      realpathSync.native("/proc/self/fd")
+    ) {
+      return false;
+    }
+    const held = fstatSync(named);
+    return held.dev === opened.dev && held.ino === opened.ino;
+  } catch {
+    return false;
+  }
 }
 
 /**
