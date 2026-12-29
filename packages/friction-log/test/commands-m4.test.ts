@@ -214,6 +214,7 @@ describe("mergeSinkOpts + parseSinkOpts", () => {
   // The argument may hold a credential, so a rejection names at most the key.
   it.each([
     ["no =", "ghp_SECRET", null],
+    ["no = after an option name and one letter", "tokens", null],
     ["no key", "=SECRET", null],
     ["a padded key", "token =SECRET", "token"],
     ["a header pasted as a pair", "Authorization: Bearer SECRET==", null],
