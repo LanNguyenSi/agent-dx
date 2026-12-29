@@ -346,6 +346,11 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
       (lock) => fs.writeFileSync(lock, record({ host: 5 })),
     ],
     [
+      "a time that is no string",
+      (lock) =>
+        fs.writeFileSync(lock, record({ time: ["2000-01-31T12:00:00Z"] })),
+    ],
+    [
       "a host longer than a host name",
       (lock) => fs.writeFileSync(lock, record({ host: "SECRET".repeat(50) })),
     ],
