@@ -81,7 +81,7 @@ export function runImport(input: ImportCommandInput): ImportCommandOutput {
           source: "import",
         };
         // The friction references the session, so the row has to exist first.
-        // It starts when the note was captured, not when it was imported.
+        // It starts when its earliest note was captured, not at the import.
         if (parsed.sessionId !== null) {
           db.ensureSession(parsed.sessionId, {
             startedAt: parsed.capturedAt,

@@ -455,6 +455,8 @@ export class FrictionDb {
         `INSERT INTO sessions (id, started_at, ended_at, project_paths, transcript_path, adapter)
          VALUES (@id, @startedAt, @endedAt, @projectPaths, @transcriptPath, @adapter)
          ON CONFLICT(id) DO UPDATE SET
+           started_at = CASE WHEN sessions.adapter = 'import'
+             THEN excluded.started_at ELSE sessions.started_at END,
            ended_at = excluded.ended_at,
            project_paths = excluded.project_paths,
            transcript_path = excluded.transcript_path,
@@ -473,12 +475,15 @@ export class FrictionDb {
   /**
    * Create a minimal sessions row for `id` if none exists yet, so a friction
    * can reference a session that was never scanned: `log --session <id>` for a
-   * live runtime session, `import` for the session a note names. Defaults:
-   * started_at = now, adapter = 'manual' (mirrors `frictions.source`).
-   * An existing row keeps everything, with one exception: a `manual` call
-   * turns an `import` placeholder into a `manual` one, because the session is
-   * now in use here (see getMostRecentSession). A later `upsertSession` from
-   * `scan` fills in the placeholder's metadata and keeps its `started_at`.
+   * live runtime session, `import` for the session a note names. `startedAt`
+   * defaults to now, `adapter` to 'manual' (mirrors `frictions.source`).
+   * A row that is not an `import` placeholder is left as it is. On a
+   * placeholder, a `manual` call makes it a `manual` row that starts at the
+   * time of the call, as if the import had not created it (see
+   * getMostRecentSession); an `import` call keeps the earlier of the stored
+   * start time and `startedAt`, and changes nothing without a `startedAt`.
+   * A later `upsertSession` from `scan` does the same as the `manual` call,
+   * with the metadata and the start time of the transcript.
    */
   ensureSession(
     id: string,
@@ -487,15 +492,20 @@ export class FrictionDb {
     this.db
       .prepare(
         `INSERT INTO sessions (id, started_at, adapter)
-         VALUES (?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET adapter = excluded.adapter
+         VALUES (@id, coalesce(@startedAt, @now), @adapter)
+         ON CONFLICT(id) DO UPDATE SET
+           adapter = excluded.adapter,
+           started_at = CASE WHEN excluded.adapter = 'manual'
+             THEN excluded.started_at
+             ELSE min(sessions.started_at, coalesce(@startedAt, sessions.started_at)) END
            WHERE sessions.adapter = 'import'`,
       )
-      .run(
+      .run({
         id,
-        opts.startedAt ?? new Date().toISOString(),
-        opts.adapter ?? "manual",
-      );
+        startedAt: opts.startedAt ?? null,
+        now: new Date().toISOString(),
+        adapter: opts.adapter ?? "manual",
+      });
   }
 
   getSession(id: string): Session | null {

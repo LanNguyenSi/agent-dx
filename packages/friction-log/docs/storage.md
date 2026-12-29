@@ -12,7 +12,7 @@ Schema v3: adds an index on `title`, `coalesce(tool_surface, '')` and `captured_
 
 ## Sessions
 
-`scan` stores a session with its metadata. `log --session <id>` and `import` (for the session a note names) create a bare row for an id the store does not have, so the friction can reference it. The `log` row starts at the time of the call. The `import` row starts when the first note imported for that session was captured (a note without a date gives the time of the import). A later `scan` of the session fills in the metadata and keeps that start time.
+`scan` stores a session with its metadata. `log --session <id>` and `import` (for the session a note names) create a bare row for an id the store does not have, so the friction can reference it. The `log` row starts at the time of the call. The `import` row starts when the earliest note imported for that session was captured; a note without a date gives the time of the import when it creates the row, and never moves the start of an existing one. An `import` row is a stand-in: `log --session` with that id restarts it at the time of the call, and a `scan` of the session takes the start time and the metadata of the transcript. A row from `scan` or `log` keeps its start time.
 
 `bilanz` without `--session` takes the most recent session. A row that `import` created ranks behind every other session whatever its date, so an import never moves `bilanz` off a session that `scan` or `log` stored; once `log --session` or `scan` uses the id, it counts like any other.
 

@@ -193,6 +193,22 @@ describe("schema v3: the recurrence lookup index", () => {
     }
   }
 
+  it("opens an up-to-date store while another connection holds the write lock", () => {
+    new FrictionDb(dbPath).close();
+    const holder = new Database(dbPath);
+    try {
+      holder.exec("BEGIN IMMEDIATE");
+      const db = new FrictionDb(dbPath);
+      try {
+        expect(db.listFrictions()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      holder.close();
+    }
+  }, 20_000);
+
   it.each([
     {
       from: 1,

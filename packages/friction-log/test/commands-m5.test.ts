@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runBilanz } from "../src/commands/bilanz.js";
 import { runFile } from "../src/commands/file.js";
 import { runLog } from "../src/commands/log.js";
+import { runScan } from "../src/commands/scan.js";
 import { loadConfig } from "../src/config.js";
 import { runImport, parseMarkdownContent } from "../src/commands/import.js";
 import {
@@ -474,6 +475,122 @@ describe("import of notes that name a session", () => {
     runLog({ title: "live", sessionId: "s-old", dbPath });
     expect((await runBilanz({ dbPath })).session.id).toBe("s-old");
   });
+
+  it.each([
+    { when: "older than it", capturedAt: CAPTURED },
+    { when: "in the future", capturedAt: "2099-02-01T00:00:00.000Z" },
+  ])(
+    "takes a logged import session by the time of the log, for a note $when",
+    async ({ capturedAt }) => {
+      const scanned = (id: string, startedAt: string) =>
+        withDb((db) =>
+          db.upsertSession({
+            id,
+            startedAt,
+            endedAt: null,
+            projectPaths: null,
+            transcriptPath: null,
+            adapter: "claude-code",
+          }),
+        );
+      scanned("s-other", EXISTING);
+      importNotes({
+        "a.md": note("a", [
+          "session_id: s-live",
+          `captured_at: "${capturedAt}"`,
+        ]),
+      });
+      const before = new Date().toISOString();
+      runLog({ title: "live", sessionId: "s-live", dbPath });
+      const after = new Date().toISOString();
+
+      const { session } = await runBilanz({ dbPath });
+      expect(session.id).toBe("s-live");
+      expect(session.startedAt >= before).toBe(true);
+      expect(session.startedAt <= after).toBe(true);
+
+      // A session that starts later takes over, as without the import.
+      scanned("s-newest", new Date(Date.now() + 60_000).toISOString());
+      expect((await runBilanz({ dbPath })).session.id).toBe("s-newest");
+    },
+  );
+
+  const EARLIER = "2026-01-05T00:00:00.000Z";
+  const FUTURE = "2099-02-01T00:00:00.000Z";
+  it.each([
+    {
+      order: "the later note first",
+      first: CAPTURED,
+      second: EARLIER,
+      start: EARLIER,
+    },
+    {
+      order: "the earlier note first",
+      first: EARLIER,
+      second: CAPTURED,
+      start: EARLIER,
+    },
+    {
+      order: "an undated note after a dated one",
+      first: FUTURE,
+      second: undefined,
+      start: FUTURE,
+    },
+    {
+      order: "a dated note after an undated one",
+      first: undefined,
+      second: CAPTURED,
+      start: CAPTURED,
+    },
+  ])(
+    "starts an import session at its earliest note: $order",
+    ({ first, second, start }) => {
+      for (const [name, capturedAt] of [
+        ["a", first],
+        ["b", second],
+      ] as const) {
+        importNotes({
+          [`${name}.md`]: note(name, [
+            "session_id: s-1",
+            ...(capturedAt ? [`captured_at: "${capturedAt}"`] : []),
+          ]),
+        });
+      }
+      expect(withDb((db) => db.getSession("s-1")?.startedAt)).toBe(start);
+    },
+  );
+
+  it.each([
+    { row: "an import", byImport: true },
+    { row: "a log", byImport: false },
+  ])(
+    "gives $row session the start of a scanned transcript only if import made it",
+    async ({ byImport }) => {
+      if (byImport) {
+        importNotes({
+          "a.md": note("a", ["session_id: s-1", `captured_at: "${CAPTURED}"`]),
+        });
+      } else {
+        runLog({ title: "live", sessionId: "s-1", dbPath });
+      }
+      const before = withDb((db) => db.getSession("s-1")!.startedAt);
+      const transcript = join(workDir, "s-1.jsonl");
+      writeFileSync(
+        transcript,
+        JSON.stringify({
+          type: "user",
+          timestamp: EXISTING,
+          message: { role: "user", content: "hello" },
+        }) + "\n",
+      );
+
+      await runScan({ sessionId: "s-1", transcriptPath: transcript, dbPath });
+
+      expect(withDb((db) => db.getSession("s-1")?.startedAt)).toBe(
+        byImport ? EXISTING : before,
+      );
+    },
+  );
 
   it("keeps an existing session as it is when a note names it", () => {
     runLog({ title: "live", sessionId: "s-1", dbPath });
