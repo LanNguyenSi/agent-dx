@@ -8,7 +8,7 @@ import type {
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
-import { noRedirect } from "./http.js";
+import { assertHeaderValue, noRedirect } from "./http.js";
 import { blankAsUnset } from "../paths.js";
 
 export interface AgentTasksOpts {
@@ -95,6 +95,7 @@ export class AgentTasksSink implements Sink {
       );
     }
     assertSinkUrl("agent-tasks", "apiBase", apiBase, parsed.allowHttp);
+    assertHeaderValue("agent-tasks", "token", `Bearer ${token}`);
     const url = `${apiBase.replace(/\/$/, "")}/api/projects/${encodeURIComponent(payload.projectId)}/tasks`;
     const timeoutMs = parsed.timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);

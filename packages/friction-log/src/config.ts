@@ -195,7 +195,13 @@ export function mergeSinkOpts(
 }
 
 const KV_PATTERN = /^([A-Za-z0-9_.-]+)=(.*)$/s;
-const KEY_PATTERN = /^[A-Za-z0-9_.-]+$/;
+/** Every option a sink reads. */
+const SINK_OPTION_NAMES = new Set(
+  (
+    "allowHttp apiBase apiKey assignee endpoint labels milestone mode " +
+    "priority projectId repo state teamId timeoutMs token"
+  ).split(" "),
+);
 
 /**
  * Parse repeated `--sink-opt key=value` CLI flags into a SinkConfig.
@@ -209,11 +215,11 @@ export function parseSinkOpts(pairs: string[]): SinkConfig {
     const m = KV_PATTERN.exec(pair);
     if (!m) {
       // The value may be a credential, so the argument is never echoed. Text
-      // before a "=" is named only when it reads as a key; without a "=" the
-      // whole argument may be the value.
+      // before a "=" is named only when it is a sink's option name; anything
+      // else may be part of the value.
       const eq = pair.indexOf("=");
       const name = eq === -1 ? "" : pair.slice(0, eq).trim();
-      const named = KEY_PATTERN.test(name) ? ` for key "${name}"` : "";
+      const named = SINK_OPTION_NAMES.has(name) ? ` for key "${name}"` : "";
       throw new Error(
         `friction-log: --sink-opt expected key=value${named} (a key holds only letters, digits, "_", "." and "-")`,
       );

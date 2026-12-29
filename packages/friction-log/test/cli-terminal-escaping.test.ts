@@ -615,6 +615,57 @@ describe("CLI messages quote no config text (real process)", () => {
     REAL_PROCESS_TEST_MS,
   );
 
+  // fetch itself quotes a header value it refuses. The URL is a loopback port
+  // that nothing is expected to listen on.
+  it.each([
+    ["agent-tasks", "config"],
+    ["agent-tasks", "environment"],
+    ["linear", "config"],
+    ["linear", "environment"],
+  ])(
+    "file --sink %s never prints a credential with a line break (from %s)",
+    (sink, source) => {
+      const db = join(dir, "credential.db");
+      const handle = new FrictionDb(db);
+      let id = 0;
+      try {
+        id = handle.insertFriction({ title: "t", source: "manual" }).id;
+      } finally {
+        handle.close();
+      }
+      const credential = `first${LF}${MARK}`;
+      const [option, variable, url] =
+        sink === "linear"
+          ? ["apiKey", "LINEAR_API_KEY", "endpoint"]
+          : ["token", "AGENT_TASKS_TOKEN", "apiBase"];
+      const configPath = join(dir, "credential.yml");
+      const section: Record<string, string> = {
+        [url]: "http://127.0.0.1:9",
+        teamId: "t",
+        projectId: "p",
+      };
+      if (source === "config") section[option] = credential;
+      writeFileSync(configPath, JSON.stringify({ sinks: { [sink]: section } }));
+      const r = cli(
+        [
+          "file",
+          String(id),
+          "--sink",
+          sink,
+          "--config",
+          configPath,
+          "--db",
+          db,
+        ],
+        { env: source === "config" ? {} : { [variable]: credential } },
+      );
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).not.toContain(MARK);
+      expect(r.stderr).toContain(`${sink} "${option}" holds a line break`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
   it(
     "init refuses an alias without an anchor without naming it",
     () => {
@@ -643,16 +694,42 @@ describe("CLI values from files and options are escaped (real process)", () => {
   const HOSTILE = `x${ESC}[2J${LF}friction-log: ok`;
   const ESCAPED = "x\\x1b[2J\\x0afriction-log: ok";
 
+  // "@blocked" stands for a path below a regular file, whose error quotes it.
   it.each([
     ["a friction id argument", ["rm", HOSTILE], 2],
     ["a failed search", ["search", `"${HOSTILE}`], 1],
     ["a failure no command catches", ["list", "--age", HOSTILE], 1],
-    ["an unreadable window", ["digest", "--group-by", "tool", "--last"], 1],
+    [
+      "an unreadable window",
+      ["digest", "--group-by", "tool", "--last", HOSTILE],
+      1,
+    ],
+    ["a failed log", ["log", "--title", "t", "--db", "@blocked"], 1],
+    ["a failed bilanz", ["bilanz", "--session", HOSTILE], 1],
+    ["a failed rm", ["rm", "1", "--db", "@blocked"], 1],
+    [
+      "a failed update",
+      ["update", "1", "--status", "open", "--db", "@blocked"],
+      1,
+    ],
+    ["a failed export", ["export", "--db", "@blocked"], 1],
+    [
+      "a failed init",
+      ["init", "--yes", "--sink", "linear", "--config", "@blocked"],
+      1,
+    ],
+    ["a failed import", ["import", "@blocked"], 1],
   ] as Array<[string, string[], number]>)(
     "%s is printed on one escaped line",
-    (name, args, status) => {
-      const full = name === "an unreadable window" ? [...args, HOSTILE] : args;
-      const r = cli([...full, "--db", join(dir, "esc.db")]);
+    (_name, args, status) => {
+      const blocker = join(dir, "blocker");
+      writeFileSync(blocker, "not a directory");
+      const full = args.map((a) =>
+        a === "@blocked" ? join(blocker, HOSTILE, "f") : a,
+      );
+      const db = full.includes("--db") ? [] : ["--db", join(dir, "esc.db")];
+      // init takes no --db.
+      const r = cli(full[0] === "init" ? full : [...full, ...db]);
       expect(r.status).toBe(status);
       const lines = expectNoRawControl(r.stderr).filter((l) => l !== "");
       expect(lines).toHaveLength(1);

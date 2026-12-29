@@ -217,6 +217,7 @@ describe("mergeSinkOpts + parseSinkOpts", () => {
     ["no key", "=SECRET", null],
     ["a padded key", "token =SECRET", "token"],
     ["a header pasted as a pair", "Authorization: Bearer SECRET==", null],
+    ["a padded base64 value", " SECRET==", null],
   ])("rejects a pair with %s without its value", (_name, pair, key) => {
     let message = "";
     try {
@@ -1974,17 +1975,50 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
     },
   );
 
-  it("cancels the body of a refused redirect", async () => {
-    const cancel = vi.fn();
+  it.each([
+    ["cancels the body", () => undefined],
+    [
+      "reports the redirect although the cancel fails",
+      () => Promise.reject(new Error("cancel failed")),
+    ],
+  ])("%s of a refused redirect", async (_name, outcome) => {
+    const cancel = vi.fn(outcome);
     const body = new ReadableStream({ cancel });
     const fetchSpy = async (): Promise<Response> =>
       new Response(body, { status: 302 });
-    await captureRejection(
+    const message = await captureRejection(
       sinkFor("agent-tasks", fetchSpy).file(fakeFriction, fakeRendered, {
         sinkOpts: optsForSite("agent-tasks", "https://configured.example"),
       }),
     );
+    expectRefusal(message, "agent-tasks", 302);
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  // What a header can carry: blanks at the end are dropped by fetch, Latin-1
+  // passes, control characters and code points above 255 do not.
+  it.each([
+    ["a trailing line break", "T\n", true],
+    ["a Latin-1 letter", "T\u00e9", true],
+    ["a control character", "T\u0001x", false],
+    ["a code point above 255", "T\u0100", false],
+  ])("a token with %s", async (_name, token, sent) => {
+    const fetchSpy = vi.fn(
+      async (): Promise<Response> => new Response(TASK_OK, { status: 200 }),
+    );
+    const run = sinkFor("agent-tasks", fetchSpy).file(
+      fakeFriction,
+      fakeRendered,
+      {
+        sinkOpts: {
+          ...optsForSite("agent-tasks", "https://configured.example"),
+          token,
+        },
+      },
+    );
+    if (sent) await run;
+    else await expect(run).rejects.toThrow('agent-tasks "token" holds');
+    expect(fetchSpy).toHaveBeenCalledTimes(sent ? 1 : 0);
   });
 
   it("runFile against a redirecting server refuses and leaves the friction unfiled", async () => {

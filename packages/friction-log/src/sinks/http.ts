@@ -31,3 +31,20 @@ export function noRedirect(
     return response;
   };
 }
+
+/** Refuses a credential that an HTTP header cannot carry, before any request:
+ * `fetch` quotes such a value in its own error. `header` is the header value
+ * as it will be sent; blanks and line breaks at its ends are dropped by
+ * `fetch` and so are accepted. */
+export function assertHeaderValue(
+  sink: string,
+  option: string,
+  header: string,
+): void {
+  const sent = header.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+  if (/[^\t\x20-\x7e\x80-\xff]/.test(sent)) {
+    throw new Error(
+      `friction-log: ${sink} "${option}" holds a line break or another character an HTTP header cannot carry`,
+    );
+  }
+}
