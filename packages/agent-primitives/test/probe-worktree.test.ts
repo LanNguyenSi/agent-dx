@@ -749,6 +749,78 @@ describe("probe(): worktree isolation, killed and survived on a clean tree", () 
   });
 }, 30000);
 
+describe("probe(): the calling environment does not choose the repository", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    {
+      name: "worktree isolation, -r",
+      isolation: "worktree" as const,
+      patch: false,
+      workTreeToo: false,
+    },
+    {
+      name: "worktree isolation, -p",
+      isolation: "worktree" as const,
+      patch: true,
+      workTreeToo: false,
+    },
+    {
+      name: "inplace, -p, with GIT_WORK_TREE above the repository",
+      isolation: "inplace" as const,
+      patch: true,
+      workTreeToo: true,
+    },
+  ])(
+    "gives its own result and leaves the other repository alone ($name)",
+    async ({ isolation, patch, workTreeToo }) => {
+      useLockDir();
+      const base = makeTmpDir();
+      const own = path.join(base, "own");
+      const other = path.join(base, "other");
+      fs.mkdirSync(own);
+      fs.mkdirSync(other);
+      initRepo(own);
+      initRepo(other);
+      fs.writeFileSync(path.join(other, "other.txt"), "other\n");
+      git(other, ["add", "-A"]);
+      git(other, ["-c", "commit.gpgsign=false", "commit", "-qm", "other"]);
+
+      const patchPath = path.join(base, "mutant.diff");
+      fs.writeFileSync(
+        path.join(own, "fixture.js"),
+        FIXTURE_JS.replace("return n > 0;", "return false;"),
+      );
+      fs.writeFileSync(patchPath, gitOutput(own, ["diff"]));
+      git(own, ["checkout", "-q", "--", "fixture.js"]);
+
+      const otherBefore = hashGitMetadata(other);
+      vi.stubEnv("GIT_DIR", path.join(other, ".git"));
+      vi.stubEnv("GIT_INDEX_FILE", path.join(other, ".git", "index"));
+      if (workTreeToo) vi.stubEnv("GIT_WORK_TREE", base);
+
+      const result = await probe(
+        baseOptions(own, {
+          isolation,
+          ...(patch
+            ? { form: "patch", patchPath, line: undefined }
+            : undefined),
+        }),
+      );
+      vi.unstubAllEnvs();
+
+      expect(result.warnings).toEqual([]);
+      expect(result.status).toBe("killed");
+      expect(result.isolation.mode).toBe(isolation);
+      expect(hashGitMetadata(other)).toEqual(otherBefore);
+      expect(fs.readFileSync(path.join(own, "fixture.js"), "utf8")).toBe(
+        FIXTURE_JS,
+      );
+    },
+    30000,
+  );
+});
+
 /** A `-p` patch whose applied result is "the target file no longer
  * exists": built via `git rm` + `git diff --cached` against `repo`'s own
  * committed content (mirrors `probe.test.ts`'s own `deletionPatch`),

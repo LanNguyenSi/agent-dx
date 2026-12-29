@@ -363,6 +363,10 @@ export interface RestoreState {
 
 const DEFAULT_SIGNAL_SETTLE_BOUND_MS = 2000;
 
+/** The longest delay `AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS` can add to
+ * the signal handler. */
+const MAX_TEST_HANDLER_DELAY_MS = 2000;
+
 /** How long the signal handler waits for the child it just killed to
  * actually settle before it restores anyway. A `SIGKILL`ed process group
  * is gone in milliseconds, so this is only ever reached when something
@@ -370,11 +374,11 @@ const DEFAULT_SIGNAL_SETTLE_BOUND_MS = 2000;
  * better than leaving the target mutated, and the restore is verified by
  * hash either way.
  *
- * Overridable via `AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS`, an
- * internal test seam (undocumented, not a CLI flag): a real test of the
- * past-the-bound path needs an out-of-group writer that outlives the
- * bound, and shortening the bound itself keeps that test in
- * milliseconds instead of seconds. Production code never sets it.
+ * `AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS` exists for the package's
+ * own tests (not a CLI flag): a real test of the past-the-bound path
+ * needs an out-of-group writer that outlives the bound, and shortening
+ * the bound itself keeps that test in milliseconds instead of seconds.
+ * It can only shorten the bound.
  *
  * Whatever the source, the bound always stays below `exec.ts`'s stdio
  * watch bound: past that bound `exec.ts` tears the pipes down itself
@@ -387,7 +391,7 @@ export function signalSettleBoundMs(): number {
   if (override !== undefined) {
     const parsed = Number(override);
     if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.min(parsed, ceiling);
+      return Math.min(parsed, DEFAULT_SIGNAL_SETTLE_BOUND_MS, ceiling);
     }
   }
   return Math.min(DEFAULT_SIGNAL_SETTLE_BOUND_MS, ceiling);
@@ -501,19 +505,22 @@ export function installCrashHandlers(
         // confirm" so the marker-retention path below is the safe one.
         closedInTime = false;
       }
-      // Test-only seam (undocumented, not a CLI flag): artificially
-      // slows this handler's own restore-then-exit, after the child is
-      // already killed and waited for, so a test can force the race
-      // this function's mutual exclusion with the normal control flow
-      // exists to remove. Production code never sets it; the delay
-      // lands after `abortInFlight`/`waitForInFlight` so it never
-      // widens the window a real signal handler leaves the target
-      // mutated for.
+      // `AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS`, for the package's own
+      // tests (not a CLI flag), capped at `MAX_TEST_HANDLER_DELAY_MS`:
+      // artificially slows this handler's own restore-then-exit, after
+      // the child is already killed and waited for, so a test can force
+      // the race this function's mutual exclusion with the normal
+      // control flow exists to remove. The delay lands after
+      // `abortInFlight`/`waitForInFlight` and before the restore below,
+      // so it lengthens the time the target stays mutated by at most
+      // the cap.
       const testDelayMs = Number(
         process.env.AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS ?? "0",
       );
       if (Number.isFinite(testDelayMs) && testDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, testDelayMs));
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(testDelayMs, MAX_TEST_HANDLER_DELAY_MS)),
+        );
       }
       const state = getRestoreState();
       let outcome: CrashHandlerOutcome | null = null;

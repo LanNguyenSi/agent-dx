@@ -457,6 +457,15 @@ this a check's own worker would outlive the Ctrl-C that ended the CLI.
 `probe` owns the two signals for as long as it runs, since it also has a
 mutated file to restore and a lock to release before the process may end.
 
+The environment variable `AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS` exists for
+the package's own tests: a positive number of milliseconds that shortens how
+long the pipes of a run that settled early are still watched (10000 ms by
+default), and with it, when below 2000 ms, the wait on a signal. A larger
+value changes nothing. `probe` has two more variables of this kind,
+`AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS` and
+`AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS`, which `verify` does not read (see
+[`probe`](probe.md#signals-locks-and-recovery)).
+
 The exported `verify()` reports a run stopped that way rather than
 guessing at it: the check that was running becomes `status: "error"` with
 a failure naming the abort (never a synthesized `exit code null`

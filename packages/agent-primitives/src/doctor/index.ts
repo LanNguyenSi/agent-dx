@@ -1149,8 +1149,7 @@ interface ScratchWorktreeRegistry {
 /** One `git worktree list --porcelain` run at `root` through `gitPath`,
  * with or without `-z`. Started the way the package's other git children
  * that name a repository are (`gitDirArgs` and `gitChildCwd`, as in
- * `verify/evidence.ts` and `worktree/git.ts`; `probe`'s own git calls are
- * not among them and keep their own gap): `root` is named by `-C` as an
+ * `verify/evidence.ts` and `worktree/git.ts`): `root` is named by `-C` as an
  * absolute path, the child starts beside the running node binary, and the
  * environment that selects a repository (`GIT_DIR` and friends, through
  * `withoutRepoSelectionEnv`) is not passed on. Without that last part a

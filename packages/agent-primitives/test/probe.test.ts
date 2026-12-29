@@ -5234,6 +5234,38 @@ describe("installCrashHandlers(): re-entrancy", () => {
       exitSpy.mockRestore();
     }
   });
+
+  it("holds the exit for at most 2000 ms when AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS asks for more", async () => {
+    const exitCalls: number[] = [];
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      exitCalls.push(code ?? 0);
+      return undefined as never;
+    }) as never);
+    vi.stubEnv("AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS", "600000");
+    vi.useFakeTimers();
+    const crashHandlers = installCrashHandlers(
+      () => null,
+      () => {},
+      () => {},
+      async () => true,
+      true,
+      async () => {},
+    );
+    try {
+      process.emit("SIGTERM" as never);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(exitCalls).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(exitCalls).toEqual([143]);
+    } finally {
+      crashHandlers.remove();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      exitSpy.mockRestore();
+    }
+  });
 });
 
 describe("signalSettleBoundMs(): clamped below exec's stdio watch bound", () => {
@@ -5268,13 +5300,20 @@ describe("signalSettleBoundMs(): clamped below exec's stdio watch bound", () => 
     expect(signalSettleBoundMs()).toBe(150);
   });
 
-  it("clamps an override at or above the watch bound to just below it, so a settle wait can never outlast exec's give-up", () => {
-    setEnv(WATCH, undefined);
-    setEnv(SETTLE, "10000");
-    expect(signalSettleBoundMs()).toBe(stdioWatchBoundMs() - 1);
-    setEnv(SETTLE, "600000");
-    expect(signalSettleBoundMs()).toBe(stdioWatchBoundMs() - 1);
-  });
+  it.each([
+    { settle: "3000", watch: undefined, watchMs: 10000, settleMs: 2000 },
+    { settle: "600000", watch: "600000", watchMs: 10000, settleMs: 2000 },
+    { settle: undefined, watch: "600000", watchMs: 10000, settleMs: 2000 },
+    { settle: "5000", watch: "300", watchMs: 300, settleMs: 299 },
+  ])(
+    "an override never lengthens a wait (settle $settle, watch $watch)",
+    ({ settle, watch, watchMs, settleMs }) => {
+      setEnv(SETTLE, settle);
+      setEnv(WATCH, watch);
+      expect(stdioWatchBoundMs()).toBe(watchMs);
+      expect(signalSettleBoundMs()).toBe(settleMs);
+    },
+  );
 
   it("clamps the default too when the watch bound itself is shortened", () => {
     setEnv(SETTLE, undefined);

@@ -186,20 +186,22 @@ const STREAM_FLUSH_GRACE_MS = 250;
  * `onStdioClosed` (see `stdioGivenUp` below), so whatever was still
  * holding the pipes is treated as never closing.
  *
- * Overridable via `AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS`, an internal
- * test seam (undocumented, not a CLI flag) that lets a test of the
- * give-up path run in milliseconds. Production code never sets it. */
+ * `AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS` exists for the package's own
+ * tests (not a CLI flag), so that a test of the give-up path runs in
+ * milliseconds. It can only shorten the bound. */
 const DEFAULT_STDIO_WATCH_BOUND_MS = 10_000;
 
 /** The effective stdio watch bound: `DEFAULT_STDIO_WATCH_BOUND_MS`
- * unless the test seam above shortens it. Exported so a caller that
+ * unless the test variable above shortens it. Exported so a caller that
  * waits on `onStdioClosed` can clamp its own settle bound below this
  * one instead of duplicating the assumption. */
 export function stdioWatchBoundMs(): number {
   const override = process.env.AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS;
   if (override !== undefined) {
     const parsed = Number(override);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(parsed, DEFAULT_STDIO_WATCH_BOUND_MS);
+    }
   }
   return DEFAULT_STDIO_WATCH_BOUND_MS;
 }

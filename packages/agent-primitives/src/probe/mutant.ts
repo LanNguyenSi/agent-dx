@@ -6,6 +6,7 @@ import {
   gitDirArgs,
   scratchGitEnv,
   withoutDiffOptsEnv,
+  withoutRepoSelectionEnv,
 } from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { createHash } from "node:crypto";
@@ -785,7 +786,7 @@ async function computeAppliedDiffExcerpt(
       {
         ...runOptions,
         cwd: gitChildCwd(),
-        env: withoutDiffOptsEnv(),
+        env: withoutDiffOptsEnv(withoutRepoSelectionEnv()),
         logDir: diffDir,
       },
     );
@@ -1525,6 +1526,9 @@ export function applyPatchForReal(
     ),
     {
       cwd: gitChildCwd(),
+      // Without this, `GIT_WORK_TREE` would make git apply the patch in
+      // another tree than the one `-C` names.
+      env: withoutRepoSelectionEnv(),
       logDir,
       timeoutMs: gitApply.timeoutMs ?? DEFAULT_GIT_APPLY_TIMEOUT_MS,
       ...(gitApply.signal ? { signal: gitApply.signal } : {}),
