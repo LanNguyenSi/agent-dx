@@ -36,11 +36,14 @@ spec directory anywhere else (the root itself, another directory, one deeper
 inside the root), and the `bindings-log` lint rule reports one as
 `spec-off-layout` at `proposed` and under `--final` (see [lint.md](lint.md));
 the name of the directory is not compared with the `id`. Repo-wide settings
-live in `.spec-gate/`. Every verb that names the layout (`intake`, `propose`,
-`lint`, `repo-check`, `approve-check`) reads the root through one
-resolver, from the settings at the commit it measures against, never from the
-head of a pull request; `closure` reads no root and takes the spec directory
-it is given.
+live in `.spec-gate/`. `intake file`, `intake github`, `propose`, the
+`bindings-log` rule of `lint`, `approve-check` and `doctor` read the root
+from the settings at a commit of the reference side (the commit intake
+fetches, the default ref or the pull request base), never from the head of a
+pull request; `repo-check` also reads it at the diff base and at HEAD, to
+report a changed root; `answer`, `bind`, `coldread archive` and
+`intake file --check` read it from the work tree, for placement only;
+`closure` reads no root and takes the spec directory it is given.
 
 | File | Content |
 |---|---|

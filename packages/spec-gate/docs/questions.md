@@ -1,8 +1,10 @@
 # Questions, answers and status
 
 The three state verbs for `questions.json`. The file format (a `questions`
-list and an optional `answers` list, at most one answer per question, every
-question of any class carrying a reasoned `recommended` option) is in
+list and an optional `answers` list, at most one answer per question, and an
+optional `recommended` option with a one-line `recommended_reason`, allowed
+on any question of any class; the full lint profile warns when a question
+carries no recommendation or a recommendation with no reason) is in
 [docs/formats.md](formats.md); the lint rules that read answers
 (`residual-open`, `dc-unanswered`, `dc-self-reported`, `dc-provisional`,
 `question-budget`, `question-recommendation`) are in [docs/lint.md](lint.md). All three verbs read
@@ -88,8 +90,8 @@ One answer of `--answer <text>` or `--accept-recommended` exactly (or
 - `--answer <text>` is the free answer; `--option <label>` says which option
   label it chose and must be a label of that question.
 - `--accept-recommended` answers with the question's `recommended` label
-  (the `option` field carries the same label). A question of any class carries
-  a recommendation, so it answers a question of any class that has one; it is
+  (the `option` field carries the same label). The recommendation is optional
+  in the format, so it answers a question of any class that has one; it is
   refused on a question with no recommendation, and it never takes the first
   option.
 - `--comment-url <url>` records the comment that carries the answer; it is

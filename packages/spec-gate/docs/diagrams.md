@@ -108,7 +108,7 @@ The same life as a list:
 
 ```mermaid
 flowchart TD
-  S["spec-gate approve-check<br/>--repo --default-ref --github-repo --pr [--merged]"] --> V{"Arguments, --pr and<br/>GITHUB_TOKEN usable?"}
+  S["spec-gate approve-check<br/>--repo --default-ref --github-repo --pr<br/>[--base] [--api-url] [--merged]"] --> V{"Arguments, --pr and<br/>GITHUB_TOKEN usable?"}
   V -->|no| R2["exit 2, no report"]
   V -->|yes| C{"Spec directory, default ref<br/>and git inputs usable?"}
   C -->|no| R2
@@ -146,12 +146,15 @@ The same flow as a list:
 1. The verb checks its arguments, the pull request number and the
    `GITHUB_TOKEN` environment variable. A problem is exit 2 and no report.
 2. The check refuses, also with exit 2 and no report, when the spec directory
-   is not `specs/<name>` or is a link, the default ref does not name a commit
-   or a git input does not resolve.
+   is not `<root>/<name>`, with `<root>` the spec root of the settings at the
+   default ref (`specs_root` in `.spec-gate/config.yaml`, `specs` by default),
+   or is a link, the default ref does not name a commit or a git input does
+   not resolve.
 3. It asks the host for its facts: the pull request, its reviews, whether a
-   review is enforced for `specs/` and `.spec-gate/`, the last change under
-   `.spec-gate/`. A host error is not a refusal: every condition that needed
-   the fact is `host-failed`, and the exit code is 1.
+   review is enforced for that spec root of the settings at the default ref
+   and for `.spec-gate/`, the last change under `.spec-gate/`. A host error
+   is not a refusal: every condition that needed the fact is `host-failed`,
+   and the exit code is 1.
 4. A shallow repository fails conditions 2, 4, 7 and 8 with
    `shallow-repository` in open mode, and also conditions 1 and 3 in merged
    mode; nothing is measured in it.
