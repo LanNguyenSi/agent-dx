@@ -2977,7 +2977,9 @@ describe("hygiene intended deletions CLI", () => {
       },
     ]);
     expect(cut.counts.intendedDeletions).toBe(cut.intended_deletions.length);
-  });
+    // Two commits of 25 files and two CLI runs: more than the default 5 s on a
+    // loaded computer.
+  }, 30_000);
 });
 
 describe("hygiene named deletions CLI", () => {

@@ -24,8 +24,8 @@ The commands, grouped by the job they do:
 - **Run checks without the noise.** `verify` runs named checks (`build`,
   `typecheck`, `lint`, `test`, or a repository preset) and reports a bounded
   summary, optionally with one evidence record per check. `guard` runs a
-  command under a time limit and a memory cap in its own process group and
-  cleans up what it left running.
+  command under a time limit, a memory cap and a soft limit on the size of its
+  log in its own process group and cleans up what it left running.
 - **Keep commits clean.** `hygiene` refuses backup files, rewrites of files that
   may only be extended, and dropped test cases. `drift` finds prose and
   comments that still mention an identifier a change deleted or renamed.
@@ -151,7 +151,7 @@ command that is itself a compiler or type check needs `--no-build-detect` (see
 - [`patch`](docs/patch.md): all-or-nothing exact-text edits, the matching
   tiers, refusals, the branch guard and the result shape.
 - [`guard`](docs/guard.md): bounded runs for repros, hangs and fuzz loops:
-  timeout, memory cap, leftovers and the exit codes.
+  timeout, memory cap, log limit, leftovers and the exit codes.
 - [`snapshot`](docs/snapshot.md): read-only checkout fingerprints.
 - [`delta`](docs/delta.md): compare the same checkout with a saved snapshot.
 - [`worktree`](docs/worktree.md): create, list, remove and sweep linked worktrees

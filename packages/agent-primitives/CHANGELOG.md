@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`guard` limits the size of its log.** The new option `--max-log-mib <n>` (default 1024) ends the command's process group when the log with its stdout and stderr grows past the limit, with reason `log_cap` and exit code `121`; `limits.maxLogMiB` in the result names the limit. The command still writes to the log directly, and the size is read from `guard`'s open descriptor, so unlinking the log does not get around it. It is looked at every 100 ms, apart from the memory poll and `ps`, and once more after the command is ended or has ended. The limit is soft: more can be written between two checks. Upgrade note: the default applies to every run, so a command that writes more than 1024 MiB to its output now ends with `121`; pass a larger `--max-log-mib` for such a run. A caller of `guard()` can set `maxLogMiB`; it has the same default.
+
 ### Changed
 
 - **The three environment variables of the package's own tests can only shorten a wait.** `AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS` is capped at 10000 ms, `AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS` at 2000 ms (still below the watch bound) and `AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS` at 2000 ms. Before, each took a longer value as given, the settle bound up to the watch bound.

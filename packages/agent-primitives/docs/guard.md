@@ -1,8 +1,8 @@
 # `guard`
 
-Run one command under a wall-clock timeout and a memory cap, in a process
-group of its own, and leave nothing of it running. Part of the
-[agent-primitives](../README.md) CLI.
+Run one command under a wall-clock timeout, a memory cap and a limit on the
+size of its log, in a process group of its own, and leave nothing of it
+running. Part of the [agent-primitives](../README.md) CLI.
 
 Use it for any run that can hang or grow without bound: a repro against an
 adversarial fixture, a hang probe, a fuzz loop, a test of code that spawns
@@ -11,7 +11,7 @@ started keeps running and a runaway allocation can exhaust the host. `guard`
 replaces the per-run shell script that otherwise gets copied between runs.
 
 ```bash
-agent-primitives guard <timeout-s> <max-rss-MiB> -- <cmd> [args...]
+agent-primitives guard <timeout-s> <max-rss-MiB> [--max-log-mib <n>] -- <cmd> [args...]
 agent-primitives guard 60 512 -- npm test
 agent-primitives guard 20 256 --poll-ms 100 -- node fuzz.js --seed 7
 ```
@@ -28,6 +28,9 @@ Global flags (`-f`, `-C`, `-m`, `-l`, `--json`) come before `guard`.
   `ps -A` every `--poll-ms` (default 200, 20 to 60000), because `ulimit -v`
   does not bind children on macOS. At the cap the whole group is ended with
   `SIGKILL`.
+- **Log limit** (`--max-log-mib <n>`, a positive number of MiB, default
+  1024): when the log with the command's output is larger than this, the whole
+  group is ended with `SIGKILL` (see [The log limit](#the-log-limit)).
 
 ### The cap is the sum over the tree, not per process
 
@@ -48,6 +51,27 @@ before the next sample sees it; the kill then lands late, not never. Keep
 fixture known to be memory-hungry. A command whose whole run is shorter than
 one interval is never sampled.
 
+### The log limit
+
+The command writes its stdout and stderr straight to the log file (no pipe in
+between), so the limit is kept by looking at the file's size: every 100 ms on a
+timer of its own, not at the pace of `--poll-ms`, and with no use of `ps`. The
+size is read from `guard`'s open descriptor, so a command that unlinks or
+renames its log is still held to the limit. Once the command and what it left
+running are ended, the size is looked at once more: a run whose log is larger
+than the limit then ends with `log_cap`, also when the command had already
+exited, or a timeout, the memory cap or an abort had ended it, before the
+timer looked. A log of exactly the limit is within it.
+
+The limit is **soft**: more can be written between two looks, and between the
+look that sees it passed and the kill. A command that prints as fast as the
+disk takes it can leave a log well above the limit, so leave room for that on
+the disk. A look that is due while `ps` is being read waits for that read (see
+below). The limit covers this log only, not other files the command writes,
+and a process `guard` never found (see [A child that calls
+`setsid`](#a-child-that-calls-setsid)) can go on writing to the log after
+`guard` returned.
+
 ### How late `guard` itself can be
 
 The timeout is a separate timer, but it runs on the same thread as the `ps`
@@ -59,7 +83,10 @@ stop after about 1 s, and when the read fails the group is killed at once
 without it. With a healthy `ps` the kill lands milliseconds after the
 timeout; with a `ps` that hangs it lands about 1.25 s after it at most, plus
 whatever else the host delays. At the memory cap the poll that saw the cap
-kills from its own table, without another read.
+kills from its own table, without another read. At the log limit `guard` reads
+the table and kills as at the timeout. The log's timer runs on the same thread:
+a poll's read holds it back, with a hanging `ps` for as long as that read's
+bound (up to 5 s).
 
 From the first terminal event on (a limit, an abort, or the command's exit)
 every read of the table shares one budget of about 2 s: each `ps` call is
@@ -93,8 +120,8 @@ looked at again.
 
 `ps` can fail exactly when it matters: under fork pressure there is no pid
 left to start it with. `guard` therefore never tries a read again before it
-kills. The timeout, an abort before the command ended, and the command's exit
-each read the table once (at the memory cap the poll's own table serves);
+kills. The timeout, the log limit, an abort before the command ended, and the
+command's exit each read the table once (at the memory cap the poll's own table serves);
 when that read fails, the group is killed at once without it (that needs no
 table), and the further tries only look for processes that had left the
 group. A failed read is tried up to four times in all, with a pause of 50,
@@ -102,8 +129,8 @@ group. A failed read is tried up to four times in all, with a pause of 50,
 
 What is reported then:
 
-- **At the timeout or an abort before the command ended**: the group's
-  members were killed unseen and are not listed. If a later try answers,
+- **At the timeout, the log limit or an abort before the command ended**: the
+  group's members were killed unseen and are not listed. If a later try answers,
   the processes outside the group it shows are killed and listed under
   `killed`. If none answers, the processes outside the group that the last
   readable table showed are killed by pid, and those the kill reached are
@@ -185,6 +212,9 @@ the abort call returns:
   read is made. The result's `reason` is `aborted`, and what was found and
   killed after the exit is listed under `killed`.
 
+In both cases the `reason` is `log_cap` instead when the log is larger than its
+limit at the end.
+
 Reads are synchronous, so an abort or a signal takes effect between two
 reads, up to one read late: a poll's read is bounded at 5 s (and by the time
 left to the timeout), a read at a limit at about 1 s, and a read after the
@@ -198,6 +228,7 @@ table ever showed is not reached by an abort.
 | `124` | wall-clock timeout (the same code coreutils `timeout` uses) | `timeout` |
 | `123` | memory cap exceeded | `rss_cap` |
 | `122` | the command ended and left processes running | `leftover` |
+| `121` | the log passed its limit (`--max-log-mib`) | `log_cap` |
 | `130` | `guard()` was aborted through its `signal` and killed the group (API only; the CLI never reports it, see below) | `aborted` |
 | `2` | `guard` could not run, or could not check for leftovers: usage error, `ps` unusable, command could not be started, `ps` unreadable after the command ended | `usage_error`, `ps_unavailable`, `spawn_failed`, `unsupported_platform`, `leftover_check_failed` |
 | any other | the command's own exit code, passed through (`128` plus the signal number for a command a signal ended) | `child_exit`, or `none` for `0` |
@@ -209,15 +240,18 @@ and no envelope, like every command of this CLI (see
 `aborted` is therefore only seen by a program that calls `guard()` with an
 `AbortSignal`.
 
-If more than one thing happened the order is: the first of timeout, memory
-cap and abort (an abort after the command ended included), then leftover,
-then `leftover_check_failed`, then the command's own code. A leftover wins
+If more than one thing happened the order is: the log limit (whenever the log
+is larger than it at the end), then the first of timeout, memory cap and abort
+(an abort after the command ended included), then leftover, then
+`leftover_check_failed`, then the command's own code. When a timeout, the
+memory cap or an abort came before the log was seen to be over its limit, a
+warning in the `log_cap` result names it. A leftover wins
 over the command's own failure code, because the leftover is the part nobody
-would otherwise see. A wrapped command that itself exits `2`, `122`, `123`,
-`124` or `130` is indistinguishable by exit code alone; the envelope's `reason`
+would otherwise see. A wrapped command that itself exits `2`, `121`, `122`,
+`123`, `124` or `130` is indistinguishable by exit code alone; the envelope's `reason`
 tells them apart (`child_exit` against `usage_error`, `ps_unavailable`,
-`spawn_failed`, `leftover_check_failed`, `timeout`, `rss_cap`, `leftover`; a
-`130` from a signal to the CLI has no envelope at all).
+`spawn_failed`, `leftover_check_failed`, `timeout`, `rss_cap`, `log_cap`,
+`leftover`; a `130` from a signal to the CLI has no envelope at all).
 
 ## Result
 
@@ -226,7 +260,7 @@ and left nothing), `fail` (anything else that ran) or `error` (it could not
 run, or its leftovers could not be checked). Besides the common fields:
 
 - `reason`, `exitCode` (what `guard` exits with) and `childExitCode`.
-- `limits`: `timeoutMs`, `maxRssMiB`, `pollMs`.
+- `limits`: `timeoutMs`, `maxRssMiB`, `maxLogMiB`, `pollMs`.
 - `peakRssMiB`, `peakProcessRssMiB`, `polls`, `failedPolls` (polls where `ps`
   could not be read; the cap was not checked at those, and `warnings` says so).
 - `killed` / `killedCount`: every process ended because of a limit or an
@@ -234,7 +268,9 @@ run, or its leftovers could not be checked). Besides the common fields:
   looks found and killed.
 - `leftovers` / `leftoverCount`: every process ended after the command ended
   on its own, as a table showed it. A process is listed in exactly one of
-  these two lists.
+  these two lists. When the log limit was seen passed only after the command
+  had ended on its own, what was still alive is listed here, though the
+  `reason` is `log_cap`.
 - `survivors` / `survivorCount`: still alive at the last look after the kill
   sweeps; each is also in one of the two lists above.
 - Each entry is `{ pid, pgid, rssMiB, inGroup, command }`; a list is cut at
@@ -276,8 +312,9 @@ run, or its leftovers could not be checked). Besides the common fields:
   the log named in `logs`, which is there whenever the command ran (also for
   `leftover_check_failed`).
 
-The command's output is written to that log without a size bound: a command
-that prints without end is stopped by the timeout, not by `guard`.
+A command that prints without end is stopped at the log limit, if not by the
+timeout first. The limit is soft, so the log can end up larger than it (see
+[The log limit](#the-log-limit)).
 
 ## Platforms
 
