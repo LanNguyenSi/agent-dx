@@ -9,8 +9,9 @@ import { runInit } from "../src/commands/init.js";
 // file-wide and replaces the real spawn, so it cannot host a `which` that
 // actually hangs.
 
-/** The stub `which` sleeps far past the bound, so a run that waits for it is
- * caught by the upper assertion below. */
+/** The stub `which` sleeps far past the bound and ignores SIGTERM (an ignored
+ * signal stays ignored across exec), so a run that waits for it is caught by
+ * the upper assertion below. */
 const STUB_SLEEP_S = 30;
 /** The bound under test (the lookup's own 5 s) plus room for a loaded runner. */
 const BOUND_MAX_MS = 15_000;
@@ -21,9 +22,13 @@ let savedPath: string | undefined;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "friction-log-gh-timeout-"));
-  writeFileSync(join(dir, "which"), `#!/bin/sh\nexec sleep ${STUB_SLEEP_S}\n`, {
-    mode: 0o755,
-  });
+  writeFileSync(
+    join(dir, "which"),
+    `#!/bin/sh\ntrap "" TERM\nexec sleep ${STUB_SLEEP_S}\n`,
+    {
+      mode: 0o755,
+    },
+  );
   chmodSync(join(dir, "which"), 0o755);
   savedPath = process.env.PATH;
   // Absolute, because a relative PATH entry is resolved against the child's

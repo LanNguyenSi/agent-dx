@@ -350,11 +350,11 @@ function suggestSink(d: InitDetected): InitDefaultSink {
 
 /** How long the `which gh` lookup of `defaultDetect` may take. `which` is
  * normally instantaneous, but it walks every PATH entry, so one slow or dying
- * directory (a hung mount, a network volume) used to hang `init` there with
- * no bound at all. On the deadline `spawnSync` kills `which` with SIGTERM and
- * reports no status, so the lookup counts as "not available" and `init`
- * continues. The bound is a normal-case bound, not a guarantee: a process in
- * uninterruptible sleep is not stopped by that signal either. */
+ * directory used to hang `init` there with no bound at all. On the deadline
+ * `spawnSync` kills `which` with SIGKILL, which it cannot ignore, and reports
+ * no status, so the lookup counts as "not available" and `init` continues. The
+ * bound is no guarantee: a process in uninterruptible sleep (a dead network
+ * mount) is not stopped by a signal. */
 const GH_LOOKUP_TIMEOUT_MS = 5000;
 
 function defaultDetect(): InitDetected {
@@ -366,6 +366,7 @@ function defaultDetect(): InitDetected {
     // Not the caller's checkout: nothing in it is a candidate for `which`.
     cwd: dirname(process.execPath),
     timeout: GH_LOOKUP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   });
   const ghAvailable =
     which.status === 0 && Boolean((which.stdout ?? "").trim());
@@ -375,7 +376,7 @@ function defaultDetect(): InitDetected {
     ghAvailable,
     // A blank credential counts as absent, so `init --yes` does not pick the
     // sink behind a `LINEAR_API_KEY=` or `AGENT_TASKS_TOKEN=` that was set
-    // empty by accident, and the sink's own blank rule then refuses too.
+    // empty by accident. The sinks have the same rule for these variables.
     linearKeyPresent: blankAsUnset(process.env.LINEAR_API_KEY) !== undefined,
     agentTasksTokenPresent:
       blankAsUnset(process.env.AGENT_TASKS_TOKEN) !== undefined,

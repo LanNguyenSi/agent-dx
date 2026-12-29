@@ -2099,6 +2099,13 @@ describe("a blank credential counts as unset (linear + agent-tasks)", () => {
       expected: "CFGKEY",
     },
     {
+      label: "config wins over the environment",
+      sink: "agent-tasks",
+      configCred: "CFGTOKEN",
+      envCred: "ENVTOKEN",
+      expected: "CFGTOKEN",
+    },
+    {
       label: "config wins over a blank environment",
       sink: "agent-tasks",
       configCred: "CFGTOKEN",
