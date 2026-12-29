@@ -80,6 +80,14 @@ export function runImport(input: ImportCommandInput): ImportCommandOutput {
           capturedAt: parsed.capturedAt,
           source: "import",
         };
+        // The friction references the session, so the row has to exist first.
+        // It starts when its earliest note was captured, not at the import.
+        if (parsed.sessionId !== null) {
+          db.ensureSession(parsed.sessionId, {
+            startedAt: parsed.capturedAt,
+            adapter: "import",
+          });
+        }
         const friction = db.insertFriction(insert);
         db.addTag(friction.id, `imported-from:${relative(input.path, file)}`);
         db.addTag(friction.id, `import-hash:${tagFingerprint}`);
@@ -197,7 +205,9 @@ export function parseMarkdownContent(raw: string): ParsedRecord | null {
   let frontmatter: Record<string, unknown> = {};
   let body: string;
   if (match) {
-    const parsedYaml = parseYaml(match[1]) as unknown;
+    // A syntax error still throws. Warnings are off: the parser hands each one
+    // to the process, which prints it with a quote of the file.
+    const parsedYaml = parseYaml(match[1], { logLevel: "error" }) as unknown;
     if (
       parsedYaml &&
       typeof parsedYaml === "object" &&
@@ -318,6 +328,9 @@ const KNOWN_FRONTMATTER_KEYS = new Set([
   "date",
 ]);
 
+/** Tags `import` writes itself and reads back; a note cannot set them. */
+const RESERVED_TAG_PREFIXES = ["import-hash:", "imported-from:"];
+
 function collectExtraTags(frontmatter: Record<string, unknown>): string[] {
   const tags: string[] = [];
   // Honor an explicit "tags:" or "labels:" array first.
@@ -342,7 +355,9 @@ function collectExtraTags(frontmatter: Record<string, unknown>): string[] {
       tags.push(`${key}:${String(value)}`);
     }
   }
-  return tags;
+  return tags.filter(
+    (tag) => !RESERVED_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix)),
+  );
 }
 
 function hashFor(p: ParsedRecord): string {

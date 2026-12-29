@@ -19,6 +19,18 @@ import type {
 
 const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
+    version: 3,
+    sql: `
+      -- The index for findRecurrenceRoot. The lookup compares
+      -- coalesce(tool_surface, ''), so the index has to carry that expression:
+      -- a plain (title, tool_surface) index is not used for it. A migration
+      -- that recreates the frictions table has to create this index again.
+      CREATE INDEX idx_frictions_recurrence_root
+        ON frictions(title, coalesce(tool_surface, ''), captured_at)
+        WHERE status = 'open' AND recurrence_of_id IS NULL;
+    `,
+  },
+  {
     version: 2,
     sql: `
       -- Add a CHECK constraint on severity so the programmatic API matches
@@ -249,6 +261,8 @@ export interface InsertFrictionInput {
   category?: string | null;
   source: FrictionSource;
   recurrenceOfId?: number | null;
+  /** Insert without looking for an open root to link to. */
+  skipRecurrenceLookup?: boolean;
 }
 
 export interface ListFrictionsFilter {
@@ -382,38 +396,40 @@ export class FrictionDb {
     this.migrate();
   }
 
-  private migrate(): void {
+  /** The version on disk now, 0 for a database without the version table. */
+  private appliedVersion(): number {
     const hasVersionTable = this.db
       .prepare(
         `SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version'`,
       )
       .get();
+    return hasVersionTable ? this.schemaVersion() : 0;
+  }
 
-    const currentVersion = hasVersionTable
-      ? ((
-          this.db
-            .prepare(`SELECT MAX(version) AS v FROM schema_version`)
-            .get() as { v: number | null } | undefined
-        )?.v ?? 0)
-      : 0;
-
+  private migrate(): void {
     const ordered = [...MIGRATIONS].sort((a, b) => a.version - b.version);
     for (const m of ordered) {
-      if (m.version <= currentVersion) continue;
+      if (m.version <= this.appliedVersion()) continue;
       // foreign_keys can only be toggled outside a transaction. Some
       // migrations (notably v2's DROP+RENAME on `frictions`) trip incoming
       // FKs from `tasks` and `tags`, so we drop enforcement, run the
       // migration, then re-enable and re-check before moving on.
       this.db.pragma("foreign_keys = OFF");
       try {
-        this.db.transaction(() => {
-          this.db.exec(m.sql);
-          this.db
-            .prepare(
-              `INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`,
-            )
-            .run(m.version, new Date().toISOString());
-        })();
+        // IMMEDIATE takes the write lock first, and the version is read again
+        // under it: another process opening the same database can have applied
+        // this migration since the check above.
+        this.db
+          .transaction(() => {
+            if (m.version <= this.appliedVersion()) return;
+            this.db.exec(m.sql);
+            this.db
+              .prepare(
+                `INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`,
+              )
+              .run(m.version, new Date().toISOString());
+          })
+          .immediate();
         const violations = this.db.pragma("foreign_key_check") as unknown[];
         if (violations.length > 0) {
           throw new Error(
@@ -439,6 +455,8 @@ export class FrictionDb {
         `INSERT INTO sessions (id, started_at, ended_at, project_paths, transcript_path, adapter)
          VALUES (@id, @startedAt, @endedAt, @projectPaths, @transcriptPath, @adapter)
          ON CONFLICT(id) DO UPDATE SET
+           started_at = CASE WHEN sessions.adapter = 'import'
+             THEN excluded.started_at ELSE sessions.started_at END,
            ended_at = excluded.ended_at,
            project_paths = excluded.project_paths,
            transcript_path = excluded.transcript_path,
@@ -455,21 +473,39 @@ export class FrictionDb {
   }
 
   /**
-   * Create a minimal sessions row for `id` if none exists yet. Used by
-   * the `log` command path so `friction-log log --session <fresh-id>`
-   * can attribute a friction to a live runtime session without a prior
-   * `friction-log import`. Defaults: started_at = now, adapter =
-   * 'manual' (mirrors `frictions.source = 'manual'` for log-path rows).
-   * Idempotent: a subsequent `upsertSession` from an `import` or `scan`
-   * later overwrites the placeholder with full metadata.
+   * Create a minimal sessions row for `id` if none exists yet, so a friction
+   * can reference a session that was never scanned: `log --session <id>` for a
+   * live runtime session, `import` for the session a note names. `startedAt`
+   * defaults to now, `adapter` to 'manual' (mirrors `frictions.source`).
+   * A row that is not an `import` placeholder is left as it is. On a
+   * placeholder, a `manual` call makes it a `manual` row that starts at the
+   * time of the call, as if the import had not created it (see
+   * getMostRecentSession); an `import` call keeps the earlier of the stored
+   * start time and `startedAt`, and changes nothing without a `startedAt`.
+   * A later `upsertSession` from `scan` does the same as the `manual` call,
+   * with the metadata and the start time of the transcript.
    */
-  ensureSession(id: string): void {
+  ensureSession(
+    id: string,
+    opts: { startedAt?: string; adapter?: "manual" | "import" } = {},
+  ): void {
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO sessions (id, started_at, adapter)
-         VALUES (?, ?, ?)`,
+        `INSERT INTO sessions (id, started_at, adapter)
+         VALUES (@id, coalesce(@startedAt, @now), @adapter)
+         ON CONFLICT(id) DO UPDATE SET
+           adapter = excluded.adapter,
+           started_at = CASE WHEN excluded.adapter = 'manual'
+             THEN excluded.started_at
+             ELSE min(sessions.started_at, coalesce(@startedAt, sessions.started_at)) END
+           WHERE sessions.adapter = 'import'`,
       )
-      .run(id, new Date().toISOString(), "manual");
+      .run({
+        id,
+        startedAt: opts.startedAt ?? null,
+        now: new Date().toISOString(),
+        adapter: opts.adapter ?? "manual",
+      });
   }
 
   getSession(id: string): Session | null {
@@ -487,7 +523,9 @@ export class FrictionDb {
     // recurrence_of_id see a stable parent.
     const recurrenceOfId =
       input.recurrenceOfId ??
-      this.findRecurrenceRoot(input.toolSurface ?? null, input.title);
+      (input.skipRecurrenceLookup
+        ? null
+        : this.findRecurrenceRoot(input.toolSurface ?? null, input.title));
     const result = this.db
       .prepare(
         `INSERT INTO frictions
@@ -587,10 +625,18 @@ export class FrictionDb {
     return rows.map(rowToFriction);
   }
 
+  /**
+   * The latest session. A placeholder `import` created ranks behind every
+   * other session whatever its date, so an import never moves `bilanz` off a
+   * session `scan` or `log` stored; it is returned only when there is no other
+   * kind.
+   */
   getMostRecentSession(): Session | null {
     const row = this.db
       .prepare(
-        `SELECT * FROM sessions ORDER BY coalesce(ended_at, started_at) DESC LIMIT 1`,
+        `SELECT * FROM sessions
+         ORDER BY adapter = 'import', coalesce(ended_at, started_at) DESC
+         LIMIT 1`,
       )
       .get() as SessionRow | undefined;
     return row ? rowToSession(row) : null;

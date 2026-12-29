@@ -9,7 +9,7 @@ describe("FrictionDb", () => {
   it("applies all migrations and reports the latest schema version", () => {
     const db = memDb();
     try {
-      expect(db.schemaVersion()).toBe(2);
+      expect(db.schemaVersion()).toBe(3);
     } finally {
       db.close();
     }

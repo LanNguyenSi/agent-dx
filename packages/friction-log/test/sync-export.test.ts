@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -521,6 +522,40 @@ describe("digest --include-peers", () => {
     const rendered = formatDigest(out);
     expect(rendered).toContain("peer origin=peer-machine");
     expect(rendered).toContain("tool-y");
+  });
+
+  it("replays peer records without a recurrence lookup", () => {
+    const peerPath = join(tmp, "peer.json");
+    const record = {
+      title: "same",
+      capturedAt: "2026-01-01T00:00:00.000Z",
+      status: "open",
+    };
+    writeFileSync(
+      peerPath,
+      JSON.stringify({ origin: "p", records: [record, record] }),
+    );
+    writeSyncExportConfig(`  peer_paths:\n    - ${JSON.stringify(peerPath)}\n`);
+    const prepare = vi.spyOn(Database.prototype, "prepare");
+    const lookups = () =>
+      prepare.mock.calls.filter(([sql]) =>
+        String(sql).includes("recurrence_of_id IS NULL"),
+      ).length;
+    try {
+      const out = runDigest({
+        groupBy: "tool",
+        dbPath,
+        configPath,
+        includePeers: true,
+      });
+      expect(out.peers?.[0].rows[0].total).toBe(2);
+      expect(lookups()).toBe(0);
+      // Control: an ordinary insert is seen by the same filter.
+      runLog({ title: "same", dbPath, configPath });
+      expect(lookups()).toBe(1);
+    } finally {
+      prepare.mockRestore();
+    }
   });
 
   it("degrades to a warning section instead of crashing on a missing or corrupt peer file", () => {
