@@ -4764,65 +4764,6 @@ describe("probe(): the emergency restore is the last write to the target", () =>
     );
   }, 15000);
 
-  it("an oversized AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS does not keep a signalled probe running", async () => {
-    const lockDir = useLockDir();
-    const { repo } = initRepo();
-    const ready = path.join(repo, "ready.txt");
-    fs.writeFileSync(
-      path.join(repo, "slow.js"),
-      [
-        "require('node:fs').writeFileSync('ready.txt', '1');",
-        "setTimeout(() => {}, 30000);",
-        "",
-      ].join("\n"),
-    );
-
-    const child = spawn(
-      "node",
-      [
-        CLI_PATH,
-        "probe",
-        "--file",
-        "fixture.js",
-        "-n",
-        "2",
-        "-r",
-        "  return false;",
-        "-t",
-        "node slow.js",
-        "-i",
-        "inplace",
-      ],
-      {
-        cwd: repo,
-        env: {
-          ...process.env,
-          AGENT_PRIMITIVES_LOCK_DIR: lockDir,
-          AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS: "600000",
-        },
-        stdio: "ignore",
-      },
-    );
-    const exited = new Promise<number | null>((resolve) => {
-      child.on("exit", (code) => resolve(code));
-    });
-    try {
-      const deadline = Date.now() + 20000;
-      while (!fs.existsSync(ready)) {
-        if (Date.now() > deadline) throw new Error("the baseline never ran");
-        await sleep(50);
-      }
-      child.kill("SIGTERM");
-      const outcome = await Promise.race([
-        exited,
-        sleep(10000).then(() => "still running"),
-      ]);
-      expect(outcome).toBe(143);
-    } finally {
-      child.kill("SIGKILL");
-    }
-  }, 45000);
-
   it("a SIGTERM during a baseline that rewrites the single probe's one target restores it to its pre-baseline content, pinning armRestoreDuringBaseline's default", async () => {
     const lockDir = useLockDir();
     const { repo } = initRepo();
@@ -5290,6 +5231,38 @@ describe("installCrashHandlers(): re-entrancy", () => {
       expect(exitCalls).toEqual([143]);
     } finally {
       crashHandlers.remove();
+      exitSpy.mockRestore();
+    }
+  });
+
+  it("holds the exit for at most 2000 ms when AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS asks for more", async () => {
+    const exitCalls: number[] = [];
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      exitCalls.push(code ?? 0);
+      return undefined as never;
+    }) as never);
+    vi.stubEnv("AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS", "600000");
+    vi.useFakeTimers();
+    const crashHandlers = installCrashHandlers(
+      () => null,
+      () => {},
+      () => {},
+      async () => true,
+      true,
+      async () => {},
+    );
+    try {
+      process.emit("SIGTERM" as never);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(exitCalls).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(exitCalls).toEqual([143]);
+    } finally {
+      crashHandlers.remove();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
       exitSpy.mockRestore();
     }
   });
