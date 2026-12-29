@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,6 +21,10 @@ import { loadTemplate, render } from "../src/templates.js";
 import type { Friction } from "../src/types.js";
 
 const PKG = join(import.meta.dirname, "..");
+// `--import tsx` is resolved against the working directory, so the children
+// run from another directory (the relative-path tests below) need the loader's
+// absolute path, which is what that specifier resolves to from this package.
+const TSX_LOADER = createRequire(join(PKG, "package.json")).resolve("tsx");
 // Real-process tests spawn tsx; keep them well above vitest's 5 s default and
 // below the child kill timer.
 const REAL_PROCESS_TEST_MS = 40_000;
@@ -138,6 +143,20 @@ describe("FRICTION_LOG_DB resolution", () => {
     setEnv("FRICTION_LOG_DB", p);
     expect(defaultDbPath()).toBe(p);
   });
+
+  it.each([
+    ["a plain relative path", "store.sqlite"],
+    ["a relative path with directories", "var/db/store.sqlite"],
+    ["a path relative to the current directory", "./store.sqlite"],
+    ["the current directory", "."],
+    [":memory:", ":memory:"],
+  ])(
+    "%s is kept exactly as given (resolved against the working directory)",
+    (_label, value) => {
+      setEnv("FRICTION_LOG_DB", value);
+      expect(defaultDbPath()).toBe(value);
+    },
+  );
 });
 
 describe("FRICTION_LOG_CONFIG resolution", () => {
@@ -160,6 +179,11 @@ describe("FRICTION_LOG_CONFIG resolution", () => {
     setEnv("FRICTION_LOG_CONFIG", p);
     expect(defaultConfigPath()).toBe(p);
   });
+
+  it("a relative value is kept as given (resolved against the working directory)", () => {
+    setEnv("FRICTION_LOG_CONFIG", "config.yml");
+    expect(defaultConfigPath()).toBe("config.yml");
+  });
 });
 
 describe("FRICTION_LOG_MARKDOWN_DIR resolution", () => {
@@ -181,6 +205,11 @@ describe("FRICTION_LOG_MARKDOWN_DIR resolution", () => {
     const p = join(scratch, "notes");
     setEnv("FRICTION_LOG_MARKDOWN_DIR", p);
     expect(defaultMarkdownSinkDir()).toBe(p);
+  });
+
+  it("a relative value is kept as given (resolved against the working directory)", () => {
+    setEnv("FRICTION_LOG_MARKDOWN_DIR", "notes");
+    expect(defaultMarkdownSinkDir()).toBe("notes");
   });
 });
 
@@ -207,6 +236,20 @@ describe("XDG_DATA_HOME resolution", () => {
       join(xdg, "friction-log", "frictions"),
     );
   });
+
+  it.each([
+    ["a plain relative path", ".local/share"],
+    ["a path relative to the current directory", "./data"],
+    ["a path relative to the parent directory", "../data"],
+    ["the current directory", "."],
+  ])(
+    "a relative value (%s) counts as unset and gives the homedir default",
+    (_label, value) => {
+      setEnv("XDG_DATA_HOME", value);
+      expect(defaultDbPath()).toBe(XDG_DATA_DEFAULT_DB);
+      expect(defaultMarkdownSinkDir()).toBe(XDG_DATA_DEFAULT_MARKDOWN);
+    },
+  );
 });
 
 describe("XDG_CONFIG_HOME resolution", () => {
@@ -229,6 +272,19 @@ describe("XDG_CONFIG_HOME resolution", () => {
     setEnv("XDG_CONFIG_HOME", xdg);
     expect(defaultConfigPath()).toBe(join(xdg, "friction-log", "config.yml"));
   });
+
+  it.each([
+    ["a plain relative path", ".config"],
+    ["a path relative to the current directory", "./config"],
+    ["a path relative to the parent directory", "../config"],
+    ["the current directory", "."],
+  ])(
+    "a relative value (%s) counts as unset and gives the homedir default",
+    (_label, value) => {
+      setEnv("XDG_CONFIG_HOME", value);
+      expect(defaultConfigPath()).toBe(XDG_CONFIG_DEFAULT_CONFIG);
+    },
+  );
 });
 
 describe("combination: which input wins", () => {
@@ -280,6 +336,24 @@ describe("combination: which input wins", () => {
     setEnv("FRICTION_LOG_CONFIG", join(scratch, "config.yml"));
     setEnv("XDG_CONFIG_HOME", join(scratch, "config"));
     expect(defaultConfigPath()).toBe(join(scratch, "config.yml"));
+  });
+
+  it("an empty FRICTION_LOG_DB with a relative XDG_DATA_HOME falls back to homedir", () => {
+    setEnv("FRICTION_LOG_DB", EMPTY);
+    setEnv("XDG_DATA_HOME", ".local/share");
+    expect(defaultDbPath()).toBe(XDG_DATA_DEFAULT_DB);
+  });
+
+  it("a relative FRICTION_LOG_DB wins over a relative XDG_DATA_HOME", () => {
+    setEnv("FRICTION_LOG_DB", "store.sqlite");
+    setEnv("XDG_DATA_HOME", ".local/share");
+    expect(defaultDbPath()).toBe("store.sqlite");
+  });
+
+  it("an empty FRICTION_LOG_CONFIG with a relative XDG_CONFIG_HOME falls back to homedir", () => {
+    setEnv("FRICTION_LOG_CONFIG", EMPTY);
+    setEnv("XDG_CONFIG_HOME", ".config");
+    expect(defaultConfigPath()).toBe(XDG_CONFIG_DEFAULT_CONFIG);
   });
 });
 
@@ -397,12 +471,16 @@ describe("CLI and a second process with an empty env var (real process)", () => 
   let dir: string;
   let baseEnv: NodeJS.ProcessEnv;
 
-  function cli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
+  function cli(
+    args: string[],
+    extraEnv: NodeJS.ProcessEnv = {},
+    cwd: string = PKG,
+  ) {
     return spawnSync(
       process.execPath,
-      ["--import", "tsx", join(PKG, "src", "cli.ts"), ...args],
+      ["--import", TSX_LOADER, join(PKG, "src", "cli.ts"), ...args],
       {
-        cwd: PKG,
+        cwd,
         env: { ...baseEnv, ...extraEnv },
         encoding: "utf8",
         timeout: CHILD_KILL_MS,
@@ -475,6 +553,49 @@ describe("CLI and a second process with an empty env var (real process)", () => 
       expect(existsSync(join(dataHome, "friction-log", "db.sqlite"))).toBe(
         true,
       );
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "a relative XDG_DATA_HOME is ignored: log in one directory and list in another share the one default store",
+    () => {
+      const env = { XDG_DATA_HOME: ".xdg-data" };
+      const a = join(dir, "a");
+      const b = join(dir, "b");
+      mkdirSync(a, { recursive: true });
+      mkdirSync(b, { recursive: true });
+      const logged = cli(["log", "--title", "relative xdg row"], env, a);
+      expect(logged.status).toBe(0);
+      const listed = cli(["list"], env, b);
+      expect(listed.status).toBe(0);
+      expect(listed.stdout).toContain("relative xdg row");
+      expect(
+        existsSync(join(dir, ".local", "share", "friction-log", "db.sqlite")),
+      ).toBe(true);
+      expect(existsSync(join(a, ".xdg-data"))).toBe(false);
+      expect(existsSync(join(b, ".xdg-data"))).toBe(false);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "a relative FRICTION_LOG_DB still names a path under the working directory",
+    () => {
+      const env = { FRICTION_LOG_DB: "store.sqlite" };
+      const a = join(dir, "a");
+      const b = join(dir, "b");
+      mkdirSync(a, { recursive: true });
+      mkdirSync(b, { recursive: true });
+      const logged = cli(["log", "--title", "relative db row"], env, a);
+      expect(logged.status).toBe(0);
+      expect(existsSync(join(a, "store.sqlite"))).toBe(true);
+      const listed = cli(["list"], env, a);
+      expect(listed.status).toBe(0);
+      expect(listed.stdout).toContain("relative db row");
+      // Another working directory is another store: the value stayed relative,
+      // exactly as it was before a relative XDG value began counting as unset.
+      expect(existsSync(join(b, "store.sqlite"))).toBe(false);
     },
     REAL_PROCESS_TEST_MS,
   );

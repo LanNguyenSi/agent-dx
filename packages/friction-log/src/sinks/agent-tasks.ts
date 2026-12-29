@@ -9,6 +9,7 @@ import type {
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
 import { noRedirect } from "./http.js";
+import { blankAsUnset } from "../paths.js";
 
 export interface AgentTasksOpts {
   /** Defaults to "rest". "mcp-emit" prints the equivalent
@@ -18,7 +19,8 @@ export interface AgentTasksOpts {
   projectId?: string;
   /** REST base URL, e.g. https://agent-tasks.opentriologue.ai */
   apiBase?: string;
-  /** Bearer token. Defaults to env var AGENT_TASKS_TOKEN. */
+  /** Bearer token. Defaults to env var AGENT_TASKS_TOKEN. A blank value of
+   * either counts as unset, so a blank config value falls back to the env var. */
   token?: string;
   /** Allow http to a non-loopback host. Parsed when the URL is checked. */
   allowHttp?: unknown;
@@ -79,7 +81,14 @@ export class AgentTasksSink implements Sink {
         `friction-log: agent-tasks sink in REST mode requires "apiBase". Set sinks.agent-tasks.apiBase in config.yml or pass --sink-opt apiBase=https://...`,
       );
     }
-    const token = parsed.token ?? process.env.AGENT_TASKS_TOKEN;
+    // A blank value on either side counts as unset (an accidental
+    // `token: ""` in the config, or `AGENT_TASKS_TOKEN=` from a sourced
+    // `.env`), so a blank config value falls back to the environment and a
+    // blank environment falls back to nothing: the sink refuses with its
+    // "requires" error before any request. A value that is not blank is sent
+    // unchanged, spaces included.
+    const token =
+      blankAsUnset(parsed.token) ?? blankAsUnset(process.env.AGENT_TASKS_TOKEN);
     if (!token) {
       throw new Error(
         `friction-log: agent-tasks REST mode requires a token. Set AGENT_TASKS_TOKEN env var or sinks.agent-tasks.token.`,
