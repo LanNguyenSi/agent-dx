@@ -499,6 +499,15 @@ cases, and otherwise hands the library's `line_required`,
 
 ## Isolation (-i worktree / -i inplace)
 
+Every git call `probe` makes works on the repository it names itself. The
+variables that select a repository (`GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`), the
+ref-format variables and the pathspec switches are not passed to it;
+`GIT_CONFIG_*` is. The commands given with `--pre` and `-t` keep the
+caller's environment, so a git call inside one of them still follows these
+variables, also when it runs in the isolation copy.
+
 `-i worktree` is the default: `--file` is mutated in a detached git
 worktree, never in the working tree itself. Every git invocation this
 mode makes (the worktree add, the tracked-diff capture and apply, the
@@ -2523,6 +2532,16 @@ patch, so a FIFO cannot block it and a large file is never loaded) and
 before the containment check, the lock, the in-flight marker or any
 worktree, so a refusal leaves nothing behind and applies the same
 whether `--file` was given explicitly or is derived from the patch.
+
+Three environment variables exist for the package's own tests, not for
+callers, and none of them makes a wait longer than its limit:
+`AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS` (how long the pipes of a run that
+settled early are still watched; 10000 ms by default and at most),
+`AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS` (the signal handler's bounded
+wait described above; 2000 ms by default and at most, and always below the
+watch bound) and `AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS` (a pause of the
+signal handler before the restore; none by default, at most 2000 ms). A
+value that is not a positive number changes nothing.
 
 ## Two probe traps
 

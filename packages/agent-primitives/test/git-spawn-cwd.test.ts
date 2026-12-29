@@ -250,6 +250,7 @@ const ROWS: Row[] = [
     subcommand: "worktree",
     stdout: () => "",
     spell: absolute,
+    envWithoutRepoSelection: true,
     run: (repo) => listRegisteredWorktrees(repo, logDir()),
   },
   {
@@ -265,6 +266,7 @@ const ROWS: Row[] = [
     subcommand: "apply",
     stdout: () => "",
     spell: absolute,
+    envWithoutRepoSelection: true,
     run: (repo) =>
       applyPatchForReal(path.join(repo, "m.patch"), repo, logDir()),
   },
@@ -322,6 +324,7 @@ const ROWS: Row[] = [
     stdout: () => "",
     spell: absolute,
     scratchPrefix: "mutant-diff-",
+    envWithoutRepoSelection: true,
     git: (gitArgs) => {
       if (gitArgs.includes("apply") && !gitArgs.includes("--numstat")) {
         fs.writeFileSync(path.join(gitArgs[1], "a.txt"), "b\nc\n");
@@ -396,11 +399,14 @@ describe("git children never start in the target repository", () => {
     );
 
     // For the entries that must not hand the environment's choice of
-    // repository on: name one in the environment the entry runs under. It
-    // stays set until the assertions below have run (`afterEach` removes
-    // it), since a child that was handed `process.env` itself is recorded
-    // by reference and would read as clean after a restore.
-    if (row.envWithoutRepoSelection === true) vi.stubEnv("GIT_DIR", repo);
+    // repository on: set every variable that makes one in the environment
+    // the entry runs under. They stay set until the assertions below have
+    // run (`afterEach` removes them), since a child that was handed
+    // `process.env` itself is recorded by reference and would read as clean
+    // after a restore.
+    if (row.envWithoutRepoSelection === true) {
+      for (const name of REPO_SELECTION_ENV_VARS) vi.stubEnv(name, repo);
+    }
     await row.run(row.spell(repo), logs);
 
     const spawns = repoSpawns().filter((s) =>

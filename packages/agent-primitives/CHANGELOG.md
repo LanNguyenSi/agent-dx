@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The three environment variables of the package's own tests can only shorten a wait.** `AGENT_PRIMITIVES_STDIO_WATCH_BOUND_MS` is capped at 10000 ms, `AGENT_PRIMITIVES_SIGNAL_SETTLE_BOUND_MS` at 2000 ms (still below the watch bound) and `AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS` at 2000 ms. Before, each took a longer value as given, the settle bound up to the watch bound.
+
+### Security
+
+- **`probe` runs its git calls on the repository it was given.** With `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` set in the calling environment (a git hook, a wrapper script), the worktree isolation and a `-p` patch could act on another repository, work tree or index than the one probed. The repository-selection, ref-format and pathspec variables are no longer passed to git; the commands given with `--pre` and `-t` keep the caller's environment. Upgrade note: a work tree that is a repository only through `GIT_DIR` and `GIT_WORK_TREE` (no `.git` entry) is no longer read as one. `probe` already ran there in place with the `not inside a git work tree` warning, and still does; inside another repository it now works on that outer repository. To have `probe` treat such a work tree as a repository, put a `.git` file at its top (`gitdir: <path>`) and set `core.bare` to `false` in that git directory. Under a commit hook, the worktree isolation now reads the repository's own index, not the one `GIT_INDEX_FILE` names.
+
 ## [0.28.8] - 2026-12-28
 
 ### Fixed

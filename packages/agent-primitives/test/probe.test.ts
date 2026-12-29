@@ -4764,6 +4764,65 @@ describe("probe(): the emergency restore is the last write to the target", () =>
     );
   }, 15000);
 
+  it("an oversized AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS does not keep a signalled probe running", async () => {
+    const lockDir = useLockDir();
+    const { repo } = initRepo();
+    const ready = path.join(repo, "ready.txt");
+    fs.writeFileSync(
+      path.join(repo, "slow.js"),
+      [
+        "require('node:fs').writeFileSync('ready.txt', '1');",
+        "setTimeout(() => {}, 30000);",
+        "",
+      ].join("\n"),
+    );
+
+    const child = spawn(
+      "node",
+      [
+        CLI_PATH,
+        "probe",
+        "--file",
+        "fixture.js",
+        "-n",
+        "2",
+        "-r",
+        "  return false;",
+        "-t",
+        "node slow.js",
+        "-i",
+        "inplace",
+      ],
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          AGENT_PRIMITIVES_LOCK_DIR: lockDir,
+          AGENT_PRIMITIVES_TEST_HANDLER_DELAY_MS: "600000",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<number | null>((resolve) => {
+      child.on("exit", (code) => resolve(code));
+    });
+    try {
+      const deadline = Date.now() + 20000;
+      while (!fs.existsSync(ready)) {
+        if (Date.now() > deadline) throw new Error("the baseline never ran");
+        await sleep(50);
+      }
+      child.kill("SIGTERM");
+      const outcome = await Promise.race([
+        exited,
+        sleep(10000).then(() => "still running"),
+      ]);
+      expect(outcome).toBe(143);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }, 45000);
+
   it("a SIGTERM during a baseline that rewrites the single probe's one target restores it to its pre-baseline content, pinning armRestoreDuringBaseline's default", async () => {
     const lockDir = useLockDir();
     const { repo } = initRepo();
@@ -5268,13 +5327,20 @@ describe("signalSettleBoundMs(): clamped below exec's stdio watch bound", () => 
     expect(signalSettleBoundMs()).toBe(150);
   });
 
-  it("clamps an override at or above the watch bound to just below it, so a settle wait can never outlast exec's give-up", () => {
-    setEnv(WATCH, undefined);
-    setEnv(SETTLE, "10000");
-    expect(signalSettleBoundMs()).toBe(stdioWatchBoundMs() - 1);
-    setEnv(SETTLE, "600000");
-    expect(signalSettleBoundMs()).toBe(stdioWatchBoundMs() - 1);
-  });
+  it.each([
+    { settle: "3000", watch: undefined, watchMs: 10000, settleMs: 2000 },
+    { settle: "600000", watch: "600000", watchMs: 10000, settleMs: 2000 },
+    { settle: undefined, watch: "600000", watchMs: 10000, settleMs: 2000 },
+    { settle: "5000", watch: "300", watchMs: 300, settleMs: 299 },
+  ])(
+    "an override never lengthens a wait (settle $settle, watch $watch)",
+    ({ settle, watch, watchMs, settleMs }) => {
+      setEnv(SETTLE, settle);
+      setEnv(WATCH, watch);
+      expect(stdioWatchBoundMs()).toBe(watchMs);
+      expect(signalSettleBoundMs()).toBe(settleMs);
+    },
+  );
 
   it("clamps the default too when the watch bound itself is shortened", () => {
     setEnv(SETTLE, undefined);

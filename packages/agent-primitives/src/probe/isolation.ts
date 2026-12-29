@@ -28,7 +28,7 @@ import {
   gitChildCwd,
   gitDirArgs,
   withoutDiffOptsEnv,
-  withoutPathspecEnv,
+  withoutRepoSelectionEnv,
 } from "../git-env.js";
 import { probeGitArgv } from "./git.js";
 import { GIT_CONTENT_WRITE_CONFIG_ARGS } from "./mutant.js";
@@ -1048,10 +1048,13 @@ function gitArgv(
     logDir: runDir,
     logFileName,
     timeoutMs: 30_000,
-    // Several of these calls pass pathspecs (`ls-files -- :(literal)<dir>`,
-    // `add -- <paths>`); an ambient GIT_*_PATHSPECS switch would change how
-    // git reads them, and an empty `ls-files` listing reads as "untracked".
-    env: withoutDiffOptsEnv(withoutPathspecEnv()),
+    // The repository is the one `-C` names: an ambient `GIT_DIR` or
+    // `GIT_INDEX_FILE` would move these calls (`worktree add` and `remove`
+    // among them) to another one. Several pass pathspecs
+    // (`ls-files -- :(literal)<dir>`, `add -- <paths>`); an ambient
+    // GIT_*_PATHSPECS switch would change how git reads them, and an empty
+    // `ls-files` listing reads as "untracked".
+    env: withoutDiffOptsEnv(withoutRepoSelectionEnv()),
     ...(signal ? { signal } : {}),
   });
 }
