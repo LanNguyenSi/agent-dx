@@ -294,6 +294,10 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
       "a time of another shape",
       (lock) => fs.writeFileSync(lock, record({ time: "SECRET" })),
     ],
+    [
+      "a host longer than a host name",
+      (lock) => fs.writeFileSync(lock, record({ host: "SECRET".repeat(50) })),
+    ],
     ["a directory", (lock) => fs.mkdirSync(lock)],
     ["a link to nowhere", (lock) => fs.symlinkSync("nowhere", lock)],
   ])(
@@ -314,6 +318,56 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
         false,
       );
       expect(snapshot(spec)).toEqual(before);
+    },
+  );
+
+  interface Named {
+    name: string;
+    setUp: () => Promise<string>;
+    /** What the library result names a refusal as. */
+    run: (spec: string) => unknown;
+    held: string;
+    unwritable: string;
+  }
+
+  const code = (result: object) =>
+    "code" in result ? result.code : "kind" in result ? result.kind : "";
+
+  it.skipIf(process.getuid?.() === 0).each<Named>([
+    {
+      name: "answer",
+      setUp: async () => answerDir(),
+      run: (spec) => code(answerSpecDir(spec, ANSWER, CLOCK)),
+      held: "spec-dir-locked",
+      unwritable: "write-failed",
+    },
+    {
+      name: "triage",
+      setUp: async () => draftSpecDir(),
+      run: (spec) => code(runTriage(spec)),
+      held: "locked",
+      unwritable: "write-error",
+    },
+    {
+      name: "coldread archive",
+      setUp: async () => (await draftRepo()).repo.spec,
+      run: (spec) => code(archiveColdRead(spec)),
+      held: "spec-dir-locked",
+      unwritable: "write-failed",
+    },
+  ])(
+    "$name: the result names a held lock and a refused write apart",
+    async ({ setUp, run, held, unwritable }) => {
+      const spec = await setUp();
+      fs.writeFileSync(lockOf(spec), OTHERS_LOCK);
+      expect(run(spec)).toBe(held);
+      fs.rmSync(lockOf(spec));
+      fs.chmodSync(path.dirname(spec), 0o555);
+      try {
+        expect(run(spec)).toBe(unwritable);
+      } finally {
+        fs.chmodSync(path.dirname(spec), 0o755);
+      }
     },
   );
 
