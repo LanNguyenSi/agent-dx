@@ -1180,6 +1180,11 @@ async function supervise(
         `${account.survivors.length} process(es) were still alive after the kill sweeps (see survivors)`,
       );
     }
+    if (logCapped && limitReason !== undefined && limitReason !== "log_cap") {
+      warnings.push(
+        `the reason is log_cap because the log is larger than its limit; ${limitReason} happened before that was seen`,
+      );
+    }
     if (failedPolls > 0) {
       warnings.push(
         `${failedPolls} of ${polls + failedPolls} memory polls could not read the process table; the cap was not checked at those polls`,

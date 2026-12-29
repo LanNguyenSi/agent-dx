@@ -243,7 +243,9 @@ and no envelope, like every command of this CLI (see
 If more than one thing happened the order is: the log limit (whenever the log
 is larger than it at the end), then the first of timeout, memory cap and abort
 (an abort after the command ended included), then leftover, then
-`leftover_check_failed`, then the command's own code. A leftover wins
+`leftover_check_failed`, then the command's own code. When a timeout, the
+memory cap or an abort came before the log was seen to be over its limit, a
+warning in the `log_cap` result names it. A leftover wins
 over the command's own failure code, because the leftover is the part nobody
 would otherwise see. A wrapped command that itself exits `2`, `121`, `122`,
 `123`, `124` or `130` is indistinguishable by exit code alone; the envelope's `reason`

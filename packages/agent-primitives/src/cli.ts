@@ -1253,6 +1253,9 @@ function renderGuardText(result: GuardResult, command: string): string {
     `command: ${escapeLine(command)}`,
     `duration: ${result.durationMs} ms, peak rss: ${result.peakRssMiB} MiB (largest process ${result.peakProcessRssMiB} MiB) of ${result.limits.maxRssMiB} MiB, ${result.polls} polls`,
   ];
+  if (result.reason === "log_cap") {
+    lines.push(`log limit: ${result.limits.maxLogMiB} MiB`);
+  }
   const listing = (title: string, list: GuardResult["killed"], n: number) => {
     if (n === 0) return;
     lines.push(`${title}: ${n}`);
