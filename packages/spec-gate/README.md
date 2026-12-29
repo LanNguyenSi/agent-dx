@@ -128,7 +128,9 @@ means findings or "not yet", 2 means a usage error or a refusal.
 | `closure` | says per test-plan row whether the evidence proves it | [closure.md](docs/closure.md) |
 | `init` | installs the skill and the three role files | [init.md](docs/init.md) |
 
-The options of the verbs that take git inputs or a host:
+The options of the verbs that take git inputs or a host; the list leaves out
+`intake file`, `intake github` and `digest`, whose options are in
+[commands.md](docs/commands.md) and [digest.md](docs/digest.md):
 
 ```
 spec-gate lint <spec-dir> [--strict] [--final] [--profile <light|full>] [--config <path>]
@@ -141,8 +143,11 @@ spec-gate doctor --repo <dir> --default-ref <ref>
 spec-gate approve-check <spec-dir> --repo <dir> --default-ref <ref> [--base <commit>]
                         --github-repo <owner/name> --pr <number> [--api-url <url>] [--merged]
 spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
+spec-gate export <spec-dir> --check <file>
 spec-gate plan-evidence <spec-dir> --phase <baseline|closure> --repo <dir> --default-ref <ref>
-spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit> [--at-head]
+spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
+                  [--head <commit>] [--at-head]
+                  [--github-repo <owner/name> [--api-url <url>]]
 spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit> [--allow-unmerged]
 spec-gate init [--harness <list>] [--target-dir <dir>] [--force] [--agents-md]
                [--github-repo <owner/name> --branch <name> [--api-url <url>]]

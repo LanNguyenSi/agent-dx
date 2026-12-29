@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Documentation corrections, no behaviour change: the `approve-check` diagram
+  now lists its optional `--base` and `--api-url` and speaks of the spec root
+  of the settings at the default ref (`specs` by default) instead of a fixed
+  `specs/`; the formats page corrects where the verbs read the spec root;
+  the question format describes the `recommended` option and its reason as
+  optional, with the full lint profile warning when one is missing and
+  `--accept-recommended` refused on a question without one; and the README
+  usage block adds the `closure` options `--head`, `--github-repo` and
+  `--api-url`, the `export --check <file>` form, and says which verbs its
+  list of git-input options leaves out.
+
 ## [0.12.0] - 2026-12-21
 
 ### Changed
