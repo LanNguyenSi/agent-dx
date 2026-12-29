@@ -41,8 +41,8 @@ flowchart TD
 The same chain as a list. Who acts is in brackets.
 
 1. [person] A ticket or intent exists.
-2. [0] [CLI] `intake file` copies it into `specs/<id>/source/` and records the
-   base commit and the command set commit.
+2. [0] [CLI] `intake file` copies it into `<root>/<id>/source/` (the spec root,
+   `specs` by default) and records the base commit and the command set commit.
 3. [1] [discoverer] fills `triage.json` and writes `discovery.md`.
 4. [2] [CLI] `triage` derives the class. `unsuitable`, `decision`, `split` and
    `clarify` end the run; `actionable` (full profile) and `no-spec-needed`

@@ -146,8 +146,8 @@ spec-gate export <spec-dir> --format ow --repo <dir> --default-ref <ref>
 spec-gate export <spec-dir> --check <file>
 spec-gate plan-evidence <spec-dir> --phase <baseline|closure> --repo <dir> --default-ref <ref>
 spec-gate closure <spec-dir> --repo <dir> --default-ref <ref> --start <commit>
-                  [--head <commit>] [--at-head] [--github-repo <owner/name>]
-                  [--api-url <url>]
+                  [--head <commit>] [--at-head]
+                  [--github-repo <owner/name> [--api-url <url>]]
 spec-gate drift <spec-dir> --repo <dir> --default-ref <ref> --to <commit> [--allow-unmerged]
 spec-gate init [--harness <list>] [--target-dir <dir>] [--force] [--agents-md]
                [--github-repo <owner/name> --branch <name> [--api-url <url>]]

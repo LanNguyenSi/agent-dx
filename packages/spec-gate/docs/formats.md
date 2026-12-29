@@ -39,11 +39,13 @@ the name of the directory is not compared with the `id`. Repo-wide settings
 live in `.spec-gate/`. `intake file`, `intake github`, `propose`, the
 `bindings-log` rule of `lint`, `approve-check` and `doctor` read the root
 from the settings at a commit of the reference side (the commit intake
-fetches, the default ref or the pull request base), never from the head of a
-pull request; `repo-check` also reads it at the diff base and at HEAD, to
-report a changed root; `answer`, `bind`, `coldread archive` and
-`intake file --check` read it from the work tree, for placement only;
-`closure` reads no root and takes the spec directory it is given.
+fetches, for the other verbs the `--default-ref` commit), never from the head
+of a pull request; `repo-check` reads it there too, and also at the diff base
+and at `HEAD`, to report a changed root; `answer`, `bind`, `coldread archive`
+and `intake file --check` read it from the work tree, for placement only.
+`closure` takes the spec directory it is given and reads no root, except under
+`--at-head`, whose check of the bindings log reads it at the `--default-ref`
+commit.
 
 | File | Content |
 |---|---|
@@ -930,10 +932,11 @@ start with `-`, and it is neither the repository root, nor `.spec-gate` or
 `.git` (compared without regard to case) nor anything below them. `specs` and
 `docs/specs` are valid. A value that is no string is `wrong-type`; any other
 invalid value is `invalid-value`; the file then does not parse and no default
-stands in. The key is read at a reference commit, never at the head of a spec
-pull request: the tip of the default branch for `approve-check`, the
-`--default-ref` commit for `lint`, `propose` and `repo-check`, and the
-fetched head of the remote branch for `intake file` (which falls back to
+stands in. The root a spec is judged under is read at a reference commit,
+never at the head of a spec pull request: the tip of the default branch for
+`approve-check`, the `--default-ref` commit for `lint`, `propose`,
+`repo-check`, `doctor` and `closure --at-head`, and the fetched head of the
+remote branch for `intake file` and `intake github` (which fall back to
 `specs` when the file there is absent or does not parse, so the check that
 reads the file reports it). Condition 6 of the approval check asks the host
 about `<specs_root>/` and `.spec-gate/`. Changing the key in a pull request
@@ -954,8 +957,8 @@ without the file; a file that cannot be read or is not valid is refused), for
 the place to look only: `answer` accepts a spec directory that lies exactly at
 the root and one name below the toplevel (outside a work tree, the last
 segments decide), `--check` looks for `source/meta.json` under the
-root. They decide nothing about trust; every verb that judges a spec reads the
-root at its reference commit.
+root. They decide nothing about trust; a verb that judges a spec by its root
+reads the root at its reference commit.
 
 ## commands.yaml
 

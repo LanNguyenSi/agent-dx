@@ -90,10 +90,9 @@ One answer of `--answer <text>` or `--accept-recommended` exactly (or
 - `--answer <text>` is the free answer; `--option <label>` says which option
   label it chose and must be a label of that question.
 - `--accept-recommended` answers with the question's `recommended` label
-  (the `option` field carries the same label). The recommendation is optional
-  in the format, so it answers a question of any class that has one; it is
-  refused on a question with no recommendation, and it never takes the first
-  option.
+  (the `option` field carries the same label). It answers a question of any
+  class that has a recommendation, which the format leaves optional; it is
+  refused on a question without one, and it never takes the first option.
 - `--comment-url <url>` records the comment that carries the answer; it is
   only allowed with `--channel comment` and must be an `https:` URL.
 
