@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `import` stores a note that names a session (`session_id`, `sessionId` or `session`), such as a note the `markdown-file` sink wrote, instead of failing it with a foreign key error: a session the store does not have is created with the note's capture time, and it does not become the session `bilanz` takes by default while there is any other. The recurrence lookup that every `log`, `scan` and `import` insert runs now uses an index (schema version 3, added the first time an existing database is opened, also when two processes open it at once) instead of scanning, and `digest --include-peers` no longer runs that lookup while it replays peer records. `import` no longer prints YAML parser warnings, which quoted the note. See [Storage](docs/storage.md).
+- `import` stores a note that names a session (`session_id`, `sessionId` or `session`), such as a note the `markdown-file` sink wrote, instead of failing it with a foreign key error: a session the store does not have is created with the note's capture time, and it does not become the session `bilanz` takes by default while the store has a session from `scan` or `log`. The recurrence lookup that every `log`, `scan` and `import` insert runs now uses an index (schema version 3, added the first time an existing database is opened, also when two processes open it at once) instead of reading every open friction, and `digest --include-peers` no longer runs that lookup while it replays peer records. `import` no longer prints YAML parser warnings, which quoted the note. See [Storage](docs/storage.md).
 
 ### Security
 

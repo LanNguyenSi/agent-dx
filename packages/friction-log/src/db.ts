@@ -617,8 +617,9 @@ export class FrictionDb {
 
   /**
    * The latest session. A placeholder `import` created ranks behind every
-   * other session whatever its date, so importing notes never changes which
-   * session `bilanz` takes; it is returned only when there is no other kind.
+   * other session whatever its date, so an import never moves `bilanz` off a
+   * session `scan` or `log` stored; it is returned only when there is no other
+   * kind.
    */
   getMostRecentSession(): Session | null {
     const row = this.db
