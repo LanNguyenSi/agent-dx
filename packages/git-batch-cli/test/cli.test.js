@@ -1857,6 +1857,76 @@ test("main text output over a repo whose name carries control characters has non
   }
 });
 
+// --json is the form the docs tell an automation caller to parse, and the form
+// a person reads in a terminal, so the classes JSON.stringify leaves raw inside
+// a string (DEL, C1, the line/paragraph separators, the bidi controls) must not
+// reach the terminal either. One case per class of the set in src/cli.js; the
+// C0 range is JSON.stringify's own job and is covered by the test above. Every
+// code point is a JS escape so the source file stays ASCII.
+test("--json escapes the control characters JSON.stringify leaves raw, one per class (table)", async () => {
+  const cases = [
+    ["DEL", "\u007f", "\\u007f"],
+    ["C1 first", "\u0080", "\\u0080"],
+    ["C1 last", "\u009f", "\\u009f"],
+    ["ARABIC LETTER MARK", "\u061c", "\\u061c"],
+    ["LEFT-TO-RIGHT MARK", "\u200e", "\\u200e"],
+    ["RIGHT-TO-LEFT MARK", "\u200f", "\\u200f"],
+    ["LINE SEPARATOR", "\u2028", "\\u2028"],
+    ["PARAGRAPH SEPARATOR", "\u2029", "\\u2029"],
+    ["LEFT-TO-RIGHT EMBEDDING", "\u202a", "\\u202a"],
+    ["RIGHT-TO-LEFT OVERRIDE", "\u202e", "\\u202e"],
+    ["LEFT-TO-RIGHT ISOLATE", "\u2066", "\\u2066"],
+    ["RIGHT-TO-LEFT ISOLATE", "\u2068", "\\u2068"],
+    ["POP DIRECTIONAL ISOLATE", "\u2069", "\\u2069"]
+  ];
+
+  // C0 is checked apart from this set: JSON.stringify has already escaped it
+  // inside a string, and the pretty-printed layout needs its newline between
+  // the fields, so that one newline is the only C0 allowed to stay raw.
+  const jsonControls = new RegExp(
+    "[\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]"
+  );
+
+  for (const [label, char, escaped] of cases) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-json-esc-"));
+    const rawName = `repo-${char}`;
+    try {
+      const repoPath = path.join(root, rawName);
+      fs.mkdirSync(repoPath, { recursive: true });
+      git(repoPath, ["init", "--quiet"]);
+
+      const json = [];
+      const exitCode = await main(["status", root, "--json"], {
+        out: (line) => json.push(line),
+        err: () => {}
+      });
+      const text = json.join("\n");
+      const payload = JSON.parse(text);
+
+      // Absence of the raw character alone would pass if the value were
+      // dropped: the escaped spelling has to be in the text, in the four-digit
+      // form the JSON grammar allows, and it must parse back to the raw name.
+      assert.ok(!text.includes(char), `${label}: raw control character printed`);
+      assert.ok(!jsonControls.test(text), `${label}: ${JSON.stringify(text)}`);
+      assert.ok(!/[\x00-\x09\x0b-\x1f]/.test(text), `${label}: a raw C0 control`);
+      assert.ok(text.includes(`repo-${escaped}`), `${label}: ${JSON.stringify(text)}`);
+      // the four-digit form only: `\xNN` is not valid JSON
+      assert.ok(
+        !text.includes(`\\x${char.codePointAt(0).toString(16).padStart(2, "0")}`),
+        `${label}: not the four-digit form`
+      );
+      assert.equal(exitCode, 0, text);
+      assert.equal(payload.results[0].repo, rawName, label);
+      assert.equal(payload.results[0].path, repoPath, label);
+      // The pretty-printed layout is untouched: C0 stays as JSON.stringify
+      // wrote it, so the newlines between the fields are real newlines.
+      assert.ok(text.includes('\n  "repoCount": 1'), label);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("bin error line escapes a control character in the root path", () => {
   const binPath = path.resolve(__dirname, "..", "bin", "git-batch.js");
   const missingRoot = path.join(os.tmpdir(), "git-batch-bin-esc-\u001bnope");
@@ -2903,7 +2973,14 @@ test("a child with an empty or damaged .git errors instead of acting on the repo
     const otherCase = path.join(outer.repoPath, "WS");
     if (fs.existsSync(otherCase)) roots.push(otherCase);
 
-    for (const [command, typedRoot] of roots.flatMap((r) => [["status", r], ["sync", r]])) {
+    // `branches` is in the table because it once read the branch through a
+    // helper that turned any git failure into the name "unknown": an
+    // unreadable repository was reported as ok, with exit code 0.
+    for (const [command, typedRoot] of roots.flatMap((r) => [
+      ["status", r],
+      ["branches", r],
+      ["sync", r]
+    ])) {
       const run = runBin([command, typedRoot, "--json"]);
       assert.equal(run.status, 1, `${label} ${command} ${typedRoot}: ${run.stdout}${run.stderr}`);
       const payload = JSON.parse(run.stdout);

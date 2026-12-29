@@ -83,17 +83,19 @@ async function main(argv = process.argv.slice(2), io = defaultIo()) {
 
   if (parsed.json) {
     io.out(
-      JSON.stringify(
-        {
-          command: parsed.command,
-          root: parsed.root,
-          strict: parsed.strict,
-          repoCount: repos.length,
-          exitCode,
-          results
-        },
-        null,
-        2
+      jsonSafe(
+        JSON.stringify(
+          {
+            command: parsed.command,
+            root: parsed.root,
+            strict: parsed.strict,
+            repoCount: repos.length,
+            exitCode,
+            results
+          },
+          null,
+          2
+        )
       )
     );
     return exitCode;
@@ -898,7 +900,9 @@ function runBranches(repos, options) {
       return {
         repo: repo.name,
         path: repo.path,
-        currentBranch: safeBranch(repo.path),
+        // read as `status` reads it: a repository git cannot read throws
+        // here, so the row is an error, not an ok row for branch "unknown"
+        currentBranch: collectRepoStatus(repo.path).branch,
         targetBranch: detectProtectedBranch(repo.path, options.protectedBranches, {
           preferConfigured: options.protectedBranchesExplicit
         }),
@@ -1579,14 +1583,6 @@ function refspecMapsBranch(refspec, branch) {
     return false;
   }
   return spec.slice(colon + 1).replace("*", captured) === `refs/remotes/origin/${branch}`;
-}
-
-function safeBranch(repoPath) {
-  try {
-    return collectRepoStatus(repoPath).branch;
-  } catch (error) {
-    return "unknown";
-  }
 }
 
 // git-batch runs git inside directories it did not create, and a repository's
@@ -2506,6 +2502,25 @@ function escapeControlChar(ch) {
 
 function terminalSafe(value) {
   return String(value).replace(TERMINAL_CONTROL_CHARS, escapeControlChar);
+}
+
+// The JSON print of the same classes. C0 is left to JSON.stringify, which has
+// already escaped it: the pretty-printed output holds real newlines and
+// indentation, so escaping C0 after stringify would rewrite the formatting.
+// DEL, every C1 control and the Unicode separators reach the terminal raw
+// inside a JSON string, so they are escaped here, in the four-digit form the
+// JSON grammar allows (`\xNN` is not JSON). The result is still valid JSON and
+// parses to the same values: only the spelling inside a string changed.
+const JSON_CONTROL_CHARS = new RegExp(
+  "[\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]",
+  "g"
+);
+
+function jsonSafe(value) {
+  return String(value).replace(
+    JSON_CONTROL_CHARS,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
 }
 
 // Control characters are escaped first, then the whitespace/quote rule: a
