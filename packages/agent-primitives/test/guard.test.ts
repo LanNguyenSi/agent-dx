@@ -356,6 +356,7 @@ describe("guard: log limit", () => {
       expect(r.reason).toBe("log_cap");
       expect(r.exitCode).toBe(121);
       expect(r.durationMs).toBeLessThan(within);
+      expect(r.warnings.filter((w) => w.includes("log_cap"))).toEqual([]);
       expect(r.leftoverCheckFailed).toBe(psFails);
       expect(fs.existsSync(r.logPath)).toBe(before === "");
       expect(marked(s.cmd)).toEqual([]);
@@ -2069,6 +2070,7 @@ describe("guard CLI", () => {
   it("-f text renders the outcome", () => {
     const s = fx(7109);
     const r = cli(["-f", "text", "guard", "1", "4096", "--", "sleep", s.arg]);
+    expect(r.stdout).not.toContain("log limit");
     expect(r.status).toBe(124);
     expect(r.stdout).toContain("guard fail: timeout (exit 124)");
     expect(r.stdout).toContain(s.cmd);
