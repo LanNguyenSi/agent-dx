@@ -270,6 +270,32 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
     expect(fs.readFileSync(lockOf(spec), "utf8")).toBe(OTHERS_LOCK);
   });
 
+  it("stays a run that wrote when its lock was deleted under it", () => {
+    const spec = answerDir();
+    const result = answerSpecDir(spec, ANSWER, () => {
+      fs.rmSync(lockOf(spec));
+      return CLOCK();
+    });
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(lockOf(spec))).toBe(false);
+  });
+
+  it("leaves no lock and writes nothing when the record of the lock cannot be written", () => {
+    const spec = answerDir();
+    const before = snapshot(spec);
+    vi.spyOn(fs, "writeFileSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    });
+    const result = answerSpecDir(spec, ANSWER, CLOCK);
+    vi.restoreAllMocks();
+    expect(result).toMatchObject({ ok: false, code: "write-failed" });
+    expect(result.ok ? "" : result.message).toContain(
+      "cannot write questions.json: ENOSPC",
+    );
+    expect(fs.existsSync(lockOf(spec))).toBe(false);
+    expect(snapshot(spec)).toEqual(before);
+  });
+
   const record = (over: Record<string, unknown>) =>
     JSON.stringify({
       pid: 1,
