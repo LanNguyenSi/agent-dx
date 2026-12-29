@@ -170,6 +170,28 @@ describe("MarkdownFileSink", () => {
     },
   );
 
+  it("leaves no descriptor open, whether a note is written or refused", async () => {
+    const sink = new MarkdownFileSink(tmp);
+    const rendered = render(loadTemplate("workflow-friction"), friction());
+    const refused = friction({ id: 43 });
+    const notePath = (await sink.file(refused, rendered, {})).sinkTarget;
+    unlinkSync(notePath);
+    const target = join(tmp, "victim.txt");
+    writeFileSync(target, "untouched\n");
+    symlinkSync(target, notePath);
+    const openDescriptors = () => readdirSync("/dev/fd").length;
+
+    const before = openDescriptors();
+    for (let i = 0; i < 5; i += 1) {
+      await sink.file(friction(), rendered, {});
+      await expect(sink.file(refused, rendered, {})).rejects.toThrow(
+        "symbolic link",
+      );
+    }
+
+    expect(openDescriptors()).toBe(before);
+  });
+
   it("writes through a link at the note path to a device", async () => {
     const sink = new MarkdownFileSink(tmp);
     const rendered = render(loadTemplate("workflow-friction"), friction());

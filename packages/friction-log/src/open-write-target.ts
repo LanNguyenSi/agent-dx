@@ -26,7 +26,7 @@ export function openWriteTarget(
   path: string,
   options: {
     nonBlocking?: boolean;
-    mayFollowTo?: (stats: Stats) => boolean;
+    mayFollowTo?: (stats: Stats, fd: number) => boolean;
   } = {},
 ): { fd: number; stats: Stats } {
   const flags =
@@ -54,7 +54,7 @@ export function openWriteTarget(
   }
   try {
     const stats = fstatSync(fd);
-    if (followed && stats.isFile() && !options.mayFollowTo?.(stats)) {
+    if (followed && stats.isFile() && !options.mayFollowTo?.(stats, fd)) {
       throw linkRefusal(path);
     }
     return { fd, stats };

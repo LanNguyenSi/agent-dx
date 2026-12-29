@@ -231,18 +231,20 @@ describe("export --out file modes", () => {
 
 describe("export --out naming a symbolic link", () => {
   it.each([
-    ["a regular file", true],
-    ["nothing", false],
+    ["a regular file", true, "out.json"],
+    ["nothing", false, "out.json"],
+    // A number for a name must not pass as a descriptor.
+    ["a regular file under a number for a name", true, "3"],
   ])(
     "refuses a link to %s, naming the path and leaving the target alone",
-    (_label, exists) => {
+    (_label, exists, name) => {
       seedFriction("a");
       const target = join(tmp, "victim.txt");
       if (exists) {
         writeFileSync(target, "untouched\n");
         chmodSync(target, 0o644);
       }
-      const outPath = join(tmp, "out.json");
+      const outPath = join(tmp, name);
       symlinkSync(target, outPath);
 
       expect(() => runExport({ format: "json", out: outPath, dbPath })).toThrow(
@@ -323,6 +325,51 @@ describe("export --out naming an inherited descriptor", () => {
       expect(res.status).toBe(0);
       const records = JSON.parse(readFileSync(sinkPath, "utf8")) as unknown[];
       expect(records).toHaveLength(1);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("export --out naming another process's descriptor", () => {
+  // The shell is the other process. The command inherits descriptor 3 on the
+  // same file, so only the directory of the path tells the two apart.
+  it.runIf(process.platform === "linux")(
+    "refuses /proc/<pid>/fd/3 and leaves the file unchanged",
+    () => {
+      seedFriction("a");
+      const sinkPath = join(tmp, "fd3.txt");
+      const res = spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          'exec 3>"$SINK"; echo keep >&3; "$@" "/proc/$$/fd/3"; exit $?',
+          "sh",
+          process.execPath,
+          "--import",
+          "tsx",
+          join(PKG, "src", "cli.ts"),
+          "export",
+          "--out",
+        ],
+        {
+          cwd: PKG,
+          encoding: "utf8",
+          timeout: CHILD_KILL_MS,
+          env: {
+            ...process.env,
+            HOME: tmp,
+            XDG_CONFIG_HOME: join(tmp, "cfg"),
+            XDG_DATA_HOME: join(tmp, "data"),
+            FRICTION_LOG_CONFIG: configPath,
+            FRICTION_LOG_DB: dbPath,
+            SINK: sinkPath,
+          },
+        },
+      );
+
+      expect(res.stderr).toContain("symbolic link /proc/");
+      expect(res.status).toBe(1);
+      expect(readFileSync(sinkPath, "utf8")).toBe("keep\n");
     },
     REAL_PROCESS_TEST_MS,
   );
