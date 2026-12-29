@@ -462,6 +462,19 @@ describe("github-issues sink", () => {
     });
   });
 
+  it.each([
+    ["repo", { repo: "o/SECRET\0r" }],
+    ["labels", { repo: "o/r", labels: ["SECRET\0"] }],
+    ["assignee", { repo: "o/r", assignee: "SECRET\0" }],
+    ["milestone", { repo: "o/r", milestone: "SECRET\0" }],
+  ])("refuses a NUL byte in %s without its value", async (_name, sinkOpts) => {
+    await expect(
+      new GithubIssuesSink().file(fakeFriction, fakeRendered, { sinkOpts }),
+    ).rejects.toThrow(
+      /^friction-log: github-issues cannot pass a NUL byte to gh: check "repo", "labels", "assignee", "milestone" and the title$/,
+    );
+  });
+
   it("a gh that is not installed keeps its own message without the warning", async () => {
     const oldPath = process.env.PATH;
     process.env.PATH = join(workDir, "empty");
