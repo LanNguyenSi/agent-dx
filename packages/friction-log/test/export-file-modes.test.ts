@@ -229,6 +229,105 @@ describe("export --out file modes", () => {
   });
 });
 
+describe("export --out naming a symbolic link", () => {
+  it.each([
+    ["a regular file", true],
+    ["nothing", false],
+  ])(
+    "refuses a link to %s, naming the path and leaving the target alone",
+    (_label, exists) => {
+      seedFriction("a");
+      const target = join(tmp, "victim.txt");
+      if (exists) {
+        writeFileSync(target, "untouched\n");
+        chmodSync(target, 0o644);
+      }
+      const outPath = join(tmp, "out.json");
+      symlinkSync(target, outPath);
+
+      expect(() => runExport({ format: "json", out: outPath, dbPath })).toThrow(
+        `symbolic link ${outPath}`,
+      );
+
+      expect(lstatSync(outPath).isSymbolicLink()).toBe(true);
+      expect(existsSync(target)).toBe(exists);
+      if (exists) {
+        expect(readFileSync(target, "utf8")).toBe("untouched\n");
+        expect(modeOf(target)).toBe(0o644);
+      }
+    },
+  );
+
+  it("reports a missing directory as that, not as a link", () => {
+    seedFriction("a");
+    const outPath = join(tmp, "missing", "out.json");
+
+    expect(() => runExport({ format: "json", out: outPath, dbPath })).toThrow(
+      /^ENOENT/,
+    );
+  });
+
+  it("writes through a link to a device", () => {
+    seedFriction("a");
+    const outPath = join(tmp, "null-link");
+    symlinkSync("/dev/null", outPath);
+
+    const res = runExport({ format: "json", out: outPath, dbPath });
+
+    expect(res.count).toBe(1);
+  });
+});
+
+// On macOS `/dev/fd/3` is the descriptor itself; on Linux it is a link the
+// kernel keeps, which the link rule must not mistake for one put at the path.
+describe("export --out naming an inherited descriptor", () => {
+  it.each([
+    ["a regular file", '"$@" 3>"$SINK"'],
+    ["a pipe", '{ "$@" 3>&1 1>/dev/null; } | cat >"$SINK"'],
+  ])(
+    "writes to /dev/fd/3 when descriptor 3 is %s",
+    (_label, script) => {
+      seedFriction("a");
+      const sinkPath = join(tmp, "fd3.txt");
+      const res = spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          script,
+          "sh",
+          process.execPath,
+          "--import",
+          "tsx",
+          join(PKG, "src", "cli.ts"),
+          "export",
+          "--out",
+          "/dev/fd/3",
+        ],
+        {
+          cwd: PKG,
+          encoding: "utf8",
+          timeout: CHILD_KILL_MS,
+          env: {
+            ...process.env,
+            HOME: tmp,
+            XDG_CONFIG_HOME: join(tmp, "cfg"),
+            XDG_DATA_HOME: join(tmp, "data"),
+            FRICTION_LOG_CONFIG: configPath,
+            FRICTION_LOG_DB: dbPath,
+            SINK: sinkPath,
+          },
+        },
+      );
+
+      expect(res.stderr).not.toContain("symbolic link");
+      expect(res.status).toBe(0);
+      const records = JSON.parse(readFileSync(sinkPath, "utf8")) as unknown[];
+      expect(records).toHaveLength(1);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
 describe("export --out on files that are not regular files", () => {
   it("writes to /dev/null without trying to change its mode", () => {
     seedFriction("a");
@@ -361,6 +460,7 @@ describe("export --out naming the redirect target in another spelling", () => {
   it.each([
     ["a symlink to /dev/stdout", "link"],
     ["the redirected file itself", "same"],
+    ["a symlink to the redirected file", "link-to-file"],
   ] as const)(
     "%s keeps the append redirect's content and mode",
     (_label, kind) => {
@@ -372,6 +472,9 @@ describe("export --out naming the redirect target in another spelling", () => {
       if (kind === "link") {
         outPath = join(dir, "stdout-link");
         symlinkSync("/dev/stdout", outPath);
+      } else if (kind === "link-to-file") {
+        outPath = join(dir, "file-link");
+        symlinkSync(target, outPath);
       }
       const fd = openSync(target, "a");
       try {

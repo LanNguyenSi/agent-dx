@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { openWriteTarget } from "../open-write-target.js";
 import { defaultMarkdownSinkDir } from "../paths.js";
 import type {
   FileOptions,
@@ -33,14 +34,22 @@ export class MarkdownFileSink implements Sink {
     // private from the start: a directory level it has to create is 0700, and
     // a note it creates is 0600. `recursive` leaves a directory that already
     // exists (including an explicit `--sink-target`) exactly as it is, so its
-    // mode stays the operator's choice, and `mode` on the write only applies
-    // to a newly created file, so re-filing the same friction keeps the mode
-    // of an existing note rather than narrowing it.
+    // mode stays the operator's choice, and the open mode only applies to a
+    // newly created file, so re-filing the same friction keeps the mode of an
+    // existing note rather than narrowing it. A link at the note path that
+    // leads to a regular file or to nothing is refused, and a FIFO there
+    // cannot hold the command up.
     mkdirSync(targetDir, { recursive: true, mode: 0o700 });
     const filename = buildFilename(friction);
     const fullPath = join(targetDir, filename);
     const content = renderMarkdown(friction, rendered);
-    writeFileSync(fullPath, content, { encoding: "utf8", mode: 0o600 });
+    const { fd, stats } = openWriteTarget(fullPath, { nonBlocking: true });
+    try {
+      if (stats.isFile()) ftruncateSync(fd, 0);
+      writeFileSync(fd, content, "utf8");
+    } finally {
+      closeSync(fd);
+    }
     return {
       ok: true,
       sinkTarget: fullPath,
