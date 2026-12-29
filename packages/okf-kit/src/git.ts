@@ -16,6 +16,22 @@ import type { RunGit } from "./types.js";
  */
 export const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+/** Time limit (ms) for a single git invocation when nothing overrides it. */
+const DEFAULT_GIT_TIMEOUT_MS = 60_000;
+
+/**
+ * The time limit for one git invocation: `OKF_KIT_GIT_TIMEOUT_MS` when it is a
+ * positive whole number of milliseconds written in digits, else the default.
+ * Any other value counts as unset.
+ */
+function gitTimeoutMs(): number {
+  const raw = process.env.OKF_KIT_GIT_TIMEOUT_MS ?? "";
+  const value = /^\d+$/.test(raw) ? Number(raw) : 0;
+  return Number.isSafeInteger(value) && value > 0
+    ? value
+    : DEFAULT_GIT_TIMEOUT_MS;
+}
+
 /**
  * Environment variables that change how git parses a pathspec. Rules hand
  * git `:(literal)` pathspecs for `sources` entries; an inherited
@@ -67,8 +83,15 @@ type GitAttempt =
  * own "fatal: not a git repository" etc. text is an expected, silent signal
  * here, not something to surface). The child runs with gitChildEnv(), so
  * pathspec parsing ignores the caller's pathspec-mode variables.
+ *
+ * A call that passes the time limit (`gitTimeoutMs`) is ended with SIGKILL and
+ * THROWS instead of returning a `GitAttempt`: a cut-off call says nothing about
+ * the repository, so no caller may read it as "not assessable", "no such ref"
+ * or "nothing found". The CLI turns the error into exit 2. The limit covers the
+ * git process itself, not processes git started.
  */
 function execGit(args: string[], cwd: string): GitAttempt {
+  const timeout = gitTimeoutMs();
   try {
     // The scanned repository is untrusted input, so the child does not start
     // there: on Windows, Node (libuv) looks for `git.com` and `git.exe` in the
@@ -85,10 +108,19 @@ function execGit(args: string[], cwd: string): GitAttempt {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
+      timeout,
+      killSignal: "SIGKILL",
     });
     return { kind: "ok", stdout };
   } catch (error) {
     const err = error as { code?: unknown; status?: unknown };
+    if (err.code === "ETIMEDOUT") {
+      // Past a leading global option (`--no-optional-locks`).
+      const subcommand = args.find((arg) => !arg.startsWith("-"));
+      throw new Error(
+        `git ${subcommand} did not finish within ${timeout} ms and was stopped (set OKF_KIT_GIT_TIMEOUT_MS to change the limit)`,
+      );
+    }
     if (err.code === "ENOBUFS") return { kind: "too-large" };
     if (typeof err.status === "number")
       return { kind: "refused", exit: err.status };
@@ -100,7 +132,7 @@ function execGit(args: string[], cwd: string): GitAttempt {
  * Default RunGit implementation: shells out to the real `git` binary and
  * returns trimmed stdout (see `execGit` for the failure contract). Any
  * failure (including output past MAX_GIT_OUTPUT_BYTES) resolves to null
- * instead of throwing.
+ * instead of throwing; only a call past the time limit throws.
  */
 export const runGit: RunGit = (args, cwd) => {
   const attempt = execGit(args, cwd);
@@ -113,7 +145,8 @@ export const runGit: RunGit = (args, cwd) => {
  * indentation and any trailing blank lines, and line numbers (which the
  * citation-drift check maps through `git diff -U0` hunks) must count every
  * line of the real file. Any failure (including output past
- * MAX_GIT_OUTPUT_BYTES) resolves to null, as for `runGit`.
+ * MAX_GIT_OUTPUT_BYTES) resolves to null, and a call past the time limit
+ * throws, as for `runGit`.
  */
 export const runGitRaw: RunGit = (args, cwd) => {
   const attempt = execGit(args, cwd);

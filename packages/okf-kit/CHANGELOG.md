@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A git call that does not come back no longer hangs a command. Each call is
+  stopped after 60 seconds (`OKF_KIT_GIT_TIMEOUT_MS` changes the limit) and the
+  command exits 2 naming the git subcommand and the limit, instead of reading
+  the cut-off call as a clean, "not a commit" or "not assessable" result.
+
 ## [0.32.0] - 2026-12-24
 
 ### Security

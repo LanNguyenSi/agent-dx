@@ -83,6 +83,28 @@ describe("git child process", () => {
     expect(args[1]).toBe(path.resolve("..", "some", "repo"));
   });
 
+  // The default limit cannot be waited out through the CLI, so the value and
+  // the signal are pinned at the call.
+  it.each([
+    { name: "unset", value: undefined, expected: 60_000 },
+    { name: "a positive whole number wins", value: "250", expected: 250 },
+    { name: "empty", value: "", expected: 60_000 },
+    { name: "zero", value: "0", expected: 60_000 },
+    { name: "negative", value: "-5", expected: 60_000 },
+    { name: "fraction", value: "1.5", expected: 60_000 },
+    { name: "exponent", value: "1e3", expected: 60_000 },
+    { name: "text", value: "soon", expected: 60_000 },
+    { name: "past safe integers", value: "9".repeat(20), expected: 60_000 },
+  ])("limits the call, OKF_KIT_GIT_TIMEOUT_MS $name", ({ value, expected }) => {
+    vi.stubEnv("OKF_KIT_GIT_TIMEOUT_MS", value);
+    runGit(["rev-parse", "HEAD"], repoRoot);
+    vi.unstubAllEnvs();
+    expect(lastCall().options).toMatchObject({
+      timeout: expected,
+      killSignal: "SIGKILL",
+    });
+  });
+
   it("still reports a git failure as null", () => {
     mockedExec.mockImplementation(() => {
       throw new Error("git failed");

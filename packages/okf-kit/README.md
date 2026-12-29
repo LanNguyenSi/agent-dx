@@ -74,6 +74,8 @@ npm install -g okf-kit
 
 Requires Node 22 or newer, and `git` on the PATH for repo-root auto-detection and for the staleness rules, which read commit history; see the [check catalog](docs/check-catalog.md#repo-root-auto-detection) for what runs without it.
 
+Every git call is limited to 60 seconds; set `OKF_KIT_GIT_TIMEOUT_MS` (a positive whole number of milliseconds) to change that. A call past the limit ends the command with exit 2 (see [check catalog](docs/check-catalog.md#git-time-limit)).
+
 The README on the default branch can describe options that are not yet published to npm; `CHANGELOG.md`'s `[Unreleased]` section lists them.
 
 ## Usage
