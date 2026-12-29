@@ -243,7 +243,7 @@ async function resolveStateId(
       .filter(Boolean)
       .join(", ");
     throw new Error(
-      `friction-log: linear team ${teamId} has no state matching "${stateName}". Known: ${known || "(none)"}`,
+      `friction-log: linear "state" matches no state of the team in "teamId". Known: ${known || "(none)"}`,
     );
   }
   return match.id;

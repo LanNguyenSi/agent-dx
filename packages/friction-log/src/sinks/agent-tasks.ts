@@ -214,7 +214,7 @@ function parseMode(value: unknown): "rest" | "mcp-emit" {
   if (value == null) return "rest";
   if (value === "rest" || value === "mcp-emit") return value;
   throw new Error(
-    `friction-log: agent-tasks "mode" must be "rest" or "mcp-emit", got ${JSON.stringify(value)}`,
+    `friction-log: agent-tasks "mode" must be "rest" or "mcp-emit"`,
   );
 }
 

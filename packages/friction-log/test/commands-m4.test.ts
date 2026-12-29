@@ -618,7 +618,7 @@ describe("agent-tasks sink", () => {
       sink.file(fakeFriction, fakeRendered, {
         sinkOpts: { mode: "rst", projectId: "p" },
       }),
-    ).rejects.toThrow(/"mode" must be "rest" or "mcp-emit"/);
+    ).rejects.toThrow(/"mode" must be "rest" or "mcp-emit"$/);
   });
 
   it("surfaces REST error bodies on non-2xx", async () => {
@@ -794,7 +794,9 @@ describe("linear sink", () => {
       sink.file(fakeFriction, fakeRendered, {
         sinkOpts: { teamId: "t", state: "Backlog", apiKey: "k" },
       }),
-    ).rejects.toThrow(/no state matching "Backlog"/);
+    ).rejects.toThrow(
+      /^friction-log: linear "state" matches no state of the team in "teamId"\. Known: Done$/,
+    );
   });
 });
 
