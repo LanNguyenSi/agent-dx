@@ -508,9 +508,10 @@ adversarial fixture through `agent-primitives guard <timeout-s>
 <max-rss-MiB> -- <cmd...>` instead of a per-run shell script or a bare
 `timeout`. It runs the command in its own process group, kills the whole
 group at the timeout or when the summed resident memory of the command and
-its descendants passes the cap, then kills and reports anything the command
-left running. Exit `124` timeout, `123` memory cap, `122` leftovers, `2`
+its descendants passes the cap, or when the log passes `--max-log-mib`
+(default 1024), then kills and reports anything the command left running.
+Exit `124` timeout, `123` memory cap, `122` leftovers, `121` log limit, `2`
 when `ps` could not be read to check; any other code is the command's own.
-Memory is polled, so a fast spike can overshoot the cap, and a child that
+Memory and log size are polled, so a fast spike can overshoot, and a child that
 leaves the process group (`setsid`) is followed only while a poll sees its
 parent chain. See the agent-primitives package's docs/guard.md.
