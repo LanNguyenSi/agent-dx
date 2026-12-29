@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Two runs that change one spec directory can no longer overwrite each other
+  silently: `answer`, `bind`, `lint-ack`, `triage`, `propose` and
+  `coldread archive` take the lock file `.<name>.spec-gate-lock` beside the
+  spec directory, and the second run is refused with exit 2. A file changed by
+  hand between a verb's read and its write is refused and kept. The lock works
+  on one machine; a killed run leaves the lock file for a person to delete, and
+  an editor takes no lock. The directory that holds the spec directory must now
+  be writable for these verbs.
 - Documentation corrections, no behaviour change: the `approve-check` diagram
   now lists its optional `--base` and `--api-url` and speaks of the spec root
   of the settings at the default ref (`specs` by default) instead of a fixed

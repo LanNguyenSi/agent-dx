@@ -97,6 +97,14 @@ refused before anything is read. On
 any failure the original stays unchanged, and the temporary file is removed
 only if this run created it.
 
+The verb holds the lock of the spec directory from before it reads
+`triage.json` until after the rename, so a second run on the directory is
+refused, and a `triage.json` changed by hand in between is refused and kept as
+it is; both exit 2. The lock works on one machine, a killed run leaves
+`.<name>.spec-gate-lock` beside the spec directory for a person to delete, and
+an editor takes no lock (see
+[commands.md](commands.md#the-lock-of-the-verbs-that-change-a-spec-directory)).
+
 ## Exit codes
 
 The exit codes follow the same 0/1/2 scheme as `lint`, with one difference:
@@ -120,7 +128,8 @@ than 1,048,576 characters, or a field the format rejects): the parser's errors
 go to stderr, one line each, and the file is unchanged. It exits 2 when the run
 could not read or write the file (a missing `triage.json`, a file that cannot
 be read, a file over 4 MiB, a file that is not valid UTF-8, a symlinked
-`triage.json` or `<spec-dir>`, a write that is refused) and on a usage error (a
+`triage.json` or `<spec-dir>`, a write that is refused, a lock another run
+holds) and on a usage error (a
 missing argument, an unknown option): one line goes to stderr and the file is
 unchanged; the line names the reason (`is not valid UTF-8`, or `bytes, the
 limit is 4194304`). A script that tested for exit 1 alone now sees 2 in the

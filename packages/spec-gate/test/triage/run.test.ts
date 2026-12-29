@@ -84,6 +84,9 @@ describe("runTriage with a symlinked spec directory", () => {
     const root = mkdtemp("plain");
     const missing = runTriage(path.join(root, "nope"));
     expect(missing).toMatchObject({ ok: false, kind: "missing-file" });
+    // Without a parent there is no place for a lock file either.
+    const deeper = runTriage(path.join(root, "nope", "spec"));
+    expect(deeper).toMatchObject({ ok: false, kind: "missing-file" });
     const regular = path.join(root, "file");
     fs.writeFileSync(regular, "x");
     const refused = runTriage(regular);

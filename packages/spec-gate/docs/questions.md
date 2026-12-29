@@ -83,6 +83,14 @@ which keeps `questions.json` out of the digest). The file is replaced through
 a temporary file renamed into place, keeping an existing file's permission
 bits.
 
+`answer` holds the lock of the spec directory from before it reads
+`questions.json` until after the write, so of two calls at once one records its
+answer and the other is refused (`spec-dir-locked`); a `questions.json` changed
+by hand in between is refused and kept as it is. The lock works on one machine,
+a killed run leaves `.<name>.spec-gate-lock` beside the spec directory for a
+person to delete, and an editor takes no lock (see
+[commands.md](commands.md#the-lock-of-the-verbs-that-change-a-spec-directory)).
+
 One answer of `--answer <text>` or `--accept-recommended` exactly (or
 `--confirm` alone, see below), plus `--channel <file|chat|comment>` and
 `--author <login>`:
@@ -140,8 +148,8 @@ an empty one or one with a line break or a control character
 (`until-invalid`), `--confirm` together with an answer, option, `--provisional` or
 `--until`, `--confirm` on an answer that is not provisional, a missing, non-regular or invalid
 `questions.json`, a status that is not `draft`, a directory that is not
-`<root>/<name>`, or a `.spec-gate/config.yaml` in the working tree that cannot
-be read or is not valid.
+`<root>/<name>`, a `.spec-gate/config.yaml` in the working tree that cannot
+be read or is not valid, a lock another run holds, or a write that fails.
 
 ### Serialization
 

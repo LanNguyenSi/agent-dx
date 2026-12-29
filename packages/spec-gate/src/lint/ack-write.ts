@@ -11,6 +11,11 @@
  * and the permission bits of an existing file carry over (never setuid,
  * setgid or sticky).
  *
+ * The run holds the spec directory's lock (`../spec-dir-guard.ts`) from before
+ * it looks at `acks.yaml` until after the rename, and right before the rename
+ * the file is compared with what was read (a file that was absent must still
+ * be absent): an edit by hand is refused and kept.
+ *
  * The existing text is kept byte for byte, except that a leading byte-order
  * mark is dropped (the reader decodes it away), and the entries are appended
  * after it (with a line feed first when the file does not end in one). The result is
@@ -23,13 +28,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  changedMessage,
+  stillHolds,
+  withSpecDirLock,
+} from "../spec-dir-guard.js";
+import {
   ACKS_FILE,
   ackTextProblem,
   parseAcks,
   serializeAck,
   type Ack,
 } from "./acks.js";
-import { readSpecFile } from "./files.js";
+import { readSpecFileBytes } from "./files.js";
 import { RULES, findRule } from "./registry.js";
 import type { RuleDef } from "./types.js";
 
@@ -94,6 +104,21 @@ export function writeAck(
     return refuse(`${rule} for ${JSON.stringify(repeated)} is given twice`);
   }
 
+  return withSpecDirLock(
+    dir,
+    ACKS_FILE,
+    (_held, message) => refuse(message),
+    () => appendAcks(dir, rule, ids, reason),
+  );
+}
+
+/** The read-change-write of `lint-ack`, run while the lock is held. */
+function appendAcks(
+  dir: string,
+  rule: string,
+  ids: readonly string[],
+  reason: string,
+): AckWriteResult {
   const file = path.join(dir, ACKS_FILE);
   let existingMode: number | undefined;
   try {
@@ -108,9 +133,10 @@ export function writeAck(
   }
 
   let existingText = "";
+  let existingBytes: Buffer | null = null;
   let existing: Ack[] = [];
   if (existingMode !== undefined) {
-    const read = readSpecFile(dir, ACKS_FILE);
+    const read = readSpecFileBytes(dir, ACKS_FILE);
     if (!read.ok) return refuse(read.message);
     const parsed = parseAcks(read.text);
     if (!parsed.ok) {
@@ -120,6 +146,7 @@ export function writeAck(
       );
     }
     existingText = read.text;
+    existingBytes = read.bytes;
     existing = parsed.value;
   }
   for (const id of ids) {
@@ -163,6 +190,10 @@ export function writeAck(
     fs.closeSync(fd);
     fd = undefined;
     if (existingMode !== undefined) fs.chmodSync(temp, existingMode);
+    if (!stillHolds(file, existingBytes)) {
+      fs.rmSync(temp, { force: true });
+      return refuse(changedMessage(ACKS_FILE));
+    }
     fs.renameSync(temp, file);
   } catch (err) {
     if (fd !== undefined) {
