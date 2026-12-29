@@ -147,6 +147,7 @@ describe("guard: no limit fires", () => {
     expect(r.leftoverCount).toBe(0);
     expect(r.survivorCount).toBe(0);
     expect(r.leftoverCheckFailed).toBe(false);
+    expect(r.limits.maxLogMiB).toBe(1024);
   });
 
   it("passes the command's own exit code through", async () => {
@@ -284,6 +285,124 @@ describe("guard: memory cap", () => {
     // above).
     expect(r.peakRssMiB).toBeGreaterThanOrEqual(150);
     expect(marked(t)).toEqual([]);
+  });
+});
+
+describe("guard: log limit", () => {
+  beforeEach(skipWithoutPs);
+  /** 1 KiB, in the MiB the limit is given in. */
+  const KIB = 1 / 1024;
+
+  // The memory poll comes once, at the start: only the log's own check can
+  // end these commands before the timeout.
+  it.each([
+    { label: "as it is", id: 7200, before: "", psFails: false },
+    {
+      label: "after it unlinked the log",
+      id: 7201,
+      before: "rm guard-t.log; ",
+      psFails: false,
+    },
+    {
+      label: "with a ps that no longer answers",
+      id: 7202,
+      before: "",
+      psFails: true,
+    },
+  ])(
+    "ends a running command whose log passes the limit, $label: log_cap, exit 121",
+    async ({ id, before, psFails }) => {
+      const s = fx(id);
+      const flag = path.join(tmp(), "flag");
+      const ps = installFakePs({ flag, fails: 10_000 });
+      let r;
+      try {
+        const arm = psFails ? `: > '${flag}'; ` : "";
+        r = await run(
+          "sh",
+          // Writes late, so that one look at the start would not do.
+          [
+            "-c",
+            `${before}${arm}sleep 0.5; head -c 4096 /dev/zero; sleep ${s.arg}`,
+          ],
+          { maxLogMiB: KIB, pollMs: 60_000, timeoutMs: 30_000 },
+        );
+      } finally {
+        ps.restore();
+      }
+      expect(r.status).toBe("fail");
+      expect(r.reason).toBe("log_cap");
+      expect(r.exitCode).toBe(121);
+      expect(r.durationMs).toBeLessThan(15_000);
+      expect(r.leftoverCheckFailed).toBe(psFails);
+      expect(fs.existsSync(r.logPath)).toBe(before === "");
+      expect(marked(s.cmd)).toEqual([]);
+    },
+  );
+
+  it.each([
+    { bytes: 1024, status: "pass", reason: "none", exitCode: 0 },
+    { bytes: 1025, status: "fail", reason: "log_cap", exitCode: 121 },
+  ])(
+    "a command that writes $bytes bytes under a limit of 1 KiB and ends at once: reason $reason, exit $exitCode",
+    async ({ bytes, status, reason, exitCode }) => {
+      const r = await run("head", ["-c", String(bytes), "/dev/zero"], {
+        maxLogMiB: KIB,
+      });
+      expect(r.status).toBe(status);
+      expect(r.reason).toBe(reason);
+      expect(r.exitCode).toBe(exitCode);
+      expect(r.childExitCode).toBe(0);
+    },
+  );
+
+  it("looks at the log once more after everything is ended: what a leftover wrote after the command ended counts", async () => {
+    const s = fx(7203);
+    const flag = path.join(tmp(), "flag");
+    // The one read after the exit takes 1.2 s; the leftover writes during it,
+    // when the log's own timer is already stopped.
+    const ps = installFakePs({ flag, fails: 0, delayFirstSec: 1.2 });
+    let r;
+    try {
+      r = await run(
+        "sh",
+        [
+          "-c",
+          `(sleep 0.8; head -c 4096 /dev/zero; exec sleep ${s.arg}) & sleep 0.5; : > '${flag}'; exit 0`,
+        ],
+        { maxLogMiB: KIB, pollMs: 60_000 },
+      );
+    } finally {
+      ps.restore();
+    }
+    expect(r.reason).toBe("log_cap");
+    expect(r.exitCode).toBe(121);
+    expect(r.childExitCode).toBe(0);
+    expect(r.leftovers.map((p) => p.command)).toContain(s.cmd);
+    expect(marked(s.cmd)).toEqual([]);
+  });
+
+  it("says log_cap when something else ended the command after its log passed the limit and before the next look", async () => {
+    const s = fx(7204);
+    const dir = tmp();
+    const stop = new AbortController();
+    const pending = run(
+      "sh",
+      ["-c", `head -c 4096 /dev/zero; exec sleep ${s.arg}`],
+      { maxLogMiB: KIB, logDir: dir, signal: stop.signal },
+    );
+    // Holds the event loop until the output is in the log, so that no timer of
+    // `guard` can have looked at it when the abort comes.
+    const log = path.join(dir, "guard-t.log");
+    const giveUpAt = Date.now() + 10_000;
+    while (fs.statSync(log).size < 4096 && Date.now() < giveUpAt) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    stop.abort();
+    const r = await pending;
+    expect(r.reason).toBe("log_cap");
+    expect(r.exitCode).toBe(121);
+    expect(marked(s.cmd)).toEqual([]);
   });
 });
 
@@ -1754,6 +1873,30 @@ describe("guard CLI", () => {
     expect(r.json).toMatchObject({ status: "fail", reason: "child_exit" });
   });
 
+  it("--max-log-mib sets the log limit, exit 121, and is 1024 when left out", () => {
+    const over = cli([
+      "guard",
+      "10",
+      "4096",
+      "--max-log-mib",
+      "0.001",
+      "--",
+      "head",
+      "-c",
+      "4096",
+      "/dev/zero",
+    ]);
+    expect(over.status).toBe(121);
+    expect(over.json).toMatchObject({
+      status: "fail",
+      reason: "log_cap",
+      exitCode: 121,
+      limits: { maxLogMiB: 0.001 },
+    });
+    const left = cli(["guard", "10", "4096", "--", "true"]);
+    expect(left.json).toMatchObject({ limits: { maxLogMiB: 1024 } });
+  });
+
   it("a leftover is exit 122", () => {
     const s = fx(7108);
     const r = cli([
@@ -1807,6 +1950,9 @@ describe("guard CLI", () => {
       ["guard", "5", "-3", "--", "true"],
       ["guard", "5", "100"],
       ["guard", "5", "100", "--poll-ms", "5", "--", "true"],
+      ["guard", "5", "100", "--max-log-mib", "0", "--", "true"],
+      ["guard", "5", "100", "--max-log-mib", "abc", "--", "true"],
+      ["guard", "5", "100", "--max-log-mib", "Infinity", "--", "true"],
     ]) {
       const r = cli(args);
       expect(r.status, args.join(" ")).toBe(2);

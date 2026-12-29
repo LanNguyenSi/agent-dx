@@ -107,7 +107,7 @@ import {
   outsideCheckout,
 } from "./snapshot/index.js";
 import { checkoutIdentity } from "./snapshot/git.js";
-import { guard, type GuardResult } from "./guard/index.js";
+import { DEFAULT_MAX_LOG_MIB, guard, type GuardResult } from "./guard/index.js";
 import {
   createWorktree,
   listWorktrees,
@@ -1227,6 +1227,16 @@ function parseGuardMaxRss(value: string): number {
   return n;
 }
 
+function parseGuardMaxLog(value: string): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new InvalidArgumentError(
+      `--max-log-mib must be a positive number of mebibytes (got "${value}")`,
+    );
+  }
+  return n;
+}
+
 function parseGuardPollMs(value: string): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 20 || n > 60000) {
@@ -1266,7 +1276,7 @@ function renderGuardText(result: GuardResult, command: string): string {
 program
   .command("guard")
   .description(
-    "Run a command (after --) with a wall-clock timeout and a resident-memory cap in its own process group; kill the whole group at either limit, then find, kill and report anything the command left running. Exit codes: 124 timeout, 123 memory cap, 122 leftovers, 2 could not run or could not check for leftovers, 130 or 143 on SIGINT or SIGTERM (no output), otherwise the command's own code",
+    "Run a command (after --) with a wall-clock timeout, a resident-memory cap and a limit on the size of its log in its own process group; kill the whole group at any of these limits, then find, kill and report anything the command left running. Exit codes: 124 timeout, 123 memory cap, 122 leftovers, 121 log limit, 2 could not run or could not check for leftovers, 130 or 143 on SIGINT or SIGTERM (no output), otherwise the command's own code",
   )
   .argument("<timeout-s>", "wall-clock limit in seconds", parseGuardTimeout)
   .argument(
@@ -1275,6 +1285,12 @@ program
     parseGuardMaxRss,
   )
   .argument("<cmd...>", "the command and its arguments; put them after `--`")
+  .option(
+    "--max-log-mib <n>",
+    "limit on the size of the command's log (stdout and stderr), in MiB; soft: more can be written between two checks",
+    parseGuardMaxLog,
+    DEFAULT_MAX_LOG_MIB,
+  )
   .option(
     "--poll-ms <n>",
     "how often the process table is sampled, in milliseconds (a spike between two samples can overshoot the cap)",
@@ -1286,7 +1302,7 @@ program
       timeoutS: number,
       maxRssMiB: number,
       cmd: string[],
-      opts: { pollMs: number },
+      opts: { maxLogMib: number; pollMs: number },
       command: Command,
     ) => {
       const start = Date.now();
@@ -1297,6 +1313,7 @@ program
         args,
         timeoutMs: Math.round(timeoutS * 1000),
         maxRssMiB,
+        maxLogMiB: opts.maxLogMib,
         pollMs: opts.pollMs,
         cwd: global.cwd,
         logDir: global.logDir,

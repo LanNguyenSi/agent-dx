@@ -13,8 +13,9 @@ import {
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from "../private-dir.js";
 
 /**
- * `guard`: run one command under a wall-clock timeout and a resident-memory
- * cap, in a process group of its own, and leave nothing of it running.
+ * `guard`: run one command under a wall-clock timeout, a resident-memory cap
+ * and a limit on the size of its log, in a process group of its own, and
+ * leave nothing of it running.
  *
  * How it works, and what it does not do:
  *
@@ -40,16 +41,23 @@ import { ensurePrivateDir, PRIVATE_FILE_MODE } from "../private-dir.js";
  *   while its parent chain was still intact. One that started and was cut
  *   loose within a single poll interval is not found; that gap is
  *   documented, not closed.
+ * - The command writes its output straight to the log file. A timer of its
+ *   own (`LOG_CHECK_MS`, not the poll of the table) compares the size behind
+ *   `guard`'s open descriptor with `maxLogMiB`, and the size is compared once
+ *   more after everything is ended. The limit is soft: more can be written
+ *   between two looks.
  *
  * The terminal phase starts with the first terminal event: a limit (the
- * timeout or the cap), an abort, or the command's exit. One set of rules
- * covers all of them (`fire`, `onAbort` and `afterExit` in `supervise`):
+ * timeout, the memory cap or the log limit), an abort, or the command's
+ * exit. One set of rules covers all of them (`fire`, `onAbort` and
+ * `afterExit` in `supervise`):
  *
  * - Kill first. An event reads the process table at most once before it
- *   kills: at the cap it uses the poll's own table, at the timeout, at an
- *   abort before the exit, and after the exit it makes one fresh read. When
- *   that read fails the group is killed at once without it (`kill(-pgid)`
- *   needs no table); later reads only look for processes outside the group.
+ *   kills: at the memory cap it uses the poll's own table, at the timeout, at
+ *   the log limit, at an abort before the exit, and after the exit it makes
+ *   one fresh read. When that read fails the group is killed at once without
+ *   it (`kill(-pgid)` needs no table); later reads only look for processes
+ *   outside the group.
  *   There is no SIGTERM grace: a runaway allocation cannot be waited out.
  * - One read budget. Every read from the first terminal event on shares one
  *   deadline (`TERMINAL_READ_BUDGET_MS`), and each `ps` call is bounded by
@@ -81,17 +89,22 @@ import { ensurePrivateDir, PRIVATE_FILE_MODE } from "../private-dir.js";
 export const GUARD_EXIT_TIMEOUT = 124;
 export const GUARD_EXIT_RSS_CAP = 123;
 export const GUARD_EXIT_LEFTOVER = 122;
+export const GUARD_EXIT_LOG_CAP = 121;
 /** `leftover_check_failed` ends with 2, the "could not conclude" code of the
  * CLI: 122 would claim leftovers exist, and the point is that it is unknown. */
 export const GUARD_EXIT_LEFTOVER_CHECK_FAILED = 2;
 /** Exit code of a `guard` that was itself told to stop (SIGINT). */
 export const GUARD_EXIT_ABORTED = 130;
 
+/** The log limit when the caller names none, MiB. */
+export const DEFAULT_MAX_LOG_MIB = 1024;
+
 export type GuardReason =
   | "none"
   | "child_exit"
   | "timeout"
   | "rss_cap"
+  | "log_cap"
   | "leftover"
   | "leftover_check_failed"
   | "aborted"
@@ -99,14 +112,17 @@ export type GuardReason =
   | "spawn_failed"
   | "unsupported_platform";
 
-/** The events that end a run early: the two limits and an abort. */
-type LimitReason = "timeout" | "rss_cap" | "aborted";
+/** The events that end a run early: the three limits and an abort. */
+type LimitReason = "timeout" | "rss_cap" | "log_cap" | "aborted";
 
 export interface GuardOptions {
   command: string;
   args: readonly string[];
   timeoutMs: number;
   maxRssMiB: number;
+  /** Size of the log above which the run ends with `log_cap`, MiB
+   * (`DEFAULT_MAX_LOG_MIB` when left out). */
+  maxLogMiB?: number;
   /** How often the process table is sampled, in milliseconds. */
   pollMs: number;
   cwd: string;
@@ -138,7 +154,12 @@ export interface GuardResult {
    * null when it never ran. */
   childExitCode: number | null;
   durationMs: number;
-  limits: { timeoutMs: number; maxRssMiB: number; pollMs: number };
+  limits: {
+    timeoutMs: number;
+    maxRssMiB: number;
+    maxLogMiB: number;
+    pollMs: number;
+  };
   /** Highest summed resident size of the tree seen at a poll, MiB. */
   peakRssMiB: number;
   /** Highest resident size of any single process seen at a poll, MiB. */
@@ -168,6 +189,8 @@ export interface GuardResult {
 }
 
 const LIST_LIMIT = 20;
+/** How often the size of the log is looked at, in milliseconds. */
+const LOG_CHECK_MS = 100;
 const COMMAND_CHARS = 160;
 const TAIL_BYTES = 4000;
 const TAIL_LINES = 40;
@@ -213,6 +236,8 @@ export function guardExitCode(
       return GUARD_EXIT_TIMEOUT;
     case "rss_cap":
       return GUARD_EXIT_RSS_CAP;
+    case "log_cap":
+      return GUARD_EXIT_LOG_CAP;
     case "leftover":
       return GUARD_EXIT_LEFTOVER;
     case "leftover_check_failed":
@@ -702,6 +727,15 @@ function readTail(logPath: string): string {
   }
 }
 
+function limitsOf(options: GuardOptions): GuardResult["limits"] {
+  return {
+    timeoutMs: options.timeoutMs,
+    maxRssMiB: options.maxRssMiB,
+    maxLogMiB: options.maxLogMiB ?? DEFAULT_MAX_LOG_MIB,
+    pollMs: options.pollMs,
+  };
+}
+
 function emptyResult(
   options: GuardOptions,
   logPath: string,
@@ -715,11 +749,7 @@ function emptyResult(
     exitCode: 2,
     childExitCode: null,
     durationMs: Date.now() - started,
-    limits: {
-      timeoutMs: options.timeoutMs,
-      maxRssMiB: options.maxRssMiB,
-      pollMs: options.pollMs,
-    },
+    limits: limitsOf(options),
     peakRssMiB: 0,
     peakProcessRssMiB: 0,
     polls: 0,
@@ -765,23 +795,28 @@ export async function guard(options: GuardOptions): Promise<GuardResult> {
   }
 
   ensurePrivateDir(options.logDir);
+  // Stays open until the run is over: the log limit reads the size from it,
+  // whatever the command does to the path.
   const logFd = fs.openSync(logPath, "a", PRIVATE_FILE_MODE);
-  const wrapped = boundedCommand(options.command, options.args);
-  const child = spawn(wrapped.command, wrapped.args, {
-    cwd: options.cwd,
-    detached: true,
-    // fd 3 is the trampoline's parent-death pipe; the command's output goes
-    // to the log file, so no pipe of ours can be held open by a leftover.
-    stdio: ["ignore", logFd, logFd, "pipe"],
-  });
-  fs.closeSync(logFd);
   try {
-    return await supervise(child, options, logPath, started);
+    const wrapped = boundedCommand(options.command, options.args);
+    const child = spawn(wrapped.command, wrapped.args, {
+      cwd: options.cwd,
+      detached: true,
+      // fd 3 is the trampoline's parent-death pipe; the command's output goes
+      // to the log file, so no pipe of ours can be held open by a leftover.
+      stdio: ["ignore", logFd, logFd, "pipe"],
+    });
+    try {
+      return await supervise(child, options, logPath, logFd, started);
+    } finally {
+      // Fd 3 stays open until here. If the command killed the trampoline, the
+      // watcher is still waiting on it, and closing it earlier would have the
+      // watcher end the group before the leftovers were listed.
+      child.stdio[3]?.destroy();
+    }
   } finally {
-    // Fd 3 stays open until here. If the command killed the trampoline, the
-    // watcher is still waiting on it, and closing it earlier would have the
-    // watcher end the group before the leftovers were listed.
-    child.stdio[3]?.destroy();
+    fs.closeSync(logFd);
   }
 }
 
@@ -790,6 +825,7 @@ async function supervise(
   child: ChildProcess,
   options: GuardOptions,
   logPath: string,
+  logFd: number,
   started: number,
 ): Promise<GuardResult> {
   let exited = false;
@@ -818,11 +854,7 @@ async function supervise(
   if (leaderPid === undefined) return spawnFailed(await outcomePromise);
 
   const warnings: string[] = [];
-  const limits = {
-    timeoutMs: options.timeoutMs,
-    maxRssMiB: options.maxRssMiB,
-    pollMs: options.pollMs,
-  };
+  const limits = limitsOf(options);
   const timeoutAt = Date.now() + options.timeoutMs;
 
   // What the process table has shown.
@@ -838,6 +870,8 @@ async function supervise(
   let failedPolls = 0;
   let pollTimer: NodeJS.Timeout | undefined;
   let timeoutTimer: NodeJS.Timeout | undefined;
+  let logTimer: NodeJS.Timeout | undefined;
+  let logCapped = false;
 
   // The terminal phase.
   let limitReason: LimitReason | undefined;
@@ -887,8 +921,10 @@ async function supervise(
   const stopTimers = (): void => {
     if (pollTimer !== undefined) clearTimeout(pollTimer);
     if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+    if (logTimer !== undefined) clearTimeout(logTimer);
     pollTimer = undefined;
     timeoutTimer = undefined;
+    logTimer = undefined;
   };
 
   /** The deadline every read of the terminal phase shares, set by the first
@@ -990,7 +1026,7 @@ async function supervise(
   };
 
   /** A limit, or an abort before the command ended: one read at most (none
-   * at the cap, where the poll's table is fresh), then the kill; without a
+   * at the memory cap, where the poll's table is fresh), then the kill; without a
    * table the group is killed first and the tries that follow only look for
    * what left it. Synchronous. */
   const fire = (reason: LimitReason, polled?: ProcInfo[]): void => {
@@ -1031,6 +1067,24 @@ async function supervise(
       }
     }
     pollTimer = setTimeout(poll, options.pollMs);
+  };
+
+  /** The one place that decides on the log limit. The size is that of the
+   * file behind `guard`'s own descriptor, so a log the command unlinked or
+   * renamed counts too. The timer calls this while the command runs, where
+   * passing the limit ends the group; it is called once more after everything
+   * is ended, so a log that passed the limit since the last look gets the
+   * same verdict. */
+  const checkLog = (): void => {
+    if (logCapped) return;
+    if (fs.fstatSync(logFd).size <= limits.maxLogMiB * 1024 * 1024) return;
+    logCapped = true;
+    if (!exited) fire("log_cap");
+  };
+
+  const watchLog = (): void => {
+    checkLog();
+    if (!logCapped) logTimer = setTimeout(watchLog, LOG_CHECK_MS);
   };
 
   /** An abort is honoured until `guard` returns. Before the exit it is a
@@ -1091,6 +1145,7 @@ async function supervise(
 
   timeoutTimer = setTimeout(() => fire("timeout"), options.timeoutMs);
   pollTimer = setTimeout(poll, 0);
+  logTimer = setTimeout(watchLog, LOG_CHECK_MS);
   if (options.signal !== undefined) {
     if (options.signal.aborted) onAbort();
     else options.signal.addEventListener("abort", onAbort, { once: true });
@@ -1109,6 +1164,9 @@ async function supervise(
     // A trampoline that died of a signal (the command killed it, or the kill
     // at a limit did) leaves its watcher behind until fd 3 is closed.
     await afterExit(outcome.signal !== null);
+    // Nothing writes to the log any more (short of a process that was not
+    // found), so this look sees its final size.
+    checkLog();
 
     const account = accountTerminal({
       limited: limitReason !== undefined,
@@ -1129,7 +1187,11 @@ async function supervise(
     }
 
     let reason: GuardReason;
-    if (limitReason !== undefined) reason = limitReason;
+    // The log limit comes first: whether a run ends with `log_cap` depends on
+    // the size of the log alone, not on what else ended the command before
+    // the timer looked.
+    if (logCapped) reason = "log_cap";
+    else if (limitReason !== undefined) reason = limitReason;
     else if (account.leftovers.length > 0) reason = "leftover";
     else if (checkFailed) reason = "leftover_check_failed";
     else reason = childExitCode === 0 ? "none" : "child_exit";
