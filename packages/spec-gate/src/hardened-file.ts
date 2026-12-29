@@ -4,7 +4,9 @@
  * lint (`lint/files.ts`), the digest (`canonical/load.ts`), the export work
  * tree check (`exporters/worktree.ts`), `propose` (`state/propose.ts`),
  * `intake file --check` (`adapters/file.ts`), the `.git` entry
- * (`canonical/git-hardening.ts`) and the init ledger (`init/ledger.ts`).
+ * (`canonical/git-hardening.ts`), the init ledger (`init/ledger.ts`) and the
+ * lock and compare of the verbs that change a spec directory
+ * (`spec-dir-guard.ts`).
  *
  * The file is opened once, with `O_RDONLY`, `O_NOFOLLOW` and `O_NONBLOCK`:
  * a link at the name is refused by the open itself and never followed, so

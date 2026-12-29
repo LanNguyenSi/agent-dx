@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { specDirMatchesCommit } from "../src/approve/git.js";
 import { computeSpecDigest } from "../src/canonical/index.js";
@@ -20,6 +21,7 @@ import {
   proposeSpecDir,
 } from "../src/state/index.js";
 import { runTriage } from "../src/triage/run.js";
+import { runBounded } from "./canonical/helpers.js";
 import { REMOTE_MAIN, SPEC_REL, type Repo } from "./lint/git-helpers.js";
 import { runCli } from "./lint/helpers.js";
 import {
@@ -31,6 +33,8 @@ import {
   question,
   questionsFile,
 } from "./state/helpers.js";
+
+const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 // The cases build repositories and run git and the built CLI.
 const SUITE = { timeout: 60_000 };
@@ -321,6 +325,27 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
       (lock) => fs.writeFileSync(lock, record({ time: "SECRET" })),
     ],
     [
+      "a valid time followed by more",
+      (lock) =>
+        fs.writeFileSync(
+          lock,
+          record({ time: "2000-01-31T12:00:00ZSECRET\u001b[2J" }),
+        ),
+    ],
+    [
+      "a valid time after other text",
+      (lock) =>
+        fs.writeFileSync(lock, record({ time: "SECRET 2000-01-31T12:00:00Z" })),
+    ],
+    [
+      "a pid that is no integer",
+      (lock) => fs.writeFileSync(lock, record({ pid: 1.5 })),
+    ],
+    [
+      "a host that is no string",
+      (lock) => fs.writeFileSync(lock, record({ host: 5 })),
+    ],
+    [
       "a host longer than a host name",
       (lock) => fs.writeFileSync(lock, record({ host: "SECRET".repeat(50) })),
     ],
@@ -346,6 +371,85 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
       expect(snapshot(spec)).toEqual(before);
     },
   );
+
+  interface Reread {
+    name: string;
+    /** What happens to the lock right before the read of that number. */
+    before: Record<number, (lock: string) => void>;
+    says: string;
+    advises: boolean;
+  }
+  const written = (lock: string) => fs.writeFileSync(lock, OTHERS_LOCK);
+  const removed = (lock: string) => fs.rmSync(lock);
+  const named = "held by process 4711 on host other-host since ";
+  const released = "was just released; run the command again";
+
+  // The second run meets the lock before its holder has written the record, or
+  // as the holder ends.
+  it.each<Reread>([
+    {
+      name: "the record appears after a few reads",
+      before: { 5: written },
+      says: named,
+      advises: true,
+    },
+    {
+      name: "the empty file is removed",
+      before: { 2: removed },
+      says: released,
+      advises: false,
+    },
+    {
+      name: "the file is gone before the first read",
+      before: { 1: removed },
+      says: released,
+      advises: false,
+    },
+    {
+      name: "another run takes the released name",
+      before: { 1: removed, 3: written },
+      says: named,
+      advises: true,
+    },
+  ])(
+    "words the refusal by what a second look finds: $name",
+    ({ before, says, advises }) => {
+      const spec = answerDir();
+      const lock = lockOf(spec);
+      fs.writeFileSync(lock, "");
+      const open = fs.openSync;
+      let reads = 0;
+      vi.spyOn(fs, "openSync").mockImplementation(((
+        ...args: Parameters<typeof fs.openSync>
+      ) => {
+        // A read opens with numeric flags; the taking of the lock with "wx".
+        if (args[0] === lock && typeof args[1] === "number") {
+          before[++reads]?.(lock);
+        }
+        return open(...args);
+      }) as typeof fs.openSync);
+      const result = answerSpecDir(spec, ANSWER, CLOCK);
+      vi.restoreAllMocks();
+      expect(result).toMatchObject({ ok: false, code: "spec-dir-locked" });
+      const message = result.ok ? "" : result.message;
+      expect(message).toContain(says);
+      expect(message.includes("delete the file")).toBe(advises);
+    },
+  );
+
+  it("is the same lock for a spec directory given as '.'", async () => {
+    const spec = draftSpecDir();
+    const before = snapshot(spec);
+    fs.writeFileSync(lockOf(spec), OTHERS_LOCK);
+    const run = await runBounded(process.execPath, [CLI, "triage", "."], {
+      cwd: spec,
+    });
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(
+      `triage: the lock file ${path.basename(lockOf(spec))} beside the spec directory is held by process 4711`,
+    );
+    expect(snapshot(spec)).toEqual(before);
+  });
 
   interface Named {
     name: string;

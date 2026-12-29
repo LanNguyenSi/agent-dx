@@ -189,15 +189,22 @@ to a commit exits 2.
 `answer`, `bind`, `lint-ack`, `triage`, `propose` and `coldread archive` take
 a lock on the spec directory before they first read its content and release it
 after their last write, also after a refusal or an error. Of two of these runs
-on one directory, one works and the other is refused at once with exit 2;
-nothing waits or retries.
+on one directory, one works and the other is refused with exit 2; nothing
+waits for the lock or takes it later.
 
 The lock is the file `.<name>.spec-gate-lock` beside the spec directory
 `<name>`, not inside it: a file more in the directory would make it differ
 from the commit for `approve-check` and `closure`. It is part of no digest.
 The refusal names the file, relative to the directory that holds the spec
-directory, and the process id, host and time of its holder. A run removes its
-own lock only, never that of another process, however old. A run that cannot
+directory, and the process id, host and time of its holder. The holder writes
+these after it has created the file, so a refusal that finds the file empty or
+gone reads it again for about a quarter of a second: a lock that is gone by
+then is reported as just released, to be run again, and only a file that stays
+empty or unreadable, or names no process, is refused without a holder. A run
+removes its own lock only, never that of another process, however old, with
+one window: the release looks at the file and then removes it, so a lock that
+another run created between these two calls, after a person deleted the first,
+is removed. A run that cannot
 create the lock file, because the directory that holds the spec directory
 cannot be written, is refused like a write that failed (exit 2).
 
@@ -598,7 +605,9 @@ nothing on stdout: `<spec-dir>` is not a directory, is a symlink or is not
 `<root>/<name>` under the spec root of the work tree; `spec.md` cannot be
 read or its status is not `draft`; the file to move does not exist, cannot be
 read as a regular file or is not a valid cold read; `review/history` is not a
-real directory; the archive name already exists. Nothing in `review/history/`
+real directory; the archive name already exists; another run holds the lock of
+the spec directory; the file to move changed since it was read; a write is
+refused (the lock file, the archive or the removal). Nothing in `review/history/`
 is read by the lint, `digest`, `status` or the probe-artefact checks (so an
 archived probe cold read does not stop `propose`). The procedure the verb
 belongs to is in [roles.md](roles.md). The code lives in

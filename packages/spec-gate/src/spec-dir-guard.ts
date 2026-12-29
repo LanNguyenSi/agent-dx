@@ -9,9 +9,11 @@
  * a file more in the directory makes it differ from the commit for
  * `approve-check` and `closure`. It is created exclusively (`wx`, so nothing
  * is followed or reused) and names the process, host and time of its holder. A
- * held lock is refused at once, never waited for, and no run removes the lock
- * of another process, however old: a killed run leaves its lock until a person
- * deletes it. It holds back spec-gate on one machine only.
+ * held lock is refused, never waited for; only a file without its record, or
+ * gone again, is read again for a moment before the refusal is worded. No run
+ * removes the lock of another process, however old (`release` names the one
+ * window): a killed run leaves its lock until a person deletes it. It holds
+ * back spec-gate on one machine only.
  *
  * The compare (`stillHolds`): an editor takes no lock, so right before a verb
  * replaces or removes a file it has read, it compares the file with the bytes
@@ -23,10 +25,18 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { findForbiddenCharacter } from "./formats/chars.js";
-import { MAX_SPEC_FILE_BYTES, readHardenedFile } from "./hardened-file.js";
+import {
+  MAX_SPEC_FILE_BYTES,
+  readHardenedFile,
+  type HardenedRead,
+} from "./hardened-file.js";
 
 /** More than any record this module writes. */
 const MAX_LOCK_BYTES = 4096;
+
+/** How often and how long a lock without a record is read again: 250 ms. */
+const RECORD_STEP_MS = 10;
+const RECORD_READS = 25;
 
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
@@ -35,13 +45,17 @@ export function specDirLockName(dir: string): string {
   return `.${path.basename(path.resolve(dir))}.spec-gate-lock`;
 }
 
+/** Blocks for `ms`: the verbs are synchronous from end to end. */
+function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /**
  * Who holds the lock, as its file says. The file is input like any other: only
  * a record of the expected shape is echoed, never the file's own text.
  */
-function holder(lock: string): string {
+function holder(read: HardenedRead): string {
   const unnamed = "a process its lock file does not name";
-  const read = readHardenedFile(lock, MAX_LOCK_BYTES);
   if (!read.ok) return unnamed;
   let record: unknown;
   try {
@@ -64,7 +78,32 @@ function holder(lock: string): string {
   return `process ${pid} on host ${host} since ${time}`;
 }
 
-/** Removes the lock this run created, and no other file that took its name. */
+/**
+ * The refusal of a lock that exists. Its holder writes the record after it has
+ * created the file, and removes the file when it ends, so an empty or missing
+ * file is read again before anything is said about it. Only a file that stays
+ * empty or unreadable, or names no process, is said to be deletable.
+ */
+function heldMessage(name: string, lock: string): string {
+  const unwritten = (read: HardenedRead) =>
+    read.ok ? read.bytes.length === 0 : read.reason === "missing";
+  let read = readHardenedFile(lock, MAX_LOCK_BYTES);
+  for (let i = 0; i < RECORD_READS && unwritten(read); i++) {
+    sleep(RECORD_STEP_MS);
+    read = readHardenedFile(lock, MAX_LOCK_BYTES);
+  }
+  if (!read.ok && read.reason === "missing") {
+    return `the lock file ${name} beside the spec directory was just released; run the command again; nothing was written`;
+  }
+  return `the lock file ${name} beside the spec directory is held by ${holder(read)}; when no such process runs, delete the file; nothing was written`;
+}
+
+/**
+ * Removes the lock this run created, and no other file that took its name. One
+ * window is left: the look and the removal are two calls, so when a person
+ * deletes this lock and another run creates its own between them, that lock is
+ * removed.
+ */
 function release(lock: string, fd: number): void {
   try {
     // The descriptor stays open until here, so no new file has its inode.
@@ -108,10 +147,7 @@ export function withSpecDirLock<T>(
     fd = fs.openSync(lock, "wx");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") return cannot(err);
-    return refused(
-      true,
-      `the lock file ${name} beside the spec directory is held by ${holder(lock)}; when no such process runs, delete the file; nothing was written`,
-    );
+    return refused(true, heldMessage(name, lock));
   }
   try {
     try {
