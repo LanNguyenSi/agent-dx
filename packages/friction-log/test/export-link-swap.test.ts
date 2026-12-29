@@ -17,7 +17,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Called after the open that follows a link (the one without O_CREAT) with the
-// descriptor it returned; everything else in node:fs is the real module.
+// descriptor it returned. Besides it and the fstatSync below, everything in
+// node:fs is the real module.
 const state = vi.hoisted(() => ({
   target: "",
   afterFollow: (_fd: number): void => {},

@@ -70,6 +70,12 @@ export class GithubIssuesSink implements Sink {
     }
     if (parsed.assignee) args.push("--assignee", parsed.assignee);
     if (parsed.milestone) args.push("--milestone", parsed.milestone);
+    // spawnSync refuses such an argument with an error that quotes it.
+    if (args.some((arg) => arg.includes("\0"))) {
+      throw new Error(
+        `friction-log: github-issues cannot pass a NUL byte to gh: check "repo", "labels", "assignee", "milestone" and the title`,
+      );
+    }
 
     const body = renderBody(friction, rendered);
     const result = this.runGh(args, body, parsed.timeoutMs);

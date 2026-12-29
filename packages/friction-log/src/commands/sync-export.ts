@@ -16,6 +16,7 @@ import {
 } from "../config.js";
 import { FrictionDb } from "../db.js";
 import { defaultDbPath } from "../paths.js";
+import { sanitizeForTerminalLine } from "../term.js";
 import { frictionToExport, type ExportRecord } from "./export.js";
 
 export interface SyncExportCommandInput {
@@ -95,7 +96,7 @@ export function maybeSyncExport(params: {
     writeSyncExportFile(dbPath, config.syncExport);
   } catch (err) {
     process.stderr.write(
-      `friction-log: warning: sync-export write-through failed: ${(err as Error).message}\n`,
+      `friction-log: warning: sync-export write-through failed: ${sanitizeForTerminalLine((err as Error).message)}\n`,
     );
   }
 }

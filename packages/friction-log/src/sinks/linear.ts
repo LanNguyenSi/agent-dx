@@ -7,7 +7,7 @@ import type {
 } from "../types.js";
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
-import { noRedirect } from "./http.js";
+import { assertHeaderValue, noRedirect } from "./http.js";
 import { blankAsUnset } from "../paths.js";
 
 export interface LinearOpts {
@@ -71,6 +71,7 @@ export class LinearSink implements Sink {
     }
     const endpoint = parsed.endpoint ?? "https://api.linear.app/graphql";
     assertSinkUrl("linear", "endpoint", endpoint, parsed.allowHttp);
+    assertHeaderValue("linear", "apiKey", apiKey);
 
     const stateId = parsed.state
       ? isUuid(parsed.state)
@@ -243,7 +244,7 @@ async function resolveStateId(
       .filter(Boolean)
       .join(", ");
     throw new Error(
-      `friction-log: linear team ${teamId} has no state matching "${stateName}". Known: ${known || "(none)"}`,
+      `friction-log: linear "state" matches no state of the team in "teamId". Known: ${known || "(none)"}`,
     );
   }
   return match.id;

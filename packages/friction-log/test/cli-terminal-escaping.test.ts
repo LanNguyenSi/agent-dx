@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -45,11 +51,20 @@ let dir: string;
 let env: NodeJS.ProcessEnv;
 let dbPath: string;
 
-function cli(args: string[]) {
+function cli(
+  args: string[],
+  extra: { env?: NodeJS.ProcessEnv; input?: string } = {},
+) {
   return spawnSync(
     process.execPath,
     ["--import", "tsx", join(PKG, "src", "cli.ts"), ...args],
-    { cwd: PKG, env, encoding: "utf8", timeout: CHILD_KILL_MS },
+    {
+      cwd: PKG,
+      env: { ...env, ...extra.env },
+      input: extra.input,
+      encoding: "utf8",
+      timeout: CHILD_KILL_MS,
+    },
   );
 }
 
@@ -550,6 +565,265 @@ describe("CLI one-line error messages (real process)", () => {
       expect(silent.stderr).toContain("friction-log scan (silent):");
       expect(silent.stderr).toContain("miss\\x0afriction-log: ok.jsonl");
       expect(silent.stderr).not.toContain(`miss${LF}friction-log: ok.jsonl`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("CLI messages quote no config text (real process)", () => {
+  const MARK = "SECRETVALUE";
+  const UNCLOSED = `a: "${MARK}\n`;
+  const ALIAS = `a: *${MARK}\n`;
+  // The tag makes the YAML library raise a warning that quotes the line.
+  const TAG = `t: !${MARK} v\n`;
+
+  const COMMANDS = {
+    "sync-export": ["sync-export"],
+    digest: ["digest", "--group-by", "tool", "--include-peers"],
+    log: ["log", "--title", "t"],
+  };
+
+  it.each([
+    ["sync-export", "an unclosed quote", UNCLOSED, "MISSING_CHAR at line 2"],
+    ["sync-export", "an alias without an anchor", ALIAS, "ALIAS_ERROR"],
+    ["digest", "an unclosed quote", UNCLOSED, "MISSING_CHAR at line 2"],
+    ["log", "a tag and an unclosed quote", TAG + UNCLOSED, "MISSING_CHAR at"],
+    ["log", "a tag in a file that parses", TAG, ""],
+  ] as Array<[keyof typeof COMMANDS, string, string, string]>)(
+    "%s with %s prints the path and the code only",
+    (command, _name, content, code) => {
+      const configPath = join(dir, `yaml${ESC}.yml`);
+      writeFileSync(configPath, content);
+      const r = cli([
+        ...COMMANDS[command],
+        "--config",
+        configPath,
+        "--db",
+        join(dir, "yaml.db"),
+      ]);
+      expect(r.status).toBe(command === "log" ? 0 : 1);
+      expect(r.stdout + r.stderr).not.toContain(MARK);
+      const lines = expectNoRawControl(r.stderr).filter((l) => l !== "");
+      if (code === "") {
+        expect(lines).toEqual([]);
+        return;
+      }
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("yaml\\x1b.yml");
+      expect(lines[0]).toContain(code);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  // fetch itself quotes a header value it refuses. The URL is a loopback port
+  // that nothing is expected to listen on.
+  it.each([
+    ["agent-tasks", "config"],
+    ["agent-tasks", "environment"],
+    ["linear", "config"],
+    ["linear", "environment"],
+  ])(
+    "file --sink %s never prints a credential with a line break (from %s)",
+    (sink, source) => {
+      const db = join(dir, "credential.db");
+      const handle = new FrictionDb(db);
+      let id = 0;
+      try {
+        id = handle.insertFriction({ title: "t", source: "manual" }).id;
+      } finally {
+        handle.close();
+      }
+      const credential = `first${LF}${MARK}`;
+      const [option, variable, url] =
+        sink === "linear"
+          ? ["apiKey", "LINEAR_API_KEY", "endpoint"]
+          : ["token", "AGENT_TASKS_TOKEN", "apiBase"];
+      const configPath = join(dir, "credential.yml");
+      const section: Record<string, string> = {
+        [url]: "http://127.0.0.1:9",
+        teamId: "t",
+        projectId: "p",
+      };
+      if (source === "config") section[option] = credential;
+      writeFileSync(configPath, JSON.stringify({ sinks: { [sink]: section } }));
+      const r = cli(
+        [
+          "file",
+          String(id),
+          "--sink",
+          sink,
+          "--config",
+          configPath,
+          "--db",
+          db,
+        ],
+        { env: source === "config" ? {} : { [variable]: credential } },
+      );
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).not.toContain(MARK);
+      expect(r.stderr).toContain(`${sink} "${option}" holds a line break`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "init refuses an alias without an anchor without naming it",
+    () => {
+      const configPath = join(dir, "init-alias.yml");
+      writeFileSync(configPath, ALIAS);
+      const r = cli([
+        "init",
+        "--yes",
+        "--sink",
+        "linear",
+        "--config",
+        configPath,
+      ]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("not valid YAML (ALIAS_ERROR)");
+      expect(r.stdout + r.stderr).not.toContain(MARK);
+      // A refusal keeps its line breaks, so the snippet stays copyable.
+      expect(r.stderr).toContain("\nsinks:\n");
+      expect(readFileSync(configPath, "utf8")).toBe(ALIAS);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+});
+
+describe("CLI values from files and options are escaped (real process)", () => {
+  const HOSTILE = `x${ESC}[2J${LF}friction-log: ok`;
+  const ESCAPED = "x\\x1b[2J\\x0afriction-log: ok";
+
+  // "@blocked" stands for a path below a regular file, whose error quotes it.
+  it.each([
+    ["a friction id argument", ["rm", HOSTILE], 2],
+    ["a failed search", ["search", `"${HOSTILE}`], 1],
+    ["a failure no command catches", ["list", "--age", HOSTILE], 1],
+    [
+      "an unreadable window",
+      ["digest", "--group-by", "tool", "--last", HOSTILE],
+      1,
+    ],
+    ["a failed log", ["log", "--title", "t", "--db", "@blocked"], 1],
+    ["a failed bilanz", ["bilanz", "--session", HOSTILE], 1],
+    ["a failed rm", ["rm", "1", "--db", "@blocked"], 1],
+    [
+      "a failed update",
+      ["update", "1", "--status", "open", "--db", "@blocked"],
+      1,
+    ],
+    ["a failed export", ["export", "--db", "@blocked"], 1],
+    [
+      "a failed init",
+      ["init", "--yes", "--sink", "linear", "--config", "@blocked"],
+      1,
+    ],
+    ["a failed import", ["import", "@blocked"], 1],
+  ] as Array<[string, string[], number]>)(
+    "%s is printed on one escaped line",
+    (_name, args, status) => {
+      const blocker = join(dir, "blocker");
+      writeFileSync(blocker, "not a directory");
+      const full = args.map((a) =>
+        a === "@blocked" ? join(blocker, HOSTILE, "f") : a,
+      );
+      const db = full.includes("--db") ? [] : ["--db", join(dir, "esc.db")];
+      // init takes no --db.
+      const r = cli(full[0] === "init" ? full : [...full, ...db]);
+      expect(r.status).toBe(status);
+      const lines = expectNoRawControl(r.stderr).filter((l) => l !== "");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(ESCAPED);
+      expectNoSpoofedStatusLine(r.stderr);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it.each([
+    ["digest", ["digest", "--group-by", "tool", "--last", "soon"], "--last"],
+    ["list", ["list", "--age", "soon"], "--age"],
+  ] as Array<[string, string[], string]>)(
+    "%s names its own flag for an invalid span",
+    (_name, args, flag) => {
+      const r = cli([...args, "--db", join(dir, "span.db")]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`invalid ${flag} "soon"`);
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "sync-export and export print their paths escaped",
+    () => {
+      const out = join(dir, `sync${ESC}.json`);
+      const configPath = join(dir, "sync-success.yml");
+      writeFileSync(
+        configPath,
+        `sync_export:\n  path: ${JSON.stringify(out)}\n  origin: ${JSON.stringify(`me${ESC}`)}\n`,
+      );
+      const db = join(dir, "sync.db");
+      const sync = cli(["sync-export", "--config", configPath, "--db", db]);
+      expect(sync.status).toBe(0);
+      expectNoRawControl(sync.stderr);
+      expect(sync.stderr).toContain("origin=me\\x1b)");
+      expect(sync.stderr).toContain("sync\\x1b.json");
+
+      const exported = cli([
+        "export",
+        "--out",
+        join(dir, `exp${ESC}.json`),
+        "--db",
+        db,
+      ]);
+      expect(exported.status).toBe(0);
+      expectNoRawControl(exported.stderr);
+      expect(exported.stderr).toContain("exp\\x1b.json");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "init prints the Stop-hook path and its next steps escaped",
+    () => {
+      const claudeHome = join(dir, `claude${ESC}home`);
+      mkdirSync(claudeHome, { recursive: true });
+      writeFileSync(join(claudeHome, "settings.json"), "{}");
+      const r = cli(
+        [
+          "init",
+          "--yes",
+          "--sink",
+          "markdown-file",
+          "--install-stop-hook",
+          "--config",
+          join(dir, "hook-config.yml"),
+          "--sync-export-path",
+          join(dir, `peer${ESC}out.json`),
+          "--sync-export-origin",
+          `or${ESC}igin`,
+        ],
+        { env: { CLAUDE_HOME: claudeHome } },
+      );
+      expect(r.status).toBe(0);
+      expectNoRawControl(r.stdout);
+      expect(r.stdout).toContain("init: Stop-hook installed at ");
+      expect(r.stdout.split("claude\\x1bhome")).toHaveLength(3);
+      expect(r.stdout).toContain("origin=or\\x1bigin");
+      expect(r.stdout).toContain("peer\\x1bout.json");
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
+    "init prints a rejected prompt answer escaped",
+    () => {
+      const r = cli(["init", "--config", join(dir, "prompt-config.yml")], {
+        input: `no${ESC}pe\n`,
+        env: { CLAUDE_HOME: join(dir, "no-claude") },
+      });
+      expect(r.status).toBe(0);
+      expectNoRawControl(r.stderr);
+      expect(r.stderr).toContain('(invalid choice "no\\x1bpe"');
     },
     REAL_PROCESS_TEST_MS,
   );

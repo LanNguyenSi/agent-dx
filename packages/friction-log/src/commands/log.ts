@@ -45,9 +45,9 @@ export function runLog(input: LogCommandInput): LogCommandOutput {
     // frictions.session_id FK violates and the log path exits 1 with a
     // raw SQLite error. The common case is an agent attributing a
     // mid-session friction to its live runtime session id (e.g.
-    // $CLAUDE_CODE_SESSION_ID) which was never imported. Upsert a
-    // placeholder so the call just works; a later `friction-log import`
-    // or `scan` overwrites it with full metadata via `upsertSession`.
+    // $CLAUDE_CODE_SESSION_ID) which no `scan` has stored. Upsert a
+    // placeholder so the call just works; a later `friction-log scan`
+    // overwrites it with full metadata via `upsertSession`.
     if (sessionId !== null) {
       db.ensureSession(sessionId);
     }

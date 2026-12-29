@@ -63,8 +63,8 @@ describe("runLog", () => {
     }
   });
 
-  it("preserves a pre-existing session row instead of clobbering it (INSERT OR IGNORE)", () => {
-    // If a session was already imported with full metadata (adapter:
+  it("preserves a session row stored with full metadata instead of clobbering it", () => {
+    // If a scan already stored the session with full metadata (adapter:
     // 'claude-code', project_paths, transcript_path), a subsequent
     // `friction-log log --session <same-id>` must not downgrade those
     // fields to the log-path placeholder defaults.

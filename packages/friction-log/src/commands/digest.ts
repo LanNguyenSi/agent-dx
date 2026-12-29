@@ -51,7 +51,7 @@ export interface DigestCommandOutput {
 export function runDigest(input: DigestCommandInput): DigestCommandOutput {
   const db = new FrictionDb(input.dbPath ?? defaultDbPath());
   try {
-    const sinceIso = parseAge(input.last) ?? null;
+    const sinceIso = parseAge(input.last, new Date(), "--last") ?? null;
     const rows = db.digest(input.groupBy, sinceIso ?? undefined);
     const out: DigestCommandOutput = { groupBy: input.groupBy, sinceIso, rows };
     if (input.includePeers) {

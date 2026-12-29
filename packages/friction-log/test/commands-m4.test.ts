@@ -211,8 +211,25 @@ describe("mergeSinkOpts + parseSinkOpts", () => {
     });
   });
 
-  it("rejects malformed pairs", () => {
-    expect(() => parseSinkOpts(["no-equals"])).toThrow(/key=value/);
+  // The argument may hold a credential, so a rejection names at most the key.
+  it.each([
+    ["no =", "ghp_SECRET", null],
+    ["no = after an option name and one letter", "tokens", null],
+    ["no key", "=SECRET", null],
+    ["a padded key", "token =SECRET", "token"],
+    ["a header pasted as a pair", "Authorization: Bearer SECRET==", null],
+    ["a padded base64 value", " SECRET==", null],
+  ])("rejects a pair with %s without its value", (_name, pair, key) => {
+    let message = "";
+    try {
+      parseSinkOpts([pair]);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("expected key=value");
+    expect(message).not.toContain("SECRET");
+    expect(message.includes("for key")).toBe(key !== null);
+    if (key !== null) expect(message).toContain(`for key "${key}"`);
   });
 });
 
@@ -445,6 +462,19 @@ describe("github-issues sink", () => {
     });
   });
 
+  it.each([
+    ["repo", { repo: "o/SECRET\0r" }],
+    ["labels", { repo: "o/r", labels: ["SECRET\0"] }],
+    ["assignee", { repo: "o/r", assignee: "SECRET\0" }],
+    ["milestone", { repo: "o/r", milestone: "SECRET\0" }],
+  ])("refuses a NUL byte in %s without its value", async (_name, sinkOpts) => {
+    await expect(
+      new GithubIssuesSink().file(fakeFriction, fakeRendered, { sinkOpts }),
+    ).rejects.toThrow(
+      /^friction-log: github-issues cannot pass a NUL byte to gh: check "repo", "labels", "assignee", "milestone" and the title$/,
+    );
+  });
+
   it("a gh that is not installed keeps its own message without the warning", async () => {
     const oldPath = process.env.PATH;
     process.env.PATH = join(workDir, "empty");
@@ -603,7 +633,7 @@ describe("agent-tasks sink", () => {
       sink.file(fakeFriction, fakeRendered, {
         sinkOpts: { mode: "rst", projectId: "p" },
       }),
-    ).rejects.toThrow(/"mode" must be "rest" or "mcp-emit"/);
+    ).rejects.toThrow(/"mode" must be "rest" or "mcp-emit"$/);
   });
 
   it("surfaces REST error bodies on non-2xx", async () => {
@@ -779,7 +809,9 @@ describe("linear sink", () => {
       sink.file(fakeFriction, fakeRendered, {
         sinkOpts: { teamId: "t", state: "Backlog", apiKey: "k" },
       }),
-    ).rejects.toThrow(/no state matching "Backlog"/);
+    ).rejects.toThrow(
+      /^friction-log: linear "state" matches no state of the team in "teamId"\. Known: Done$/,
+    );
   });
 });
 
@@ -1956,6 +1988,52 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
       expect(message).not.toContain("somewhere");
     },
   );
+
+  it.each([
+    ["cancels the body", () => undefined],
+    [
+      "reports the redirect although the cancel fails",
+      () => Promise.reject(new Error("cancel failed")),
+    ],
+  ])("%s of a refused redirect", async (_name, outcome) => {
+    const cancel = vi.fn(outcome);
+    const body = new ReadableStream({ cancel });
+    const fetchSpy = async (): Promise<Response> =>
+      new Response(body, { status: 302 });
+    const message = await captureRejection(
+      sinkFor("agent-tasks", fetchSpy).file(fakeFriction, fakeRendered, {
+        sinkOpts: optsForSite("agent-tasks", "https://configured.example"),
+      }),
+    );
+    expectRefusal(message, "agent-tasks", 302);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  // What a header can carry: blanks at the end are dropped by fetch, Latin-1
+  // passes, control characters and code points above 255 do not.
+  it.each([
+    ["a trailing line break", "T\n", true],
+    ["a Latin-1 letter", "T\u00e9", true],
+    ["a control character", "T\u0001x", false],
+    ["a code point above 255", "T\u0100", false],
+  ])("a token with %s", async (_name, token, sent) => {
+    const fetchSpy = vi.fn(
+      async (): Promise<Response> => new Response(TASK_OK, { status: 200 }),
+    );
+    const run = sinkFor("agent-tasks", fetchSpy).file(
+      fakeFriction,
+      fakeRendered,
+      {
+        sinkOpts: {
+          ...optsForSite("agent-tasks", "https://configured.example"),
+          token,
+        },
+      },
+    );
+    if (sent) await run;
+    else await expect(run).rejects.toThrow('agent-tasks "token" holds');
+    expect(fetchSpy).toHaveBeenCalledTimes(sent ? 1 : 0);
+  });
 
   it("runFile against a redirecting server refuses and leaves the friction unfiled", async () => {
     const scene = await startScene(302, LINEAR_OK);
