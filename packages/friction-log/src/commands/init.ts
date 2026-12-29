@@ -29,7 +29,7 @@ import {
   stringify as stringifyYaml,
 } from "yaml";
 import type { SinkName } from "../sinks/index.js";
-import { defaultConfigPath, envPath } from "../paths.js";
+import { defaultConfigPath, blankAsUnset, envPath } from "../paths.js";
 import { sanitizeForTerminalLine } from "../term.js";
 
 export type InitDefaultSink = SinkName;
@@ -348,6 +348,15 @@ function suggestSink(d: InitDetected): InitDefaultSink {
   return "markdown-file";
 }
 
+/** How long the `which gh` lookup of `defaultDetect` may take. `which` is
+ * normally instantaneous, but it walks every PATH entry, so one slow or dying
+ * directory used to hang `init` there with no bound at all. On the deadline
+ * `spawnSync` kills `which` with SIGKILL, which it cannot ignore, and reports
+ * no status, so the lookup counts as "not available" and `init` continues. The
+ * bound is no guarantee: a process in uninterruptible sleep (a dead network
+ * mount) is not stopped by a signal. */
+const GH_LOOKUP_TIMEOUT_MS = 5000;
+
 function defaultDetect(): InitDetected {
   const claudeHome = claudeHomeDir();
   const settingsPath = join(claudeHome, "settings.json");
@@ -356,6 +365,8 @@ function defaultDetect(): InitDetected {
     encoding: "utf8",
     // Not the caller's checkout: nothing in it is a candidate for `which`.
     cwd: dirname(process.execPath),
+    timeout: GH_LOOKUP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   });
   const ghAvailable =
     which.status === 0 && Boolean((which.stdout ?? "").trim());
@@ -363,8 +374,12 @@ function defaultDetect(): InitDetected {
     claudeCodeSettingsPath,
     claudeHome,
     ghAvailable,
-    linearKeyPresent: Boolean(process.env.LINEAR_API_KEY),
-    agentTasksTokenPresent: Boolean(process.env.AGENT_TASKS_TOKEN),
+    // A blank credential counts as absent, so `init --yes` does not pick the
+    // sink behind a `LINEAR_API_KEY=` or `AGENT_TASKS_TOKEN=` that was set
+    // empty by accident. The sinks have the same rule for these variables.
+    linearKeyPresent: blankAsUnset(process.env.LINEAR_API_KEY) !== undefined,
+    agentTasksTokenPresent:
+      blankAsUnset(process.env.AGENT_TASKS_TOKEN) !== undefined,
   };
 }
 

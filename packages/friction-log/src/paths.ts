@@ -1,25 +1,51 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+
+/**
+ * The one blank check of this package: an empty or whitespace-only value
+ * counts as unset, a value that is not blank is returned unchanged (never
+ * trimmed). `paths.ts` uses it for env vars that carry a path, the HTTP sinks
+ * for their credentials (`token`, `apiKey`, and the two env vars behind
+ * them), and `init` for the same env vars when it detects a sink.
+ */
+export function blankAsUnset(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  return value;
+}
 
 /**
  * Read a path-carrying env var. An empty or whitespace-only value counts as
  * unset (SQLite treats `""` as an anonymous temporary database, so a variable
  * that was set empty by accident, e.g. `export X="${UNSET}"` or `X=` in an
  * `.env` file, would silently redirect writes into the system temp directory).
- * A set value is returned unchanged, not trimmed.
+ * A set value is returned unchanged, not trimmed, and may be relative: a
+ * relative `FRICTION_LOG_DB` or `FRICTION_LOG_CONFIG` is read as it is, so it
+ * resolves against the working directory. The XDG variables are stricter, see
+ * `absoluteEnvPath`.
  */
 export function envPath(name: string): string | undefined {
-  const value = process.env[name];
-  if (value === undefined || value.trim() === "") return undefined;
-  return value;
+  return blankAsUnset(process.env[name]);
+}
+
+/**
+ * Like `envPath`, but a value that is not an absolute path counts as unset
+ * too: the XDG Base Directory Specification gives every path these variables
+ * may hold as absolute ("All paths set in these environment variables must be
+ * absolute"), so a relative `XDG_DATA_HOME` or `XDG_CONFIG_HOME` is ignored
+ * instead of resolved against the working directory, which would give the
+ * user one store per directory they happen to run in.
+ */
+function absoluteEnvPath(name: string): string | undefined {
+  const value = envPath(name);
+  return value !== undefined && isAbsolute(value) ? value : undefined;
 }
 
 function xdgDataHome(): string {
-  return envPath("XDG_DATA_HOME") ?? join(homedir(), ".local", "share");
+  return absoluteEnvPath("XDG_DATA_HOME") ?? join(homedir(), ".local", "share");
 }
 
 function xdgConfigHome(): string {
-  return envPath("XDG_CONFIG_HOME") ?? join(homedir(), ".config");
+  return absoluteEnvPath("XDG_CONFIG_HOME") ?? join(homedir(), ".config");
 }
 
 export function defaultDbPath(): string {

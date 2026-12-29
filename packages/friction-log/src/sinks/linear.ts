@@ -8,12 +8,14 @@ import type {
 import { parseTimeout } from "./timeout.js";
 import { assertSinkUrl } from "./url-policy.js";
 import { noRedirect } from "./http.js";
+import { blankAsUnset } from "../paths.js";
 
 export interface LinearOpts {
   teamId: string;
   state?: string;
   assignee?: string;
-  /** LINEAR_API_KEY env var by default. */
+  /** LINEAR_API_KEY env var by default. A blank value of either counts as
+   * unset, so a blank config value falls back to the env var. */
   apiKey?: string;
   /** Default https://api.linear.app/graphql. */
   endpoint?: string;
@@ -54,7 +56,14 @@ export class LinearSink implements Sink {
     opts: FileOptions,
   ): Promise<FileResult> {
     const parsed = parseOpts(opts);
-    const apiKey = parsed.apiKey ?? process.env.LINEAR_API_KEY;
+    // A blank value on either side counts as unset (an accidental
+    // `apiKey: ""` in the config, or `LINEAR_API_KEY=` from a sourced
+    // `.env`), so a blank config value falls back to the environment and a
+    // blank environment falls back to nothing: the sink refuses with its
+    // "requires" error before any request. A value that is not blank is sent
+    // unchanged, spaces included.
+    const apiKey =
+      blankAsUnset(parsed.apiKey) ?? blankAsUnset(process.env.LINEAR_API_KEY);
     if (!apiKey) {
       throw new Error(
         `friction-log: linear sink requires an API key. Set LINEAR_API_KEY env var or sinks.linear.apiKey.`,

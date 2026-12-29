@@ -1982,3 +1982,202 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
     }
   });
 });
+
+describe("a blank credential counts as unset (linear + agent-tasks)", () => {
+  // Loopback targets: no row can reach a real remote even if the stub fetch
+  // below were bypassed by a mutant. `http` to loopback passes the URL policy.
+  const TARGET = {
+    linear: "http://127.0.0.1:9/graphql",
+    "agent-tasks": "http://127.0.0.1:9",
+  } as const;
+
+  const ENVS = {
+    linear: "LINEAR_API_KEY",
+    "agent-tasks": "AGENT_TASKS_TOKEN",
+  } as const;
+
+  const REFUSE = "REFUSE";
+
+  function okFetch(sink: keyof typeof TARGET) {
+    return vi.fn(async () =>
+      sink === "linear"
+        ? new Response(
+            JSON.stringify({
+              data: {
+                issueCreate: {
+                  success: true,
+                  issue: {
+                    id: "i",
+                    identifier: "TEAM-1",
+                    url: "https://linear.app/x/TEAM-1",
+                  },
+                },
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        : new Response(JSON.stringify({ task: { id: "t1" } }), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          }),
+    );
+  }
+
+  interface CredRow {
+    label: string;
+    sink: keyof typeof TARGET;
+    /** The config value: undefined leaves the option out, null writes the
+     * bare `token:` / `apiKey:` of a YAML file, a string is the value. */
+    configCred?: string | null;
+    /** undefined leaves the environment variable unset. */
+    envCred?: string;
+    /** REFUSE: the sink gives its "requires" error without a request.
+     * Otherwise the credential the request must carry, byte for byte. */
+    expected: string;
+  }
+
+  const BLANKS = ["", "   ", "\t\n"];
+
+  const ROWS: CredRow[] = [
+    // A blank value on either side is no credential: refuse, send nothing.
+    ...BLANKS.flatMap((blank, i): CredRow[] =>
+      (["linear", "agent-tasks"] as const).flatMap((sink): CredRow[] => [
+        {
+          label: `blank config ${i} in ${sink} (env unset) refuses`,
+          sink,
+          configCred: blank,
+          expected: REFUSE,
+        },
+        {
+          label: `blank environment ${i} in ${sink} (no config) refuses`,
+          sink,
+          envCred: blank,
+          expected: REFUSE,
+        },
+      ]),
+    ),
+    {
+      label: "blank config and blank environment refuse",
+      sink: "agent-tasks",
+      configCred: "  ",
+      envCred: "",
+      expected: REFUSE,
+    },
+    {
+      label: "neither side set refuses (agent-tasks)",
+      sink: "agent-tasks",
+      expected: REFUSE,
+    },
+    // A blank config value falls back to the environment.
+    {
+      label: "blank config falls back to the environment",
+      sink: "linear",
+      configCred: "",
+      envCred: "ENVKEY",
+      expected: "ENVKEY",
+    },
+    {
+      label: "whitespace config falls back to the environment",
+      sink: "agent-tasks",
+      configCred: "   ",
+      envCred: "ENVTOKEN",
+      expected: "ENVTOKEN",
+    },
+    {
+      label: "a null config value falls back to the environment",
+      sink: "linear",
+      configCred: null,
+      envCred: "ENVKEY",
+      expected: "ENVKEY",
+    },
+    // A value that is not blank wins, unchanged and untrimmed.
+    {
+      label: "config wins over the environment",
+      sink: "linear",
+      configCred: "CFGKEY",
+      envCred: "ENVKEY",
+      expected: "CFGKEY",
+    },
+    {
+      label: "config wins over the environment",
+      sink: "agent-tasks",
+      configCred: "CFGTOKEN",
+      envCred: "ENVTOKEN",
+      expected: "CFGTOKEN",
+    },
+    {
+      label: "config wins over a blank environment",
+      sink: "agent-tasks",
+      configCred: "CFGTOKEN",
+      envCred: "   ",
+      expected: "CFGTOKEN",
+    },
+    {
+      label: "a blank environment does not stop a config value",
+      sink: "linear",
+      envCred: "",
+      configCred: "CFGKEY",
+      expected: "CFGKEY",
+    },
+    {
+      label: "a config value with spaces is sent unchanged",
+      sink: "agent-tasks",
+      configCred: "  CFG TOKEN  ",
+      expected: "  CFG TOKEN  ",
+    },
+    {
+      label: "an environment value with spaces is sent unchanged",
+      sink: "linear",
+      envCred: "  ENV KEY  ",
+      expected: "  ENV KEY  ",
+    },
+  ];
+
+  function sinkOptsFor(row: CredRow): Record<string, unknown> {
+    const opts: Record<string, unknown> =
+      row.sink === "linear"
+        ? { teamId: "team-uuid", endpoint: TARGET.linear }
+        : { mode: "rest", projectId: "proj", apiBase: TARGET["agent-tasks"] };
+    if (row.configCred !== undefined) {
+      opts[row.sink === "linear" ? "apiKey" : "token"] = row.configCred;
+    }
+    return opts;
+  }
+
+  it.each(ROWS)("$sink: $label", async (row) => {
+    const envKey = ENVS[row.sink];
+    const previous = process.env[envKey];
+    if (row.envCred === undefined) delete process.env[envKey];
+    else process.env[envKey] = row.envCred;
+    try {
+      const fetchSpy = okFetch(row.sink);
+      const sink =
+        row.sink === "linear"
+          ? new LinearSink(fetchSpy)
+          : new AgentTasksSink(fetchSpy, () => {});
+      const file = sink.file(fakeFriction, fakeRendered, {
+        sinkOpts: sinkOptsFor(row),
+      });
+      if (row.expected === REFUSE) {
+        await expect(file).rejects.toThrow(
+          row.sink === "linear"
+            ? /linear sink requires an API key/
+            : /agent-tasks REST mode requires a token/,
+        );
+        expect(fetchSpy).not.toHaveBeenCalled();
+        return;
+      }
+      const result = await file;
+      expect(result.ok).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const call = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+      const headers = call[1].headers as Record<string, string>;
+      expect(headers.authorization).toBe(
+        row.sink === "linear" ? row.expected : `Bearer ${row.expected}`,
+      );
+    } finally {
+      if (previous === undefined) delete process.env[envKey];
+      else process.env[envKey] = previous;
+    }
+  });
+});

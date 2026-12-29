@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,4 +100,119 @@ describe("gh is not started from the caller's checkout", () => {
       expect(out.detected.ghAvailable).toBe(row.available);
     },
   );
+});
+
+// Detection reads the real process.env, so these rows run through the same
+// entry (`runInit` without `detect`) with the credential variables set to a
+// blank or a real value. `which` stays mocked: its answer is not under test
+// here, only that a blank credential is not a credential.
+describe("a blank credential is not a credential for sink detection", () => {
+  const CREDENTIALS = ["LINEAR_API_KEY", "AGENT_TASKS_TOKEN"] as const;
+
+  it.each([
+    {
+      label: "an empty LINEAR_API_KEY",
+      linearKey: "",
+      agentTasksToken: undefined,
+      ghFound: false,
+      sink: "markdown-file",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: false,
+    },
+    {
+      label: "a whitespace-only AGENT_TASKS_TOKEN",
+      linearKey: undefined,
+      agentTasksToken: "   ",
+      ghFound: false,
+      sink: "markdown-file",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: false,
+    },
+    {
+      label: "a tab-and-newline pair in both",
+      linearKey: "\t\n",
+      agentTasksToken: "\n",
+      ghFound: false,
+      sink: "markdown-file",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: false,
+    },
+    {
+      label: "both blank while gh is on PATH",
+      linearKey: "",
+      agentTasksToken: "  ",
+      ghFound: true,
+      sink: "github-issues",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: false,
+    },
+    {
+      label: "a real AGENT_TASKS_TOKEN",
+      linearKey: undefined,
+      agentTasksToken: "TOKEN",
+      ghFound: false,
+      sink: "agent-tasks",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: true,
+    },
+    {
+      label: "a blank token next to a real key",
+      linearKey: "KEY",
+      agentTasksToken: "   ",
+      ghFound: false,
+      sink: "linear",
+      linearKeyPresent: true,
+      agentTasksTokenPresent: false,
+    },
+    {
+      label: "a key of only spaces next to a real token",
+      linearKey: "   ",
+      agentTasksToken: "TOKEN",
+      ghFound: false,
+      sink: "agent-tasks",
+      linearKeyPresent: false,
+      agentTasksTokenPresent: true,
+    },
+    {
+      label: "a key with spaces around it counts as present",
+      linearKey: " KEY ",
+      agentTasksToken: undefined,
+      ghFound: false,
+      sink: "linear",
+      linearKeyPresent: true,
+      agentTasksTokenPresent: false,
+    },
+  ])("init --yes with $label takes $sink", async (row) => {
+    mocked.mockReturnValue({
+      status: row.ghFound ? 0 : 1,
+      stdout: row.ghFound ? "/usr/bin/gh\n" : "",
+    } as never);
+    const saved: Record<string, string | undefined> = {};
+    for (const key of CREDENTIALS) {
+      saved[key] = process.env[key];
+      const value =
+        key === "LINEAR_API_KEY" ? row.linearKey : row.agentTasksToken;
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "friction-log-blank-cred-"));
+    try {
+      const out = await runInit({
+        yes: true,
+        installStopHook: false,
+        configPath: join(dir, "config.yml"),
+      });
+      expect(out.detected.linearKeyPresent).toBe(row.linearKeyPresent);
+      expect(out.detected.agentTasksTokenPresent).toBe(
+        row.agentTasksTokenPresent,
+      );
+      expect(out.defaultSink).toBe(row.sink);
+    } finally {
+      for (const key of CREDENTIALS) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
