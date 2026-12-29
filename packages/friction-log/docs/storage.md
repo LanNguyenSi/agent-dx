@@ -8,6 +8,14 @@ Schema (M1): `sessions`, `frictions` (plus FTS5 virtual table), `tasks` (records
 
 Schema v2 (M3): adds `CHECK(severity IN ('low','medium','high','critical') OR severity IS NULL)` to `frictions`. On upgrade the migration normalizes any rogue severity values to `NULL` before swapping the table in, so existing rows survive. The FTS5 virtual table is kept (it lives in its own `sqlite_master` row, so it survives the table swap) and its rows are rebuilt with a `rebuild` command against the new physical table; only the FTS triggers and the plain indexes are dropped with the old table and recreated.
 
+Schema v3: adds an index on `title`, `coalesce(tool_surface, '')` and `captured_at` over the open roots, used by the recurrence lookup below. An existing database gets it the first time it is opened; when two processes open an old database at the same time, one applies the migration and the other finds it applied.
+
+## Sessions
+
+`scan` stores a session with its metadata. `log --session <id>` and `import` (for the session a note names) create a bare row for an id the store does not have, so the friction can reference it. The `log` row starts at the time of the call. The `import` row starts when the first note imported for that session was captured (a note without a date gives the time of the import). A later `scan` of the session fills in the metadata and keeps that start time.
+
+`bilanz` without `--session` takes the most recent session. A row that `import` created ranks behind every other session whatever its date, so importing notes does not change which session `bilanz` takes; once `log --session` or `scan` uses the id, it counts like any other.
+
 ## Friction status lifecycle
 
 A friction has one of four statuses: `open`, `filed`, `resolved`, `wontfix`.

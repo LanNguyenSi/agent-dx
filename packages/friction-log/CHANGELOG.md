@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `import` stores a note that names a session (`session_id`, `sessionId` or `session`), such as a note the `markdown-file` sink wrote, instead of failing it with a foreign key error: a session the store does not have is created with the note's capture time, and it does not become the session `bilanz` takes by default while there is any other. The recurrence lookup that every `log`, `scan` and `import` insert runs now uses an index (schema version 3, added the first time an existing database is opened, also when two processes open it at once) instead of scanning, and `digest --include-peers` no longer runs that lookup while it replays peer records. `import` no longer prints YAML parser warnings, which quoted the note. See [Storage](docs/storage.md).
+
 ### Security
 
+- `import` no longer stores a tag that starts with `import-hash:` or `imported-from:` when it comes from a note (`tags`, `labels` or any other frontmatter key). These are the tags `import` writes itself, so a note could make a later note count as already imported, or name a file it did not come from. Tags stored by an earlier import are not removed.
 - `file --sink linear` and `file --sink agent-tasks` (mode `rest`) now send the friction only to the server the operator configured. A redirect answer (status `300` to `399`) from the configured URL is refused before anything else is looked at, never followed, and no second request goes to any other server: the error names the sink, the URL option (`endpoint` or `apiBase`) and the status, tells you to set the option to the final URL, and prints no part of the redirect target; on the calls that create an issue or a task it also warns that the item may have been created: check the server before filing again. A URL option that carries a user name or a password is refused before any request with an error naming the sink and the option and printing no part of the URL; keep the credential in `apiKey` or `token`. `allowHttp` lifts neither rule; its existing meaning and the existing refusal order (missing fields, then the http rule) are unchanged, and `mode: mcp-emit` still makes no request and applies no URL check. See [Sinks](docs/sinks.md).
 
 ## [0.9.0] - 2026-12-24

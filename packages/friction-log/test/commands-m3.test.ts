@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 
 import { runDigest, formatDigest } from "../src/commands/digest.js";
@@ -9,6 +11,8 @@ import { runExport } from "../src/commands/export.js";
 import { runLog } from "../src/commands/log.js";
 import { runSearch } from "../src/commands/search.js";
 import { FrictionDb } from "../src/db.js";
+
+const PKG = join(import.meta.dirname, "..");
 
 let workDir: string;
 let dbPath: string;
@@ -22,28 +26,7 @@ afterEach(() => {
   rmSync(workDir, { recursive: true, force: true });
 });
 
-describe("schema v2 migration", () => {
-  it("enforces the severity CHECK constraint via the new table", () => {
-    const db = new FrictionDb(dbPath);
-    try {
-      expect(() =>
-        db.insertFriction({
-          title: "bad severity",
-          source: "manual",
-          // bypass the type system to simulate a caller skipping commander validation
-          severity: "super-critical" as unknown as "critical",
-        }),
-      ).toThrow();
-    } finally {
-      db.close();
-    }
-  });
-
-  it("migrates an existing v1 db with a rogue severity to v2 without losing rows", () => {
-    // Build a v1-shaped db manually, seed a rogue severity, then open it with
-    // FrictionDb so the v2 migration runs.
-    const raw = new Database(dbPath);
-    raw.exec(`
+const V1_SCHEMA = `
       CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
       CREATE TABLE sessions (
         id TEXT PRIMARY KEY,
@@ -69,6 +52,30 @@ describe("schema v2 migration", () => {
       CREATE VIRTUAL TABLE frictions_fts USING fts5(title, description, content='frictions', content_rowid='id');
       CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, friction_id INTEGER NOT NULL REFERENCES frictions(id), sink_name TEXT NOT NULL, sink_target TEXT, external_ref TEXT, created_at TEXT NOT NULL, pr_url TEXT, resolution_status TEXT);
       CREATE TABLE tags (friction_id INTEGER NOT NULL REFERENCES frictions(id), tag TEXT NOT NULL, PRIMARY KEY(friction_id, tag));
+`;
+
+describe("schema v2 migration", () => {
+  it("enforces the severity CHECK constraint via the new table", () => {
+    const db = new FrictionDb(dbPath);
+    try {
+      expect(() =>
+        db.insertFriction({
+          title: "bad severity",
+          source: "manual",
+          // bypass the type system to simulate a caller skipping commander validation
+          severity: "super-critical" as unknown as "critical",
+        }),
+      ).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("migrates an existing v1 db with a rogue severity to v2 without losing rows", () => {
+    // Build a v1-shaped db manually, seed a rogue severity, then open it with
+    // FrictionDb so the v2 migration runs.
+    const raw = new Database(dbPath);
+    raw.exec(`${V1_SCHEMA}
       INSERT INTO schema_version (version, applied_at) VALUES (1, '2026-01-01T00:00:00Z');
       INSERT INTO frictions (title, captured_at, severity, source) VALUES ('ok row', '2026-05-01T00:00:00Z', 'high', 'manual');
       INSERT INTO frictions (title, captured_at, severity, source) VALUES ('rogue row', '2026-05-02T00:00:00Z', 'super-critical', 'manual');
@@ -82,7 +89,7 @@ describe("schema v2 migration", () => {
 
     const db = new FrictionDb(dbPath);
     try {
-      expect(db.schemaVersion()).toBe(2);
+      expect(db.schemaVersion()).toBe(3);
       const rows = db.listFrictions();
       expect(rows).toHaveLength(2);
       const rogue = rows.find((r) => r.title === "rogue row");
@@ -139,6 +146,120 @@ describe("schema v2 migration", () => {
       db.close();
     }
   });
+});
+
+describe("schema v3: the recurrence lookup index", () => {
+  // Opens the store from a process of its own, the way two commands started at
+  // the same time do, and says when it is about to.
+  function openInChild(): { ready: Promise<void>; done: Promise<string> } {
+    const child = spawn(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        "const { FrictionDb } = await import(process.argv[1]); process.stdout.write('ready\\n'); new FrictionDb(process.argv[2]).close();",
+        pathToFileURL(join(PKG, "src", "db.ts")).href,
+        dbPath,
+      ],
+      { cwd: PKG, timeout: 20_000 },
+    );
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += String(d)));
+    return {
+      ready: new Promise((resolve) => {
+        child.stdout.once("data", () => resolve());
+        child.once("close", () => resolve());
+      }),
+      done: new Promise((resolve) => {
+        child.once("close", (code) => resolve(`exit ${code} ${stderr}`.trim()));
+      }),
+    };
+  }
+
+  /** The statement the lookup of `insertFriction` really prepares. */
+  function lookupSql(db: FrictionDb): string {
+    const prepare = vi.spyOn(Database.prototype, "prepare");
+    try {
+      db.insertFriction({ title: "seed", source: "manual" });
+      const sql = prepare.mock.calls
+        .map(([text]) => String(text))
+        .find((text) => text.includes("recurrence_of_id IS NULL"));
+      expect(sql).toBeDefined();
+      return sql!;
+    } finally {
+      prepare.mockRestore();
+    }
+  }
+
+  it.each([
+    {
+      from: 1,
+      makeOld: () => {
+        const raw = new Database(dbPath);
+        raw.exec(`${V1_SCHEMA}
+          INSERT INTO schema_version (version, applied_at) VALUES (1, '2026-01-01T00:00:00Z');
+        `);
+        raw.close();
+      },
+    },
+    {
+      from: 2,
+      makeOld: () => {
+        new FrictionDb(dbPath).close();
+        const raw = new Database(dbPath);
+        raw.exec(`
+          DROP INDEX idx_frictions_recurrence_root;
+          DELETE FROM schema_version WHERE version = 3;
+        `);
+        raw.close();
+      },
+    },
+  ])(
+    "two processes opening a version $from database both succeed and the lookup uses the index",
+    async ({ makeOld }) => {
+      makeOld();
+      const holder = new Database(dbPath);
+      try {
+        holder.pragma("journal_mode = WAL");
+        // With the write lock held, both processes read the old version before
+        // either of them can migrate.
+        holder.exec("BEGIN IMMEDIATE");
+        const children = [openInChild(), openInChild()];
+        await Promise.all(children.map((c) => c.ready));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        holder.exec("COMMIT");
+        expect(await Promise.all(children.map((c) => c.done))).toEqual([
+          "exit 0",
+          "exit 0",
+        ]);
+
+        const db = new FrictionDb(dbPath);
+        // A new connection: the holder read the schema before the migration.
+        const reader = new Database(dbPath);
+        try {
+          expect(db.schemaVersion()).toBe(3);
+          const plan = reader
+            .prepare(`EXPLAIN QUERY PLAN ${lookupSql(db)}`)
+            .all({ title: "seed", toolSurface: null }) as Array<{
+            detail: string;
+          }>;
+          expect(plan.map((row) => row.detail)).toEqual([
+            expect.stringContaining(
+              "idx_frictions_recurrence_root (title=? AND <expr>=?)",
+            ),
+          ]);
+        } finally {
+          reader.close();
+          db.close();
+        }
+      } finally {
+        holder.close();
+      }
+    },
+    40_000,
+  );
 });
 
 describe("recurrence_of_id auto-link", () => {

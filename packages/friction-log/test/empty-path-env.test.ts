@@ -310,7 +310,7 @@ describe("FrictionDb refuses an empty explicit path", () => {
   it(":memory: still works", () => {
     const db = new FrictionDb(":memory:");
     try {
-      expect(db.schemaVersion()).toBe(2);
+      expect(db.schemaVersion()).toBe(3);
     } finally {
       db.close();
     }

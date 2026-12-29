@@ -208,6 +208,9 @@ function buildPeerSection(
         severity: rec.severity,
         category: rec.category,
         source: rec.source,
+        // `recurrences` comes from countPeerRecurrences, so a root looked up
+        // here would never be read.
+        skipRecurrenceLookup: true,
       });
       if (rec.status !== "open") {
         scratch.updateFrictionStatus(inserted.id, rec.status);

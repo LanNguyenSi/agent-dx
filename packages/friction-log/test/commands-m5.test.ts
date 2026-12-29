@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   closeSync,
   ftruncateSync,
@@ -14,6 +15,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { runBilanz } from "../src/commands/bilanz.js";
+import { runFile } from "../src/commands/file.js";
+import { runLog } from "../src/commands/log.js";
 import { loadConfig } from "../src/config.js";
 import { runImport, parseMarkdownContent } from "../src/commands/import.js";
 import {
@@ -27,6 +31,8 @@ import {
   loadTemplate,
   pickTemplateForCategory,
 } from "../src/templates.js";
+
+const PKG = join(import.meta.dirname, "..");
 
 let workDir: string;
 let dbPath: string;
@@ -345,6 +351,214 @@ describe("import markdown-frontmatter", () => {
       runImport({ format: "csv" as never, path: workDir, dbPath }),
     ).toThrow(/not supported/);
   });
+});
+
+describe("import of notes that name a session", () => {
+  const CAPTURED = "2026-02-03T04:05:06.000Z";
+  const EXISTING = "2026-03-01T00:00:00.000Z";
+
+  function importNotes(notes: Record<string, string>) {
+    const root = mkdtempSync(join(workDir, "notes-"));
+    for (const [name, content] of Object.entries(notes)) {
+      writeFileSync(join(root, name), content);
+    }
+    return runImport({
+      format: "markdown-frontmatter",
+      path: root,
+      dbPath,
+    });
+  }
+
+  function note(title: string, frontmatter: string[]): string {
+    return ["---", `title: ${title}`, ...frontmatter, "---", "body", ""].join(
+      "\n",
+    );
+  }
+
+  function withDb<T>(read: (db: FrictionDb) => T): T {
+    const db = new FrictionDb(dbPath);
+    try {
+      return read(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("reads a note the markdown sink wrote back into a fresh database", async () => {
+    const sourceDb = join(workDir, "source.sqlite");
+    const notes = join(workDir, "sink-notes");
+    const logged = runLog({
+      title: "tool broke",
+      tool: "mcp:foo",
+      sessionId: "s-live",
+      dbPath: sourceDb,
+    });
+    await runFile({
+      frictionId: logged.id,
+      sinkTarget: notes,
+      dbPath: sourceDb,
+    });
+
+    const res = runImport({
+      format: "markdown-frontmatter",
+      path: notes,
+      dbPath,
+    });
+
+    expect(res.errors).toEqual([]);
+    expect(res.imported).toBe(1);
+    withDb((db) => {
+      const [friction] = db.listFrictions();
+      expect(friction.sessionId).toBe("s-live");
+      expect(db.getSession("s-live")?.startedAt).toBe(logged.capturedAt);
+      expect(db.tagsFor(friction.id)).toEqual(
+        expect.arrayContaining([
+          `friction_id:${logged.id}`,
+          "priority:MEDIUM",
+          "source:manual",
+        ]),
+      );
+    });
+  });
+
+  it.each(["session_id", "sessionId", "session"])(
+    "creates a missing session named by %s with the note's time",
+    (key) => {
+      const res = importNotes({
+        "a.md": note("a", [`${key}: s-1`, `captured_at: "${CAPTURED}"`]),
+      });
+      expect(res.errors).toEqual([]);
+      expect(res.imported).toBe(1);
+      withDb((db) => {
+        expect(db.listFrictions()[0].sessionId).toBe("s-1");
+        expect(db.getSession("s-1")?.startedAt).toBe(CAPTURED);
+      });
+    },
+  );
+
+  it.each([
+    { when: "older than it", frontmatter: [`captured_at: "${CAPTURED}"`] },
+    {
+      when: "newer than it",
+      frontmatter: ['captured_at: "2026-04-01T00:00:00.000Z"'],
+    },
+    { when: "undated", frontmatter: [] },
+  ])(
+    "leaves bilanz on the session it took before, for a note $when",
+    async ({ frontmatter }) => {
+      withDb((db) =>
+        db.upsertSession({
+          id: "s-scanned",
+          startedAt: EXISTING,
+          endedAt: null,
+          projectPaths: null,
+          transcriptPath: null,
+          adapter: "claude-code",
+        }),
+      );
+      const res = importNotes({
+        "a.md": note("a", ["session_id: s-imported", ...frontmatter]),
+      });
+      expect(res.imported).toBe(1);
+      expect((await runBilanz({ dbPath })).session.id).toBe("s-scanned");
+    },
+  );
+
+  it("takes the latest imported session when there is no other, and a logged one over it", async () => {
+    importNotes({
+      "a.md": note("a", ["session_id: s-old", `captured_at: "${CAPTURED}"`]),
+      "b.md": note("b", ["session_id: s-new", `captured_at: "${EXISTING}"`]),
+    });
+    expect((await runBilanz({ dbPath })).session.id).toBe("s-new");
+
+    runLog({ title: "live", sessionId: "s-old", dbPath });
+    expect((await runBilanz({ dbPath })).session.id).toBe("s-old");
+  });
+
+  it("keeps an existing session as it is when a note names it", () => {
+    runLog({ title: "live", sessionId: "s-1", dbPath });
+    const before = withDb((db) => db.getSession("s-1"));
+    importNotes({
+      "a.md": note("a", ["session_id: s-1", `captured_at: "${CAPTURED}"`]),
+    });
+    expect(withDb((db) => db.getSession("s-1"))).toEqual(before);
+  });
+
+  it.each(
+    ["import-hash:", "imported-from:"].flatMap((prefix) => [
+      {
+        via: "tags",
+        prefix,
+        line: (v: string) => `tags: ["${prefix}${v}", "kept"]`,
+      },
+      {
+        via: "labels",
+        prefix,
+        line: (v: string) => `labels: ["${prefix}${v}", "kept"]`,
+      },
+      {
+        via: "an unknown key",
+        prefix,
+        line: (v: string) => `"${prefix.slice(0, -1)}": "${v}"\ntags: ["kept"]`,
+      },
+    ]),
+  )("does not store a $prefix tag from $via", ({ line }) => {
+    // The hash a later, genuine note gets, taken from a throwaway database.
+    const victim = note("victim", []);
+    const probeDb = join(workDir, "probe.sqlite");
+    const probeRoot = join(workDir, "probe");
+    mkdirSync(probeRoot, { recursive: true });
+    writeFileSync(join(probeRoot, "v.md"), victim);
+    runImport({
+      format: "markdown-frontmatter",
+      path: probeRoot,
+      dbPath: probeDb,
+    });
+    const probe = new FrictionDb(probeDb);
+    const hash = probe.importHashes()[0].slice("import-hash:".length);
+    probe.close();
+
+    importNotes({ "forger.md": note("forger", [line(hash)]) });
+    withDb((db) => {
+      const tags = db.tagsFor(db.listFrictions()[0].id);
+      expect(tags.map((t) => t.replace(/^(import-hash):.*/, "$1"))).toEqual([
+        "import-hash",
+        "imported-from:forger.md",
+        "kept",
+      ]);
+      expect(tags).not.toContain(`import-hash:${hash}`);
+    });
+    expect(importNotes({ "v.md": victim }).imported).toBe(1);
+  });
+
+  it("prints no process warning that quotes a broken note", () => {
+    const root = join(workDir, "broken");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, "tag.md"),
+      note("unresolved tag", ["k: !custom quoted-secret"]),
+    );
+    writeFileSync(
+      join(root, "key.md"),
+      note("collection key", ["? [quoted-secret]", ": v"]),
+    );
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(PKG, "src", "cli.ts"),
+        "import",
+        root,
+        "--db",
+        dbPath,
+      ],
+      { cwd: PKG, encoding: "utf8", timeout: 20_000 },
+    );
+    expect(res.stderr).toBe("");
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("imported=2");
+  }, 40_000);
 });
 
 describe("init", () => {
