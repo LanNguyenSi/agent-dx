@@ -211,8 +211,23 @@ describe("mergeSinkOpts + parseSinkOpts", () => {
     });
   });
 
-  it("rejects malformed pairs", () => {
-    expect(() => parseSinkOpts(["no-equals"])).toThrow(/key=value/);
+  // The argument may hold a credential, so a rejection names at most the key.
+  it.each([
+    ["no =", "ghp_SECRET", null],
+    ["no key", "=SECRET", null],
+    ["a padded key", "token =SECRET", "token"],
+    ["a header pasted as a pair", "Authorization: Bearer SECRET==", null],
+  ])("rejects a pair with %s without its value", (_name, pair, key) => {
+    let message = "";
+    try {
+      parseSinkOpts([pair]);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("expected key=value");
+    expect(message).not.toContain("SECRET");
+    expect(message.includes("for key")).toBe(key !== null);
+    if (key !== null) expect(message).toContain(`for key "${key}"`);
   });
 });
 
@@ -1956,6 +1971,19 @@ describe("sink redirects are refused (linear + agent-tasks)", () => {
       expect(message).not.toContain("somewhere");
     },
   );
+
+  it("cancels the body of a refused redirect", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    const fetchSpy = async (): Promise<Response> =>
+      new Response(body, { status: 302 });
+    await captureRejection(
+      sinkFor("agent-tasks", fetchSpy).file(fakeFriction, fakeRendered, {
+        sinkOpts: optsForSite("agent-tasks", "https://configured.example"),
+      }),
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 
   it("runFile against a redirecting server refuses and leaves the friction unfiled", async () => {
     const scene = await startScene(302, LINEAR_OK);

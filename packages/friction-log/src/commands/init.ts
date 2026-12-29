@@ -29,6 +29,7 @@ import {
   stringify as stringifyYaml,
 } from "yaml";
 import type { SinkName } from "../sinks/index.js";
+import { describeYamlError } from "../config.js";
 import { defaultConfigPath, blankAsUnset, envPath } from "../paths.js";
 import { sanitizeForTerminalLine } from "../term.js";
 
@@ -420,18 +421,6 @@ function describeJsonError(err: unknown): string {
     : `invalid JSON at offset ${m[1]}`;
 }
 
-/** Error code and position of a YAML failure, without the library's message,
- * which can quote the offending source. */
-function describeYamlError(err: unknown): string {
-  const e = err as {
-    code?: unknown;
-    linePos?: Array<{ line: number; col: number } | undefined>;
-  };
-  const code = typeof e.code === "string" ? e.code : "YAML_ERROR";
-  const pos = e.linePos?.[0];
-  return pos ? `${code} at line ${pos.line}, column ${pos.col}` : code;
-}
-
 /** Adds the chosen sink's scaffold (and, opt-in, the sync_export block) to the
  * user's YAML through the Document API, so existing comments, key order and
  * formatting survive. Returns the input unchanged when nothing is added.
@@ -539,7 +528,13 @@ export function mergeConfigYaml(
     }
   }
   if (!changed) return existingYaml;
-  return doc.toString({ lineWidth: 0 });
+  try {
+    return doc.toString({ lineWidth: 0 });
+  } catch {
+    // An alias without an anchor only fails here, and the library's message
+    // names it.
+    return refuse("it is not valid YAML (ALIAS_ERROR)");
+  }
 }
 
 function scaffoldForSink(sink: InitDefaultSink): Record<string, unknown> {
@@ -683,7 +678,7 @@ function buildNextSteps(
   out.push(`Default sink: ${sink}.`);
   if (stopHook) {
     out.push(
-      `Stop-hook installed at ${stopHook}; new sessions auto-scan on close.`,
+      `Stop-hook installed at ${sanitizeForTerminalLine(stopHook)}; new sessions auto-scan on close.`,
     );
   } else if (missingClaudeHome !== null) {
     out.push(
@@ -696,7 +691,7 @@ function buildNextSteps(
   }
   if (syncExport) {
     out.push(
-      `sync-export configured: origin=${syncExport.origin}, writes to ${syncExport.path} after every mutation.`,
+      `sync-export configured: origin=${sanitizeForTerminalLine(syncExport.origin)}, writes to ${sanitizeForTerminalLine(syncExport.path)} after every mutation.`,
     );
   }
   out.push("Quick smoke:");
@@ -732,7 +727,7 @@ function readlinePrompter(): Prompter {
         }
         if (choices.includes(raw)) return raw;
         process.stderr.write(
-          `(invalid choice "${raw}"; using ${def ?? choices[0]})\n`,
+          `(invalid choice "${sanitizeForTerminalLine(raw)}"; using ${def ?? choices[0]})\n`,
         );
         return def ?? choices[0];
       } finally {

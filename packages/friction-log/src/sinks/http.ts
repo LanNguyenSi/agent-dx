@@ -19,6 +19,8 @@ export function noRedirect(
   return async (url, init) => {
     const response = await fetchImpl(url, { ...init, redirect: "manual" });
     if (response.status >= 300 && response.status < 400) {
+      // The body is never read; cancelling it releases the connection.
+      await response.body?.cancel().catch(() => {});
       const created = mayCreate
         ? `. The ${mayCreate} may have been created: check ${sink} before filing again`
         : "";

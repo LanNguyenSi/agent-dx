@@ -7,7 +7,7 @@ import { formatDigest, runDigest } from "./commands/digest.js";
 import { runExport, type ExportFormat } from "./commands/export.js";
 import { runFile } from "./commands/file.js";
 import { runImport, type ImportFormat } from "./commands/import.js";
-import { runInit } from "./commands/init.js";
+import { InitRefusalError, runInit } from "./commands/init.js";
 import { formatTable, runList } from "./commands/list.js";
 import { runLog } from "./commands/log.js";
 import { runRm } from "./commands/rm.js";
@@ -80,6 +80,16 @@ function refuseLimitBelowOne(limit: unknown): void {
   }
 }
 
+// Failure messages can quote a value from a file or an option, so each goes out
+// on one terminal line. An init refusal is escaped where it is built and keeps
+// its line breaks.
+function printError(err: Error | string): void {
+  const text = typeof err === "string" ? err : err.message;
+  process.stderr.write(
+    `${err instanceof InitRefusalError ? text : sanitizeForTerminalLine(text)}\n`,
+  );
+}
+
 installEpipeGuard(process.stdout);
 installEpipeSilencer(process.stderr);
 
@@ -125,8 +135,8 @@ program
         !Number.isInteger(recurrenceOfRaw) ||
         recurrenceOfRaw <= 0
       ) {
-        process.stderr.write(
-          `friction-log: --recurrence-of must be a positive integer, got "${String(recurrenceOfRaw)}"\n`,
+        printError(
+          `friction-log: --recurrence-of must be a positive integer, got "${String(recurrenceOfRaw)}"`,
         );
         process.exit(2);
       }
@@ -146,7 +156,7 @@ program
         dbPath: opts.db as string | undefined,
       });
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
     const recurrenceTag =
@@ -228,8 +238,8 @@ program
   .action(async (frictionId: string, opts: Record<string, unknown>) => {
     const id = Number(frictionId);
     if (!Number.isInteger(id) || id <= 0) {
-      process.stderr.write(
-        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"\n`,
+      printError(
+        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"`,
       );
       process.exit(2);
     }
@@ -263,9 +273,7 @@ program
       // A sink failure message quotes what the external sink answered (its REST
       // body, its stderr), so it is a hostile value too and must not open a
       // line of its own.
-      process.stderr.write(
-        `${sanitizeForTerminalLine((err as Error).message)}\n`,
-      );
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -343,9 +351,7 @@ program
         );
         process.exit(0);
       }
-      process.stderr.write(
-        `${sanitizeForTerminalLine((err as Error).message)}\n`,
-      );
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -360,7 +366,7 @@ program
       const out = await runBilanz({ sessionId: opts.session, dbPath: opts.db });
       process.stdout.write(out.formatted);
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -378,8 +384,8 @@ program
   .action((frictionId: string, opts: Record<string, string>) => {
     const id = Number(frictionId);
     if (!Number.isInteger(id) || id <= 0) {
-      process.stderr.write(
-        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"\n`,
+      printError(
+        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"`,
       );
       process.exit(2);
     }
@@ -393,7 +399,7 @@ program
         `removed friction id=${id} (${out.removed ? "ok" : "no-op"})\n`,
       );
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -414,8 +420,8 @@ program
   .action((frictionId: string, opts: Record<string, string>) => {
     const id = Number(frictionId);
     if (!Number.isInteger(id) || id <= 0) {
-      process.stderr.write(
-        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"\n`,
+      printError(
+        `friction-log: <frictionId> must be a positive integer, got "${frictionId}"`,
       );
       process.exit(2);
     }
@@ -430,7 +436,7 @@ program
         `updated friction id=${out.id} status=${out.status}\n`,
       );
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -476,7 +482,7 @@ program
         process.stdout.write(formatTable(out.frictions) + "\n");
       }
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -533,7 +539,7 @@ program
         }
       }
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -583,13 +589,13 @@ program
       });
       if (out.out) {
         process.stderr.write(
-          `exported ${out.count} records (${out.format}) to ${out.out}\n`,
+          `exported ${out.count} records (${out.format}) to ${sanitizeForTerminalLine(out.out)}\n`,
         );
       } else {
         process.stdout.write(out.rendered);
       }
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -609,10 +615,10 @@ program
         dbPath: opts.db as string | undefined,
       });
       process.stderr.write(
-        `sync-export: wrote ${out.count} frictions (origin=${out.origin}) to ${out.path}\n`,
+        `sync-export: wrote ${out.count} frictions (origin=${sanitizeForTerminalLine(out.origin)}) to ${sanitizeForTerminalLine(out.path)}\n`,
       );
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -681,14 +687,14 @@ program
       process.stdout.write(
         `init: ${out.configWritten ? "wrote" : "no change to"} ${sanitizeForTerminalLine(out.configPath)}\n` +
           (out.stopHookWrittenTo
-            ? `init: Stop-hook installed at ${out.stopHookWrittenTo}\n`
+            ? `init: Stop-hook installed at ${sanitizeForTerminalLine(out.stopHookWrittenTo)}\n`
             : "") +
           "\nNext steps:\n" +
           out.nextSteps.map((s) => `  ${s}`).join("\n") +
           "\n",
       );
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -733,7 +739,7 @@ program
         }
       }
     } catch (err) {
-      process.stderr.write(`${(err as Error).message}\n`);
+      printError(err as Error);
       process.exit(1);
     }
   });
@@ -753,6 +759,6 @@ async function readStdinPayload(): Promise<StopHookPayload> {
 }
 
 program.parseAsync(process.argv).catch((err: Error) => {
-  process.stderr.write(`friction-log: ${err.message}\n`);
+  printError(`friction-log: ${err.message}`);
   process.exit(1);
 });

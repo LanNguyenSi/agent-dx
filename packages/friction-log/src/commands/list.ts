@@ -22,12 +22,13 @@ const AGE_PATTERN = /^(\d+)([dwh])$/;
 export function parseAge(
   age: string | undefined,
   now: Date = new Date(),
+  flag = "--age",
 ): string | undefined {
   if (!age) return undefined;
   const match = AGE_PATTERN.exec(age);
   if (!match) {
     throw new Error(
-      `friction-log: invalid --age "${age}". Use e.g. 14d, 4w, 12h`,
+      `friction-log: invalid ${flag} "${age}". Use e.g. 14d, 4w, 12h`,
     );
   }
   const n = Number(match[1]);
