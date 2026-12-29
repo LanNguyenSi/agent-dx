@@ -1,5 +1,6 @@
 // A file of its own: it replaces openSync for the whole module graph, to
-// rename a directory between the two opens of an `--out` target.
+// rename a directory between the two opens of an `--out` target, and fstatSync,
+// to show one descriptor as a file on another filesystem.
 import {
   closeSync,
   mkdirSync,
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   target: "",
   afterFollow: (_fd: number): void => {},
+  onOtherDevice: undefined as number | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs")>();
@@ -36,6 +38,11 @@ vi.mock("node:fs", async (importOriginal) => {
         state.afterFollow(fd);
       }
       return fd;
+    },
+    fstatSync: (fd: number) => {
+      const stats = real.fstatSync(fd);
+      if (fd === state.onOtherDevice) stats.dev += 1;
+      return stats;
     },
   };
 });
@@ -67,6 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   state.target = "";
   state.afterFollow = () => {};
+  state.onOtherDevice = undefined;
   if (held !== undefined) closeSync(held);
   held = undefined;
   rmSync(tmp, { recursive: true, force: true });
@@ -102,6 +110,15 @@ describe.runIf(process.platform === "linux")(
       const other = join(tmp, "other.txt");
       writeFileSync(other, "other\n");
       held = openSync(other, "r");
+
+      const followed = exportWithSwap(plantLink(String(held)));
+
+      expect(followed).toBeDefined();
+    });
+
+    it("refuses a number whose descriptor holds the same inode number on another filesystem", () => {
+      held = openSync(victim, "r");
+      state.onOtherDevice = held;
 
       const followed = exportWithSwap(plantLink(String(held)));
 
