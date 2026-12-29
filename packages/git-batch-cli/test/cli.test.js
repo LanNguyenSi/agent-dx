@@ -958,6 +958,22 @@ test("runSync dry-run reports the branch before the planned checkout", async () 
   );
 });
 
+test("branches names the checked-out branch and the target of a healthy repository", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-branches-"));
+  const repo = setupClonedRepo(root, "feature-repo");
+  git(repo.repoPath, ["checkout", "-b", "feature"]);
+
+  const lines = [];
+  const code = await main(["branches", root, "--json"], { out: (l) => lines.push(l), err: () => {} });
+
+  assert.equal(code, 0, lines.join("\n"));
+  const [entry] = JSON.parse(lines.join("\n")).results;
+  assert.deepEqual(
+    [entry.currentBranch, entry.targetBranch, entry.outcome],
+    ["feature", "main", "ok"]
+  );
+});
+
 test("runSync real run reports the target branch after checkout", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-real-current-"));
   const repo = setupClonedRepo(root, "feature-repo");

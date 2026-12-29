@@ -2488,10 +2488,9 @@ function renderActions(actions) {
 // separators are written as escapes in a string source so this file stays
 // ASCII and the RegExp constructor accepts them (a regex literal may not
 // contain them).
-const TERMINAL_CONTROL_CHARS = new RegExp(
-  "[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]",
-  "g"
-);
+const CONTROL_RANGES_ABOVE_C0 =
+  "\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069";
+const TERMINAL_CONTROL_CHARS = new RegExp(`[\\x00-\\x1f${CONTROL_RANGES_ABOVE_C0}]`, "g");
 
 function escapeControlChar(ch) {
   const code = ch.charCodeAt(0);
@@ -2511,10 +2510,7 @@ function terminalSafe(value) {
 // inside a JSON string, so they are escaped here, in the four-digit form the
 // JSON grammar allows (`\xNN` is not JSON). The result is still valid JSON and
 // parses to the same values: only the spelling inside a string changed.
-const JSON_CONTROL_CHARS = new RegExp(
-  "[\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]",
-  "g"
-);
+const JSON_CONTROL_CHARS = new RegExp(`[${CONTROL_RANGES_ABOVE_C0}]`, "g");
 
 function jsonSafe(value) {
   return String(value).replace(
