@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   closeSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -328,6 +329,22 @@ describe("export --out naming an inherited descriptor", () => {
     },
     REAL_PROCESS_TEST_MS,
   );
+});
+
+describe("export --out and open descriptors", () => {
+  it("leaves none open after several exports", () => {
+    seedFriction("a");
+    const out = join(tmp, "out.json");
+    runExport({ format: "json", out, dbPath });
+    const openDescriptors = () => readdirSync("/dev/fd").length;
+
+    const before = openDescriptors();
+    for (let i = 0; i < 5; i += 1) {
+      runExport({ format: "json", out, dbPath });
+    }
+
+    expect(openDescriptors()).toBe(before);
+  });
 });
 
 describe("export --out naming another process's descriptor", () => {
