@@ -2,11 +2,18 @@
  * The `triage` step: read `<spec-dir>/triage.json` through the format
  * parser, derive the class, write `class` and `rule_version` back, and
  * report what was derived. The derivation itself is pure and lives in
- * `rules.ts`; this module owns the file system.
+ * `rules.ts`; this module owns the file system. A run holds the spec
+ * directory's lock (`../spec-dir-guard.ts`) from before the read until after
+ * the rename, and a file changed by hand in between is refused and kept.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_FILE_BYTES, specDirState } from "../lint/files.js";
+import {
+  changedMessage,
+  stillHolds,
+  withSpecDirLock,
+} from "../spec-dir-guard.js";
 import {
   parseTriage,
   type FormatError,
@@ -45,6 +52,7 @@ export type TriageRunResult =
         | "too-large"
         | "not-utf8"
         | "parse-error"
+        | "locked"
         | "write-error";
       file: string;
       message: string;
@@ -82,7 +90,9 @@ type TriageFailure = Extract<TriageRunResult, { ok: false }>;
 function readTriageText(
   file: string,
   specDir: string,
-): { ok: true; text: string } | { ok: false; failure: TriageFailure } {
+):
+  | { ok: true; text: string; bytes: Buffer }
+  | { ok: false; failure: TriageFailure } {
   const fail = (
     kind: TriageFailure["kind"],
     message: string,
@@ -130,11 +140,13 @@ function readTriageText(
       return unreadable("the file changed while it was being read");
     }
     try {
+      const read = bytes.subarray(0, filled);
       return {
         ok: true,
         text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-          bytes.subarray(0, filled),
+          read,
         ),
+        bytes: read,
       };
     } catch {
       return fail("not-utf8", `${file} is not valid UTF-8`);
@@ -154,7 +166,8 @@ function readTriageText(
  * returns a failure and never writes. The file is
  * rewritten only once the fields parse: the new text goes to a temporary
  * file in the same directory, which is renamed over `triage.json`; a failed
- * write removes the temporary file and leaves the original untouched.
+ * write removes the temporary file and leaves the original untouched. A held
+ * lock refuses the run before the read.
  */
 export function runTriage(specDir: string): TriageRunResult {
   const file = triageFilePath(specDir);
@@ -166,6 +179,28 @@ export function runTriage(specDir: string): TriageRunResult {
       message: `triage: ${specDir} is a symlink, refusing to read it`,
     };
   }
+  // A path that is no directory holds no file: the read names why, and no lock
+  // file is left to be made beside it.
+  if (specDirState(specDir) !== "directory") {
+    const absent = readTriageText(file, specDir);
+    if (!absent.ok) return absent.failure;
+  }
+  return withSpecDirLock(
+    specDir,
+    "triage.json",
+    (held, message): TriageRunResult => ({
+      ok: false,
+      kind: held ? "locked" : "write-error",
+      file,
+      message: `triage: ${message}`,
+    }),
+    () => rewriteTriage(specDir),
+  );
+}
+
+/** The read-change-write of `triage`, run while the lock is held. */
+function rewriteTriage(specDir: string): TriageRunResult {
+  const file = triageFilePath(specDir);
   try {
     if (fs.lstatSync(file).isSymbolicLink()) {
       return {
@@ -213,6 +248,15 @@ export function runTriage(specDir: string): TriageRunResult {
     created = true;
     // The umask applies to the `mode` option, so set the bits explicitly.
     fs.chmodSync(temp, mode);
+    if (!stillHolds(file, read.bytes)) {
+      fs.rmSync(temp, { force: true });
+      return {
+        ok: false,
+        kind: "write-error",
+        file,
+        message: `triage: ${changedMessage("triage.json")}`,
+      };
+    }
     fs.renameSync(temp, file);
   } catch (err) {
     // Only delete the temporary path this run created; something else may

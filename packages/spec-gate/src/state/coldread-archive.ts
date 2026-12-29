@@ -18,7 +18,10 @@
  * input of the gate.
  *
  * The archive file is created through `createFile`, which never replaces a
- * name that exists; only then is the source removed. Every refusal is a
+ * name that exists; only then is the source removed, and only while it still
+ * holds the bytes that were archived. The run holds the spec directory's lock
+ * (`../spec-dir-guard.ts`) from before the first read until after the removal.
+ * Every refusal is a
  * returned message, and a refusal leaves both files as they were. A
  * `review/history` this run created stays behind, empty, if the write or
  * the removal of the source then fails.
@@ -30,6 +33,11 @@ import { readSpecFile, readSpecFileBytes } from "../lint/files.js";
 import { SPEC_FILE } from "../lint/load.js";
 import { COLDREAD_PROBE_FILE } from "../lint/probe.js";
 import { isSpecLayout, specsRootInWorkTree } from "../lint/work-tree-root.js";
+import {
+  changedMessage,
+  stillHolds,
+  withSpecDirLock,
+} from "../spec-dir-guard.js";
 import { createFile } from "./write.js";
 
 /** The directory below a spec directory that holds the archived reads. */
@@ -48,6 +56,7 @@ export type ColdReadArchiveRefusalCode =
   | "history-not-a-directory"
   | "history-unreadable"
   | "archive-exists"
+  | "spec-dir-locked"
   | "write-failed";
 
 export interface ColdReadArchiveRequest {
@@ -137,6 +146,20 @@ export function archiveColdRead(
     );
   }
 
+  return withSpecDirLock(
+    dir,
+    COLDREAD_HISTORY_DIR,
+    (held, message) =>
+      refuse(held ? "spec-dir-locked" : "write-failed", message),
+    () => moveColdRead(dir, request),
+  );
+}
+
+/** The read and the move of `coldread archive`, run while the lock is held. */
+function moveColdRead(
+  dir: string,
+  request: ColdReadArchiveRequest,
+): ColdReadArchiveResult {
   const specRead = readSpecFile(dir, SPEC_FILE);
   if (!specRead.ok) {
     return refuse("spec-unreadable", `${SPEC_FILE} cannot be read`);
@@ -221,6 +244,13 @@ export function archiveColdRead(
           `${target} already exists; an archived read is never replaced`,
         )
       : refuse("write-failed", wrote.message);
+  }
+  if (!stillHolds(path.join(dir, source), read.bytes)) {
+    fs.rmSync(path.join(historyDir, name), { force: true });
+    return refuse(
+      "write-failed",
+      `${changedMessage(source)}; nothing was archived`,
+    );
   }
   try {
     fs.unlinkSync(path.join(dir, source));

@@ -184,6 +184,44 @@ checkout must hold the branch's history: the fetch of `develop` is the job of
 the CI run, exactly as for `main`, and a `--default-ref` that does not resolve
 to a commit exits 2.
 
+## The lock of the verbs that change a spec directory
+
+`answer`, `bind`, `lint-ack`, `triage`, `propose` and `coldread archive` take
+a lock on the spec directory before they first read its content and release it
+after their last write, also after a refusal or an error. Of two of these runs
+on one directory, one works and the other is refused at once with exit 2;
+nothing waits or retries.
+
+The lock is the file `.<name>.spec-gate-lock` beside the spec directory
+`<name>`, not inside it: a file more in the directory would make it differ
+from the commit for `approve-check` and `closure`. It is part of no digest.
+The refusal names the file, relative to the directory that holds the spec
+directory, and the process id, host and time of its holder. A run removes its
+own lock only, never that of another process, however old. A run that cannot
+create the lock file, because the directory that holds the spec directory
+cannot be written, is refused like a write that failed (exit 2).
+
+The lock works between runs on one machine. It is not a lock between machines
+that share a directory, and two clones or work trees are two directories.
+
+A killed run (a signal it does not survive, a power loss) leaves its lock file
+behind, and it can leave a temporary file (`<file name>.tmp-<pid>`) beside the
+file it was writing. When no process with the named id runs on the named host,
+delete the lock file; do not commit it. A temporary file left in the spec
+directory makes it differ from the commit, so delete it as well.
+
+An editor takes no lock. Right before `answer`, `bind`, `lint-ack`, `triage`
+and `propose` replace a file, and before `coldread archive` removes the read it
+has archived, the verb compares that file with what it read: a file changed in
+between is refused with exit 2 and left as it is. An edit saved in the instant
+between that compare and the replace or removal is not seen and is lost.
+`bind` compares both of its files before it writes the first; when
+`bindings.yaml` changes after `bindings.log` was written, the refusal says
+that the log holds the entry and the same `bind` is run again.
+
+`intake` and `questions --comment-draft` only create files that do not exist
+yet and take no lock.
+
 ## intake file
 
 `spec-gate intake file <path> --id <spec-id>` creates `<root>/<id>/source/`

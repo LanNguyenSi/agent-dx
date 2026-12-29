@@ -8,7 +8,9 @@
  * read through the lint's hardened reader (a link, a non-regular file, a
  * file over the cap or non-UTF-8 text is refused as a named error) and
  * replaced through `replaceFile`, so a reader sees the old or the new file
- * whole and an existing file keeps its permission bits.
+ * whole and an existing file keeps its permission bits. The run holds the
+ * spec directory's lock (`../spec-dir-guard.ts`) from before the first read
+ * until after the write, and a file changed by hand in between is refused.
  *
  * The answer's `time` comes from a clock the caller supplies (a library
  * seam for tests), never from an argument: there is no flag and no
@@ -43,9 +45,10 @@ import {
 } from "../formats/index.js";
 import { findForbiddenCharacter } from "../formats/chars.js";
 import { ANSWER_CHANNELS } from "../formats/vocab.js";
-import { readSpecFile } from "../lint/files.js";
+import { readSpecFileBytes } from "../lint/files.js";
 import { QUESTIONS_FILE, SPEC_FILE } from "../lint/load.js";
 import { isSpecLayout, specsRootInWorkTree } from "../lint/work-tree-root.js";
+import { withSpecDirLock } from "../spec-dir-guard.js";
 import { replaceFile } from "./write.js";
 
 /** A clock: returns the instant an answer was given. Reads no argument. */
@@ -107,6 +110,7 @@ export type AnswerRefusalCode =
   | "already-answered"
   | "option-not-label"
   | "recommended-not-allowed"
+  | "spec-dir-locked"
   | "write-failed";
 
 export type AnswerResult =
@@ -179,9 +183,11 @@ export function serializeQuestions(doc: Questions): string {
 function readText(
   dir: string,
   name: string,
-): { ok: true; text: string } | { ok: false; code: AnswerRefusalCode } {
-  const read = readSpecFile(dir, name);
-  if (read.ok) return { ok: true, text: read.text };
+):
+  | { ok: true; text: string; bytes: Buffer }
+  | { ok: false; code: AnswerRefusalCode } {
+  const read = readSpecFileBytes(dir, name);
+  if (read.ok) return { ok: true, text: read.text, bytes: read.bytes };
   if (read.code === "input-missing") {
     return { ok: false, code: "questions-missing" };
   }
@@ -298,6 +304,24 @@ export function answerSpecDir(
       );
     }
   }
+
+  return withSpecDirLock(
+    dir,
+    QUESTIONS_FILE,
+    (held, message) =>
+      refuse(held ? "spec-dir-locked" : "write-failed", message),
+    () => writeAnswer(dir, request, now),
+  );
+}
+
+/** The read-change-write of `answer`, run while the lock is held. */
+function writeAnswer(
+  dir: string,
+  request: AnswerRequest,
+  now: Clock,
+): AnswerResult {
+  const confirm = request.confirm === true;
+  const hasAccept = request.acceptRecommended === true;
 
   const questionsRead = readText(dir, QUESTIONS_FILE);
   if (!questionsRead.ok) {
@@ -427,7 +451,12 @@ export function answerSpecDir(
       `could not produce a valid ${QUESTIONS_FILE}; nothing was written`,
     );
   }
-  const wrote = replaceFile(dir, QUESTIONS_FILE, serialized);
+  const wrote = replaceFile(
+    dir,
+    QUESTIONS_FILE,
+    serialized,
+    questionsRead.bytes,
+  );
   if (!wrote.ok) {
     return refuse("write-failed", wrote.message);
   }

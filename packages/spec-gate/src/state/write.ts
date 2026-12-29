@@ -10,9 +10,13 @@
  *   refused.
  * - `createFile` links the temporary file to a name that must not exist yet,
  *   so a file that appeared in the meantime is never overwritten.
+ *
+ * `replaceFile` also makes the compare of `../spec-dir-guard.ts` before its
+ * rename when the caller gives the bytes it read.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { changedMessage, stillHolds } from "../spec-dir-guard.js";
 
 /** `code` is the errno of a failed system call, when the failure has one. */
 export type WriteResult =
@@ -47,11 +51,15 @@ function tempName(dir: string, name: string): string {
   return path.join(dir, `${name}.tmp-${process.pid}`);
 }
 
-/** Replaces the regular file `name` in `dir` with `text`. */
+/**
+ * Replaces the regular file `name` in `dir` with `text`. With `expected`, the
+ * bytes the caller read, a file that no longer holds them is refused.
+ */
 export function replaceFile(
   dir: string,
   name: string,
   text: string,
+  expected?: Buffer,
 ): WriteResult {
   const file = path.join(dir, name);
   let mode: number;
@@ -71,6 +79,10 @@ export function replaceFile(
     writeTemp(temp, text, mode);
     created = true;
     fs.chmodSync(temp, mode);
+    if (expected !== undefined && !stillHolds(file, expected)) {
+      removeTemp(temp);
+      return { ok: false, message: changedMessage(name) };
+    }
     fs.renameSync(temp, file);
   } catch (err) {
     // Only the path this run created is removed: `wx` failing means

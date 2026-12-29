@@ -30,6 +30,11 @@
  * the two leaves a spec that is `proposed` without a log, which the
  * bindings-log rule reports in every lint run; the other order would leave
  * a `draft` spec with a log, which a lint without `--final` does not look at.
+ *
+ * The run holds the spec directory's lock (`../spec-dir-guard.ts`) from before
+ * its first look into the directory until after the last write, the final
+ * lint included, and `spec.md` is replaced only while it still holds the
+ * bytes the run judged.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -45,6 +50,7 @@ import {
   type Spec,
 } from "../formats/index.js";
 import { readHardenedFile } from "../hardened-file.js";
+import { withSpecDirLock } from "../spec-dir-guard.js";
 import { MAX_FILE_BYTES } from "../lint/files.js";
 import { LintGitError, checkIgnore, describeIgnore } from "../lint/git/exec.js";
 import {
@@ -70,7 +76,7 @@ import { TRIAGE_FILE } from "../lint/profile.js";
 import { specsRootAt } from "../lint/git/config.js";
 import { lintSpecDir } from "../lint/run.js";
 import { RULES } from "../lint/registry.js";
-import type { LintReport, RuleDef } from "../lint/types.js";
+import type { GitInputs, LintReport, RuleDef } from "../lint/types.js";
 import {
   dirEntriesAt,
   isRepoPath,
@@ -383,6 +389,23 @@ export function proposeSpecDir(
     );
   }
 
+  return withSpecDirLock(
+    dir,
+    SPEC_FILE,
+    (_held, message) => refuse(message),
+    () => writeProposal(dir, git, specPath, root, request, rules),
+  );
+}
+
+/** The read-change-write of `propose`, run while the lock is held. */
+function writeProposal(
+  dir: string,
+  git: GitInputs,
+  specPath: string,
+  root: string,
+  request: GitRequest | undefined,
+  rules: readonly RuleDef[],
+): ProposeResult {
   try {
     fs.lstatSync(path.join(dir, BINDINGS_LOG_FILE));
     return refuse(
@@ -495,7 +518,7 @@ export function proposeSpecDir(
     );
   }
 
-  const wroteSpec = replaceFile(dir, SPEC_FILE, next);
+  const wroteSpec = replaceFile(dir, SPEC_FILE, next, committed[SPEC_FILE]!);
   if (!wroteSpec.ok) return refuse(`${wroteSpec.message}; nothing was written`);
   const line = serializeProposeEntry(
     git.head,

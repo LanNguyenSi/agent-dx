@@ -258,6 +258,14 @@ first: a run stopped between the two leaves a log one entry ahead of
 running the same bind again repairs it. `bind` reads no git; the lint checks
 the log against the propose commit.
 
+`propose` and `bind` hold the lock of the spec directory for their whole
+read and write, and a file changed by hand in between (`spec.md` for
+`propose`, `bindings.yaml` or `bindings.log` for `bind`) is refused and kept.
+The lock works on one machine, a killed run leaves `.<name>.spec-gate-lock`
+beside the spec directory for a person to delete, and an editor takes no lock
+(see
+[commands.md](commands.md#the-lock-of-the-verbs-that-change-a-spec-directory)).
+
 A bind entry that a kind tightened after `propose` has made invalid (`bind-kind`)
 cannot be saved by `bind`, and its log line is not edited in place. Before the
 log is merged, recover on the branch: remove that entry and every entry after
@@ -1183,8 +1191,13 @@ sticky bit. A symlink at `acks.yaml`, or at the spec directory itself, is
 refused; so is an existing `acks.yaml` that is not valid. Any refusal is a
 message on stderr and exit 2, and nothing is written.
 
-`lint-ack` does not lock the file: do not run it in parallel on one spec
-directory, or one of two concurrent entries can be lost.
+`lint-ack` holds the lock of the spec directory from before it reads
+`acks.yaml` until after the rename, so of two runs at once one writes and the
+other is refused; an `acks.yaml` changed by hand in between is refused and kept
+as it is. The lock works on one machine, a killed run leaves
+`.<name>.spec-gate-lock` beside the spec directory for a person to delete, and
+an editor takes no lock (see
+[commands.md](commands.md#the-lock-of-the-verbs-that-change-a-spec-directory)).
 
 ## Writing a rule
 

@@ -29,6 +29,11 @@
  * file, and the replay matches again. The other order would leave a changed
  * `bindings.yaml` without its entry, indistinguishable from a hand edit.
  *
+ * The run holds the spec directory's lock (`../spec-dir-guard.ts`) from before
+ * the first read until after the last write. Both files are compared with
+ * what was read before the first one is written, and each again when it is
+ * replaced, so an edit by hand is refused and kept.
+ *
  * `bindings.yaml` is written as a block mapping in its existing key order;
  * comments in it are dropped. Git is not read: whether the log replays to
  * `bindings.yaml` from the propose commit is the lint's question.
@@ -50,9 +55,14 @@ import {
   type Binding,
   type Bindings,
 } from "../formats/index.js";
-import { readSpecFile } from "../lint/files.js";
+import { readSpecFileBytes } from "../lint/files.js";
 import { BINDINGS_FILE, SPEC_FILE, TESTPLAN_FILE } from "../lint/load.js";
 import { isSpecLayout, specsRootInWorkTree } from "../lint/work-tree-root.js";
+import {
+  changedMessage,
+  stillHolds,
+  withSpecDirLock,
+} from "../spec-dir-guard.js";
 import { replaceFile } from "./write.js";
 
 // The rule lives with the kind table in the formats layer, where the lint
@@ -109,8 +119,10 @@ function readParsed<T>(
   ) =>
     | { ok: true; value: T }
     | { ok: false; errors: { code: string; path: string }[] },
-): { ok: true; value: T; text: string } | { ok: false; message: string } {
-  const read = readSpecFile(dir, name);
+):
+  | { ok: true; value: T; text: string; bytes: Buffer }
+  | { ok: false; message: string } {
+  const read = readSpecFileBytes(dir, name);
   if (!read.ok) return { ok: false, message: read.message };
   const parsed = parse(read.text);
   if (!parsed.ok) {
@@ -120,7 +132,7 @@ function readParsed<T>(
       message: `${name} does not parse (${first.code} at ${first.path}); run spec-gate lint`,
     };
   }
-  return { ok: true, value: parsed.value, text: read.text };
+  return { ok: true, value: parsed.value, text: read.text, bytes: read.bytes };
 }
 
 export function bindSpecDir(
@@ -145,6 +157,20 @@ export function bindSpecDir(
     return refuse(`${specDir} must be a spec directory ${rooted.root}/<name>`);
   }
 
+  return withSpecDirLock(
+    dir,
+    BINDINGS_LOG_FILE,
+    (_held, message) => refuse(message),
+    () => writeBinding(dir, tp, request),
+  );
+}
+
+/** The read-change-write of `bind`, run while the lock is held. */
+function writeBinding(
+  dir: string,
+  tp: string,
+  request: BindRequest,
+): BindResult {
   const spec = readParsed(dir, SPEC_FILE, parseSpec);
   if (!spec.ok) return refuse(spec.message);
   const status = spec.value.frontmatter.status;
@@ -252,9 +278,15 @@ export function bindSpecDir(
     );
   }
 
-  const wroteLog = replaceFile(dir, BINDINGS_LOG_FILE, logText);
+  // bindings.yaml is compared here and the log in its own replace below, so
+  // both are compared before the first is written: an edit of either by hand
+  // writes nothing.
+  if (!stillHolds(path.join(dir, BINDINGS_FILE), current.bytes)) {
+    return refuse(`${changedMessage(BINDINGS_FILE)}; nothing was written`);
+  }
+  const wroteLog = replaceFile(dir, BINDINGS_LOG_FILE, logText, log.bytes);
   if (!wroteLog.ok) return refuse(`${wroteLog.message}; nothing was written`);
-  const wroteYaml = replaceFile(dir, BINDINGS_FILE, yamlText);
+  const wroteYaml = replaceFile(dir, BINDINGS_FILE, yamlText, current.bytes);
   if (!wroteYaml.ok) {
     return refuse(
       `${wroteYaml.message}; ${BINDINGS_LOG_FILE} already holds the entry, run the same bind again`,
