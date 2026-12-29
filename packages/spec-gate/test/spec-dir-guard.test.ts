@@ -383,6 +383,8 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
     before: Record<number, (lock: string) => void>;
     says: string;
     advises: boolean;
+    /** The least time the refusal takes: the reads alone take almost none. */
+    atLeastMs?: number;
   }
   const written = (lock: string) => fs.writeFileSync(lock, OTHERS_LOCK);
   const removed = (lock: string) => fs.rmSync(lock);
@@ -416,9 +418,22 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
       says: named,
       advises: true,
     },
+    {
+      name: "a record is there at the first read and is not read again",
+      before: { 1: written, 2: removed },
+      says: named,
+      advises: true,
+    },
+    {
+      name: "the file stays empty for the whole wait",
+      before: {},
+      says: "held by a process its lock file does not name",
+      advises: true,
+      atLeastMs: 100,
+    },
   ])(
     "words the refusal by what a second look finds: $name",
-    ({ before, says, advises }) => {
+    ({ before, says, advises, atLeastMs = 0 }) => {
       const spec = answerDir();
       const lock = lockOf(spec);
       fs.writeFileSync(lock, "");
@@ -433,11 +448,14 @@ describe("the lock of a verb that changes a spec directory", SUITE, () => {
         }
         return open(...args);
       }) as typeof fs.openSync);
+      const started = performance.now();
       const result = answerSpecDir(spec, ANSWER, CLOCK);
+      const elapsed = performance.now() - started;
       vi.restoreAllMocks();
       expect(result).toMatchObject({ ok: false, code: "spec-dir-locked" });
       const message = result.ok ? "" : result.message;
       expect(message).toContain(says);
+      expect(elapsed).toBeGreaterThanOrEqual(atLeastMs);
       expect(message.includes("delete the file")).toBe(advises);
     },
   );

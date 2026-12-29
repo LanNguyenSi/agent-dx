@@ -81,8 +81,8 @@ function holder(read: HardenedRead): string {
 /**
  * The refusal of a lock that exists. Its holder writes the record after it has
  * created the file, and removes the file when it ends, so an empty or missing
- * file is read again before anything is said about it. Only a file that stays
- * empty or unreadable, or names no process, is said to be deletable.
+ * file is read again before anything is said about it. Every refusal but the
+ * one for a released lock says when the file may be deleted.
  */
 function heldMessage(name: string, lock: string): string {
   const unwritten = (read: HardenedRead) =>
