@@ -133,13 +133,17 @@ Both filters apply to the text and the JSON output alike, including the JSON `su
 
 An empty `--rule` value (`--rule ""`, `--rule ,`) is a usage error (exit `2`) rather than "every rule"; omit `--rule` to report every rule. A filtered run reports only what passes the filters, so the text output can say `clean, no findings` while filtered-out errors or skip notices exist (for example a `sources-fresh` notice that staleness was not checked); run without the filters to see everything.
 
+## Git time limit
+
+Every git call (`check`, `restamp`, `repoint`, `docs-for`) is limited to 60 seconds. `OKF_KIT_GIT_TIMEOUT_MS` changes the limit; it takes a positive whole number of milliseconds written in digits, and any other value counts as unset. A call that passes the limit is ended with SIGKILL and the command exits `2` with a message naming the git subcommand and the limit: no report is printed, so a cut-off call is never read as a clean, "not a commit" or "not assessable" result. The limit covers the git process itself; a process git started (a filter, a hook) is not ended by it.
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | No errors (and, under `--strict`, no warnings either). Only reported findings count (see [Filtering findings](#filtering-findings)). |
 | 1 | At least one error (or, under `--strict`, at least one warning). Only reported findings count (see [Filtering findings](#filtering-findings)). |
-| 2 | Invocation or tool error: the bundle directory does not exist or is not a directory; an invalid option value (`--future-skew-minutes` that is not a non-negative number, a malformed `--companion`, an unknown or empty `--rule` id list, an invalid `--min-severity` level or an invalid `--spec` version, see above; a `--base` ref that names no commit, or `--base` outside a git work tree); a `repoint` usage error (see [Re-pointing citations](repoint.md)); `init`'s target is non-empty without `--force`, or exists and is not a directory; a `docs-for` usage error (see [Reverse lookup](docs-for.md)); a commander usage error (unknown option, missing argument, missing/unknown command); or any other error that stops the run, such as an unreadable bundle file (a bundle file over the [size limit](#file-size-limit) is a `doc-too-large` finding, exit `1`, not this). `--help` and `--version` still exit 0. |
+| 2 | Invocation or tool error: the bundle directory does not exist or is not a directory; an invalid option value (`--future-skew-minutes` that is not a non-negative number, a malformed `--companion`, an unknown or empty `--rule` id list, an invalid `--min-severity` level or an invalid `--spec` version, see above; a `--base` ref that names no commit, or `--base` outside a git work tree); a `repoint` usage error (see [Re-pointing citations](repoint.md)); `init`'s target is non-empty without `--force`, or exists and is not a directory; a `docs-for` usage error (see [Reverse lookup](docs-for.md)); a commander usage error (unknown option, missing argument, missing/unknown command); or any other error that stops the run, such as a git call past the [time limit](#git-time-limit) or an unreadable bundle file (a bundle file over the [size limit](#file-size-limit) is a `doc-too-large` finding, exit `1`, not this). `--help` and `--version` still exit 0. |
 
 ## Output
 

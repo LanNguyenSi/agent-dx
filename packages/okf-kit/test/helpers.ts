@@ -28,12 +28,18 @@ export interface RunResult {
 // Spawns the built CLI as a real subprocess so exit codes can be asserted
 // without process.exit() inside cli.ts killing the test runner. `cwd`
 // defaults to this package's root; pass it explicitly to exercise
-// cwd-relative behavior (e.g. `init`'s default `docs/okf` target).
-export function runCli(args: string[], cwd: string = PKG_ROOT): RunResult {
+// cwd-relative behavior (e.g. `init`'s default `docs/okf` target), and `env`
+// to replace the child's environment.
+export function runCli(
+  args: string[],
+  cwd: string = PKG_ROOT,
+  env?: NodeJS.ProcessEnv,
+): RunResult {
   try {
     const stdout = execFileSync("node", [CLI_PATH, ...args], {
       encoding: "utf8",
       cwd,
+      env,
       timeout: 30_000,
       killSignal: "SIGKILL",
     });
