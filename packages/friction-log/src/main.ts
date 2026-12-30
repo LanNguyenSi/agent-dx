@@ -190,19 +190,28 @@ program
   .action((opts: Record<string, unknown>) => {
     refuseLimitBelowOne(opts.limit);
     noteLimitAboveCap(opts.limit);
-    const out = runList({
-      status: opts.status as FrictionStatus | undefined,
-      tool: opts.tool as string | undefined,
-      category: opts.category as string | undefined,
-      source: opts.source as FrictionSource | undefined,
-      age: opts.age as string | undefined,
-      limit: typeof opts.limit === "number" ? opts.limit : undefined,
-      dbPath: opts.db as string | undefined,
-    });
-    if (opts.json) {
-      process.stdout.write(JSON.stringify(out.frictions, null, 2) + "\n");
-    } else {
-      process.stdout.write(formatTable(out.frictions) + "\n");
+    // Same failure contract as every other command: the message of a `list`
+    // error already carries its `friction-log:` prefix, so it goes out once
+    // through printError. Left uncaught here it would reach the top-level
+    // handler, which adds a prefix of its own.
+    try {
+      const out = runList({
+        status: opts.status as FrictionStatus | undefined,
+        tool: opts.tool as string | undefined,
+        category: opts.category as string | undefined,
+        source: opts.source as FrictionSource | undefined,
+        age: opts.age as string | undefined,
+        limit: typeof opts.limit === "number" ? opts.limit : undefined,
+        dbPath: opts.db as string | undefined,
+      });
+      if (opts.json) {
+        process.stdout.write(JSON.stringify(out.frictions, null, 2) + "\n");
+      } else {
+        process.stdout.write(formatTable(out.frictions) + "\n");
+      }
+    } catch (err) {
+      printError(err as Error);
+      process.exit(1);
     }
   });
 

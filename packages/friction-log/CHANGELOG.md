@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `init` no longer exits 0 after doing nothing when its input ends before a question is answered. It now exits 1 with one line on stderr saying that no answer came and that nothing was written, and naming `--yes` and `--stop-hook-only`; both questions are asked before any file is written, so `config.yml` and `settings.json` keep their content. A question that fails on its own, as it does on Ctrl+C or Ctrl+D at a terminal, keeps its own message: only input that ends without an answer is called that. Piping answers works for one question only, since the first one reads the whole input; `--yes` and the new `--stop-hook-only` need no answer at all. See [Command reference](docs/commands.md).
+- `list` prints its error once, as `log`, `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled for a message of its own, such as an invalid `--age`. The exit code stays 1.
+
+### Security
+
+- `sync-export` and the write-through export no longer replace or write through a symbolic link at `sync_export.path`: a link there, also one that points to nothing, is refused with an error naming the path, and the link and its target keep their content. `sync-export` exits 1; a command that changes data (`log`, `scan`, `import`, `update`, `rm`, `file`) keeps its change and prints one warning on stderr. A directory, a FIFO or any other non-regular file at the path is refused the same way instead of blocking the read or being renamed over; the directory the path is in may still be a link. Upgrade note: with a symbolic link at `sync_export.path` you get that warning after every change until you set `sync_export.path` to the file the link points to, or remove the link. See [Sync-export](docs/sync-export.md).
 
 ## [0.10.0] - 2026-12-29
 
