@@ -86,6 +86,8 @@ const rows: Array<[string, () => Bundle, string]> = [
     () => doc("b.ts:1\n\n" + fill("a", 200)),
     "missing-file",
   ],
+  ["a run of `-`", () => doc("b.ts:1\n\n" + fill("-", 220)), "missing-file"],
+  ["a run of `.`", () => doc("b.ts:1\n\n" + fill(".", 220)), "missing-file"],
   [
     "a backticked run of directories",
     () => doc("../z.ts:1\n\n`" + fill("a/", 290)),
@@ -305,6 +307,11 @@ describe("citations that touch each other or sit in a code span", () => {
       "see a-b src/a.ts:9",
       [past("src/a.ts:9")],
     ],
+    [
+      "a wrapped tail behind a numbered-list marker is not judged",
+      "see long-\n1. src/a.ts:9",
+      [],
+    ],
   ];
 
   it.each(cases)("%s", (_name, body, expected) => {
@@ -318,6 +325,8 @@ describe("citations that touch each other or sit in a code span", () => {
   it("resolves a bare name through the nearest earlier mention of the same doc", () => {
     const { details } = check({
       files: {
+        // A `---` line opens no new log.md entry, so the mention still counts.
+        "log.md": "- pkg/one/x.ts:1\n---\nthen x.ts:9",
         // The third `x.ts` must not take the bare second one for a mention.
         "one.md": FRONT + "pkg/one/x.ts:1 then x.ts:9 then x.ts:8",
         // A mention that only comes later resolves nothing.
@@ -328,6 +337,7 @@ describe("citations that touch each other or sit in a code span", () => {
       repo: { "pkg/one/x.ts": "1\n", "pkg/two/x.ts": "2\n" },
     });
     expect(details.filter((d) => d.startsWith("resolvedTo"))).toEqual([
+      "resolvedTo: pkg/one/x.ts",
       "resolvedTo: pkg/one/x.ts",
       "resolvedTo: pkg/one/x.ts",
       "resolvedTo: pkg/two/x.ts",
