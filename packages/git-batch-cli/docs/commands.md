@@ -234,6 +234,8 @@ A hook defined in config has a name the repository chooses, and git 2.54 has no 
    - a hook name is not valid UTF-8, or contains `=` or a line break: such a name cannot be passed back to git unchanged, and a changed name would switch off nothing,
    - the repository's own config (repository or worktree scope, files they include counted in) has an `includeIf "onbranch:..."` key.
 
+   A fourth case refuses only the calls that may use the network, see [Certificate settings of a repository](#certificate-settings-of-a-repository).
+
    Other repositories of the same run are not affected. When the listing itself failed, the message carries what git wrote to its error output, or else how the process ended, cut to 200 characters; it never carries the listing (the names of every config key git read, your global ones included). A listing above 1 MiB is refused as too large to read.
 4. **When the listing is taken.** Right before every `fetch`, `checkout` and `merge`, each time anew: these are the calls that can run a hook, move `HEAD` or change the config, and none of them uses a listing taken before an earlier one of them. The read-only calls (`status`, `rev-parse`, `rev-list`, `show-ref`, `symbolic-ref`, `config --get`, `check-ref-format`, `for-each-ref`) share one listing, which is dropped after each of the three calls above and at the start of a run.
 5. **What a listing covers.** A listing describes the config as git reads it at that moment. A hook that enters the config after the listing was read is not switched off for the git process the listing was taken for, nor for the child processes that process starts: a `fetch` over several remotes starts one git process per remote, and each of them reads the config again. The next section is about who can change the config in that time.
@@ -243,6 +245,37 @@ Why `includeIf "onbranch:..."` is refused: a file included that way applies only
 The listing needs `git config --show-scope`, which Git 2.26 introduced (per its release notes). A git that does not know the option cannot produce the listing, and `git-batch` then refuses every repository, with git's own error in the message. That was checked with a stand-in git that rejects the option the way git rejects an unknown one, not with a real git older than 2.26.
 
 `sync` needs a newer git than the listing does: its branch switch passes `--end-of-options` to `git checkout`, which git accepts there from 2.43.1 on (per its release notes). Measured on Git 2.39.5: a repository that needs a branch switch gets an `error` outcome (`pathspec '--end-of-options' did not match any file(s) known to git` when the target branch exists locally, `'--track' cannot be used with updating paths` when it does not), and a repository already on its target branch syncs. On Git 2.54.0 and 2.56.1 the switch works. `git-batch` does not work around the older behaviour.
+
+### Certificate settings of a repository
+
+A repository's config can switch off the check of the server certificate, or point it at another CA, for its own `https` remotes. `git-batch` reads this from the same listing (step 1 above) and refuses to run `fetch`, `checkout` or `merge`, the calls that may use the network, in a repository whose own config (repository or worktree scope, files they include counted in) has one of these keys, as `http.<setting>` or `http.<url>.<setting>`:
+
+`sslVerify`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelCheckRevoke`, `schannelUseSSLCAInfo`, `pinnedPubkey`, `sslVersion`, `sslCipherList`
+
+The value does not matter (`sslVerify=true` is refused too), nor does the kind of the remote. A `-c` override is not used instead because it does not hold: a key with a URL wins over a `-c` pair with the generic name (measured for `http.sslVerify`), and a CA path has no neutral value.
+
+The row is an `error` that names the setting by its last part only, never the whole key, whose URL part can hold credentials:
+
+```
+<repo>: refusing to run git, its own config changes how the server certificate of a fetch is checked (http setting "sslcainfo"); move it to your global git config, for one folder with includeIf "gitdir:<folder>/"
+```
+
+- `fetch`, `sync` and `status --fetch` report the repository this way; `status`, `branches` and `dirty` without a fetch work on it as before. A `--dry-run` of `fetch` or `sync` runs none of the three calls, so it does not show the refusal.
+- Linked worktrees of one repository share one fetch: a refused fetch is an `error` for each of them.
+- The same keys in your system or global config, on the command line or in the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_SSL_*`) are yours and keep their effect.
+- A repository whose server needs its own CA therefore fails until you move the setting. Put it in your global config, limited to one folder with `includeIf`, and remove it from the repository's config:
+
+```ini
+# ~/.gitconfig
+[includeIf "gitdir:~/work/company/"]
+	path = ~/.gitconfig-company
+
+# ~/.gitconfig-company
+[http]
+	sslCAInfo = /etc/ssl/company-ca.pem
+```
+
+Proxy settings, proxy TLS settings (`http.proxySSL*`), client certificate settings (`http.sslCert`, `http.sslKey` and the keys that go with them) and every other `http.*` key of a repository are not refused and stay in effect, see "What stays open".
 
 ### Order of a sync
 
@@ -266,6 +299,7 @@ Git still starts a process inside a submodule to tell whether the submodule is m
 - Submodules are neither fetched nor updated.
 - `git-batch` does not trigger git's automatic maintenance (`gc --auto` and the like).
 - A repository with an `includeIf "onbranch:..."` key in its own config, or with a hook name `git-batch` cannot pass back to git, gets an `error` outcome from every command that runs git in it.
+- A repository with a certificate setting in its own config, a company CA included, gets an `error` outcome from `fetch`, `sync` and `status --fetch` until the setting is moved to your global config (see [Certificate settings of a repository](#certificate-settings-of-a-repository)).
 - `git-batch` starts one extra `git config` process before every `fetch`, `checkout` and `merge`, and one before the first read-only call of a run and the first one after each of those three.
 - Replace refs are ignored (`GIT_NO_REPLACE_OBJECTS=1`), so `headSha`, `targetSha` and the ahead/behind counts follow the real objects, which can differ from `git log` in a repository that uses `git replace` or grafts.
 - A repository that needs `core.fsmonitor` for speed is scanned without it.
@@ -276,15 +310,15 @@ Git still starts a process inside a submodule to tell whether the submodule is m
 
 ### What stays open
 
-A repository whose config sets one of these can still make git start a program, or (the network keys) send its traffic elsewhere, when `git-batch` reads, fetches, checks out or merges it:
+A repository whose config sets one of these can still make git start a program, or (the network keys) change where and how its traffic is sent, when `git-batch` reads, fetches, checks out or merges it:
 
 - `core.sshCommand`, `credential.helper` and `remote.<name>.uploadpack`: not overridden, because repositories legitimately use them.
-- The network keys of a repository: `remote.<name>.proxy`, `http.proxy` and `http.<url>.proxy`, the keys for signing in to a proxy (`remote.<name>.proxyAuthMethod`, `http.proxyAuthMethod`, the `http.proxySSL*` keys, a `user:password` in a proxy URL), and the keys that decide which server certificate git accepts (`http.sslVerify`, `http.sslCAInfo` and others of that family). None of them is overridden, nor is any other `http.*` key. So whoever writes the repository's config can choose the proxy a call goes through and switch off the check that keeps an `https` connection private. Assume that everything `git-batch` sends for such a repository, your credentials for the remote included, can be read there; this holds for every call that may use the network (`fetch`, `status --fetch`, the fetch phase of `sync`, and the `merge` and `checkout` of a partial clone). Do not rely on your own proxy or certificate settings to prevent it. `core.gitProxy` is the exception: the empty `GIT_PROXY_COMMAND` above covers it in every config file, your own global or system file included (measured with git 2.54), so a `git://` remote is left with no proxy at all unless you set `GIT_PROXY_COMMAND` yourself.
+- The network keys of a repository: `remote.<name>.proxy`, `http.proxy` and `http.<url>.proxy`, the keys for signing in to a proxy (`remote.<name>.proxyAuthMethod`, `http.proxyAuthMethod`, a `user:password` in a proxy URL), the proxy TLS keys (`http.proxySSL*`), the client certificate keys (`http.sslCert`, `http.sslKey` and the keys that go with them), and every other `http.*` key that is not in [Certificate settings of a repository](#certificate-settings-of-a-repository). None of them is overridden. So whoever writes the repository's config can choose the proxy a call goes through, and which client certificate file is offered to a server. No certificate protects a remote whose URL is plain `http`: assume that everything `git-batch` sends for such a repository through a proxy it names, your credentials for the remote included, can be read there. This holds for every call that may use the network (`fetch`, `status --fetch`, the fetch phase of `sync`, and the `merge` and `checkout` of a partial clone). Do not rely on your own proxy settings to prevent it. `core.gitProxy` is the exception: the empty `GIT_PROXY_COMMAND` above covers it in every config file, your own global or system file included (measured with git 2.54), so a `git://` remote is left with no proxy at all unless you set `GIT_PROXY_COMMAND` yourself.
 - Filter drivers named in gitattributes (`filter.<name>.clean`, `smudge`, `process`): not overridden, same reason.
 - Merge drivers named in gitattributes (`merge.<name>.driver`): measured to start when `sync --include-dirty` merges into a tree with local changes, the repository turns on `merge.autoStash` (or puts `--autostash` into `branch.<name>.mergeOptions`), and a locally changed file also changed upstream. With autostash the merge also starts `git stash apply` as a child, and that child reads the config again: a hook that the merge itself brought into a tracked worktree file the config reads through `include.path` is not in the listing of the merge and ran there (measured with `post-index-change` and `reference-transaction`; nothing ran without autostash, without `--include-dirty`, or on a clean tree). Not overridden: switching autostash off would change what `--include-dirty` does for everyone who uses it.
 - Remote helpers reached through an alias: a remote URL of the form `<name>::<address>`, or `remote.<name>.vcs`, makes git start `git remote-<name>`, and when no such program is installed git falls back to `alias.remote-<name>`, which the repository's config can set to a shell command. Measured to run under a plain `git fetch`. Not overridden: the closure is a transport allow-list, which would also stop remote helpers you installed on purpose. You can set one yourself: with `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh` in the environment, which `git-batch` keeps for `fetch`, `merge` and `checkout`, the alias was measured not to run.
 - `include.path` and `includeIf` on `gitdir` or remote URLs: an included file cannot undo the fixed overrides (measured for `core.fsmonitor` and `core.hooksPath`), and the hooks it defines are in the listing, but it can set any of the keys in this list.
-- A config that changes between the moment a listing is read and the end of the git process the listing was taken for. For a `checkout`, a `merge` and a `fetch` from one remote that is the time from the listing to the moment the git process has read its config; for a `fetch` over several remotes it lasts until the last per-remote process has started, because each of them reads the config again. `git-batch` itself starts no checkout or merge of another repository in that time (see "Order of a sync"), and those are its only calls that write worktree files. The exception is the autostash case above, where a merge under `--include-dirty` changes a file that its own `git stash apply` child then reads. Any other process can: an editor, a script, plain git, or a second `git-batch` run on the same workspace. A hook that such a change adds to the config, or to a file the config reads, is not in the listing and runs. Measured for the several-remotes form (the interleaving described under "Order of a sync"); the single-remote form was not measured. A large config file takes git longer to read (measured as read time only), which lengthens the window for the repository that carries it.
+- A config that changes between the moment a listing is read and the end of the git process the listing was taken for. For a `checkout`, a `merge` and a `fetch` from one remote that is the time from the listing to the moment the git process has read its config; for a `fetch` over several remotes it lasts until the last per-remote process has started, because each of them reads the config again. `git-batch` itself starts no checkout or merge of another repository in that time (see "Order of a sync"), and those are its only calls that write worktree files. The exception is the autostash case above, where a merge under `--include-dirty` changes a file that its own `git stash apply` child then reads. Any other process can: an editor, a script, plain git, or a second `git-batch` run on the same workspace. A hook that such a change adds to the config, or to a file the config reads, is not in the listing and runs; a certificate setting it adds is not refused. Measured for the several-remotes form (the interleaving described under "Order of a sync"); the single-remote form was not measured. A large config file takes git longer to read (measured as read time only), which lengthens the window for the repository that carries it.
 - A `core.worktree` in a repository's config, or a `commondir` file inside a real `.git` directory, can still point a git process at a work tree or a git directory other than the one the row names: both are read from inside the repository itself, after the checks above have passed.
 - A parent path containing the delimiter of `GIT_CEILING_DIRECTORIES` (`:` on POSIX, `;` on Windows) cannot be expressed in that variable, so such a repository gets no added ceiling and git may walk up past it to a repository that contains the scanned folder.
 - The `.git` link check runs once, when the repositories are listed. Another process that replaces a `.git` by a symbolic link during the run is not covered: the git process started afterwards follows the link as git does.

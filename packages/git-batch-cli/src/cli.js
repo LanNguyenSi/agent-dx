@@ -635,6 +635,11 @@ async function runStatus(repos, options) {
       return skippedRepoRow(repo);
     }
     try {
+      const fetchFailure = fetchFailures.get(repo.path);
+      // the fetch was refused while the local reads below would still work
+      if (fetchFailure instanceof Error) {
+        throw fetchFailure;
+      }
       const status = collectRepoStatus(repo.path);
       const upstream = collectUpstreamState(repo.path);
       const targetBranch = detectProtectedBranch(repo.path, options.protectedBranches, {
@@ -642,7 +647,6 @@ async function runStatus(repos, options) {
       });
       const target = collectTargetState(repo.path, targetBranch);
       const location = collectWorktreeLocation(repo.path, context);
-      const fetchFailure = fetchFailures.get(repo.path);
       return {
         repo: repo.name,
         path: repo.path,
@@ -685,9 +689,15 @@ async function fetchReposQuiet(repos, options, context = createRunContext()) {
       context.shared.set(key, entry);
     }
     // A repository git-batch refuses to run git in rejects here; the status
-    // collection below reports it as that repository's error.
-    const fetched = await entry.promise.catch(() => false);
-    // false: no failure; "timeout" or true: the fetch failed
+    // collection below reports it as that repository's error. A refusal of
+    // the network calls only (networkOnly) would be lost there, so the error
+    // itself is kept.
+    const fetched = await entry.promise.catch((error) => (error.networkOnly ? error : false));
+    // false: no failure; "timeout" or true: the fetch failed; an Error: refused
+    if (fetched instanceof Error) {
+      fetchFailures.set(repo.path, fetched);
+      return;
+    }
     fetchFailures.set(repo.path, fetched === "timeout" ? "timeout" : !fetched);
   });
 
@@ -1616,6 +1626,11 @@ function refspecMapsBranch(refspec, branch) {
 //    name is not valid UTF-8 or holds "=" or a line break (it could not be
 //    passed back to git unchanged), or when the repository's own config has
 //    an includeIf "onbranch:" key (its hooks would change with the branch).
+//    The same listing also refuses a call that may use the network (fetch,
+//    checkout, merge; not the read-only ones) when the repository's own
+//    config has a setting that changes how the server certificate is checked
+//    (CERTIFICATE_CHECK_SETTINGS). A -c pair cannot override those: a key
+//    with a URL wins over the generic one, and a CA path has no neutral value.
 // 3. The listing is taken again right before every call that is not
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
@@ -1733,6 +1748,22 @@ const HOOK_LISTING_ARGS = ["config", "--list", "-z", "--name-only", "--show-scop
 // command line.
 const OPERATOR_CONFIG_SCOPES = new Set(["system", "global", "command"]);
 
+// The settings of the http section that switch off or redirect the check of
+// the server certificate, lowercased: the last part of http.<setting> and of
+// http.<url>.<setting>. Proxy, proxy TLS and client certificate settings are
+// not among them.
+const CERTIFICATE_CHECK_SETTINGS = new Set([
+  "sslverify",
+  "sslcainfo",
+  "sslcapath",
+  "sslbackend",
+  "schannelcheckrevoke",
+  "schannelusesslcainfo",
+  "pinnedpubkey",
+  "sslversion",
+  "sslcipherlist"
+]);
+
 const NUL_BYTE = 0;
 const DOT_BYTE = 0x2e;
 
@@ -1742,8 +1773,10 @@ const DOT_BYTE = 0x2e;
 // included and cased as written, and a key without that part (hook.event)
 // stands for the empty name. Measured: git 2.54.0 runs a hook defined that
 // way, git 2.56.1 lists the key and defines no hook from it; the empty name
-// is switched off on both. Throws a refusal, see point 2 above.
-function parseHookListing(raw, refuse) {
+// is switched off on both. Throws a refusal, see point 2 above; `fetching`
+// says the listing is for a call that may use the network. That refusal is
+// marked networkOnly: the local calls of the same repository still run.
+function parseHookListing(raw, refuse, fetching) {
   const names = new Set();
   let offset = 0;
   const field = () => {
@@ -1783,6 +1816,18 @@ function parseHookListing(raw, refuse) {
       throw refuse(
         "its config has an includeIf onbranch include, so the hooks it defines depend on the checked-out branch"
       );
+    } else if (fetching && section.startsWith("http.") && !OPERATOR_CONFIG_SCOPES.has(scope)) {
+      // the last dot: a URL between "http." and the setting holds dots itself
+      const setting = section.slice(section.lastIndexOf(".") + 1);
+      if (CERTIFICATE_CHECK_SETTINGS.has(setting)) {
+        // Names the setting only: the URL part of a key can hold credentials.
+        const refusal = refuse(
+          `its own config changes how the server certificate of a fetch is checked (http setting "${setting}"); ` +
+            'move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
+        );
+        refusal.networkOnly = true;
+        throw refusal;
+      }
     }
   }
   return [...names].sort();
@@ -1811,7 +1856,7 @@ function listingFailure(error) {
   return text.length > LISTING_FAILURE_MAX ? `${text.slice(0, LISTING_FAILURE_MAX)}...` : text;
 }
 
-function readHookListing(repoPath) {
+function readHookListing(repoPath, fetching = false) {
   const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
   let listing;
   try {
@@ -1821,7 +1866,7 @@ function readHookListing(repoPath) {
   } catch (error) {
     throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
   }
-  return parseHookListing(listing.stdout, refuse);
+  return parseHookListing(listing.stdout, refuse, fetching);
 }
 
 // Listings shared by read-only calls: repository path to hook names. Dropped
@@ -1832,7 +1877,7 @@ function hookNamesForCall(repoPath, subcommand) {
   if (!READ_ONLY_SUBCOMMANDS.has(subcommand)) {
     // This call may run a hook, move HEAD or change the config: it gets a
     // listing of its own, taken now and not stored.
-    return readHookListing(repoPath);
+    return readHookListing(repoPath, FETCHING_SUBCOMMANDS.has(subcommand));
   }
   if (!hookListingCache.has(repoPath)) {
     hookListingCache.set(repoPath, readHookListing(repoPath));
