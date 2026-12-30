@@ -34,6 +34,21 @@ describe("help texts describe what the commands do", () => {
   );
 
   it(
+    "init names --stop-hook-only, and --yes names the exit-1 of an unanswered prompt",
+    () => {
+      const help = helpText(["init"]);
+      expect(help).toContain(
+        "Install only the Claude Code Stop-hook: asks nothing, detects no sink, neither reads nor writes config.yml",
+      );
+      expect(help).toContain("Refused with --sink or a --sync-export option");
+      expect(help).toContain(
+        "Without --yes init asks, and when input ends before an answer it exits 1 saying that no answer came and nothing was written",
+      );
+    },
+    REAL_PROCESS_TEST_MS,
+  );
+
+  it(
     "scan --silent names the one-line stderr error with exit 0 and the exit-1 guards",
     () => {
       const help = helpText(["scan"]);

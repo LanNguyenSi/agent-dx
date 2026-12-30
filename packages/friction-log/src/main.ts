@@ -636,11 +636,15 @@ program
   )
   .option(
     "-y, --yes",
-    "Non-interactive; uses --sink, else the detected sink (agent-tasks token, Linear key, gh on PATH, else markdown-file), and skips the Stop-hook offer",
+    "Non-interactive; uses --sink, else the detected sink (agent-tasks token, Linear key, gh on PATH, else markdown-file), and skips the Stop-hook offer. Without --yes init asks, and when input ends before an answer it exits 1 saying that no answer came and nothing was written",
   )
   .option(
     "--install-stop-hook",
     "Force-install the Claude Code Stop-hook (skip the interactive y/N)",
+  )
+  .option(
+    "--stop-hook-only",
+    "Install only the Claude Code Stop-hook: asks nothing, detects no sink, neither reads nor writes config.yml. Refused with --sink or a --sync-export option; a hook that is already installed is kept as it is (exit 0), a missing Claude Code directory exits 1",
   )
   .option("--config <path>", "Override config file path")
   .option(
@@ -675,6 +679,12 @@ program
         sink: opts.sink as NonNullable<Parameters<typeof runInit>[0]>["sink"],
         yes: Boolean(opts.yes),
         installStopHook: opts.installStopHook === true ? true : undefined,
+        stopHookOnly: opts.stopHookOnly === true ? true : undefined,
+        // Any of the three counts here, also a lone --sync-export-peer, which
+        // builds no sync_export block and so would be invisible to runInit.
+        syncExportRequested: Boolean(
+          syncExportPath || syncExportOrigin || syncExportPeers.length,
+        ),
         syncExport:
           syncExportPath && syncExportOrigin
             ? {
@@ -685,7 +695,11 @@ program
             : undefined,
       });
       process.stdout.write(
-        `init: ${out.configWritten ? "wrote" : "no change to"} ${sanitizeForTerminalLine(out.configPath)}\n` +
+        // The Stop-hook-only path never read config.yml, so it must not be
+        // reported as written or as unchanged.
+        (out.stopHookOnly
+          ? `init: --stop-hook-only: config.yml was not read or written\n`
+          : `init: ${out.configWritten ? "wrote" : "no change to"} ${sanitizeForTerminalLine(out.configPath)}\n`) +
           (out.stopHookWrittenTo
             ? `init: Stop-hook installed at ${sanitizeForTerminalLine(out.stopHookWrittenTo)}\n`
             : "") +
