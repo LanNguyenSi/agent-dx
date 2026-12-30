@@ -261,7 +261,7 @@ The row is an `error` that names the setting by its last part only, never the wh
 ```
 
 - `fetch`, `sync` and `status --fetch` report the repository this way; `status`, `branches` and `dirty` without a fetch work on it as before. A `--dry-run` of `fetch` or `sync` runs none of the three calls, so it does not show the refusal.
-- Linked worktrees of one repository share one fetch: a refused fetch is an `error` for each of them.
+- Linked worktrees of one repository share one fetch, run in one of them: a refused fetch is an `error` for each of them. A setting in the worktree config of another one (`extensions.worktreeConfig`) does not apply to that shared fetch, so `fetch` and `status --fetch` report that worktree as usual; `sync` refuses its `checkout` and `merge`.
 - The same keys in your system or global config, on the command line or in the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_SSL_*`) are yours and keep their effect.
 - A repository whose server needs its own CA therefore fails until you move the setting. Put it in your global config, limited to one folder with `includeIf`, and remove it from the repository's config:
 
