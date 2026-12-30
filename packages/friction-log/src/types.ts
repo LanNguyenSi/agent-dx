@@ -58,8 +58,9 @@ export interface RenderedTemplate {
 }
 
 export interface FileOptions {
-  // Legacy shortcut used by markdown-file's CLI flag. Equivalent to
-  // sinkOpts.target for that sink, kept on FileOptions so the old call shape
+  // Legacy shortcut used by markdown-file's CLI flag. The markdown-file sink
+  // takes its directory from this field when given, else from its base
+  // directory: a `target` key in `sinkOpts` has no effect for it. Kept on FileOptions so the old call shape
   // (`{ sinkTarget }`) keeps compiling.
   sinkTarget?: string;
   // Sink-specific configuration. The `file` command merges the config-file

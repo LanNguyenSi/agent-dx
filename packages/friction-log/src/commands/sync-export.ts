@@ -1,10 +1,12 @@
 import {
   closeSync,
   constants as fsConstants,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  type Stats,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -102,6 +104,7 @@ export function maybeSyncExport(params: {
 }
 
 function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
+  refuseNonRegularExportTarget(cfg.path);
   const db = new FrictionDb(dbPath);
   try {
     const frictions = db.listAllFrictionsForSyncExport();
@@ -163,4 +166,43 @@ function writeSyncExportFile(dbPath: string, cfg: SyncExportConfig): number {
   } finally {
     db.close();
   }
+}
+
+/**
+ * The export replaces `sync_export.path` with a rename and reads it back to
+ * skip an unchanged write, so anything but a regular file (or nothing) there
+ * would be lost or written through: a link (also a dangling one) would be
+ * replaced, or its target read and then renamed over, and a FIFO would block
+ * the very read that decides whether to write. Refuse both before that read,
+ * naming the path; only the last component is inspected, so a linked parent
+ * directory keeps working, and nothing is opened, so the link and its target
+ * keep their content.
+ */
+function refuseNonRegularExportTarget(path: string): void {
+  let stats: Stats;
+  try {
+    stats = lstatSync(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `friction-log: refusing to replace the symbolic link at sync_export.path ${path}: the export neither writes through nor replaces a link here; set sync_export.path to the link's target`,
+    );
+  }
+  if (!stats.isFile()) {
+    throw new Error(
+      `friction-log: refusing to write sync_export.path ${path}: it is ${describeNonRegularPathKind(stats)}, not a regular file; set sync_export.path to a regular file`,
+    );
+  }
+}
+
+function describeNonRegularPathKind(stats: Stats): string {
+  if (stats.isDirectory()) return "a directory";
+  if (stats.isFIFO()) return "a FIFO";
+  if (stats.isSocket()) return "a socket";
+  if (stats.isCharacterDevice()) return "a character device";
+  if (stats.isBlockDevice()) return "a block device";
+  return "neither a regular file nor a symbolic link";
 }

@@ -698,7 +698,7 @@ describe("CLI values from files and options are escaped (real process)", () => {
   it.each([
     ["a friction id argument", ["rm", HOSTILE], 2],
     ["a failed search", ["search", `"${HOSTILE}`], 1],
-    ["a failure no command catches", ["list", "--age", HOSTILE], 1],
+    ["a failed list", ["list", "--age", HOSTILE], 1],
     [
       "an unreadable window",
       ["digest", "--group-by", "tool", "--last", HOSTILE],
@@ -748,6 +748,10 @@ describe("CLI values from files and options are escaped (real process)", () => {
       const r = cli([...args, "--db", join(dir, "span.db")]);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain(`invalid ${flag} "soon"`);
+      // The command prints its own error, so the message's `friction-log:`
+      // prefix appears once: an uncaught error reached the top-level handler,
+      // which added a prefix of its own.
+      expect((r.stderr.match(/friction-log:/g) ?? []).length).toBe(1);
     },
     REAL_PROCESS_TEST_MS,
   );

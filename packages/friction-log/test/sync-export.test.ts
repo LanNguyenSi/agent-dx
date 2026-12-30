@@ -5,16 +5,20 @@ import {
   closeSync,
   existsSync,
   ftruncateSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatDigest, runDigest } from "../src/commands/digest.js";
@@ -440,6 +444,244 @@ describe("write-through hardening", () => {
     expect(existsSync(syncExportPath)).toBe(true);
     expect(existsSync(`${syncExportPath}.tmp`)).toBe(false);
   });
+});
+
+describe("sync_export.path must be a regular file (a link there is never replaced)", () => {
+  // Each row is what a non-regular file at the export path used to cost: the
+  // rename replaced a link, a link's target was read and then renamed over,
+  // and a FIFO blocked the very read that decides whether to write. The
+  // refusal happens before that read, so a linked target that already holds
+  // the identical export buys no exemption either.
+  const nonRegularCases: Array<{
+    label: string;
+    plant: (path: string) => void;
+    refusal: RegExp;
+    after: (path: string) => void;
+  }> = [
+    {
+      label: "symbolic link to a regular file",
+      plant: (path) => {
+        writeFileSync(join(tmp, "victim.json"), "victim content");
+        symlinkSync(join(tmp, "victim.json"), path);
+      },
+      refusal:
+        /symbolic link at sync_export\.path .* set sync_export\.path to the link's target/,
+      after: (path) => {
+        expect(lstatSync(path).isSymbolicLink()).toBe(true);
+        expect(readFileSync(join(tmp, "victim.json"), "utf8")).toBe(
+          "victim content",
+        );
+      },
+    },
+    {
+      label: "dangling symbolic link",
+      plant: (path) => symlinkSync(join(tmp, "nothing-here.json"), path),
+      refusal: /symbolic link/,
+      after: (path) => {
+        expect(lstatSync(path).isSymbolicLink()).toBe(true);
+        expect(existsSync(join(tmp, "nothing-here.json"))).toBe(false);
+      },
+    },
+    {
+      label: "symbolic link whose target already holds the identical export",
+      plant: (path) => {
+        runSyncExport({ dbPath, configPath });
+        renameSync(path, join(tmp, "identical-target.json"));
+        symlinkSync(join(tmp, "identical-target.json"), path);
+      },
+      refusal: /symbolic link/,
+      after: (path) => {
+        expect(lstatSync(path).isSymbolicLink()).toBe(true);
+        expect(
+          JSON.parse(readFileSync(join(tmp, "identical-target.json"), "utf8")),
+        ).toMatchObject({ origin: "test-machine" });
+      },
+    },
+    {
+      label: "directory",
+      plant: (path) => mkdirSync(path),
+      refusal: /it is a directory, not a regular file/,
+      after: (path) => {
+        expect(lstatSync(path).isDirectory()).toBe(true);
+        expect(readdirSync(path)).toEqual([]);
+      },
+    },
+    {
+      label: "socket",
+      // A killed listener leaves its socket file behind; the relative name
+      // stays below the length limit of a socket path.
+      plant: (path) => {
+        spawnSync(
+          process.execPath,
+          [
+            "-e",
+            "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))",
+            basename(path),
+          ],
+          { cwd: dirname(path), stdio: "ignore", timeout: CLI_KILL_MS },
+        );
+      },
+      refusal: /it is a socket, not a regular file/,
+      after: (path) => expect(lstatSync(path).isSocket()).toBe(true),
+    },
+  ];
+
+  it.each(nonRegularCases)(
+    "refuses a $label at the export path and leaves it alone",
+    ({ plant, refusal, after }) => {
+      writeSyncExportConfig();
+      mkdirSync(join(tmp, "export"), { recursive: true });
+      const db = new FrictionDb(dbPath);
+      try {
+        db.insertFriction({
+          title: "one row",
+          toolSurface: "tool-x",
+          source: "manual",
+        });
+      } finally {
+        db.close();
+      }
+      plant(syncExportPath);
+      let message = "";
+      try {
+        runSyncExport({ dbPath, configPath });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toContain(syncExportPath);
+      expect(message).toMatch(refusal);
+      expect(existsSync(`${syncExportPath}.${process.pid}.tmp`)).toBe(false);
+      after(syncExportPath);
+    },
+  );
+
+  it("a mutating command keeps its row and warns once about a link at the export path", () => {
+    const exportPath = join(tmp, "write-through-link.json");
+    const victim = join(tmp, "write-through-victim.json");
+    writeFileSync(victim, "victim content");
+    symlinkSync(victim, exportPath);
+    writeFileSync(
+      configPath,
+      `sync_export:\n  path: ${JSON.stringify(exportPath)}\n  origin: test-machine\n`,
+    );
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    try {
+      const out = runLog({
+        title: "row survives the link",
+        dbPath,
+        configPath,
+      });
+      expect(out.id).toBeGreaterThan(0);
+      const db = new FrictionDb(dbPath);
+      try {
+        expect(db.getFriction(out.id)?.title).toBe("row survives the link");
+      } finally {
+        db.close();
+      }
+      const warnings = stderrSpy.mock.calls.filter((c) =>
+        String(c[0]).includes("sync-export write-through failed"),
+      );
+      expect(warnings).toHaveLength(1);
+      expect(String(warnings[0][0])).toContain(exportPath);
+      expect(lstatSync(exportPath).isSymbolicLink()).toBe(true);
+      expect(readFileSync(victim, "utf8")).toBe("victim content");
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it("writes an export whose path is below a linked parent directory", () => {
+    const real = join(tmp, "linked-parent-real");
+    mkdirSync(real, { recursive: true });
+    symlinkSync(real, join(tmp, "linked-parent"));
+    const exportPath = join(tmp, "linked-parent", "export.json");
+    writeFileSync(
+      configPath,
+      `sync_export:\n  path: ${JSON.stringify(exportPath)}\n  origin: test-machine\n`,
+    );
+    const out = runSyncExport({ dbPath, configPath });
+    expect(out.count).toBe(0);
+    expect(
+      JSON.parse(readFileSync(join(real, "export.json"), "utf8")),
+    ).toMatchObject({ origin: "test-machine" });
+  });
+
+  function cliRun(dir: string, args: string[]) {
+    return spawnSync(
+      process.execPath,
+      ["--import", "tsx", join(PKG, "src", "cli.ts"), ...args],
+      {
+        cwd: PKG,
+        encoding: "utf8",
+        timeout: CLI_KILL_MS,
+        env: {
+          HOME: dir,
+          PATH: process.env["PATH"],
+          GIT_ALLOW_PROTOCOL: "file",
+        },
+      },
+    );
+  }
+
+  it(
+    "sync-export exits 1 with a link at sync_export.path, link and target untouched",
+    () => {
+      const dir = mkdtempSync(join(tmp, "cli-link-"));
+      const victim = join(dir, "victim.json");
+      writeFileSync(victim, "victim content");
+      const exportPath = join(dir, "export.json");
+      symlinkSync(victim, exportPath);
+      const cfg = join(dir, "config.yml");
+      writeFileSync(
+        cfg,
+        `sync_export:\n  path: ${JSON.stringify(exportPath)}\n  origin: test-machine\n`,
+      );
+      const r = cliRun(dir, [
+        "sync-export",
+        "--config",
+        cfg,
+        "--db",
+        join(dir, "db.sqlite"),
+      ]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(exportPath);
+      expect(r.stderr).toContain("set sync_export.path to the link's target");
+      expect(lstatSync(exportPath).isSymbolicLink()).toBe(true);
+      expect(readFileSync(victim, "utf8")).toBe("victim content");
+      expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    "sync-export refuses a FIFO at sync_export.path instead of blocking on it",
+    () => {
+      const dir = mkdtempSync(join(tmp, "cli-fifo-"));
+      const fifo = join(dir, "export.fifo");
+      execFileSync("mkfifo", [fifo]);
+      const cfg = join(dir, "fifo-config.yml");
+      writeFileSync(
+        cfg,
+        `sync_export:\n  path: ${JSON.stringify(fifo)}\n  origin: test-machine\n`,
+      );
+      // No reader ever opens the FIFO: the refusal does not look at it, so the
+      // command answers at once instead of blocking in the read.
+      const r = cliRun(dir, [
+        "sync-export",
+        "--config",
+        cfg,
+        "--db",
+        join(dir, "fifo.sqlite"),
+      ]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(fifo);
+      expect(r.stderr).toContain("it is a FIFO, not a regular file");
+      expect(lstatSync(fifo).isFIFO()).toBe(true);
+    },
+    CLI_TEST_MS,
+  );
 });
 
 describe("digest --include-peers", () => {
