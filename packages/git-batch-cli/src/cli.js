@@ -361,9 +361,13 @@ function gitTimeoutMs(options) {
   return seconds * 1000;
 }
 
+// The next token is the value, unless it is itself an option: `--exclude
+// --only x` means `--exclude` was left without a value, not that "--only" is
+// one. A single dash is still a value (`--exclude -old`, `--concurrency -1`,
+// which reaches the value parser) and so is a command name (`--only list`).
 function resolveRequiredValue(argv, index, optionName) {
   const value = argv[index];
-  if (!value) {
+  if (!value || value.startsWith("--") || value === "-h") {
     throw new Error(`Missing value for ${optionName}`);
   }
   return value;
