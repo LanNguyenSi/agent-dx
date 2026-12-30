@@ -567,6 +567,18 @@ async function provokePycacheIsolationFailed(): Promise<ProbeResult> {
   }
 }
 
+/** A baseline that writes more than the log limit allows. */
+async function provokeLogCap(): Promise<ProbeResult> {
+  useLockDir();
+  const { repo } = initRepo();
+  return probe(
+    baseOptions(repo, {
+      testCommand: "head -c 4096 /dev/zero",
+      maxLogMiB: 1 / 1024,
+    }),
+  );
+}
+
 type Provocation = () => Promise<ProbeResult>;
 
 const provocations: Record<RefusalReason, Provocation> = {
@@ -591,6 +603,7 @@ const provocations: Record<RefusalReason, Provocation> = {
   zero_tests_ambiguous: provokeZeroTestsAmbiguous,
   baseline_evidence_not_matched: provokeBaselineEvidenceNotMatched,
   pycache_isolation_failed: provokePycacheIsolationFailed,
+  log_cap: provokeLogCap,
 };
 
 /**
@@ -633,6 +646,7 @@ const EXPECTED_SHAPE: Record<
   zero_tests_ambiguous: { mutant: true, mutationProbe: true },
   baseline_evidence_not_matched: { mutant: true, mutationProbe: true },
   pycache_isolation_failed: { mutant: true, mutationProbe: true },
+  log_cap: { mutant: true, mutationProbe: true },
 };
 
 /** Asserts a provoked `ProbeResult` matches the hardcoded

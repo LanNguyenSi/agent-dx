@@ -131,8 +131,10 @@ export interface CheckResult {
    * non-pass. `no_tests_executed`: the check's command would have passed
    * (exit `0`, or a `--pass-regex` match) but its output is a recognised
    * test summary stating that no test executed, so `status` is `error`
-   * instead of `pass`. */
-  reason?: "no_script" | "no_tests_executed";
+   * instead of `pass`. `log_cap`: a run of the check passed the log
+   * limit (`VerifyOptions.maxLogMiB`) and was cut there, so `status` is
+   * `error`, whatever its exit code or output. */
+  reason?: "no_script" | "no_tests_executed" | "log_cap";
   logPath?: string;
   /** Present only when this check had a `--pass-regex` predicate AND that
    * predicate was actually consulted to decide `status` (i.e. `status`
@@ -241,6 +243,13 @@ export interface VerifyOptions {
   failFast?: boolean;
   /** Per-check timeout in milliseconds. No timeout when omitted. */
   timeoutMs?: number;
+  /** The limit on the log of each check run, in MiB (`--max-log-mib` on
+   * the CLI), a positive number; 1024 when omitted. A run whose output
+   * would pass it is cut there: its process group is killed, the check is
+   * `error` with reason `log_cap`, and `repeat` stops after it. Passed to
+   * `execFn` as `ExecOptions.maxLogMiB`; an `execFn` of the caller's own
+   * enforces it and reports it in `ExecResult.logCapped`. */
+  maxLogMiB?: number;
   /** Caps each check's own `failures` list. Defaults to 20. */
   maxFailures?: number;
   /** How many times each check is run, sequentially, in place of the

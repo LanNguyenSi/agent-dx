@@ -1227,7 +1227,8 @@ function parseGuardMaxRss(value: string): number {
   return n;
 }
 
-function parseGuardMaxLog(value: string): number {
+/** `--max-log-mib`, the same on `guard`, `probe` and `verify`. */
+function parseMaxLogMib(value: string): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) {
     throw new InvalidArgumentError(
@@ -1291,7 +1292,7 @@ program
   .option(
     "--max-log-mib <n>",
     "limit on the size of the command's log (stdout and stderr), in MiB; soft: more can be written between two checks",
-    parseGuardMaxLog,
+    parseMaxLogMib,
     DEFAULT_MAX_LOG_MIB,
   )
   .option(
@@ -1475,6 +1476,7 @@ interface VerifyCliOptions {
   ciRun?: string;
   failFast?: boolean;
   timeout?: string;
+  maxLogMib: number;
   maxFailures?: string;
   repeat?: string;
   summary?: boolean;
@@ -1545,6 +1547,12 @@ program
   )
   .option("--fail-fast", "stop after the first non-pass check")
   .option("--timeout <s>", "per-check timeout in seconds", parseTimeoutSeconds)
+  .option(
+    "--max-log-mib <n>",
+    "limit on the size of each check run's log (stdout and stderr), in MiB; output past it is not written, the check's process group is killed and the check is an error with reason log_cap (exit 2); --repeat stops after such a run",
+    parseMaxLogMib,
+    DEFAULT_MAX_LOG_MIB,
+  )
   .option(
     "--max-failures <n>",
     "cap each check's own failures list",
@@ -1634,6 +1642,7 @@ program
         execFn: trackingExec,
         timeoutMs:
           opts.timeout !== undefined ? Number(opts.timeout) * 1000 : undefined,
+        maxLogMiB: opts.maxLogMib,
         maxFailures: Number(opts.maxFailures ?? DEFAULT_MAX_FAILURES),
         repeat,
       });
@@ -1937,6 +1946,7 @@ interface ProbeCliOptions {
   /** `--no-build-detect` makes it `false`; commander's default is `true`. */
   buildDetect: boolean;
   timeout?: string;
+  maxLogMib: number;
   link?: string[];
   allowOutside?: boolean;
   requireBaselineEvidence?: RegExp;
@@ -2074,6 +2084,20 @@ function emitProbe(
               singleReportDefinition(opts),
             ),
           ];
+    // A cut final rebuild of a plan is in none of the rows: each keeps
+    // its own mutant run's verdict. `log_cap` with a row that did run is
+    // that case; a plan refused at a cut baseline ran none.
+    const planRows = (unreduced.plan as { results?: { status?: string }[] })
+      ?.results;
+    if (
+      opts.plan !== undefined &&
+      unreduced.reason === "log_cap" &&
+      planRows?.some((row) => row.status !== "not_run")
+    ) {
+      process.stderr.write(
+        "probe: the final --pre rebuild was cut (log_cap): the plan is inconclusive, while each row of the report keeps its own mutant run's verdict\n",
+      );
+    }
     const report = fitReportItems(items, global.maxChars);
     if (report.omitted > 0) {
       const fullResult = fullResultPathOf(envelope);
@@ -2549,6 +2573,7 @@ async function runProbePlanCommand(
       expect,
       buildDetect,
       timeoutMs,
+      maxLogMiB: opts.maxLogMib,
       env: opts.env,
       // The plan's own `link` stays SEPARATE from `--link` all the way
       // into `probePlan`, which merges all three sources itself in one
@@ -2757,6 +2782,12 @@ program
     parseTimeoutSeconds,
   )
   .option(
+    "--max-log-mib <n>",
+    "limit on the size of the log of each --pre and -t run (stdout and stderr), in MiB; output past it is not written, the run's process group is killed and the probe is inconclusive with reason log_cap (exit 2)",
+    parseMaxLogMib,
+    DEFAULT_MAX_LOG_MIB,
+  )
+  .option(
     "--plan <path>",
     `JSON file with a list of mutants and their test command (the plan's, or each mutant's own), run against one baseline per distinct test command; mutually exclusive with ${PLAN_EXCLUSIVE_FLAG_LIST}`,
   )
@@ -2855,6 +2886,7 @@ program
         buildDetect: opts.buildDetect,
         timeoutMs:
           opts.timeout !== undefined ? Number(opts.timeout) * 1000 : undefined,
+        maxLogMiB: opts.maxLogMib,
         links: opts.link ?? [],
         allowOutside: opts.allowOutside ?? false,
         cwd: global.cwd,

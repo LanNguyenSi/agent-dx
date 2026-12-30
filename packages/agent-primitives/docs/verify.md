@@ -40,6 +40,19 @@ agent-primitives verify -x lint='eslint . --format stylish' --fail-fast
   therefore reports its result up to that grace later than the timeout, so
   nothing of it outlives the CLI. A descendant that put itself in a process
   group of its own is out of reach.
+- `--max-log-mib <n>` (API `maxLogMiB`): limit on the log of each check run
+  (its stdout and stderr together), a positive number of MiB, default
+  `1024`, the same as `guard`'s. What is counted is what is written to the
+  log, the output decoded as UTF-8. Output that would take the log past the
+  limit is not written, nothing after it is either, and the check's process
+  group is killed with `SIGKILL`. The check is then `status: "error"`,
+  `reason: "log_cap"` (exit `2`) with one failure naming the limit,
+  whatever its exit code (`exitCode` is `0` when the command ended before
+  the kill) and whatever `--pass-regex` would find; the later checks still
+  run unless `--fail-fast` is given. An aborted run is reported as aborted
+  instead; `log_cap` comes before a timeout. `--repeat` stops after a run
+  that was cut. Files a command writes itself are not limited, and neither
+  are the `--setup` and `--smoke` commands of `worktree create`.
 - `--max-failures <n>`: caps each check's own `failures` list, a positive
   integer, default `20`; a cut sets `truncated: true` and writes the full,
   uncapped result to the log directory.
@@ -503,8 +516,9 @@ A repeated check reports its runs merged into one row:
 - `runs`, `passed` and `failed` count the runs actually performed and how
   they ended; `failed` counts every run that did not pass, an errored run
   included. `runs` is below the requested `n` when something stopped the
-  loop early (`--fail-fast`, an abort, a check whose exec layer could not
-  even start).
+  loop early (`--fail-fast`, an abort, a run cut at the log limit, a check
+  whose exec layer could not even start). A merged row carries `reason:
+  "log_cap"` when a run was cut.
 - `flaky` is true when the runs disagreed: at least one passed and at least
   one did not. It is the reader's cue that the check's own output is one
   sample rather than the story. A check that failed every run, and a check

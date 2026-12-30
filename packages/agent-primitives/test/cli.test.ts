@@ -7699,3 +7699,202 @@ describe("cli: probe --plan with a test command per mutant", () => {
     expect(parsed.plan).toBeUndefined();
   }, 30000);
 });
+
+describe("cli probe and verify: --max-log-mib", () => {
+  /** 1024 bytes, spelled as the option takes it. */
+  const LIMIT = String(1 / 1024);
+  /** Run with `node -e` (the spawned CLI's PATH has few binaries). Finite,
+   * so a missing cut costs a failed assertion, not the disk. */
+  const FLOOD = "process.stdout.write('x'.repeat(4096))";
+
+  function fixtureRepo(): string {
+    const repo = makeTmpDir();
+    const git = (args: string[]): void => {
+      execFileSync("git", args, { cwd: repo });
+    };
+    git(["init", "-q"]);
+    fs.writeFileSync(path.join(repo, "a.txt"), "one\n");
+    git(["add", "-A"]);
+    git([
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "-m",
+      "x",
+    ]);
+    return repo;
+  }
+
+  /** Floods only while the mutant is in the file, and exits 0. */
+  const TEST = `node -e "if (require('fs').readFileSync('a.txt', 'utf8').startsWith('two')) ${FLOOD}"`;
+
+  it.each([
+    {
+      form: "a single probe",
+      argv: (): string[] => [
+        "--file",
+        "a.txt",
+        "-n",
+        "1",
+        "-r",
+        "two",
+        "-t",
+        TEST,
+      ],
+      reason: "log_cap",
+    },
+    {
+      form: "a --plan",
+      argv: (): string[] => {
+        const plan = path.join(makeTmpDir(), "plan.json");
+        fs.writeFileSync(
+          plan,
+          JSON.stringify({
+            test: TEST,
+            mutants: [{ file: "a.txt", line: 1, replace: "two" }],
+          }),
+        );
+        return ["--plan", plan];
+      },
+      reason: "mutant_inconclusive",
+    },
+  ])(
+    "$form ends a run over the limit, exit 2",
+    async ({ argv, reason }) => {
+      const run = await spawnCli([
+        "-C",
+        fixtureRepo(),
+        "-l",
+        makeTmpDir(),
+        "probe",
+        ...argv(),
+        "-i",
+        "inplace",
+        "--max-log-mib",
+        LIMIT,
+      ]);
+
+      expect(run.code).toBe(2);
+      const parsed = JSON.parse(run.stdout);
+      expect(parsed.reason).toBe(reason);
+      expect(run.stdout).toContain("passed the log limit of 0.0009765625 MiB");
+    },
+    30_000,
+  );
+
+  /** Exits 1, without output, only while the mutant is in the file. */
+  const KILLS = `node -e "process.exit(require('fs').readFileSync('a.txt', 'utf8').startsWith('two') ? 1 : 0)"`;
+
+  /** A `--pre` that floods from its third run on: with one mutant, the
+   * final rebuild. */
+  function floodOnThirdRun(): string {
+    const counter = JSON.stringify(path.join(makeTmpDir(), "runs"));
+    return `echo x >> ${counter}; n=0; while read l; do n=$((n+1)); done < ${counter}; if [ $n -ge 3 ]; then node -e "${FLOOD}"; fi`;
+  }
+
+  it.each([
+    {
+      run: "only the final rebuild is cut",
+      plan: (): object => ({ test: KILLS, pre: floodOnThirdRun() }),
+      code: 2,
+      results: ["killed"],
+      named: true,
+    },
+    {
+      run: "the baseline is cut",
+      plan: (): object => ({ test: `node -e "${FLOOD}"` }),
+      code: 2,
+      results: ["not_applicable"],
+      named: false,
+    },
+    {
+      run: "nothing is cut",
+      plan: (): object => ({ test: KILLS }),
+      code: 0,
+      results: ["killed"],
+      named: false,
+    },
+  ])(
+    "--plan --report mutation-probes where $run: cut rebuild named on stderr is $named",
+    async ({ plan, code, results, named }) => {
+      const planPath = path.join(makeTmpDir(), "plan.json");
+      fs.writeFileSync(
+        planPath,
+        JSON.stringify({
+          ...plan(),
+          mutants: [{ file: "a.txt", line: 1, replace: "two" }],
+        }),
+      );
+
+      const run = await spawnCli([
+        "-C",
+        fixtureRepo(),
+        "-l",
+        makeTmpDir(),
+        "probe",
+        "--plan",
+        planPath,
+        "-i",
+        "inplace",
+        "--max-log-mib",
+        LIMIT,
+        "--report",
+        "mutation-probes",
+      ]);
+
+      expect(run.code).toBe(code);
+      const items = JSON.parse(run.stdout) as { result: string }[];
+      expect(items.map((item) => item.result)).toEqual(results);
+      expect(
+        run.stderr.includes("the final --pre rebuild was cut (log_cap)"),
+      ).toBe(named);
+    },
+    30_000,
+  );
+
+  it("verify ends a check over the limit, exit 2", async () => {
+    const run = await spawnCli([
+      "-C",
+      makeTmpDir(),
+      "-l",
+      makeTmpDir(),
+      "verify",
+      "-c",
+      "",
+      "-x",
+      `flood=node -e "${FLOOD}"`,
+      "--max-log-mib",
+      LIMIT,
+    ]);
+
+    expect(run.code).toBe(2);
+    const parsed = JSON.parse(run.stdout);
+    expect(parsed.checks[0]).toMatchObject({
+      status: "error",
+      reason: "log_cap",
+    });
+  });
+
+  it.each(["probe", "verify"])(
+    "%s documents the option with its default of 1024 and refuses a bad value",
+    async (command) => {
+      const help = await spawnCli([command, "--help"]);
+      expect(help.stdout).toContain("--max-log-mib <n>");
+      expect(help.stdout.replace(/\s+/g, " ")).toContain("(default: 1024)");
+
+      for (const value of ["0", "-1", "abc", "Infinity"]) {
+        const run = await spawnCli([command, "--max-log-mib", value]);
+        expect(run.code, value).toBe(2);
+        expect(JSON.parse(run.stdout).message, value).toContain(
+          "--max-log-mib must be a positive number of mebibytes",
+        );
+      }
+    },
+    30_000,
+  );
+});

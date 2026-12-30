@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { combinedOutput, execCommand } from "../exec.js";
+import { combinedOutput, execCommand, isLogLimitMiB } from "../exec.js";
 import type { ExecResult } from "../exec.js";
 import { truncationNote, nonZeroPassWarning } from "../pass-regex.js";
 import { UsageError } from "../envelope.js";
+import { DEFAULT_MAX_LOG_MIB } from "../guard/index.js";
 import { CHECK_NAME_PATTERN } from "../check-names.js";
 import { containmentRoot } from "../probe/containment.js";
 import type { DefaultsFileVerify } from "../probe/defaults-file.js";
@@ -464,6 +465,8 @@ interface CheckRunContext {
   maxFailures: number;
   /** Validated `--repeat` count for every check in this run. */
   repeat: number;
+  /** Validated `--max-log-mib` for every check run in this run. */
+  maxLogMiB: number;
   detectors: Detector[];
   fallbackDetector: Detector;
   execFn: ExecLike;
@@ -518,7 +521,8 @@ function failureKey(f: Failure): string {
  * abort stops the loop early); `flaky` is true when both a pass and a
  * non-pass occurred; `failures` is the de-duplicated union across the runs
  * in first-seen order; `summary`, `exitCode`, `timedOut` and `logPath` are
- * the LAST run's, and `durationMs` sums every run's. Warnings de-duplicate
+ * the LAST run's, and `durationMs` sums every run's; `reason` is derived
+ * from all the runs. Warnings de-duplicate
  * (an identical per-run warning is one warning, also when the runs' texts
  * differ only in the run's own log path), and the run-level `logs`
  * carry the first run's log plus every failing run's.
@@ -592,7 +596,9 @@ function mergeRuns(
   // `...last` carries the last run's own reason onto a merged status it
   // may not explain (an earlier run ran no test, the last one passed):
   // the reason is re-derived from every run instead.
-  if (
+  if (runs.some((r) => r.result.reason === "log_cap")) {
+    fullResult.reason = "log_cap";
+  } else if (
     status === "error" &&
     runs.some((r) => r.result.reason === "no_tests_executed")
   ) {
@@ -676,8 +682,15 @@ async function runCheck(
     runs.push(outcome);
     // An aborted run concluded nothing, and an `execFn` that rejected
     // (an unwritable log directory, say) will reject again: neither is
-    // worth another attempt.
-    if (outcome.aborted || outcome.execFailed) break;
+    // worth another attempt. A run cut at the log limit is not either:
+    // the next one would write the same log up to the same limit.
+    if (
+      outcome.aborted ||
+      outcome.execFailed ||
+      outcome.result.reason === "log_cap"
+    ) {
+      break;
+    }
     // `--fail-fast` stops at the first run that did not pass, exactly as
     // it stops at the first check that did not pass.
     if (options.failFast && outcome.result.status !== "pass") break;
@@ -749,6 +762,7 @@ async function runOnce(
       cwd: options.cwd,
       env: options.env ?? process.env,
       timeoutMs: options.timeoutMs,
+      maxLogMiB: ctx.maxLogMiB,
       logDir,
       logFileName,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -844,6 +858,45 @@ async function runOnce(
       logs,
       warnings,
       aborted: true,
+      execFailed: false,
+    };
+  }
+
+  // A run cut at the log limit has no result either, whatever its exit
+  // code: it did not go on to the end it would have had, so neither the
+  // exit code, a `--pass-regex` match nor a detector may read it.
+  if (execResult.logCapped) {
+    const limit = `the log limit of ${String(ctx.maxLogMiB)} MiB (--max-log-mib)`;
+    const cappedResult: CheckResult = {
+      name,
+      command,
+      source,
+      status: "error",
+      reason: "log_cap",
+      exitCode: execResult.exitCode,
+      durationMs: execResult.durationMs,
+      timedOut: execResult.timedOut,
+      summary: { passed: 0, failed: 0, skipped: 0, errors: 1, warnings: 0 },
+      failures: [
+        {
+          name,
+          message: `log_cap: ${name} passed ${limit} and was cut, so this check has no result`,
+        },
+      ],
+      ...(execResult.logWriteFailed ? {} : { logPath: execResult.logPath }),
+    };
+    warnings.push(`${name}: log_cap: the check passed ${limit} and was cut`);
+    const cappedPassRegex = getPassRegex(passRegexes, name);
+    if (cappedPassRegex !== undefined) {
+      warnings.push(
+        `${name}: --pass-regex (${cappedPassRegex.source}) was given but the check was cut at the log limit, so the predicate was never consulted`,
+      );
+    }
+    return {
+      result: cappedResult,
+      logs,
+      warnings,
+      aborted: false,
       execFailed: false,
     };
   }
@@ -1390,6 +1443,14 @@ export async function verify(options: VerifyOptions): Promise<VerifyResult> {
     );
   }
 
+  const maxLogMiB = options.maxLogMiB ?? DEFAULT_MAX_LOG_MIB;
+  if (!isLogLimitMiB(maxLogMiB)) {
+    throw new VerifyUsageError(
+      `verify: maxLogMiB must be a positive number of mebibytes (got ${String(maxLogMiB)})`,
+      "usage_error",
+    );
+  }
+
   const detectors = options.detectors ?? DEFAULT_DETECTORS;
   const fallbackDetector = options.fallbackDetector ?? genericDetector;
   const execFn: ExecLike = options.execFn ?? execCommand;
@@ -1449,6 +1510,7 @@ export async function verify(options: VerifyOptions): Promise<VerifyResult> {
     logDir,
     maxFailures,
     repeat,
+    maxLogMiB,
     detectors,
     fallbackDetector,
     execFn,

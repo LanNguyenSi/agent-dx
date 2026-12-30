@@ -21,6 +21,7 @@ import {
 } from "./mutant.js";
 import {
   deferToHandlerIfActive,
+  logLimitPhrase,
   noteIncompleteOutput,
   redactEnvOverrides,
   restoreAndVerify,
@@ -557,6 +558,7 @@ export async function runMutantAttempt(
     // `restore_failed` carries.
     if (!ok || !verified) return restoreFailedOutcome();
     const preAborted = mutantRun.pre.aborted;
+    const preCapped = mutantRun.pre.logCapped;
     // A `--pre` that never reported an exit code of its own is named as
     // such, rather than through the plain form's `--pre exited null`,
     // which reads as if `null` were a status the command itself chose;
@@ -567,15 +569,17 @@ export async function runMutantAttempt(
     warnings.push(
       preAborted
         ? `--pre was aborted during the mutant run; see ${mutantRun.pre.logPath}`
-        : mutantRun.pre.exitCode === null
-          ? mutantRun.pre.timedOut
-            ? `--pre timed out during the mutant run, no exit code was reported; see ${mutantRun.pre.logPath}`
-            : `--pre was terminated by a signal during the mutant run, no exit code was reported; see ${mutantRun.pre.logPath}`
-          : mutantBuildFailedMessage(mutantRun.pre),
+        : preCapped
+          ? `--pre passed ${logLimitPhrase(rt.execEnv.maxLogMiB)} during the mutant run and was cut; see ${mutantRun.pre.logPath}`
+          : mutantRun.pre.exitCode === null
+            ? mutantRun.pre.timedOut
+              ? `--pre timed out during the mutant run, no exit code was reported; see ${mutantRun.pre.logPath}`
+              : `--pre was terminated by a signal during the mutant run, no exit code was reported; see ${mutantRun.pre.logPath}`
+            : mutantBuildFailedMessage(mutantRun.pre),
     );
     return {
       status: "inconclusive",
-      reason: preAborted ? "aborted" : "pre_failed",
+      reason: preAborted ? "aborted" : preCapped ? "log_cap" : "pre_failed",
       mutant,
       mutation_probe: inconclusiveProbe(verified),
       logPaths: [...logPaths, mutantRun.pre.logPath],
@@ -682,16 +686,25 @@ export async function runMutantAttempt(
     // named in `warnings`, since `reason: "timeout"` beside
     // `test.timedOut: false` would otherwise read as this package's
     // own bound having fired.
+    //
+    // A run cut at the log limit lands here too, whatever exit code it
+    // reported and whatever a `--pass-regex` would find in what it
+    // printed: it is reported as `log_cap`, ahead of `timeout`.
     status = "inconclusive";
-    reason = "timeout";
+    reason = testResult.logCapped ? "log_cap" : "timeout";
     mutationProbeResult = status;
-    // A timeout is excluded (`wasSignalKilled`, not the branch condition
-    // itself): this package's own `--timeout` already reports itself
-    // through `test.timedOut`, so only the kill-from-outside shape needs
-    // a warning to say what happened to the run.
+    // A timeout and the log limit are excluded (`wasSignalKilled`, not
+    // the branch condition itself): this package's own `--timeout` already
+    // reports itself through `test.timedOut`, so only the
+    // kill-from-outside shape needs a warning to say the run was
+    // terminated.
     if (wasSignalKilled(testResult)) {
       warnings.push(
         `the mutant run was terminated by a signal, no exit code was reported; nothing about this mutant was measured; see ${testResult.logPath}`,
+      );
+    } else if (testResult.logCapped) {
+      warnings.push(
+        `the mutant run passed ${logLimitPhrase(rt.execEnv.maxLogMiB)} and was cut; nothing about this mutant was measured; see ${testResult.logPath}`,
       );
     }
   } else {
@@ -1047,8 +1060,8 @@ export async function runMutantAttempt(
   // Whether the actual outcome (`status`, above -- computed independent
   // of `--expect`, and possibly overridden to `inconclusive` by one of
   // the branches above) matched what `spec.expect` called for. Only
-  // meaningful once a real verdict was reached: `aborted`, `timeout`,
-  // `no_tests_executed`, `zero_tests_ambiguous` and `build_failed` all
+  // meaningful once a real verdict was reached: `aborted`, `log_cap`,
+  // `timeout`, `no_tests_executed`, `zero_tests_ambiguous` and `build_failed` all
   // leave `status` at `inconclusive`, which measured nothing to compare
   // against an expectation: a `build_failed` mutant is neither met nor
   // violated under `--expect fail` and, under `--expect pass`, is not

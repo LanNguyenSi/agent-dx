@@ -7453,3 +7453,156 @@ describe("verify: a check that exited 0 but ran no test is error, never pass", (
     });
   });
 });
+
+describe("verify: a check cut at the log limit", () => {
+  /** 1024 bytes. */
+  const LIMIT_MIB = 1 / 1024;
+  /** Finite, so a missing cut costs a failed assertion, not the disk. */
+  const FLOOD = "head -c 4096 /dev/zero";
+
+  /** A command that floods from its `n`th run on, and counts its runs. */
+  function floodFromRun(n: number): { command: string; runs: () => number } {
+    const file = path.join(makeTmpDir(), "runs");
+    const counter = JSON.stringify(file);
+    return {
+      command: `echo x >> ${counter}; if [ $(wc -l < ${counter}) -ge ${String(n)} ]; then ${FLOOD}; fi`,
+      runs: () => fs.readFileSync(file, "utf8").split("\n").length - 1,
+    };
+  }
+
+  it.each<{
+    shape: string;
+    command: string;
+    passRegexes: Record<string, RegExp>;
+  }>([
+    { shape: "exits 0", command: FLOOD, passRegexes: {} },
+    {
+      shape: "a --pass-regex matches",
+      command: `echo marker; ${FLOOD}`,
+      passRegexes: { flood: /marker/ },
+    },
+  ])(
+    "a check over the limit that $shape is error/log_cap, and the next check runs",
+    async ({ command, passRegexes }) => {
+      const result = await verify({
+        cwd: makeTmpDir(),
+        logDir: makeTmpDir(),
+        checks: ["flood", "after"],
+        overrides: { flood: command, after: "true" },
+        passRegexes,
+        maxLogMiB: LIMIT_MIB,
+      });
+
+      expect(result.status).toBe("error");
+      expect(result.checks.map((c) => [c.status, c.reason])).toEqual([
+        ["error", "log_cap"],
+        ["pass", undefined],
+      ]);
+      const [cut] = result.checks;
+      expect(cut.logPath && fs.existsSync(cut.logPath)).toBe(true);
+      expect(cut.passRegex).toBeUndefined();
+      expect(cut.failures.map((f) => f.message)).toEqual([
+        "log_cap: flood passed the log limit of 0.0009765625 MiB (--max-log-mib) and was cut, so this check has no result",
+      ]);
+      expect(cut.summary.errors).toBe(1);
+      expect(
+        result.warnings.some((w) =>
+          w.includes("predicate was never consulted"),
+        ),
+      ).toBe("flood" in passRegexes);
+    },
+  );
+
+  it.each([1, 2])(
+    "--repeat stops after the run that was cut, here run %i of 3",
+    async (cutRun) => {
+      const flood = floodFromRun(cutRun);
+      const result = await verify({
+        cwd: makeTmpDir(),
+        logDir: makeTmpDir(),
+        checks: ["flood"],
+        overrides: { flood: flood.command },
+        repeat: 3,
+        maxLogMiB: LIMIT_MIB,
+      });
+
+      expect(flood.runs()).toBe(cutRun);
+      expect(result.checks[0]).toMatchObject({
+        status: "error",
+        reason: "log_cap",
+        runs: cutRun,
+        passed: cutRun - 1,
+        failed: 1,
+      });
+    },
+  );
+
+  /** `verify` over canned results, one per run of its one check, each
+   * laid over a passing run. */
+  async function verifyCanned(
+    runs: Partial<ExecResult>[],
+    options: { maxLogMiB?: number } = {},
+  ) {
+    const seen: (number | undefined)[] = [];
+    const { fn } = makeStubExec();
+    const result = await verify({
+      cwd: makeTmpDir(),
+      logDir: makeTmpDir(),
+      checks: ["c"],
+      overrides: { c: "c" },
+      repeat: runs.length,
+      ...options,
+      execFn: async (cmd, execOptions) => {
+        const base = await fn(cmd, execOptions);
+        const canned = runs[seen.length];
+        seen.push(execOptions.maxLogMiB);
+        return { ...base, ...canned };
+      },
+    });
+    return { check: result.checks[0], seen };
+  }
+
+  it("log_cap comes before a timeout, and aborted before log_cap", async () => {
+    const timedOut = await verifyCanned([
+      { logCapped: true, timedOut: true, exitCode: null },
+    ]);
+    expect(timedOut.check.reason).toBe("log_cap");
+
+    const aborted = await verifyCanned([
+      { logCapped: true, aborted: true, exitCode: null },
+    ]);
+    expect(aborted.check.reason).toBeUndefined();
+    expect(aborted.check.failures[0].message).toMatch(/^aborted: /);
+  });
+
+  it("a repeated check reports log_cap over an earlier run's no_tests_executed", async () => {
+    const { check } = await verifyCanned([
+      { stdoutTail: "      Tests  2 skipped (2)\n" },
+      { logCapped: true },
+    ]);
+
+    expect(check.runs).toBe(2);
+    expect(check.reason).toBe("log_cap");
+  });
+
+  it.each([
+    { maxLogMiB: undefined, passed: 1024 },
+    { maxLogMiB: 7, passed: 7 },
+  ])(
+    "a check run is limited to $passed MiB when maxLogMiB is $maxLogMiB",
+    async ({ maxLogMiB, passed }) => {
+      const { seen } = await verifyCanned([{}], { maxLogMiB });
+
+      expect(seen).toEqual([passed]);
+    },
+  );
+
+  it.each([Number.NaN, 0, Number.POSITIVE_INFINITY])(
+    "refuses maxLogMiB %s",
+    async (maxLogMiB) => {
+      await expect(verifyCanned([{}], { maxLogMiB })).rejects.toThrow(
+        VerifyUsageError,
+      );
+    },
+  );
+});
