@@ -644,7 +644,7 @@ program
   )
   .option(
     "--stop-hook-only",
-    "Install only the Claude Code Stop-hook: asks nothing, detects no sink, neither reads nor writes config.yml. Refused with --sink or a --sync-export option; a hook that is already installed is kept as it is (exit 0), a missing Claude Code directory exits 1",
+    "Install only the Claude Code Stop-hook: asks nothing, detects no sink, neither reads nor writes config.yml. Refused with --sink or any --sync-export option, also one given an empty value; a hook that is already installed is kept as it is (exit 0), a Claude Code directory that is absent or is no directory exits 1",
   )
   .option("--config <path>", "Override config file path")
   .option(
@@ -681,10 +681,13 @@ program
         installStopHook: opts.installStopHook === true ? true : undefined,
         stopHookOnly: opts.stopHookOnly === true ? true : undefined,
         // Any of the three counts here, also a lone --sync-export-peer, which
-        // builds no sync_export block and so would be invisible to runInit.
-        syncExportRequested: Boolean(
-          syncExportPath || syncExportOrigin || syncExportPeers.length,
-        ),
+        // builds no sync_export block and so would be invisible to runInit, and
+        // also one given an empty value: the option was still asked for, and
+        // --stop-hook-only promises that none was.
+        syncExportRequested:
+          syncExportPath !== undefined ||
+          syncExportOrigin !== undefined ||
+          syncExportPeers.length > 0,
         syncExport:
           syncExportPath && syncExportOrigin
             ? {

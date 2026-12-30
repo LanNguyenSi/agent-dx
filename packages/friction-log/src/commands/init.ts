@@ -247,7 +247,12 @@ async function runStopHookOnly(
     );
   }
   const { claudeHome, claudeCodeSettingsPath } = claudeSettingsLookup();
-  if (claudeCodeSettingsPath === null) {
+  // A path that exists but is no directory (a regular file at `CLAUDE_HOME`)
+  // is refused with the same message: its `settings.json` could only be
+  // reached by turning that path into a directory, which the write cannot do
+  // and would report as a raw `EEXIST` from `mkdir`. The full `init` path keeps
+  // reporting that as a failed write, since there the config write came first.
+  if (claudeCodeSettingsPath === null || !existingDirectory(claudeHome)) {
     throw new Error(
       `init: --stop-hook-only needs the Claude Code directory ${sanitizeForTerminalLine(claudeHome)}, which does not exist. ` +
         `It is looked up under CLAUDE_HOME (default ~/.claude): create it or set CLAUDE_HOME, then re-run "init --stop-hook-only". Nothing was written.`,
@@ -449,6 +454,17 @@ function suggestSink(d: InitDetected): InitDefaultSink {
  * bound is no guarantee: a process in uninterruptible sleep (a dead network
  * mount) is not stopped by a signal. */
 const GH_LOOKUP_TIMEOUT_MS = 5000;
+
+/** True only for a path that is there and is a directory (a symbolic link to
+ * one counts). Anything else, a regular file included, cannot hold a
+ * `settings.json`. */
+function existingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /** The Claude Code directory and the `settings.json` inside it, or null when
  * the directory does not exist. Shared by the full detection and by
@@ -875,8 +891,8 @@ class InitNoAnswerError extends Error {
   }
 }
 
-/** The one question helper: it hands back the answer, or fails with
- * InitNoAnswerError as soon as the interface closes.
+/** The one question helper: it hands back the answer, or fails as soon as the
+ * interface closes.
  *
  * `rl.question` never settles when stdin ends: the promise stays pending, the
  * event loop empties and Node exits 0, so `init` looked like it had finished
@@ -884,27 +900,36 @@ class InitNoAnswerError extends Error {
  * The `close` event is the only signal that no answer can arrive, so the
  * question races it. Whichever settles first wins, because closing the
  * interface after an answer emits `close` too, and that must not turn an
- * answered question into a failure. */
+ * answered question into a failure.
+ *
+ * The two failures are not the same news. A question that fails on its own
+ * (an `AbortError`, which a terminal answers with Ctrl+C or Ctrl+D) says what
+ * the questioner did and keeps its own message; only a close that brings no
+ * error of its own means that input ended and no answer can arrive, which is
+ * what NO_ANSWER_MESSAGE is for. Both can land in one turn of the loop, so the
+ * close-based failure waits one turn: an error the question raised in that
+ * turn wins, an input that merely ended raises none and gets NO_ANSWER_MESSAGE
+ * when the turn is over. A pending `setImmediate` keeps the loop alive, so the
+ * process still cannot exit 0 on an unanswered question. */
 function askOrEnd(rl: ReadlineLike, question: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let settled = false;
-    const onClose = (): void => {
+    const fail = (err: Error): void => {
       if (settled) return;
       settled = true;
-      reject(new InitNoAnswerError(NO_ANSWER_MESSAGE));
+      reject(err);
     };
-    rl.once("close", onClose);
+    rl.once("close", () => {
+      setImmediate(() => fail(new InitNoAnswerError(NO_ANSWER_MESSAGE)));
+    });
     rl.question(question).then(
       (answer) => {
         if (settled) return;
         settled = true;
         resolve(answer);
       },
-      (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        reject(err instanceof Error ? err : new Error(String(err)));
-      },
+      (err: unknown) =>
+        fail(err instanceof Error ? err : new Error(String(err))),
     );
   });
 }

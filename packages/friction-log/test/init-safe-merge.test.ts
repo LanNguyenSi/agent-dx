@@ -1693,6 +1693,16 @@ describe("init --stop-hook-only (real CLI)", () => {
     expect(r.stdout).not.toContain("Default sink");
   }, 40_000);
 
+  it("creates the settings.json of a Claude Code directory that has none yet", () => {
+    const { r, configPath, claudeHome } = initCli(["--stop-hook-only"]);
+    expect(r.status).toBe(0);
+    const settingsPath = join(claudeHome, "settings.json");
+    expect(existsSync(settingsPath)).toBe(true);
+    expect(readFileSync(settingsPath, "utf8")).toContain(HOOK_CMD);
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+    expect(r.stdout).toContain("Stop-hook installed at");
+  }, 40_000);
+
   it("exits 0 and keeps a settings.json that already has the hook", () => {
     const { r, claudeHome } = initCli(["--stop-hook-only"], {
       settings: INSTALLED_SETTINGS,
@@ -1737,9 +1747,48 @@ describe("init --stop-hook-only (real CLI)", () => {
     expect(existsSync(claudeHome)).toBe(false);
   }, 40_000);
 
+  it("refuses a CLAUDE_HOME that is no directory with the same message", () => {
+    const notADirectory = join(workDir, "claude-home-is-a-file");
+    writeFileSync(notADirectory, "not a directory\n");
+    const { r, configPath } = initCli(["--stop-hook-only"], {
+      claudeHome: notADirectory,
+      createClaudeDir: false,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(notADirectory);
+    expect(r.stderr).toContain("does not exist");
+    expect(r.stderr).toContain("CLAUDE_HOME");
+    expect(r.stderr).toContain("--stop-hook-only");
+    // Nothing is written while looking for the directory: neither the file
+    // that stands in its place nor the config it does not touch.
+    expect(readFileSync(notADirectory, "utf8")).toBe("not a directory\n");
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+  }, 40_000);
+
+  // The full init path keeps its own report for the same CLAUDE_HOME: it wrote
+  // config.yml before it reached the hook, so its error is the second write
+  // that failed. --stop-hook-only writes no config, so it refuses up front.
+  it("keeps --install-stop-hook reporting the failed write for that CLAUDE_HOME", () => {
+    const notADirectory = join(workDir, "install-hook-home-is-a-file");
+    writeFileSync(notADirectory, "not a directory\n");
+    const { r, configPath } = initCli(
+      ["--yes", "--sink", "markdown-file", "--install-stop-hook"],
+      { claudeHome: notADirectory, createClaudeDir: false },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("EEXIST");
+    expect(r.stderr).toContain(`${configPath} was already written`);
+    expect(r.stderr).toContain(
+      `${join(notADirectory, "settings.json")} was not written`,
+    );
+    expect(readFileSync(notADirectory, "utf8")).toBe("not a directory\n");
+  }, 40_000);
+
   const refusedCases: Array<[string, string[]]> = [
     ["--sink", ["--sink", "markdown-file"]],
     ["--sync-export-peer", ["--sync-export-peer", "/s/peer.json"]],
+    ["--sync-export-path with an empty value", ["--sync-export-path", ""]],
+    ["--sync-export-origin with an empty value", ["--sync-export-origin", ""]],
   ];
 
   it.each(refusedCases)(
