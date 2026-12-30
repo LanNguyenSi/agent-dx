@@ -24,7 +24,7 @@ const RULE_ID = "generated-shape";
  * no value) matches none of the three and is reported like any other
  * mismatch.
  */
-const GENERATED_BY_SHAPE_RE = /^(?:human:\S+|process:\S+|\S+\/\S+)$/;
+const GENERATED_BY_SHAPE_RE = /^(?:human:\S+|process:\S+|\S[^\s/]*\/\S+)$/;
 
 /**
  * The two shapes OKF v0.3 admits for `generated.by` (section 7): the
@@ -36,7 +36,7 @@ const GENERATED_BY_SHAPE_RE = /^(?:human:\S+|process:\S+|\S+\/\S+)$/;
  * nor a `<producer>/<version>` with both sides non-empty (`bot`, `human:`,
  * `:x`, `x/`) matches neither shape and warns exactly as under v0.2.
  */
-const GENERATED_BY_SHAPE_RE_V03 = /^(?:\S+:\S+|\S+\/\S+)$/;
+const GENERATED_BY_SHAPE_RE_V03 = /^(?:\S[^\s:]*:\S+|\S[^\s/]*\/\S+)$/;
 
 /**
  * The id part that `init --spec v0.2|v0.3` writes into every scaffold doc

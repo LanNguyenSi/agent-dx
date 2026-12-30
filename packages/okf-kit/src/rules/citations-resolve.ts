@@ -12,6 +12,7 @@ import {
   readFileBounded,
 } from "../bounded-read.js";
 import { scanFootnotes } from "../footnotes.js";
+import { countBelow, pathMatches, spanTester } from "../linear-scan.js";
 import {
   analyzeSources,
   getValidSources,
@@ -396,7 +397,9 @@ function matchesAllowPattern(citedPath: string, patterns: string[]): boolean {
 }
 
 const ANCHOR_HEADING_MAX_LEVEL = 2;
-const MD_HEADING_RE = /^(#{1,6})\s+(.*)$/;
+// The `(?!\s)` keeps `\s+` from giving characters back to `.*`, which would
+// rescan the line once per blank when `$` fails on a line separator.
+const MD_HEADING_RE = /^(#{1,6})\s+(?!\s)(.*)$/;
 
 type Anchor = { kind: "heading" | "string"; text: string };
 
@@ -462,7 +465,9 @@ type FenceLineState = {
  * trimmed before matching fences, and tightening it now would change which
  * citations resolve.
  */
-const FENCE_RUN_RE = /^(`{3,}|~{3,})(.*)$/;
+// Each lookahead takes the whole run, so a `$` that fails on a line separator
+// does not rescan the line once per shorter run.
+const FENCE_RUN_RE = /^(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
 
 /**
  * The fence run a trimmed line OPENS a fence with, or `null` when it opens
@@ -943,7 +948,7 @@ const RECOGNISED_EXTS = new Set([
  * authors' triage (`rg extension-unrecognised`) down to a single grep.
  */
 const UNRECOGNISED_EXT_CITATION_RE =
-  /`(?!\/)([\w./-]*\/[\w./-]*\w)\.([A-Za-z0-9]{1,10}):(\d+)(?:-(\d+))?(?:#(\[?\w(?:[\w.-]*\w)?\]?|"[^"\n`]*"))?`/g;
+  /`(?!\/)([\w.-]*\/[\w./-]*\w)\.([A-Za-z0-9]{1,10}):(\d+)(?:-(\d+))?(?:#(\[?\w(?:[\w.-]*\w)?\]?|"[^"\n`]*"))?`/g;
 /**
  * Companion to `UNRECOGNISED_EXT_CITATION_RE` for the DIRECTORY-LESS form
  * (same groups, path class without `/`). Only RANGE and ANCHORED matches
@@ -1648,6 +1653,44 @@ function findByBasename(
   return index.get(basename) ?? [];
 }
 
+/** One citation of a doc; `end` marks how much of `path` is not yet keyed. */
+type PriorCitation = { index: number; path: string; end: number };
+
+/**
+ * A doc's citations keyed by path suffix, one segment per level, from the
+ * last segment inwards. A level is built when a lookup first reaches it, so
+ * the work stays proportional to the doc.
+ */
+type SuffixNode = {
+  citations: PriorCitation[];
+  children?: Map<string, SuffixNode>;
+};
+
+/** The keyed citations of the doc a run is currently resolving. */
+const priorCitations = new WeakMap<
+  BasenameCache,
+  { content: string; tree: SuffixNode }
+>();
+
+/** The children of `node`: the citations that have a `/` before the next segment. */
+function childrenOf(node: SuffixNode): Map<string, SuffixNode> {
+  if (node.children) return node.children;
+  const children = new Map<string, SuffixNode>();
+  for (const { index, path: cited, end } of node.citations) {
+    const slash = end > 0 ? cited.lastIndexOf("/", end - 1) : -1;
+    if (slash === -1) continue;
+    const segment = cited.slice(slash + 1, end);
+    let child = children.get(segment);
+    if (!child) {
+      child = { citations: [] };
+      children.set(segment, child);
+    }
+    child.citations.push({ index, path: cited, end: slash });
+  }
+  node.children = children;
+  return children;
+}
+
 /**
  * Finds the nearest citation earlier in the same doc whose cited path
  * contains a `/` and ends with the same suffix as `citedPath`, the "full
@@ -1657,32 +1700,30 @@ function findByBasename(
  * than 0).
  */
 function findPriorQualifiedCitation(
+  cache: BasenameCache,
   content: string,
   beforeIndex: number,
   citedPath: string,
   scopeStart = 0,
 ): string | null {
-  const suffix = "/" + citedPath;
-  let best: string | null = null;
-  let bestIndex = -1;
-  const re = new RegExp(CITATION_RE.source, "g");
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    if (m.index >= beforeIndex) break;
-    if (m.index < scopeStart) continue;
-    const candidate = m[1];
-    if (candidate === citedPath) continue; // not more qualified than itself
-    if (
-      candidate.includes("/") &&
-      (candidate === citedPath || candidate.endsWith(suffix))
-    ) {
-      if (m.index > bestIndex) {
-        bestIndex = m.index;
-        best = candidate;
-      }
+  let keyed = priorCitations.get(cache);
+  if (keyed?.content !== content) {
+    const citations: PriorCitation[] = [];
+    for (const m of pathMatches(CITATION_RE, content)) {
+      citations.push({ index: m.index, path: m[1], end: m[1].length });
     }
+    keyed = { content, tree: { citations } };
+    priorCitations.set(cache, keyed);
   }
-  return best;
+  let node = keyed.tree;
+  for (const segment of citedPath.split("/").reverse()) {
+    const child = childrenOf(node).get(segment);
+    if (!child) return null;
+    node = child;
+  }
+  const at = countBelow(node.citations, (c) => c.index, beforeIndex) - 1;
+  const nearest = node.citations[at];
+  return nearest && nearest.index >= scopeStart ? nearest.path : null;
 }
 
 /**
@@ -1700,13 +1741,23 @@ function findPriorQualifiedCitation(
  * on purpose: a `- `- or `#`-led line at column 0 inside one merely narrows
  * the scope a little further, never widens it.
  */
-function findLogEntryScopeStart(content: string, beforeIndex: number): number {
-  let lineStart = content.lastIndexOf("\n", beforeIndex - 1) + 1;
-  for (;;) {
-    if (/^(?:- |#)/.test(content.slice(lineStart))) return lineStart;
-    if (lineStart === 0) return 0;
-    lineStart = content.lastIndexOf("\n", lineStart - 2) + 1;
+function findLogEntryScopeStart(
+  entryStarts: number[],
+  beforeIndex: number,
+): number {
+  const at = countBelow(entryStarts, (start) => start, beforeIndex + 1) - 1;
+  return entryStarts[at] ?? 0;
+}
+
+/** The offsets of the lines that open a log.md entry scope, ascending. */
+function logEntryStarts(content: string): number[] {
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of content.split("\n")) {
+    if (line.startsWith("- ") || line.startsWith("#")) starts.push(offset);
+    offset += line.length + 1;
   }
+  return starts;
 }
 
 /**
@@ -1778,6 +1829,7 @@ export function resolveCitation(
   if (docRelative) return { path: docRelative };
 
   const prior = findPriorQualifiedCitation(
+    cache,
     docContent,
     matchIndex,
     citedPath,
@@ -2233,10 +2285,11 @@ function collectHeadingSectionMalformedMatches(
   wellFormedSpans: Array<[number, number]>,
 ): HeadingSectionMalformedMatch[] {
   const out: HeadingSectionMalformedMatch[] = [];
+  const isWellFormed = spanTester(wellFormedSpans);
   const re = new RegExp(HEADING_SECTION_MALFORMED_RE.source, "g");
   let m: RegExpExecArray | null;
   while ((m = re.exec(content)) !== null) {
-    if (isWithinAnySpan(m.index, wellFormedSpans)) continue;
+    if (isWellFormed(m.index)) continue;
     out.push({ index: m.index, end: m.index + m[0].length, raw: m[0] });
   }
   return out;
@@ -2714,9 +2767,10 @@ function collectUnrecognisedExtMatches(content: string): Array<{
     UNRECOGNISED_EXT_MALFORMED_ANCHOR_RE.source,
     "g",
   );
+  const isWellFormed = spanTester(wellFormedSpans);
   let mm: RegExpExecArray | null;
   while ((mm = malformedRe.exec(content)) !== null) {
-    if (isWithinAnySpan(mm.index, wellFormedSpans)) continue;
+    if (isWellFormed(mm.index)) continue;
     const ext = mm[2];
     if (RECOGNISED_EXTS.has(ext)) continue;
     if (!HAS_LETTER_RE.test(ext)) continue;
@@ -2841,23 +2895,17 @@ function isSerialConnectivePreceded(
   return /\b(?:and|or)$/i.test(before);
 }
 
-function isWithinAnySpan(
-  index: number,
-  spans: Array<[number, number]>,
-): boolean {
-  return spans.some(([start, end]) => index >= start && index < end);
-}
-
 function collectShortFormMatches(
   content: string,
   excludedSpans: Array<[number, number]>,
 ): ShortFormMatch[] {
   const out: ShortFormMatch[] = [];
+  const isExcluded = spanTester(excludedSpans);
 
   const colonRe = new RegExp(SHORT_FORM_COLON_RE.source, "g");
   let m: RegExpExecArray | null;
   while ((m = colonRe.exec(content)) !== null) {
-    if (isWithinAnySpan(m.index, excludedSpans)) continue;
+    if (isExcluded(m.index)) continue;
     if (content[m.index - 1] === "`") continue;
     if (content[m.index + m[0].length] === "`") continue;
     if (!isSerialConnectivePreceded(content, m.index)) continue;
@@ -2978,11 +3026,35 @@ export function computeIndentedCodeSpans(
  * reaching across a newline for one.
  */
 function computeInlineCodeSpans(content: string): Array<[number, number]> {
+  // The spans of a global /(`+)[^`\n]*?\1/ loop, in one pass over the
+  // backtick runs: the pattern rescans a long run once per shorter opener.
   const spans: Array<[number, number]> = [];
-  const re = /(`+)[^`\n]*?\1/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    spans.push([m.index, m.index + m[0].length]);
+  const runs = [...content.matchAll(/`+/g)];
+  // Backticks of the current run already taken by the previous span.
+  let taken = 0;
+  for (let i = 0; i < runs.length;) {
+    const start = runs[i].index + taken;
+    const length = runs[i][0].length - taken;
+    const next = runs[i + 1];
+    if (
+      length > 0 &&
+      next !== undefined &&
+      next[0].length >= length &&
+      !content.slice(start + length, next.index).includes("\n")
+    ) {
+      // The whole rest of the run opens, the next run on the line closes it.
+      spans.push([start, next.index + length]);
+      taken = length;
+      i++;
+    } else if (length >= 2) {
+      // Otherwise the run closes on itself, half opening and half closing.
+      const used = length - (length % 2);
+      spans.push([start, start + used]);
+      taken += used;
+    } else {
+      taken = 0;
+      i++;
+    }
   }
   return spans;
 }
@@ -3056,12 +3128,8 @@ export function computeParagraphStarts(content: string): number[] {
 
 /** The start offset of the paragraph containing `index` (see computeParagraphStarts). */
 export function paragraphStartFor(starts: number[], index: number): number {
-  let result = starts[0];
-  for (const s of starts) {
-    if (s > index) break;
-    result = s;
-  }
-  return result;
+  const at = countBelow(starts, (start) => start, index + 1) - 1;
+  return starts[at] ?? starts[0];
 }
 
 /** A full citation named in a paragraph, for short-form binding. */
@@ -3086,13 +3154,9 @@ function findLastNamedTargetInParagraph(
   paragraphStart: number,
   beforeIndex: number,
 ): NamedFullCitation | null {
-  let best: NamedFullCitation | null = null;
-  for (const a of fullAtoms) {
-    if (a.index >= paragraphStart && a.index < beforeIndex) {
-      if (!best || a.index > best.index) best = a;
-    }
-  }
-  return best;
+  const at = countBelow(fullAtoms, (a) => a.index, beforeIndex) - 1;
+  const nearest = fullAtoms[at];
+  return nearest && nearest.index >= paragraphStart ? nearest : null;
 }
 
 function pushDrift(
@@ -3240,10 +3304,19 @@ function isWrappedPathContinuation(
   content: string,
   matchIndex: number,
 ): boolean {
-  const lineStart = content.lastIndexOf("\n", matchIndex - 1) + 1;
-  if (lineStart === 0) return false; // no previous line to have wrapped from
-  const prefix = content.slice(lineStart, matchIndex);
-  if (!/^[\s>*.\d-]*$/.test(prefix)) return false;
+  // Walk back over the marker characters only, rather than searching for the
+  // line start first: on a long line that search repeats for every match.
+  let lineStart = matchIndex;
+  while (
+    lineStart > 0 &&
+    content[lineStart - 1] !== "\n" &&
+    /[\s>*.\d-]/.test(content[lineStart - 1])
+  ) {
+    lineStart--;
+  }
+  // Start of the doc (no previous line to have wrapped from), or text before
+  // the match on its own line.
+  if (lineStart === 0 || content[lineStart - 1] !== "\n") return false;
   const prevLineEnd = lineStart - 1; // index of the newline just before lineStart
   const prevLineStart = content.lastIndexOf("\n", prevLineEnd - 1) + 1;
   const prevLine = content.slice(prevLineStart, prevLineEnd);
@@ -3272,23 +3345,21 @@ function isWrappedPathContinuation(
  */
 const MAX_MALFORMED_ANCHOR_RAW_LEN = 60;
 function extractMalformedAnchorRaw(content: string, hashIndex: number): string {
+  // Only what the cap lets through is looked at: the line may be far longer.
   const from = hashIndex + 1;
-  const nl = content.indexOf("\n", from);
-  const lineEnd = nl === -1 ? content.length : nl;
+  const capped = content.slice(from, from + MAX_MALFORMED_ANCHOR_RAW_LEN);
+  const nl = capped.indexOf("\n");
+  const line = nl === -1 ? capped : capped.slice(0, nl);
 
   let end: number;
-  if (content[from] === '"') {
-    const q = content.indexOf('"', from + 1);
-    end = q !== -1 && q < lineEnd ? q + 1 : lineEnd;
+  if (line.startsWith('"')) {
+    const q = line.indexOf('"', 1);
+    end = q !== -1 ? q + 1 : line.length;
   } else {
-    const rest = content.slice(from, lineEnd);
-    const ws = rest.search(/\s/);
-    end = ws === -1 ? lineEnd : from + ws;
+    const ws = line.search(/\s/);
+    end = ws === -1 ? line.length : ws;
   }
-  if (end - from > MAX_MALFORMED_ANCHOR_RAW_LEN) {
-    end = from + MAX_MALFORMED_ANCHOR_RAW_LEN;
-  }
-  return content.slice(from, end);
+  return line.slice(0, end);
 }
 
 function scanDoc(
@@ -3324,8 +3395,9 @@ function scanDoc(
   // therefore scans from the start of the entry containing the citation
   // (see findLogEntryScopeStart). The continuation `governing` state below
   // records the same scope start. Every other doc keeps the whole-doc scan.
+  const entryStarts = doc.basename === "log.md" ? logEntryStarts(content) : [];
   const priorScopeStartFor = (index: number): number =>
-    doc.basename === "log.md" ? findLogEntryScopeStart(content, index) : 0;
+    findLogEntryScopeStart(entryStarts, index);
 
   // Heading-section citations (well-formed and malformed) are collected up
   // front so their char spans can gate the `CITATION_RE` scan below: a
@@ -3361,11 +3433,10 @@ function scanDoc(
   // matching (see collectShortFormMatches) from re-matching the tail of a
   // real `path:N-M` citation as a bare short form.
   const fullSpans: Array<[number, number]> = [];
-  const re = new RegExp(CITATION_RE.source, "g");
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
+  const isInHeadingSection = spanTester(headingSectionSpans);
+  for (const m of pathMatches(CITATION_RE, content)) {
     if (isWrappedPathContinuation(content, m.index)) continue;
-    if (isWithinAnySpan(m.index, headingSectionSpans)) continue;
+    if (isInHeadingSection(m.index)) continue;
     const matchEnd = m.index + m[0].length;
     // anchor-malformed detection (see the atom-processing loop below for
     // where the finding is actually pushed): a `#` immediately follows the
@@ -3443,7 +3514,7 @@ function scanDoc(
     if (
       doc.basename === "log.md" &&
       governing !== null &&
-      findLogEntryScopeStart(content, atom.index) !== governingScopeStart
+      priorScopeStartFor(atom.index) !== governingScopeStart
     ) {
       governing = null;
       lastStartLine = null;

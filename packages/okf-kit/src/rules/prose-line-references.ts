@@ -1,5 +1,6 @@
 import path from "node:path";
 import { FileTooLargeError, readFileBounded } from "../bounded-read.js";
+import { pathMatches, throughLast } from "../linear-scan.js";
 import { getValidSources } from "../util.js";
 import {
   CITATION_RE,
@@ -198,8 +199,9 @@ const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 function computeHtmlCommentSpans(content: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   const re = new RegExp(HTML_COMMENT_RE.source, HTML_COMMENT_RE.flags);
+  const searched = throughLast(content, "-->");
   let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
+  while ((m = re.exec(searched)) !== null) {
     spans.push([m.index, m.index + m[0].length]);
   }
   return spans;
@@ -263,9 +265,7 @@ function collectFileMentions(
   mentionExcludedSpans: Array<[number, number]>,
 ): FileMention[] {
   const mentions: FileMention[] = [];
-  const re = new RegExp(FILE_MENTION_RE.source, FILE_MENTION_RE.flags);
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
+  for (const m of pathMatches(FILE_MENTION_RE, content)) {
     if (isWithinAnySpan(m.index, mentionExcludedSpans)) continue;
     const text = m[0];
     if (text.startsWith("/") || hasParentSegment(text)) continue;
@@ -507,9 +507,7 @@ function scanDoc(
 
   const excludedSpans = computeExcludedSpans(content);
   const citationSpans: Array<[number, number]> = [];
-  const citationRe = new RegExp(CITATION_RE.source, "g");
-  let cm: RegExpExecArray | null;
-  while ((cm = citationRe.exec(content)) !== null) {
+  for (const cm of pathMatches(CITATION_RE, content)) {
     citationSpans.push([cm.index, cm.index + cm[0].length]);
   }
   const htmlCommentSpans = computeHtmlCommentSpans(content);
