@@ -125,6 +125,25 @@ export function withoutRepoSelectionEnv(): NodeJS.ProcessEnv {
 }
 
 /**
+ * The environment for a command the caller wrote and `probe` runs
+ * (`--pre`, `-t`): the process environment without the repository-selection
+ * variables, the ref-format variables and `GIT_QUARANTINE_PATH`, so git
+ * inside the command looks for its repository from the directory the command
+ * runs in, also in the isolation copy. `GIT_QUARANTINE_PATH` belongs to the
+ * object variables a receive hook sets: with it, git refuses ref updates.
+ * Everything else is kept, the pathspec switches and `GIT_TERMINAL_PROMPT`
+ * included: unlike `withoutRepoSelectionEnv()`, which is for this package's
+ * own git calls.
+ */
+export function callerCommandEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of REPO_SELECTION_ENV_VARS) delete env[name];
+  for (const name of REF_FORMAT_ENV_VARS) delete env[name];
+  delete env.GIT_QUARANTINE_PATH;
+  return env;
+}
+
+/**
  * The environment for a git child that runs in a scratch directory which
  * is deliberately not a repository: `withoutRepoSelectionEnv()` plus a
  * `GIT_CEILING_DIRECTORIES` entry for the scratch directory's parent, so
